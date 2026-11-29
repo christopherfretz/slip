@@ -1,0 +1,372 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_fr5_diff.rs:509:9
+    |
+509 |     let mut pick = |r: &mut Rng, m: usize| -> Vec<u64> {
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> crates/slip_apply/tests/zz_fr5_diff.rs:613:9
+    |
+613 |     let mut bump = |s: &str, stats: &mut BTreeMap<String, usize>| *stats.entry(s.to_string()).or_default() += 1;
+    |         ----^^^^
+    |         |
+    |         help: remove this `mut`
+
+warning: `slip_apply` (test "zz_fr5_diff") generated 2 warnings (run `cargo fix --test "zz_fr5_diff" -p slip_apply` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 1.20s
+     Running tests/zz_fr5_diff.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_fr5_diff-43f347aaa7dfd62c)
+
+running 6 tests
+test zz5_rearranged_root_differential ... JOIN5 case 77 exchange [(86, 87), (87, 92), (92, 96)] order [2, 1, 0] mid ["\"\"", "\" \""]:
+ new  "#define F(a, b) ((a) + (b))\n\u{b}auto v1 =R\"d(a  \n b\\)d\" ; // tail\n \tint  v2 \\\u{c}\n\t= /*c*/ F4 )  3 ,  ( ;"
+ copy "#define F(a, b) ((a) + (b))\n\u{b}auto v1 =R\"d(a  \n b\\)d\" ; // tail\n \tint  v2 \\\u{c}\n\t= /*c*/\n\tint s3 = 3; \\ \t\n\n F4 )\n\t#define G1 1\n  3 ,  (\n\ts2 = 2;\n ;"
+JOIN5 case 199 exchange [(93, 98), (98, 105), (105, 128)] order [2, 1, 0] mid ["\" \"", "\"\\n\""]:
+ new  "#define F(a, b) ((a) + (b))\n\u{b}auto \\ \u{b}\r\n\u{b}v1 =\n \tR\"d(a  \r\n b\\)d\" ; /*b*/\r\n\u{b}int v2 =  F\r\n \t(  3 /*b*/\r\n \tauto v3 \\ \u{b}\n=  \n \t) ; \n,\n  4R\"d(a  \n b\\)d\"\r\n \t;\n"
+ copy "#define F(a, b) ((a) + (b))\n\u{b}auto \\ \u{b}\r\n\u{b}v1 =\n \tR\"d(a  \r\n b\\)d\" ; /*b*/\r\n\u{b}int v2\r\ns2 = 2;\r\n =  F\r\nint s4 = 4; // c4\r\n \tint s3 = 3; \\\n\n \t(  3 /*b*/\r\n \tauto v3 \\ \u{b}\n=  \n \t) ; \n,\n  int s1 = 1; \\ \t\n\n  4R\"d(a  \n b\\)d\"\r\n \t;\n"
+JOIN5 case 269 duplicate [(13, 44), (44, 51), (51, 73)] order [2, 0, 1, 2] mid ["\"\"", "\"\"", "\" \""]:
+ new  "auto /*c*/ v1v2 = R\"d(a  \n b\\)d\" ;\n = R\"d(a  \n b\\)d\" // cm\n    ;\n\n \tauto  v2 = R\"d(a  \n b\\)d\" ;\n"
+ copy "s1 = 1;\nauto /*c*/\nint s2 = 2; \\\r\n\n v1v2 = R\"d(a  \n b\\)d\" ;\n = R\"d(a  \n b\\)d\" // cm\n    ;\n\n \tauto  v2 = R\"d(a  \n b\\)d\" ;\n"
+JOIN5 case 292 duplicate [(8, 34), (34, 90)] order [0, 1, 1] mid ["\" \"", "\"\""]:
+ new  " \t  auto v1 =  R\"d(a  \n b\\)d\"\n  ;  auto v2 = \\\n  R\"d(a  \n b\\)d\" ;\n\u{c} int\n  v3 \\ \n  = 1 +\n \t2auto v2 = \\\n  R\"d(a  \n b\\)d\" ;\n\u{c} int\n  v3 \\ \n  = 1 +\n \t2 \\\t\n\u{b};\n"
+ copy " \t  auto v1\n \t  s2 = 2;\n \t  int s1 = 1;\n =  R\"d(a  \n b\\)d\"\n  ;  auto v2 = \\\n  R\"d(a  \n b\\)d\" ;\n\u{c} int\n  v3\n  int s4 = 4; \\ \t\n\n \\ \n  = 1 +\n \tint s3 = 3;\n \t2auto v2 = \\\n  R\"d(a  \n b\\)d\" ;\n\u{c} int\n  v3\n  int s4 = 4; \\ \t\n\n \\ \n  = 1 +\n \tint s3 = 3;\n \t2 \\\t\n\u{b};\n"
+JOIN5 case 324 duplicate [(11, 17), (17, 24), (24, 43)] order [0, 1, 2, 0] mid ["\"\"", "\"  \"", "\"\\t\""]:
+ new  "    int\r\n \u{b}v1 = 1\r\n\u{c} + 2   ;\r\n\u{b}auto v2 \\\r\n\u{b}= \tv1 = 1R\"d(a  \r\n b\\)d\"\r\n;"
+ copy "    int\r\n \u{b}v1 =\r\n int s1 = 1; ??/\r\n\r\n 1\r\n\u{c} + 2   ;\r\n\u{b}auto v2 \\\r\n\u{b}= \tv1 =\r\n int s1 = 1; ??/\r\n\r\n 1R\"d(a  \r\n b\\)d\"\r\n;"
+JOIN5 case 427 rotate [(44, 56), (56, 75), (75, 180)] order [1, 2, 0] mid ["\"\"", "\"\\t\""]:
+ new  "#define F(a, b) ((a) + (b))\r\n\u{b}int\r\n\u{c} v1 =  1int /*c*/ v2 \\ \u{b}\r\n\u{c} = /*c*/ 1 + 2 ;\r\n \tauto v3 = \\ \r\n\tR\"d(a  \r\n b\\)d\" \\ \u{b}\r\n\u{b};\r\n\r\n  auto v4\r\n \t= R\"d(a  \r\n b\\)d\" ;   int v5 =\t+\r\n \u{b}2 ;\r\n \u{b}\r\n\tF\r\n\u{c} (\r\n  3 /*c*/ , 4 ) ;"
+ copy "#define F(a, b) ((a) + (b))\r\n\u{b}int\r\n\u{c} v1 =\r\nint s2 = 2;\r\n  1int /*c*/ v2 \\ \u{b}\r\n\u{c} = /*c*/ 1 + 2\r\nint s3 = 3; // t \\\r\n\r\n ;\r\n \tauto v3 = \\ \r\n\tR\"d(a  \r\n b\\)d\" \\ \u{b}\r\n\u{b};\r\n\r\n  auto v4\r\n \t= R\"d(a  \r\n b\\)d\" ;   int v5 =\t+\r\n \u{b}2 ;\r\n \u{b}\r\n\tint s4 = 1 + \\\n 4;\r\n\tF\r\n\u{c} (\r\n  3 /*c*/ , 4\n  int s1 = 1; // c1\n ) ;"
+JOIN5 case 490 exchange [(61, 129), (129, 135)] order [1, 0] mid ["\"\""]:
+ new  "#define F(a, b) ((a) + (b))\n  int v1 \\ \r\n \t= \\\r\n  F ( \\ \u{b}\n  3int v3 , 4 ) // cm\r\n \u{b}; // tail\r\n  auto v2  = R\"d(a  \n b\\)d\" ; // tail\r\n \t =\n  1 + 2 ;\r\n"
+ copy "#define F(a, b) ((a) + (b))\n  int v1 \\ \r\n \t= \\\r\n  F ( \\ \u{b}\n\n  int s2 = 2;\n  #define G1 1\r\n  3int v3 , 4 ) // cm\r\n \u{b}; // tail\r\n  auto v2\n  /* i4 */\n  int s3 = 3;\n  = R\"d(a  \n b\\)d\" ; // tail\r\n \t =\n  1 + 2 ;\r\n"
+JOIN5 case 664 exchange [(41, 61), (61, 67)] order [1, 0] mid ["\"\\t\""]:
+ new  "#define F(a, b) ((a) + (b))\n  int v1 = F  v2 = \t( 3 , 4 ) ;\n    autoR\"d(a  \n b\\)d\" ;\n"
+ copy "#define F(a, b) ((a) + (b))\n  #define G4 4\n  int v1 =\n  /* i1 */\n F  v2 = \t( 3\n  int s3 = 1 + \\\n 3;\n , 4 ) ;\n    int s2 = 2; // c2\n    autoR\"d(a  \n b\\)d\" ;\n"
+JOIN5 case 688 exchange [(42, 80), (80, 163)] order [1, 0] mid ["\"\""]:
+ new  "#define F(a, b) ((a) + (b))\r\n\u{c} int\r\n  v1 =R\"d(a  \r\n b\\)d\"\r\n \u{b};\r\n\tint v3 \\ \r\n\u{b}= F  ( \\\r\n3, 4 /*c*/ )\r\n\u{c} ;\r\n\tint /*c*/ v4 // cm  1\r\n \t+ 2 ; \u{c} auto v2 \\ \u{b}\r\n  = /*c*/ \r\n=  1\r\n+ 2 ;\t\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\u{c} int\r\n  v1 =R\"d(a  \r\n b\\)d\"\r\n \u{b};\r\n\tint\r\n\tint s2 = 2;\r\n\t#define G1 1\r\n v3 \\ \r\n\u{b}= F  ( \\\r\n\r\ns3 = 3;\r\n3, 4 /*c*/ )\r\n\u{c} ;\r\n\tint /*c*/ v4 // cm  1\r\n  int s4 = 4; ??/\r\n\r\n \t+ 2 ; \u{c} auto v2 \\ \u{b}\r\n  = /*c*/ \r\n=  1\r\n+ 2 ;\t\r\n"
+JOIN5 case 762 exchange [(20, 29), (29, 42), (42, 120)] order [2, 1, 0] mid ["\"\\t\"", "\"  \""]:
+ new  "    int v1 // cm\r\n  auto // cm\r\nv2 =\r\n\tR\"d(a  \r\n b\\)d\" \\\t\r\n \u{b};     int v3 = 1 // cm\r\n+ 2 ;\r\n \tint \t  ; /*b*/\r\n \t    = 1 + 2v4= 1 +\r\n \u{b}2 ;\r\n\u{c} int\r\n    v5= 1 + 2 ;\r\n"
+ copy "    int\r\n    int s1 = 1;\r\n v1 // cm\r\n  auto // cm\r\nv2 =\r\n\tR\"d(a  \r\n b\\)d\" \\\t\r\n \u{b};     int v3 = 1 // cm\r\n+ 2 ;\r\n \tint \t  ; /*b*/\r\n \t    = 1 +\r\n    int s2 = 2; // c2\r\n 2v4= 1 +\r\n \u{b}2 ;\r\n\u{c} int\r\n    v5= 1 + 2 ;\r\n"
+JOIN5 case 804 rotate [(55, 57), (57, 93), (93, 114)] order [1, 2, 0] mid ["\"\\n\"", "\"\""]:
+ new  "\u{b}#define F(a, b) ((a) + (b))\n\u{c} int  v1  =1 + 2 ;  \tint  \\ \n\u{b}= 1 +  2  ;\n \u{b}int v3=\n \tF \\\t\n( \n\\\n \u{b}3 , 4 )  ;\nint v4v2 = F ( \\\n\u{c} 3 \\\u{c}\n    ,\n\u{c} 4 ) ;\t\n"
+ copy "\u{b}#define F(a, b) ((a) + (b))\n\u{c}\nint s2 = 2;\n int  v1  =1 + 2 ;  \tint  \\ \n\u{b}= 1 +  2  ;\n \u{b}int v3\n int s1 = 1;\n=\n \tF \\\t\n( \n\\\n \u{b}\n /* i3 */\n3 , 4 )  ;\nint\n#define G4 4\n v4v2 = F ( \\\n\u{c} 3 \\\u{c}\n    ,\n\u{c} 4 ) ;\t\n"
+JOIN5 case 1013 exchange [(6, 9), (9, 28), (28, 47)] order [2, 1, 0] mid ["\"  \"", "\" \\\\\\n \""]:
+ new  "\u{c} auto /*b*/\n\tauto /*c*/    = R\"d(a  \r\n b\\)d\"; \\\n  v1v2 =R\"d(a  \n b\\)d\" ; /*b*/\r\n \u{b}int v3 /*c*/ = \\\r\n1  +\n\t2;\n"
+ copy "\u{c} auto\r\nint s5 = 5;\r\n\tint s3 = 3;\n /*b*/\n\tauto\n\tint s1 = 1 + \\\n 1;\n /*c*/    =\r\nint s2 = 2; \\ \t\r\n\r\n R\"d(a  \r\n b\\)d\"; \\\n\r\nint s4 = 4; \\\r\r\n  v1v2 =R\"d(a  \n b\\)d\" ; /*b*/\r\n \u{b}int v3 /*c*/ = \\\r\n1  +\n\t2;\n"
+JOIN5 case 1377 rotate [(38, 84), (84, 127), (127, 183)] order [1, 2, 0] mid ["\"\\n\"", "\"\""]:
+ new  "#define F(a, b) ((a) + (b))\n\u{b}int // cm/*c*/ R\"d(a  \n b\\)d\" /*c*/ ; \tauto v3=\n    \nR\"d(a  \n b\\)d\" \\\n \t;\n    int \\\n    v4 = 1 \\\t\n  + \\\t\n\u{c} 2 \nv1 // cm\n\u{c} = F\n\u{c} ( \\\t\n3 ,  4 ) ;\n\u{b}auto v2  =  ;\n\tauto v5 = R\"d(a  \n b\\)d\" ;\n"
+ copy "#define F(a, b) ((a) + (b))\n\u{b}int // cm/*c*/ R\"d(a  \n b\\)d\" /*c*/ ; \tauto v3=\n int s1 = 1;\n    \nR\"d(a  \n b\\)d\" \\\n \t;\n    int \\\n    v4 = 1 \\\t\n  + \\\t\n\u{c} 2 \nv1 // cm\n\u{c} = F\n\u{c} ( \\\t\n3 ,  4 ) ;\n\u{b}auto v2  =  ;\n\tauto v5 = R\"d(a  \n b\\)d\" ;\n"
+JOIN5 case 1413 rotate [(35, 39), (39, 42)] order [1, 0] mid ["\"\\n\""]:
+ new  "#define F(a, b) ((a) + (b))\n\tint v11 +\n  =  2 ; \tauto\n \tv2 \\\n  = R\"d(a  \n b\\)d\";\n"
+ copy "#define F(a, b) ((a) + (b))\n\tint v11\n\tint s2 = 2; // t \\\n\n\tint s1 = 1; \\\r\n\n +\n  =  2 ; \tauto\n \tv2 \\\n  = R\"d(a  \n b\\)d\";\n"
+JOIN5 case 1472 exchange [(76, 96), (96, 118)] order [1, 0] mid ["\"\\n\""]:
+ new  " \u{b}#define F(a, b) ((a) + (b))\nint v1=  F\n( 3 , \\\t\n\u{c} 4 \\ \n) ; // tail\n    int3 \\ \u{b}\n, // cm\n  4  ) ;\n \\\u{c}\nv2\n\u{c} =  F ( \\ \n\t\n"
+ copy " \u{b}#define F(a, b) ((a) + (b))\nint v1=  F\n( 3 ,\nint s2 = 2; ??/\n\n \\\t\n\u{c} 4 \\ \n) ; // tail\n    int s1 = 1; // t \\\n\n    int3 \\ \u{b}\n, // cm\n  int s3 = 3; ??/\n\n  4  ) ;\n \\\u{c}\nv2\n\u{c} =  F ( \\ \n\t\n"
+JOIN5 case 1563 rotate [(148, 158), (158, 196)] order [1, 0] mid ["\" \\\\\\n \""]:
+ new  "#define F(a, b) ((a) + (b))\n\u{c} int  v1= 1  + \\\u{c}\n\u{b}2 ;\n\u{b}auto v2 = /*c*/ R\"d(a  \n b\\)d\" ; // tail\n    int /*c*/ v3 = \\ \n \tF(\n \t3  , // cm\n\t4 // cm\n\u{b}) ;\n \\ \u{b}\n\u{c} = R\"d(a  \n b\\)d\"\n \t;\n\n \tauto\n\u{c}  \\\n \tauto\n \tv4v5= R\"d(a  \n b\\)d\"  ;"
+ copy "#define F(a, b) ((a) + (b))\n\u{c} int  v1= 1  + \\\u{c}\n\u{b}2 ;\n\u{b}auto v2 = /*c*/ R\"d(a  \n b\\)d\" ; // tail\n    int /*c*/ v3 = \\ \n \tF(\n \t3  , // cm\n\t4 // cm\n\u{b}) ;\n \\ \u{b}\n\u{c} = R\"d(a  \n b\\)d\"\n \t;\n\n \tauto\n\u{c}  \\\n \tauto\n \tint s1 = 1; \\\r\n\n \tv4v5= R\"d(a  \n b\\)d\"  ;"
+JOIN5 case 1588 exchange [(5, 94), (94, 98)] order [1, 0] mid ["\" \""]:
+ new  "\u{c} int  +   /*c*/ v1 = 1 + // cm\n    2 ; /*b*/\nauto v2\n  = /*c*/ R\"d(a  \n b\\)d\" /*c*/ ;\n\u{c} int v3 = 12 ;"
+ copy "\u{c} int  +   /*c*/ v1 = 1 + // cm\n    2 ; /*b*/\nauto v2\n  = /*c*/ R\"d(a  \n b\\)d\" /*c*/\n int s4 = 4; \\\r\n\n ;\n\u{c} int v3 =\nint s2 = 1 + \\\n 2;\n 12\nint s3 = 3; // t \\\n\n ;\n#define G1 1\n"
+JOIN5 case 1609 exchange [(41, 43), (43, 73), (73, 125)] order [2, 1, 0] mid ["\" \"", "\"\\n\""]:
+ new  "\u{b}#define F(a, b) ((a) + (b))\n\u{c} int v1 = FR\"d(a  \r\n b\\)d\"\n\t;\n\n\u{b}int v3 = F ( 3, 4 ) ;\n\r\nint v4   3\n  , 4 ) \\\n\u{b};\r\n\n \u{b}auto v2 = \n (=\r\n\tF\n\u{b}( 3 , 4\r\n \t)  ; // tail\n \u{b}auto\n \u{b}v5 // cm\n \t= \\\t\n    R\"d(a  \r\n b\\)d\";\n"
+ copy "\u{b}#define F(a, b) ((a) + (b))\n\u{c} int v1 = FR\"d(a  \r\n b\\)d\"\n int s3 = 3;\r\n\tint s2 = 2; ??/\n\n\t;\n\n\u{b}int v3 =\ns4 = 4;\n F ( 3, 4\n#define G6 6\ns5 = 5;\n ) ;\n\r\nint v4   3\n  , 4 ) \\\n\u{b};\r\n\n \u{b}auto v2 = \n (=\r\n\tF\n\u{b}( 3 , 4\r\n \t)  ; // tail\n \u{b}\n /* i1 */\nauto\n \u{b}v5 // cm\n \t= \\\t\n    R\"d(a  \r\n b\\)d\";\n"
+JOIN5 case 1638 rotate [(15, 38), (38, 83), (83, 101)] order [1, 2, 0] mid ["\"\\n\"", "\" \""]:
+ new  "  int // cm\r\n\u{c}  /*c*/ v2 =R\"d(a  \r\n b\\)d\"  ;\r\n  int /*c*/ v3\n\r\n    = 1 \\ \u{b}\r\n\t+  v1 = 1  + 2\r\n  ; \u{c} auto2 ;\r\n"
+ copy "  int // cm\r\n\u{c}  /*c*/ v2 =R\"d(a  \r\n b\\)d\"  ;\r\n  int /*c*/ v3\n\r\n    = 1 \\ \u{b}\r\n\t+  v1 = 1  + 2\r\n  ;\r\n  int s1 = 1 + \\\n 1;\r\n \u{c} auto2 ;\r\n"
+JOIN5 case 1645 duplicate [(53, 85), (85, 119)] order [1, 0, 1] mid ["\" \"", "\"\\n\""]:
+ new  " \tint v1\n    = // cm\n \t1 + /*c*/ 2 ; /*b*/\n \tauto\n\u{b}v2auto v3 =  R\"d(a  \n b\\)d\" /*c*/ ;\n  = // cm\n    R\"d(a  \n b\\)d\" ;\n  \nauto v3 =  R\"d(a  \n b\\)d\" /*c*/ ;\n\u{c} auto \\\n\u{b}v4 = R\"d(a  \n b\\)d\" \\ \u{b}\n    ;\n"
+ copy " \tint v1\n    = // cm\n \t1 + /*c*/ 2 ; /*b*/\n \tauto\n\u{b}v2auto\n  int s2 = 1 + \\\n 2;\n  int s1 = 1; ??/\n\n v3 =\n  int s3 = 3; ??/\n\n  R\"d(a  \n b\\)d\" /*c*/ ;\n  = // cm\n    R\"d(a  \n b\\)d\" ;\n  \nauto\n  int s2 = 1 + \\\n 2;\n  int s1 = 1; ??/\n\n v3 =\n  int s3 = 3; ??/\n\n  R\"d(a  \n b\\)d\" /*c*/ ;\n\u{c} auto \\\n\u{b}v4 = R\"d(a  \n b\\)d\" \\ \u{b}\n    ;\n"
+JOIN5 case 1733 rotate [(13, 41), (41, 61)] order [1, 0] mid ["\" \\\\\\n \""]:
+ new  "  auto \\\t\r\nv1int v2 = 1 + 2 \\\r\n;  \\\n  = R\"d(a  \r\n b\\)d\" \\ \r\n\t;\r\n\u{b}\u{c} int /*c*/ v3 = 1+ 2 ;\r\n"
+ copy "  auto\r\n  int s2 = 2; \\\r\r\nint s1 = 1 + \\\n 1;\r\n \\\t\r\nv1int v2 = 1 + 2 \\\r\n;  \\\n  = R\"d(a  \r\n b\\)d\" \\ \r\n\t;\r\n\u{b}\u{c} int /*c*/\r\nint s3 = 1 + \\\n 3;\r\n v3 =\r\nint s5 = 5;\r\n 1+ 2\r\nint s4 = 4; \\\r\n\r\n ;\r\n"
+JOIN5 case 1748 exchange [(22, 50), (50, 52), (52, 58)] order [2, 1, 0] mid ["\" \\\\\\n \"", "\"\\t\""]:
+ new  "  int v1 \\\u{c}\r\u{c} = 1  + 2auto\r\u{b} \\\n  \t\t ;\r \u{b}int v2 \\ \u{b}\r\t=1 + 2\r\u{c} ;\rv3 /*c*/ =\r\u{c} R\"d(a  \r b\\)d\"  ;\r"
+ copy "  int v1 \\\u{c}\r\u{c} = 1  +\r\n  int s1 = 1; \\\r\n\r\n 2auto\r\u{b} \\\n  \t\t ;\r \u{b}int v2 \\ \u{b}\r\t=1 + 2\r\u{c} ;\r\r\n  int s5 = 5; ??/\r\n\r\nv3\r\n  int s4 = 4;\r\n /*c*/ =\r\u{c} R\"d(a  \r b\\)d\"\r\n  int s3 = 3;\r\n  #define G2 2\r\n  ;\r"
+JOIN5 case 1814 rotate [(4, 10), (10, 12)] order [1, 0] mid ["\"  \""]:
+ new  "          autov1 \\\r\n\u{c} = \\\t\r\n \u{b}R\"d(a  \r\n b\\)d\" ;\r\n    auto // cm\r\n\tv2 =  R\"d(a  \r\n b\\)d\" ; /*b*/\r\nauto v3 = R\"d(a  \r\n b\\)d\"\r\n\t;  \r\n"
+ copy "      int s2 = 2; // c2\r\n          autov1 \\\r\n\u{c} = \\\t\r\n \u{b}R\"d(a  \r\n b\\)d\" ;\r\n    auto // cm\r\n\tv2 =\r\n\tint s1 = 1; // c1\r\n  R\"d(a  \r\n b\\)d\" ; /*b*/\r\nauto v3 =\r\nint s3 = 3; \\\r\r\n R\"d(a  \r\n b\\)d\"\r\r\nint s4 = 4;\n\t;  \r\n"
+JOIN5 case 1841 exchange [(59, 71), (71, 76), (76, 84)] order [2, 1, 0] mid ["\" \"", "\"  \""]:
+ new  "#define F(a, b) ((a) + (b))\r\nauto\r\n    v1 = R\"d(a  \r\n b\\)d\"\r\n\u{c} 1 +   v2 =   \\\t\r\n; \u{c} int2 ; /*b*/\nint v3 = 1\r\n \t+2 ;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\nauto\r\n    v1 = R\"d(a  \r\n b\\)d\"\r\n\u{c} 1 +   v2 =   \\\t\r\n; \u{c}\r\nint s1 = 1;\r\n int2 ; /*b*/\nint v3 = 1\r\n \t+2 ;\r\n"
+JOIN5 case 1858 rotate [(14, 25), (25, 42)] order [1, 0] mid ["\" \""]:
+ new  "\u{b} \tint v1\n\t= 12 ; /*b*/\r\n\tauto   // cm\n  + v2 /*c*/ = // cm\r\n\u{c} R\"d(a  \n b\\)d\" // cm\n;\n\tauto v3\r\n\u{c} =\n  R\"d(a  \n b\\)d\" ;\n\tint v4  =1 + \\\r\n\u{c} 2 ;\r\n"
+ copy "\u{b} \tint v1\n\t= 12\r\n  /* i2 */\r\n  int s1 = 1;\r\n ; /*b*/\r\n\tauto   // cm\n  s3 = 3;\r\n  + v2 /*c*/ = // cm\r\n\u{c} R\"d(a  \n b\\)d\" // cm\n;\n\tauto v3\r\n\u{c} =\n  R\"d(a  \n b\\)d\" ;\n\tint v4  =1 + \\\r\n\u{c} 2 ;\r\n"
+JOIN5 case 1885 rotate [(92, 97), (97, 101), (101, 121)] order [1, 2, 0] mid ["\"\\t\"", "\"  \""]:
+ new  "#define F(a, b) ((a) + (b))\n\tint // cm\n \tv1 = \\\t\n  F /*c*/ ( 3 /*c*/ , 4 ) ; /*b*/\n\u{c} int v2 \n\t= \t// cm\n1 \\ \n+2 /*c*/   // cm;\n"
+ copy "#define F(a, b) ((a) + (b))\n\ts3 = 3;\n\tint // cm\n \tv1 = \\\t\n  F /*c*/ ( 3 /*c*/ ,\n  int s2 = 2;\n 4 ) ; /*b*/\n\u{c} int v2 \n\t= \t// cm\n1 \\ \n+2 /*c*/   // cm;\nint s1 = 1;\n"
+JOIN5 case 2031 exchange [(41, 51), (51, 70), (70, 78)] order [2, 1, 0] mid ["\"  \"", "\"\""]:
+ new  "#define F(a, b) ((a) + (b))\n    int v1 =  =  1\r\n\u{b}  2 ; // tail\n\tint v21 + /*c*/ + 2 ;\n"
+ copy "#define F(a, b) ((a) + (b))\n    int s2 = 2; // t \\\n\n    int v1 =  =  1\r\n\u{b}\n    int s3 = 3;\n    #define G1 1\n  2 ; // tail\n\tint\r\n\tint s4 = 4;\r\n v21 + /*c*/ + 2 ;\n"
+JOIN5 case 2040 duplicate [(55, 57), (57, 78)] order [0, 1, 0] mid ["\"\"", "\" \\\\\\n \""]:
+ new  "\u{c} #define F(a, b) ((a) + (b))\r\n\u{c} int v1 =1 \\\u{c}\r\n\u{b}+ \\\t\r\n\u{c} 2 ; // tail\r\n \u{b}int\r\n \u{b} \\\n  2v2\r\n\u{b}= 1 + 2 ;\r\n"
+ copy "\u{c} #define F(a, b) ((a) + (b))\r\n\u{c} int\r\n#define G4 4\r\n v1 =\r\n/* i3 */\r\n1\r\nint s1 = 1;\r\n \\\u{c}\r\n\u{b}+ \\\t\r\n\u{c}\r\ns2 = 2;\r\n 2 ; // tail\r\n \u{b}int\r\n \u{b} \\\n\r\ns2 = 2;\r\n  2v2\r\n\u{b}= 1 + 2 ;\r\n"
+JOIN5 case 2167 rotate [(7, 28), (28, 36), (36, 38)] order [1, 2, 0] mid ["\" \"", "\"\\t\""]:
+ new  "\u{c}  \u{b}intint  v2  =\r\t v1 = \\ \r\u{b}1 + 2\r\t; \u{c}   1 + 2;\r"
+ copy "\u{c}  \u{b}\r\n#define G1 1\r\nintint\r\n#define G4 4\r\n  v2  =\r\t v1 = \\ \r\u{b}1 + 2\r\r\ns2 = 2;\r\n\t; \u{c}   1 +\r\nint s3 = 3;\r\n 2;\r"
+JOIN5 case 2215 duplicate [(48, 60), (60, 65)] order [1, 0, 1] mid ["\" \"", "\"\\t\""]:
+ new  "      int /*c*/ v1 = \\\t\r\u{b}1 + \\ \u{b}\r \t2  ;\r\r\tint v22;  \r  \\ \r \t= 1 + \t2;  \r"
+ copy "      int /*c*/ v1 = \\\t\r\u{b}\r\n      /* i3 */\r\n      int s2 = 2;\r\n1 + \\ \u{b}\r \t2  ;\r\r\tint\r\n      int s1 = 1;\r\n v22;  \r  \\ \r \t= 1 + \t2;  \r"
+JOIN5 case 2510 exchange [(42, 48), (48, 82), (82, 98)] order [2, 1, 0] mid ["\" \"", "\"\\t\""]:
+ new  "#define F(a, b) ((a) + (b))\r\n\u{b}int v1 // cmint v2  = 1\r\n \t+ // cm\r\n\u{c} F  ( 3\r\n    , 4 ) ;\r\n\r\n \t\t\r\n \t= \r\n \u{b}2 \\\r\n\u{b};\r\n\tint v3\r\n \t= F \\\t\r\n( 3 ,\r\n    4 \\\r\n\t)  ;\r\n\u{c} int v4= 1+ 2 \\\u{c}\r\n;\r\n"
+ copy "#define F(a, b) ((a) + (b))\r\n\u{b}int v1 // cmint v2  = 1\r\n \ts6 = 6;\r\n \tint s5 = 5; \\\r\r\n \t+ // cm\r\n\u{c} F  ( 3\r\n    , 4 ) ;\r\n\r\n \t\t\r\n \t= \r\n \u{b}2 \\\r\n\r\n/* i1 */\r\n\u{b};\r\n\tint s2 = 2; // t \\\r\n\r\n\tint v3\r\n \t= F \\\t\r\n( 3 ,\r\n    4 \\\r\n\t)\r\n\tint s4 = 4;\r\n\tint s3 = 3;\r\n  ;\r\n\u{c} int v4= 1+ 2 \\\u{c}\r\n;\r\n"
+JOIN5 case 2543 rotate [(17, 39), (39, 41), (41, 42)] order [1, 2, 0] mid ["\"  \"", "\" \""]:
+ new  "\u{b}  int  v1 \\\u{c}\n  = =     1+2 // cm\n\t;\n \tint v21 + 2 ;\n"
+ copy "\u{b}  int  v1 \\\u{c}\n  = =     1+2 // cm\n\t;\n \tint\n \tint s1 = 1 + \\\n 1;\n v21 + 2 ;\n"
+JOIN5 case 2545 rotate [(6, 50), (50, 96)] order [1, 0] mid ["\"  \""]:
+ new  " \u{b}autov2  = // cm\n\u{c} 1\n\u{c} + 2 ;\n    int // cm\nv3 // cm   // cm\n\u{b}v1  = /*c*/ R\"d(a  \n b\\)d\";  \tint\n\u{c} \n\u{b}= 1 + \\ \u{b}\n\u{b}2 \\ \n\t;\nauto v4\n    = R\"d(a  \n b\\)d\" ;\n"
+ copy " int s1 = 1; // c1\n \u{b}autov2  = // cm\n\u{c} 1\n\u{c} +\ns2 = 2;\n 2 ;\n    int // cm\nv3 // cm   // cm\n\u{b}v1  = /*c*/ R\"d(a  \n b\\)d\";  \tint\n\u{c} \n\u{b}= 1 + \\ \u{b}\n\u{b}2 \\ \n\t;\nauto\nint s5 = 5;\n v4\n/* i4 */\n    int s3 = 3;\n    = R\"d(a  \n b\\)d\" ;\n"
+JOIN5 case 2590 exchange [(32, 63), (63, 96)] order [1, 0] mid ["\" \""]:
+ new  "    #define F(a, b) ((a) + (b))\n // cm\n\u{b}; // tail\n \tint v2 = 1 +   \u{b}int v1=\n  1 // cm\n\u{c} + \\ \u{b}\n  22\n  ;\n \tauto v3  = \\\u{c}\n\u{c} R\"d(a  \n b\\)d\";\n"
+ copy "    #define F(a, b) ((a) + (b))\n // cm\n\u{b}; // tail\n \tint v2 =\n \tint s3 = 3; ??/\n\n 1 +   \u{b}int v1=\n  1 // cm\n\u{c} + \\ \u{b}\n\n  int s5 = 5; // c5\n  22\n  int s4 = 4; ??/\n\n  ;\n  int s2 = 2; // c2\n \tint s1 = 1;\n \tauto v3  = \\\u{c}\n\u{c} R\"d(a  \n b\\)d\";\n"
+JOIN5 case 2665 rotate [(87, 121), (121, 132)] order [1, 0] mid ["\"  \""]:
+ new  "#define F(a, b) ((a) + (b))\n \tint \\ \n \tv1\n  = 1 + 2 \\\t\n;\n \u{b}int v2 \\\t\n    = \\\n \u{b}F\n    ( \n\t+ 2 ;\n\n \u{b}  3 , \\\n\u{c} 4 ) // cm\n\t;\n\n\u{b}int v3\n\u{b}= 1int v4 \\ \n\u{c} = 1 \\ \u{b}\n \t+ 2 ;\n"
+ copy "#define F(a, b) ((a) + (b))\n \tint \\ \n \tv1\n  = 1 + 2 \\\t\n;\n \u{b}int v2 \\\t\n    = \\\n \u{b}F\n    ( \n\t+ 2 ;\n\n \u{b}  3 , \\\n\u{c} 4 ) // cm\n\t;\n\n\u{b}int v3\n\u{b}\nint s3 = 3;\n= 1int\n int s2 = 2;\n v4 \\ \n\u{c} = 1 \\\n\n \tint s1 = 1;\n \u{b}\n \t+ 2 ;\n"
+JOIN5 case 2711 rotate [(63, 99), (99, 107), (107, 116)] order [1, 2, 0] mid ["\" \"", "\"  \""]:
+ new  "    auto v1 = // cm\r\n    R\"d(a  \r\n b\\)d\"  ;\r\n    auto /*c*/ v2 \r\n\u{b}v3  =  // cm\r\n\t  /*c*/ =  R\"d(a  \r\n b\\)d\" ;\r\n\r\n\u{c} autoR\"d(a  \r\n b\\)d\" ; /*b*/\r\n    int\r\n  v4 \\ \u{b}\r\n\u{c} =\r\n\u{c} 1 +2 /*c*/ ;\r\n"
+ copy "    auto\r\n    s2 = 2;\r\n    int s1 = 1; // c1\r\n    int s5 = 5;\r\n    int s4 = 4;\r\n v1 = // cm\r\n    R\"d(a  \r\n b\\)d\"  ;\r\n    auto /*c*/ v2\r\nint s3 = 3; \\\r\n\r\n \r\n\u{b}v3  =  // cm\r\n\t  /*c*/ =  R\"d(a  \r\n b\\)d\" ;\r\n\r\n\u{c}\r\n int s7 = 7; \\\r\r\n#define G6 6\r\n autoR\"d(a  \r\n b\\)d\" ; /*b*/\r\n    int\r\n  v4 \\ \u{b}\r\n\u{c} =\r\n\u{c} 1 +2 /*c*/ ;\r\n"
+JOIN5 case 2718 exchange [(0, 8), (8, 40), (40, 44)] order [2, 1, 0] mid ["\"\"", "\" \""]:
+ new  "\r\n  v1 = R\"d(a  \n b\\)d\"\r\n \t; // tail   auto  int \\ \r\n  v2 /*c*/ = 1 + 2 ;\n"
+ copy "\r\n  v1 = R\"d(a  \n b\\)d\"\r\n \t; // tail   auto  int \\ \r\n  v2 /*c*/ = 1 + 2 ;\n  int s1 = 1 + \\\n 1;\n"
+JOIN5 case 2830 exchange [(53, 87), (87, 170), (170, 178)] order [2, 1, 0] mid ["\" \"", "\" \""]:
+ new  "\tauto v1 =\r\n\tR\"d(a  \r\n b\\)d\" // cm\r\n; /*b*/\r\n\u{c} int v2v5 \\ \u{b}\r\n = R\"d(a  \r\n b\\)d\" \\\t\r\n\u{b};\r\n \tauto v4 \\ \u{b}\r\n\t= /*c*/ R\"d(a  \r\n b\\)d\"  ;     auto \\\r\n    =  1 + 2 /*c*/ ;  \tauto v3 /*c*/ \t= R\"d(a  \r\n b\\)d\" ;"
+ copy "\tauto v1 =\r\n\tR\"d(a  \r\n b\\)d\" // cm\r\n; /*b*/\r\n\u{c} int\r\nint s4 = 4;\r\n v2v5 \\ \u{b}\r\n = R\"d(a  \r\n b\\)d\" \\\t\r\n\u{b};\r\n \tauto v4 \\ \u{b}\r\n\t= /*c*/ R\"d(a  \r\n b\\)d\"  ;     auto \\\r\n    =  1 + 2 /*c*/ ;  \tauto\r\nint s6 = 6; \\\r\r\nint s5 = 5; // c5\r\nint s3 = 3;\r\nint s2 = 2; // c2\r\nint s1 = 1;\r\n v3 /*c*/ \t= R\"d(a  \r\n b\\)d\" ;"
+JOIN5 case 2876 exchange [(8, 29), (29, 32)] order [1, 0] mid ["\" \""]:
+ new  " \t\u{c} int  ;\r /*c*/ v1 = \\\t\r \u{b}1 + 2auto v2 = R\"d(a  \r b\\)d\" ;\t\r"
+ copy " \t\u{c} int  ;\r /*c*/ v1 = \\\t\r \u{b}1 +\r\n \tint s1 = 1;\r\n 2auto v2 = R\"d(a  \r b\\)d\" ;\t\r"
+JOIN5 case 2925 rotate [(6, 78), (78, 93)] order [1, 0] mid ["\"\\n\""]:
+ new  " \tautoint v3 = 1 +2 ;\n \\\t\n\u{b}v1  = R\"d(a  \n b\\)d\";\n\n\u{c} auto v2  = // cm\n\u{b}R\"d(a  \n b\\)d\" \\\t\n  ;\n \t\n"
+ copy " \tautoint\n \t/* i4 */\n \ts3 = 3;\n v3 = 1 +2 ;\n \\\n\nint s2 = 2;\t\n\u{b}v1  = R\"d(a  \n b\\)d\"\n int s1 = 1; \\ \t\n\n;\n\n\u{c} auto v2  = // cm\n\u{b}R\"d(a  \n b\\)d\" \\\t\n  ;\n \t\n"
+STAT5 duplicate (none carried) both refused: the insertion offset or an end of its bound token lies insid / a run of insertions would land inside a comment, a literal o: 2
+STAT5 duplicate (none carried) identical: 504
+STAT5 duplicate (none carried) root only refused, the edit joins a bound token: 2
+STAT5 duplicate (none carried) same up to indentation and line-ending style: 51
+STAT5 duplicate both refused: an insertion would start a line with text that then begins a / an insertion would start a line with text that then begins a: 4
+STAT5 duplicate both refused: the insertion offset or an end of its bound token lies insid / a run of insertions would land inside a comment, a literal o: 17
+STAT5 duplicate clamp refused: a copy carries the insertion from outside its range, and the: 115
+STAT5 duplicate identical: 1196
+STAT5 duplicate root only refused, the edit joins a bound token: 4
+STAT5 duplicate same up to indentation and line-ending style: 630
+STAT5 duplicate skipped: an offset inside the range: 87
+STAT5 exchange (none carried) both refused: the insertion offset or an end of its bound token lies insid / a run of insertions would land inside a comment, a literal o: 3
+STAT5 exchange (none carried) identical: 465
+STAT5 exchange (none carried) root only refused, the edit joins a bound token: 2
+STAT5 exchange (none carried) same up to indentation and line-ending style: 79
+STAT5 exchange both refused: an insertion would start a line with text that then begins a / an insertion would start a line with text that then begins a: 3
+STAT5 exchange both refused: the insertion offset or an end of its bound token lies insid / a run of insertions would land inside a comment, a literal o: 49
+STAT5 exchange clamp refused: a copy carries the insertion from outside its range, and the: 96
+STAT5 exchange identical: 941
+STAT5 exchange root only refused, the edit joins a bound token: 16
+STAT5 exchange same up to indentation and line-ending style: 756
+STAT5 exchange skipped: an offset inside the range: 81
+STAT5 into-block refused: a copy carries the insertion from outside its range, and the: 145
+STAT5 into-block refused: a run of insertions would land inside a comment, a literal o: 589
+STAT5 into-char refused: a copy carries the insertion from outside its range, and the: 145
+STAT5 into-char refused: a run of insertions would land inside a comment, a literal o: 563
+STAT5 into-define refused: a copy carries the insertion from outside its range, and the: 152
+STAT5 into-define refused: a run of insertions would land inside a preprocessing direct: 620
+STAT5 into-if refused: a copy carries the insertion from outside its range, and the: 126
+STAT5 into-if refused: a run of insertions would land inside a preprocessing direct: 588
+STAT5 into-line refused: a copy carries the insertion from outside its range, and the: 146
+STAT5 into-line refused: a run of insertions would land inside a comment, a literal o: 604
+STAT5 into-raw refused: a copy carries the insertion from outside its range, and the: 151
+STAT5 into-raw refused: a run of insertions would land inside a comment, a literal o: 631
+STAT5 into-string refused: a copy carries the insertion from outside its range, and the: 146
+STAT5 into-string refused: a run of insertions would land inside a comment, a literal o: 561
+STAT5 into-u8 refused: a copy carries the insertion from outside its range, and the: 126
+STAT5 into-u8 refused: a run of insertions would land inside a comment, a literal o: 615
+STAT5 rearrangement skipped: a copy edge in the directive line: 214
+STAT5 rearrangement skipped: a copy edge inside a splice or a CRLF: 3391
+STAT5 root refused: 7
+STAT5 rotate (none carried) both refused: the insertion offset or an end of its bound token lies insid / a run of insertions would land inside a comment, a literal o: 9
+STAT5 rotate (none carried) identical: 471
+STAT5 rotate (none carried) root only refused, the edit joins a bound token: 2
+STAT5 rotate (none carried) same up to indentation and line-ending style: 83
+STAT5 rotate both refused: an insertion would start a line with text that then begins a / an insertion would start a line with text that then begins a: 3
+STAT5 rotate both refused: the insertion offset or an end of its bound token lies insid / a run of insertions would land inside a comment, a literal o: 34
+STAT5 rotate clamp refused: a copy carries the insertion from outside its range, and the: 103
+STAT5 rotate identical: 1019
+STAT5 rotate root only refused, the edit joins a bound token: 14
+STAT5 rotate same up to indentation and line-ending style: 706
+STAT5 rotate skipped: an offset inside the range: 77
+PROBLEMS5 0
+ok
+test zzd_crossed_sides_across_copy_edge ... CROSS root: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS copy-x: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS copy-y: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS split-at-10: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+CROSS split-at-11: "int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n"
+TRAIL root: "int a;\nint g = 1;  \nint b;\n"
+TRAIL copy: "int a;\nint g = 1;  \nint b;\n"
+TRAIL copy8: "int a;\nint g = 1;  \nint b;\n"
+TRAILB root: "int a;\nint g = 1;  \nint b;\n"
+TRAILB copy9: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+TRAILB copy8: "int a;\nint g = 1;  \nint b;\n"
+ok
+test zzd_directive_found_only_with_trigraphs_off ... D5 Err("Invalid(\"sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token\")")
+ok
+test zzd_hand_shapes ... HAND h1-root: "int a; // note x\nint g = 1;\nint b;\n" spells []
+HAND h1-copy-ends-in-line-comment: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+HAND h2-root: "int a; /* note */\nint g = 1;\nint b;\n" spells []
+HAND h2-copy-ends-in-block-comment: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+HAND h2b-root: "int a;\nint g = 1;\n /* note */ int b;\n" spells []
+HAND h2b-copy-starts-in-block-comment: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+HAND h3-root: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+HAND h3-copy-of-y: ERR Invalid("sections.insertions.edits[0]: a token lies between the insertion offset and its bound token (spec/edits.md §4.2)")
+HAND h4-raw-string-then-run: "auto s = R\"(a  )\"\n+ 0\n   ; int b;\n" spells []
+HAND h5-run-before-line-comment: "int x = 1 +\n  0 +\n   // c\n  2;\n" spells []
+HAND h6-hash-in-macro-args: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+HAND h7-inside-import: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+HAND h8-0-root: "int a;\nint g = 1; \\\n\\\n\nint b;\n" spells []
+HAND h8-0-copy: "int a;\nint g = 1; \\\n\\\n\nint b;\n" spells []
+HAND h8-1-root: "int a;\nint g = 1; \\\r\n\nint b;\n" spells []
+HAND h8-1-copy: "int a;\nint g = 1; \\\r\n\nint b;\n" spells []
+HAND h8-2-root: "int a;\nint g = 1; ??/\r\n??/\n\nint b;\n" spells []
+HAND h8-2-copy: "int a;\nint g = 1; ??/\r\n??/\n\nint b;\n" spells []
+HAND h8-3-root: "int a;\nint g = 1; \\\n\\\r\n\\ \n\nint b;\n" spells []
+HAND h8-3-copy: "int a;\nint g = 1; \\\n\\\r\n\\ \n\nint b;\n" spells []
+ok
+test zzd_root_vs_copy_differential ... ROOTREF c01097 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(47, After, 0, 46, 47, "int s1 = 1; \\ \t"), (27, Before, 1, 29, 32, "#define G2 2")]
+ pre "#define F(a, b) ((a) + (b))\r\nint /*c*/ v1 \\\t\r\n=  F\r\n\u{b}(  3  , \\ \u{b}\r\n\t4  ) /*c*/ ;\r\n\r\n \u{b}auto // cm\r\n  v2 =\r\n\u{b}R\"d(a  \r\n b\\)d\" /*c*/ ;\r\n \u{b}auto v3 = \\\t\r\n\tR\"d(a  \r\n b\\)d\" ;\t\r\n"
+ROOTREF c01151 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(80, After, 0, 78, 79, "int s1 = 1 + \\\n 1;"), (80, Before, 1, 80, 81, "int s2 = 2; // t \\"), (29, Before, 2, 32, 35, "int s3 = 3; \\"), (106, Before, 1, 107, 109, "int s4 = 4;")]
+ pre "\u{c} #define F(a, b) ((a) + (b))\r\n\u{b}int \\ \r\n\u{b}v1 = \\\t\r\n \tF // cm\r\n\u{b}( \\\t\r\n\u{c} 3 /*c*/ , 4 \\ \u{b}\r\n  ) ; \u{c} auto // cm\r\nv2 =\r\n  R\"d(a  \r\n b\\)d\" ; // tail\r\n\u{c} auto v3 = \\ \r\nR\"d(a  \r\n b\\)d\"\r\n\u{c} ;"
+ROOTREF c01549 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(29, Before, 0, 33, 36, "int s1 = 1; // t \\"), (73, Before, 2, 73, 74, "int s2 = 2; ??/"), (90, Before, 0, 90, 91, "int s3 = 3;"), (90, After, 2, 89, 90, "int s4 = 4;")]
+ pre "  #define F(a, b) ((a) + (b))\r\n  int\r\n\tv1=  1 + 2 ;\r\n\r\n  int\r\n\u{c} v2  =\r\n \u{b}1\r\n  + // cm\r\n  2; // tail\r\n\u{c} int \\ \u{b}\r\nv3= 1 +\r\n\u{c} 2\r\n    ;\r\n"
+ROOTREF c01648 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(27, Before, 1, 30, 33, "s1 = 1;"), (84, Before, 2, 85, 87, "#define G2 2"), (77, Before, 0, 77, 81, "int s3 = 3;")]
+ pre "#define F(a, b) ((a) + (b))\r\n\tint // cm\r\n  v1 = \\\r\n  1+ \\\u{c}\r\n\t2\r\n \t; // tail\r\nauto\r\n  v2 =\r\n    R\"d(a  \r\n b\\)d\" ; int v3  = \\\r\n\u{c} F ( \\\r\n3 , 4\r\n\u{c} );\r\n"
+ROOTREF c02252 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(27, Before, 1, 31, 35, "int s1 = 1 + \\\n 1;"), (36, Before, 2, 36, 38, "s2 = 2;"), (36, After, 1, 31, 35, "s3 = 3;"), (80, Before, 1, 80, 81, "int s4 = 4; // c4"), (80, After, 1, 78, 79, "int s5 = 5; \\ \t")]
+ pre "#define F(a, b) ((a) + (b))\r\n \tauto v1 \\ \u{b}\r\n \u{b}= R\"d(a  \r\n b\\)d\" ;\r\n\r\n  int v2 = 1 +2  ;"
+ROOTREF c02320 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(40, Before, 1, 40, 41, "int s1 = 1; \\ \t"), (40, After, 1, 37, 39, "int s2 = 2; // t \\"), (29, Before, 0, 33, 36, "s3 = 3;"), (37, Before, 2, 37, 39, "int s4 = 4;"), (109, Before, 1, 109, 124, "int s5 = 5; // t \\")]
+ pre "  #define F(a, b) ((a) + (b))\r\n \tint v1 = 1  +\n\u{b}2 ;  \tauto v2 = R\"d(a  \n b\\)d\"  ;\r\n\r\n\tauto // cm\r\nv3 /*c*/ = R\"d(a  \r\n b\\)d\" ;\r\n"
+ROOTREF c02454 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(89, Before, 2, 90, 94, "/* i1 */"), (126, Before, 0, 127, 131, "int s2 = 2;"), (27, Before, 2, 30, 34, "#define G3 3"), (95, Before, 2, 95, 97, "int s4 = 4;")]
+ pre "#define F(a, b) ((a) + (b))\r\n\u{b}auto \\\t\r\n \u{b}v1 /*c*/ = // cm\r\n \tR\"d(a  \r\n b\\)d\" // cm\r\n \u{b};\r\n\u{b}auto v2\r\n\u{c} =\r\n \u{b}R\"d(a  \r\n b\\)d\" ;\r\n  auto\r\n\u{b}v3 = \\ \r\n    R\"d(a  \r\n b\\)d\" ;"
+ROOTREF c02557 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(28, Before, 0, 30, 34, "s1 = 1;"), (99, Before, 0, 102, 103, "int s2 = 2;"), (83, Before, 0, 83, 84, "s3 = 3;"), (35, Before, 0, 35, 37, "int s4 = 1 + \\\n 4;"), (35, After, 2, 30, 34, "int s5 = 5;")]
+ pre "\t#define F(a, b) ((a) + (b))\r\nauto v1 = R\"d(a  \r\n b\\)d\" ; // tail\n \u{b}int v2\r\n \u{b}=\r\n \u{b}1 \\\u{c}\r\n+ 2 // cm\r\n \t;\r\n"
+ROOTREF c02625 Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+ ins [(29, Before, 2, 32, 35, "int s1 = 1;"), (167, After, 2, 165, 167, "int s2 = 2; ??/"), (217, Before, 0, 217, 218, "int s3 = 3; // c3"), (87, Before, 0, 87, 89, "int s4 = 4; \\\r")]
+ pre "  #define F(a, b) ((a) + (b))\r\n\u{b}int v1 =\n \u{b}F ( \\\t\n\u{c} 3 \\\u{c}\n\u{c} , 4 \\\r\n    ) \\\r\n\t;\r\n    int v2\r\n \t= 1\n    +\r\n\t2 ; // tail\n  int \\ \u{b}\nv3 = 1 \\\n \u{b}+ 2 ; // tail\r\n  int // cm\nv4 = F // cm\r\n\u{c} (\n    3\r\n\u{c} , 4 ) ;\n\u{b}int\r\n\u{c} v5 = 1 + 2;  \r\n"
+STAT include1 identical: 2926
+STAT include1 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 49
+STAT include1 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 2
+STAT include1 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 5
+STAT include1 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 5
+STAT include1 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 1
+STAT include1 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT include2 identical: 2724
+STAT include2 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 41
+STAT include2 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 1
+STAT include2 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 5
+STAT include2 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 5
+STAT include2 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 1
+STAT include2 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 1
+STAT nest2 identical: 7945
+STAT nest2 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 98
+STAT nest2 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 201
+STAT nest2 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 57
+STAT nest2 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 135
+STAT nest2 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 53
+STAT nest2 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 103
+STAT nest2 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 34
+STAT nest2 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 63
+STAT nest2 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 8
+STAT nest2 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 31
+STAT nest2 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT nest2 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 7
+STAT nest2 refused: Invalid("sections.insertions.edits[6]: a copy carries the insertion fr: 1
+STAT nest2 refused: Invalid("sections.insertions.edits[6]: the edit is not effective: it i: 1
+STAT nest3 identical: 7479
+STAT nest3 refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 120
+STAT nest3 refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 262
+STAT nest3 refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 99
+STAT nest3 refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 227
+STAT nest3 refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 59
+STAT nest3 refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 159
+STAT nest3 refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 54
+STAT nest3 refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 90
+STAT nest3 refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 17
+STAT nest3 refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 39
+STAT nest3 refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 1
+STAT nest3 refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 13
+STAT root built: 2990
+STAT root refused: Invalid("/src/a.cc: an insertion would start a line with tex: 1
+STAT root refused: Invalid("sections.insertions.edits[0]: a preprocessing direc: 9
+STAT single identical: 16748
+STAT single refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 122
+STAT single refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 212
+STAT single refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 96
+STAT single refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 151
+STAT single refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 64
+STAT single refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 111
+STAT single refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 39
+STAT single refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 76
+STAT single refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 13
+STAT single refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 39
+STAT single refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 1
+STAT single refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 8
+STAT split identical: 7994
+STAT split refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 106
+STAT split refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 108
+STAT split refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 107
+STAT split refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 64
+STAT split refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 58
+STAT split refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 62
+STAT split refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 36
+STAT split refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 24
+STAT split refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 11
+STAT split refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 16
+STAT split refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT split refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 6
+STAT split-full identical: 2826
+STAT split-full refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 25
+STAT split-full refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 6
+STAT split-full refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 5
+STAT split-full refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 1
+STAT split-full refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 1
+STAT split-in-outer identical: 7980
+STAT split-in-outer refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 106
+STAT split-in-outer refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 114
+STAT split-in-outer refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 105
+STAT split-in-outer refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 70
+STAT split-in-outer refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 58
+STAT split-in-outer refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 64
+STAT split-in-outer refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 36
+STAT split-in-outer refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 24
+STAT split-in-outer refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 11
+STAT split-in-outer refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 17
+STAT split-in-outer refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT split-in-outer refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 7
+STAT two identical: 7535
+STAT two refused: Invalid("sections.insertions.edits[0]: a copy carries the insertion fr: 106
+STAT two refused: Invalid("sections.insertions.edits[0]: the edit is not effective: it i: 170
+STAT two refused: Invalid("sections.insertions.edits[1]: a copy carries the insertion fr: 76
+STAT two refused: Invalid("sections.insertions.edits[1]: the edit is not effective: it i: 122
+STAT two refused: Invalid("sections.insertions.edits[2]: a copy carries the insertion fr: 45
+STAT two refused: Invalid("sections.insertions.edits[2]: the edit is not effective: it i: 101
+STAT two refused: Invalid("sections.insertions.edits[3]: a copy carries the insertion fr: 20
+STAT two refused: Invalid("sections.insertions.edits[3]: the edit is not effective: it i: 66
+STAT two refused: Invalid("sections.insertions.edits[4]: a copy carries the insertion fr: 11
+STAT two refused: Invalid("sections.insertions.edits[4]: the edit is not effective: it i: 19
+STAT two refused: Invalid("sections.insertions.edits[5]: a copy carries the insertion fr: 2
+STAT two refused: Invalid("sections.insertions.edits[5]: the edit is not effective: it i: 5
+PROBLEMS 0
+ok
+test zzd_trigraph_hash_directive ... TRI ??= inside: Err("Invalid(\"sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token\")")
+TRI # inside (control): Err("Invalid(\"sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token\")")
+ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.77s
+
+DIFF exit=0

@@ -1,0 +1,14 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 1.13s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-174d/debug/deps/slip_apply-4a44d286affa9450)
+
+running 6 tests
+test compose::tests::post_max_enforced_incrementally_before_allocating_past_limit ... ok
+test fs::tests::create_compares_the_reopened_handle ... ok
+test fs::tests::create_without_a_swap ... ok
+test fs::tests::create_lstats_the_name_before_the_reopen ... ok
+test patch::tests::myers_memory_is_bounded ... ok
+test compose::tests::splice_open_matches_clang_and_kiln_readers ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+

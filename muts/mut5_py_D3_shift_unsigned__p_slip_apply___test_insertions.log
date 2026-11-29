@@ -1,0 +1,151 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 2.25s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 60 tests
+test directive_found_only_with_trigraphs_off ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test adv_consecutive_leading_insertions_in_copy_matches_root ... FAILED
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... FAILED
+test fr3_copy_starting_with_space_after_code_matches_root ... FAILED
+test fr3_directive_continuations_refused ... ok
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... ok
+test fr3_insertion_with_inner_splice ... ok
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test fr3_splice_in_macro_argument ... ok
+test fr3_runs_meeting_at_one_offset ... ok
+test fr4_crossed_sides_across_a_copy_edge_keep_the_root_order ... ok
+test fr3_splice_at_end_of_included_file ... ok
+test fr4_include_copies_keep_order_and_two_files_land_in_copy_order ... ok
+test fr4_directive_spellings_refused ... ok
+test fr4_trailing_white_space_matches_root ... FAILED
+test fr3_trigraph_splice ... ok
+test fr5_after_anchor_known_across_a_copy ... ok
+test fr5_after_insertions_bound_across_a_run_meet ... ok
+test fr5_bound_token_far_edge_inside_a_punctuator_refused ... ok
+test fr4_runs_meeting_at_a_copy_edge_variants ... ok
+test fr5_duplicate_keeps_the_copies_order ... ok
+test fr4_text_after_a_run_would_begin_a_directive_refused ... ok
+test fr5_comment_before_a_hash_and_line_start_shapes ... ok
+test fr5_bound_token_edge_inside_a_punctuator_refused ... ok
+test fr5_root_run_after_a_directive_line_refused ... ok
+test inner_copy_conjuncts ... ok
+test fr5_runs_either_side_of_a_splice_root_bytes ... ok
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test inner_copy_of_unrelated_edit_suppresses_travel ... FAILED
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... FAILED
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+test insert_rank_order ... ok
+test insert_spelled_obligation_ranges ... FAILED
+patching file a.h
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... ok
+test insert_patch_form ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test fr5_exchange_keeps_the_copies_order ... ok
+test fr4_clamp_gaps_and_insertion_gaps_refused ... FAILED
+test fr5_runs_inside_a_directive_comment_or_literal_refused ... ok
+test fr3_splice_after_last_insertion_is_closed ... ok
+test fr3_spaced_splice_is_a_splice ... ok
+test fr5_rearrangement_variants ... ok
+
+failures:
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (69014) panicked at crates/slip_apply/tests/insertions.rs:1977:5:
+assertion `left == right` failed: depth-3 obligations mismatch: "  G1;\n  G2;\n  foo + T1;\n  G1;\n  G2;\n    foo + T1;\n  G1;\n  G2;\n\t foo + T1;\nx = \\\r\n\n  G1;\n  G2;\n\t \t foo + T1;\r\n;\n  G1;\n  G2;\n\t foo + T1;\n"
+  left: [(4, 7, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (20, 22, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (28, 31, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (46, 48, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (52, 55, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (70, 72, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (84, 87, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (104, 106, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (113, 116, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (131, 133, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2))]
+ right: [(2, 5, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (20, 22, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (26, 29, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (46, 48, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (52, 55, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (70, 72, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (84, 87, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (104, 106, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (113, 116, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (131, 133, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2))]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- adv_consecutive_leading_insertions_in_copy_matches_root stdout ----
+
+thread 'adv_consecutive_leading_insertions_in_copy_matches_root' (69010) panicked at crates/slip_apply/tests/insertions.rs:2084:5:
+assertion `left == right` failed
+  left: [(8, 11, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (22, 25, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (27, 30, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (38, 40, Digest(c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3))]
+ right: [(6, 9, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (18, 21, Digest(c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1)), (24, 27, Digest(c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2)), (38, 40, Digest(c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3))]
+
+---- fr3_copy_keeps_root_order_across_clamped_offsets stdout ----
+
+thread 'fr3_copy_keeps_root_order_across_clamped_offsets' (69023) panicked at crates/slip_apply/tests/insertions.rs:2468:9:
+assertion `left == right` failed: order-1: wrap 0: obligations
+  left: [(4, 15, Digest(7171717171717171717171717171717171717171717171717171717171717171)), (17, 29, Digest(7272727272727272727272727272727272727272727272727272727272727272))]
+ right: [(2, 13, Digest(7171717171717171717171717171717171717171717171717171717171717171)), (16, 28, Digest(7272727272727272727272727272727272727272727272727272727272727272))]
+
+---- fr3_copy_starting_with_space_after_code_matches_root stdout ----
+
+thread 'fr3_copy_starting_with_space_after_code_matches_root' (69026) panicked at crates/slip_apply/tests/insertions.rs:2468:9:
+assertion `left == right` failed: at-before-copy-lo: wrap 0: obligations
+  left: [(12, 22, Digest(9292929292929292929292929292929292929292929292929292929292929292))]
+ right: [(11, 21, Digest(9292929292929292929292929292929292929292929292929292929292929292))]
+
+---- fr4_trailing_white_space_matches_root stdout ----
+
+thread 'fr4_trailing_white_space_matches_root' (69624) panicked at crates/slip_apply/tests/insertions.rs:2468:9:
+assertion `left == right` failed: trail-before: wrap 0: obligations
+  left: [(8, 18, Digest(e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6))]
+ right: [(7, 17, Digest(e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6))]
+
+---- inner_copy_of_unrelated_edit_suppresses_travel stdout ----
+
+thread 'inner_copy_of_unrelated_edit_suppresses_travel' (70108) panicked at crates/slip_apply/tests/insertions.rs:927:9:
+assertion `left == right` failed: case 28: obligations mismatch
+post="uk0 SP_M0\naa b cc;\n  ID_C3 e;\n  dd <ee\n  ID_I1\n  ID_C2\nuk0 SP_M0\n aa b\n;\ne;\n  ID_C3 e;\n  dd;\n;\nuk0 SP_M0\naa b cc;\n"
+  left: [(4, 9, Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0)), (22, 27, Digest(a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3)), (41, 46, Digest(8181818181818181818181818181818181818181818181818181818181818181)), (49, 54, Digest(a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2)), (59, 64, Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0)), (78, 83, Digest(a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3)), (99, 104, Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0))]
+ right: [(4, 9, Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0)), (21, 26, Digest(a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3)), (41, 46, Digest(8181818181818181818181818181818181818181818181818181818181818181)), (49, 54, Digest(a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2)), (59, 64, Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0)), (78, 83, Digest(a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3)), (99, 104, Digest(c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0))]
+
+---- insert_copy_indent_matches_root stdout ----
+
+thread 'insert_copy_indent_matches_root' (70140) panicked at crates/slip_apply/tests/insertions.rs:1391:5:
+assertion `left == right` failed
+  left: "\n "
+ right: "g;"
+
+---- insert_spelled_obligation_ranges stdout ----
+
+thread 'insert_spelled_obligation_ranges' (70155) panicked at crates/slip_apply/tests/insertions.rs:481:5:
+assertion `left == right` failed
+  left: ":f()"
+ right: "n::f"
+
+---- fr4_clamp_gaps_and_insertion_gaps_refused stdout ----
+
+thread 'fr4_clamp_gaps_and_insertion_gaps_refused' (69330) panicked at crates/slip_apply/tests/insertions.rs:2468:9:
+assertion `left == right` failed: blank-gap: wrap 0: obligations
+  left: [(8, 18, Digest(e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3)), (18, 28, Digest(e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4))]
+ right: [(7, 17, Digest(e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3)), (18, 28, Digest(e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4))]
+
+
+failures:
+    adv_consecutive_leading_insertions_in_copy_matches_root
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    fr3_copy_keeps_root_order_across_clamped_offsets
+    fr3_copy_starting_with_space_after_code_matches_root
+    fr4_clamp_gaps_and_insertion_gaps_refused
+    fr4_trailing_white_space_matches_root
+    inner_copy_of_unrelated_edit_suppresses_travel
+    insert_copy_indent_matches_root
+    insert_spelled_obligation_ranges
+
+test result: FAILED. 51 passed; 9 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.87s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`

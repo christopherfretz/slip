@@ -1,0 +1,255 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 1.32s
+     Running tests/zz_review174e_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174e_apply-377218e7b23c3652)
+
+running 9 tests
+test zze_copy_into_context ... RES ctx-dir-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-dir-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-line-comment: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-string: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+ok
+test zze_copy_into_directive ... RES dir-root: OK "int g = 0;\nint x = 1;\n#define M int y = 2;\nM\n" spells []
+RES dir-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES dir-copy-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES lit-comment-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+ok
+test zze_exchange_and_duplicate ... RES xchg-space: OK "int v = -\n#undef M\n#define M 1\n M;\n" spells []
+RES xchg-adjacent: OK "int v = -\n#undef M\n#define M 1\nM;\n" spells []
+RES xchg-order: OK "int v = -\nint after_minus;\nint before_M;\n M;\n" spells []
+RES xchg-ref-minus: OK "int v = -\nint after_minus;\n;\n" spells []
+RES xchg-ref-M: OK "int v =\nint before_M;\n M;\n" spells []
+RES dup-root: OK "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y = Z 0;\n" spells []
+RES dup-space: OK "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y =\n#define G 1 +\n G\n#undef G\n#define G 1 +\n G\n#undef G\n 0;\n" spells []
+ok
+test zze_f7_line_comment_trailing_blanks ... RES f7-root: OK "int a; // c\nint g = 1;  \nint b;\n" spells []
+RES f7-copy-12: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+RES f7-copy-11: ERR Invalid("sections.insertions.edits[0]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+RES f7s-root: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES f7s-copy: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+ok
+test zze_gap_edges ... RES gap-shift-after-first: OK "int v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES gap-shift-before-second: ERR validate: sections.insertions.edits[0].token: a before insertion's offset is past its bound token
+RES gap-le-after-first: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-spaceship: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-arrowstar: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-ellipsis: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-digraph-cut: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-template-gg: OK "template <class T> struct A {}; A<A<int>\n/*INS*/\n> x;\n" spells []
+RES gap-ucn-inside: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-utf8-ident: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-raw-delim: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-ucn-at7: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-ucn-at8: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-ucn-at11: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES gap-hdr-include: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES gap-hdr-has: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES gap-paste-arg: OK "#define CAT(a, b) a ## b\nint xy = 1; int v = CAT(x,\n+ 0 +\n y);\n" spells []
+ok
+test zze_line_starts ... RES ls-export-splice-import: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-export-alone: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-export-brace: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-int-module: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-module-assign: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-module-semi: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-module-dot: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-pragma-hash: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-string-digraph: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-comment-then-hash: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES ls-lcomment-hash: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES ls-import-ident: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+RES ls-import-ident-x: ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)")
+ok
+test zze_meet_across_splice_and_comment ... RES meet-splice-root: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c1: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c2: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c12: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-outer: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c1b: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-splice-c2b: OK "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-root: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c1: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c2: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c12: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-outer: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c1b: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-c2b: OK "int x = 1;\n#define G 1\n/**/\nint g = G;\nint y = 2;\n" spells []
+RES meet-blockc-sp-root: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c1: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c2: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c12: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-outer: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c1b: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+RES meet-blockc-sp-c2b: OK "int x = 1;\n#define G 1\n /**/\nint g = G;\n int y = 2;\n" spells []
+ok
+test zze_survivors ... RES e3-spliced-opener: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES e6-after-comment-hash: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES e5-before-hash: OK "int a;\nint s = 0;\n#define G 1\nint b = G;\n" spells []
+RES e5-after-at-line-start: OK "int a;\nint s = 0;\n#define G 1\nint b = G;\n" spells []
+RES e5-after-before-include: OK "int a;\nint s = 0;\n#include <cstddef>\nint b;\n" spells []
+ok
+test zze_two_files_edge ... RES twofiles-edge: OK "int p = 1;\nint after_p;\nint before_q;\n int q = 2;\n" spells []
+RES twofiles-edge-nl: OK "int p = 1;\nint after_p;\nint before_q;\nint q = 2;\n" spells []
+RES twofiles-header-includer: OK "namespace legacy {\nint f();\n}\nnamespace acme = legacy;\nusing namespace acme;\nint g = acme::f();\n" spells []
+ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/zz_review174f_apply.rs (/build/slip-helper/target-rev-174d/debug/deps/zz_review174f_apply-b38bb55e110af6e7)
+
+running 9 tests
+test zzf_line_starts_whole_tokens ... RES lsw-export-splice-import: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES lsw-export-splice-import-copy: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES lsw-export-alone: OK "int a;\nint s = 0;\n export int f();\n" spells []
+RES lsw-export-alone-copy: OK "int a;\nint s = 0;\n export int f();\n" spells []
+RES lsw-export-brace: OK "int a;\nint s = 0;\n export { int f(); }\n" spells []
+RES lsw-export-brace-copy: OK "int a;\nint s = 0;\n export { int f(); }\n" spells []
+RES lsw-int-module: OK "int a;\nint s = 0;\n int module;\n" spells []
+RES lsw-int-module-copy: OK "int a;\nint s = 0;\n int module;\n" spells []
+RES lsw-module-assign: OK "int module; int b;\nint s = 0;\n module = 1;\n" spells []
+RES lsw-module-assign-copy: OK "int module; int b;\nint s = 0;\n module = 1;\n" spells []
+RES lsw-module-semi: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES lsw-module-semi-copy: ERR Invalid("/src/a.cc: an insertion would start a line with text that then begins a directive (`#`, `%:`, `??=`, or a module or import line), which it did not before (spec/edits.md §7.1)")
+RES lsw-module-dot: OK "struct S { int x; } module; int f() { return\nint s = 0;\n module.x; }\n" spells []
+RES lsw-module-dot-copy: OK "struct S { int x; } module; int f() { return\nint s = 0;\n module.x; }\n" spells []
+RES lsw-pragma-hash: OK "int a;\nint s = 0;\n _Pragma(\"message(\\\"# x\\\")\") int b;\n" spells []
+RES lsw-pragma-hash-copy: OK "int a;\nint s = 0;\n _Pragma(\"message(\\\"# x\\\")\") int b;\n" spells []
+RES lsw-string-digraph: OK "int a; const char* s =\nint s = 0;\n \"%:x\";\n" spells []
+RES lsw-string-digraph-copy: OK "int a; const char* s =\nint s = 0;\n \"%:x\";\n" spells []
+RES lsw-import-ident: OK "int\nint s = 0;\n import; int f() { return import; }\n" spells []
+RES lsw-import-ident-copy: OK "int\nint s = 0;\n import; int f() { return import; }\n" spells []
+RES lsw-import-ident-x: OK "int import, x; int f() { return\nint s = 0;\n import\n, x; }\n" spells []
+RES lsw-import-ident-x-copy: OK "int import, x; int f() { return\nint s = 0;\n import\n, x; }\n" spells []
+ok
+test zzf_mf1_empty_gap_and_boundaries ... RES mf1-empty-root: OK "int v =\nint bA;\n A\nint aA;\nint bP;\n+\nint aP;\nint bB;\nB\nint aB;\n;\n" spells []
+ORACLE mf1-empty-identity: SAME "int v =\nint bA;\n A\nint aA;\nint bP;\n+\nint aP;\nint bB;\nB\nint aB;\n;\n"
+ORACLE mf1-empty-BPA: SAME "int v =\nint bB;\n B\nint aB;\nint bP;\n+\nint aP;\nint bA;\nA\nint aA;\n;\n"
+ORACLE mf1-empty-PAB: SAME "int v =\nint bP;\n +\nint aP;\nint bA;\nA\nint aA;\nint bB;\n B\nint aB;\n;\n"
+ORACLE mf1-empty-AA: COPY-ERR Invalid("sections.insertions.edits[4]: the edit is not effective: it is inside another edit and no copy carries it")
+  root "int v =\nint bA;\n A\nint aA;\nint bP;\n+\nint aP;\nint bA;\nA\nint aA;\n;\n"
+RES mf1-3sp-root: OK "int v = t\nint before_u;\nint after_t;\n   u;\n" spells []
+ORACLE mf1-3sp-split-lit: DIFF
+  root "int v = t\nint after_t;\nint before_u;\n   u;\n"
+  copy "int v = t\nint before_u;\nint after_t;\n   u;\n"
+RES mf1-3sp-split-lit-img: OK "int v = t\nint before_u;\nint after_t;\n   u;\n" spells []
+RES mf1-3sp-tokens-lit: OK "int v = t\nint before_u;\nint after_t;\n   u;\n" spells []
+RES mf1-3sp-split: OK "int v = t\nint before_u;\nint after_t;\n   u;\n" spells []
+ORACLE mf1-3sp-xchg: SAME "int v =\nint before_u;\n u t\nint after_t;\n;\n"
+RES mf1-bnd-root: OK "int v = t\nint after_t1;\nint after_t2;\nint before_u_far;\n /*c*/\nint after_t_far;\nint before_u;\n u;\n" spells []
+RES mf1-bnd2-root: OK "int v = t\nint after_t1;\nint after_t2;\n /*c*/\nint before_u_far;\nint before_u;\n u;\n" spells []
+ORACLE mf1-bnd2-drop: SAME "int v = t\nint after_t1;\nint after_t2;\nint before_u_far;\nint before_u;\n u;\n"
+ORACLE mf1-bnd2-drop-adj: BOTH-ERR Invalid("sections.insertions.edits[0]: the insertion offset or an end of its bound token lies inside a comment, a literal or a token (spec/edits.md §4.2)") / Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES mf1-bnd-drop-comment: ERR Invalid("sections.insertions.edits[3]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+RES mf1-bnd-xchg: ERR Invalid("sections.insertions.edits[2]: a copy carries the insertion from outside its range, and the bytes between the insertion offset and the copy's edge are not only spaces and tabs outside comments and literals (spec/edits.md §7.1)")
+ok
+test zzf_mf1_transitive_header ... ORACLE mf1-trans: SAME "int w =\nint after_eq;\nint before_B;\n B\nint after_B;\nint before_semi;\n;\n"
+ORACLE mf1-trans-spaced: SAME "int w =\nint after_eq;\nint before_B;\n  B\nint after_B;\nint before_semi;\n ;\n"
+ok
+test zzf_mf1_two_files_many_gaps ... RES mf1-2f-BDAC: OK "int w =\n#define B 2 +\n B\n#undef B\n#define D 4 +\n D\n#undef D\n#define A 1 +\n A\n#undef A\n#define C 3 +\n C\n#undef C\n 0;\n" spells []
+RES mf1-2f-ACBD-tab: OK "int w =\n#define A 1 +\n A\n#undef A\n#define C 3 +\n\tC\n#undef C\n#define B 2 +\nB\n#undef B\n#define D 4 +\n \t D\n#undef D\n 0;\n" spells []
+RES mf1-2f-adjacent: ERR Invalid("/src/main.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES mf1-2f-ranges: OK "int w =\n#define C 3 +\n C\n#undef C\n#define D 4 +\n D\n#undef D\n#define A 1 +\n A\n#undef A\n#define B 2 +\n B\n#undef B\n#define C 3 +\n C\n#undef C\n#define D 4 +\n D\n#undef D\n 0;\n" spells []
+ok
+test zzf_mf2_contexts ... RES ctx-pragma-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-pragma-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-pragma-msg-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-pragma-msg-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-error-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-error-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-warning-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-warning-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-Pragma-op-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-Pragma-op-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-Pragma-op-sp-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-Pragma-op-sp-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-include-angle-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-include-angle-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-include-quote-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-include-quote-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-has-include-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-has-include-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-if0-before: OK "static_assert(1);\nint x = 1;\n\n#if 0\nstatic_assert(1);\nint x = 1;\n#endif\n\n" spells []
+RES ctx-if0-after: OK "int x = 1;\nint q = 0;\n\n#if 0\nint x = 1;\nint q = 0;\n#endif\n\n" spells []
+RES ctx-if0-define-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-if0-define-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-if0-same-line-before: OK "static_assert(1);\nint x = 1;\n\n#if 0\nint z;\nstatic_assert(1);\n int x = 1;\n#endif\n\n" spells []
+RES ctx-if0-same-line-after: OK "int x = 1;\nint q = 0;\n\n#if 0\nint z; int x = 1;\nint q = 0;\n#endif\n\n" spells []
+RES ctx-import-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-import-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-export-import-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-export-import-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-module-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-module-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-export-module-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-export-module-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-dir-trailing-comment-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-dir-trailing-comment-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-dir-end-line-comment-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-dir-end-line-comment-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-crlf-define-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-crlf-define-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-cr-define-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-cr-define-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-line-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-line-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-ident-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-ident-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-crlf-dir-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-crlf-dir-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-crlf-dir-before-cr: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-crlf-dir-before-crlf: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-ppnum: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-raw-prefix: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-dot-digit: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES ctx-slash-star: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+ok
+test zzf_mf2_directive_line_end ... RES dle-lf-before-at-eol: OK "#define M 1 // c\nint s = 0;\nint y = M;\n" spells []
+RES dle-lf-before-at-bol: OK "#define M 1 // c\nint s = 0;\nint y = M;\n" spells []
+RES dle-lf-before-at-eol-copy: OK "#define M 1 // c\nint s = 0;\nint y = M;\n" spells []
+RES dle-crlf-before-at-eol: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES dle-crlf-before-mid-crlf: OK "#define M 1 // c\r\r\nint s = 0;\nint y = M;\r\n" spells []
+RES dle-crlf-before-at-bol: OK "#define M 1 // c\r\nint s = 0;\r\nint y = M;\r\n" spells []
+RES dle-crlf-before-at-eol-copy: ERR Invalid("sections.insertions.edits[0]: a preprocessing directive lies between the insertion offset and its bound token")
+RES dle-lf-block-before-at-eol: OK "#define M 1 /* c */\nint s = 0;\nint y = M;\n" spells []
+RES dle-lf-block-before-at-bol: OK "#define M 1 /* c */\nint s = 0;\nint y = M;\n" spells []
+RES dle-lf-block-before-at-eol-copy: OK "#define M 1 /* c */\nint s = 0;\nint y = M;\n" spells []
+RES mig-include-wrap-at-token-end: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES mig-include-wrap-at-next-bol: OK "namespace legacy {\n} namespace legacy {\n#include <cstddef>\n} namespace acme {\n}\n" spells []
+ok
+test zzf_mf2_unknown_anchor ... RES unk-no-edit: OK "int OLD = 1; int v = OLD // c\n+ 0\n;\n" spells []
+RES unk-renamed: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES unk-renamed-copy: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES unk-renamed-at-token-end: OK "int OLD = 1; int v = NEW\n+ 0\n // c\n;\n" spells []
+RES h4-shrink: OK "int a; /**/ // d\nint s = 0;\nint b;\n" spells []
+RES h4-grow: OK "int a; /* a much much much much longer comment here */ // d\nint s = 0;\nint b;\n" spells []
+RES h4-shrink-copy: OK "int a; /**/ // d\nint s = 0;\nint b;\n" spells []
+ok
+test zzf_q3_edit_level ... RES q3-join-root: OK "int a = 1, b = 2;\nint v =\n  int s = 0;\n  ab;\n" spells []
+RES q3-join-after: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES q3-edit-in-gap: OK "int a = 1, b = 2;\nint v =\n  int s = 0;\n  -a + b;\n" spells []
+RES q3-splice-cut: OK "#define M 1 + \n  2\nint s = 0;\nint y = M;\n" spells []
+RES q3-splice-cut-root: OK "#define M 1 + \\\n  2\nint s = 0;\nint y = M;\n" spells []
+RES q3-crlf-cut-root: OK "int x = 1;\r\nint s = 0;\r\nint y = 2;\r\n" spells []
+RES q3-crlf-cut: OK "int x = 1;\r\nint s = 0;\r\nint y = 2;\r\n" spells []
+RES q3-crlf-cut2: OK "int x = 1;\r\nint s = 0;\r\nint x = 1;\r\nint s = 0;\r int z;\r\n" spells []
+RES q3-dir-cut: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+RES q3-dir-cut-before: ERR Invalid("/src/a.cc: a run of insertions would land inside a preprocessing directive of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+ok
+test zzf_sf1_greater ... RES sf1-shift-after-first: OK "int v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES sf1-shift-before-rest: OK "int v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES sf1-shift-after-first-copy: OK "int v = 8 >\n/*INS*/\n> 1;\n" spells []
+RES sf1-shift-assign-after-first: OK "int v = 8; void f() { v >\n/*INS*/\n>= 1; }\n" spells []
+RES sf1-shift-assign-before-rest: OK "int v = 8; void f() { v >\n/*INS*/\n>= 1; }\n" spells []
+RES sf1-shift-assign-after-first-copy: OK "int v = 8; void f() { v >\n/*INS*/\n>= 1; }\n" spells []
+RES sf1-ge-after-first: OK "bool b = 2 >\n/*INS*/\n= 1;\n" spells []
+RES sf1-ge-before-rest: OK "bool b = 2 >\n/*INS*/\n= 1;\n" spells []
+RES sf1-ge-after-first-copy: OK "bool b = 2 >\n/*INS*/\n= 1;\n" spells []
+RES sf1-post-join-none: OK "bool c = 3 > 2;\nint v = 8 >> 1;\n" spells []
+RES sf1-post-join-gg: OK "bool c = 3\n/*INS*/\n > 2;\nint v = 8 >\n/*INS*/\n> 1;\n" spells []
+ORACLE sf1-post-join-gg-oracle: SAME "bool c = 3\n/*INS*/\n > 2;\nint v = 8 >\n/*INS*/\n> 1;\n"
+RES sf1-post-join-ge: OK "bool c = 3 >\n/*INS*/\n 2;\nint v = 8 >\n/*INS*/\n= 1;\n" spells []
+RES sf1-post-join-ident: ERR Invalid("/src/a.cc: a run of insertions would land inside a comment, a literal or a token of the post-image, which its line breaks would end or where its text would not be code (spec/edits.md §7.1)")
+ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+PROBE exit=0

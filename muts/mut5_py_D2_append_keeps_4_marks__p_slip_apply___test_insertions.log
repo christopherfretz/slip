@@ -1,0 +1,212 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-174d/crates/slip_apply)
+    Finished `test` profile [unoptimized] target(s) in 1.65s
+     Running tests/insertions.rs (/build/slip-helper/target-rev-174d/debug/deps/insertions-31e2a554894474dd)
+
+running 60 tests
+test directive_found_only_with_trigraphs_off ... ok
+test adv_cross_file_dependent_with_insertions ... ok
+test adv_cross_file_copy_splice_indent_and_inner_copy ... ok
+test adv_nested_copies_depth3_indent_splice_and_semicolon ... FAILED
+test adv_consecutive_leading_insertions_in_copy_matches_root ... FAILED
+test adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch ... ok
+test fr3_copy_cut_mid_crlf_at_both_ends ... FAILED
+test adv_line_splice_chains_macros_and_double_backslash ... ok
+test fr3_copy_keeps_root_order_across_clamped_offsets ... FAILED
+test fr3_insertion_with_inner_splice ... FAILED
+test fr3_layout_landings_refuse_insertions ... ok
+test fr3_directive_continuations_refused ... ok
+test fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own ... ok
+test fr3_runs_meeting_at_one_offset ... FAILED
+test fr3_runs_meeting_before_a_line_ending_are_one_run ... FAILED
+test fr3_spaced_splice_is_a_splice ... FAILED
+test fr3_spelled_white_space_before_a_run_stays ... ok
+test fr3_copy_starting_with_space_after_code_matches_root ... ok
+test fr4_crossed_sides_across_a_copy_edge_keep_the_root_order ... FAILED
+test fr3_splice_after_last_insertion_is_closed ... FAILED
+test fr3_splice_in_macro_argument ... ok
+test fr4_include_copies_keep_order_and_two_files_land_in_copy_order ... FAILED
+test fr4_runs_meeting_at_a_copy_edge_variants ... FAILED
+test fr4_trailing_white_space_matches_root ... ok
+test fr3_copy_from_splice_newline_matches_root ... ok
+test fr3_after_at_copy_end_before_line_end_matches_root ... ok
+test fr4_directive_spellings_refused ... ok
+test fr5_after_insertions_bound_across_a_run_meet ... FAILED
+test fr5_after_anchor_known_across_a_copy ... ok
+test fr5_duplicate_keeps_the_copies_order ... FAILED
+test fr5_exchange_keeps_the_copies_order ... FAILED
+test fr5_rearrangement_variants ... FAILED
+test fr5_bound_token_far_edge_inside_a_punctuator_refused ... ok
+test fr5_runs_either_side_of_a_splice_root_bytes ... FAILED
+test fr5_runs_inside_a_directive_comment_or_literal_refused ... FAILED
+test inner_copy_conjuncts ... ok
+test inner_copy_of_unrelated_edit_suppresses_travel ... FAILED
+test insert_after_at_edit_hi ... ok
+test insert_after_backslash_newline_splice_stays_on_own_line ... ok
+test insert_at_directive_refused ... ok
+test insert_before_after_order ... ok
+test insert_copy_chain_exceeding_post_max_rejected_before_build ... ok
+test insert_copy_indent_matches_root ... FAILED
+test insert_expansion_after_code_breaks_line ... ok
+test insert_indent_own_line ... ok
+test insert_keyed_identifier_obligation ... ok
+patching file a.h
+test insert_patch_form ... ok
+test insert_rank_order ... FAILED
+test insert_spelled_obligation_ranges ... ok
+test insert_travels_with_copy ... ok
+test zzb_dependent_landings_copy_path ... ok
+test zzb_dependent_landings_with_insertions ... ok
+test zzb_dependent_piece_in_insertion_has_no_landing ... ok
+test fr3_trigraph_splice ... ok
+test fr3_splice_at_end_of_included_file ... ok
+test fr5_root_run_after_a_directive_line_refused ... ok
+test fr5_comment_before_a_hash_and_line_start_shapes ... ok
+test fr4_text_after_a_run_would_begin_a_directive_refused ... ok
+test fr5_bound_token_edge_inside_a_punctuator_refused ... ok
+test fr4_clamp_gaps_and_insertion_gaps_refused ... ok
+
+failures:
+
+---- adv_nested_copies_depth3_indent_splice_and_semicolon stdout ----
+
+thread 'adv_nested_copies_depth3_indent_splice_and_semicolon' (61583) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- adv_consecutive_leading_insertions_in_copy_matches_root stdout ----
+
+thread 'adv_consecutive_leading_insertions_in_copy_matches_root' (61579) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr3_copy_cut_mid_crlf_at_both_ends stdout ----
+
+thread 'fr3_copy_cut_mid_crlf_at_both_ends' (61587) panicked at crates/slip_apply/tests/insertions.rs:2462:9:
+assertion `left == right` failed: mid-crlf-24: wrap 0 [(13, 25)] differs from the root
+  left: "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;int t = 0;\r\nint c = G + b + t;\r\n"
+ right: "int a = 1; \\\r\n\r\n#define G 2\r\nint b = 2;\r\nint t = 0;\r\nint c = G + b + t;\r\n"
+
+---- fr3_copy_keeps_root_order_across_clamped_offsets stdout ----
+
+thread 'fr3_copy_keeps_root_order_across_clamped_offsets' (61590) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr3_insertion_with_inner_splice stdout ----
+
+thread 'fr3_insertion_with_inner_splice' (61593) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr3_runs_meeting_at_one_offset stdout ----
+
+thread 'fr3_runs_meeting_at_one_offset' (61598) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr3_runs_meeting_before_a_line_ending_are_one_run stdout ----
+
+thread 'fr3_runs_meeting_before_a_line_ending_are_one_run' (61599) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr3_spaced_splice_is_a_splice stdout ----
+
+thread 'fr3_spaced_splice_is_a_splice' (61600) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr4_crossed_sides_across_a_copy_edge_keep_the_root_order stdout ----
+
+thread 'fr4_crossed_sides_across_a_copy_edge_keep_the_root_order' (61622) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr3_splice_after_last_insertion_is_closed stdout ----
+
+thread 'fr3_splice_after_last_insertion_is_closed' (61602) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr4_include_copies_keep_order_and_two_files_land_in_copy_order stdout ----
+
+thread 'fr4_include_copies_keep_order_and_two_files_land_in_copy_order' (61629) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr4_runs_meeting_at_a_copy_edge_variants stdout ----
+
+thread 'fr4_runs_meeting_at_a_copy_edge_variants' (61645) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr5_after_insertions_bound_across_a_run_meet stdout ----
+
+thread 'fr5_after_insertions_bound_across_a_run_meet' (61660) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr5_duplicate_keeps_the_copies_order stdout ----
+
+thread 'fr5_duplicate_keeps_the_copies_order' (61667) panicked at crates/slip_apply/tests/insertions.rs:3644:5:
+assertion `left == right` failed: dup: the copies differ from the rearranged root
+  left: "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y =\n#define G 1 +\n G#undef G#define G 1 + G#undef G 0;\n"
+ right: "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y =\n#define G 1 +\n G\n#undef G\n#define G 1 +\n G\n#undef G\n 0;\n"
+
+---- fr5_exchange_keeps_the_copies_order stdout ----
+
+thread 'fr5_exchange_keeps_the_copies_order' (61668) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- fr5_rearrangement_variants stdout ----
+
+thread 'fr5_rearrangement_variants' (61669) panicked at crates/slip_apply/tests/insertions.rs:3644:5:
+assertion `left == right` failed: rotate3: the copies differ from the rearranged root
+  left: "int v =\n#define B 2 +\n B#undef B#define C 3 + C#undef C#define A 1 + A#undef A 0;\n"
+ right: "int v =\n#define B 2 +\n B\n#undef B\n#define C 3 +\n C\n#undef C\n#define A 1 +\n A\n#undef A\n 0;\n"
+
+---- fr5_runs_either_side_of_a_splice_root_bytes stdout ----
+
+thread 'fr5_runs_either_side_of_a_splice_root_bytes' (61673) panicked at crates/slip_apply/tests/insertions.rs:2462:9:
+assertion `left == right` failed: splice-between: wrap 2 [(0, 22), (0, 10)] differs from the root
+  left: "int x = 1;\n#define G 1\n\\\nint g = G;int y = 2;\n"
+ right: "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n"
+
+---- fr5_runs_inside_a_directive_comment_or_literal_refused stdout ----
+
+thread 'fr5_runs_inside_a_directive_comment_or_literal_refused' (61674) panicked at crates/slip_apply/tests/insertions.rs:3147:26:
+join: not refused: "int\n#define X x\n X = 1;\nint\n#define X x\n X#define X xX = 2;\n"
+
+---- inner_copy_of_unrelated_edit_suppresses_travel stdout ----
+
+thread 'inner_copy_of_unrelated_edit_suppresses_travel' (61680) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- insert_copy_indent_matches_root stdout ----
+
+thread 'insert_copy_indent_matches_root' (61688) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+---- insert_rank_order stdout ----
+
+thread 'insert_rank_order' (61695) panicked at crates/slip_apply/src/compose.rs:594:5:
+every insertion ends
+
+
+failures:
+    adv_consecutive_leading_insertions_in_copy_matches_root
+    adv_nested_copies_depth3_indent_splice_and_semicolon
+    fr3_copy_cut_mid_crlf_at_both_ends
+    fr3_copy_keeps_root_order_across_clamped_offsets
+    fr3_insertion_with_inner_splice
+    fr3_runs_meeting_at_one_offset
+    fr3_runs_meeting_before_a_line_ending_are_one_run
+    fr3_spaced_splice_is_a_splice
+    fr3_splice_after_last_insertion_is_closed
+    fr4_crossed_sides_across_a_copy_edge_keep_the_root_order
+    fr4_include_copies_keep_order_and_two_files_land_in_copy_order
+    fr4_runs_meeting_at_a_copy_edge_variants
+    fr5_after_insertions_bound_across_a_run_meet
+    fr5_duplicate_keeps_the_copies_order
+    fr5_exchange_keeps_the_copies_order
+    fr5_rearrangement_variants
+    fr5_runs_either_side_of_a_splice_root_bytes
+    fr5_runs_inside_a_directive_comment_or_literal_refused
+    inner_copy_of_unrelated_edit_suppresses_travel
+    insert_copy_indent_matches_root
+    insert_rank_order
+
+test result: FAILED. 39 passed; 21 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+
+error: test failed, to rerun pass `-p slip_apply --test insertions`
+error: 1 target failed:
+    `-p slip_apply --test insertions`
