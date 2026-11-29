@@ -3,11 +3,13 @@
 //! under the walk's rules.
 
 use slip_kiln::kiln::ast::decl::{
-    DeclKind, FnStorage, FriendKind, LinkageLang, NamespaceData, TemplLinkKind, VarStorage,
+    DeclFlags, DeclKind, Defaulted, FnStorage, FriendKind, LinkageLang, NamespaceData,
+    TemplLinkKind, VarStorage,
 };
+use slip_kiln::kiln::ast::lookup::LookupFlags;
 use slip_kiln::kiln::ast::names::DeclNameView;
-use slip_kiln::kiln::ast::types::TypeView;
-use slip_kiln::kiln::ast::{DeclId, QualType};
+use slip_kiln::kiln::ast::types::{TypeFlags, TypeView};
+use slip_kiln::kiln::ast::{AnnId, AttrId, DeclId, QualType};
 use slip_model::Digest;
 use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
 
@@ -181,7 +183,11 @@ const LOCAL_ENTITY: Cause = Cause::Unaccounted("key/local");
 
 impl Walk<'_> {
     /// The entity a declaration is a declaration of: its first
-    /// declaration, and for the pattern of a template the template.
+    /// declaration, and for the pattern of a template the template. An
+    /// unchained unqualified non-template friend function inside a class
+    /// template pattern that matches a unique direct namespace-scope
+    /// function maps to that function's entity (WP-211, Q4), matching the
+    /// qualified spelling which Kiln chains directly.
     pub(crate) fn entity(&self, d: DeclId) -> DeclId {
         let ast = self.ast;
         if let Some((TemplLinkKind::Pattern, i)) = ast.templ_link(d).get()
@@ -189,7 +195,102 @@ impl Walk<'_> {
         {
             return ast.first(t.decl);
         }
-        ast.first(d)
+        let first = ast.first(d);
+        if let Some(orig) = self.matching_ns_friend_fn(first) {
+            return orig;
+        }
+        first
+    }
+
+    /// For an unchained non-template, non-dependent, non-definition friend
+    /// function declared lexically inside a templated class (where Kiln leaves
+    /// unqualified friends unchained until instantiation while chaining
+    /// qualified ones directly, `kiln_sema/src/decl.rs:5561,5620`), returns the
+    /// unique matching direct namespace-scope `Function` entity in `ctx(d)` if
+    /// one exists with compatible signature and specifiers. Fails closed
+    /// (`None`) on any mismatch, inline namespace, using-shadow, hidden friend,
+    /// trailing requires-clause, attributes, or default arguments.
+    fn matching_ns_friend_fn(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        if n.kind() != DeclKind::Function
+            || n.misc().friend() == FriendKind::None
+            || n.has(DeclFlags::INVALID)
+            || ast.latest(d) != d
+            || ast.described_template(d).is_some()
+        {
+            return None;
+        }
+        let ns = n.ctx()?;
+        if !matches!(ast.decls.get(ns).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return None;
+        }
+        let lex = ast.decls.lexical_ctx(d)?;
+        if lex == ns || ast.decls.record(lex).is_none() || !self.in_templated_class(Some(lex)) {
+            return None;
+        }
+        if ast.definition(d).is_some()
+            || ast.templates.trailing_requires.contains(d)
+            || ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).next().is_some()
+            || ast.lists.iter::<AnnId>(ast.annots.of_decl(d)).next().is_some()
+        {
+            return None;
+        }
+        let f = ast.decls.function(d)?;
+        if f.body.is_some()
+            || f.spec.is_deleted()
+            || f.spec.defaulted() != Defaulted::No
+            || f.spec.return_deduced()
+            || ast
+                .lists
+                .iter::<DeclId>(f.params)
+                .any(|p| ast.decls.param(p).is_some_and(|pd| pd.default_arg.is_some()))
+        {
+            return None;
+        }
+        let ty = n.ty()?;
+        if ast.types.flags(ty.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+            return None;
+        }
+        let canon = ast.types.canonical(ty);
+        let d_lang = self.linkage_spec(d, true).map(|(_, l)| l);
+        let mut matched: Option<DeclId> = None;
+        for (cand, lf) in ast.lookup_local(ns, n.name()).iter_with_flags() {
+            if lf.contains(LookupFlags::VIA_INLINE) || lf.contains(LookupFlags::ADL_ONLY) {
+                continue;
+            }
+            let cn = ast.decls.get(cand);
+            if cn.kind() != DeclKind::Function
+                || cn.has(DeclFlags::INVALID)
+                || !cn.ctx().is_some_and(|c| ast.first(c) == ast.first(ns))
+            {
+                continue;
+            }
+            let orig = ast.first(cand);
+            if orig == d || crate::units::pattern_friend(self, orig) {
+                continue;
+            }
+            let Some(cty) = cn.ty() else { continue };
+            if ast.types.canonical(cty) != canon {
+                continue;
+            }
+            let Some(cf) = ast.decls.function(cand) else { continue };
+            if f.spec.constexpr_kind() != cf.spec.constexpr_kind()
+                || (f.spec.is_inline() && !cf.spec.is_inline())
+                || (f.spec.storage() != FnStorage::None && f.spec.storage() != cf.spec.storage())
+            {
+                continue;
+            }
+            if self.linkage_spec(orig, true).map(|(_, l)| l) != d_lang {
+                continue;
+            }
+            match matched {
+                None => matched = Some(orig),
+                Some(prev) if prev == orig => {}
+                Some(_) => return None,
+            }
+        }
+        matched
     }
 
     /// `d` is inside a function body, an initialiser or another scope

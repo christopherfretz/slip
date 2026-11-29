@@ -379,7 +379,12 @@ pub(crate) fn begin(w: &mut Walk<'_>, e: DeclId, from: Option<DeclId>) {
     if let Some(from) = from {
         for &x in &decls {
             let mut g = Vec::new();
-            signature(w, x, true, &mut g);
+            // A friend class template's own redeclaration's head operands
+            // belong to the friend's unit (`friend_form`), not the target's
+            // (WP-211, MF-A).
+            if ledger::redeclaring_friend(ast, x).is_none() {
+                signature(w, x, true, &mut g);
+            }
             if x == from {
                 own = Some(groups.len());
             }
@@ -700,6 +705,16 @@ fn signature(w: &mut Walk<'_>, d: DeclId, params: bool, out: &mut Vec<Op>) {
 /// A default non-type argument is walked by the unit's own stream
 /// (`templ::head`).
 fn head(w: &mut Walk<'_>, l: TemplateParamListId, out: &mut Vec<Op>, depth: u32) {
+    head_with_defaults(w, l, out, depth, true);
+}
+
+fn head_with_defaults(
+    w: &mut Walk<'_>,
+    l: TemplateParamListId,
+    out: &mut Vec<Op>,
+    depth: u32,
+    scan_defaults: bool,
+) {
     if depth > MAX_DEPTH {
         return;
     }
@@ -715,12 +730,13 @@ fn head(w: &mut Walk<'_>, l: TemplateParamListId, out: &mut Vec<Op>, depth: u32)
             }
             DeclKind::TemplateTemplateParm => {
                 if let Some(inner) = ast.template_parm(p).and_then(|i| i.params) {
-                    head(w, inner, out, depth + 1);
+                    head_with_defaults(w, inner, out, depth + 1, scan_defaults);
                 }
             }
             _ => {}
         }
-        if let Some(a) = ast.templates.defaults.get(p).copied()
+        if scan_defaults
+            && let Some(a) = ast.templates.defaults.get(p).copied()
             && let ArgView::Type(t) = a.view()
         {
             scan(w, t, out, 0);
@@ -757,7 +773,24 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
             // names are written by L4's trigger T5 ([`decide`]).
         }
         FriendFormAnswer::NotCarried => out.push(Op::Unkept(FRIEND_FORM)),
-        FriendFormAnswer::None => {}
+        FriendFormAnswer::None => {
+            // An unqualified friend class template carries no friend-form row:
+            // its head is on its redeclaration (namespace template) or on the
+            // target (member template). Scan it here so written types in the
+            // head (`decltype(K)`, `Arr<K> *`) land in the friend's operand
+            // unit on both spellings, skipping defaults from the target's own
+            // declaration when `t` is not the friend's redeclaration, and
+            // skipping instantiated friends whose target is the pattern's
+            // redeclaration (WP-211, MF-A).
+            if !crate::templ::made_by_instantiation(w, d)
+                && let FriendTarget::Decl(t) = slip_kiln::written::friend_target(ast, d)
+                && ast.decls.get(t).kind() == DeclKind::ClassTemplate
+                && let Some(info) = ast.template_info(t)
+            {
+                let own_redecl = ast.decls.lexical_ctx(t) == ast.decls.lexical_ctx(d);
+                head_with_defaults(w, info.params, out, 0, own_redecl);
+            }
+        }
     }
 }
 
