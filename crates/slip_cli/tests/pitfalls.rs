@@ -852,7 +852,8 @@ impl Out {
 
 fn run_bounded(mut cmd: Command) -> Result<Out, String> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("cannot start {cmd:?}: {e}"))?;
+    let mut child = slip_exec::process::spawn_retry_etxtbsy(&mut cmd)
+        .map_err(|e| format!("cannot start {cmd:?}: {e}"))?;
     let stdout = reader(child.stdout.take().expect("piped"));
     let stderr = reader(child.stderr.take().expect("piped"));
     let status = wait_bounded(&mut child)?;
@@ -2114,16 +2115,14 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Writes an executable shell script and probes once with `--probe`,
-/// retrying `ETXTBSY` (os error 26) for up to 2 s to wait out any sibling
-/// thread's forked child that transiently inherited the write descriptor
-/// before `exec`. Once one probe succeeds, no writer can return because our
-/// descriptor is closed and opened `O_CLOEXEC`.
+/// Writes an executable shell script and probes once with `--probe` via the
+/// shared [`slip_exec::process::wait_executable`] `ETXTBSY` retry helper to
+/// wait out any sibling thread's forked child that transiently inherited the
+/// write descriptor before `exec`.
 fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     use std::io::Write as _;
     use std::os::unix::fs::PermissionsExt as _;
 
-    const ETXTBSY: i32 = 26;
     let final_path = dir.join(name);
     {
         let mut f = std::fs::File::create(&final_path).unwrap();
@@ -2131,19 +2130,10 @@ fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
         f.write_all(body.as_bytes()).unwrap();
     }
     std::fs::set_permissions(&final_path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    for _ in 0..200 {
-        match Command::new(&final_path).arg("--probe").status() {
-            Err(e) if e.raw_os_error() == Some(ETXTBSY) => {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Ok(st) => {
-                assert!(st.success(), "{}: {st}", final_path.display());
-                return final_path;
-            }
-            Err(e) => panic!("{}: {e}", final_path.display()),
-        }
-    }
-    panic!("{} stays busy (ETXTBSY)", final_path.display());
+    let st = slip_exec::process::wait_executable(&final_path)
+        .unwrap_or_else(|e| panic!("{}: {e}", final_path.display()));
+    assert!(st.success(), "{}: {st}", final_path.display());
+    final_path
 }
 
 /// WP-167 (`spec/pitfalls.md` §1, tier T2): `compile` isolates `TMPDIR`
