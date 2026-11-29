@@ -1,0 +1,1 @@
+rename n::S::g(type-parameter-0-0 &) => f

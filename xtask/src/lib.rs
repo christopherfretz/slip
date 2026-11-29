@@ -38,6 +38,7 @@ pub mod lint;
 pub mod perf;
 pub mod repo;
 pub mod slip_run;
+pub mod test_runner;
 pub mod transform;
 pub mod wp;
 

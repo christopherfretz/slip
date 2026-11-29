@@ -1,0 +1,3 @@
+changed S
+added S::<friend int ()>
+removed S::<friend A::X::operator int()>

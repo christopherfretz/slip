@@ -1,0 +1,3 @@
+changed S
+added S::<friend void (type-parameter-1-0)>
+removed S::<friend template <class> A::X::X(type-parameter-1-0)>
