@@ -176,11 +176,14 @@ fn s2_5_rule5_constexpr_calls_reach_the_depth_budget() {
 
 // H1 c, N7 of the review: under a guard deliberately too small (4 MiB), a
 // recursion the driver's stack would hold trips Kiln's guard on the
-// loading thread: a host failure, and the transform is retired.
+// loading thread: a host failure, and the transform is retired. Uses
+// `SHAPES[8]` (`nested_body`) at depth 500 (under `TEMPLATE_DEPTH = 512`) so
+// the load succeeds yet the run trips Kiln's stack guard under both
+// `opt-level = 0` and optimised Kiln profiles (`docs/wp/WP-206.md` STOP #2).
 #[test]
 fn s2_5_rule5_a_trip_in_a_run_is_a_host_failure_and_retires() {
-    let (name, body) = SHAPES[0];
-    let (k, m, retired) = outcome(name, body, 300, Some(4 << 20));
+    let (name, body) = SHAPES[8];
+    let (k, m, retired) = outcome(name, body, 500, Some(4 << 20));
     assert_eq!(k, "host-failure", "{m}");
     assert!(m.starts_with("Kiln's stack guard tripped during the run"), "{m}");
     assert!(m.contains("stack exhausted during"), "{m}");
@@ -188,12 +191,13 @@ fn s2_5_rule5_a_trip_in_a_run_is_a_host_failure_and_retires() {
 }
 
 // H1 b: a trip while compiling the transform (here `<slip/meta.h>` itself
-// under a 2 MiB guard) is the host's limit, `host-failure`, not
-// `transform-compile`.
+// under a 1 MiB guard equal to `RED_ZONE`, which trips during load under both
+// `opt-level = 0` and optimised Kiln profiles; `docs/wp/WP-206.md` STOP #2) is
+// the host's limit, `host-failure`, not `transform-compile`.
 #[test]
 fn s12_a_trip_at_load_is_the_hosts_limit() {
     let f = file("load_trip", &common::with_meta("consteval void transform() {}"));
-    let e = loading_on(&resource(), &[], &f, 2 << 20, |l| l.map(|l| l.id())).unwrap_err();
+    let e = loading_on(&resource(), &[], &f, 1 << 20, |l| l.map(|l| l.id())).unwrap_err();
     assert_eq!(e.name(), "host-failure", "{e}");
     assert!(e.to_string().contains("the host's limit"), "{e}");
 }
