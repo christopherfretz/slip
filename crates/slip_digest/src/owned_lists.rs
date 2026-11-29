@@ -121,6 +121,15 @@ fn lists_with(
         causes.push(Cause::Unaccounted("owned_lists/ownership-cycle"));
     }
 
+    // WP-106 fix round 4 (the coordinator's ruling on MF): where the walk
+    // refuses every unit of the translation unit for K1
+    // (`walk::refuse_k1_tu`), the owned lists are refused too, for the
+    // same reason: a key formed from a type Kiln K1 misread may not be the
+    // key clang's reading gives.
+    if w.holds_unqual_typeof() {
+        causes.push(crate::walk::K1_TU);
+    }
+
     w.aborts = aborts_before;
     w.owned_state.cycles = cycles_before;
     w.owned_state.query = query;

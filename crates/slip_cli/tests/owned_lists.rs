@@ -507,3 +507,70 @@ fn wp172_map_task_files_errors_and_cache() {
     let store_b = Store::open(&store_b_path, Access::Shared).unwrap();
     assert!(store_b.read_blob(&list_id).unwrap().is_some(), "store switch cleared published cache");
 }
+
+/// WP-106 fix round 4 (the coordinator's ruling on MF): a translation unit
+/// the walk refuses whole for Kiln K1 (`walk::refuse_k1_tu`) has its owned
+/// lists refused too. Here Kiln keeps only the folded `_BitInt` width (K8)
+/// and reads `__typeof_unqual__(_Atomic int)` as `_Atomic int` (K1), so the
+/// key of `shared::f` is `f(_BitInt(8))` where clang reads `f(_BitInt(9))`.
+/// The map shard of `k1.cpp` publishes no list, sets
+/// `map.owned.incomplete`, and names the K1 cause; `plain.cpp`, in the same
+/// run and the same owned directory, keeps its list.
+#[test]
+fn wp106_fr4_k1_tu_owned_lists_are_incomplete() {
+    let fx = Fixture::new("k1-tu");
+    fx.write(
+        "src/k1.cpp",
+        "#define W _BitInt(8 + __is_same(__typeof_unqual__(_Atomic int), int))\n\
+         namespace shared { W v; void f(W) {} }\n",
+    );
+    fx.write("src/plain.cpp", "namespace shared { void g() {} }\n");
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("src/k1.cpp", "clang++ -std=c++20 -c src/k1.cpp"),
+            ("src/plain.cpp", "clang++ -std=c++20 -c src/plain.cpp"),
+        ],
+    );
+    let store_path = fx.path("store");
+    let out = fx.slip(&[
+        "parse",
+        "--db",
+        db.to_str().unwrap(),
+        "--store",
+        store_path.to_str().unwrap(),
+        "--owned",
+        fx.path("src").to_str().unwrap(),
+        "-j2",
+    ]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let plan_id = parse_plan_id(&out.stdout);
+    let store = Store::open(&store_path, Access::Shared).unwrap();
+    let plan = read_plan(&store, &plan_id);
+    assert_eq!(plan.observers.len(), 2);
+    const K1: &str = "map.owned.cause.unaccounted.typeview.typeof_unqual_k1_tu";
+    let mut seen = BTreeSet::new();
+    for obs in &plan.observers {
+        let main = String::from_utf8_lossy(&obs.main.path).into_owned();
+        let shard = Shard::from_bytes(&read_shard_bytes(&store, &plan_id, obs)).unwrap();
+        assert_eq!(shard.outcome.status, Status::Ok, "{main}");
+        let counter = |name: &str| shard.counters.iter().find(|c| c.name == name).map(|c| c.value);
+        let ol = shard.owned_lists.as_ref().expect("section 43 present");
+        if main.ends_with("k1.cpp") {
+            seen.insert("k1");
+            assert!(ol.lists.is_empty(), "{main}: no list may be published: {ol:?}");
+            assert_eq!(counter("map.owned.incomplete"), Some(1), "{main}");
+            assert_eq!(counter(K1), Some(1), "{main}: {:?}", shard.counters);
+            assert_eq!(counter("map.owned.lists"), Some(0), "{main}");
+        } else {
+            seen.insert("plain");
+            assert_eq!(ol.lists.len(), 1, "{main}");
+            let raw = store.read_blob(&ol.lists[0]).unwrap().expect("list blob exists");
+            let list: OwnedList = decode_owned_list(&raw).unwrap();
+            list.validate().unwrap();
+            assert_eq!(counter("map.owned.incomplete"), None, "{main}");
+            assert_eq!(counter(K1), None, "{main}");
+        }
+    }
+    assert_eq!(seen.len(), 2);
+}
