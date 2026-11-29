@@ -598,7 +598,9 @@ fn render_mf1_twice_included_macro_header() {
 #[test]
 fn render_mf1_variants() {
     let decls = ["void sfn();", "struct Y {};", "enum E { e0 };"];
-    for (o, order) in [[0, 1, 2], [1, 2, 0], [2, 0, 1]].iter().enumerate() {
+    for (o, order) in
+        [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]].iter().enumerate()
+    {
         let mut m = String::new();
         for &i in order {
             m.push_str(&format!("#define DECL {}\n#include \"x.h\"\n#undef DECL\n", decls[i]));
@@ -704,6 +706,33 @@ fn render_mf1_second_inclusion_empty() {
         assert!(r.stays("legacy::sfn") && !r.stays("legacy::Y"), "{tag}: {}", r.summary());
         assert_eq!(r.dispositions("x.h"), [BlockDisposition::Mixed], "{tag}: {}", r.summary());
     }
+}
+
+/// One text read two ways across observers with no macro or `#include` to explain it: a
+/// TU-local `helper` first declared by a dependency in `a.cpp` (S1) and by the owned
+/// header in `b.cpp` (a mover). No wrap splits one text: `include_split`, pinned.
+#[test]
+fn render_mf1_one_text_two_readings_across_observers() {
+    let r = run(
+        "mf1_one_text_two_tus",
+        &[
+            ("h.h", "namespace legacy {\nstatic int helper() { return 1; }\nstruct Mine {};\n}\n"),
+            ("dep/d.h", "namespace legacy {\nstatic int helper();\n}\n"),
+            (
+                "a.cpp",
+                "#include \"d.h\"\n#include \"h.h\"\nint ua() { return legacy::helper(); }\n",
+            ),
+            (
+                "b.cpp",
+                "#include \"h.h\"\nint ub() { return legacy::helper(); }\n$(legacy::Mine) gm;\n",
+            ),
+        ],
+        &[("a.cpp", &[][..]), ("b.cpp", &[][..])],
+        "",
+    );
+    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
+    assert!(!r.stays("legacy::Mine"), "{}", r.summary());
+    assert_eq!(r.dispositions("h.h"), [BlockDisposition::Mixed], "{}", r.summary());
 }
 
 // ===================================================================================
