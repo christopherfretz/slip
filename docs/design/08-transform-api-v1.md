@@ -4078,6 +4078,17 @@ wave 1 is WP-174 to WP-180 (M4-F1 = 174, F2 = 175, R3a = 176, H1a =
 177, H1b = 178, VD = 179, V4 = 180). API-D1b, API-D1c and API-D4b
 were released by the coordinator after reading revision 5.
 
+**Wave 2 is cut** (2026-11-28), as work packages: API-T2 =
+[WP-198](../wp/WP-198.md), API-T3 = [WP-199](../wp/WP-199.md), API-Q1
+= [WP-200](../wp/WP-200.md), API-V2 = [WP-201](../wp/WP-201.md),
+API-V3 = [WP-202](../wp/WP-202.md), API-C1 = [WP-203](../wp/WP-203.md),
+API-F1 = [WP-204](../wp/WP-204.md), API-Q5 = [WP-205](../wp/WP-205.md).
+09's wave 2 is WP-192 to WP-197 (M4-S0 = 192, M1a = 193, M1b = 194,
+R1a = 195, R1b = 196, V1 = 197); M4-V2a-0, V3, V2a and V2b were cut
+before it (WP-187 to WP-190). Each wave-2 package's operations are a
+block of 32 from 256, in this order (API-T2 256 to 287, … API-Q5 480
+to 511), fixed by the block.
+
 **Released and held** (the coordinator's ruling on review 4). Wave 1
 is cut when this document merges: **API-T1, API-C2, API-E5**; **API-V1** when KS5 has
 been sent (it has a STOP for the non-manifest mode); **API-D1a** (with
@@ -4131,7 +4142,7 @@ declarations** (M; needs nothing; **cut now**)
   when a tree query is made (a version 0 transform pays nothing:
   counter `tree-built` is 0 for the rename suite).
 
-**API-T2. Statements as nodes** (M; needs API-T1; swaps to KR10 when it lands)
+**API-T2 ([WP-198](../wp/WP-198.md)). Statements as nodes** (M; needs API-T1; swaps to KR10 when it lands)
 - Does: the statement sort, the statement syntaxes and parts, extents
   by the interim rule of §7.5 (exact or null).
 - Tests: `statement-parts-if`, `statement-parts-loops`,
@@ -4145,7 +4156,7 @@ declarations** (M; needs nothing; **cut now**)
   guessing (it must be null there; list the shapes for KR10).
 - Cost: no per-statement allocation beyond the map entry.
 
-**API-T3. Clauses as nodes** (S; needs API-T1; swaps to KR11)
+**API-T3 ([WP-199](../wp/WP-199.md)). Clauses as nodes** (S; needs API-T1; swaps to KR11)
 - Does: the clause sort; mem-initialisers (interim extents: to the
   matching closing bracket, §7.5), base-specifiers, captures, template
   arguments and attributes as nodes with null extents until KR11,
@@ -4162,7 +4173,7 @@ declarations** (M; needs nothing; **cut now**)
 - STOP: none beyond the common ones.
 - Cost: negligible.
 
-**API-Q1. Constructions as calls; entity queries** (M; **TB** for
+**API-Q1 ([WP-200](../wp/WP-200.md)). Constructions as calls; entity queries** (M; **TB** for
 `is_dependency`, which is the trusted base's function; needs API-T1)
 - Does: §3.2 and §3.3: `calls_to` over constructions, `is_class`,
   `is_constructor`, `is_data_member`, `members_of`, `template_of`,
@@ -4215,7 +4226,7 @@ KS5 has been sent**)
   subject unit by more than a few percent (counter in the harness);
   if it does, stop and report the number.
 
-**API-V2. Assumptions, the fold under them, side effects** (M; needs API-V1,
+**API-V2 ([WP-201](../wp/WP-201.md)). Assumptions, the fold under them, side effects** (M; needs API-V1,
 API-T1; swaps the fold to KS6; **TB review** of the side-effect rule,
 which API-D4a implements a second time)
 - Does: §7.2 rules 2 to 6 with the interim fold and the side-effect
@@ -4238,7 +4249,7 @@ which API-D4a implements a second time)
 - STOP: a shape where the interim would have to guess.
 - Cost: linear in the expression; memoised per (node, assumptions).
 
-**API-V3. `access_of`** (S; needs API-T1)
+**API-V3 ([WP-202](../wp/WP-202.md)). `access_of`** (S; needs API-T1)
 - Tests: `access-read-write`, `access-compound`, `access-address`,
   `access-bind-argument`, `access-bind-return`, `access-member-call`,
   `access-capture`, `access-discarded-unevaluated`,
@@ -4250,7 +4261,7 @@ which API-D4a implements a second time)
   neighbour.
 - Cost: O(1) per call.
 
-**API-C1. Code categories, `literal`, list copies, the raw counter** (M;
+**API-C1 ([WP-203](../wp/WP-203.md)). Code categories, `literal`, list copies, the raw counter** (M;
 needs API-T1, API-V1)
 - Does: §5.1; `category_of`; `copy(owner, part)`; `counter raw-code`
   in the run output and report; the test that Slip's own examples and
@@ -4455,7 +4466,7 @@ needs API-E2b, API-C5, API-T4; attribute extents swap to KR11)
   declarator.
 - STOP: the declarator's parts are not locatable at the pin.
 
-**API-F1. Facts: declaration, boolean and set contributions, the fold**
+**API-F1 ([WP-204](../wp/WP-204.md)). Facts: declaration, boolean and set contributions, the fold**
 (M; needs nothing; **cut now**)
 - Does: §8.1 less guard-valued contributions and `sum`; a facts
   section in the shard; the streaming fold in reduce.
@@ -4534,7 +4545,7 @@ needs API-E2b, API-C5, API-T4; attribute extents swap to KR11)
   wall time separately; `prior(key_set)` is a probe per member the
   unit's key filter passes, never a scan per unit.
 
-**API-Q5. Function properties, overrides, callees as resolved** (M;
+**API-Q5 ([WP-205](../wp/WP-205.md)). Function properties, overrides, callees as resolved** (M;
 needs API-T1)
 - Does: `is_noexcept`, `is_virtual`, `is_const_member`,
   `overrides_of`, `callees_of(function)` including implicit calls.
