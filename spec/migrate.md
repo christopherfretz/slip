@@ -328,6 +328,13 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
+6. **Tie guard (`friend_first_declaration`, `09` §7 U4; WP-175 fix round 5)**:
+   after the fixed point, every `PrimaryLink` (a friend-first tie or an S7
+   link; the fold does not tell them apart) has both ends staying or both
+   moving; otherwise the fold fails closed with
+   `FoldError::FriendFirstDeclaration` (`fold: friend_first_declaration: ...`).
+   S7's iff makes this unreachable; it is the guard for a fold that would not
+   hold it.
 
 The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
 in `StaySetPart` are the stay set minus every entity that is a dependency
@@ -352,7 +359,8 @@ child.close_offset <= parent.body_hi`):
   openings (`runs` is empty).
 - **M2 (`AllStayers`)**: at least one total stayer, zero total movers, no
   skipped group in this opening or any nested opening, and not enclosed by a
-  `Mixed` opening (`runs` is empty).
+  `Mixed` opening (`runs` is empty); and every opening of a root kept whole
+  under "Empty pin sets" below.
 - **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
   and `has_skipped_group == true` (`09` §5.2), or when a nested opening holding
   stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
@@ -379,6 +387,30 @@ included inside another namespace) is not a block of the migration and has no
   on a `Mixed` block or a root `AllMovers` block -> `macro_body` recorded on
   the block's **root opening**, pinning the root opening's subtree movers and
   suppressing partial wraps along the ancestor chain (`09` §5.3).
+- **Nesting split** (one text read two ways through the nesting of openings,
+  WP-175 fix round 5): a nested or inline opening that exists in one reading
+  and not in another (`#ifdef`, `#if`, or a macro written as `namespace v2 {`
+  or as nothing), or under another name. The root opening of a file's
+  openings is flagged when, among the openings of its subtree:
+  - one member span `(lo, hi)` is a direct member of two different openings
+    and a member at that span stays; or
+  - a direct member of opening *i* lies inside the body of another opening *j*
+    (`j.body_lo <= lo && hi <= j.body_hi`, *j* the innermost such opening,
+    found as the last opening starting before `lo` or one of its ancestors),
+    and that member stays or *j*'s subtree holds a stayer.
+
+  A flagged root refuses `include_split` at `(open_offset, close_offset)`
+  pinning its subtree movers, and no block of its subtree has runs. A span
+  that every reading reads as a mover writes no wrap and does not flag.
+- **Empty pin sets.** A block-level refusal (at the block's `(open_offset,
+  close_offset)`) whose pin set is empty cannot be met by pinning. It is
+  recorded instead at the block's root opening with the root's subtree movers
+  (suppressing runs along the chain); when the root's subtree holds no mover,
+  no refusal is recorded and the root and every opening in its subtree are
+  `AllStayers`, skipped groups or not: nothing in their text changes (WP-175
+  fix round 5; for example a block whose views disagree and that holds no
+  mover, or a flagged root whose movers are pinned). So every refusal pins at
+  least one key.
 
 Pre-image file bytes are read **only** for files containing at least one `Mixed`
 block, and are mandatory for every such file (missing file bytes fail closed
