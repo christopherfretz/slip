@@ -1,2 +1,2 @@
-differs: chained rule moves acme::z() to modern while keeping acme::y() in target acme (needs `unlisted acme::z()`)
-+wide acme::z()
+differs: hand-lists-unmoved-space produced source namespace acme (relocate acme => modern) is excluded by enumeration; hand-written existing.txt lists acme::y() deliberately left behind and kept in acme
+-wide acme::y()

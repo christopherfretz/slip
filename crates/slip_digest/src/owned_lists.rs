@@ -70,13 +70,12 @@ struct SpaceAcc {
 
 /// Forms the per-file owned lists of `w`, counts unkeyed owned candidates,
 /// and collects any fail-closed causes raised during list formation
-/// (post-`Output` ownership/inclusion taints pushed to `w.taints`, unit
-/// causes, aborts, ownership cycles, or unkeyed candidates/openings).
+/// (post-`Output` ownership/inclusion taints pushed to `w.taints`, aborts,
+/// ownership cycles, or unkeyed candidates/openings).
 ///
 /// Only runs under the empty rule table (`Options::owned_lists` on). Restores
-/// `w.bytes`, `w.owned_state.query`, `w.owned_state.cycles`, `w.taints`,
-/// `w.unit.cause`, and `w.aborts` before returning so the walk's state is
-/// unchanged.
+/// `w.bytes`, `w.owned_state.query`, `w.owned_state.cycles`, `w.taints`, and
+/// `w.aborts` before returning so the walk's state is unchanged.
 pub(crate) fn lists(w: &mut Walk<'_>) -> (Vec<OwnedList>, u64, Vec<Cause>) {
     if !w.rules.is_empty() {
         return (Vec::new(), 0, Vec::new());

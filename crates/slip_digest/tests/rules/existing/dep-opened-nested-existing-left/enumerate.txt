@@ -1,2 +1,2 @@
-differs: hand-written existing.txt lists source namespace member outer::inner::x() (outer is not a rule target)
+differs: hand-lists-unmoved-space hand-written existing.txt lists source namespace member outer::inner::x() (outer is not a rule target)
 -wide outer::inner::x()

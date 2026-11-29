@@ -5350,21 +5350,9 @@ fn wp172_item9_enumerate_existing_fixtures() {
                 let enum_path = dir.join("enumerate.txt");
                 let enum_text = std::fs::read_to_string(&enum_path)
                     .map_err(|e| format!("missing enumerate.txt ({e}); actual diffs: {diffs:?}"))?;
-                let non_empty: Vec<&str> = enum_text
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
-                    .collect();
-                if non_empty.is_empty() {
-                    return Err("enumerate.txt is empty".into());
-                }
-                let first = non_empty[0];
-                if first == "same" {
-                    if !diffs.is_empty() {
-                        return Err(format!(
-                            "enumerate.txt says `same`, but coverage differs: {diffs:?}"
-                        ));
-                    }
+                let parsed = parse_enumerate_txt(&enum_text)?;
+                validate_enumerate_expect(&parsed, &diffs)?;
+                if matches!(parsed, EnumerateExpect::Same) {
                     // Re-run Side B with `gen_def` in place of `existing.txt`, and
                     // also with `gen_mem` whenever no empty-opened whole space was
                     // omitted by `--members-only` (W6).
@@ -5405,21 +5393,6 @@ fn wp172_item9_enumerate_existing_fixtures() {
                             Ok(())
                         })?;
                     }
-                } else if let Some(_reason) = first.strip_prefix("differs: ") {
-                    if diffs.is_empty() {
-                        return Err("enumerate.txt says `differs`, but coverage is `same`".into());
-                    }
-                    let want_diffs: Vec<String> =
-                        non_empty[1..].iter().map(|s| (*s).to_owned()).collect();
-                    if want_diffs != diffs {
-                        return Err(format!(
-                            "enumerate.txt differs list mismatch:\n  got:  {diffs:?}\n  want: {want_diffs:?}"
-                        ));
-                    }
-                } else {
-                    return Err(format!(
-                        "enumerate.txt first line must be `same` or `differs: <reason>`, got `{first}`"
-                    ));
                 }
                 Ok(())
             })?
@@ -5436,4 +5409,160 @@ fn wp172_item9_enumerate_existing_fixtures() {
         dirs.len(),
         failures.join("\n\n")
     );
+}
+
+/// Exact allowed reason codes for `differs: <code> <free text>` in
+/// `rules/existing/*/enumerate.txt` (`docs/wp/WP-172.md`, "Stage 2 merge").
+const ITEM9_ALLOWED_DIFFERS_CODES: &[&str] = &[
+    // Item 9's own:
+    "unlisted",
+    "moved-listed-by-mistake",
+    "local-entry-wrong-file",
+    "file-entry-does-not-cover-external",
+    "key-entry-does-not-cover-local",
+    "whole-namespace-empty",
+    "whole-namespace-receives-moved",
+    // Approved fixture artifacts:
+    "deliberately-wrong",
+    "mock-other-observer",
+    "dummy-entry",
+    "no-namespace-rule",
+    "hand-lists-unmoved-space",
+    "hand-lists-non-candidate",
+];
+
+#[derive(Debug, PartialEq, Eq)]
+enum EnumerateExpect {
+    Same,
+    Differs { code: String, diffs: Vec<String> },
+}
+
+fn parse_enumerate_txt(text: &str) -> Result<EnumerateExpect, String> {
+    let non_empty: Vec<&str> =
+        text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    if non_empty.is_empty() {
+        return Err("enumerate.txt is empty".into());
+    }
+    let first = non_empty[0];
+    if first == "same" {
+        if non_empty.len() > 1 {
+            return Err(format!(
+                "enumerate.txt says `same`, but has trailing lines: {:?}",
+                &non_empty[1..]
+            ));
+        }
+        return Ok(EnumerateExpect::Same);
+    }
+    let Some(rest) = first.strip_prefix("differs: ") else {
+        return Err(format!(
+            "enumerate.txt first line must be `same` or `differs: <code> <reason>`, got `{first}`"
+        ));
+    };
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err("enumerate.txt `differs:` is missing a reason code".into());
+    }
+    let code = rest.split_whitespace().next().unwrap_or("");
+    if !ITEM9_ALLOWED_DIFFERS_CODES.contains(&code) {
+        return Err(format!(
+            "enumerate.txt uses disallowed reason code `{code}` (allowed: {})",
+            ITEM9_ALLOWED_DIFFERS_CODES.join(", ")
+        ));
+    }
+    let diffs: Vec<String> = non_empty[1..].iter().map(|s| (*s).to_owned()).collect();
+    if diffs.is_empty() {
+        return Err(format!(
+            "enumerate.txt says `differs: {code}`, but lists no differing entries"
+        ));
+    }
+    Ok(EnumerateExpect::Differs { code: code.to_owned(), diffs })
+}
+
+fn validate_enumerate_expect(expect: &EnumerateExpect, diffs: &[String]) -> Result<(), String> {
+    match expect {
+        EnumerateExpect::Same => {
+            if !diffs.is_empty() {
+                return Err(format!("enumerate.txt says `same`, but coverage differs: {diffs:?}"));
+            }
+            Ok(())
+        }
+        EnumerateExpect::Differs { code, diffs: want_diffs } => {
+            if diffs.is_empty() {
+                return Err(format!(
+                    "enumerate.txt says `differs: {code}`, but coverage is `same`"
+                ));
+            }
+            if want_diffs != diffs {
+                return Err(format!(
+                    "enumerate.txt differs list mismatch:\n  got:  {diffs:?}\n  want: {want_diffs:?}"
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// WP-172 Stage 2 follow-up (review M1): adversarial validation of Item 9's
+/// `enumerate.txt` parser and reason-code allow-list (kills `M-reason`).
+#[test]
+fn wp172_item9_enumerate_txt_validation() {
+    // Valid `same` (with comments & blank lines).
+    assert_eq!(parse_enumerate_txt("# note\n\nsame\n").unwrap(), EnumerateExpect::Same);
+    validate_enumerate_expect(&EnumerateExpect::Same, &[]).unwrap();
+
+    // Every single approved code is accepted.
+    for &code in ITEM9_ALLOWED_DIFFERS_CODES {
+        let txt = format!("differs: {code} free text explanation\n+wide acme::x()\n");
+        let parsed = parse_enumerate_txt(&txt).unwrap_or_else(|e| panic!("code `{code}`: {e}"));
+        assert_eq!(
+            parsed,
+            EnumerateExpect::Differs {
+                code: code.to_owned(),
+                diffs: vec!["+wide acme::x()".to_owned()],
+            }
+        );
+        validate_enumerate_expect(&parsed, &["+wide acme::x()".to_owned()]).unwrap();
+    }
+
+    // Bug class 1 adversarial variants — EVERY ONE must be rejected:
+    // 1. Unknown / unapproved reason codes.
+    let err =
+        parse_enumerate_txt("differs: made-up-reason free text\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("disallowed reason code"), "{err}");
+    let err =
+        parse_enumerate_txt("differs: chained-rule-workaround foo\n+wide acme::z()\n").unwrap_err();
+    assert!(err.contains("disallowed reason code"), "{err}");
+    // Free-text-only line without a leading code (old pre-followup style).
+    let err =
+        parse_enumerate_txt("differs: chained rule moves acme::z() to modern\n+wide acme::z()\n")
+            .unwrap_err();
+    assert!(err.contains("disallowed reason code"), "{err}");
+
+    // 2. Empty or missing reason code.
+    let err = parse_enumerate_txt("differs: \n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("missing a reason code") || err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("differs:\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("differs:unlisted foo\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("   \n# only comments\n").unwrap_err();
+    assert!(err.contains("empty"), "{err}");
+
+    // 3. `same` with trailing junk on same line or extra lines below.
+    let err = parse_enumerate_txt("same extra-junk\n").unwrap_err();
+    assert!(err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("same\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("trailing lines"), "{err}");
+
+    // 4. `differs` with no entry list.
+    let err = parse_enumerate_txt("differs: unlisted no entries listed\n").unwrap_err();
+    assert!(err.contains("no differing entries"), "{err}");
+
+    // 5. `differs` whose generated coverage actually matches (`same`), and `same` that differs.
+    let exp_diff = parse_enumerate_txt("differs: unlisted x\n+wide acme::x()\n").unwrap();
+    let err = validate_enumerate_expect(&exp_diff, &[]).unwrap_err();
+    assert!(err.contains("coverage is `same`"), "{err}");
+    let err = validate_enumerate_expect(&EnumerateExpect::Same, &["+wide acme::x()".to_owned()])
+        .unwrap_err();
+    assert!(err.contains("coverage differs"), "{err}");
 }

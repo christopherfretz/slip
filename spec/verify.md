@@ -1121,19 +1121,27 @@ Line order between `existing` and `relocate` does not matter.
   (`spec/exec.md` §8.8, `slip_reduce::existing`) and unions them with any
   explicit `existing` lines in normal form (dropping entries covered by a
   whole-namespace entry) **before** resolving `created` and `kept` in
-  post-images.
+  post-images. A space whose own key a rule produces (`(to_parent, kind,
+  to_name, disc)`), and every space and entity beneath it, is not listed by
+  `enumerate` (chained and flattening namespace rules).
 - `members <entity>` names a namespace (resolved in the pre-images with no
   rules) that `enumerate` must not list whole (W5), enumerating its members
   instead. Without `enumerate` it is `Syntax` (`members without enumerate`);
-  naming a non-namespace is `Refused`; a second line for one namespace is
+  naming a non-namespace, or a namespace listed whole by (or beneath) an
+  explicit `existing` namespace, is `Refused`; a second line for one
+  namespace is `Duplicate`.
+- `unlisted <entity>` names a namespace or a direct member of a namespace
+  (resolved in the pre-images with no rules) that `enumerate` omits (for a
+  namespace, climbing to all spaces and entries beneath it; for a
+  non-namespace entity inside a namespace that would otherwise be listed
+  whole, expanding its enclosing namespace to members so only the named
+  entity is omitted). Without `enumerate` it is `Syntax` (`unlisted without
+  enumerate`); a non-namespace entity whose key's parent is not a namespace
+  (a class member, enumerator, specialisation, global-scope entity,
+  C-linkage entity, or builtin), an entity or namespace also listed by
+  `existing`, or an entity or namespace beneath a hand-written whole
+  `existing` namespace is `Refused`; a second line for one entity is
   `Duplicate`.
-- `unlisted <entity>` names an entity or a namespace (resolved in the
-  pre-images with no rules) that `enumerate` omits (for a namespace,
-  climbing to all spaces and entries beneath it; for a non-namespace entity
-  inside a namespace that would otherwise be listed whole, expanding its
-  enclosing namespace to members so only the named entity is omitted).
-  Without `enumerate` it is `Syntax` (`unlisted without enumerate`); a
-  second line for one entity is `Duplicate`.
 
 **The rule of a `relocate` line.** Let `K = (parent, kind, name, disc)` be
 the `Key` of `<entity>`, and `P'` the new parent: `root` for an empty
