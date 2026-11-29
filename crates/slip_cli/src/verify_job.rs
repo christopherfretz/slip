@@ -30,7 +30,7 @@ use slip_digest::{
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::Lookups;
-use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse};
+use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
@@ -44,8 +44,8 @@ use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
-    AtSums, CompareError, Comparison, Exemptions, at_sums, comparable, compare_groups,
-    names_changed, unverifiable, verdict, verified,
+    AtSums, CompareError, Comparison, Exemptions, at_sums, comparable,
+    compare_groups_with_alternates, names_changed, unverifiable, verdict, verified,
 };
 use slip_verify::guards::{OverlayGuard, overlay_inputs};
 
@@ -656,7 +656,9 @@ fn pre_image(
         params.image.parse(observer, Side::Pre, Phase::Map, params.pre, |input| {
             let out = digest(input, &options);
             let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
-            let comparison = compare_groups(&pre_g, &post_g, &exemptions);
+            let post_alts = post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+            let comparison =
+                compare_groups_with_alternates(&pre_g, &post_g, post_alts, &exemptions);
             let side = match &comparison {
                 Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
                     let keys = locate::wanted(&c.findings[..c.findings.len().min(limit)], locate_n);
@@ -723,6 +725,8 @@ struct Post {
     spellings: Option<(Spellings, Vec<Counter>)>,
     /// Section 33 (WP-118), when it is not empty.
     rebuilt_use: Option<RebuiltUse>,
+    /// Section 23 (WP-143 Item 5), when it is not empty.
+    surplus: Option<Vec<Surplus>>,
     /// Section 34 (WP-144), when it is not empty.
     existing_use: Option<ExistingUse>,
     /// Section 35 (WP-150 stage 2): the sorted ownership list blob ids and
@@ -740,6 +744,7 @@ impl Post {
     fn new(shard: &mut Shard, output: Output, rules_id: Digest, counted: bool) -> Post {
         let mut counters = std::mem::take(&mut shard.counters);
         counters.extend(walk_counters(&output));
+        let surplus = (!output.namespace_surplus.is_empty()).then_some(output.namespace_surplus);
         let existing_use = (!output.existing_use.is_empty()).then_some(output.existing_use);
         Post {
             counters,
@@ -766,6 +771,7 @@ impl Post {
             pre_unmarked: 0,
             spellings: None,
             rebuilt_use: None,
+            surplus,
             existing_use,
             ownership: None,
         }
@@ -803,6 +809,7 @@ impl Post {
             pre_unmarked,
             spellings,
             rebuilt_use,
+            surplus,
             existing_use,
             ownership,
         } = self;
@@ -857,6 +864,7 @@ impl Post {
         out.rule_use = rule_use;
         out.spellings = spellings;
         out.rebuilt_use = rebuilt_use;
+        out.surplus = surplus;
         out.existing_use = existing_use;
         out.ownership = ownership;
         out
@@ -1149,6 +1157,7 @@ fn without_units(d: &Digests) -> Digests {
         scheme: d.scheme,
         tu: d.tu,
         groups: d.groups.iter().map(|g| Group { units: None, ..g.clone() }).collect(),
+        alt: d.alt.clone(),
     }
 }
 
@@ -1540,7 +1549,7 @@ mod tests {
             digest: Digest([1; 32]),
             units: None,
         }];
-        Digests { scheme, tu: tu_digest(&groups), groups }
+        Digests { scheme, tu: tu_digest(&groups), groups, alt: None }
     }
 
     // §5.3 C: the reason is `digests: ` and `comparable`'s message, for
@@ -1588,7 +1597,11 @@ mod tests {
         };
         let err = compared(Err(e.clone()), &observer).unwrap_err();
         assert_eq!(err, format!("{e} (observer {}, main file /d/a\\xff.cpp)", observer.id));
-        let ok = compare_groups(&[], &[], &Exemptions::from_declared(&Declared::none()));
+        let ok = slip_verify::compare::compare_groups(
+            &[],
+            &[],
+            &Exemptions::from_declared(&Declared::none()),
+        );
         assert!(compared(ok, &observer).is_ok());
     }
 

@@ -39,33 +39,43 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
             existing:       list<KeyId>           version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
             existing_local: list<ExistingLocal>   version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
+            tokens:         list<Token>           version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+
 ExistingLocal := key: KeyId, file: bytes          canonical absolute subject path, as an `Ownership` entry is
+Token         := file: path                       post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
+                 lo:   uv                         byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
+                 hi:   uv
+                 was:  bytes                      plain identifier (`spec/edits.md` §4.2): spelling before the edit
+                 now:  bytes                      plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
 ```
 
 `kept` and `files` are version 2 of the container (WP-110); a version 1
-`DECL` is read as one with `kept`, `existing` and `existing_local` empty
-and `files` absent, and a version 1 `DECL` with a rule is refused.
-`kept`, `existing` and `existing_local` are sorted and have no duplicate,
-like the other lists. `files` is part of the rule table's identity (below).
+`DECL` is read as one with `kept`, `existing`, `existing_local` and
+`tokens` empty and `files` absent, and a version 1 `DECL` with a rule is
+refused. `kept`, `existing`, `existing_local` and `tokens` are sorted and
+have no duplicate, like the other lists. `files` is part of the rule
+table's identity (below).
 
 Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
-by `(key, file)`); a key may be in more than one of
+by `(key, file)`, `tokens` by `(file, lo)` with no shared byte); a key may be in more than one of
 the exemption lists and in `kept`. Every `KeyId` is in the key space
 of the pre-image: for an entity a rule renames, the key it had before. The
-container form is kind `DECL`, versions 1 to 4 (one required section
+container form is kind `DECL`, versions 1 to 5 (one required section
 `declared`, id 1, holding this record); its JSON rendering follows
 `spec/model.md` §10, with members `rules`, `changed`, `created`,
 `removed`, in version 2 `kept` and `files` (`null`, or `{"owned": [...],
 "readonly": [...]}`, each path in the form of `spec/model.md` §10 for
-bytes), in version 3 `"rebuilt"` inside `files`, and in version 4
-`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`). `files`
-is encoded as `opt` of the record `owned: list<bytes>, readonly:
-list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 and 4, which may
-be empty in version 4). A writer writes version 4 when `existing` or
-`existing_local` is not empty, else version 3 when `files.rebuilt` is not
-empty, else version 2; `dump` and `undump` keep a file's version, so a
-version 1, 2 or 3 file's rendering keeps its version and members.
+bytes), in version 3 `"rebuilt"` inside `files`, in version 4
+`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`), and in
+version 5 `"tokens"` (`[{"file", "lo", "hi", "was", "now"}, ...]`).
+`files` is encoded as `opt` of the record `owned: list<bytes>, readonly:
+list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 to 5, which may
+be empty in versions 4 and 5). A writer writes version 5 iff `tokens` is
+not empty (WP-154), else version 4 iff `existing` or `existing_local` is
+not empty (WP-144), else version 3 iff `files.rebuilt` is not empty
+(WP-118), else version 2; `dump` and `undump` keep a file's version, so a
+version 1, 2, 3 or 4 file's rendering keeps its version and members.
 `files`, `existing` and `existing_local` are part of the rule table's
 identity. `rules_id` is:
 
@@ -78,9 +88,17 @@ identity. `rules_id` is:
   existing_local)` when `existing` or `existing_local` is not empty
 
 (rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
-as `list<digest>`, `existing_local` as `list<ExistingLocal>`). A `DECL`
-with neither `existing` entry has the exact bytes and `rules_id` of
-version 2 or 3; a reader reads versions 1 to 3 with both lists empty.
+as `list<digest>`, `existing_local` as `list<ExistingLocal>`). `tokens`
+is not part of `rules_id` (it is not a rule); a verify shard names the
+`DECL` container it was made with (`Binding.declared`, §9.1), whose
+content id covers `tokens`. **A container with tokens is bound to one
+post-image**: each token names a byte range of a post-image file, so the
+container cannot be reused across a different post-image (on another image
+a range that does not match a dependent entry's name token is inert, never
+wrong). `tokens` does not require `rules`, `files` or `existing` to be
+present. A `DECL` with no `tokens` has the exact bytes and `rules_id` of
+version 2, 3 or 4; a reader reads versions 1 to 4 as `tokens` empty and
+versions 1 to 3 as both `existing` lists empty.
 
 **The reader's checks**, in this order, each with its message; a binary
 reader reports `Malformed` at the offset named, a JSON reader at the path
@@ -100,25 +118,26 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    `owned is empty` (at `owned`); `not a canonical absolute path`,
    `owned is not strictly ascending` (at the entry); the same two for
    `readonly`; `a readonly entry is also in owned` (at the `readonly`
-   entry); then for `rebuilt` (versions 3 and 4): the same two rows,
+   entry); then for `rebuilt` (versions 3 to 5): the same two rows,
    `a rebuilt entry is /`, `a rebuilt entry is also in owned`, `a rebuilt
    entry is also in readonly` (at the `rebuilt` entry); and (version 3
    alone) `a version 3 container has no rebuilt entry`, at the list, or
    **at the `files` tag** when a version 3 container has no `files` at
-   all (there is then no list to point at); `a version 2 container has a
-   rebuilt entry` for a value in memory written as version 2.
+   all (versions 4 and 5 may have empty `rebuilt`); `a version 2 container
+   has a rebuilt entry` for a value in memory written as version 2.
 4a. `existing` and `existing_local` (WP-144): `existing is not strictly
    ascending` (at the later key); for each entry of `existing_local`,
    `not a canonical absolute path` (at the entry's `file`) and
    `existing_local is not strictly ascending` (at the later entry);
-   `a version 4 container has no existing entry` (at `existing`, for a
-   version 4 container with both lists empty); `a version 2 container has
-   an existing entry` and `a version 3 container has an existing entry`
-   (for a value in memory checked against version 2 or 3); and `existing
-   without a namespace rule` (at `existing` or `existing_local`, when
-   either list is not empty and `rules` has no rule of kind `namespace`:
-   the lists then say nothing, and a second encoding of one meaning is
-   refused, as `files without a rule` is).
+   (version 4 alone) `a version 4 container has no existing entry` (at
+   `existing`, for a version 4 container with both lists empty; version 5
+   may have both empty); `a version 2 container has an existing entry`
+   and `a version 3 container has an existing entry` (for a value in
+   memory checked against version 2 or 3); and `existing without a
+   namespace rule` (at `existing` or `existing_local`, when either list
+   is not empty and `rules` has no rule of kind `namespace`: the lists
+   then say nothing, and a second encoding of one meaning is refused, as
+   `files without a rule` is).
 5. `a version 1 container has a rule`, at the first rule.
 6. `rules without files`, and `files without a rule`, at `files` (its
    tag byte). `files`
@@ -126,6 +145,19 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    is mapped and the files are not read (§2.1), so a second encoding of
    the empty table, with another `rules_id`, is refused rather than
    given a meaning.
+7. Each token of `tokens` in turn (version 5, WP-154 §5.1), at the
+   token (`sections.declared.tokens[i]`): `not a canonical absolute path`
+   (including `/` which is not a file); `lo is not below hi`; `was is not
+   a plain identifier`; `now is not a plain identifier`; `now is not hi -
+   lo bytes long`; `was is now`.
+8. `tokens` order and disjointness, at the later token
+   (`sections.declared.tokens[i]`): `tokens are not strictly ascending`
+   by `(file, lo)`, then `two tokens share a byte` (`prev.file == cur.file
+   && prev.hi > cur.lo`).
+9. `a version 5 container without a token`, at the `tokens` count
+   (`sections.declared.tokens`); and for a value in memory written before
+   version 5, `a container before version 5 has a token` at
+   `tokens[0]`.
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -419,26 +451,35 @@ came from, and nothing about the rest:
   questions").
   A reference from owned code to a
   namespace that has an owned and a dependency part needs no
-  declaration (`digest.md` §3.4 "A reference to a namespace", WP-141).
+  declaration (`digest.md` §3.4 "A reference to a namespace", WP-141,
+  WP-143).
   Where it finds members (a using-declaration's scope, the qualifier of
   an unresolved name or of a concept-id) it is written from the point of
   view of what it found, by the part that holds it. Where it names the
-  whole namespace (a using-directive, a namespace alias) it is compared
-  under its own key's reading. A reference that names only some of the
-  namespaces that share a key names less than the pre-image's did, and
-  differs: a nomination the pre-image had and the post-image dropped is
-  a finding whether or not a parsed lookup needs it (the edit that keeps
-  it always exists). The display name of such a using-directive says so,
-  `<using_directive legacy (the part the rule leaves)>` or `(the part
-  the rule moves)`, and `Output::namespace_parts` lists, per view key
-  whose reading is not whole, the namespaces it misses and where each is
-  first opened. *These words are provisional (the operator may reword
-  them).* Comparing a reference under its other readings (step 1a,
-  alternates) is WP-143's and not built: until then a reference that
-  now names more than the pre-image's (a `using namespace acme;` that
-  stays, where `acme` gained owned members) is compared by its own
-  key's reading alone. What stays failing closed: "Open questions",
-  "References to a namespace that two views key".
+  whole namespace (a using-directive at namespace scope, a namespace
+  alias at namespace scope) it is written with its own key's reading,
+  and each other whole reading of an owned reference is carried as an
+  **alternate** of its unit (only if every declaration that writes that
+  unit offers it, WP-143 F6) and compared by step 1a (§4). An owned
+  opening with nothing in it holds nothing and yet gives the namespace
+  its owned view (WP-143 F3): it writes no view unit and enters no
+  `E(k)`, so an observer that includes both dependencies and no owned
+  member of `acme` verifies when the edit writes both guards
+  (`namespace legacy {}` and `namespace acme {}`) before the split
+  directives (`views/f3-both-guards-no-owned-acme`), and without the
+  second guard reports `added <using_directive acme>` with an
+  informational note (`Output::namespace_openings`) to add the owned
+  opening (`views/f3-missing-second-guard`). A reference that names only
+  some of the namespaces that share a key names less than the
+  pre-image's did, and differs: a nomination the pre-image had and the
+  post-image dropped is a finding whether or not a parsed lookup needs
+  it (the edit that keeps it always exists). The display name of such a
+  using-directive says so, `<using_directive legacy (the part the rule
+  leaves)>` or `(the part the rule moves)`, and `Output::namespace_parts`
+  lists, per view key whose reading is not whole, the namespaces it
+  misses and where each is first opened. *These words are provisional
+  (the operator may reword them).* What stays failing closed: "Open
+  questions", "References to a namespace that two views key".
 - An owned declaration made through a dependency's macro
   (`LEGACY_DECLARE(Mine)` invoked in an owned file) is owned: its
   expansion location is owned, and its name `Mine` is spelled in the
@@ -1045,8 +1086,11 @@ step 0). Both must be `ok` and carry a `digests` section of the same
 shard's digests must have been computed with the rule table `rules_id`
 (§5 records it). In each of the two `digests` sections the groups must be
 strictly ascending by `(class, file)` and `tu` must be `tu_digest(groups)`
-(`digest.md` §11): §4.1 step 1 trusts `tu` and does not recompute it. The
-scheme is checked for the pre then the post image, then the other two
+(`digest.md` §11): §4.1 step 1 trusts `tu` and does not recompute it. When
+`alt` is present, its `groups` and `alternates` must be strictly ascending,
+every `AltGroupSum` must name a determinate group of `groups`, and `alt.tu`
+must be `tu_alt_digest(groups, alt.groups)` (`comparable`, WP-143). The
+scheme is checked for the pre then the post image, then the other
 conditions per image, pre first.
 
 **Units as a multiset.** The units of an image are the triples `(key,
@@ -1064,6 +1108,23 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    flag in `Dp` or in `Dq` is one finding `indeterminate`, also when the
    key has units on one side only. The key takes no further part, no
    exemption applies to it, and it is never in `used` (§6).
+1a. **Alternates** (WP-143). For each declared or `tu` group `(class,
+   file)` present in both images whose post-image group has alternates in
+   `post.alt.alternates`, let `Pg` and `Qg` be its unit sets (by `(key,
+   digest)`) in the pre and post images. An alternate `(a, b)` of that
+   group applies when `a` is a **determinate** unit of `Qg` and `b ∈ Pg`
+   (an indeterminate `a` has no alternate). Replace `Qg` with the set
+   ```
+   Qg' = (Qg − {a : a ∉ Pg and b ∈ Pg}) ∪ {b : b ∈ Pg}
+   ```
+   each unit once (flags 0 on any unit added by `b`), and form `Dq` from
+   the `Qg'` sets in place of `Qg`. Every decision reads the original
+   `Pg` and `Qg`, and the removed set `{a : a ∉ Pg}` is disjoint from the
+   added set `{b : b ∈ Pg}`, so `Qg'` is independent of the order of the
+   alternates. An alternate only acts within its own group (never against
+   a `b` in another file), never removes `a` when `a ∈ Pg` (preserving
+   C6), and adds `b` even when `a ∈ Pg` (matching C7). Steps 2 and 4 run
+   on `Dp` and this `Dq`.
 2. **By key.** For each other key `k`, let `P(k)` and `Q(k)` be the
    multisets of digests of that key in `Dp` and `Dq`, and let
    `R(k) = P(k) − Q(k)` and `A(k) = Q(k) − P(k)` be their differences as
@@ -1235,52 +1296,103 @@ The demand-independence test of `digest.md` §14 is what checks it.
 Unit lists are not normally in a shard. The comparison is carried out on
 group sums first (`digest.md` §11):
 
-1. If the two `tu` digests are equal, the unit multisets are equal, flags
-   included except bit 1, emitted unreferenced (WP-155): no digest holds
-   that bit (`digest.md` §11), so equal sums say nothing of it. That is
-   harmless: step 3 reads the mark only on a unit of a key whose units
-   differ between the images, in a group whose sum differs, and with
-   equal `tu` digests there is no such key; a unit both images have is
-   never read for its mark. If, further, no group has an indeterminate unit (every
-   `GroupSum.indeterminate` is 0), there is no finding and the observer is
-   verified.
-2. Otherwise let `G` be the groups, identified by `(class, file)`, whose
-   sum is not the same in both shards (a group present in one shard only
-   included), together with every group of either shard that has an
-   indeterminate unit. The rules of §4 are applied to the units of the
+1. If no group in either image has an indeterminate unit (every
+   `GroupSum.indeterminate` is 0), and either `pre.tu == post.tu` or
+   `post.alt` is present and `pre.tu == post.alt.tu` (`tu_alt`, WP-143),
+   there is no finding and the observer is verified (`AtSums::Equal`).
+   - Equal `tu` digests mean equal unit multisets, flags included except
+     bit 1, emitted unreferenced (WP-155): no digest holds that bit
+     (`digest.md` §11), so equal sums say nothing of it. That is
+     harmless: step 3 reads the mark only on a unit of a key whose units
+     differ between the images, in a group whose sum differs, and with
+     equal `tu` digests there is no such key; a unit both images have is
+     never read for its mark.
+   - Equal `pre.tu == post.alt.tu` means every group has the same
+     `(class, file)` in both images and, for every group, either the
+     group has an `AltGroupSum` equal to `pre`'s sum (which requires
+     `indeterminate == 0` in both images) or the group has no
+     `AltGroupSum` and its written sum equals `pre`'s sum. Because
+     `tu_alt` hashes every group of `post.groups`, `tu_alt` is never
+     accepted when any group without an alternate differs, and never when
+     any group in either image has an indeterminate unit.
+   - **Mixed per-group match (empty `G`, WP-143 Fix Round 1):** if both
+     `tu` and `tu_alt` differ (for instance, one group matches by its
+     written sum while offering a non-matching alternate — D2 — and
+     another group matches by its alternate sum — D1), step 2 below
+     checks each group individually; if no group remains in `G` (every
+     group in both images is determinate and matches either by written
+     sum or by alternate sum), `at_sums` returns `AtSums::Equal` and the
+     observer is verified. Every excluded group has `Qg' = Pg` and no
+     indeterminate unit by the proof below.
+2. Otherwise let `G` be the groups, identified by `(class, file)`, that
+   either have an indeterminate unit in either shard, or whose sum is
+   not the same in both shards and (when both shards have a single
+   determinate group for that `(class, file)`) whose post-image
+   alternate sum in `post.alt.groups`, if any, does not equal the
+   pre-image's sum (a group present in one shard only included). An
+   alternate sum is never used on a group that has an indeterminate unit
+   in either shard. When `G` is empty, step 1 applies (`AtSums::Equal`);
+   otherwise `AtSums::Differing(G)` is returned with `G` non-empty, and
+   the rules of §4 (including step 1a) are applied to the units of the
    groups of `G` alone.
 
 A group's **sum** is `(count, indeterminate, digest)`. The sums of one
 `(class, file)` are compared as a multiset, so the computation of `G`
 needs the groups in no order: a `(class, file)` present twice in one image
 only is in `G`, and the comparison of units then rejects it (§4.2). With
-equal `tu` digests `G` is the groups with an indeterminate unit. `G` is
-ascending by `(class, file)`, no two equal.
+equal `tu` (or `tu_alt`) digests `G` is the groups with an indeterminate
+unit. `G` is ascending by `(class, file)`, no two equal.
 
 Restricting to `G` is exact, not an approximation: it gives the same
 findings, the same counts and the same used exemptions as applying §4 to
 all units.
 
-- A group outside `G` has no indeterminate unit. So every indeterminate
-  unit of either image is in `G`, and the keys that steps 1 and 3 set
-  aside are the same keys.
-- A group outside `G` has the same units, with the same multiplicities, in
-  both images (§3 counts a unit once per group for this reason). For every
-  other key, leaving those groups out removes the same multiset `X` from
-  `P(k)` and from `Q(k)`, and `(P − X) − (Q − X) = P − Q`: `R(k)` and
-  `A(k)` do not change, and they are all that steps 2 and 3 look at.
-  Step 3's mark is read only on units of groups in `G` (its statement
-  says so), so it does not depend on the restriction either. A derived
-  group that holds a one-sided unit differs (its digest hashes the
-  unit's key and digest) and is in `G`: it is opened as any group that
-  differs is (WP-155).
+- A group outside `G` has no indeterminate unit in either image. So every
+  indeterminate unit of either image is in `G`, and the keys that steps 1
+  and 3 set aside are the same keys.
+- A group outside `G` has `Qg' = Pg` after step 1a (and `Vq = Vp` for a
+  derived group, which never has alternates):
+  - **Equal written sums** (`Pg = Qg`): if the group has no alternates,
+    `Qg' = Qg = Pg`. Even if it has alternates `(a, b)`, for every
+    alternate with `a ∈ Qg` and `b ∈ Pg`, since `Qg = Pg`, we have
+    `a ∈ Pg` (so `a` is not removed) and `b ∈ Qg` (so adding `b` to the
+    set `Qg` adds nothing); hence `Qg' = Qg = Pg`.
+  - **Equal alternate sum** (`Pg = alt_group_units(Qg, alts)` and
+    `indeterminate == 0`): by construction of `AltGroupSum`,
+    `Pg = (Qg − {a : (a, b) ∈ alts}) ∪ {b : (a, b) ∈ alts}`, where every
+    `(a, b) ∈ alts` has `a ∈ Qg` determinate. Hence `b ∈ Pg` holds for
+    every `(a, b) ∈ alts`. Step 1a therefore removes exactly
+    `{a : (a, b) ∈ alts and a ∉ Pg}` from `Qg` and adds `{b : (a, b) ∈ alts}`:
+    ```
+    Qg' = (Qg − {a : a ∉ Pg}) ∪ {b}
+        = (Qg − {a}) ∪ {a : a ∈ Pg} ∪ {b}
+        = alt_group_units(Qg, alts) ∪ {a : a ∈ Pg}
+        = Pg ∪ {a : a ∈ Pg}
+        = Pg
+    ```
+    (since `{a : a ∈ Pg} ⊆ Pg`). Every unit in `Qg'` equals `Pg` with
+    multiplicity 1.
+  - **Mixed group** (some alternates taken, some not, or some `b ∉ Pg`,
+    or another unit differs): neither `sum(Qg) = sum(Pg)` nor
+    `alt_sum(Qg) = sum(Pg)` holds, so the group is in `G` and its unit
+    lists are opened for step 1a.
+- Because every group outside `G` has `Qg' = Pg` (the same units, with
+  the same multiplicities, in both images; §3 counts a unit once per
+  group for this reason), leaving those groups out removes the same
+  multiset `X` from `P(k)` and from `Q(k)`, and `(P − X) − (Q − X) = P − Q`:
+  `R(k)` and `A(k)` do not change, and they are all that steps 2 and 3
+  look at. Step 3's mark is read only on units of groups in `G` (its
+  statement says so), so it does not depend on the restriction either. A
+  derived group that holds a one-sided unit differs (its digest hashes
+  the unit's key and digest) and is in `G`: it is opened as any group
+  that differs is (WP-155).
 - Step 4 looks at `R(k)` and `A(k)` of `D` and of `V`, which do not
   change either. The group shortcut cannot skip such a key: step 2 has a
-  finding for it, so a declared or `tu` group holding it differs and is
-  in `G`; and since the other image's `V` has a unit of it that this
-  image's has not, a derived group holding that unit differs too and is
-  in `G`. The derived groups of `G` are opened (their unit lists given)
-  for this as for step 3: to tell `removed` from `changed`.
+  finding for it, so a declared or `tu` group holding it has `Qg' ≠ Pg`,
+  hence is in `G`; and since the other image's `V` has a unit of it that
+  this image's has not, a derived group holding that unit differs too
+  and is in `G`. The derived groups of `G` are opened (their unit lists
+  given) for this as for step 3: to tell `removed` from `changed`.
 
 The second point is why §4 is stated on differences. A rule that asked
 "does the post-image have the key at all" would give a different answer
@@ -1343,7 +1455,15 @@ pub enum CompareError {   // every variant: { class: GroupClass, file: Vec<u8>, 
     DigestMismatch, DuplicateGroup,
 }
 pub fn compare_groups(pre: &[&Group], post: &[&Group], exemptions: &Exemptions)
-    -> Result<Comparison, CompareError>;                                   // §4, §4.2
+    -> Result<Comparison, CompareError>;                                   // §4, §4.2 (no alternates)
+pub fn compare_groups_with_alternates(
+    pre: &[&Group],
+    post: &[&Group],
+    alternates: &[Alternate],
+    exemptions: &Exemptions,
+) -> Result<Comparison, CompareError>;                                     // §4 (with step 1a), §4.2
+pub fn apply_step1a(p_units: &[Unit], q_units: &[Unit], alts: &[Alternate]) -> Vec<Unit>; // §4 step 1a on one group
+pub fn taken_alternates<'a>(pre: &Digests, post: &'a Digests) -> Vec<&'a Alternate>;      // alternates step 1a acts on
 
 pub fn names_changed(pre: &[NamesEntry], post: &[NamesEntry]) -> Vec<Digest>;      // §4.4
 pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: usize) -> Verdict;
@@ -2353,8 +2473,10 @@ say without recording where each node ends ("Open questions").
 | `derived_only_pre` | as `removed`: the derived unit's first mark, which is where its pattern is (its place, below) |
 | `derived_only_post` | as `added` |
 | `changed` of §4 step 4 (declared in one image, derived in the other) | the first mark of the declared unit in its image, and in the other image the first mark of the derived unit (where the template's pattern is); `what` empty |
-| `added` | `post`: the unit's first mark; `pre`: the empty site |
+| `added` | `post`: the unit's first mark, with `what` carrying any `Output::namespace_openings` (WP-143 F3: `add an owned opening \`namespace <name> {}\` before the directives`) or `Output::namespace_parts` (WP-141: `does not name …`) note for the unit, cut to 4096 bytes; `pre`: the empty site |
 | `indeterminate`, `derived_indeterminate` | in each image that has an indeterminate unit of the key: the unit's first mark, with `what` the cause as the walk prints it (`unsupported ExprKind/CXXReflectExpr`, `collision`, `pending stmt`); the empty site in the other |
+
+For `changed` findings on a unit with an `Output::namespace_openings` or `Output::namespace_parts` note (such as a namespace alias in A4), `where.post.what` carries that note as well (appended after `; ` if `what` is already non-empty, cut to 4096 bytes).
 
 The empty site is an empty `file`, line and column 0, an empty `node` and
 an empty `what`. A unit's first mark is the mark at offset 0. Where an
@@ -2686,13 +2808,17 @@ empty message.
 
 ## 8. What this does not show
 
-- **What a reference to a namespace names in addition** (WP-141). A
+- **What a reference to a namespace names in addition** (WP-141, WP-143). A
   rule that moves owned members into a namespace a dependency opens
   makes every reference to that namespace name both. The run shows that
   every key a pre-image reference named is still named whole, and that
   no lookup in an analysed observer changed. It does not show that a
-  lookup in code it did not analyse is unchanged by what a reference
-  names in addition; no edit could keep that. And a using-directive
+  lookup in code it did not analyse (or in a dependent template not
+  instantiated here) is unchanged by what a reference names in addition
+  (the surplus, T1 and T2); no edit could keep that. The report gives
+  an informational count per rule of those owned references, summed
+  over observers (`verified` and `mismatch`, §9.4, `surplus`), without
+  changing the verdict. And a using-directive
   written inside the moved namespace moves with it like any owned
   member: that it no longer nominates into the part the rule leaves is
   the rule's consequence, not a finding (`digest.md` §3.4, "the same
@@ -2704,6 +2830,17 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Dependent tokens not witnessed in a matched unit** (WP-154). A
+  declared `Token` (§2) excuses only the spelling of the dependent name
+  at that post-image byte range, and is vouched in an observer only when
+  every specialisation the front end records for its entry is witnessed
+  by a matched unit, no pre-image specialisation vanished, and no unit
+  writes an unexplained binding at the entry's location. An entry that is
+  not instantiated (and not covered by another observer) or is
+  outcome-only stays unverified and is reported as residue (`incomplete`
+  in the tree form), never silently `verified`. Specialisations made
+  only outside the run remain outside verification, like any template
+  instantiation.
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
@@ -2943,11 +3080,61 @@ The section is folded over this run's `verified` and `mismatch` shards
 folded observer matched are listed in the report like a `kept` key with 0
 observers and change no verdict (§9.2, §9.4).
 
-Sections of a shard of phase `verify` (`spec/model.md` §8): **24,
-`binding`**, **29, `rule_use`**, **33, `rebuilt_use`**, **34,
-`existing_use`** and **35, `ownership`**. (Ids 22, 23 and 30 are not
-assigned; 26 is `spellings`, §10.4; 25 is retired, below.)
+Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
+`surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
+`rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
+`token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
+retired, below; 30 is not assigned.)
 
+```
+TokenUse   := tokens: list<TokenSeen>       strictly ascending by `token`
+TokenSeen  := token:   uv                   index into `Declared.tokens`
+              entries: list<EntrySeen>      in the table's order; at least one
+EntrySeen  := rows:      uv                 rows of the entry that have an entity
+              known:     bool               whether the entry's before-set was found
+              vanished:  list<Gone>         sorted by (spec, name), no two equal; empty if not `known`
+              witnessed: uv                 at most `rows`
+              unrowed:   uv                 writes at the entry's name location no row explains
+              missing:   opt<Missing>       present iff the entry is outcome-only (priority order below)
+              context:   str                advisory context name, or empty
+              homes:     list<Home>         strictly ascending by (key, ordinal)
+              failed:    list<FailedRow>    in the rows' order; at most `rows`
+Gone       := spec: KeyId, name: str
+Missing    := spec: opt<KeyId>, spec_name: str, why: MissingWhy, unit: opt<KeyId>, unit_name: str
+MissingWhy := no_unit = 1 | unit_not_matched = 2 | ambiguous = 3
+            | row_vanished = 4 | no_row = 5 | unseated = 6
+Home       := key: KeyId, digest: Digest, ordinal: uv
+FailedRow  := spec: opt<KeyId>, spec_name: str, found: opt<KeyId>, name: str
+```
+
+Section **36, `token_use`** (WP-154 §5.5), in an `ok` shard of phase
+`verify` when `Declared.tokens` is not empty. Format invariants (checked
+after `ownership` in shard section order, `spec/model.md` §8): phase is
+`verify`, status is `ok`; `tokens` strictly ascending by `token`; each
+`entries` non-empty; for each entry: `vanished` empty when `known` is
+false, `vanished` strictly ascending by `(spec, name)`, `witnessed <=
+rows`, `missing` present iff the entry is outcome-only with the `why` and
+optional fields dictated by the priority order (`!vanished.is_empty()` ⇒
+`row_vanished` with `spec` present and `unit`/`unit_name` absent/empty;
+else `unrowed != 0` ⇒ `no_row` with `spec`/`spec_name` absent/empty and
+`unit` present; else `witnessed < rows` ⇒ `no_unit`/`ambiguous` with
+`unit`/`unit_name` absent/empty or `unit_not_matched` with `unit`
+present; else `!known` ⇒ `unseated` with `spec`/`spec_name`/`unit`/`unit_name`
+absent/empty; else `missing` absent), `homes` strictly ascending by
+`(key, ordinal)`, and `failed.len() <= rows`.
+
+```
+Surplus := rule: uv, references: uv
+```
+
+- `surplus` (section 23, `list<Surplus>`, WP-143 item 5) is present in
+  an `ok` shard of phase `verify` under a non-empty rule table when at
+  least one owned whole-namespace reference names a namespace with a
+  dependency part and a rule-mapped owned view (`digest.md` §3.4), and
+  absent otherwise. Invariants: non-empty; strictly ascending by `rule`;
+  each `references` ≥ 1. Folded across `verified` and `mismatch` shards
+  (checked for rule index in range on `unverifiable` shards, not folded);
+  informational only, never changing any verdict.
 - `binding` is present in every shard a verify job writes, whatever the
   parse's outcome and whatever the rules, and is taken from `Job.post`:
   M1's `slip verify` with nothing declared included, whose `declared` is
@@ -3257,7 +3444,8 @@ the M1 document. Members added, each present only when it applies:
 "overlay": <id of the OVLY container>                      for an image of the overlay form; "image" is then []
 "agreement": { "rules": <n>,                               when Declared.rules is not empty
                "stale": [ { "rule": <index>, "observer": <id>, "main": <path>, "direct": <n>, "kept_via": <n> }, … ],
-               "unused": [ <index>, … ] }
+               "unused": [ <index>, … ],
+               "surplus": [ { "rule": <index>, "references": <n>, "observers": <n> }, … ] }  /* omitted when empty; WP-143 */
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
@@ -3285,6 +3473,7 @@ image overlay <overlay id>                       in place of the `image` lines o
 agreement rules <n> stale <n> unused <n>         when there are rules; `stale <n>` counts pairs
 stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `stale: <n> more (see the report)`
 unused rule <index>
+surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0
 rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
@@ -3356,6 +3545,8 @@ impl Report {
     pub fn pre_round(&mut self, pre: u64);
     pub fn stale(&self) -> &[Stale];                       // sorted by (rule, plan position)
     pub fn unused(&self) -> Vec<u64>;
+    /// §9.4 (WP-143): informational per-rule surplus reference counts `(rule, references, observers)`, ascending by rule.
+    pub fn surplus(&self) -> Vec<(u64, u64, u64)>;
     /// §9.2: the keys of `Declared.kept` no read shard of the run has, in its order.
     pub fn unseen_kept(&self) -> Vec<Digest>;
     /// §9.2 (WP-144): the keys of `Declared.existing` no folded shard matched, in its order.
@@ -3899,10 +4090,16 @@ is pending, until Kiln records a range for it
   `profile-qualifier-overloaded` verify; and a using-directive or an
   alias that names less than the pre-image's is now a finding
   (`views/c2-central-only-acme`, `c3-central-directive-untouched`,
-  `a4-alias-both-parts-to-acme`, `a5-central-alias-untouched`). What
-  still fails closed: a directive or an alias
-  that now names more (`directive-redirected`, `alias-redirected`:
-  WP-143's alternates); a route through a using-declaration, whose shadow
+  `a4-alias-both-parts-to-acme`, `a5-central-alias-untouched`).
+  WP-143 adds alternates (§4 step 1a, §4.1 `tu_alt` and alternate group
+  sums) and F3 empty owned openings, so `directive-redirected`,
+  `alias-redirected`, the central split directive (`c1`, `c4`, `c5`,
+  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N48
+  verify without declaration. What
+  still fails closed: an alias that named both parts (`a4`, `a5`; needs
+  `changed L` today; a narrower `narrowed <alias>` form is proposed for
+  the supervisor in `spec/landed/digest/WP-143.md` §3); a route through
+  a using-declaration, whose shadow
   Kiln does not keep in a found set (the fixtures marked
   `# needs: kiln (found shadows)`); a name reached through an owned and a
   read-only directive both (`views/a1-owned-and-read-only-directive`); a
