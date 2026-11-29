@@ -98,6 +98,8 @@ pub enum FixedAs {
     T,
     /// Its key were it owned differs from its own key.
     M,
+    /// Its as-if-owned (or namespace-chain) key could not be formed (WP-150 item 9).
+    Unkeyable,
 }
 
 /// A dependency entity whose key a rule could have made, or would have
@@ -141,7 +143,7 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
     entities.sort_by_key(|&(e, _, _)| e.index());
     let mut made = Vec::new();
     let mut fixed = Vec::new();
-    let mut produced_chain: HashMap<DeclId, bool> = HashMap::new();
+    let mut produced_chain: HashMap<DeclId, ChainResult> = HashMap::new();
     for (e, id, kind) in entities {
         if !candidate(w, e, kind) {
             continue;
@@ -166,14 +168,18 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
             Some((_, k)) => Some(k),
             None => own_key(w, e),
         };
-        let as_t = own.is_some_and(|k| w.rules.produces(&k).is_some())
-            || w.owned_state
-                .ns_parents
-                .get(&e)
-                .copied()
-                .is_some_and(|ns| chain_produced(w, ns, &mut produced_chain));
-        let as_m = as_if_owned(w, e).is_some_and(|k| k != id);
-        if !as_t && !as_m {
+        let chain = w
+            .owned_state
+            .ns_parents
+            .get(&e)
+            .copied()
+            .map_or(ChainResult::NotProduced, |ns| chain_produced(w, ns, &mut produced_chain));
+        let as_t = own.as_ref().is_some_and(|k| w.rules.produces(k).is_some())
+            || chain == ChainResult::Produced;
+        let owned_view = as_if_owned(w, e);
+        let as_m = owned_view.is_some_and(|k| k != id);
+        let unkeyable = own.is_none() || owned_view.is_none() || chain == ChainResult::Unkeyable;
+        if !as_t && !as_m && !unkeyable {
             continue;
         }
         let at = first_read_only(w, e);
@@ -181,11 +187,37 @@ pub(crate) fn lists(w: &mut Walk<'_>, counting: Option<&Counting>) -> (Vec<Made>
         let through = if file.is_empty() { Vec::new() } else { through_file(w, at) };
         let name = name(w, e, kind);
         if as_t {
-            let (file, name, through) = (file.clone(), name.clone(), through.clone());
-            fixed.push(Fixed { key: id, as_: FixedAs::T, file, line, column, name, through });
+            fixed.push(Fixed {
+                key: id,
+                as_: FixedAs::T,
+                file: file.clone(),
+                line,
+                column,
+                name: name.clone(),
+                through: through.clone(),
+            });
         }
         if as_m {
-            fixed.push(Fixed { key: id, as_: FixedAs::M, file, line, column, name, through });
+            fixed.push(Fixed {
+                key: id,
+                as_: FixedAs::M,
+                file: file.clone(),
+                line,
+                column,
+                name: name.clone(),
+                through: through.clone(),
+            });
+        }
+        if unkeyable {
+            fixed.push(Fixed {
+                key: id,
+                as_: FixedAs::Unkeyable,
+                file,
+                line,
+                column,
+                name,
+                through,
+            });
         }
     }
     w.bytes = bytes;
@@ -252,34 +284,55 @@ fn post_key(w: &mut Walk<'_>, e: DeclId) -> Option<Digest> {
     Some(key.id())
 }
 
+/// Outcome of climbing a dependency entity's namespace chain for the T test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChainResult {
+    NotProduced,
+    Produced,
+    /// A namespace key along the chain could not be formed (past depth/chain limit).
+    Unkeyable,
+}
+
 /// Whether namespace `ns`, keyed in the dependency view (unmapped), or a
 /// namespace around it, has a key a rule produces; memoised in `memo`.
-fn chain_produced(w: &mut Walk<'_>, ns: DeclId, memo: &mut HashMap<DeclId, bool>) -> bool {
+fn chain_produced(
+    w: &mut Walk<'_>,
+    ns: DeclId,
+    memo: &mut HashMap<DeclId, ChainResult>,
+) -> ChainResult {
     let mut path: Vec<DeclId> = Vec::new();
     let mut seen: HashSet<DeclId> = HashSet::new();
     let mut at = Some(ns);
-    let mut found = false;
+    let mut result = ChainResult::NotProduced;
     while let Some(n) = at {
         if let Some(&r) = memo.get(&n) {
-            found = r;
+            result = r;
             break;
         }
         if !seen.insert(n) || path.len() > CHAIN_LIMIT {
+            result = ChainResult::Unkeyable;
             break;
         }
         path.push(n);
         let rep = w.representative(n);
         let key = apart(w, |w| w.compute_view_key(rep, false).ok().map(|(k, _)| k)).flatten();
-        if key.is_some_and(|k| w.rules.produces(&k).is_some()) {
-            found = true;
-            break;
+        match key {
+            Some(k) if w.rules.produces(&k).is_some() => {
+                result = ChainResult::Produced;
+                break;
+            }
+            Some(_) => {}
+            None => {
+                result = ChainResult::Unkeyable;
+                break;
+            }
         }
         at = w.owned_state.ns_parents.get(&n).copied();
     }
     for n in path {
-        memo.insert(n, found);
+        memo.insert(n, result);
     }
-    found
+    result
 }
 
 /// The declaration a fixed entry is at: the earliest of `e`'s chain not in
@@ -296,22 +349,36 @@ fn first_read_only(w: &mut Walk<'_>, e: DeclId) -> Option<DeclId> {
 }
 
 /// The subject path, line and column of `d`'s place; empty, 0, 0 if it
-/// has none.
+/// has none. Prefers the name token's spelling location when it lies in a
+/// source buffer (so a declaration whose name is spelled inside a macro body
+/// reports the macro header, matching `owned.rs`'s name-token rule — S18),
+/// falling back to the expansion location for pasted/scratch-space names.
 fn place(w: &Walk<'_>, d: Option<DeclId>) -> (Vec<u8>, u64, u64) {
     let Some(d) = d else { return (Vec::new(), 0, 0) };
-    match w.sm.line_col(w.ast.decls.get(d).loc()) {
+    let loc = w.ast.decls.get(d).loc();
+    let spelling = w.sm.spelling_loc(loc);
+    let lc =
+        if w.buffer_of(spelling).is_some() { w.sm.line_col(spelling) } else { w.sm.line_col(loc) };
+    match lc {
         Some(p) => ((w.subject_path)(p.file), u64::from(p.line), u64::from(p.col)),
         None => (Vec::new(), 0, 0),
     }
 }
 
-/// When `d`'s expansion location lies in a file that is not read-only by its
-/// own path and was entered through a read-only include chain or tainted by a
-/// skipped read-only inclusion (WP-180 S2), the subject path of the first
+/// When `d`'s reported file is not read-only by its own path and `d` was
+/// entered through a read-only include chain or tainted by a skipped
+/// read-only inclusion (WP-180 S2), the subject path of the first
 /// read-only file that cut the chain; empty otherwise.
 fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
     let Some(d) = d else { return Vec::new() };
-    let exp = w.sm.expansion_loc(w.ast.decls.get(d).loc());
+    let loc = w.ast.decls.get(d).loc();
+    let spelling = w.sm.spelling_loc(loc);
+    if let Some(sf) = w.buffer_of(spelling)
+        && w.file_read_only(sf)
+    {
+        return Vec::new();
+    }
+    let exp = w.sm.expansion_loc(loc);
     let Some(file) = w.buffer_of(exp) else { return Vec::new() };
     if w.file_read_only(file) {
         return Vec::new();

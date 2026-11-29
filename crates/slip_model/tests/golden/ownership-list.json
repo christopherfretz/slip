@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "file": "/src/own/a.h",
   "through": "",
   "made": [
@@ -46,6 +46,13 @@
       "line": 0,
       "column": 0,
       "name": "fresh::g(int)"
+    },
+    {
+      "key": "6060606060606060606060606060606060606060606060606060606060606060",
+      "as": "unkeyable",
+      "line": 7,
+      "column": 3,
+      "name": "fresh::deep::X"
     }
   ]
 }

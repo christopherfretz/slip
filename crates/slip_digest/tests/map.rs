@@ -321,6 +321,8 @@ fn s8_5_cause_counters() {
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
         skipped_group_opener: None,
+        relaxed: Vec::new(),
+        relax_missing: Vec::new(),
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();

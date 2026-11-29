@@ -140,6 +140,7 @@ fn render(w: &Walk<'_>, items: &[Item]) -> Vec<String> {
             Item::BasePath(l) => format!("bases {}", l.map_or(0, |l| w.ast.lists.get(l).len())),
             Item::Value(_) => "value".to_owned(),
             Item::String(_) => "string".to_owned(),
+            Item::EndStringCandidate(..) => "end-string".to_owned(),
             Item::Args(_) => "args".to_owned(),
             Item::Decl(_) => "decl".to_owned(),
             Item::Cause(c) => format!("cause {c}"),

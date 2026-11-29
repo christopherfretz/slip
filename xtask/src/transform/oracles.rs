@@ -45,10 +45,13 @@ pub fn run_all(
 
     if test.oracle_on(Oracle::Clang) {
         match (written, clang) {
-            (false, _) => skip(report, Oracle::Clang, not_written),
+            (false, _) if !report.clang_skipped => skip(report, Oracle::Clang, not_written),
+            (false, _) => {}
             (true, None) => {
-                report.clang_skipped = true;
-                skip(report, Oracle::Clang, "no compiler (none found, or --no-clang)");
+                if !report.clang_skipped {
+                    report.clang_skipped = true;
+                    skip(report, Oracle::Clang, "no compiler (none found, or --no-clang)");
+                }
             }
             (true, Some(c)) => failures.extend(clang_written(ctx, c, got)),
         }

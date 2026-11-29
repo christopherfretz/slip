@@ -644,6 +644,8 @@ mod tests {
             rebuilt: crate::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
             skipped_group_opener: None,
+            relaxed: Vec::new(),
+            relax_missing: Vec::new(),
         }
     }
 
@@ -727,6 +729,8 @@ mod tests {
                 rebuilt: crate::RebuiltOutput::default(),
                 existing_use: slip_model::ExistingUse::default(),
                 skipped_group_opener: None,
+                relaxed: Vec::new(),
+                relax_missing: Vec::new(),
             };
             let recs = collect(&mut w, &written, &output).expect("records");
             assert_eq!(recs.len(), 2, "{recs:#?}");

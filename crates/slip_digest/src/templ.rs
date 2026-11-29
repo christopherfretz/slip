@@ -497,7 +497,10 @@ pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         tables.oper_lookups.of(e).map(|cands| cands.iter().map(|c| c.decl).collect());
     s.opt(decls.is_some());
     if let Some(decls) = decls {
+        let start = s.as_bytes().len();
         w.write_refs_sorted(s, &decls);
+        let end = s.as_bytes().len();
+        w.relax_set_candidate(s, crate::relax::CandidateKind::OperLookup, e, start, end);
     }
     // size_of_pack_origin: ref.
     match tables.size_of_pack_origin.get(e).copied() {

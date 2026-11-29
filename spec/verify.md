@@ -517,36 +517,39 @@ came from, and nothing about the rest:
 Ownership is read from the declarations the translation unit has. An
 entity that the dependency declares only in a header this observer does
 not include is owned here; an observer that includes both sees the
-entity declared in two namespaces and reports it; if no observer
-includes both, nothing shows it (§8).
+entity declared in two namespaces and reports it. Where one observer
+reads the entity as owned (and moves it under a rule) while another
+observer of the run reads it as a dependency's, the cross-observer
+ownership fold (§9.6, WP-150) catches the disagreement and makes the run
+`not_verified`.
 
-Two holes remain where ownership reads as owned what the dependency's
-binary fixes. Each verifies wrongly today; each is pinned by a pending
-case beside the case it is the pair of. Only the second has a planned
-answer, the run-level check of WP-116 (an entity a rule renames is
-defined in an owned file by some observer). That check does not close
-the first: there owned code defines the entity (`Both`), and where no
-observer shows the dependency's reading nothing does
-(`spec/landed/verify/WP-146.md` §0.2, §3.6; WP-146's fold across
-observers needs one observer that shows it). The first has no planned
-answer ("Open questions", "A dependency's header no observer
-includes"). A former third hole — **a guard-skipped inclusion**, where
-a file entered directly first was later `#include`d by a read-only file
-and skipped by its include guard or `#pragma once` — was closed per
-translation unit by WP-180 (`spec/landed/verify/WP-180.md`) using
+Two holes remain where **no** observer of the run reads the
+dependency's declaration as a dependency's, so neither a single observer
+nor §9.6's fold sees it. Each is pinned in
+`crates/slip_cli/tests/ownership_observers.rs` (S15, S16). Only the
+second has a planned answer, the run-level check of WP-116 (an entity a
+rule renames is defined in an owned file by some observer). That check
+does not close the first: there owned code defines the entity (`Both`),
+and where no observer shows the dependency's reading nothing does
+(`spec/landed/verify/WP-146.md` §0.2, §3.6). The first has no planned
+answer ("Open questions", "A dependency's header no observer includes").
+A former third hole (S17 direct-first) — **a guard-skipped inclusion**,
+where a file entered directly first was later `#include`d by a read-only
+file and skipped by its include guard or `#pragma once` — is addressed
+per translation unit by WP-180 (`spec/landed/verify/WP-180.md`) using
 Kiln's preprocessing record inclusions table (`SkippedOnce`,
-`SkippedGuard`, body-not-read non-MI-guard re-entries, and the
-transitive closure above), with the interim fail-closed check on
-skipped conditional groups in tainted files (§9.2); both former pending
-cases (`dependency-built-against-owned-eh-direct-first`,
-`dependency-built-against-owned-type-direct-first`) now produce
-findings matching their `-through-dependency-first` pairs (plus
-interim `indeterminate <order>` on their `#ifdef POST` skipped group).
+`SkippedGuard`, and the transitive closure above), with fail-closed
+checks on skipped conditional groups (§9.2); both former pending cases
+(`dependency-built-against-owned-eh-direct-first`,
+`dependency-built-against-owned-type-direct-first`) now produce findings
+matching their `-through-dependency-first` pairs.
 
-- **Two observers.** As above: the owned declaration and the
-  dependency's are never in one translation unit
-  (`observer-includes-owned-only`, equal; its pair
-  `observer-includes-both`, a finding).
+- **A dependency header no observer includes (S15).** The dependency
+  declares the entity only in a header that **no** observer of the run
+  includes (`observer-includes-owned-only`, equal; its pair
+  `observer-includes-both`, a finding; S1–S4, S6–S10, S12, S17
+  through-first, S18, S21–S23 where another observer does include it are
+  closed by §9.6).
 - **A pasted name.** A name made by `##` from tokens of a dependency's
   body (`#define DECL_INIT() void legacy_##init();`) is spelled in
   scratch space and decided by its expansion location: owned
@@ -1245,6 +1248,29 @@ fits is `changed`, and it says the right thing: this entity is in both
 programs and is not the same.
 
 The observer is **verified** when there is no finding.
+
+**Step 2r — relaxed pairs** (WP-187). After step 1a (when present) and before
+emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
+for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
+`changed` (in `D`), each image has **exactly one unit** for `k` (multiplicity 1
+in `P(k)` and `Q(k)`, and in `R(k)` and `A(k)`, of the same `GroupClass`),
+neither image has an alternate for `k`, both units have a `RelaxedUnit`
+(`digest.md` §8.1) matching `(class, key, digest)`, their `relaxed` digests are
+equal, and every site passes, then the pair is an **accepted difference**
+recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
+finding is emitted). A site passes when its strict payloads are equal; or it is
+a set site (`keep == false`) accepted with a used namespace rule in this
+observer, each side's `payload` matching `payload_digest(count ‖ sorted,
+unique elems.ref_bytes)`, and every differing element carrying a mapped key
+outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
+true in the lacking image); or it is a string site
+accepted with a namespace rule in the declaration, equal non-empty `marks`, and
+every claim holding in both parses of this observer. If every site passes yet
+no site's strict payloads differ, the strict digests could not have differed
+and comparison fails with `CompareError::RelaxedNoSiteDiff`. `verdict` ignores
+`Comparison::accepted`, as it ignores `notes`. Step 4, `removed`, `added`,
+`indeterminate`, the one-sided derived rules, and §4.1 (`G` computed from
+strict sums) are untouched.
 
 **Why a derived unit on one side only is not a difference, unless it is
 emitted.** A derived unit exists because something demanded it
@@ -2751,7 +2777,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
-| `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped` | ownership record counts for section 35 (`model.md` §8.9, WP-150 stage 2): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, and `Fixed` display names clipped to at most 4096 bytes; all five emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
+| `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
+| `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the eight by kind always (the job writes them with
@@ -2889,16 +2916,18 @@ empty message.
   What remains outside is the first point above: a declaration in a file
   that no observer of the run reads.
 - **What a dependency declares where no observer looks.** Ownership is
-  read from the declarations an observer has (§2.1). An owned
-  declaration of an entity that the dependency also declares, in a
-  header that no observer includes together with the owned one, is
-  moved as owned, and the dependency's binary keeps the old name. One
-  more form of the same thing (§2.1, the two holes): a name a
-  dependency macro makes by `##` (`#define DECL_INIT() void
-  legacy_##init();`, invoked in owned code), which is owned. WP-116's
-  run-level check is to close the second only (§2.1). (A guard-skipped
-  read-only inclusion of an owned header is closed per observer by
-  §2.1, WP-180.)
+  read from the declarations an observer has (§2.1). Where one observer
+  of the run reads an entity as owned and moves it while another observer
+  of the run reads it as a dependency's, §9.6 (WP-150) catches the
+  disagreement. What remains outside is an owned declaration of an entity
+  that the dependency declares only in a header that **no** observer of
+  the run includes (S15), which is moved as owned while the dependency's
+  binary keeps the old name. One more form of the same thing (§2.1, the
+  two holes): a name a dependency macro makes by `##` (`#define
+  DECL_INIT() void legacy_##init();`, invoked in owned code, S16), which
+  is owned. WP-116's run-level check is to close the second only (§2.1).
+  (A guard-skipped read-only inclusion of an owned header, S17
+  direct-first, is addressed per observer by §2.1, WP-180.)
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
@@ -3407,7 +3436,13 @@ for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, and one whose `spellings`
+rules, one whose `relaxed` section (section 42, `model.md` §8.11, WP-187)
+contains an entry with both `changed` empty and `strings == 0`, is present when
+the declaration has no namespace rule (neither changed set sites nor
+`strings > 0` are accepted without a namespace rule), has any non-empty
+`changed` without a namespace rule having a non-zero count in the shard's
+`rule_use`, or has any `strings > 0` when the image is not an overlay with
+spans, and one whose `spellings`
 is absent although the overlay has obligations, present although it has
 none, or refused by the fold (§10.4). A shard a worker wrote without a
 `binding` is never this run's, whatever the image and the rules (the
@@ -3444,15 +3479,18 @@ already keeps the run from being verified.
 
 - **verified**: at least one observer was selected; every selected
   observer is `verified` or `unchanged`; *no selected observer is stale;
-  and every obligation passed (§10.3)*;
+  every obligation passed (§10.3); and the ownership fold found no
+  conflict and no unkeyable entry (§9.6)*;
 - **not verified**: some observer is `mismatch` or `not_parsed`; *or
   some observer is stale; or some obligation failed or was seen by no
-  observer (§10.3)*;
+  observer (§10.3); or the ownership fold found a conflict or an
+  unkeyable entry (§9.6)*;
 - **incomplete**: neither of those.
 
-A stale observer and a failed obligation are facts about the post-image,
-like a `mismatch`: they make the run not verified also when other
-observers are `unverifiable` or `failed`.
+A stale observer, a failed obligation, and an ownership conflict or
+unkeyable entry are facts about the post-image, like a `mismatch`: they
+make the run not verified also when other observers are `unverifiable`
+or `failed`.
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
 Stale pairs, used rules and seen `kept` keys are read from the
@@ -3597,8 +3635,133 @@ impl Report {
 `Report::add` reads `binding`, `rule_use` and `spellings` from the shard
 it is given and applies "this run's shard" as far as the shard itself
 decides it (the caller still decides it from the run record, §7);
-`Report::verdict` is `combine` of `run_verdict(states)`. `state` and
+`Report::verdict` is `combine` of `run_verdict(states)`, `stale`,
+obligations not passed, and ownership issues (§9.6). `state` and
 `run_verdict` are as in §7.3.
+
+### 9.6 Ownership agreed between observers (WP-150)
+
+When `Declared.rules` is not empty, every `ok` verify shard of the run
+carries section 35 (`ownership`, `model.md` §8.9), listing the content
+ids of the observer's per-file `OwnershipList` blobs in strictly
+ascending order (`[]` when the observer has no entries).
+
+**The two joins.** Across the run's folded observers, the pure fold
+(`slip_verify::ownership`) joins sorted entry streams by key digest
+alone (`Fixed.name` is display-only and is never joined):
+
+- **Split (`split`, T join):** `made.key == fixed_T.key`. One observer
+  read the entity as owned and moved it under a rule (`made`), while
+  another read it as a dependency's entity keeping the pre-image name
+  (`fixed T`).
+- **Merge (`merge`, M join):** `made.post == Some(fixed_M.key)`. One
+  observer moved an owned entity onto a post-image key (`made.post`)
+  that another observer already reads as a dependency's entity
+  (`fixed M`), or through a read-only include chain (S9, S17
+  through-first). Because M joins on `made.post` rather than `made.key`,
+  renaming an entity as it moves beside a dependency's entity of the old
+  target name stays `verified`.
+
+An `M` entry alone or a `T` entry alone is not a conflict.
+
+**Bounded-memory fold and fail-closed blob reading.** The coordinator
+(`slip_cli::ownership_fold::OwnershipFolder`) collects distinct blob ids
+only from accepted `ok` shards of this run (as judged by
+`Report::preview_ownership` — never from non-`ok` shards or shards not
+this run's). Each distinct blob is read via `Store::read_blob` and
+decoded as `OwnershipList` version 2 (`model.md` §8.9) at most once:
+
+- **Fail closed on bad blobs:** if any blob named by an accepted `ok`
+  shard (including an `unverifiable` shard) is missing, fails its
+  content-hash check, fails to decode, or carries an unsupported version
+  (including version 1), **every** observer naming that blob is marked
+  `failed` (`Report::add_failed_at`) and none of that observer's lists
+  are folded.
+- **Unverifiable observers:** as for `rule_use` (§9.3) and `spellings`
+  (§10.6), an `unverifiable` observer's blobs are checked (failing
+  closed if bad) but its entries are not folded.
+- **Bounded memory (`docs/wp/WP-142.md`):** entries from distinct valid
+  blobs are partitioned by the leading bits of their join key (top bits
+  of `key[0]`, 64 partitions by default) into temporary files under
+  `<store>/tmp/` (cleaned up on completion or drop), then sorted and
+  folded one partition at a time via `slip_verify::ownership::fold_part`.
+- **Selection (`--only`):** the fold runs only over the selected
+  observers and reports how many observers were folded.
+- **Determinism:** each conflict `(key, kind)` and each unkeyable entry
+  `(key, kind)` is deduplicated across observers, recording exact
+  observer counts on each side and choosing the representative entry by
+  least plan position (then deterministic path/line/column/rule
+  tie-breaker) — completely independent of worker count or arrival
+  order.
+
+**Unkeyable entries forbid `verified` (fail closed).** Both an owned
+`made` entry whose post-image key could not be formed (`post: None`) and
+a dependency `fixed` entry whose as-if-owned or namespace-chain key could
+not be formed (`FixedAs::Unkeyable`) are emitted by `slip_digest`,
+counted in `verify.ownership.unkeyable`, reported under
+`ownership.unkeyable`, and counted alongside conflicts in `combine`. The
+ruling's principle is what one observer seeing every declaration would
+say; an entity nobody can key cannot be shown to agree, so failing
+closed is required. (`Made` with `post: None` still participates in the
+T join in addition to being reported as unkeyable.)
+
+**Verdict and `apply --write` refusal.** Any conflict or unkeyable entry
+makes `combine` return `NotVerified` (exit status 1) without changing
+individual observers' states (except bad-blob observers, which are
+`Failed`). Because `slip check` and `slip rename` run the same ownership
+fold, `conclude::permits` returns `false` and `slip apply --write`
+refuses to write.
+
+**Report (`slip.verify.v1` JSON and text).** In JSON, `"ownership"`
+follows `"agreement"` when a fold result is attached:
+
+```
+"ownership": {
+  "observers": <n>,
+  "conflicts": {
+    "total": <n>,
+    "listed": [ {
+      "kind": "split" | "merge",
+      "key": <64-hex digest>,
+      "name": <display name>,
+      "made":  { "file": <path>, "line": <n>, "column": <n>, "rule": <index>,
+                 "observers": <n>, "first_position": <n>, "first": <main file> },
+      "fixed": { "file": <path>, "through": <path>, "line": <n>, "column": <n>,
+                 "observers": <n>, "first_position": <n>, "first": <main file> }
+    }, … ]
+  },
+  "unkeyable": {
+    "total": <n>,
+    "listed": [ {
+      "kind": "made" | "fixed",
+      "key": <64-hex digest>,
+      "name": <display name or "">,
+      "file": <path>, "through": <path>, "rule": <index or null>,
+      "line": <n>, "column": <n>,
+      "observers": <n>, "first_position": <n>, "first": <main file>
+    }, … ]
+  }
+}
+```
+
+Both `listed` arrays are sorted by `(key, kind)` and truncated to the
+run's findings limit (`limit`), with exact `total`. In text, after the
+lines of §9.4:
+
+```
+ownership observers <n> of <m> conflicts <c> unkeyable <u>
+ownership <split|merge> <key16> <name> made <file>:<line>:<col> rule <r> observers <n> first <main> fixed <file>:<line>:<col>[ through <path>] observers <n> first <main>
+  says <what to do>
+ownership unkeyable <made|fixed> <key16>[ <name>] <file>:<line>:<col>[ rule <r>][ through <path>] observers <n> first <main>
+  says <why fail closed>
+```
+
+At most 100 conflict entries and 100 unkeyable entries are printed in
+text, followed by `ownership: <n> more conflict(s) (see the report)` or
+`ownership: <n> more unkeyable (see the report)` when truncated. For a
+`split`, the `says` line advises keeping the entity with `kept` or
+moving the dependency's declaration as part of the edit; for a `merge`,
+it advises renaming the entity as it moves or keeping it with `kept`.
 
 ## 10. Spelled entities
 
@@ -4155,22 +4318,19 @@ is pending, until Kiln records a range for it
   key that names which pre-image namespace an owned reference meant
   (the post-image cannot say, above) or a rule form that states it for
   a set of files is open: `docs/wp/WP-141.md`.
-- **Ownership differs between observers** (§2.1): **a demonstrated wrong
-  `verified`** (WP-140 review F1; to be fixed by `docs/wp/WP-146.md`). An
-  entity the dependency declares only in a header some observers do not
-  include is owned in those and a dependency entity in the others. The
-  dependency's `dep/d.h` declares `old::hook`; `u1.cpp` defines it and
-  does not include the header, so there `hook` is owned and moves with
-  `old` to `fresh::hook`; `u0.cpp` includes the header and calls the
-  dependency's `old::hook`, which stays. Each observer is verified, and
-  the run is `Verified`, but the program no longer links: nothing defines
-  `old::hook`. Source: `crates/slip_cli/tests/verify_job.rs`
-  `wp146_ownership_differs_between_observers_is_not_verified` (pending,
-  expects `NotVerified`), and each observer's answer in
-  `crates/slip_digest/tests/rules/views/hook-definer-without-dependency`
-  and `hook-user-with-dependency`. Whether the run should compare
-  ownership across observers (a count per key is too much; a count per
-  rule of entities reached both ways is not exact) is WP-146's.
+- **Ownership differs between observers** (§2.1, §9.6): **closed by
+  WP-150** (stages 2 and 3; `spec/landed/verify/WP-150.md`). Each `ok`
+  verify shard under a non-empty rule table carries section 35
+  (`ownership`), naming content-addressed `OwnershipList` blobs
+  (`model.md` §8.9). The run folds them in bounded memory (§9.6),
+  joining `made.key == fixed_T.key` (splits) and `made.post ==
+  Some(fixed_M.key)` (merges), failing closed on bad blobs and unkeyable
+  entries, making the run `not_verified` and causing `slip apply
+  --write` to refuse. `wp146_ownership_differs_between_observers_is_not_verified`
+  in `crates/slip_cli/tests/verify_job.rs`, all `*_stage3` tests in
+  `crates/slip_cli/tests/ownership_observers.rs`,
+  `crates/slip_cli/tests/ownership_fold.rs`, and pitfall rows `N49` and
+  `N50` pin it.
 - **A dependency's header no observer includes** (§2.1, the first of
   the two holes; §8; WP-146 ruling 6). Where owned code defines an
   entity that a dependency's header also declares, and no observer of

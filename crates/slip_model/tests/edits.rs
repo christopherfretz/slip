@@ -591,6 +591,7 @@ fn map_shard(edits: Edits) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     }
 }
 
@@ -657,6 +658,7 @@ fn small() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
     }
 }
 
