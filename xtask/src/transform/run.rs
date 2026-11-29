@@ -44,6 +44,12 @@ pub mod cmdline {
             a.push("--readonly".into());
             a.push(ctx.tree_path(p).into());
         }
+        if let Some(policy) = &ctx.test.policy {
+            let p = ctx.test.dir.join(policy);
+            let p = std::path::absolute(&p).unwrap_or(p);
+            a.push("--policy".into());
+            a.push(p.into());
+        }
         a.push("--store".into());
         a.push(store.into());
         a.push("--relative-to".into());
@@ -580,6 +586,45 @@ pub fn first_line_difference(expected: &str, got: &str) -> Option<String> {
     Some(format!("output line {}: the newline at its end differs", e.len()))
 }
 
+/// In area `migrate`, each line of `expect.txt` must appear in `got` (as a
+/// set of lines, ignoring non-refusal extra lines printed by `slip migrate`),
+/// and the set of `refuse(` lines in `got` must equal the set in `expect.txt`
+/// (so an unexpected extra refusal fails). Returns the first missing expected
+/// line or unexpected refusal line, if any.
+pub fn migrate_output_difference(expected: &str, got: &str) -> Option<String> {
+    let got_lines: std::collections::BTreeSet<&str> = got.lines().collect();
+    for (i, line) in expected.lines().enumerate() {
+        if !got_lines.contains(line) {
+            return Some(format!("output line {}: expected `{line}` not found in stdout", i + 1));
+        }
+    }
+    let expected_refuses: std::collections::BTreeSet<&str> =
+        expected.lines().filter(|l| l.starts_with("refuse(")).collect();
+    for (i, line) in got.lines().enumerate() {
+        if line.starts_with("refuse(") && !expected_refuses.contains(line) {
+            return Some(format!(
+                "output line {}: unexpected refusal `{line}` not in expect.txt",
+                i + 1
+            ));
+        }
+    }
+    None
+}
+
+/// Checks that every required `stderr:` line appears in `stderr` (either
+/// verbatim or after a leading `slip: ` CLI prefix).
+pub fn first_missing_stderr_line(required: &[String], stderr: &str) -> Option<String> {
+    for req in required {
+        let found = stderr
+            .lines()
+            .any(|line| line == req || line.strip_prefix("slip: ") == Some(req.as_str()));
+        if !found {
+            return Some(format!("stderr: expected line `{req}` not found in stderr"));
+        }
+    }
+    None
+}
+
 // ---------------------------------------------------------------- the store
 
 /// The records of a run in its store (`spec/edits.md` §10.4), read and
@@ -900,6 +945,12 @@ fn judge(
     bless: bool,
     report: &mut Report,
 ) -> Result<(), Outcome> {
+    if bless && test.area == "migrate" {
+        return Err(Outcome::Error(format!(
+            "--bless is refused for area `migrate` ({}): its oracles are written by hand",
+            test.id()
+        )));
+    }
     tree::check_work_dir(work, &test.area, &test.name, &test.dir).map_err(Outcome::Error)?;
     if !test.expect && !bless {
         return Err(Outcome::Error("no expect.txt (`--bless` writes it)".into()));
@@ -944,19 +995,14 @@ fn judge(
         .map_err(|e| error(format!("creating symlinks: {e}")))?;
     ctx.commands = write_database(&ctx)?;
 
-    // The clang oracle's pre-image, while the tree is still pre/ (§6.4),
-    // for a test whose run may write.
-    if test.oracle_on(Oracle::Clang)
-        && test.may_write()
-        && let Some(clang) = clang
-        && let Err(e) = oracles::clang(&ctx, clang, None)
-    {
-        return Err(Outcome::Error(format!("the pre-image is not accepted by clang: {e}")));
-    }
+    check_pre_clang(&ctx, &post, clang, report)?;
 
     // §6.3 step 2: the run.
     let args = cmdline::transform(&ctx, &test.run, &ctx.store, 2);
     let ran = ctx.slip(&args)?;
+    if is_missing_command(&test.run[0], &ran) {
+        return Err(Outcome::Fail(format!("command `{}` does not exist yet in slip", test.run[0])));
+    }
     let got = ctx.read_tree().map_err(Outcome::Error)?;
 
     // The output's structure, before anything is compared or blessed.
@@ -1004,6 +1050,42 @@ fn judge(
     // Step 4: the oracles.
     let failures = oracles::run_all(&ctx, &ran, record.as_ref(), &got, clang, report)?;
     if failures.is_empty() { Ok(()) } else { Err(Outcome::Fail(failures.join("; "))) }
+}
+
+/// The clang oracle's pre-image, while the tree is still `pre/` (§6.4),
+/// for a test whose run may write (and for every `migrate` fixture,
+/// together with its expected `post/` while `xfail`). Records `clang_skipped`
+/// for `migrate` cases when clang is absent.
+fn check_pre_clang(
+    ctx: &Ctx<'_>,
+    post: &Files,
+    clang: Option<&Path>,
+    report: &mut Report,
+) -> Result<(), Outcome> {
+    let test = ctx.test;
+    if !test.oracle_on(Oracle::Clang) || (!test.may_write() && test.area != "migrate") {
+        return Ok(());
+    }
+    if let Some(clang) = clang {
+        if let Err(e) = oracles::clang(ctx, clang, None) {
+            return Err(Outcome::Error(format!("the pre-image is not accepted by clang: {e}")));
+        }
+        if test.area == "migrate" && test.xfail.is_some() && !post.is_empty() {
+            check_expected_post_clang(ctx, clang, post).map_err(|e| {
+                Outcome::Error(format!("the expected post-image is not accepted by clang: {e}"))
+            })?;
+            ctx.restore_tree().map_err(Outcome::Error)?;
+            let _ = tree::remove(&ctx.work.join("clang"));
+        }
+    } else if test.area == "migrate" {
+        report.clang_skipped = true;
+        report.notes.push(Note {
+            oracle: Oracle::Clang,
+            off: false,
+            reason: "no compiler (none found, or --no-clang)".into(),
+        });
+    }
+    Ok(())
 }
 
 /// For a result that permits writing (every run is asked to write): a
@@ -1065,8 +1147,18 @@ fn compare(
         d.push(s);
     }
     let out = normalise(&ran.stdout, &ctx.tree, &ctx.store);
-    if let Some(s) = first_line_difference(expect, &out) {
+    if test.area == "migrate" {
+        if let Some(s) = migrate_output_difference(expect, &out) {
+            d.push(s);
+        }
+    } else if let Some(s) = first_line_difference(expect, &out) {
         d.push(s);
+    }
+    if !test.stderr.is_empty() {
+        let err = normalise(&ran.stderr, &ctx.tree, &ctx.store);
+        if let Some(s) = first_missing_stderr_line(&test.stderr, &err) {
+            d.push(s);
+        }
     }
     if let Some(s) = tree::first_difference(expected_tree, got) {
         d.push(format!("tree: {s}"));
@@ -1319,4 +1411,108 @@ pub fn oracle_store(ctx: &Ctx<'_>, sub: &str) -> Result<PathBuf, Outcome> {
     let dir = ctx.work.join(sub);
     std::fs::create_dir_all(&dir).map_err(|e| error(format!("{}: {e}", dir.display())))?;
     Ok(dir.join("store"))
+}
+
+/// Whether `slip` reported that the subcommand `cmd` does not exist yet
+/// (exit status 2 with ``slip: unknown command `<cmd>` `` on standard error).
+/// Treated as a test failure so `xfail` cases become `XFAIL` (never `ERROR`,
+/// and never a false `PASS`/`XPASS` for `state: usage`).
+pub fn is_missing_command(cmd: &str, ran: &Ran) -> bool {
+    let needle = format!("slip: unknown command `{cmd}`");
+    ran.status == 2 && ran.stderr.lines().next() == Some(needle.as_str())
+}
+
+/// Overlays `post` onto `ctx.tree` and checks it with `oracles::clang`,
+/// requiring every regular file in `post` to be read by at least one command.
+fn check_expected_post_clang(ctx: &Ctx<'_>, clang: &Path, post: &Files) -> Result<(), String> {
+    for (rel, entry) in post {
+        if let Entry::File { bytes, .. } = entry {
+            let dst = ctx.tree.join(rel);
+            std::fs::write(&dst, bytes).map_err(|e| format!("{}: {e}", dst.display()))?;
+        }
+    }
+    let deps = ctx.work.join("clang");
+    let read = oracles::clang(ctx, clang, Some(&deps))?;
+    for (rel, entry) in post {
+        if matches!(entry, Entry::File { .. }) && !read.contains(&ctx.tree.join(rel)) {
+            return Err(format!("post-image not compiled: {rel}"));
+        }
+    }
+    Ok(())
+}
+
+/// Runs the clang oracle on a fixture's `pre/` and expected `post/` alone,
+/// without building or invoking `slip` (`spec/harness.md` §6.4).
+pub fn clang_lint_one(test: &Test, work: &Path, clang: &Path) -> Outcome {
+    if !test.oracle_on(Oracle::Clang) {
+        let reason = test
+            .oracle_off
+            .iter()
+            .find(|(o, _)| *o == Oracle::Clang)
+            .map_or("oracle: no-clang", |(_, r)| r.as_str());
+        return Outcome::Skip(format!("clang oracle off: {reason}"));
+    }
+    if let Err(e) = tree::check_work_dir(work, &test.area, &test.name, &test.dir) {
+        return Outcome::Error(e);
+    }
+    let pre_dir = test.dir.join("pre");
+    let pre = match tree::read_plain_tree(&pre_dir) {
+        Ok(f) => f,
+        Err(e) => return Outcome::Error(format!("pre/: {e}")),
+    };
+    let post = if std::fs::symlink_metadata(test.dir.join("post")).is_ok() {
+        match tree::read_plain_tree(&test.dir.join("post")) {
+            Ok(f) => f,
+            Err(e) => return Outcome::Error(format!("post/: {e}")),
+        }
+    } else {
+        Files::new()
+    };
+    let work = match tree::fresh_dir(work) {
+        Ok(w) => w,
+        Err(e) => return Outcome::Error(format!("{}: {e}", work.display())),
+    };
+    if test.requires(Capability::CaseInsensitive) {
+        match tree::folds_case(&work) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Outcome::Skip(
+                    "requires a case-insensitive volume (work directory is case-sensitive)".into(),
+                );
+            }
+            Err(e) => return Outcome::Error(format!("probing case sensitivity: {e}")),
+        }
+    }
+    let pre = tree::with_symlinks(&pre, &test.symlinks);
+    let tree_dir = work.join("tree");
+    let mut ctx = Ctx {
+        test,
+        slip: Path::new(""),
+        tree: tree_dir,
+        db: work.join("cdb.json"),
+        store: work.join("store"),
+        work,
+        commands: Vec::new(),
+        pre,
+        test_snapshot: Files::new(),
+    };
+    if let Err(e) = tree::copy_tree(&pre_dir, &ctx.tree) {
+        return Outcome::Error(format!("copying pre/: {e}"));
+    }
+    if let Err(e) = tree::apply_symlinks(&ctx.tree, &test.symlinks) {
+        return Outcome::Error(format!("creating symlinks: {e}"));
+    }
+    ctx.commands = match write_database(&ctx) {
+        Ok(c) => c,
+        Err(o) => return o,
+    };
+    if let Err(e) = oracles::clang(&ctx, clang, None) {
+        return Outcome::Fail(format!("pre/: {e}"));
+    }
+    if !post.is_empty()
+        && let Err(e) = check_expected_post_clang(&ctx, clang, &post)
+    {
+        return Outcome::Fail(format!("post/: {e}"));
+    }
+    Outcome::Pass
 }

@@ -1,0 +1,14 @@
+exact derived
+removed n::Wr
+removed n::Wr::Wr<T>(type-parameter-0-0, type-parameter-0-0)
+removed n::Wr::m
+# The bound's deduced template name, joined by its temporary object: `n::Wr` on side A, `Wr` on side B.
+derived-changed n::tb::<operands>
+derived-added Wr<int>
+derived-added Wr<int>::<definition>
+derived-added Wr<int>::Wr(int, int)
+derived-added Wr<int>::m
+derived-removed n::Wr<int>
+derived-removed n::Wr<int>::<definition>
+derived-removed n::Wr<int>::Wr(int, int)
+derived-removed n::Wr<int>::m

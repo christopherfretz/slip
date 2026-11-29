@@ -60,6 +60,15 @@ pub fn result_summary(
             result.unused.len()
         );
         if let Some(r) = report {
+            if let Some(o) = r.ownership()
+                && (o.total_conflicts > 0 || o.total_unkeyable > 0)
+            {
+                let _ = writeln!(
+                    out,
+                    "ownership: conflicts {}, unkeyable {} (folded {} observer(s))",
+                    o.total_conflicts, o.total_unkeyable, o.folded_observers
+                );
+            }
             let _ = out.write_all(r.rebuilt_lines().as_bytes());
         }
         let _ = writeln!(
@@ -111,6 +120,11 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
     edit_set_head_details(d.set, d.plan, rel, &DiskFiles, d.set_record, out);
     if let Some(r) = d.report {
         findings(r, rel, d.report_file, out);
+        if let Some(o) = r.ownership()
+            && (o.total_conflicts > 0 || o.total_unkeyable > 0)
+        {
+            let _ = out.write_all(r.ownership_lines().as_bytes());
+        }
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();

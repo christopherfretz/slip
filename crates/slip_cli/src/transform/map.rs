@@ -78,7 +78,7 @@ pub fn map(
     let _ = out.flush();
     let observers = observers_at(input.plan, input.selected);
     let clock = Clock::start(StepName::Map);
-    let extra = JobExtra { transform: Some(input.transform_id), post: None };
+    let extra = JobExtra { transform: Some(input.transform_id), post: None, files: None };
     let run = pool::run_with(
         store,
         &input.plan_id,

@@ -1,0 +1,2 @@
+# WP-207: covariant return override appears on side B only.
+derived-changed VS<n::S>::<definition>

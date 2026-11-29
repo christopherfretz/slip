@@ -564,6 +564,8 @@ impl ShardB {
                 v.dedup();
                 v
             },
+            insertions: Vec::new(),
+            insert_groups: Vec::new(),
         };
         let inputs = self.inputs.as_ref().map(|extra| {
             let mut all: BTreeMap<Vec<u8>, FileRef> = extra.clone();
@@ -602,6 +604,10 @@ impl ShardB {
             surplus: None,
             existing_use: None,
             ownership: None,
+            token_use: None,
+            watched_rows: None,
+            relaxed: None,
+            owned_lists: None,
         }
     }
 }

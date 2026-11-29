@@ -1,0 +1,123 @@
+{
+  "report": "slip.verify.v1",
+  "plan": "0101010101010101010101010101010101010101010101010101010101010101",
+  "round": 3,
+  "declared": "0202020202020202020202020202020202020202020202020202020202020202",
+  "rules": "d8f38ffe0e6a6ec78775691336139c88bac77a081d809f64cefebced634896e9",
+  "image": [],
+  "limit": 64,
+  "locate": 16,
+  "verdict": "not_verified",
+  "observers": {
+    "plan": 10,
+    "selected": 2,
+    "verified": 2,
+    "unchanged": 0,
+    "mismatch": 0,
+    "not_parsed": 0,
+    "unverifiable": 0,
+    "never_parsed": 0,
+    "failed": 0,
+    "indeterminate_only": 0
+  },
+  "findings": {
+    "total": 0,
+    "listed": 0,
+    "groups": []
+  },
+  "not_verified": [],
+  "exemptions": [],
+  "agreement": {
+    "rules": 1,
+    "stale": [],
+    "unused": [
+      0
+    ]
+  },
+  "ownership": {
+    "observers": 2,
+    "conflicts": {
+      "total": 2,
+      "listed": [
+        {
+          "kind": "split",
+          "key": "1001000000000000000000000000000000000000000000000000000000000000",
+          "name": "old::hook(int)",
+          "made": {
+            "file": "/src/u1.cpp",
+            "line": 5,
+            "column": 5,
+            "rule": 0,
+            "observers": 1,
+            "first_position": 1,
+            "first": "/src/u1.cpp"
+          },
+          "fixed": {
+            "file": "/src/dep/d.h",
+            "through": "",
+            "line": 3,
+            "column": 10,
+            "observers": 1,
+            "first_position": 0,
+            "first": "/src/u0.cpp"
+          }
+        },
+        {
+          "kind": "merge",
+          "key": "1002000000000000000000000000000000000000000000000000000000000000",
+          "name": "fresh::g(int)",
+          "made": {
+            "file": "/src/u1.cpp",
+            "line": 14,
+            "column": 5,
+            "rule": 0,
+            "observers": 1,
+            "first_position": 1,
+            "first": "/src/u1.cpp"
+          },
+          "fixed": {
+            "file": "/src/own/own.h",
+            "through": "/src/dep/ro_inc.h",
+            "line": 1,
+            "column": 10,
+            "observers": 1,
+            "first_position": 0,
+            "first": "/src/u0.cpp"
+          }
+        }
+      ]
+    },
+    "unkeyable": {
+      "total": 2,
+      "listed": [
+        {
+          "kind": "made",
+          "key": "1003000000000000000000000000000000000000000000000000000000000000",
+          "name": "",
+          "file": "/src/u1.cpp",
+          "through": "",
+          "rule": 0,
+          "line": 8,
+          "column": 5,
+          "observers": 1,
+          "first_position": 1,
+          "first": "/src/u1.cpp"
+        },
+        {
+          "kind": "fixed",
+          "key": "1004000000000000000000000000000000000000000000000000000000000000",
+          "name": "fresh::deep::Z",
+          "file": "/src/dep/d.h",
+          "through": "",
+          "rule": null,
+          "line": 12,
+          "column": 10,
+          "observers": 1,
+          "first_position": 0,
+          "first": "/src/u0.cpp"
+        }
+      ]
+    }
+  },
+  "run": "/store/runs/0003.run"
+}

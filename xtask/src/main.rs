@@ -22,7 +22,7 @@ commands:
                                                while no client holds a token
   perf summarize <run record>…                 performance records (§7)
   perf record|check <corpus> <run record>      the corpus baseline (§7.3)
-  transform [--only <s>]… [--bless] [-j <n>] [--no-clang] [--slip <path>]
+  transform [--only <s>]… [--bless] [-j <n>] [--no-clang] [--slip <path>] [--verbose] [--clang-lint]
                                                the transform tests (§6)
   invariants a|b <corpus> [--slip <path>] [--only <substring>]… [--limit <n>] [-j <n>]
                                                the corpus invariants (§9)
