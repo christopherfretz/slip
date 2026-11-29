@@ -656,6 +656,10 @@ impl Subject for FakeSubject {
         }
     }
 
+    fn main_file(&self) -> Option<File> {
+        (!self.files.is_empty()).then_some(File(1))
+    }
+
     fn file_ref(&self, f: File) -> FileRef {
         let file = self.file_of(f).expect("a live file");
         FileRef {

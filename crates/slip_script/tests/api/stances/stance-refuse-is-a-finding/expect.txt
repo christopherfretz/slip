@@ -1,0 +1,6 @@
+transform <id>
+refuse t.cpp:1:6-1:7 tiers 0
+refuse t.cpp:2:12-2:16 tiers 0
+report - note "refuse(entity): wrong_kind"
+report t.cpp:1:6-1:7 review "cannot rewrite this declaration"
+report t.cpp:2:12-2:16 review "cannot rewrite this call"

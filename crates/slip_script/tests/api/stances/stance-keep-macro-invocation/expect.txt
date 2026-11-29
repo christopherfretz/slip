@@ -1,0 +1,5 @@
+transform <id>
+keep t.cpp:4:11-4:18 tiers 1 macro "WRAP" note "protect macro invocation"
+report - note "call0 extent: null"
+report - note "call1 extent: null"
+report - note "keep(directive): refused (directive)"

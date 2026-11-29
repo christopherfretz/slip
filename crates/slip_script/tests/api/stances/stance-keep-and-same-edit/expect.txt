@@ -1,0 +1,12 @@
+transform <id>
+edit 0 t.cpp:3:8-3:9 tiers 0 = "88"
+edit 1 t.cpp:5:5-5:6 tiers 0 = "77"
+keep t.cpp:3:5-3:6 tiers 0 note "keep first"
+keep t.cpp:4:5-4:6 tiers 0 note "reason a" note "reason b"
+keep t.cpp:4:8-4:9 tiers 0 note "keep and refuse"
+refuse t.cpp:4:8-4:9 tiers 0
+refuse t.cpp:5:5-5:6 tiers 0
+report - note "keep-then-replace: invalid_argument (names both ranges)"
+report - note "replace-then-keep: invalid_argument (names both ranges)"
+report t.cpp:4:8-4:9 review "refused too"
+report t.cpp:5:5-5:6 review "refuse before replace"

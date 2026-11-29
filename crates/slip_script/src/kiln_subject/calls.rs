@@ -1200,6 +1200,19 @@ impl KilnSubject<'_> {
         format!("{what} at {}", self.describe_loc(self.sm.expansion_loc(at)))
     }
 
+    /// Primary token location and span of expression `n`, for stance
+    /// resolution (§7.8).
+    pub(super) fn expression_stance_loc(&self, n: u32) -> (Loc, Option<Span>) {
+        let Some(e) = self.expr(n) else { return (Loc::INVALID, None) };
+        match self.expr_tokens(e) {
+            Ok((first, last)) => {
+                let sp = self.tokens.token_end(last).map(|hi| Span::new(first, hi));
+                (first, sp)
+            }
+            Err(_) => (self.ast.exprs.get(e).loc(), None),
+        }
+    }
+
     /// The `ExprId` numbered `n`.
     pub(super) fn expr(&self, n: u32) -> Option<ExprId> {
         (n >= 1 && n as usize <= self.ast.exprs.len()).then(|| ExprId::new(n))

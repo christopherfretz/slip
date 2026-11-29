@@ -42,6 +42,8 @@ pub const OP_NEW_GROUP: u32 = 81;
 pub const OP_REPORT: u32 = 82;
 pub const OP_EXPECT_CHANGED: u32 = 83;
 pub const OP_EXPECT_RENAMED: u32 = 84;
+pub const OP_KEEP: u32 = 85;
+pub const OP_REFUSE: u32 = 86;
 
 // ---------------------------------------------------------------------------
 // Statuses (§3.5, §4).
@@ -57,6 +59,7 @@ pub enum Errc {
     NotEditable = 4,
     Unsupported = 5,
     LimitExceeded = 6,
+    Refused = 7,
 }
 
 impl Errc {
@@ -74,6 +77,7 @@ impl Errc {
             Errc::NotEditable => "not_editable",
             Errc::Unsupported => "unsupported",
             Errc::LimitExceeded => "limit_exceeded",
+            Errc::Refused => "refused",
         }
     }
 }
@@ -289,6 +293,8 @@ pub const OPERATIONS: &[Operation] = &[
     row(OP_REPORT, "report", 4, true, V),
     row(OP_EXPECT_CHANGED, "expect_changed", 1, true, V),
     row(OP_EXPECT_RENAMED, "expect_renamed", 1, true, V),
+    row(OP_KEEP, "keep", 2, true, V),
+    row(OP_REFUSE, "refuse", 2, true, V),
 ];
 
 /// The row of `op`, or `None` for a number the host does not have.

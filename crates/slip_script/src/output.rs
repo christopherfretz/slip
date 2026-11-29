@@ -7,9 +7,11 @@
 //! assigned. The encoding in a shard is `spec/edits.md`'s, not this
 //! module's.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use slip_model::edits::{self as model_edits, MacroSite};
 use slip_model::keys::{Name, Parent, Rule};
 use slip_model::{Counter, Digest, FileRef};
 
@@ -172,6 +174,35 @@ pub struct Changed {
     pub reason: Vec<u8>,
 }
 
+/// What a transform stance says of its bytes (`spec/api.md` §7.8,
+/// `spec/edits.md` §4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum StanceKind {
+    /// `keep(node, why)`: these bytes must stay as they are.
+    Keep = 1,
+    /// `refuse(node, why)`: the transform cannot handle this node.
+    Refuse = 2,
+}
+
+/// One stance (`keep` or `refuse`) recorded by a run (`spec/api.md` §7.8).
+///
+/// Its identity is `(place, kind)`: identical stances collapse in
+/// [`RunOutput::canonical`], uniting `tiers` (bitwise or), taking the least
+/// `macro_site` and uniting `notes`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Stance {
+    pub place: Place,
+    pub kind: StanceKind,
+    /// Tier bits (`slip_model::edits::tiers`): bits 0..=1 for `Keep`,
+    /// bits 0..=4 for `Refuse`.
+    pub tiers: u64,
+    /// Outermost macro invocation in `place.file`; absent when `tiers == T0`.
+    pub macro_site: Option<MacroSite>,
+    /// Reasons (`why`) given for `Keep` stances; sorted, distinct.
+    pub notes: Vec<Vec<u8>>,
+}
+
 /// The output of a completed run (§7.6 `RunOutput`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOutput {
@@ -182,6 +213,9 @@ pub struct RunOutput {
     /// records): one list per group made, of raw edit indices, in any
     /// order and with any repetition.
     pub groups: Vec<Vec<usize>>,
+    /// Stances (`keep` and `refuse`, §7.8), sorted by `(place, kind)`,
+    /// identical stances collapsed.
+    pub stances: Vec<Stance>,
     pub reports: Vec<Report>,
     pub changed: Vec<Changed>,
     /// `spec/verify.md` §2.1; sorted as a rule table.
@@ -196,6 +230,7 @@ impl RunOutput {
             transform,
             edits: Vec::new(),
             groups: Vec::new(),
+            stances: Vec::new(),
             reports: Vec::new(),
             changed: Vec::new(),
             renamed: Vec::new(),
@@ -208,16 +243,25 @@ impl RunOutput {
     /// (place, pieces) and identical ones joined (notes and tiers
     /// unioned, §7.6 rule 1); groups rewritten to the joined indices, groups
     /// that share a member merged, groups of fewer than two members
-    /// dropped; reports, declared changes and rules sorted and
-    /// deduplicated; counters sorted by name.
+    /// dropped; stances sorted by (place, kind) and identical ones joined;
+    /// reports, declared changes and rules sorted and deduplicated;
+    /// counters sorted by name.
     ///
     /// `self.groups` is read as raw: indices into `self.edits` as given.
     /// The function is total: an index out of range names no edit and is
     /// ignored.
     #[must_use]
     pub fn canonical(self) -> RunOutput {
-        let RunOutput { transform, edits, groups, mut reports, mut changed, renamed, mut counters } =
-            self;
+        let RunOutput {
+            transform,
+            edits,
+            groups,
+            stances,
+            mut reports,
+            mut changed,
+            renamed,
+            mut counters,
+        } = self;
 
         // Edits: normalise, sort, join.
         let raw_len = edits.len();
@@ -261,14 +305,15 @@ impl RunOutput {
                 }
             }
         }
-        let mut by_root: std::collections::BTreeMap<usize, Vec<usize>> =
-            std::collections::BTreeMap::new();
+        let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (e, _) in grouped.iter().enumerate().filter(|(_, g)| **g) {
             let r = find(&mut parent, e);
             by_root.entry(r).or_default().push(e);
         }
         let mut groups: Vec<Vec<usize>> = by_root.into_values().filter(|g| g.len() >= 2).collect();
         groups.sort();
+
+        let joined_stances = canonical_stances(stances);
 
         reports.sort();
         reports.dedup();
@@ -293,7 +338,116 @@ impl RunOutput {
         counters.sort();
         counters.dedup();
 
-        RunOutput { transform, edits: joined, groups, reports, changed, renamed, counters }
+        RunOutput {
+            transform,
+            edits: joined,
+            groups,
+            stances: joined_stances,
+            reports,
+            changed,
+            renamed,
+            counters,
+        }
+    }
+
+    /// Turns this run output into the `edits` section of a map shard
+    /// (`spec/edits.md` §4.8): edits become `Replace` claims, `Keep` stances
+    /// become `Keep` claims (`subjects` empty, `reason` none, tiers 0/1),
+    /// `Refuse` stances become `Refuse` claims (`reason` `Transform` = 17,
+    /// `subjects` empty; their `why` is already in `reports`), and
+    /// [`model_edits::Edits::normalise`] sorts and remaps every file and
+    /// group index.
+    pub fn to_edits(&self, request_id: Digest) -> model_edits::Edits {
+        let mut files: Vec<FileRef> = Vec::new();
+        let mut file_index: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+        let mut intern = |f: &FileRef| -> u64 {
+            if let Some(&idx) = file_index.get(&f.path) {
+                return idx;
+            }
+            let idx = files.len() as u64;
+            file_index.insert(f.path.clone(), idx);
+            files.push(f.clone());
+            idx
+        };
+
+        let mut claims: Vec<model_edits::Claim> =
+            Vec::with_capacity(self.edits.len() + self.stances.len());
+        // Push `Replace` claims first so `self.groups` indices match `0..self.edits.len()`
+        // before `Edits::normalise` sorts all claims and remaps group indices.
+        for e in &self.edits {
+            let file = intern(&e.place.file);
+            let pieces = e.pieces.iter().map(|p| piece_to_model(p, &mut intern)).collect();
+            claims.push(model_edits::Claim {
+                file,
+                lo: u64::from(e.place.lo),
+                hi: u64::from(e.place.hi),
+                stance: model_edits::Stance::Replace,
+                pieces,
+                subjects: Vec::new(),
+                reason: model_edits::Reason::None,
+                tiers: u64::from(e.tiers.bits()),
+                macro_site: None,
+                votes: 1,
+                notes: e.notes.clone(),
+            });
+        }
+        for s in &self.stances {
+            let file = intern(&s.place.file);
+            claims.push(stance_to_claim(s, file));
+        }
+
+        let groups: Vec<Vec<u64>> =
+            self.groups.iter().map(|g| g.iter().map(|&i| i as u64).collect()).collect();
+        let reports: Vec<model_edits::Report> = self
+            .reports
+            .iter()
+            .map(|r| model_edits::Report {
+                place: r.place.as_ref().map(|p| model_edits::Place {
+                    file: intern(&p.file),
+                    lo: u64::from(p.lo),
+                    hi: u64::from(p.hi),
+                }),
+                severity: match r.severity {
+                    Severity::Note => model_edits::Severity::Note,
+                    Severity::Review => model_edits::Severity::Review,
+                    Severity::Error => model_edits::Severity::Error,
+                },
+                message: r.message.clone(),
+                attached: r.attached,
+            })
+            .collect();
+        let changed: Vec<model_edits::Changed> = self
+            .changed
+            .iter()
+            .map(|c| model_edits::Changed {
+                key: c.key,
+                place: model_edits::Place {
+                    file: intern(&c.place.file),
+                    lo: u64::from(c.place.lo),
+                    hi: u64::from(c.place.hi),
+                },
+                reason: c.reason.clone(),
+            })
+            .collect();
+
+        let mut edits = model_edits::Edits {
+            scheme: model_edits::SCHEME,
+            transform: request_id,
+            failure: None,
+            files,
+            subjects: Vec::new(),
+            links: Vec::new(),
+            claims,
+            groups,
+            reports,
+            changed,
+            renamed: self.renamed.clone(),
+            instances: Vec::new(),
+            insertions: Vec::new(),
+            insert_groups: Vec::new(),
+        };
+        edits.normalise();
+        edits
     }
 
     /// Whether the output is already in canonical form.
@@ -375,6 +529,9 @@ impl RunOutput {
             }
             writeln!(f)?;
         }
+        for st in &self.stances {
+            render_stance(f, st, s)?;
+        }
         for r in &self.reports {
             match &r.place {
                 Some(p) => write!(f, "report {}", Rendered::Place(p, s))?,
@@ -452,6 +609,32 @@ impl fmt::Debug for Style<'_> {
     }
 }
 
+/// Formats claim tier bits (`0`, `1`, `2`, `3`, `X`), comma-separated.
+struct RenderTiers(u64);
+
+impl fmt::Display for RenderTiers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const LABELS: [(u64, &str); 5] = [
+            (model_edits::tiers::T0, "0"),
+            (model_edits::tiers::T1, "1"),
+            (model_edits::tiers::T2, "2"),
+            (model_edits::tiers::T3, "3"),
+            (model_edits::tiers::X, "X"),
+        ];
+        let mut first = true;
+        for (bit, label) in LABELS {
+            if self.0 & bit != 0 {
+                if !first {
+                    f.write_str(",")?;
+                }
+                first = false;
+                f.write_str(label)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The pieces of a rendered line.
 enum Rendered<'a> {
     Quoted(&'a [u8]),
@@ -520,6 +703,87 @@ impl fmt::Display for Rendered<'_> {
             },
         }
     }
+}
+
+/// §7.8: sort stances by `(place, kind)` and collapse identical ones.
+fn canonical_stances(mut stances: Vec<Stance>) -> Vec<Stance> {
+    stances.sort_by(|a, b| (&a.place, a.kind).cmp(&(&b.place, b.kind)));
+    let mut joined: Vec<Stance> = Vec::with_capacity(stances.len());
+    for mut s in stances {
+        s.notes.sort();
+        s.notes.dedup();
+        match joined.last_mut() {
+            Some(last) if last.place == s.place && last.kind == s.kind => {
+                last.tiers |= s.tiers;
+                last.macro_site = match (last.macro_site.take(), s.macro_site) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+                last.notes.extend(s.notes);
+                last.notes.sort();
+                last.notes.dedup();
+            }
+            _ => joined.push(s),
+        }
+    }
+    joined
+}
+
+/// Converts one [`Stance`] to its `slip_model::edits::Claim` (`spec/edits.md` §4.8).
+fn piece_to_model(p: &Piece, intern: &mut impl FnMut(&FileRef) -> u64) -> model_edits::Piece {
+    match p {
+        Piece::Literal(b) => model_edits::Piece::Literal(b.clone()),
+        Piece::Copy(c) => model_edits::Piece::Copy(model_edits::Place {
+            file: intern(&c.file),
+            lo: u64::from(c.lo),
+            hi: u64::from(c.hi),
+        }),
+        Piece::Spelled { key, text } => {
+            model_edits::Piece::Spelled { key: *key, text: text.clone() }
+        }
+        Piece::Identifier { text, key } => {
+            model_edits::Piece::Identifier { text: text.clone(), key: *key }
+        }
+    }
+}
+
+fn stance_to_claim(s: &Stance, file: u64) -> model_edits::Claim {
+    let (stance, reason) = match s.kind {
+        StanceKind::Keep => (model_edits::Stance::Keep, model_edits::Reason::None),
+        StanceKind::Refuse => (model_edits::Stance::Refuse, model_edits::Reason::Transform),
+    };
+    model_edits::Claim {
+        file,
+        lo: u64::from(s.place.lo),
+        hi: u64::from(s.place.hi),
+        stance,
+        pieces: Vec::new(),
+        subjects: Vec::new(),
+        reason,
+        tiers: s.tiers,
+        macro_site: s.macro_site.clone(),
+        votes: 1,
+        notes: s.notes.clone(),
+    }
+}
+
+fn render_stance(f: &mut dyn fmt::Write, st: &Stance, s: &Style<'_>) -> fmt::Result {
+    let verb = match st.kind {
+        StanceKind::Keep => "keep",
+        StanceKind::Refuse => "refuse",
+    };
+    write!(f, "{verb} {} tiers {}", Rendered::Place(&st.place, s), RenderTiers(st.tiers))?;
+    if let Some(m) = &st.macro_site {
+        if s.position.is_some() {
+            write!(f, " macro {}", Rendered::Quoted(&m.name))?;
+        } else {
+            write!(f, " macro {}@{}", Rendered::Quoted(&m.name), m.name_start)?;
+        }
+    }
+    for n in &st.notes {
+        write!(f, " note {}", Rendered::Quoted(n))?;
+    }
+    writeln!(f)
 }
 
 /// §7.1 rule 6: adjacent literals are one piece; an empty literal is no piece.

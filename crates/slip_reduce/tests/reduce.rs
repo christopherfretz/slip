@@ -381,6 +381,30 @@ fn site_refused_unsupported_role() {
     assert_eq!(set.reports.len(), 1);
 }
 
+/// `spec/edits.md` §4.2, §5.5 (WP-183): `Reason::Transform` round-trips
+/// through reduce, and a `[0, 0)` refusal (a refusal of no site) refuses
+/// the whole set fail-closed even when the request is not `indivisible`.
+#[test]
+fn site_refused_transform_and_zero_range_fails_set() {
+    let set = ok(
+        &script(),
+        vec![
+            ShardB::new(0).claim(the_edit(A, 10, 12, "g")),
+            ShardB::new(1).claim(refuse(A, 0, 0).reason(Reason::Transform)).report(
+                Some((A, 0, 0)),
+                Severity::Review,
+                "cannot handle macro body",
+            ),
+        ],
+        "site-refused-transform-zero",
+    );
+    let r = refusal_at(&set, Cause::SiteRefused, A, 0, 0);
+    assert_eq!(r.reason, Reason::Transform);
+    assert_eq!(set.state, SetState::Refused);
+    assert!(set.edits.is_empty());
+    assert_eq!(set.reports.len(), 1);
+}
+
 /// §5.4 rows 6 and 7: `keep` only, `keep` and `unresolved`, `unresolved`
 /// only.
 #[test]

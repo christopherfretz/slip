@@ -150,6 +150,10 @@ pub enum Reason {
     /// no witness in this observer (`spec/landed/edits/WP-154.md` §5.2). The
     /// one reason a claim of stance `unresolved` may carry. Added by WP-154.
     OutcomeOnly = 16,
+    /// A programmable transform refused this place via `slip::refuse`
+    /// (§4.2, §4.8, `spec/api.md` §7.8). Added by WP-183, without a change
+    /// of version.
+    Transform = 17,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

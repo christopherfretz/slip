@@ -417,6 +417,8 @@ a range: two integers, the file handle and `lo << 32 | hi`.
 | 82 | `report` | where-kind, a, b, severity | message | V: 0 |
 | 83 | `expect_changed` | value | reason | V: 0 |
 | 84 | `expect_renamed` | entity | new identifier | V: 0 |
+| 85 | `keep` | value, guard | why | V: 0 |
+| 86 | `refuse` | value, guard | why | V: 0 |
 
 For `report`, where-kind 0 is "no place" (a and b are 0), 1 is a value in
 `a` (b is 0), 2 is a range in `a`, `b`. Any other where-kind, or a nonzero
@@ -517,6 +519,7 @@ call. Other bits are 0.
 enum class errc : unsigned {
   invalid_handle = 1, wrong_kind = 2, invalid_argument = 3,
   not_editable = 4, unsupported = 5, limit_exceeded = 6,
+  refused = 7,
 };
 class error {
  public:
@@ -541,6 +544,7 @@ class error {
 | `not_editable` | `replace` on a range for which `is_editable` is false |
 | `unsupported` | the request is meaningful and this version cannot serve it (each case is listed where it arises). A later version may serve it |
 | `limit_exceeded` | a bound of §7.7 |
+| `refused` | a precondition of a verb failed (for example, `keep` on a node whose invocation is in no file or whose file was recoded, §7.8) |
 
 4. `errc` is open: a transform must not assume that a value it does not
    know cannot occur.
@@ -1333,8 +1337,16 @@ consteval void replace(range, code, edit_options = {});
    `is_editable(r)` is false, and `invalid_handle` when `r` is not a
    range that `name_range_of` or `extent_of` returns in the subject unit
    (§5.2 rule 2): only such a range has a known tier (§5.4).
-3. The host does not check that requests are compatible with each other.
-   Two requests of one run for overlapping ranges are both recorded.
+3. The host does not check that `replace` requests are compatible with
+   each other: two `replace` requests of one run for overlapping ranges
+   are both recorded and left to reduce. **Exception (`keep` and
+   `replace` in one run, §7.8):** a `keep` and a `replace` of one run
+   whose recorded ranges share a byte make the **later** call throw
+   `invalid_argument`, with no effect, naming both ranges. (`keep` with
+   `refuse`, `refuse` with `replace`, and identical `keep`s are all
+   allowed in one run.) *Note:* API-F2 revisits this host check under
+   guards, because a `keep` and a `replace` under disjoint guards may
+   then be legal.
 4. `new_group()` returns a group with no member. `o.atomic`, if not the
    default, makes the edit a member of that group. Slip applies all
    members of a group or none. A group is local to its run: no
@@ -1349,18 +1361,15 @@ consteval void replace(range, code, edit_options = {});
    with designated initialisers; other forms are outside the stability
    promise.
 7. **A run is silent about what it does not request.** A subject unit
-   that reads a range another subject unit edits, and requested no edit
-   there, says nothing: version 0 has no operation that says "these
-   bytes must stay" (`keep`), "these bytes would have to change and
-   cannot" (`refuse`) or "this subject unit cannot tell" (`unresolved`).
-   Those stances, and the subjects and links that tie entities together
-   across subject units, are claimed by native transforms only
-   (`spec/edits.md` §4.2, §4.8). Reduce therefore accepts an edit that
-   one subject unit requested and others were silent about, and a
-   disagreement between them is found by verification, later and less
-   precisely than reduce would find it. What the API would have to
-   offer for a transform to say more is listed in `spec/edits.md`
-   "Open questions"; version 0 offers none of it.
+   that reads a range another subject unit edits, and makes no edit or
+   stance there, says nothing: reduce accepts an edit that one subject
+   unit requested and others were silent about, and a disagreement
+   between them is found by verification, later and less precisely than
+   reduce would find it. A transform that wants to object to edits of a
+   node or refuse a node it cannot handle uses `keep` and `refuse`
+   (§7.8). `unresolved`, and the subjects and links that tie entities
+   together across subject units, remain native-only
+   (`spec/edits.md` §4.2, §4.8).
 
 ### 7.4 Reports
 
@@ -1503,10 +1512,19 @@ RunOutput :=
   transform:  TransformId
   edits:      list<Edit>          sorted by (file, lo, hi, pieces); no two equal
   groups:     list<list<index>>   each a sorted list of two or more edit indices; sorted; no two equal
+  stances:    list<Stance>        sorted by (file, lo, hi, kind); no two equal (§7.8)
   reports:    list<Report>        sorted by (file, lo, hi, severity, message); no two equal
   changed:    list<Changed>       sorted by (key, place, reason); no two equal
   renamed:    list<Rule>          spec/verify.md §2.1; sorted as a rule table
   counters:   list<Counter>
+
+Stance :=
+  file:    the file's identity (spec/model.md §6): path and content digest
+  lo, hi:  byte offsets (`lo < hi` for `keep`; `lo <= hi` for `refuse`)
+  kind:    keep | refuse
+  tiers:   set of 0, 1 (for `keep`), or 0, 1, 2, 3, X (for `refuse`); not empty
+  macro:   none | (name_start, name)    absent if `tiers` is {0} alone
+  notes:   list<text>                   sorted, distinct (the `why` texts of `keep`)
 
 Edit :=
   file:    the file's identity (spec/model.md §6): path and content digest
@@ -1604,6 +1622,79 @@ once per file whatever number of places name it; paths are not counted.
 The limits
 are part of the API level and are the same on every machine.
 
+### 7.8 Stances (`__slip_lib_meta_stances`)
+
+```cpp
+class guard {
+ public:
+  constexpr guard() noexcept;
+  friend constexpr bool operator==(guard, guard) noexcept;
+};
+struct stance_options {
+  guard when = {};
+};
+consteval void keep(info node, std::string_view why, stance_options = {});
+consteval void refuse(info node, std::string_view why, stance_options = {});
+```
+
+1. **Accepted nodes.** `node` is a live `info` of sort declaration,
+   reference or expression. A null or forged `info` throws
+   `invalid_handle`; an entity throws `wrong_kind`.
+2. **Guards (reserved until API-F2).** `guard` is an opaque type with
+   only its default value (`guard{}`). Only the default guard is
+   accepted: any `stance_options` whose `when` is not the default throws
+   `unsupported` (naming API-F2) with no effect. A guarded stance is
+   never silently treated as unguarded. `stance_options` has no `atomic`
+   member and there is no ambient group.
+3. **`keep(node, why, opts)`.** Records a `keep` stance
+   (`spec/edits.md` §4.2 `Stance::Keep`, `subjects` empty, `reason`
+   `none`, `why` in `notes` when non-empty). Across observers, reduce
+   rejects any `replace` whose range shares a byte with the kept range
+   (`contested`, `spec/edits.md` §5.4), and therefore rejects the group
+   of that `replace` (`with_group`, §5.5). Identical `keep` stances at
+   the same range collapse cleanly within a run and across observers.
+4. **`refuse(node, why, opts)`.** Records a `refuse` stance
+   (`spec/edits.md` §4.2 `Stance::Refuse`, `reason` `transform` = 17,
+   `subjects` empty) at `node`'s place AND a `Report` at the same place
+   with severity `review`, message `why`, and `attached` set as
+   `spec/edits.md` §4.5 says (`false` when the place is the node's own
+   tier-0/1 range, `true` for a fallback place). In reduce (§5.4, §5.5),
+   a `refuse` makes that site `site_refused` and rejects the group of
+   any edit at that site (`with_group` on the group's other members); a
+   `refuse` at no edit's site is a finding and nothing more (except for
+   the fail-closed `[0, 0)` fallback of rule 5). A `refuse` does not
+   contest overlapping edits at other ranges: a transform that also
+   objects to those calls `keep(node, why)` too.
+5. **Placement, including null extent (macros).**
+   - When `node` has a tier-0 or tier-1 range (`extent_of` for a
+     reference or expression, `name_range_of` for a declaration), both
+     `keep` and `refuse` use that range with its tiers (`0`, `1` or
+     both) and, when tier 1 is set and the outermost invocation's name
+     token lies in the same file, its `macro` site.
+   - When `node`'s range is null:
+     - **`refuse`** uses `spec/edits.md` §4.2 bullet 3 verbatim: the
+       outermost macro invocation's name token when it lies in a clean
+       subject file, else `[0, 0)` of the main file, with tier bit 2, 3
+       or X and `macro` as the format allows. `[0, 0)` is a refusal of
+       no site and refuses the edit set as a whole (`spec/edits.md`
+       §5.5, fail-closed).
+     - **`keep`** uses the outermost macro invocation's **whole file
+       range** (name token to the end of its argument list), tier bit 1,
+       `macro` = that invocation. Wider than the node is conservative
+       (rejects more, never accepts more): every edit that could change
+       the node lies inside that invocation's range. If there is no
+       outermost invocation in a clean subject file (the invocation is
+       in no file, its load is not clean, or it touches a directive),
+       `keep` throws `refused` naming the tier's reason (`not_a_file`,
+       `file_recoded`, `directive`, `crossing`), never silently.
+6. **Same-run `keep` + `replace` check.** Checked on the host at the
+   call (§7.3 rule 3): if a `keep` and a `replace` in one run have
+   recorded ranges that share a byte, the **later** call throws
+   `invalid_argument` with no effect, and its message names both ranges.
+   `keep` + `refuse`, `refuse` + `replace`, and repeated `keep` in one
+   run are all allowed. (API-F2 revisits this host check under guards,
+   where disjoint guards may be legal.)
+
 ## 8. Stability
 
 ### 8.1 The versioned namespace
@@ -1641,6 +1732,7 @@ namespace slip { inline namespace v0 { /* every name of this specification */ } 
 | `__slip_lib_meta_edits` | `202611L` | §7.3 to §7.5 |
 | `__slip_lib_meta_scope_lookup` | `202611L` | §6.1 rule 8 |
 | `__slip_lib_meta_identifier` | `202611L` | §7.1 rule 7 |
+| `__slip_lib_meta_stances` | `202611L` | §7.8 |
 
 1. A macro is defined by `<slip/meta.h>` exactly when the feature is
    present. Its value is the year and month in which the feature's
@@ -1818,10 +1910,12 @@ describes beyond version 0 as later.
 
 Reserved for later versions; none of these names may be used for anything
 else: `insert`, `remove`, `create_file`, `before`, `after`, `relocate`,
-`contribute`, `holds`, `guard`, `fact`, `on`, `file`, `file_of`,
+`contribute`, `holds`, `fact`, `on`, `file`, `file_of`,
 `path_of`, `type_of`, `operands_of`, `object_of`, `origin_of`,
 `template_of`, `enclosing_declaration_of`, `statements_of`,
-`constant_value_of`, `expansions_of`, `tokens_of`.
+`constant_value_of`, `expansions_of`, `tokens_of`. (`guard` is declared
+in `<slip/meta.h>` under `__slip_lib_meta_stances` as an opaque type with
+only its default value until API-F2 gives it meaning.)
 
 ## Tests
 

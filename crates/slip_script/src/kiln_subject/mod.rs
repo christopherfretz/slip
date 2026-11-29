@@ -25,12 +25,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use slip_kiln::kiln::ast::{Ast, DeclId};
-use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+use slip_kiln::kiln::source::{ExpansionKind, FileId, Loc, SourceManager, Span};
+use slip_kiln::ranges::{self, NoRange};
 use slip_model::FileRef;
+use slip_model::edits::{MacroSite, Reason as ModelReason, tiers as model_tiers};
 use slip_model::keys::Rule;
 
 use crate::subject::{
-    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, Subject, Unqualified, Value,
+    Declaration, Entity, Expression, File, PlaceOf, Range, Reference, StancePlace, Subject,
+    Unqualified, Value,
 };
 use crate::wire::{self, Errc};
 
@@ -50,7 +53,7 @@ pub use references::name_token;
 /// (its mutant M17); `ranges` puts it first.
 pub fn unit_order(sm: &SourceManager, a: Loc, b: Loc) -> std::cmp::Ordering {
     match (a.is_valid(), b.is_valid()) {
-        (true, true) => slip_kiln::ranges::unit_order(sm, a, b),
+        (true, true) => ranges::unit_order(sm, a, b),
         (va, vb) => vb.cmp(&va),
     }
 }
@@ -66,6 +69,8 @@ pub struct KilnSubject<'u> {
     /// (its real path for a unit of the run); `None` for a buffer that is
     /// no file of the subject. Copied out when the subject is made.
     paths: Vec<Option<Cow<'u, [u8]>>>,
+    /// The unit's main file, when it is a file of the subject.
+    main_file: Option<File>,
     owned: &'u (dyn Fn(&[u8]) -> bool + Sync),
     /// Per buffer: its path and its bytes, once asked.
     files: Vec<OnceLock<Option<SubjectFile<'u>>>>,
@@ -156,10 +161,16 @@ impl<'u> KilnSubject<'u> {
                 .to_owned());
         }
         let (ast, sm): (&'u Ast, &'u SourceManager) = (unit.ast(), unit.sm());
+        let paths: Vec<Option<Cow<'u, [u8]>>> = sm.file_ids().map(path).collect();
+        let main_file = unit
+            .main_file()
+            .filter(|f| paths.get(f.index()).and_then(Option::as_ref).is_some())
+            .map(Self::file_number);
         let mut s = KilnSubject {
             ast,
             sm,
-            paths: sm.file_ids().map(path).collect(),
+            paths,
+            main_file,
             owned,
             files: (0..sm.file_count()).map(|_| OnceLock::new()).collect(),
             parm_owner: OnceLock::new(),
@@ -237,6 +248,166 @@ impl<'u> KilnSubject<'u> {
             }
             None => "<no location>".to_owned(),
         }
+    }
+
+    /// Outermost macro invocation name token for `loc`, when `loc` is a macro
+    /// location and the invocation name token lies in a clean subject file.
+    fn invocation_name_token(&self, loc: Loc) -> Option<(Range, MacroSite)> {
+        if !loc.is_macro() {
+            return None;
+        }
+        let at = self.sm.expansion_loc(loc);
+        let nfr = ranges::file_range_of_tokens(&self.tokens, at, at)?;
+        self.path(nfr.file)?;
+        if !self.sm.load_report(nfr.file).is_clean() {
+            return None;
+        }
+        let f = Self::file_number(nfr.file);
+        self.file(f)?;
+        let name = self
+            .sm
+            .text(nfr.file)
+            .as_bytes()
+            .get(nfr.lo as usize..nfr.hi as usize)
+            .unwrap_or_default()
+            .to_vec();
+        Some((
+            Range { file: f, lo: nfr.lo, hi: nfr.hi },
+            MacroSite { name_start: u64::from(nfr.lo), name },
+        ))
+    }
+
+    /// Classifies why a node at `first` (with optional token `span`) has no
+    /// tier-0/1 range, mirroring `slip_kiln::sites::Sites::written`.
+    fn classify_null_extent(&self, first: Loc, span: Option<Span>) -> (ModelReason, u64) {
+        const MAX_STEPS: usize = 1 << 16;
+        let sm = self.sm;
+        let mut loc = first;
+        let mut steps = 0usize;
+        while let Some(e) = sm.expansion_info(loc) {
+            if e.kind != ExpansionKind::MacroArg {
+                break;
+            }
+            if steps == MAX_STEPS {
+                return (ModelReason::Crossing, model_tiers::X);
+            }
+            loc = sm.immediate_spelling_loc(loc);
+            steps += 1;
+        }
+        if !loc.is_valid() {
+            return (ModelReason::Crossing, model_tiers::X);
+        }
+        let at = if loc.is_macro() { sm.spelling_loc(loc) } else { loc };
+        if sm.is_written_in_scratch_space(at) {
+            return (ModelReason::Pasted, model_tiers::T3);
+        }
+        let offset = sm.offset_of(at);
+        let in_file = offset.is_some_and(|(f, _)| self.path(f).is_some());
+        if !loc.is_macro() {
+            if !in_file {
+                return (ModelReason::NotAFile, model_tiers::X);
+            }
+            if let Some((f, _)) = offset
+                && !sm.load_report(f).is_clean()
+            {
+                return (ModelReason::FileRecoded, model_tiers::X);
+            }
+            if let Some(sp) = span
+                && matches!(ranges::file_range_or_why(sm, sp), Err(NoRange::Directive))
+            {
+                return (ModelReason::Directive, model_tiers::X);
+            }
+            return (ModelReason::Crossing, model_tiers::X);
+        }
+        if !in_file {
+            return (ModelReason::NotAFile, model_tiers::X);
+        }
+        (ModelReason::MacroBody, model_tiers::T2)
+    }
+
+    /// §7.8: resolves `v` (a declaration, reference or expression) for `keep`
+    /// or `refuse`.
+    fn stance_place_of(&self, v: Value) -> StancePlace {
+        let (own, first, span) = match v {
+            Value::Declaration(Declaration(n)) => {
+                let Some(d) = self.decl(n) else {
+                    return StancePlace::Fallback {
+                        reason: ModelReason::Crossing,
+                        refuse_tier: model_tiers::X,
+                        keep_invocation: Err(ModelReason::Crossing),
+                        refuse_invocation: None,
+                    };
+                };
+                let loc = self.ast.decls.get(d).loc();
+                let sp = self.ast.decl_extent(d).map(|x| x.name).filter(|nm| nm.lo == loc);
+                (self.declaration_name_range(d), loc, sp)
+            }
+            Value::Reference(r) => {
+                let (loc, sp) = self.reference_stance_loc(r);
+                (self.reference_extent(r), loc, sp)
+            }
+            Value::Expression(Expression(n)) => {
+                let (loc, sp) = self.expression_stance_loc(n);
+                (self.expression_extent(n), loc, sp)
+            }
+            Value::Entity(_) => {
+                return StancePlace::Fallback {
+                    reason: ModelReason::Crossing,
+                    refuse_tier: model_tiers::X,
+                    keep_invocation: Err(ModelReason::Crossing),
+                    refuse_invocation: None,
+                };
+            }
+        };
+
+        if let Some(range) = own {
+            let t = self.tiers(range).unwrap_or([true, false]);
+            let tiers =
+                (if t[0] { model_tiers::T0 } else { 0 }) | (if t[1] { model_tiers::T1 } else { 0 });
+            let macro_site = if tiers == model_tiers::T0 {
+                None
+            } else {
+                self.invocation_name_token(first)
+                    .and_then(|(nr, ms)| (nr.file == range.file).then_some(ms))
+            };
+            return StancePlace::Own { range, tiers, macro_site };
+        }
+
+        let (reason, refuse_tier) = self.classify_null_extent(first, span);
+        if !first.is_macro() {
+            return StancePlace::Fallback {
+                reason,
+                refuse_tier,
+                keep_invocation: Err(reason),
+                refuse_invocation: None,
+            };
+        }
+        let inv_name = self.invocation_name_token(first);
+        let refuse_invocation = inv_name.as_ref().map(|(r, ms)| (*r, Some(ms.clone())));
+        let inv_span = self.sm.expansion_span(first);
+        let keep_invocation = match ranges::file_range_or_why(self.sm, inv_span) {
+            Err(NoRange::Directive) => Err(ModelReason::Directive),
+            Err(_) => Err(ModelReason::Crossing),
+            Ok(wfr) => {
+                if self.path(wfr.file).is_none() {
+                    Err(ModelReason::NotAFile)
+                } else if !self.sm.load_report(wfr.file).is_clean() {
+                    Err(ModelReason::FileRecoded)
+                } else {
+                    let f = Self::file_number(wfr.file);
+                    if self.file(f).is_none() {
+                        Err(ModelReason::NotAFile)
+                    } else {
+                        let whole = Range { file: f, lo: wfr.lo, hi: wfr.hi };
+                        let macro_site = inv_name
+                            .as_ref()
+                            .and_then(|(nr, ms)| (nr.file == whole.file).then(|| ms.clone()));
+                        Ok((whole, macro_site))
+                    }
+                }
+            }
+        };
+        StancePlace::Fallback { reason, refuse_tier, keep_invocation, refuse_invocation }
     }
 }
 
@@ -485,6 +656,14 @@ impl Subject for KilnSubject<'_> {
             Value::Reference(r) => self.reference_place(r),
             Value::Expression(Expression(n)) => self.expression_place(n),
         }
+    }
+
+    fn main_file(&self) -> Option<File> {
+        self.main_file
+    }
+
+    fn stance_place(&self, v: Value) -> StancePlace {
+        self.stance_place_of(v)
     }
 
     fn file_ref(&self, f: File) -> FileRef {

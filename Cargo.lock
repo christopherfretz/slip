@@ -281,6 +281,7 @@ dependencies = [
  "slip_exec",
  "slip_kiln",
  "slip_model",
+ "slip_reduce",
  "slip_script",
  "slip_spelling",
 ]

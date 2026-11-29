@@ -515,7 +515,7 @@ Piece := literal = 0: bytes                         not empty
 Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4 | not_owned = 5
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
-        | unsupported_role = 15 | outcome_only = 16
+        | unsupported_role = 15 | outcome_only = 16 | transform = 17
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -545,8 +545,11 @@ whose pre-image rows all bind a subject, at least one of which has no
 witness in a matched unit, so the rename leaves it `unresolved` rather
 than editing it. Unlike every other non-`none` reason, `outcome_only` is
 allowed only on a claim of stance `unresolved` and is refused on
-`refuse` (and in `EditSet` refusals). Both were added without a change
-of shard format version, as `instantiated`, `rebuilt` and
+`refuse` (and in `EditSet` refusals). `transform` = 17 (WP-183): a
+programmable transform refused the node via `slip::refuse` (`api.md`
+§7.8), accompanied by a `review` report at the claim's place carrying
+its `why` text (`attached` set per §4.5). All three were added without a
+change of shard format version, as `instantiated`, `rebuilt` and
 `captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
@@ -629,17 +632,22 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   and the bound token, nor strictly contain `at`. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
-- `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
-  is a token's file range (§2.3).
+- `keep` and `unresolved` claims have tiers 0 and 1 only. An `unresolved`
+  claim's range is a token's file range (§2.3); a `keep` claim's range is
+  a token's file range, a node's extent (tier 0 or 1), or — for a
+  programmable transform's `keep` on a node with a null extent from a
+  macro expansion — the outermost invocation's whole file range (tier 1,
+  `api.md` §7.8).
 - A `refuse` claim's range is where a person must look: for `macro_body`
   the token's bytes in the macro definition; for `not_owned`,
   `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
-  it is; for every other reason the name token of the outermost
-  invocation, or `[0, 0)` of the main file if there is none. It is also
-  `[0, 0)` of the main file when that place is in a buffer that is not
-  a file, or in a file whose load report is not clean (§2.3
-  `file_recoded`): offsets there are not offsets of a file's bytes.
-  `subjects` is not empty.
+  it is; for every other reason (including `transform` on a node with a
+  null extent) the name token of the outermost invocation, or `[0, 0)` of
+  the main file if there is none. It is also `[0, 0)` of the main file
+  when that place is in a buffer that is not a file, or in a file whose
+  load report is not clean (§2.3 `file_recoded`): offsets there are not
+  offsets of a file's bytes. For the native rename, `subjects` is not
+  empty; a programmable transform's refusal has none.
 - `macro` is absent when the bytes are not from an expansion (tier 0),
   and when the outermost invocation's name token is not in the claim's
   file (a `macro_body` refusal whose range is in a header and whose
@@ -655,9 +663,11 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   producer without subjects has none.
 - `notes` and `subjects` are no part of a claim's identity.
 
-Only the native rename makes `keep`, `refuse` and `unresolved` claims. A
-programmable transform has no operation for them; what it does not
-request, it is silent about (`api.md` §7.3 rule 7).
+Both the native rename and programmable transforms make `keep` and
+`refuse` claims (`api.md` §7.8). Only the native rename makes
+`unresolved` claims; a programmable transform has no operation for
+`unresolved`, and what it does not request, it is silent about
+(`api.md` §7.3 rule 7).
 
 ### 4.3 Votes
 
@@ -837,7 +847,9 @@ this is how `slip_script` writes it (`docs/wp/WP-092.md`):
 |---|---|
 | `RunOutput.transform`, `RunFailure.transform` | not written: it must equal `Script.id` of the request the job names, else the job fails (§3). `Edits.transform` is the request id |
 | an `Edit` | a `replace` claim: `file`, `lo`, `hi`, `pieces` and `notes` as they are; `tiers` the edit's set, bit t for tier t; `subjects` empty; `reason` `none`; `votes` 1; `macro` given when the host knows the invocation |
-| `groups` | `groups`: the indices are the claims' indices, since a run output has only `replace` claims and the same sort order |
+| a `keep` `Stance` (`api.md` §7.8) | a `keep` claim: `file`, `lo`, `hi`, `tiers` (bits 0 and/or 1), `macro` and `notes` as they are; `pieces` empty; `subjects` empty; `reason` `none`; `votes` 1 |
+| a `refuse` `Stance` (`api.md` §7.8) | a `refuse` claim: `file`, `lo`, `hi`, `tiers` (bits 0/1, or 2/3/X for a null extent), `macro` as the format allows; `pieces` empty; `subjects` empty; `reason` `transform` (17); `votes` 1; accompanied by the `Report` in `reports` at the claim's place with severity `review`, message `why`, and `attached` set per §4.5 |
+| `groups` | `groups`, with each edit index mapped to that `replace` claim's index in `claims` after sorting claims (since `keep` and `refuse` claims share `claims`) |
 | a `Report`, a `Changed` | the same record |
 | `renamed` | `renamed` |
 | `counters` | the shard's `counters` |
@@ -848,11 +860,11 @@ there and one claim here; if they were made at different tiers, the
 edit's `tiers` has both and so has the claim (`api.md` §7.6 rule 1).
 Nothing of a run output is lost in the shard, and a
 shard of a programmable transform has nothing a run output lacks except
-`votes` and `macro`.
+`votes`.
 
 What a native producer has and `api.md` does not: subjects, links, and
-the stances `keep`, `refuse` and `unresolved`. A list of what `api.md`
-would need to offer them is in "Open questions".
+the stance `unresolved`. A list of what `api.md` would need to offer
+them is in "Open questions".
 
 ## 5. Reduce
 
@@ -1097,7 +1109,10 @@ a `keep` or a `mixed_set` becomes an edit.
 **Every `replace` is explained.** Every site at which some shard claims
 a `replace` is an edit of the set, the site of a refusal, or `kept`
 (§5.2 made the claim a `keep`); or the set is refused as a whole, under
-an `indivisible` request or with a refusal of no site.
+an `indivisible` request or with a refusal of no site. A `site_refused`
+at `[0, 0)` (produced by a `refuse` claim whose place could not be named
+in a file, §4.2) is a refusal of no site and refuses the edit set as a
+whole (fail-closed): `state` is `refused` and no edit is accepted.
 
 The edits of the edit set are the edits that remain. If there are none
 the edit set's `state` is `refused`: with the refusals that explain it,
@@ -3279,13 +3294,13 @@ and nothing under it.
 
 ## Open questions
 
-- **What `api.md` lacks that a native producer has** (§4.8): a way to
-  say `keep` (`api.md` §7.3 rule 7), to say `refuse` with a
-  reason at a place the transform could not edit, and to tie entities
-  together across observers (subjects, links, selection). A rename
-  written against `api.md` version 0 is therefore weaker than the native
-  one in exactly the cases reduce decides: a virtual family seen in
-  parts, a name that one observer resolves to something else.
+- **What `api.md` lacks that a native producer has** (§4.8): `keep` and
+  `refuse` are in `api.md` §7.8 (`__slip_lib_meta_stances`), so only the
+  `unresolved` stance and the entities/links that tie entities together
+  across observers (subjects, links, selection) remain native-only. A
+  rename written against `api.md` version 0 is therefore still weaker
+  than the native one in the cases that need cross-observer entity
+  selection (a virtual family seen in parts).
 - **Comparing a pattern mapped** (§9.4): WP-139 exempted the holder of
   an edited dependent name, and its second review withdrew the exemption
   (it hid every other name of the holder); `docs/wp/WP-154.md` designs

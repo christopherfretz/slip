@@ -19,7 +19,7 @@ use std::fmt;
 use slip_model::{Counter, Digest};
 
 use crate::effects::{Effect, Effects};
-use crate::output::{Changed, Edit, Piece, Report, RunOutput};
+use crate::output::{Changed, Edit, Piece, Report, RunOutput, Stance};
 use crate::subject::{Entity, File, PlaceOf, Range, Subject, Value};
 use crate::wire::{self, Errc, Operation};
 
@@ -132,6 +132,7 @@ pub(crate) const ALLOWED_RENAME_RULE: &[Errc] = &[Errc::Unsupported];
 pub(crate) struct Record {
     pub(crate) edits: Vec<Edit>,
     pub(crate) groups: Vec<Vec<usize>>,
+    pub(crate) stances: Vec<Stance>,
     pub(crate) reports: Vec<Report>,
     pub(crate) changed: BTreeSet<Changed>,
     pub(crate) renamed: Vec<slip_model::keys::Rule>,
@@ -331,7 +332,7 @@ impl<'s> Host<'s> {
     /// `api.peak_bytes` are the evaluator's and are added by the driver.
     /// The host is the only writer of counters, so no name occurs twice.
     pub fn finish(self) -> RunOutput {
-        let Record { mut edits, groups, reports, changed, renamed } = self.effects.record;
+        let Record { mut edits, groups, stances, reports, changed, renamed } = self.effects.record;
         // §7.2 rule 6: an identifier piece that is the whole replacement of
         // the name range of references takes their referent's key when
         // every one has the same origin's key and that origin is declared
@@ -352,6 +353,7 @@ impl<'s> Host<'s> {
             transform: self.transform,
             edits,
             groups,
+            stances,
             reports,
             changed: changed.into_iter().collect(),
             renamed,

@@ -684,6 +684,7 @@ fn reason_name(r: Reason) -> &'static str {
         Reason::CapturedAtInstance => "captured_at_instance",
         Reason::UnsupportedRole => "unsupported_role",
         Reason::OutcomeOnly => "outcome_only",
+        Reason::Transform => "transform",
     }
 }
 

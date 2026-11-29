@@ -712,7 +712,11 @@ pub fn reduce(
         .collect();
     let rule_conflict = conflicts(&union);
     let no_observer = ok.len() == failed_runs;
-    let set_refused = !subject_refusals.is_empty() || no_observer || rule_conflict;
+    let no_site_refusal = site_refusals
+        .iter()
+        .any(|r| r.cause == Cause::SiteRefused && r.site.1 == 0 && r.site.2 == 0);
+    let set_refused =
+        !subject_refusals.is_empty() || no_observer || rule_conflict || no_site_refusal;
     let finals: Vec<&Live> = lives.iter().filter(|l| l.alive()).collect();
     let accepted = !set_refused && !finals.is_empty();
     let finals: Vec<&Live> = if accepted { finals } else { Vec::new() };

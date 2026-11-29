@@ -799,6 +799,14 @@ impl KilnSubject<'_> {
         }
     }
 
+    /// Primary token location and span of `r`, for stance resolution (§7.8).
+    pub(super) fn reference_stance_loc(&self, r: Reference) -> (Loc, Option<Span>) {
+        match self.reference(r) {
+            Some(x) => (x.first, Some(Span::new(x.first, x.end))),
+            None => (Loc::INVALID, None),
+        }
+    }
+
     /// §7.4 rule 3 of a declaration: its name; else the nearest place
     /// (its name's tokens, the macro invocation that produced them).
     pub(super) fn declaration_place(&self, d: DeclId) -> PlaceOf {
