@@ -114,6 +114,7 @@ fn shard_with(edits: Edits) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 

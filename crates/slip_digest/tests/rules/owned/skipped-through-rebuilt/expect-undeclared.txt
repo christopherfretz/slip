@@ -1,0 +1,12 @@
+# Pair: with gen.inc undeclared (read-only), its skipped #include "own.h"
+# makes own.h read-only, and fixed M agrees with the walk.
+added acme
+added acme::RebuiltKeptOwned
+added acme::RebuiltKeptOwned::v
+added use(acme::RebuiltKeptOwned *)
+removed legacy
+removed legacy::RebuiltKeptOwned
+removed legacy::RebuiltKeptOwned::v
+removed use(legacy::RebuiltKeptOwned *)
+use 1 via 0 direct 0
+fixed M acme::RebuiltKeptOwned

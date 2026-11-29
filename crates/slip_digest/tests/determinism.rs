@@ -266,7 +266,12 @@ fn deep_nesting_is_order_and_warmth_independent() {
             slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                 assert_eq!(p.errors, 0, "parse errors: {}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let opts = Options {
                     rules: &rules,
                     read_only: ReadOnly::NO_FILE,
@@ -276,6 +281,7 @@ fn deep_nesting_is_order_and_warmth_independent() {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let out = slip_digest::digest(&input, &opts);
                 let lookup = |prefix: &str| {
@@ -370,7 +376,8 @@ fn deep_nesting_digest_matches_query_keys() {
                 assert_eq!(p.errors, 0, "parse errors");
                 let (ast, sm) = (p.ast, p.sm);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast, sm, subject_path: &path };
+                let input =
+                    Input { ast, sm, subject_path: &path, inclusions: Some(p.inclusions()) };
                 let opts = Options {
                     rules: &rules,
                     read_only: ReadOnly::NO_FILE,
@@ -380,6 +387,7 @@ fn deep_nesting_digest_matches_query_keys() {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let out_a = slip_digest::digest(&input, &opts);
                 let out_b = slip_digest::digest(&input, &opts);

@@ -1,0 +1,5 @@
+# WP-180 fix round 2 (SF1, q02b, kills n7): tainted x.h's only skipped
+# group is a NotEvaluated #elif arm -> indeterminate <order>.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

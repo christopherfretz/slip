@@ -1,0 +1,12 @@
+# WP-180 Decision 4 (WP-118): gen.h is rebuilt, entered directly first,
+# then dep.h (read-only) skips gen.h; read-only -> rebuilt is read-only.
+added acme
+added acme::GenType
+added acme::GenType::v
+added use(acme::GenType *)
+removed legacy
+removed legacy::GenType
+removed legacy::GenType::v
+removed use(legacy::GenType *)
+use 1 via 0 direct 0
+fixed M acme::GenType

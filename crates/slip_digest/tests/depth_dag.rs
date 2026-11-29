@@ -47,7 +47,12 @@ fn digest_timed(label: &str, src: &str, names: bool, max_dur: Duration) -> (usiz
             |p| {
                 assert_eq!(p.errors, 0, "{label}: parse errors:\n{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let opts = Options {
                     rules: &rules,
                     read_only: ReadOnly::NO_FILE,
@@ -57,6 +62,7 @@ fn digest_timed(label: &str, src: &str, names: bool, max_dur: Duration) -> (usiz
                     names,
                     rule_use: false,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let t0 = Instant::now();
                 let out = slip_digest::digest(&input, &opts);
@@ -249,7 +255,12 @@ fn run_variant_snap(files: &[(&str, String)], names: bool) -> VariantSnap {
             |p| {
                 assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let opts = Options {
                     rules: &rules,
                     read_only: ReadOnly::NO_FILE,
@@ -259,6 +270,7 @@ fn run_variant_snap(files: &[(&str, String)], names: bool) -> VariantSnap {
                     names,
                     rule_use: false,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let t0 = Instant::now();
                 let out = slip_digest::digest(&input, &opts);

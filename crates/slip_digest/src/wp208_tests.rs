@@ -169,7 +169,8 @@ fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{label}: {}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let mut existing: Vec<Digest> = Vec::new();
         if !existing_names.is_empty() {
             let plain = crate::records::records(
@@ -333,7 +334,12 @@ fn type_abort_memo_deep_then_shallow() {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "{}", p.diagnostics);
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let find_var_ty = |name: &str| {
                 let d = p
                     .ast
@@ -410,7 +416,12 @@ fn deep_rewalk_keeps_class_rule_use() {
                     assert_eq!(p.errors, 0, "{}", p.diagnostics);
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
                     let opts = Options {
                         rules,
                         read_only: ReadOnly::NO_FILE,
@@ -420,6 +431,7 @@ fn deep_rewalk_keeps_class_rule_use() {
                         names: true,
                         rule_use: true,
                         owned_lists: false,
+                        reach_net: false,
                     };
                     crate::digest(&input, &opts)
                 },
@@ -438,7 +450,12 @@ fn deep_rewalk_keeps_class_rule_use() {
             };
             slip_kiln::snippet::parse(&snippet, |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let recs = crate::records::records(
                     &input,
                     &RuleTable::empty(),
@@ -517,7 +534,12 @@ struct WrapAlias {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let opts = Options {
                     rules: &rules,
                     read_only: ReadOnly::NO_FILE,
@@ -527,6 +549,7 @@ struct WrapAlias {
                     names: false,
                     rule_use: false,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let out = crate::digest(&input, &opts);
                 assert!(out.causes.is_empty(), "unexpected causes: {:?}", out.causes);
@@ -616,7 +639,12 @@ fn abort_memos_populate_and_isolate_probes() {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 crate::units::collect(&mut w);
                 crate::local::number_all(&mut w);
@@ -693,6 +721,7 @@ fn first_too_deep_cause(input: &Input<'_>, rules: &RuleTable) -> Option<Cause> {
         names: false,
         rule_use: false,
         owned_lists: false,
+        reach_net: false,
     };
     let out = crate::digest(input, &opts);
     out.causes.iter().find(|(_, c)| *c == TOO_DEEP).map(|(_, c)| *c)

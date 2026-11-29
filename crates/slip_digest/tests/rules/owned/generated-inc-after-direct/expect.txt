@@ -1,2 +1,6 @@
-# WP-118 (Investigation 079, zz_inv079-direct-first): own.h is entered directly first; the .inc include of it is skipped by the guard, so the .inc decides nothing. Equal, no entry relied on.
+# WP-118 + WP-180 FR1 S1: own.h is entered directly first, then gen.inc's
+# #include of it is skipped by the guard. Because gen.inc is declared rebuilt
+# (rather than read-only), its skipped inclusion does not taint own.h;
+# therefore `relied` lists gen.inc.
 use 1 via 1 direct 0
+relied gen.inc

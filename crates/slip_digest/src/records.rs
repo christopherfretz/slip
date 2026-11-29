@@ -74,6 +74,7 @@ pub fn records(
         detail: Detail::None,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, output| collect(w, written, &output))
@@ -123,6 +124,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, _| {
@@ -194,6 +196,7 @@ pub fn key_agreement(
         detail: Detail::None,
         names: false,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
@@ -445,7 +448,7 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             // The order unit: the key `units::order_unit` builds, mapped;
             // its operand unit (`operands::order`) is keyed under it.
             None => {
-                let k = w.rules.map(Key {
+                let k = w.map_rule(Key {
                     kind: KeyKind::Order,
                     parent: Parent::Root,
                     name: Name::Order,
@@ -623,7 +626,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -657,11 +665,13 @@ mod tests {
             fixed: Vec::new(),
             rebuilt: crate::RebuiltOutput::default(),
             existing_use: slip_model::ExistingUse::default(),
+            skipped_group_opener: None,
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
+            ownership_pending: None,
         }
     }
 
@@ -711,7 +721,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let s = w.entity(named(&w, "S", DeclKind::CXXRecord));
                 let m = w.entity(named(&w, "m", DeclKind::Field));
@@ -736,6 +751,7 @@ mod tests {
                     owned_lists: Vec::new(),
                     owned_unkeyed: 0,
                     owned_causes: Vec::new(),
+                    ownership_pending: None,
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
@@ -745,6 +761,7 @@ mod tests {
                     fixed: Vec::new(),
                     rebuilt: crate::RebuiltOutput::default(),
                     existing_use: slip_model::ExistingUse::default(),
+                    skipped_group_opener: None,
                     relaxed: Vec::new(),
                     relax_missing: Vec::new(),
                 };
@@ -800,7 +817,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "parse errors");
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let plain =
                 super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
                     .unwrap();
@@ -820,6 +842,7 @@ mod tests {
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
@@ -894,7 +917,12 @@ mod tests {
         let cyc_rules = RuleTable::new(vec![acme_rule]).unwrap();
         slip_kiln::snippet::parse(&cyc_snippet, |p| {
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let plain =
                 super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
                     .unwrap();
@@ -958,7 +986,12 @@ mod tests {
         slip_kiln::snippet::parse(&snippet, |p| {
             assert_eq!(p.errors, 0, "parse errors");
             let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let plain =
                 super::records(&input, &RuleTable::empty(), crate::ReadOnly::EVERY_FILE, &[], &[])
                     .unwrap();
@@ -975,6 +1008,7 @@ mod tests {
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
@@ -1061,6 +1095,7 @@ mod tests {
             detail: crate::Detail::None,
             names: false,
             rule_use: false,
+            reach_net: false,
             owned_lists: false,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {
@@ -1132,7 +1167,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let plain = super::records(
                     &input,
                     &RuleTable::empty(),
@@ -1339,7 +1379,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let plain = super::records(
                     &input,
                     &RuleTable::empty(),
@@ -1460,7 +1505,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors in variant");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
 
                 let run = |warm: bool| {
                     if !warm {
@@ -1543,7 +1593,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "parse errors in type variant");
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
 
                 let run = |warm: bool| {
                     if !warm {

@@ -1444,6 +1444,9 @@ pub(crate) fn lambda_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         .filter(|l| l.index() as usize <= w.ast.exprs.lambdas.len())
         .and_then(|l| w.ast.exprs.lambdas.get(l).call_op)
         .is_none_or(|op| w.ast.described_template(op).is_some());
+    if generic {
+        w.unit.has_templated_stream = true;
+    }
     w.unit.local.generic += u32::from(generic);
     write_decl(w, s, closure);
     w.unit.local.generic -= u32::from(generic);
@@ -1719,7 +1722,12 @@ mod tests {
                                 return None;
                             }
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -1729,6 +1737,7 @@ mod tests {
                                 detail: Detail::None,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
@@ -2140,7 +2149,12 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -2150,6 +2164,7 @@ mod tests {
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
@@ -2230,7 +2245,12 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -2240,6 +2260,7 @@ mod tests {
                                 detail: Detail::None,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {

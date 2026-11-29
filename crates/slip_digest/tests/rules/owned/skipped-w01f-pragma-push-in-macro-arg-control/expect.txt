@@ -1,0 +1,4 @@
+# WP-180 fix round 4, SF-D1 control: a _Pragma push_macro in a macro argument with no conditional in
+# the invocation: placed at the invocation, in order; nothing influenced, determinate.
+use 1 via 1 direct 0
+made acme::CondY

@@ -273,7 +273,7 @@ fn own_key(w: &mut Walk<'_>, e: DeclId) -> Option<Key> {
 fn as_if_owned(w: &mut Walk<'_>, e: DeclId) -> Option<Digest> {
     let rep = w.representative(e);
     let key = apart(w, |w| w.compute_view_key(rep, true).ok().map(|(k, _)| k)).flatten()?;
-    Some(w.rules.map(key).id())
+    Some(w.map_rule(key).id())
 }
 
 /// The id of owned entity `e`'s key were it a dependency's: formed with
@@ -366,8 +366,9 @@ fn place(w: &Walk<'_>, d: Option<DeclId>) -> (Vec<u8>, u64, u64) {
 }
 
 /// When `d`'s reported file is not read-only by its own path and `d` was
-/// entered through a read-only include chain, the subject path of the first
-/// read-only file on that chain; empty otherwise.
+/// entered through a read-only include chain or tainted by a skipped
+/// read-only inclusion (WP-180 S2), the subject path of the first
+/// read-only file that cut the chain; empty otherwise.
 fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
     let Some(d) = d else { return Vec::new() };
     let loc = w.ast.decls.get(d).loc();
@@ -392,6 +393,9 @@ fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
         }
         at = w.sm.include_loc(at);
         steps += 1;
+    }
+    if let Some(cutter) = w.skipped_cutter(file) {
+        return (w.subject_path)(cutter);
     }
     Vec::new()
 }
@@ -435,7 +439,12 @@ mod tests {
             &slip_kiln::snippet::Extra::default(),
             |p| {
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
 
                 // Owned: `post_key` refuses at `DEPTH_LIMIT` -> `Made { post: None }`.
                 let opts_owned = Options {
@@ -447,6 +456,7 @@ mod tests {
                     names: false,
                     rule_use: true,
                     owned_lists: false,
+                    reach_net: false,
                 };
                 let made = crate::walk::run_with(&input, &opts_owned, |w, _, _| {
                     // Re-seed `Counting` from a clean walk with `rule_use` on, then
