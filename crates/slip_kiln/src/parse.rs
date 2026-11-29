@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kiln_driver::args::Args;
-use kiln_driver::front_end::{Content, FrontEnd, FrontEndError, FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{
+    Content, FrontEnd, FrontEndError, FrontEndOptions, run_front_end, std_config as kiln_std_config,
+};
 use slip_model::formats::clip_message;
 use slip_model::hash::content_digest;
 use slip_model::{Counter, Digest, FileRef, Observer, Outcome, Phase, Shard, Status};
@@ -41,8 +43,9 @@ pub struct ParseOptions<'a> {
     pub pp_record: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) and
     /// its declaration-extent table (§19), which the closure reads through
-    /// [`crate::written`]. How the front end is asked is
-    /// [`written_words`]'s to say.
+    /// [`crate::written`]. Passed to Kiln via `FrontEndOptions::written_refs`
+    /// and `FrontEndOptions::decl_extents` (Kiln WP-3694); both stay `false`
+    /// unless `written` is set.
     pub written: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
@@ -62,18 +65,23 @@ pub struct ParseOptions<'a> {
     pub overlay: &'a [(&'a [u8], Arc<[u8]>)],
 }
 
-/// The words `options` adds to the front end's command line, right after
-/// `-fsyntax-only` (so before any `--` of the command's own). They are
-/// words of the line the front end is given, never of the plan: the
-/// observer and its id do not change, and neither does the shard.
-///
-/// [`ParseOptions::written`] enables Kiln's written-reference table via
-/// `FrontEndOptions::written_refs` (Kiln WP-2320, `front_end.rs:81`) and
-/// its declaration-extent table via `-fkiln-decl-extents` (`args.rs:2182`,
-/// which records the table and prints nothing; `FrontEndOptions` has no
-/// `decl_extents` switch at Kiln `60fb5ab9d`).
-fn written_words(options: ParseOptions<'_>) -> &'static [&'static str] {
-    if options.written { &["-fkiln-decl-extents"] } else { &[] }
+/// Probes Kiln's standard configuration for `-std=<std>` (Kiln WP-3699,
+/// `kiln_driver::front_end::std_config`). Any [`FrontEndError`] or driver
+/// error is returned as an input error (`Err(String)`) naming `-std=<std>`,
+/// never a panic.
+pub fn check_std_config(std: &str, working_directory: Option<&Path>) -> Result<(), String> {
+    let mut fe = FrontEndOptions::default();
+    fe.working_directory = working_directory.map(Path::to_path_buf);
+    let report =
+        kiln_std_config(std, &fe).map_err(|e| format!("configuration `-std={std}` failed: {e}"))?;
+    if report.value.is_none() || report.errors > 0 {
+        let detail = report
+            .first_error
+            .as_ref()
+            .map_or_else(|| format!("{} driver error(s)", report.errors), |e| e.message.clone());
+        return Err(format!("configuration `-std={std}` rejected: {detail}"));
+    }
+    Ok(())
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -635,9 +643,7 @@ fn parse_observer_hooked<R: Send>(
     };
     let work_dir_path = resolve_work_dir(&observer.command.directory)?;
 
-    let mut line = front_end_line(&rest);
-    let words = written_words(options);
-    line.splice(1..1, words.iter().map(|&w| w.to_owned()));
+    let line = front_end_line(&rest);
     let program = program(&argv0);
     // `fe_options` disables response-file expansion (`response_files = false`),
     // so the driver sees `line` verbatim without reading any `@file`.
@@ -757,6 +763,7 @@ fn fe_options(
     fe.response_files = false;
     fe.pp_record = options.pp_record;
     fe.written_refs = options.written;
+    fe.decl_extents = options.written;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
@@ -884,24 +891,28 @@ fn collect_inputs(
         if respelled {
             respelled_paths.insert(real.clone());
         }
-        // A `__has_include` hit is a buffer; an `#embed` resource is not.
-        // Note: this cross-check against `found[..buffers_end]` is dead code
-        // at Kiln `60fb5ab9d` and becomes live only once Kiln reports every
-        // read (`kiln_driver/src/front_end.rs:506-510, :519, :525` drops
-        // `#embed` of a file the preprocessor entered and keeps only the first
-        // content of a path read twice). Kept as a defensive check for then.
+        // Kiln WP-3692 reports every `#embed` read in `fe.consulted` even when
+        // the preprocessor also entered the file, and emits a second entry if
+        // a path's content changed between reads. Cross-check against the
+        // entered buffer's bytes (`found[..buffers_end]`) so an `#include` +
+        // `#embed` race fails closed.
         if let Some((_, _, _, Some(buf))) = found[..buffers_end].iter().find(|(p, ..)| *p == real) {
             if let Some(bytes) = sm.original_bytes(*buf) {
                 verify_consulted_content(&real, &bytes, c.content)?;
             }
             continue;
         }
-        let (size, content) = match overlaid_bytes(overlay, overlaid_real, &real)? {
-            Some(bytes) => {
-                verify_consulted_content(&real, &bytes, c.content)?;
-                (bytes.len() as u64, content_digest(&bytes))
+        let (size, content) = if let Some(bytes) = &c.bytes {
+            verify_consulted_content(&real, bytes, c.content)?;
+            (bytes.len() as u64, content_digest(bytes))
+        } else {
+            match overlaid_bytes(overlay, overlaid_real, &real)? {
+                Some(bytes) => {
+                    verify_consulted_content(&real, &bytes, c.content)?;
+                    (bytes.len() as u64, content_digest(&bytes))
+                }
+                None => read_consulted(&real, c.content)?,
             }
-            None => read_consulted(&real, c.content)?,
         };
         found.push((real, size, content, None));
     }
@@ -1132,10 +1143,10 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-173 item 4 (Kiln WP-3640, image format 101 -> 102): a module
-    // declaration image written at the old pin's format version (101) is
-    // refused by Kiln's reader and never read, while one at the current
-    // format version (102) imports cleanly.
+    // WP-173 item 4 / WP-191 item 5 (Kiln WP-3721, image format 102 -> 106):
+    // a module declaration image written at the previous pin's format version
+    // (102) is refused by Kiln's reader and never read, while one at the
+    // current format version (106) imports cleanly.
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1176,7 +1187,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &102u32.to_le_bytes(), "expected current image format 102");
+        assert_eq!(&img.bytes[..4], &106u32.to_le_bytes(), "expected current image format 106");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1185,13 +1196,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Current format (102) imports cleanly.
+        // Current format (106) imports cleanly.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Old pin's format (101) is refused as unsupported, never read.
-        img.bytes[..4].copy_from_slice(&101u32.to_le_bytes());
+        // Old pin's format (102) is refused as unsupported, never read.
+        img.bytes[..4].copy_from_slice(&102u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);
@@ -1201,6 +1212,32 @@ mod tests {
             "expected unsupported version refusal, got {:?}",
             bad.outcome
         );
+    }
+
+    // WP-191 item 2 (Kiln WP-3699): `kiln_driver::front_end::std_config`
+    // returns `Result<FrontEndReport<JobConfig>, FrontEndError>`. An `Err`
+    // (such as a non-existent working directory) or an unknown standard must
+    // surface as an input error naming the configuration, never a panic.
+    #[test]
+    fn wp191_std_config_err_is_input_error() {
+        let base = test_dir("std-config-err");
+        let missing = base.join("does-not-exist");
+        let err = super::check_std_config("c++20", Some(&missing))
+            .expect_err("non-existent working directory must be an input error");
+        assert!(
+            err.contains("-std=c++20"),
+            "error must name the configuration `-std=c++20`, got: {err}"
+        );
+
+        let bad_std = super::check_std_config("c++999", Some(&base))
+            .expect_err("unknown standard must be an input error");
+        assert!(
+            bad_std.contains("-std=c++999"),
+            "error must name the configuration `-std=c++999`, got: {bad_std}"
+        );
+
+        super::check_std_config("c++20", Some(&base))
+            .expect("valid configuration and working directory must succeed");
     }
 
     // WP-148 item 2 (F9): modifying an included header on disk between the

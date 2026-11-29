@@ -1355,12 +1355,12 @@ counts):
   (`docs/requests/KD2-oven-minmax-paren.md`). Kiln's `main` fixed both
   (`83566cc47`, WP-044). With Kiln at `913a490bb` (WP-101) none is
   `failed`: 4059 `ok` and the 2 `diagnosed` above.
-- Slip's Kiln pin is `040bc36bf` since WP-173 (PCH format 188, module
-  image format 102; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066).
-  Since WP-173 fix round 1, `tool_kiln` embeds the 9-hex submodule pin
-  (`1.3.0+040bc36bf`), so plans produced at different Kiln pins have
-  distinct plan ids and Slip refuses plans and map runs from another pin
-  (naming both Kiln identities).
+- Slip's Kiln pin is `fd3b10ed0` since WP-191 (PCH format 193, module
+  image format 106; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
+  `4a83f6e3c` from WP-066). Since WP-173 fix round 1, `tool_kiln` embeds the
+  9-hex submodule pin (`1.3.0+fd3b10ed0`), so plans produced at different
+  Kiln pins have distinct plan ids and Slip refuses plans and map runs from
+  another pin (naming both Kiln identities).
   The numbers of this section are as of `913a490bb`: no corpus run has
   been made at any later pin, so they are not yet its numbers.
 - The counts of `bench/baselines/llvm.json` are those of the map task

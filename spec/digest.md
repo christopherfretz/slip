@@ -269,15 +269,17 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`040bc36bf` (WP-173; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066) it
-still holds: what Kiln added since (the definition-context operator sets,
-the names of an overloaded member access, the shadows of a
-using-declaration, the owner of a closure, the checked mark of an
-attribute, `ColdDeclData::written_decl_type` for deduced placeholders) is
-recorded where the source is parsed, whatever the unit uses, and the
-written-reference, declaration-extent and static-initialization-fact
-tables exist only when a client turns them on, as does the preprocessing
-record, which is the preprocessor's and not the AST's.
+`fd3b10ed0` (WP-191; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
+`4a83f6e3c` from WP-066) it still holds: what Kiln added since (the
+definition-context operator sets, the names of an overloaded member access,
+the shadows of a using-declaration, the owner of a closure, the checked mark
+of an attribute, `ColdDeclData::written_decl_type` for deduced placeholders,
+`ColdDeclData::decl_qualifier`, `TemplateTables::explicit_inst_qualifiers`,
+`CallExpr` `ExprFlags::MEMBER_SYNTAX`, `DeclArena::decl_gen`) is recorded
+where the source is parsed, whatever the unit uses, and the written-reference,
+declaration-extent and static-initialization-fact tables exist only when a
+client turns them on, as does the preprocessing record, which is the
+preprocessor's and not the AST's.
 
 | State | In the digest as |
 |---|---|
@@ -408,12 +410,12 @@ a standard container (`spec/landed/digest/WP-153.md` §12). The design
 that removes the limit is `spec/landed/digest/WP-153.md`; what it needs
 of Kiln is `docs/requests/KR9-substitution-bindings.md`.
 
-**A limit: a friend definition not instantiated** (found by the review
-of WP-158, its finding F1). A friend function defined in a class
-template, and declared again by another declaration that an
-instantiation also makes, is called; Kiln does not instantiate its
-definition when the redeclaration instantiated *later* is the one the
-call names:
+**A former limit (closed at Kiln `fd3b10ed0` by WP-3686, WP-191): a friend
+definition not instantiated** (found by the review of WP-158, its finding F1).
+Before Kiln WP-3686, a friend function defined in a class template and declared
+again by another declaration that an instantiation also makes was not
+instantiated when the redeclaration instantiated *later* was the one the call
+named:
 
 ```cpp
 struct D;
@@ -443,6 +445,9 @@ declaration itself whenever it was instantiated from a pattern; the
 search for the redeclaration whose pattern has a body (`:2329`) is
 reached only for a declaration that was not, so the later friend's
 pattern, which has no body, is the one instantiated, and nothing is.
+Kiln WP-3686 (PR #954, pinned in WP-191) fixed this: in both two-class
+orders `fr(X, D *)::<definition>` is instantiated and differs
+(`rules/wp158/friend-two-classes-rev`, pitfall R26 `bad/`).
 The request to Kiln is in `docs/wp/WP-158.md` ("Fix round 1", "For
 Kiln"). Nothing guards it in Slip (Kiln is parked, and the guard the
 review sketched would read the same missing definition). The rules
@@ -1804,6 +1809,20 @@ WP-173 (the Kiln pin `040bc36bf`) adds two rows, `ColdDeclData`
 and no existing determinate unit's stream, key or tag changes
 (`spec/landed/digest-kinds/WP-173.md`). `scheme` stays 3 (confirmed by
 the supervisor at the merge).
+WP-191 (the Kiln pin `fd3b10ed0`) adds four rows: `ColdDeclData`
+`decl_qualifier` (`unsupported`, WP-156 / WP-126), `TemplateTables`
+`explicit_inst_qualifiers` (`unsupported`, WP-156 / WP-126), `DeclArena`
+`decl_gen` (`out`, bookkeeping for `WrittenExtents`), and `CallExpr`
+`bits-member-syntax` (`out`, `ExprFlags::MEMBER_SYNTAX`, read only by
+`Ast::begin_loc` / `WrittenExtents`). No stream reads any of the four;
+two Kiln fixes change outcomes on previously-defective cases — WP-3686
+instantiates the friend definition in `rules/wp158/friend-two-classes-rev`
+(closing the wrong-equal limit of §2.3) and WP-3697 clears
+`ClassPartialAmbiguity` on a later explicit specialisation (moving
+`subst-failed-class-partial-ambiguity-then-explicit-spec` from
+indeterminate to equal). No existing determinate non-defective unit's
+stream, key or tag changes (`spec/landed/digest-kinds/WP-191.md`);
+`scheme` stays 3 (to be confirmed by the supervisor at the merge).
 
 WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `existing: &'a [Digest]` and `existing_local: &'a [ExistingLocal]` to

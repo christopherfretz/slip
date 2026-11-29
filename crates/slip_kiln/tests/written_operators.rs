@@ -1388,10 +1388,11 @@ void f(n::S s) {
 
 #[test]
 fn found_in_all_roles_covered() {
-    // Exercises all 17 RefRole variants (Expr, Type, Nns, Base, MemInit,
+    // Exercises all 18 RefRole variants (Expr, Type, Nns, Base, MemInit,
     // Template, Member, Concept, Elaborated, Redecl, SpecTarget, UsingDecl,
-    // UsingDirective, NamespaceAlias, Designator, Operator, UdSuffix) to
-    // verify Kiln gives a referent/found-in scope for every role (WP-176 STOP).
+    // UsingDirective, NamespaceAlias, Designator, Operator, UdSuffix, Label) to
+    // verify Kiln gives a referent/found-in scope for every role (WP-176 STOP,
+    // updated for WP-191 RefRole::Label = 17).
     let src = r#"
 namespace n {
 template <class T> concept C = true;
@@ -1425,6 +1426,8 @@ int run() {
     n::Tpl<int> t{d3.y};
     Agg ag{ .a = t.v };
     only_using();
+    goto done;
+done:
     return ag.a + b.bx + use_c(1) + (int)5_u;
 }
 "#;
@@ -1450,6 +1453,7 @@ int run() {
             Role::Designator,
             Role::Operator,
             Role::UdSuffix,
+            Role::Label,
         ];
         for role in all_roles {
             assert!(
@@ -1554,6 +1558,13 @@ fn assert_all_roles_values(u: &Unit<'_>, src: &str, refs: &[DetailedRef]) {
         RoleExpect::new(Role::Designator, "a", cls, None, Some(field_a)),
         RoleExpect::new(Role::Operator, "+", cls, Some(Lookup::Member), None),
         RoleExpect::new(Role::UdSuffix, "_u", n_sc, Some(Lookup::Unqualified), None),
+        RoleExpect::new(
+            Role::Label,
+            "done",
+            FoundScope::Local(LocalScope::Block),
+            None,
+            Some(find_decl(u, DeclKind::Label, "done")),
+        ),
     ];
     for c in &checks {
         let r = find_role(c.role, c.text);
@@ -1651,20 +1662,9 @@ int use_ops(outer_ns::Outer::Inner i, outer_ns::Outer o) {
         assert!(fn_inner_first.namespaces.contains(&base_ns));
         assert!(fn_inner_first.classes.contains(&rec_b));
 
-        // 3. Operator walk `i - o`, `o - i`, `i * o`, `o * i`: all four have `base_ns` and `B`.
-        for tok in ["-", "*"] {
-            let ops = walked_with_text(u, src, tok);
-            assert_eq!(ops.len(), 2);
-            for op in &ops {
-                let assoc = op.assoc.as_known().expect("known assoc for op");
-                assert!(assoc.namespaces.contains(&base_ns), "`{tok}` op missing base_ns");
-                assert!(assoc.classes.contains(&rec_b));
-            }
-            assert_eq!(
-                sorted_assoc(ops[0].assoc.as_known().unwrap()),
-                sorted_assoc(ops[1].assoc.as_known().unwrap())
-            );
-        }
+        // 3. Operator walk `i - o`, `o - i`, `i * o`, `o * i` (Kiln WP-3730
+        //    cross-check test, WP-191 item 3).
+        assert_wp3730_disagreement_cross_check(u, src, base_ns, rec_b);
 
         // 4. Base class that is a template specialisation.
         let spec_pair = assert_both_orders(
@@ -1692,6 +1692,38 @@ int use_ops(outer_ns::Outer::Inner i, outer_ns::Outer o) {
 
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
+}
+
+/// Verifies WP-191 item 3's release cross-check against Kiln WP-3730:
+/// at Kiln pin `fd3b10ed0`, Kiln's KM1 ADL collector skips the bases of a class
+/// first reached as an enclosing class (`i - o` and `i * o` omit `base_ns` and
+/// `B`), while Slip's WA1-fixed walk includes both. The release cross-check
+/// MUST fail closed with `AssocUnknown::KilnWalkDisagreement` on `i - o` /
+/// `i * o` and yield `Known` on `o - i` / `o * i`.
+fn assert_wp3730_disagreement_cross_check(u: &Unit<'_>, src: &str, base_ns: DeclId, rec_b: DeclId) {
+    for tok in ["-", "*"] {
+        let ops = walked_with_text(u, src, tok);
+        assert_eq!(ops.len(), 2);
+        let raw_rows = op_refs_with_text(u, src, tok);
+        assert_eq!(raw_rows.len(), 2);
+        let kiln_first_adl = raw_rows[0].adl.as_ref().expect("KM1 adl on non-member operator");
+        assert!(
+            !kiln_first_adl.namespaces.contains(&base_ns),
+            "Kiln WP-3730 fixed on `i {tok} o`? Update this test if Kiln now includes base_ns"
+        );
+        assert_eq!(
+            ops[0].assoc,
+            AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            "`i {tok} o` must fail closed on Kiln WP-3730 disagreement, never take Kiln's smaller set"
+        );
+        assert_eq!(ops[0].assoc.cause_str(), Some("assoc/kiln-walk-disagreement"));
+
+        let kiln_second_adl = raw_rows[1].adl.as_ref().expect("KM1 adl on non-member operator");
+        assert!(kiln_second_adl.namespaces.contains(&base_ns));
+        let assoc = ops[1].assoc.as_known().expect("known assoc for `o <op> i`");
+        assert!(assoc.namespaces.contains(&base_ns), "`o {tok} i` missing base_ns");
+        assert!(assoc.classes.contains(&rec_b));
+    }
 }
 
 #[test]
@@ -1732,13 +1764,10 @@ tn::H<long> inst_val;
 }
 
 #[test]
-#[ignore = "needs: Kiln WP-3722 (WP-191)"]
 fn op_using_directive_in_class_with_member_op_kiln_3722() {
-    // WA3 (Kiln WP-3722): inside `Y::f` of a class declaring a member
-    // `operator+`, with `using namespace D;`, `X::e1 + X::e1` resolves to
-    // `D::operator+` through `using namespace D;`. At Kiln pin `040bc36bf`,
-    // Kiln leaves `using_directive == None`; fixed at WP-191's pin `fd3b10ed0`
-    // (WP-191 un-ignores this test).
+    // WA3 (Kiln WP-3722, un-ignored at WP-191 pin `fd3b10ed0`): inside `Y::f`
+    // of a class declaring a member `operator+`, with `using namespace D;`,
+    // `X::e1 + X::e1` resolves to `D::operator+` through `using namespace D;`.
     let src = r"
 namespace X {
 enum E { e1 = 1 };
@@ -1974,5 +2003,245 @@ fn operator_walk_cost_100k() {
         let dt = t0.elapsed();
         eprintln!("operator_exprs walked {} ops in {:.4}s", ops.len(), dt.as_secs_f64());
         assert_eq!(ops.len(), 100_000);
+    });
+}
+
+// ===========================================================================
+// WP-191 item 2 & item 3 tests: REF_BUILTIN, Decision 4 (09 §20), SF1
+// ===========================================================================
+
+#[test]
+fn wp191_ref_builtin_enum_no_entity() {
+    // WP-191 item 2 (`REF_BUILTIN = 64`) & WP-176 SF2 (`all_dependent_names`):
+    // a built-in operator candidate on an enumeration operand carries
+    // `REF_BUILTIN` (`how=builtin`, `entity=None`, `adl` populated) in Kiln's
+    // `written_refs`, maps to `OperatorCallee::Builtin` with `Known` assoc
+    // containing the enum and its namespace, makes NO entity in `written_refs`
+    // or `all_written_refs`, and is EXCLUDED from `dependent_names` and
+    // `all_dependent_names`.
+    use slip_kiln::kiln::ast::written_refs::{REF_BUILTIN, RefLookup, RefRole};
+    use slip_kiln::written::dependent_names;
+
+    let src = r"
+namespace en {
+enum E { e1 = 1, e2 = 2 };
+}
+int f(en::E a, en::E b) {
+    int s = a + b;
+    int t = ~a;
+    bool eq = (a == b);
+    return s + t + (eq ? 1 : 0);
+}
+";
+    with_unit("wp191_ref_builtin_enum_no_entity", src, |u| {
+        let ns_en = find_ns(u, "en");
+        let enum_e = find_decl(u, DeclKind::Enum, "E");
+
+        // 1. Raw Kiln `written_refs` has `REF_BUILTIN` rows for `+`, `~`, `==`
+        //    with `how=Builtin` and `entity=None`.
+        let raw_builtins: Vec<_> =
+            u.ast().written_refs.iter().filter(|(_, e)| (e.flags & REF_BUILTIN) != 0).collect();
+        assert_eq!(
+            raw_builtins.len(),
+            3,
+            "expected 3 REF_BUILTIN rows (`+`, `~`, `==`): {raw_builtins:?}"
+        );
+        for (_, e) in &raw_builtins {
+            assert_eq!(e.role, RefRole::Operator);
+            assert_eq!(e.how, RefLookup::Builtin);
+            assert!(e.entity.is_none(), "REF_BUILTIN must have no entity");
+            assert!(e.found.is_none(), "REF_BUILTIN must have no found decl");
+        }
+
+        // 2. `written_refs` and `all_written_refs` emit NO entity for those
+        //    operator tokens.
+        for r in written_refs(u) {
+            assert_ne!(r.role, Role::Operator);
+        }
+        assert!(
+            all_written_refs(u).iter().all(|r| r.role != Role::Operator),
+            "built-in enum operators must make no entity in all_written_refs"
+        );
+
+        // 3. `dependent_names` and `all_dependent_names` (SF2) exclude all
+        //    `REF_BUILTIN` rows.
+        assert!(dependent_names(u).is_empty(), "no dependent names expected");
+        assert!(
+            all_dependent_names(u).is_empty(),
+            "SF2: all_dependent_names must exclude REF_BUILTIN entries"
+        );
+
+        // 4. `operator_exprs` yields all 3 built-in operators with `Builtin`
+        //    callee and `Known` assoc containing `en` and `E`.
+        let walked = operator_exprs(u);
+        assert_eq!(walked.len(), 3, "expected 3 built-in enum operators: {walked:#?}");
+        for op in &walked {
+            assert_eq!(op.callee, OperatorCallee::Builtin);
+            assert!(op.spec.is_none());
+            let assoc = op.assoc.as_known().expect("known assoc for built-in enum op");
+            assert!(assoc.namespaces.contains(&ns_en));
+            assert!(assoc.enums.contains(&enum_e));
+        }
+    });
+}
+
+#[test]
+fn wp191_operator_udir_unknown_refused_09_s20() {
+    // WP-191 Decision 4 & Item 3 (`docs/design/09-namespace-migration.md` §20
+    // `operator-udir-unknown-refused`, Kiln WP-3722):
+    // `legacy::ops::operator==(other::P, other::P)`, `using namespace ops;` in
+    // `legacy`, used inside `legacy::Box`, which declares a member `operator==`.
+    // At Kiln pin `fd3b10ed0`, Kiln #962 (WP-3722) records `using_directive`
+    // pointing to `legacy::ops` even inside a class with a member `operator==`,
+    // so `operator-udir-unknown-refused` achieves its post-pin expectation
+    // (provenance known, not unknown).
+    let src = r"
+namespace other {
+struct P { int v; };
+}
+namespace legacy {
+namespace ops {
+bool operator==(other::P a, other::P b) { return a.v == b.v; }
+}
+using namespace ops;
+struct Box {
+    int x;
+    bool operator==(const Box& o) const { return x == o.x; }
+    bool same(other::P a, other::P b) const {
+        return a == b;
+    }
+};
+}
+";
+    with_unit("wp191_operator_udir_unknown_refused_09_s20", src, |u| {
+        let ns_ops = find_ns(u, "ops");
+        let ns_other = find_ns(u, "other");
+        let rec_p = find_decl(u, DeclKind::CXXRecord, "P");
+
+        // Find the `a == b` operator row (not `x == o.x` which is built-in int==int).
+        let rows = op_refs_with_text(u, src, "==");
+        assert_eq!(rows.len(), 1, "expected 1 overloaded `==` row (`a == b`), got {rows:#?}");
+        let udir = rows[0].using_directive.expect(
+            "Kiln WP-3722: `a == b` inside `legacy::Box` must record `using namespace ops;`",
+        );
+        assert_eq!(u.ast().using_target(udir), Some(ns_ops));
+
+        let walked = walked_with_text(u, src, "==");
+        assert_eq!(walked.len(), 1);
+        assert!(matches!(
+            walked[0].callee,
+            OperatorCallee::Function {
+                using_directive: Some(d),
+                ..
+            } if d == udir
+        ));
+        let assoc = walked[0].assoc.as_known().expect("known assoc for `a == b`");
+        assert!(assoc.namespaces.contains(&ns_other));
+        assert!(assoc.classes.contains(&rec_p));
+    });
+}
+
+#[test]
+fn wp191_template_instantiation_operators_sf1() {
+    // WP-191 item 3 / WP-176 SF1 (Kiln WP-3704 / KS9 §21.2 instantiated extents):
+    // Operators inside template instantiations (both function template and
+    // class template member instantiations, covering both overloaded ADL
+    // operators and built-in enum operators) MUST be emitted by
+    // `operator_exprs` with `spec == Some(spec_decl)` and cross-checked against
+    // Kiln's `SpecRef` rows, without duplicating non-dependent pattern ops.
+    let src = r"
+namespace m {
+struct S { int v; };
+int operator+(S a, S b) { return a.v + b.v; }
+enum E { e1 = 1, e2 = 2 };
+}
+template <class T>
+int combine(T a, T b) {
+    m::S fixed{1};
+    int non_dep = fixed + fixed;
+    return non_dep + (a + b);
+}
+template <class T>
+struct Box {
+    int run(T a, T b) const { return a + b; }
+};
+int caller(m::S s, m::E e) {
+    Box<m::S> bs;
+    Box<m::E> be;
+    return combine(s, s) + combine(e, e) + bs.run(s, s) + be.run(e, e);
+}
+";
+    with_unit("wp191_template_instantiation_operators_sf1", src, |u| {
+        let ns_m = find_ns(u, "m");
+        let rec_s = find_decl(u, DeclKind::CXXRecord, "S");
+        let enum_e = find_decl(u, DeclKind::Enum, "E");
+        let op_plus_s = {
+            let ast = u.ast();
+            (1..=u32::try_from(ast.decls.len()).unwrap())
+                .map(DeclId::new)
+                .find(|&id| {
+                    let n = ast.decls.get(id);
+                    n.kind() == DeclKind::Function && n.name().as_operator() == Some(OO::Plus)
+                })
+                .map(|id| ast.first(id))
+                .expect("m::operator+")
+        };
+
+        let walked = operator_exprs(u);
+
+        // Pattern operators (`spec.is_none()`):
+        // - `fixed + fixed` inside `combine<T>` (concrete, non-dependent)
+        // - `non_dep + (a + b)` inside `combine<T>` (dependent RHS)
+        // - `a + b` inside `combine<T>` (dependent)
+        // - `a + b` inside `Box<T>::run` (dependent)
+        let pattern_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_none()).collect();
+        assert_eq!(
+            pattern_ops.len(),
+            4,
+            "expected 4 pattern ops (`fixed + fixed`, `non_dep + (a + b)`, `combine`'s `a + b`, `Box::run`'s `a + b`), got: {pattern_ops:#?}"
+        );
+        assert_eq!(
+            pattern_ops
+                .iter()
+                .filter(|o| matches!(o.callee, OperatorCallee::Function { decl, .. } if decl == op_plus_s))
+                .count(),
+            1,
+            "`fixed + fixed` in pattern appears once (not duplicated by instantiations)"
+        );
+        assert_eq!(pattern_ops.iter().filter(|o| o.callee == OperatorCallee::Dependent).count(), 3);
+
+        // Instantiation operators (`spec.is_some()`):
+        // - `combine<m::S>`: `a + b` -> `m::operator+(S, S)`
+        // - `combine<m::E>`: `a + b` -> `Builtin` (with `en`/`E` assoc)
+        // - `Box<m::S>::run`: `a + b` -> `m::operator+(S, S)`
+        // - `Box<m::E>::run`: `a + b` -> `Builtin`
+        let inst_ops: Vec<_> = walked.iter().filter(|o| o.spec.is_some()).collect();
+        assert_eq!(
+            inst_ops.len(),
+            4,
+            "expected 4 instantiated dependent ops (2 for S, 2 for E), got: {inst_ops:#?}"
+        );
+
+        let fn_insts: Vec<_> = inst_ops
+            .iter()
+            .filter(
+                |o| matches!(o.callee, OperatorCallee::Function { decl, .. } if decl == op_plus_s),
+            )
+            .collect();
+        assert_eq!(fn_insts.len(), 2, "combine<S> and Box<S>::run call m::operator+");
+        for op in fn_insts {
+            let assoc = op.assoc.as_known().expect("known assoc for S + S in instantiation");
+            assert!(assoc.namespaces.contains(&ns_m));
+            assert!(assoc.classes.contains(&rec_s));
+        }
+
+        let builtin_insts: Vec<_> =
+            inst_ops.iter().filter(|o| o.callee == OperatorCallee::Builtin).collect();
+        assert_eq!(builtin_insts.len(), 2, "combine<E> and Box<E>::run use built-in E + E");
+        for op in builtin_insts {
+            let assoc = op.assoc.as_known().expect("known assoc for E + E in instantiation");
+            assert!(assoc.namespaces.contains(&ns_m));
+            assert!(assoc.enums.contains(&enum_e));
+        }
     });
 }

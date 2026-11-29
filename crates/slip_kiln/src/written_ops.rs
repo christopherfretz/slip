@@ -1,30 +1,28 @@
-//! AST walk for operator expressions with class, enumeration, or
-//! dependent-overloadable operands (`docs/wp/WP-176.md` decisions 3–5;
+//! AST walk and Kiln KM1 adapter for operator expressions with class,
+//! enumeration, or dependent-overloadable operands (`docs/wp/WP-176.md`
+//! decisions 3–5; `docs/wp/WP-191.md` item 3;
 //! `docs/design/09-namespace-migration.md` §6.2 rule R6b).
 //!
-//! Kiln's written-reference table (`spec/ast.md` §18.13) records a row only
-//! when a user-declared (or implicit/defaulted) operator function was chosen;
-//! a built-in selection has no row, and no operator row carries `Both` or an
-//! associated set. This module walks the written AST once and yields an
-//! [`OperatorExpr`] for every operator expression with an operand of class,
-//! enumeration, or dependent-overloadable type, computing its associated set
-//! from its canonical operand types (fail-closed on unknown/dependent types).
+//! At Kiln pin `fd3b10ed0` (Kiln KM1 = WP-2920 + WP-3701, KS9 = WP-3704,
+//! WP-3722), Kiln's written-reference table (`spec/ast.md` §18.13) records
+//! `how=adl/both/member/builtin`, `udir=`, and the ADL associated set on
+//! non-member operator rows and on built-in operator selections
+//! (`REF_BUILTIN = 64`), plus per-specialization `SpecRef` rows for
+//! instantiated templates.
 //!
-//! Where a Kiln `Role::Operator` row exists for the expression, Kiln's row is
-//! the source of truth for the callee, `how`, using-directive, found-in scope,
-//! using-shadow, and rewritten/reversed flags; a `debug_assert!` verifies that
-//! the walk's AST callee agrees with Kiln's row, and in release builds a
-//! missing Kiln row fails closed with
-//! [`OperatorCallee::Unknown`]`("operator/no-kiln-row")` rather than guessing
-//! `how` or `using_directive`.
+//! Kiln's operator rows are the primary source of callee, `how`, `udir`,
+//! `found_in`, `using_shadow`, `rewritten`/`reversed`, and the ADL associated
+//! set where present. The AST tree walk stays as a **release fail-closed
+//! cross-check**: any disagreement between Kiln's row and the walk (including
+//! Kiln WP-3730's smaller ADL set when a class is first reached as an
+//! enclosing class) yields `Unknown` in release builds, never only under
+//! `debug_assert!`.
 //!
-//! ## Template-instantiation limit (deferred to WP-191 item 3)
-//!
-//! At Kiln pin `040bc36bf`, non-explicit template instantiations are skipped
-//! (`OpWalker::visit_decl`): template patterns are walked once, yielding
-//! [`OperatorCallee::Dependent`] and [`AssocSetResult::Unknown`] for dependent
-//! operator expressions. Per-instantiation operator resolution arrives with
-//! Kiln §21.2 instantiated extents and KM1 operator rows in WP-191 item 3.
+//! Template instantiations are walked in Phase 2 (after written code and
+//! template patterns populate `seen_exprs`), using Kiln §21.2 instantiated
+//! extents and `SpecRef` rows so shared non-dependent pattern expressions are
+//! not duplicated while rebuilt instantiated operators are emitted with
+//! `OperatorExpr::spec = Some(spec)`.
 //!
 //! ## Expression kinds walked
 //!
@@ -68,11 +66,15 @@ use crate::kiln::ast::names::OverloadedOperator as OO;
 use crate::kiln::ast::stmt::StmtKind;
 use crate::kiln::ast::templates::{Requirement, SpecKind};
 use crate::kiln::ast::types::{ArgView, TypeFlags, TypeKind};
-use crate::kiln::ast::written_refs::{REF_REVERSED, REF_REWRITTEN, RefRole};
+use crate::kiln::ast::written_refs::{
+    REF_BUILTIN, REF_DEPENDENT, REF_GROUP, REF_MEMBER, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED,
+    RefRole, SPEC_BUILTIN,
+};
 use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
 use crate::written::{
-    AssocSetResult, AssocUnknown, FoundScope, Lookup, UsingShadow, found_scope_of, using_shadow_of,
+    AssocSet, AssocSetResult, AssocUnknown, FoundScope, Lookup, UsingShadow, found_scope_of,
+    is_builtin_operator_entry, scope_of_decl, using_shadow_of,
 };
 #[cfg(test)]
 use crate::written::{DetailedRef, all_written_refs};
@@ -86,6 +88,32 @@ pub const CAUSE_NO_KILN_ROW: &str = "operator/no-kiln-row";
 /// expression walked in the AST unexpectedly collides with a Kiln
 /// `Role::Operator` row at the same location.
 pub const CAUSE_UNEXPECTED_KILN_ROW: &str = "operator/unexpected-kiln-row";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when a Kiln `Role::Operator`
+/// entry carries unmapped flags or an inconsistent entity/lookup shape that
+/// Slip cannot place (WP-191 item 2, fail-closed).
+pub const CAUSE_UNPLACEABLE_KILN_ROW: &str = "operator/unplaceable-kiln-row";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when Kiln's KM1 operator row
+/// disagrees with Slip's AST walk in release (WP-191 item 3, fail-closed).
+pub const CAUSE_KILN_WALK_DISAGREEMENT: &str = "operator/kiln-walk-disagreement";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when an operator expression
+/// has no valid written extent (WP-191 Decision 5 / KS9).
+pub const CAUSE_NO_EXTENT: &str = "operator/no-extent";
+
+/// All `WrittenRef::flags` bits mapped by Slip at this Kiln pin.
+const KNOWN_REF_FLAGS: u8 = REF_DEPENDENT
+    | REF_UNRESOLVED
+    | REF_MEMBER
+    | REF_REWRITTEN
+    | REF_REVERSED
+    | REF_GROUP
+    | REF_BUILTIN;
+
+/// All `SpecRef::flags` bits mapped by Slip at this Kiln pin.
+const KNOWN_SPEC_FLAGS: u8 =
+    REF_UNRESOLVED | REF_MEMBER | REF_REWRITTEN | REF_REVERSED | SPEC_BUILTIN;
 
 /// The syntactic form of a walked operator expression
 /// (`docs/wp/WP-176.md` decision 3).
@@ -148,11 +176,16 @@ pub enum OperatorCallee {
 
 /// One operator expression with an operand of class, enumeration, or
 /// dependent-overloadable type, yielded by [`operator_exprs`]
-/// (`docs/wp/WP-176.md` decisions 3–5).
+/// (`docs/wp/WP-176.md` decisions 3–5; WP-191 item 3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperatorExpr {
     /// The AST expression node.
     pub expr: ExprId,
+    /// When this operator expression lies inside a template instantiation
+    /// (resolved via Kiln §21.2 instantiated extents and `SpecRef` rows,
+    /// WP-191 item 3 / WP-176 SF1), the specialization declaration; `None`
+    /// for written non-instantiated code and template patterns.
+    pub spec: Option<DeclId>,
     /// Syntactic form of the operator expression.
     pub kind: OperatorKind,
     /// Source span of the full operator expression (`[begin, end)`).
@@ -161,17 +194,18 @@ pub struct OperatorExpr {
     /// exists, else `[op_loc, token_end(op_loc))`).
     pub op_range: Span,
     /// The selected callee, or [`OperatorCallee::Builtin`] /
-    /// [`OperatorCallee::Dependent`].
+    /// [`OperatorCallee::Dependent`] / [`OperatorCallee::Unknown`].
     pub callee: OperatorCallee,
-    /// Associated set computed from the canonical operand types, failing
-    /// closed with [`AssocSetResult::Unknown`] on any dependent or unknown
-    /// operand type.
+    /// Associated set from Kiln's KM1 row where present (cross-checked in
+    /// release against Slip's canonical operand-type walk; any disagreement
+    /// fails closed with [`AssocSetResult::Unknown`]), else from the walk.
     pub assoc: AssocSetResult,
 }
 
-/// Walks the written AST of `unit` and yields every operator expression with
-/// an operand of class, enumeration, or dependent-overloadable type
-/// (`docs/wp/WP-176.md` decisions 3–5).
+/// Walks the written AST of `unit` (and template instantiations via Kiln §21.2
+/// instantiated extents) and yields every operator expression with an operand
+/// of class, enumeration, or dependent-overloadable type
+/// (`docs/wp/WP-176.md` decisions 3–5; WP-191 item 3).
 ///
 /// Returns an empty list when `unit` was parsed without `ParseOptions::written`
 /// (matching [`crate::written::written_refs`]).
@@ -185,9 +219,9 @@ pub fn operator_exprs(unit: &Unit<'_>) -> Vec<OperatorExpr> {
     walker.out
 }
 
-/// One Kiln `Role::Operator` entry indexed for O(1) lookup by operator token
-/// start location (`range.lo`).
-#[derive(Clone, Copy)]
+/// One resolved Kiln `Role::Operator` entry (main table or `SpecRef`) indexed
+/// for O(1) lookup by operator token start location (`range.lo`).
+#[derive(Clone)]
 struct KilnOpRow {
     range: Span,
     entity: DeclId,
@@ -195,12 +229,13 @@ struct KilnOpRow {
     using_directive: Option<DeclId>,
     found_in: FoundScope,
     using_shadow: Option<UsingShadow>,
+    adl: Option<AssocSet>,
     rewritten: bool,
     reversed: bool,
 }
 
 impl KilnOpRow {
-    fn to_callee(self) -> OperatorCallee {
+    fn to_callee(&self) -> OperatorCallee {
         OperatorCallee::Function {
             decl: self.entity,
             how: self.how,
@@ -213,6 +248,38 @@ impl KilnOpRow {
     }
 }
 
+/// One Kiln built-in `Role::Operator` entry (`REF_BUILTIN` in the main table
+/// or `SPEC_BUILTIN` in `SpecRef`; Kiln WP-3701).
+#[derive(Clone)]
+struct KilnBuiltinRow {
+    range: Span,
+    adl: Option<AssocSet>,
+}
+
+/// Cross-checks Kiln's KM1 associated set (when present on the operator row)
+/// against Slip's canonical operand-type walk in release builds (WP-191 item 3).
+///
+/// When Kiln supplies an ADL set:
+/// - If Slip's walk agrees on the exact element sets (namespaces, classes,
+///   enums), Kiln's row is returned as the primary source.
+/// - On ANY disagreement (including Kiln WP-3730's too-small set or a walk
+///   `Unknown`), fails closed with
+///   [`AssocSetResult::Unknown`]`(`[`AssocUnknown::KilnWalkDisagreement`]`)`.
+///
+/// When Kiln supplies no ADL set (member operators, member-only `[]`, built-in
+/// `=` / `co_await`), Slip's walk result is returned.
+fn cross_check_assoc(kiln_adl: Option<&AssocSet>, walk_assoc: AssocSetResult) -> AssocSetResult {
+    match kiln_adl {
+        Some(kiln_set) => match walk_assoc {
+            AssocSetResult::Known(ref walk_set) if kiln_set.same_elements(walk_set) => {
+                AssocSetResult::Known(kiln_set.clone())
+            }
+            _ => AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+        },
+        None => walk_assoc,
+    }
+}
+
 enum WorkItem {
     Decl(DeclId),
     Stmt(StmtId),
@@ -222,12 +289,32 @@ enum WorkItem {
 struct OpWalker<'a, 'u> {
     unit: &'a Unit<'u>,
     ast: &'a Ast,
-    /// Resolved Kiln `Role::Operator` entries keyed by `range.lo`.
+    /// Resolved main-table Kiln `Role::Operator` entries keyed by `range.lo`.
     kiln_ops: HashMap<Loc, Vec<KilnOpRow>>,
-    /// All resolved Kiln `Role::Operator` entries (for fallback matching of
-    /// cast-parenthesized commas `(void)(m, 4)` where the AST node's `loc` is
-    /// `(` while Kiln's row is at `,`).
+    /// Built-in main-table Kiln `Role::Operator` entries (`REF_BUILTIN`) keyed
+    /// by `range.lo`.
+    kiln_builtin_ops: HashMap<Loc, Vec<KilnBuiltinRow>>,
+    /// Main-table `Role::Operator` token starts with malformed/unplaceable
+    /// Kiln rows (fail closed in release).
+    kiln_unplaceable_ops: HashSet<Loc>,
+    /// All resolved main-table Kiln `Role::Operator` comma entries (for
+    /// fallback matching of cast-parenthesized commas `(void)(m, 4)` where the
+    /// AST node's `loc` is `(` while Kiln's row is at `,`).
     kiln_comma_rows: Vec<KilnOpRow>,
+    /// Resolved `SpecRef` operator rows keyed by `(spec, entry.range.lo)`.
+    kiln_spec_ops: HashMap<(DeclId, Loc), Vec<KilnOpRow>>,
+    /// Built-in `SpecRef` operator rows (`SPEC_BUILTIN`) keyed by
+    /// `(spec, entry.range.lo)`.
+    kiln_spec_builtins: HashMap<(DeclId, Loc), Vec<KilnBuiltinRow>>,
+    /// Unplaceable `SpecRef` operator rows keyed by `(spec, entry.range.lo)`.
+    kiln_spec_unplaceable: HashSet<(DeclId, Loc)>,
+    /// Specialization currently being walked (phase 2), or `None` in phase 1
+    /// (written non-instantiated declarations and template patterns).
+    current_spec: Option<DeclId>,
+    /// Template instantiations deferred from phase 1 to phase 2 so all pattern
+    /// `ExprId`s enter `seen_exprs` first (shared non-dependent nodes under
+    /// Kiln §21.2 are then skipped in phase 2, while rebuilt nodes are walked).
+    pending_insts: Vec<DeclId>,
     /// Memo for O(N) `begin_loc` on deep left-recursive operator chains.
     begin_memo: FxHashMap<ExprId, Loc>,
     /// Per-`TypeId` associated-set memo reused across every operator expression
@@ -235,7 +322,7 @@ struct OpWalker<'a, 'u> {
     assoc_cache: AssocCache,
     /// When `true` (always in production), `debug_assert!` checks that every
     /// walked overloaded operator matches a Kiln `Role::Operator` row. Set to
-    /// `false` only in unit tests exercising the release fail-closed path.
+    /// `false` only in unit tests exercising the release fail-closed paths.
     check_kiln_rows: bool,
     seen_decls: HashSet<DeclId>,
     seen_exprs: HashSet<ExprId>,
@@ -247,37 +334,141 @@ struct OpWalker<'a, 'u> {
     out: Vec<OperatorExpr>,
 }
 
+#[derive(Clone, Copy)]
+enum RewriteExpect {
+    None,
+    RewrittenAnyOrder,
+    Rewritten { reversed: bool },
+}
+
+struct MainKilnOpIndex {
+    ops: HashMap<Loc, Vec<KilnOpRow>>,
+    builtins: HashMap<Loc, Vec<KilnBuiltinRow>>,
+    unplaceable: HashSet<Loc>,
+    comma_rows: Vec<KilnOpRow>,
+}
+
+struct SpecKilnOpIndex {
+    ops: HashMap<(DeclId, Loc), Vec<KilnOpRow>>,
+    builtins: HashMap<(DeclId, Loc), Vec<KilnBuiltinRow>>,
+    unplaceable: HashSet<(DeclId, Loc)>,
+}
+
+fn index_main_kiln_ops(ast: &Ast) -> MainKilnOpIndex {
+    let table = &ast.written_refs;
+    let mut ops: HashMap<Loc, Vec<KilnOpRow>> = HashMap::new();
+    let mut builtins: HashMap<Loc, Vec<KilnBuiltinRow>> = HashMap::new();
+    let mut unplaceable: HashSet<Loc> = HashSet::new();
+    let mut comma_rows = Vec::new();
+    for (id, e) in table.iter() {
+        if e.role != RefRole::Operator {
+            continue;
+        }
+        if e.flags & !KNOWN_REF_FLAGS != 0 {
+            unplaceable.insert(e.range.lo);
+            continue;
+        }
+        if e.flags & REF_BUILTIN != 0 {
+            if is_builtin_operator_entry(e) {
+                let row = KilnBuiltinRow {
+                    range: e.range,
+                    adl: table.adl_set(id).map(AssocSet::from_kiln),
+                };
+                builtins.entry(e.range.lo).or_default().push(row);
+            } else {
+                unplaceable.insert(e.range.lo);
+            }
+            continue;
+        }
+        let Some(entity) = e.entity else {
+            if e.flags & (REF_DEPENDENT | REF_UNRESOLVED) == 0 {
+                unplaceable.insert(e.range.lo);
+            }
+            continue;
+        };
+        let row = KilnOpRow {
+            range: e.range,
+            entity,
+            how: e.how,
+            using_directive: table.using_directive(id),
+            found_in: found_scope_of(ast, table, id, e, entity),
+            using_shadow: using_shadow_of(ast, e.found),
+            adl: table.adl_set(id).map(AssocSet::from_kiln),
+            rewritten: e.flags & REF_REWRITTEN != 0,
+            reversed: e.flags & REF_REVERSED != 0,
+        };
+        if ast.decls.get(entity).name().as_operator() == Some(OO::Comma) {
+            comma_rows.push(row.clone());
+        }
+        ops.entry(e.range.lo).or_default().push(row);
+    }
+    MainKilnOpIndex { ops, builtins, unplaceable, comma_rows }
+}
+
+fn index_spec_kiln_ops(ast: &Ast) -> SpecKilnOpIndex {
+    let table = &ast.written_refs;
+    let mut ops: HashMap<(DeclId, Loc), Vec<KilnOpRow>> = HashMap::new();
+    let mut builtins: HashMap<(DeclId, Loc), Vec<KilnBuiltinRow>> = HashMap::new();
+    let mut unplaceable: HashSet<(DeclId, Loc)> = HashSet::new();
+    for (_, r) in table.specs() {
+        let entry = table.get(r.entry);
+        if entry.role != RefRole::Operator {
+            continue;
+        }
+        let key = (r.spec, entry.range.lo);
+        if r.flags & !KNOWN_SPEC_FLAGS != 0 {
+            unplaceable.insert(key);
+            continue;
+        }
+        let adl = r.adl.map(|a| AssocSet::from_kiln(table.adl_set_of(a)));
+        if r.flags & SPEC_BUILTIN != 0 {
+            if r.entity.is_none() && r.how == Lookup::Builtin {
+                builtins.entry(key).or_default().push(KilnBuiltinRow { range: entry.range, adl });
+            } else {
+                unplaceable.insert(key);
+            }
+            continue;
+        }
+        let Some(entity) = r.entity else {
+            if r.flags & REF_UNRESOLVED == 0 {
+                unplaceable.insert(key);
+            }
+            continue;
+        };
+        let target = r.found.unwrap_or(entity);
+        let row = KilnOpRow {
+            range: entry.range,
+            entity,
+            how: r.how,
+            using_directive: r.udir,
+            found_in: scope_of_decl(ast, target, r.how, entry.enclosing, None),
+            using_shadow: using_shadow_of(ast, r.found),
+            adl,
+            rewritten: r.flags & REF_REWRITTEN != 0,
+            reversed: r.flags & REF_REVERSED != 0,
+        };
+        ops.entry(key).or_default().push(row);
+    }
+    SpecKilnOpIndex { ops, builtins, unplaceable }
+}
+
 impl<'a, 'u> OpWalker<'a, 'u> {
     fn new(unit: &'a Unit<'u>) -> Self {
         let ast = unit.ast();
-        let table = &ast.written_refs;
-        let mut kiln_ops: HashMap<Loc, Vec<KilnOpRow>> = HashMap::new();
-        let mut kiln_comma_rows = Vec::new();
-        for (id, e) in table.iter() {
-            if e.role != RefRole::Operator {
-                continue;
-            }
-            let Some(entity) = e.entity else { continue };
-            let row = KilnOpRow {
-                range: e.range,
-                entity,
-                how: e.how,
-                using_directive: table.using_directive(id),
-                found_in: found_scope_of(ast, table, id, e, entity),
-                using_shadow: using_shadow_of(ast, e.found),
-                rewritten: e.flags & REF_REWRITTEN != 0,
-                reversed: e.flags & REF_REVERSED != 0,
-            };
-            if ast.decls.get(entity).name().as_operator() == Some(OO::Comma) {
-                kiln_comma_rows.push(row);
-            }
-            kiln_ops.entry(e.range.lo).or_default().push(row);
-        }
+        let main = index_main_kiln_ops(ast);
+        let spec = index_spec_kiln_ops(ast);
         OpWalker {
             unit,
             ast,
-            kiln_ops,
-            kiln_comma_rows,
+            kiln_ops: main.ops,
+            kiln_builtin_ops: main.builtins,
+            kiln_unplaceable_ops: main.unplaceable,
+            kiln_comma_rows: main.comma_rows,
+            kiln_spec_ops: spec.ops,
+            kiln_spec_builtins: spec.builtins,
+            kiln_spec_unplaceable: spec.unplaceable,
+            current_spec: None,
+            pending_insts: Vec::new(),
             begin_memo: FxHashMap::default(),
             assoc_cache: AssocCache::default(),
             check_kiln_rows: true,
@@ -291,7 +482,31 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     }
 
     fn walk_tu(&mut self) {
+        // Phase 1: walk written non-instantiated declarations and template
+        // patterns. Non-dependent pattern `ExprId`s enter `seen_exprs` here.
         self.work.push(WorkItem::Decl(self.ast.tu));
+        self.drain_work();
+
+        // Phase 2: walk instantiated template specializations and instantiated
+        // members (WP-191 item 3 / WP-176 SF1, using Kiln §21.2 instantiated
+        // extents and `SpecRef` rows). Shared non-dependent pattern `ExprId`s
+        // are already in `seen_exprs` and skipped; rebuilt nodes are walked
+        // and cross-checked against `SpecRef`.
+        let mut idx = 0;
+        while idx < self.pending_insts.len() {
+            let inst = self.pending_insts[idx];
+            idx += 1;
+            if self.ast.decls.get(inst).has(DeclFlags::INVALID) {
+                continue;
+            }
+            self.current_spec = Some(inst);
+            self.work.push(WorkItem::Decl(inst));
+            self.drain_work();
+        }
+        self.current_spec = None;
+    }
+
+    fn drain_work(&mut self) {
         while let Some(item) = self.work.pop() {
             match item {
                 WorkItem::Decl(d) => self.visit_decl(d),
@@ -314,7 +529,27 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 (None, None) => ast.templates.instantiated_from_map(d).is_some(),
             };
             if is_inst {
-                return;
+                match self.current_spec {
+                    None => {
+                        // Phase 1: defer instantiations to Phase 2 so pattern
+                        // `ExprId`s enter `seen_exprs` first (Kiln §21.2).
+                        self.pending_insts.push(d);
+                        return;
+                    }
+                    Some(cur)
+                        if cur != d
+                            && (ast.spec_info(d).is_some()
+                                || ast.member_spec_info(d).is_some()) =>
+                    {
+                        // Phase 2: an instantiated member (e.g. a member
+                        // function of a class template specialization) has its
+                        // own `SpecRef.spec` id; defer so it walks under its
+                        // own `current_spec`.
+                        self.pending_insts.push(d);
+                        return;
+                    }
+                    Some(_) => {}
+                }
             }
             if ast.decls.function(d).is_some_and(|f| f.spec.defaulted() != Defaulted::No) {
                 return;
@@ -386,18 +621,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 }
             }
         } else if crate::kiln::ast::templates::is_template_kind(kind) {
-            if let Some(info) = ast.template_info(d) {
-                let pl = ast.templates.param_list(info.params);
-                for p in ast.lists.iter::<DeclId>(pl.params) {
-                    self.work.push(WorkItem::Decl(p));
-                }
-                if let Some(r) = pl.requires {
-                    self.work.push(WorkItem::Expr(r));
-                }
-                if let Some(pat) = info.pattern {
-                    self.work.push(WorkItem::Decl(pat));
-                }
-            }
+            self.push_template_children(d);
         } else if crate::kiln::ast::templates::is_template_parm_kind(kind) {
             if let Some(&arg) = ast.templates.defaults.get(d) {
                 self.push_arg_exprs(arg);
@@ -457,6 +681,30 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             }
             for &e in &self.type_exprs {
                 self.work.push(WorkItem::Expr(e));
+            }
+        }
+    }
+
+    fn push_template_children(&mut self, d: DeclId) {
+        let ast = self.ast;
+        if let Some(info) = ast.template_info(d) {
+            let pl = ast.templates.param_list(info.params);
+            for p in ast.lists.iter::<DeclId>(pl.params) {
+                self.work.push(WorkItem::Decl(p));
+            }
+            if let Some(r) = pl.requires {
+                self.work.push(WorkItem::Expr(r));
+            }
+            if let Some(pat) = info.pattern {
+                self.work.push(WorkItem::Decl(pat));
+            }
+        }
+        // Queue all non-explicit instantiations of this template for
+        // Phase 2 (WP-191 item 3 / WP-176 SF1).
+        for &spec in ast.templates.specs_of(ast.first(d)) {
+            if ast.spec_info(spec).is_some_and(|(_, i)| i.kind != SpecKind::ExplicitSpecialization)
+            {
+                self.pending_insts.push(spec);
             }
         }
     }
@@ -927,25 +1175,16 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             return;
         };
         let expr_range = self.expr_span(e);
-        let row = self.find_kiln_row(n.loc(), ast_callee, op == OO::Comma, expr_range);
-        if self.check_kiln_rows {
-            debug_assert!(
-                row.is_some(),
-                "walked CXXOperatorCallExpr {:?} at {:?} naming {:?} has no matching Kiln Role::Operator row",
-                op,
-                n.loc(),
-                ast_callee
-            );
-            if let Some(r) = row {
-                debug_assert_eq!(
-                    r.entity, ast_callee,
-                    "walked CXXOperatorCallExpr callee disagrees with Kiln row"
-                );
-            }
-        }
-        let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(n.loc()));
-        let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
-        self.out.push(OperatorExpr { expr: e, kind, expr_range, op_range, callee, assoc });
+        self.emit_overloaded_call(
+            e,
+            kind,
+            n.loc(),
+            ast_callee,
+            op == OO::Comma,
+            expr_range,
+            &operands,
+            RewriteExpect::None,
+        );
     }
 
     fn handle_rewritten_binary(&mut self, e: ExprId) {
@@ -971,6 +1210,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 let assoc = associated_set_of_exprs_cached(ast, &written, &mut self.assoc_cache);
                 self.out.push(OperatorExpr {
                     expr: e,
+                    spec: self.current_spec,
                     kind: OperatorKind::RewrittenComparison,
                     expr_range,
                     op_range: self.token_span(n.loc()),
@@ -982,7 +1222,16 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         };
 
         if let Some(first_decl) = callee_decl(ast, ex.callee(first)) {
-            self.emit_rewritten_call(e, first_decl, expr_range, &written, Some(reversed));
+            self.emit_overloaded_call(
+                e,
+                OperatorKind::RewrittenComparison,
+                n.loc(),
+                first_decl,
+                false,
+                expr_range,
+                &written,
+                RewriteExpect::Rewritten { reversed },
+            );
         }
 
         if let Some(sec) = second
@@ -993,38 +1242,125 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 .iter::<ExprId>(ex.call_args(sec))
                 .map(|a| unpeel_implicit(ast, a))
                 .collect();
-            self.emit_rewritten_call(e, sec_decl, expr_range, &sec_args, None);
+            self.emit_overloaded_call(
+                e,
+                OperatorKind::RewrittenComparison,
+                n.loc(),
+                sec_decl,
+                false,
+                expr_range,
+                &sec_args,
+                RewriteExpect::RewrittenAnyOrder,
+            );
         }
     }
 
-    fn emit_rewritten_call(
+    #[allow(clippy::too_many_arguments)]
+    fn emit_overloaded_call(
         &mut self,
         expr: ExprId,
-        decl: DeclId,
+        kind: OperatorKind,
+        op_loc: Loc,
+        ast_callee: DeclId,
+        is_comma: bool,
         expr_range: Span,
         operands: &[ExprId],
-        expected_reversed: Option<bool>,
+        expected_rewritten: RewriteExpect,
     ) {
-        let op_loc = self.ast.exprs.get(expr).loc();
-        let row = self.find_kiln_row(op_loc, decl, false, expr_range);
+        if !expr_range.lo.is_valid() || !expr_range.hi.is_valid() {
+            self.out.push(OperatorExpr {
+                expr,
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(op_loc),
+                callee: OperatorCallee::Unknown(CAUSE_NO_EXTENT),
+                assoc: AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            });
+            return;
+        }
+        if self.is_unplaceable(op_loc) {
+            self.out.push(OperatorExpr {
+                expr,
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(op_loc),
+                callee: OperatorCallee::Unknown(CAUSE_UNPLACEABLE_KILN_ROW),
+                assoc: AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            });
+            return;
+        }
+        let row = self.find_kiln_row(op_loc, ast_callee, is_comma, expr_range);
+        // Under Kiln §21.2 (KS9), a non-dependent expression copied during
+        // substitution (e.g. `unshare_temporaries`) has a fresh `ExprId` but
+        // no `SpecRef` row because it was already recorded once in the main
+        // table and emitted in Phase 1; do not emit a spurious duplicate.
+        if row.is_none()
+            && self.current_spec.is_some()
+            && self.find_main_kiln_row(op_loc, ast_callee, is_comma, expr_range).is_some()
+        {
+            return;
+        }
         if self.check_kiln_rows {
             debug_assert!(
                 row.is_some(),
-                "walked CXXRewrittenBinaryOperator at {op_loc:?} naming {decl:?} has no matching Kiln row"
+                "walked {kind:?} at {op_loc:?} naming {ast_callee:?} (spec={:?}) has no matching Kiln Role::Operator row",
+                self.current_spec
             );
-            if let Some(r) = row {
-                debug_assert_eq!(r.entity, decl);
-                debug_assert!(r.rewritten, "Kiln row for rewritten comparison missing REWRITTEN");
-                if let Some(rev) = expected_reversed {
-                    debug_assert_eq!(r.reversed, rev, "Kiln row REVERSED disagrees with AST walk");
+            if let Some(ref r) = row {
+                debug_assert_eq!(
+                    r.entity, ast_callee,
+                    "walked {kind:?} callee disagrees with Kiln row"
+                );
+                match expected_rewritten {
+                    RewriteExpect::None => {}
+                    RewriteExpect::RewrittenAnyOrder => {
+                        debug_assert!(
+                            r.rewritten,
+                            "Kiln row for rewritten comparison missing REWRITTEN"
+                        );
+                    }
+                    RewriteExpect::Rewritten { reversed } => {
+                        debug_assert!(
+                            r.rewritten,
+                            "Kiln row for rewritten comparison missing REWRITTEN"
+                        );
+                        debug_assert_eq!(
+                            r.reversed, reversed,
+                            "Kiln row REVERSED disagrees with AST walk"
+                        );
+                    }
                 }
             }
         }
-        let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(op_loc));
-        let assoc = associated_set_of_exprs_cached(self.ast, operands, &mut self.assoc_cache);
+        let walk_assoc = associated_set_of_exprs_cached(self.ast, operands, &mut self.assoc_cache);
+        let (op_range, callee, assoc) = match row {
+            Some(r) => {
+                let flags_disagree = match expected_rewritten {
+                    RewriteExpect::None => false,
+                    RewriteExpect::RewrittenAnyOrder => !r.rewritten,
+                    RewriteExpect::Rewritten { reversed } => !r.rewritten || r.reversed != reversed,
+                };
+                if r.entity != ast_callee || flags_disagree {
+                    (
+                        r.range,
+                        OperatorCallee::Unknown(CAUSE_KILN_WALK_DISAGREEMENT),
+                        AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                    )
+                } else {
+                    let assoc = cross_check_assoc(r.adl.as_ref(), walk_assoc);
+                    (r.range, r.to_callee(), assoc)
+                }
+            }
+            None => {
+                (self.token_span(op_loc), OperatorCallee::Unknown(CAUSE_NO_KILN_ROW), walk_assoc)
+            }
+        };
         self.out.push(OperatorExpr {
             expr,
-            kind: OperatorKind::RewrittenComparison,
+            spec: self.current_spec,
+            kind,
             expr_range,
             op_range,
             callee,
@@ -1118,28 +1454,16 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 }
             }
             let expr_range = self.expr_span(e);
-            let row = self.find_kiln_row(n.loc(), conv, false, expr_range);
-            if self.check_kiln_rows {
-                debug_assert!(
-                    row.is_some(),
-                    "walked surrogate CallExpr at {:?} naming {:?} has no matching Kiln row",
-                    n.loc(),
-                    conv
-                );
-                if let Some(r) = row {
-                    debug_assert_eq!(r.entity, conv);
-                }
-            }
-            let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(n.loc()));
-            let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
-            self.out.push(OperatorExpr {
-                expr: e,
-                kind: OperatorKind::Call,
+            self.emit_overloaded_call(
+                e,
+                OperatorKind::Call,
+                n.loc(),
+                conv,
+                false,
                 expr_range,
-                op_range,
-                callee,
-                assoc,
-            });
+                &operands,
+                RewriteExpect::None,
+            );
             return;
         }
         // Dependent call whose callee is not a function name and could have
@@ -1157,6 +1481,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
+                spec: self.current_spec,
                 kind: OperatorKind::Call,
                 expr_range,
                 op_range,
@@ -1182,6 +1507,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             let assoc = associated_set_of_exprs_cached(ast, &[base], &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
+                spec: self.current_spec,
                 kind: OperatorKind::Arrow,
                 expr_range,
                 op_range,
@@ -1205,6 +1531,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             let assoc = associated_set_of_exprs_cached(ast, &ops, &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
+                spec: self.current_spec,
                 kind: OperatorKind::Fold,
                 expr_range,
                 op_range,
@@ -1227,39 +1554,34 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 && ex.get(common).loc() == n.loc()
                 && let Some(ast_callee) = callee_decl(ast, ex.callee(common))
             {
-                let row = self.find_kiln_row(n.loc(), ast_callee, false, expr_range);
-                if self.check_kiln_rows {
-                    debug_assert!(
-                        row.is_some(),
-                        "walked CoawaitExpr at {:?} naming {:?} has no matching Kiln row",
-                        n.loc(),
-                        ast_callee
-                    );
-                    if let Some(r) = row {
-                        debug_assert_eq!(r.entity, ast_callee);
-                    }
-                }
-                let (op_range, callee) = resolve_row_or_unknown(row, self.token_span(n.loc()));
                 let args: Vec<ExprId> = ast
                     .lists
                     .iter::<ExprId>(ex.call_args(common))
                     .map(|a| unpeel_implicit(ast, a))
                     .collect();
-                let assoc = associated_set_of_exprs_cached(ast, &args, &mut self.assoc_cache);
-                self.out.push(OperatorExpr {
-                    expr: e,
-                    kind: OperatorKind::Coawait,
+                self.emit_overloaded_call(
+                    e,
+                    OperatorKind::Coawait,
+                    n.loc(),
+                    ast_callee,
+                    false,
                     expr_range,
-                    op_range,
-                    callee,
-                    assoc,
-                });
+                    &args,
+                    RewriteExpect::None,
+                );
                 return;
             }
         }
         // No `operator co_await` selected (the awaitable is its own awaiter).
         if is_overloadable_expr(ast, operand) {
-            let callee = if self.kiln_ops.contains_key(&n.loc()) {
+            let walk_assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
+            let (op_range, callee, assoc) = if self.is_unplaceable(n.loc()) {
+                (
+                    self.token_span(n.loc()),
+                    OperatorCallee::Unknown(CAUSE_UNPLACEABLE_KILN_ROW),
+                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                )
+            } else if self.has_resolved_kiln_row(n.loc()) {
                 if self.check_kiln_rows {
                     debug_assert!(
                         false,
@@ -1267,16 +1589,22 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                         n.loc()
                     );
                 }
-                OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW)
+                (
+                    self.token_span(n.loc()),
+                    OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW),
+                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                )
+            } else if let Some(bi) = self.find_kiln_builtin(n.loc()) {
+                (bi.range, OperatorCallee::Builtin, cross_check_assoc(bi.adl.as_ref(), walk_assoc))
             } else {
-                OperatorCallee::Builtin
+                (self.token_span(n.loc()), OperatorCallee::Builtin, walk_assoc)
             };
-            let assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
             self.out.push(OperatorExpr {
                 expr: e,
+                spec: self.current_spec,
                 kind: OperatorKind::Coawait,
                 expr_range,
-                op_range: self.token_span(n.loc()),
+                op_range,
                 callee,
                 assoc,
             });
@@ -1292,6 +1620,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
         self.out.push(OperatorExpr {
             expr: e,
+            spec: self.current_spec,
             kind: OperatorKind::Coawait,
             expr_range,
             op_range,
@@ -1313,31 +1642,125 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             return;
         }
         let expr_range = self.expr_span(e);
-        let op_range = self.token_span(op_loc);
-        let callee = if type_dependent {
-            OperatorCallee::Dependent
-        } else if self.kiln_ops.contains_key(&op_loc) {
+        if !expr_range.lo.is_valid() || !expr_range.hi.is_valid() {
+            self.out.push(OperatorExpr {
+                expr: e,
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(op_loc),
+                callee: OperatorCallee::Unknown(CAUSE_NO_EXTENT),
+                assoc: AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            });
+            return;
+        }
+        if type_dependent {
+            self.out.push(OperatorExpr {
+                expr: e,
+                spec: self.current_spec,
+                kind,
+                expr_range,
+                op_range: self.token_span(op_loc),
+                callee: OperatorCallee::Dependent,
+                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
+            });
+            return;
+        }
+        let walk_assoc = associated_set_of_exprs_cached(ast, operands, &mut self.assoc_cache);
+        let (op_range, callee, assoc) = if self.is_unplaceable(op_loc) {
+            (
+                self.token_span(op_loc),
+                OperatorCallee::Unknown(CAUSE_UNPLACEABLE_KILN_ROW),
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            )
+        } else if self.has_resolved_kiln_row(op_loc) {
             if self.check_kiln_rows {
                 debug_assert!(
                     false,
                     "walked built-in operator {kind:?} at {op_loc:?} unexpectedly has a resolved Kiln Role::Operator row"
                 );
             }
-            OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW)
+            (
+                self.token_span(op_loc),
+                OperatorCallee::Unknown(CAUSE_UNEXPECTED_KILN_ROW),
+                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            )
+        } else if let Some(bi) = self.find_kiln_builtin(op_loc) {
+            (bi.range, OperatorCallee::Builtin, cross_check_assoc(bi.adl.as_ref(), walk_assoc))
         } else {
-            OperatorCallee::Builtin
+            if self.current_spec.is_some() && self.kiln_builtin_ops.contains_key(&op_loc) {
+                // Non-dependent built-in copied during substitution; already
+                // emitted in Phase 1.
+                return;
+            }
+            (self.token_span(op_loc), OperatorCallee::Builtin, walk_assoc)
         };
-        let assoc = if type_dependent {
-            AssocSetResult::Unknown(AssocUnknown::DependentOrError)
-        } else {
-            associated_set_of_exprs_cached(ast, operands, &mut self.assoc_cache)
-        };
-        self.out.push(OperatorExpr { expr: e, kind, expr_range, op_range, callee, assoc });
+        self.out.push(OperatorExpr {
+            expr: e,
+            spec: self.current_spec,
+            kind,
+            expr_range,
+            op_range,
+            callee,
+            assoc,
+        });
     }
 
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
+
+    fn is_unplaceable(&self, op_loc: Loc) -> bool {
+        match self.current_spec {
+            None => self.kiln_unplaceable_ops.contains(&op_loc),
+            Some(spec) => self.kiln_spec_unplaceable.contains(&(spec, op_loc)),
+        }
+    }
+
+    fn has_resolved_kiln_row(&self, op_loc: Loc) -> bool {
+        match self.current_spec {
+            None => self.kiln_ops.contains_key(&op_loc),
+            Some(spec) => self.kiln_spec_ops.contains_key(&(spec, op_loc)),
+        }
+    }
+
+    fn find_kiln_builtin(&self, op_loc: Loc) -> Option<KilnBuiltinRow> {
+        match self.current_spec {
+            None => self.kiln_builtin_ops.get(&op_loc).and_then(|v| v.first()).cloned(),
+            Some(spec) => {
+                self.kiln_spec_builtins.get(&(spec, op_loc)).and_then(|v| v.first()).cloned()
+            }
+        }
+    }
+
+    fn find_main_kiln_row(
+        &self,
+        op_loc: Loc,
+        callee: DeclId,
+        is_comma: bool,
+        expr_range: Span,
+    ) -> Option<KilnOpRow> {
+        if let Some(rows) = self.kiln_ops.get(&op_loc)
+            && let Some(r) = rows.iter().find(|r| r.entity == callee)
+        {
+            return Some(r.clone());
+        }
+        // Exception documented in Kiln `spec/ast.md` §18.13.2: the overloaded
+        // comma of a C-style cast's parenthesised operand `(void)(m, 4)` has
+        // its `CXXOperatorCallExpr` located at `(` while Kiln's row is at `,`.
+        if is_comma {
+            return self
+                .kiln_comma_rows
+                .iter()
+                .find(|r| {
+                    r.entity == callee
+                        && r.range.lo.to_raw() >= expr_range.lo.to_raw()
+                        && r.range.hi.to_raw() <= expr_range.hi.to_raw()
+                })
+                .cloned();
+        }
+        None
+    }
 
     fn find_kiln_row(
         &self,
@@ -1346,22 +1769,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         is_comma: bool,
         expr_range: Span,
     ) -> Option<KilnOpRow> {
-        if let Some(rows) = self.kiln_ops.get(&op_loc)
-            && let Some(&r) = rows.iter().find(|r| r.entity == callee)
-        {
-            return Some(r);
+        match self.current_spec {
+            None => self.find_main_kiln_row(op_loc, callee, is_comma, expr_range),
+            Some(spec) => self
+                .kiln_spec_ops
+                .get(&(spec, op_loc))
+                .and_then(|rows| rows.iter().find(|r| r.entity == callee))
+                .cloned(),
         }
-        // Exception documented in Kiln `spec/ast.md` §18.13.2: the overloaded
-        // comma of a C-style cast's parenthesised operand `(void)(m, 4)` has
-        // its `CXXOperatorCallExpr` located at `(` while Kiln's row is at `,`.
-        if is_comma {
-            return self.kiln_comma_rows.iter().copied().find(|r| {
-                r.entity == callee
-                    && r.range.lo.to_raw() >= expr_range.lo.to_raw()
-                    && r.range.hi.to_raw() <= expr_range.hi.to_raw()
-            });
-        }
-        None
     }
 
     fn expr_span(&mut self, e: ExprId) -> Span {
@@ -1404,17 +1819,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             return Loc::from_raw(loc.to_raw() + len);
         }
         self.unit.token_end(loc).unwrap_or(loc)
-    }
-}
-
-/// Maps a matched Kiln `Role::Operator` row to `(op_range, callee)`, or fails
-/// closed with [`OperatorCallee::Unknown`]`(CAUSE_NO_KILN_ROW)` when no Kiln
-/// row matched — never synthesising a `Function` with guessed `how` or
-/// `using_directive = None`.
-fn resolve_row_or_unknown(row: Option<KilnOpRow>, fallback_span: Span) -> (Span, OperatorCallee) {
-    match row {
-        Some(r) => (r.range, r.to_callee()),
-        None => (fallback_span, OperatorCallee::Unknown(CAUSE_NO_KILN_ROW)),
     }
 }
 
@@ -1801,8 +2205,9 @@ pub(crate) fn check_walk_agrees_with_kiln(unit: &Unit<'_>) -> Vec<String> {
     // Index walked `Function` entries by `op_range.lo` for O(1) reverse lookup.
     let mut walked_by_lo: HashMap<Loc, Vec<&OperatorExpr>> = HashMap::new();
 
-    // 1. Every walked entry must agree with Kiln's rows at its start location.
-    for op in &walked {
+    // 1. Every non-instantiated walked entry must agree with Kiln's main-table
+    //    rows at its start location.
+    for op in walked.iter().filter(|op| op.spec.is_none()) {
         match op.callee {
             OperatorCallee::Function {
                 decl,
@@ -2039,6 +2444,113 @@ int f(n::S a, n::S b, n::E e) {
 ";
         with_unit("check_walk_agrees_linear_smoke", src, |u| {
             assert!(check_walk_agrees_with_kiln(u).is_empty());
+        });
+    }
+
+    #[test]
+    fn wp191_forced_km1_disagreement_fails_closed() {
+        // WP-191 item 3: forcing a disagreement between Kiln's KM1 ADL row and
+        // Slip's canonical operand-type walk MUST fail closed with
+        // `AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement)` in
+        // release, never silently trusting either side.
+        let src = r"
+namespace n {
+struct S { int v; };
+S operator+(S a, S b) { return {a.v + b.v}; }
+enum E { E1 = 1, E2 = 2 };
+}
+int f(n::S a, n::S b, n::E e) {
+    n::S c = a + b;
+    int bi = e + n::E2;
+    return c.v + bi;
+}
+";
+        with_unit("wp191_forced_km1_disagreement_fails_closed", src, |u| {
+            // Normal run: both overloaded ADL `+` and built-in enum `+` agree
+            // between Kiln's KM1 rows and Slip's walk.
+            let normal = operator_exprs(u);
+            assert_eq!(normal.len(), 2);
+            assert!(normal[0].assoc.as_known().is_some());
+            assert!(normal[1].assoc.as_known().is_some());
+
+            // Force a disagreement by dropping `namespaces` from Kiln's KM1
+            // ADL sets on both the resolved ADL row and the `REF_BUILTIN` row.
+            let mut walker = OpWalker::new(u);
+            for rows in walker.kiln_ops.values_mut() {
+                for r in rows {
+                    if let Some(adl) = r.adl.as_mut() {
+                        adl.namespaces.clear();
+                    }
+                }
+            }
+            for rows in walker.kiln_builtin_ops.values_mut() {
+                for r in rows {
+                    if let Some(adl) = r.adl.as_mut() {
+                        adl.namespaces.clear();
+                    }
+                }
+            }
+            walker.walk_tu();
+            assert_eq!(walker.out.len(), 2);
+            for op in &walker.out {
+                assert_eq!(
+                    op.assoc,
+                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                    "forced KM1/walk disagreement must yield Unknown, got: {op:#?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn wp191_unplaceable_and_flag_disagreement_fail_closed() {
+        // WP-191 items 2 & 3: an unplaceable Kiln `Role::Operator` entry and a
+        // rewritten/reversed flag disagreement must fail closed in release
+        // without crashing.
+        let src = r"
+namespace n {
+struct S {
+    int v;
+    bool operator==(int x) const { return v == x; }
+};
+enum E { E1 = 1 };
+}
+int f(n::S s, n::E e) {
+    bool rw = 1 == s;
+    int bi = e + n::E1;
+    return rw + bi;
+}
+";
+        with_unit("wp191_unplaceable_and_flag_disagreement_fail_closed", src, |u| {
+            // 1. Force rewritten/reversed flag disagreement on `1 == s`.
+            let mut w1 = OpWalker::new(u);
+            w1.check_kiln_rows = false;
+            for rows in w1.kiln_ops.values_mut() {
+                for r in rows {
+                    r.reversed = !r.reversed;
+                }
+            }
+            w1.walk_tu();
+            let rw = w1
+                .out
+                .iter()
+                .find(|o| o.kind == OperatorKind::RewrittenComparison)
+                .expect("rewritten comparison");
+            assert_eq!(rw.callee, OperatorCallee::Unknown(CAUSE_KILN_WALK_DISAGREEMENT));
+            assert_eq!(rw.assoc, AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement));
+
+            // 2. Force unplaceable Kiln rows on both `==` and `+`.
+            let mut w2 = OpWalker::new(u);
+            w2.check_kiln_rows = false;
+            let locs: Vec<Loc> =
+                w2.kiln_ops.keys().chain(w2.kiln_builtin_ops.keys()).copied().collect();
+            w2.kiln_unplaceable_ops.extend(locs);
+            w2.walk_tu();
+            assert_eq!(w2.out.len(), 2);
+            for op in &w2.out {
+                assert_eq!(op.callee, OperatorCallee::Unknown(CAUSE_UNPLACEABLE_KILN_ROW));
+                assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement));
+            }
         });
     }
 }

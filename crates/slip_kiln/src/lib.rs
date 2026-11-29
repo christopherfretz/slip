@@ -81,7 +81,9 @@ mod written_ops;
 
 pub use check::KilnCheck;
 pub use lookups::Lookups;
-pub use parse::{ParseOptions, Tokens, Unit, parse_observer, parse_observer_with};
+pub use parse::{
+    ParseOptions, Tokens, Unit, check_std_config, parse_observer, parse_observer_with,
+};
 
 /// The 9-hex-digit commit pin of the `kiln` submodule this build of Slip
 /// links (`SLIP_KILN_PIN`, validated and set by `build.rs`, which fails the
@@ -92,7 +94,7 @@ pub fn kiln_pin() -> &'static str {
 }
 
 /// The identity of the Kiln front end this build of Slip links:
-/// `MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>` (e.g. `1.3.0+040bc36bf`).
+/// `MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>` (e.g. `1.3.0+fd3b10ed0`).
 ///
 /// Including the pinned commit ensures that moving the `kiln` submodule
 /// changes the plan's identity (`Plan.tool_kiln`) and lets Slip refuse plans
