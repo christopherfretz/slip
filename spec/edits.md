@@ -1580,26 +1580,42 @@ readings, and refuses the set as `Invalid` when a run would land:
 - strictly inside a comment, a literal (raw string literals and
   prefixed literals included) or a token, except at one of Kiln's
   splits of the source, kept: right after one of a punctuator's
-  leading `>`s (Kiln's split, §4.2) when all of these hold. The
-  punctuator's bytes were all written from one contiguous source
-  text: one file, its bytes at consecutive offsets, whatever pieces
-  wrote them (the file's own text where the run is written, a copy,
-  copies meeting at the cut). Every insertion of the run is of that
-  file and bound at that offset: a bound token that starts or ends
-  inside a `>>`, `>=` or `>>=` is the edit set's record that Kiln split
-  it there. The file's source lexing has exactly that punctuator
-  there, whole. And the token just before it is the source's token
-  before it, written with it from the same consecutive source bytes.
-  Kiln splits a `>>` it reads in a source, in that source's context.
-  So the set is refused when the edit forms the punctuator (a
-  literal, spelled text or another file on either side of the cut,
-  bytes from apart in the source), cuts it or joins a byte to it, cuts,
-  replaces or deletes the token before it, or writes the punctuator
-  without the token before it (a copy of a `>>` alone, placed
-  elsewhere). Apply sees no record of the `<` the split closes, so a
-  copy that carries the token before the punctuator but not that `<`
-  is not refused by this rule (`spec/landed/edits/WP-174.md`, fix
-  round 7);
+  leading `>`s (Kiln's split, §4.2) when all of these hold. The token
+  just before the punctuator, what lies between, and the punctuator
+  were all written from one contiguous source text: one file, its
+  bytes at consecutive offsets, whatever pieces wrote them (the file's
+  own text where the run is written, identity copies, copies meeting
+  at the cut). Every insertion of the run is of that file and bound at
+  that offset: a bound token that starts or ends inside a `>>`, `>=` or
+  `>>=` is the edit set's record that Kiln split it there. The file's
+  source lexing has exactly that punctuator there, whole, and that
+  token before it. And every one of those bytes is **in place**:
+  written by the file's own text where it lies, or by an identity copy
+  (an edit whose pieces are copies of its own file that write, in
+  order, exactly the bytes it replaces) at every level. Kiln splits a
+  `>>` it reads in a source, in that source's context, and only the
+  source in place keeps that context; apply has no record of the `<`
+  the split closes and does not parse. So the set is refused when the
+  edit forms the punctuator (a literal, spelled text or another file
+  on either side of the cut, bytes from apart in the source), cuts it
+  or joins a byte to it, cuts, replaces or deletes the token before it,
+  or writes the punctuator without the token before it (a copy of a
+  `>>` alone, placed elsewhere). It is refused with its own cause when
+  the split is the source's but its bytes come through any other copy
+  (a copy that moves them, a copy into another file, a copy inside an
+  insertion's text, a copy with a literal beside it in its edit),
+  wherever it lands, since there only a parse could say the split
+  holds. Named over-refusals of this rule, which hold where they land:
+  a copy of a whole template-id (`c<n>>`, `B<c<n>>`), the requalifying
+  wrap `[literal("::"), copy(A<int>)]` inside `A<A<int>>` with the run
+  at the split, a header copied into its includer, and a rename or
+  requalification of the token just before the split. No insertion of
+  the namespace migration is bound at a `>` split
+  (`docs/design/09-namespace-migration.md` §5.1, M3 and M4, and §5.4:
+  its insertions are the wrap halves around runs of namespace members). An edit that changes
+  the context before the token before (the `<` the split closes), its
+  bytes staying in place, is not refused by this rule
+  (`spec/landed/edits/WP-174.md`, fix round 7);
 - at the end of a comment, a literal or a directive that holds the
   bound token of one of its `after` insertions (a `//` comment, an
   unterminated literal, a directive at its line's end; a block comment
@@ -1657,7 +1673,7 @@ writes the same bytes as the root, or the set is refused at the root
 too, or the copy's range or offset clamps an insertion across more than
 spaces and tabs (the clamp rule above). A copy edge at a run inside a
 `>>`, `>=` or `>>=` writes the source's bytes at consecutive offsets,
-and lands as the root does. A copy that rearranges
+in place, and lands as the root does. A copy that rearranges
 the file writes what the root writes on the file rearranged, up to
 indentation and line endings: each carried insertion moved with its
 bound token, clamped to the copy's edges, in the order above. The
