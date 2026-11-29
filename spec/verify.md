@@ -39,33 +39,43 @@ Declared := rules:          list<Rule>            digest.md §3.4; sorted by (pa
             files:          opt<Ownership>        version 2: the run's files (`spec/edits.md` §2.1); required when `rules` is not empty. Version 3: with `rebuilt`
             existing:       list<KeyId>           version 4 (WP-144): owned program-wide entities and whole namespaces already in a rule's target (§2.1); strictly ascending
             existing_local: list<ExistingLocal>   version 4 (WP-144): owned local entities already in a rule's target, by (key, file); strictly ascending
+            tokens:         list<Token>           version 5 (WP-154): post-image dependent name tokens respelled from `was` to `now`; sorted by (file, lo), non-overlapping
+
 ExistingLocal := key: KeyId, file: bytes          canonical absolute subject path, as an `Ownership` entry is
+Token         := file: path                       post-image subject path: canonical, not `/` (`spec/edits.md` §2.1)
+                 lo:   uv                         byte range `[lo, hi)` of the token in that post-image file; `lo < hi`
+                 hi:   uv
+                 was:  bytes                      plain identifier (`spec/edits.md` §4.2): spelling before the edit
+                 now:  bytes                      plain identifier: spelling after the edit; `now.len() == hi - lo`, `was != now`
 ```
 
 `kept` and `files` are version 2 of the container (WP-110); a version 1
-`DECL` is read as one with `kept`, `existing` and `existing_local` empty
-and `files` absent, and a version 1 `DECL` with a rule is refused.
-`kept`, `existing` and `existing_local` are sorted and have no duplicate,
-like the other lists. `files` is part of the rule table's identity (below).
+`DECL` is read as one with `kept`, `existing`, `existing_local` and
+`tokens` empty and `files` absent, and a version 1 `DECL` with a rule is
+refused. `kept`, `existing`, `existing_local` and `tokens` are sorted and
+have no duplicate, like the other lists. `files` is part of the rule
+table's identity (below).
 
 Each list is sorted and has no duplicate (rules by the bytes of their
 encoded `(parent, kind, name, disc)`, keys by their bytes, `existing_local`
-by `(key, file)`); a key may be in more than one of
+by `(key, file)`, `tokens` by `(file, lo)` with no shared byte); a key may be in more than one of
 the exemption lists and in `kept`. Every `KeyId` is in the key space
 of the pre-image: for an entity a rule renames, the key it had before. The
-container form is kind `DECL`, versions 1 to 4 (one required section
+container form is kind `DECL`, versions 1 to 5 (one required section
 `declared`, id 1, holding this record); its JSON rendering follows
 `spec/model.md` §10, with members `rules`, `changed`, `created`,
 `removed`, in version 2 `kept` and `files` (`null`, or `{"owned": [...],
 "readonly": [...]}`, each path in the form of `spec/model.md` §10 for
-bytes), in version 3 `"rebuilt"` inside `files`, and in version 4
-`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`). `files`
-is encoded as `opt` of the record `owned: list<bytes>, readonly:
-list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 and 4, which may
-be empty in version 4). A writer writes version 4 when `existing` or
-`existing_local` is not empty, else version 3 when `files.rebuilt` is not
-empty, else version 2; `dump` and `undump` keep a file's version, so a
-version 1, 2 or 3 file's rendering keeps its version and members.
+bytes), in version 3 `"rebuilt"` inside `files`, in version 4
+`"existing"` and `"existing_local"` (`[{"key": …, "file": …}]`), and in
+version 5 `"tokens"` (`[{"file", "lo", "hi", "was", "now"}, ...]`).
+`files` is encoded as `opt` of the record `owned: list<bytes>, readonly:
+list<bytes>` (plus `rebuilt: list<bytes>` in versions 3 to 5, which may
+be empty in versions 4 and 5). A writer writes version 5 iff `tokens` is
+not empty (WP-154), else version 4 iff `existing` or `existing_local` is
+not empty (WP-144), else version 3 iff `files.rebuilt` is not empty
+(WP-118), else version 2; `dump` and `undump` keep a file's version, so a
+version 1, 2, 3 or 4 file's rendering keeps its version and members.
 `files`, `existing` and `existing_local` are part of the rule table's
 identity. `rules_id` is:
 
@@ -78,9 +88,17 @@ identity. `rules_id` is:
   existing_local)` when `existing` or `existing_local` is not empty
 
 (rules as `list<Rule>`, each list of paths as `list<bytes>`, `existing`
-as `list<digest>`, `existing_local` as `list<ExistingLocal>`). A `DECL`
-with neither `existing` entry has the exact bytes and `rules_id` of
-version 2 or 3; a reader reads versions 1 to 3 with both lists empty.
+as `list<digest>`, `existing_local` as `list<ExistingLocal>`). `tokens`
+is not part of `rules_id` (it is not a rule); a verify shard names the
+`DECL` container it was made with (`Binding.declared`, §9.1), whose
+content id covers `tokens`. **A container with tokens is bound to one
+post-image**: each token names a byte range of a post-image file, so the
+container cannot be reused across a different post-image (on another image
+a range that does not match a dependent entry's name token is inert, never
+wrong). `tokens` does not require `rules`, `files` or `existing` to be
+present. A `DECL` with no `tokens` has the exact bytes and `rules_id` of
+version 2, 3 or 4; a reader reads versions 1 to 4 as `tokens` empty and
+versions 1 to 3 as both `existing` lists empty.
 
 **The reader's checks**, in this order, each with its message; a binary
 reader reports `Malformed` at the offset named, a JSON reader at the path
@@ -100,25 +118,26 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    `owned is empty` (at `owned`); `not a canonical absolute path`,
    `owned is not strictly ascending` (at the entry); the same two for
    `readonly`; `a readonly entry is also in owned` (at the `readonly`
-   entry); then for `rebuilt` (versions 3 and 4): the same two rows,
+   entry); then for `rebuilt` (versions 3 to 5): the same two rows,
    `a rebuilt entry is /`, `a rebuilt entry is also in owned`, `a rebuilt
    entry is also in readonly` (at the `rebuilt` entry); and (version 3
    alone) `a version 3 container has no rebuilt entry`, at the list, or
    **at the `files` tag** when a version 3 container has no `files` at
-   all (there is then no list to point at); `a version 2 container has a
-   rebuilt entry` for a value in memory written as version 2.
+   all (versions 4 and 5 may have empty `rebuilt`); `a version 2 container
+   has a rebuilt entry` for a value in memory written as version 2.
 4a. `existing` and `existing_local` (WP-144): `existing is not strictly
    ascending` (at the later key); for each entry of `existing_local`,
    `not a canonical absolute path` (at the entry's `file`) and
    `existing_local is not strictly ascending` (at the later entry);
-   `a version 4 container has no existing entry` (at `existing`, for a
-   version 4 container with both lists empty); `a version 2 container has
-   an existing entry` and `a version 3 container has an existing entry`
-   (for a value in memory checked against version 2 or 3); and `existing
-   without a namespace rule` (at `existing` or `existing_local`, when
-   either list is not empty and `rules` has no rule of kind `namespace`:
-   the lists then say nothing, and a second encoding of one meaning is
-   refused, as `files without a rule` is).
+   (version 4 alone) `a version 4 container has no existing entry` (at
+   `existing`, for a version 4 container with both lists empty; version 5
+   may have both empty); `a version 2 container has an existing entry`
+   and `a version 3 container has an existing entry` (for a value in
+   memory checked against version 2 or 3); and `existing without a
+   namespace rule` (at `existing` or `existing_local`, when either list
+   is not empty and `rules` has no rule of kind `namespace`: the lists
+   then say nothing, and a second encoding of one meaning is refused, as
+   `files without a rule` is).
 5. `a version 1 container has a rule`, at the first rule.
 6. `rules without files`, and `files without a rule`, at `files` (its
    tag byte). `files`
@@ -126,6 +145,19 @@ reader reports `Malformed` at the offset named, a JSON reader at the path
    is mapped and the files are not read (§2.1), so a second encoding of
    the empty table, with another `rules_id`, is refused rather than
    given a meaning.
+7. Each token of `tokens` in turn (version 5, WP-154 §5.1), at the
+   token (`sections.declared.tokens[i]`): `not a canonical absolute path`
+   (including `/` which is not a file); `lo is not below hi`; `was is not
+   a plain identifier`; `now is not a plain identifier`; `now is not hi -
+   lo bytes long`; `was is now`.
+8. `tokens` order and disjointness, at the later token
+   (`sections.declared.tokens[i]`): `tokens are not strictly ascending`
+   by `(file, lo)`, then `two tokens share a byte` (`prev.file == cur.file
+   && prev.hi > cur.lo`).
+9. `a version 5 container without a token`, at the `tokens` count
+   (`sections.declared.tokens`); and for a value in memory written before
+   version 5, `a container before version 5 has a token` at
+   `tokens[0]`.
 
 A value made in memory may hold rules and no files; `validate` refuses
 it (rows 3 to 6), and so does the writer's debug assertion.
@@ -438,25 +470,31 @@ came from, and nothing about the rest:
 Ownership is read from the declarations the translation unit has. An
 entity that the dependency declares only in a header this observer does
 not include is owned here; an observer that includes both sees the
-entity declared in two namespaces and reports it; if no observer
-includes both, nothing shows it (§8).
+entity declared in two namespaces and reports it. Where one observer
+reads the entity as owned (and moves it under a rule) while another
+observer of the run reads it as a dependency's, the cross-observer
+ownership fold (§9.6, WP-150) catches the disagreement and makes the run
+`not_verified`.
 
-Three holes remain where ownership reads as owned what the dependency's
-binary fixes. Each verifies wrongly today; each is pinned by a pending
-case beside the case it is the pair of. Only the second has a planned
-answer, the run-level check of WP-116 (an entity a rule renames is
-defined in an owned file by some observer). That check does not close
-the first or the third: there owned code defines the entity (`Both`,
-`UserData`), and where no observer shows the dependency's reading
-nothing does (`spec/landed/verify/WP-146.md` §0.2, §3.6; WP-146's
-fold across observers needs one observer that shows it). The first has
-no planned answer ("Open questions", "A dependency's header no observer
-includes"); the third waits for Kiln's WP-2111 (below).
+Three holes remain where **no** observer of the run reads the
+dependency's declaration as a dependency's, so neither a single observer
+nor §9.6's fold sees it. Each is pinned in
+`crates/slip_cli/tests/ownership_observers.rs` (S15, S16, S17 direct
+first). Only the second has a planned answer, the run-level check of
+WP-116 (an entity a rule renames is defined in an owned file by some
+observer). That check does not close the first or the third: there owned
+code defines the entity (`Both`, `UserData`), and where no observer shows
+the dependency's reading nothing does (`spec/landed/verify/WP-146.md`
+§0.2, §3.6). The first has no planned answer ("Open questions", "A
+dependency's header no observer includes"); the third waits for Kiln's
+WP-2111 (below).
 
-- **Two observers.** As above: the owned declaration and the
-  dependency's are never in one translation unit
-  (`observer-includes-owned-only`, equal; its pair
-  `observer-includes-both`, a finding).
+- **A dependency header no observer includes (S15).** The dependency
+  declares the entity only in a header that **no** observer of the run
+  includes (`observer-includes-owned-only`, equal; its pair
+  `observer-includes-both`, a finding; S1–S4, S6–S10, S12, S17
+  through-first, S18, S21–S23 where another observer does include it are
+  closed by §9.6).
 - **A pasted name.** A name made by `##` from tokens of a dependency's
   body (`#define DECL_INIT() void legacy_##init();`) is spelled in
   scratch space and decided by its expansion location: owned
@@ -714,6 +752,10 @@ moves a key away from the pre-image's (a finding):
 7. Enumeration at scale: listing every owned pre-image member of a shared
    namespace across 10^5 observers requires map-phase enumeration or a
    full parse (a separate package).
+8. A local existing entity whose file is renamed in the same run: its
+   `Declared.existing_local` entry carries the pre-image subject path, so
+   the post-image's new path does not match and the entity is keyed as
+   moved (fails closed).
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -811,13 +853,20 @@ rules:
 A line whose entity is not a namespace and is a dependency entity in a
 selected observer is `DependencyEntity` (a named namespace opened by both
 a dependency and owned code may be listed whole to list its owned part,
-§2.1). A named namespace matched by a `relocate` line's rule
-(mapping its parent chain through the file's rules: listing the target
-itself whole would say nothing moves), an unnamed namespace, a local
-entity with a declaration in no file (or a non-canonical path), and any
-`existing` line in a file without a namespace rule (`existing without a
-namespace rule`) are `Refused`. A second `existing` line for one entity is
-`Duplicate`. Line order between `existing` and `relocate` does not matter.
+§2.1). A named namespace matched by a `relocate` line's rule (mapping its
+parent chain through the file's rules) or enclosing (or equal to) a rule's
+target parent chain (where moved entities arrive; a rule whose matched
+entity merely lies under the listed namespace and moves elsewhere is
+accepted, because the rule still applies to that entity and the
+namespace's remaining members are existing), an unnamed namespace, a
+non-namespace entity whose key's parent is not a namespace (a class
+member, an enumerator, a global-scope entity, a C-linkage entity, or a
+builtin: the walk never asks `existing` about them), an entity that is
+local in some pre-images and program-wide in others, a local entity with a
+declaration in no file (or a non-canonical path), and any `existing` line
+in a file without a namespace rule (`existing without a namespace rule`)
+are `Refused`. A second `existing` line for one entity is `Duplicate`.
+Line order between `existing` and `relocate` does not matter.
 
 **The rule of a `relocate` line.** Let `K = (parent, kind, name, disc)` be
 the `Key` of `<entity>`, and `P'` the new parent: `root` for an empty
@@ -940,7 +989,7 @@ lists) the file gives:
 | `Duplicate` | two `relocate` lines give rules with one `(parent, kind, name, disc)` (one entity relocated twice to one place, or two entities of one kind and discriminator relocated to one place; two overloads to one name have two discriminators and are not); two `relocate` lines give rules that produce one key (one entity relocated to two places, a namespace split by two namespace rules: §2.1, "One way to each key"), the message naming the earlier line; two lines of one exemption list (or two `existing` lines) give one key. Reported at the later line |
 | `DependencyEntity` | `relocate` or `existing` whose entity is not a namespace and is a dependency entity (§2.1, rule 1) in some selected observer's pre-image under the run's files (a namespace is not refused: a `relocate` rule applies in the owned view, §2.1 rule 2, and a whole-namespace `existing` entry lists its owned part, §2.1) |
 | `Order` | `relocate` one of whose rules matches a probe of a line above it (**Order** above); the message names that line |
-| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by a `relocate` rule, an unnamed namespace, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
+| `Refused` | `relocate` whose rule §2.1 refuses (`Rule::refusal`: `specialisation`, `partial_specialisation`, `resolved`, `default_argument`, or an identity rule, except C language linkage where such a line writes no rule); or `existing` for a namespace matched by or enclosing a `relocate` rule, an unnamed namespace, a non-namespace entity whose key's parent is not a namespace (such as a class member), an entity that is local in some pre-images and program-wide in others, a local entity with a declaration in no file (or non-canonical path), or any `existing` line without a namespace rule |
 
 A file with no line gives `Declared::none()`.
 
@@ -1165,6 +1214,29 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
+**Step 2r — relaxed pairs** (WP-187). After step 1a (when present) and before
+emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
+for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
+`changed` (in `D`), each image has **exactly one unit** for `k` (multiplicity 1
+in `P(k)` and `Q(k)`, and in `R(k)` and `A(k)`, of the same `GroupClass`),
+neither image has an alternate for `k`, both units have a `RelaxedUnit`
+(`digest.md` §8.1) matching `(class, key, digest)`, their `relaxed` digests are
+equal, and every site passes, then the pair is an **accepted difference**
+recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
+finding is emitted). A site passes when its strict payloads are equal; or it is
+a set site (`keep == false`) accepted with a used namespace rule in this
+observer, each side's `payload` matching `payload_digest(count ‖ sorted,
+unique elems.ref_bytes)`, and every differing element carrying a mapped key
+outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
+true in the lacking image); or it is a string site
+accepted with a namespace rule in the declaration, equal non-empty `marks`, and
+every claim holding in both parses of this observer. If every site passes yet
+no site's strict payloads differ, the strict digests could not have differed
+and comparison fails with `CompareError::RelaxedNoSiteDiff`. `verdict` ignores
+`Comparison::accepted`, as it ignores `notes`. Step 4, `removed`, `added`,
+`indeterminate`, the one-sided derived rules, and §4.1 (`G` computed from
+strict sums) are untouched.
+
 **Why a derived unit on one side only is not a difference, unless it is
 emitted.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
@@ -1227,6 +1299,85 @@ the difference the unit is on both sides and differs
 
 This argument assumes the front end's demand is a function of the program.
 The demand-independence test of `digest.md` §14 is what checks it.
+
+An operand unit (`digest.md` §2.4, WP-156) exists without a demand
+too: it is derived because an operand is written in its parent's
+holders, whatever the parent's class, and its key is a function of its
+parent's key alone (`Key::operands_of`; no rule maps it). Its unit has
+bit 2 of its flags set (`digest.md` §11), which this step reads.
+
+- **One side only, with a parent both images have** (in either image's
+  units, declared or derived, of the keys this comparison is given): a
+  finding, `derived_changed` of the operand unit, counted by
+  `verify.derived.operands_one_sided` (WP-156 fix round 5, the
+  coordinator's ruling on WA-A, option 2). It is never read as "the
+  operand was removed".
+- **One side only, with its parent on the same side only**: it goes
+  with its parent. What step 2 or this step says of the parent is the
+  finding, and the operand unit adds none.
+- **Both sides**: compared as any derived unit; where a name in an
+  operand binds another entity, the operand unit differs.
+
+Why one side only with a parent on both sides is always a difference
+that matters, never a removal to excuse: every binding of a name in an
+operand to an entity that is not built in is written (site 9 for a name
+no stream walked, `digest.md` §2.4; a specialisation's own row that
+names nothing, `builtin` or `unresolved`, is written as an entry of its
+own). So a change of what a name binds always leaves an entry on at
+least one side: an operand unit on one side only, or a difference
+inside an operand unit both sides have. The four directions are each a
+case of that: a built-in operator against a function (the function's
+side writes the entity, the built-in side writes `builtin` or nothing),
+a function against a built-in, an unresolved name against a resolved
+one, and a resolved name against an unresolved one
+(pitfalls N54, subjects 1 to 3 and 4 and 5, and N55, subjects 2
+and 1: `crates/slip_verify/tests/pitfalls/n54-built-in-operator-against-a-function`,
+`n55-unresolved-name-against-a-resolved-one`). A parent that is not among the keys
+given (§4.1's restriction to the groups whose sums differ) is in both
+images with equal units, so its one-sided operand unit is a finding as
+well.
+
+**Named limit.** Three correct transforms are refused by this rule, as a
+finding, rather than verified:
+
+- replacing an operand with its value (`decltype(make(x))` replaced by
+  `int`, `void_t<int>` by `void`), which leaves the operand unit on the
+  pre-image's side only;
+- removing a redeclaration that wrote an operand, while the parent stays;
+- removing a failed attempt (WP-156 fix round 6, the coordinator's
+  ruling 2): a substitution that fails on one side only (an unqualified
+  call whose argument-dependent lookup tries a candidate template, made
+  qualified) leaves that side a specialisation's row, a built-in
+  operator in a closure the attempt instantiated, that the other side
+  never makes. The operand unit of the candidate's namespace is then on
+  one side only (`crates/slip_digest/tests/differ/_/subst-failed-closure-default-arg`).
+
+A transform that needs one of them declares it through a later package,
+which says what is compared instead
+(pitfall N56, `crates/slip_verify/tests/pitfalls/n56-operand-replaced-or-redeclaration-removed`,
+pins the first two refusals and the `differ` pair the third, so a change
+to them is made on purpose).
+
+**Named limit (WP-156 fix round 7, should-fix 3; the virtual half WA-2
+is closed by WP-207).** A wrong transform can still verify for a
+non-virtual member of a class specialisation both images have when
+nothing uses that member: if the transform changes its signature (a
+conversion function's type, a member function's parameter type:
+`conv-value`, `conversion-op`, `member-fn-unused-sig` in the sixth
+review), its key differs between the sides, so each side's member is a
+derived unit on that side only, its operand unit goes with it (above),
+and the pair is counted in `verify.derived.only_pre` and `only_post`,
+no finding. An instantiated class's `<definition>` lists no non-virtual
+derived members other than member templates (`digest-kinds.md` §5.5),
+so no unit both images have differs. Only virtual dispatch reaches a
+member without a reference to it, and WP-207 closes the virtual half
+(WA-2) by writing every virtual member and what it directly overrides
+into the class's `<definition>` (`digest-kinds.md` §5.5, §11.9;
+`crates/slip_digest/tests/differ/_/virtual-override-flips-through-one-sided-member`).
+Any use of a non-virtual member, named or implicit (a conversion),
+refers to its key, so the using unit, which both sides have, differs;
+this remaining non-virtual limit is harmless while nothing uses the
+member.
 
 ### 4.1 Through groups
 
@@ -1352,7 +1503,7 @@ Per image, the pre-image first:
    - the units are strictly ascending by `(key, digest)` (`digest.md` §11)
      (`UnitsNotAscending`; this covers duplicates, and two units of one key
      and digest that differ only in flags);
-   - every unit's `flags` has no bit but bits 0 and 1 (`BadFlags`: an
+   - every unit's `flags` has no bit but bits 0, 1 and 2 (`BadFlags`: an
      unknown flag bit would otherwise be ignored by §4, which compares
      digests and reads only those two; bit 1 since WP-155);
    - `count` is the number of units (`CountMismatch`);
@@ -2290,6 +2441,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a template parameter object | its scope and `<template_param_object>` |
 | a `default_argument` unit (digest-kinds §11.4) | its function's or field's name and `::<default_argument n>`, `n` the parameter's index: `X<int>::f(int)::<default_argument 0>` |
 | a resolved unit (digest-kinds §11.1) | its owner's name and `::<` the property `>`, with its discriminator after a space: `S::<key_function>`, `f(int)::<default_immediates 0>`, `X<int>::f(int)::<default_argument 0>::<default_immediates>` |
+| an operand unit (`digest.md` §2.4) | its parent's name, as its parent's unit is named, and `::<operands>`: `v::<operands>`, `S<N::A>::<definition>::<operands>`, `M::<friend It<type-parameter-0-0, 0>>::<operands>` |
 | the order unit | `<order>` |
 
 The plain name of an entity a unit refers to (a shadow's target, what a
@@ -2332,7 +2484,8 @@ Trace := key: KeyId, digest: digest
 Mark  := offset: uv                   the stream's length when the walk began to write the node
          node:   str                  the node's kind: the variant's name in Kiln's `ExprKind` or
                                       `StmtKind`; for a unit's first mark, the name of its key kind;
-                                      `declarations` for a declarations mark (below)
+                                      `declarations` for a declarations mark (below); `written name`
+                                      for a site-9 entry's mark (below)
          file:   bytes, line: uv, column: uv      subject path, line and column of the node's location in
                                                   the physical file (a `#line` directive does not
                                                   move it); empty, 0, 0 if it has none
@@ -2368,6 +2521,25 @@ RefAt := offset: uv, len: uv          a digest field of the stream (32 bytes) wh
   trace and their findings no `where` (counted:
   `verify.traces.panicked`, §7.2, and not in `verify.traces.unstable`).
 - A content-keyed unit and the order unit have the first mark only.
+- An operand unit (`digest.md` §2.4) is traced as its parent's stream
+  is, with the parent's numbering: its first mark at its parent's
+  place, then a mark at each operand's expression where the operand
+  begins, so the site of a `derived_changed` of an operand unit is the
+  operand that differs, in each image, with `what` naming the entity
+  each side's operand refers to (`DeclRefExpr … refers to lib::make(lib::X)`
+  and `… refers to make<lib::X>(lib::X)`). That is the report's detail
+  of an operand unit: which operand is gone or binds another entity.
+- A site-9 entry of an operand unit (`digest.md` §2.4, a written name
+  no stream walked; WP-156 fix round 3) has a mark of its own where the
+  entry begins, node `written name`, at the name's location as written
+  (the start of its entry in Kiln's written-reference table, `name_lo`;
+  in a macro expansion, the outermost expansion's). The site of a
+  `derived_changed` whose first difference is in such an entry is that
+  name in each image, and `what` names the entity each side's entry
+  refers to when it is a unit (`refers to lib::X`). A mark is one
+  location: the name's end is not given. `<order>`'s operand unit has
+  these marks as well (its first mark has no place; the order unit
+  itself still has the first mark only).
 - The location of a node inside a macro expansion is that of the outermost
   expansion (as for a group's file, `digest.md` §11).
 - Tracing changes no byte of any stream: with and without it, `digests` are
@@ -2670,7 +2842,8 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.unstable` | units wanted for localisation whose stream, written again, did not hash to their digest (§6.1); present only when not 0 |
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
-| `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped` | ownership record counts for section 35 (`model.md` §8.9, WP-150 stage 2): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, and `Fixed` display names clipped to at most 4096 bytes; all five emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
+| `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
+| `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the eight by kind always (the job writes them with
@@ -2767,6 +2940,17 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Dependent tokens not witnessed in a matched unit** (WP-154). A
+  declared `Token` (§2) excuses only the spelling of the dependent name
+  at that post-image byte range, and is vouched in an observer only when
+  every specialisation the front end records for its entry is witnessed
+  by a matched unit, no pre-image specialisation vanished, and no unit
+  writes an unexplained binding at the entry's location. An entry that is
+  not instantiated (and not covered by another observer) or is
+  outcome-only stays unverified and is reported as residue (`incomplete`
+  in the tree form), never silently `verified`. Specialisations made
+  only outside the run remain outside verification, like any template
+  instantiation.
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
@@ -2797,19 +2981,22 @@ empty message.
   What remains outside is the first point above: a declaration in a file
   that no observer of the run reads.
 - **What a dependency declares where no observer looks.** Ownership is
-  read from the declarations an observer has (§2.1). An owned
-  declaration of an entity that the dependency also declares, in a
-  header that no observer includes together with the owned one, is
-  moved as owned, and the dependency's binary keeps the old name. Two
-  more forms of the same thing (§2.1, the three holes): a name a
-  dependency macro makes by `##` (`#define DECL_INIT() void
-  legacy_##init();`, invoked in owned code), which is owned; and an
-  owned header that a read-only file includes, where every observer
-  enters it directly first and the read-only file's `#include` is
-  skipped by its guard, which is owned there although the dependency was
-  compiled against it (a moved exception type is no longer caught, a
-  function taking a moved type no longer links). WP-116's run-level
-  check is to close the second only (§2.1).
+  read from the declarations an observer has (§2.1). Where one observer
+  of the run reads an entity as owned and moves it while another observer
+  of the run reads it as a dependency's, §9.6 (WP-150) catches the
+  disagreement. What remains outside is an owned declaration of an entity
+  that the dependency declares only in a header that **no** observer of
+  the run includes (S15), which is moved as owned while the dependency's
+  binary keeps the old name. Two more forms of the same thing (§2.1, the
+  three holes): a name a dependency macro makes by `##` (`#define
+  DECL_INIT() void legacy_##init();`, invoked in owned code, S16), which
+  is owned; and an owned header that a read-only file includes, where
+  every observer enters it directly first and the read-only file's
+  `#include` is skipped by its guard (S17 direct-first), which is owned
+  there although the dependency was compiled against it (a moved
+  exception type is no longer caught, a function taking a moved type no
+  longer links). WP-116's run-level check is to close the second only
+  (§2.1).
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
@@ -3004,16 +3191,53 @@ Records which entries of `Declared.existing` and `Declared.existing_local`
 matched some entity during the walk (`slip_digest::Output::existing_use`).
 `rule_use` (29) is not touched. An index out of range for the run's
 `Declared` makes the shard not this run's (`failed`, `slip_verify::run`).
-The section is folded over this run's `verified` and `mismatch` shards
-(checked only on `unverifiable`, as `rule_use.kept` is); entries no
-folded observer matched are listed in the report like a `kept` key with 0
-observers and change no verdict (§9.2, §9.4).
+Every `ok` shard's section is bounds-checked against `Declared`, and only
+`verified` and `mismatch` shards are folded (as `rule_use.kept` is);
+entries no folded observer matched are listed in the report like a `kept`
+key with 0 observers and change no verdict (§9.2, §9.4).
 
 Sections of a shard of phase `verify` (`spec/model.md` §8): **23,
 `surplus`** (WP-143), **24, `binding`**, **29, `rule_use`**, **33,
-`rebuilt_use`**, **34, `existing_use`** and **35, `ownership`**. (Id 22 is
-`digests`, §8.2; 26 is `spellings`, §10.4; 25 is retired, below; 30 is not
-assigned.)
+`rebuilt_use`**, **34, `existing_use`**, **35, `ownership`** and **36,
+`token_use`**. (Id 22 is `digests`, §8.2; 26 is `spellings`, §10.4; 25 is
+retired, below; 30 is not assigned.)
+
+```
+TokenUse   := tokens: list<TokenSeen>       strictly ascending by `token`
+TokenSeen  := token:   uv                   index into `Declared.tokens`
+              entries: list<EntrySeen>      in the table's order; at least one
+EntrySeen  := rows:      uv                 rows of the entry that have an entity
+              known:     bool               whether the entry's before-set was found
+              vanished:  list<Gone>         sorted by (spec, name), no two equal; empty if not `known`
+              witnessed: uv                 at most `rows`
+              unrowed:   uv                 writes at the entry's name location no row explains
+              missing:   opt<Missing>       present iff the entry is outcome-only (priority order below)
+              context:   str                advisory context name, or empty
+              homes:     list<Home>         strictly ascending by (key, ordinal)
+              failed:    list<FailedRow>    in the rows' order; at most `rows`
+Gone       := spec: KeyId, name: str
+Missing    := spec: opt<KeyId>, spec_name: str, why: MissingWhy, unit: opt<KeyId>, unit_name: str
+MissingWhy := no_unit = 1 | unit_not_matched = 2 | ambiguous = 3
+            | row_vanished = 4 | no_row = 5 | unseated = 6
+Home       := key: KeyId, digest: Digest, ordinal: uv
+FailedRow  := spec: opt<KeyId>, spec_name: str, found: opt<KeyId>, name: str
+```
+
+Section **36, `token_use`** (WP-154 §5.5), in an `ok` shard of phase
+`verify` when `Declared.tokens` is not empty. Format invariants (checked
+after `ownership` in shard section order, `spec/model.md` §8): phase is
+`verify`, status is `ok`; `tokens` strictly ascending by `token`; each
+`entries` non-empty; for each entry: `vanished` empty when `known` is
+false, `vanished` strictly ascending by `(spec, name)`, `witnessed <=
+rows`, `missing` present iff the entry is outcome-only with the `why` and
+optional fields dictated by the priority order (`!vanished.is_empty()` ⇒
+`row_vanished` with `spec` present and `unit`/`unit_name` absent/empty;
+else `unrowed != 0` ⇒ `no_row` with `spec`/`spec_name` absent/empty and
+`unit` present; else `witnessed < rows` ⇒ `no_unit`/`ambiguous` with
+`unit`/`unit_name` absent/empty or `unit_not_matched` with `unit`
+present; else `!known` ⇒ `unseated` with `spec`/`spec_name`/`unit`/`unit_name`
+absent/empty; else `missing` absent), `homes` strictly ascending by
+`(key, ordinal)`, and `failed.len() <= rows`.
 
 ```
 Surplus := rule: uv, references: uv
@@ -3262,7 +3486,13 @@ for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, and one whose `spellings`
+rules, one whose `relaxed` section (section 42, `model.md` §8.11, WP-187)
+contains an entry with both `changed` empty and `strings == 0`, is present when
+the declaration has no namespace rule (neither changed set sites nor
+`strings > 0` are accepted without a namespace rule), has any non-empty
+`changed` without a namespace rule having a non-zero count in the shard's
+`rule_use`, or has any `strings > 0` when the image is not an overlay with
+spans, and one whose `spellings`
 is absent although the overlay has obligations, present although it has
 none, or refused by the fold (§10.4). A shard a worker wrote without a
 `binding` is never this run's, whatever the image and the rules (the
@@ -3299,15 +3529,18 @@ already keeps the run from being verified.
 
 - **verified**: at least one observer was selected; every selected
   observer is `verified` or `unchanged`; *no selected observer is stale;
-  and every obligation passed (§10.3)*;
+  every obligation passed (§10.3); and the ownership fold found no
+  conflict and no unkeyable entry (§9.6)*;
 - **not verified**: some observer is `mismatch` or `not_parsed`; *or
   some observer is stale; or some obligation failed or was seen by no
-  observer (§10.3)*;
+  observer (§10.3); or the ownership fold found a conflict or an
+  unkeyable entry (§9.6)*;
 - **incomplete**: neither of those.
 
-A stale observer and a failed obligation are facts about the post-image,
-like a `mismatch`: they make the run not verified also when other
-observers are `unverifiable` or `failed`.
+A stale observer, a failed obligation, and an ownership conflict or
+unkeyable entry are facts about the post-image, like a `mismatch`: they
+make the run not verified also when other observers are `unverifiable`
+or `failed`.
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
 Stale pairs, used rules and seen `kept` keys are read from the
@@ -3452,8 +3685,133 @@ impl Report {
 `Report::add` reads `binding`, `rule_use` and `spellings` from the shard
 it is given and applies "this run's shard" as far as the shard itself
 decides it (the caller still decides it from the run record, §7);
-`Report::verdict` is `combine` of `run_verdict(states)`. `state` and
+`Report::verdict` is `combine` of `run_verdict(states)`, `stale`,
+obligations not passed, and ownership issues (§9.6). `state` and
 `run_verdict` are as in §7.3.
+
+### 9.6 Ownership agreed between observers (WP-150)
+
+When `Declared.rules` is not empty, every `ok` verify shard of the run
+carries section 35 (`ownership`, `model.md` §8.9), listing the content
+ids of the observer's per-file `OwnershipList` blobs in strictly
+ascending order (`[]` when the observer has no entries).
+
+**The two joins.** Across the run's folded observers, the pure fold
+(`slip_verify::ownership`) joins sorted entry streams by key digest
+alone (`Fixed.name` is display-only and is never joined):
+
+- **Split (`split`, T join):** `made.key == fixed_T.key`. One observer
+  read the entity as owned and moved it under a rule (`made`), while
+  another read it as a dependency's entity keeping the pre-image name
+  (`fixed T`).
+- **Merge (`merge`, M join):** `made.post == Some(fixed_M.key)`. One
+  observer moved an owned entity onto a post-image key (`made.post`)
+  that another observer already reads as a dependency's entity
+  (`fixed M`), or through a read-only include chain (S9, S17
+  through-first). Because M joins on `made.post` rather than `made.key`,
+  renaming an entity as it moves beside a dependency's entity of the old
+  target name stays `verified`.
+
+An `M` entry alone or a `T` entry alone is not a conflict.
+
+**Bounded-memory fold and fail-closed blob reading.** The coordinator
+(`slip_cli::ownership_fold::OwnershipFolder`) collects distinct blob ids
+only from accepted `ok` shards of this run (as judged by
+`Report::preview_ownership` — never from non-`ok` shards or shards not
+this run's). Each distinct blob is read via `Store::read_blob` and
+decoded as `OwnershipList` version 2 (`model.md` §8.9) at most once:
+
+- **Fail closed on bad blobs:** if any blob named by an accepted `ok`
+  shard (including an `unverifiable` shard) is missing, fails its
+  content-hash check, fails to decode, or carries an unsupported version
+  (including version 1), **every** observer naming that blob is marked
+  `failed` (`Report::add_failed_at`) and none of that observer's lists
+  are folded.
+- **Unverifiable observers:** as for `rule_use` (§9.3) and `spellings`
+  (§10.6), an `unverifiable` observer's blobs are checked (failing
+  closed if bad) but its entries are not folded.
+- **Bounded memory (`docs/wp/WP-142.md`):** entries from distinct valid
+  blobs are partitioned by the leading bits of their join key (top bits
+  of `key[0]`, 64 partitions by default) into temporary files under
+  `<store>/tmp/` (cleaned up on completion or drop), then sorted and
+  folded one partition at a time via `slip_verify::ownership::fold_part`.
+- **Selection (`--only`):** the fold runs only over the selected
+  observers and reports how many observers were folded.
+- **Determinism:** each conflict `(key, kind)` and each unkeyable entry
+  `(key, kind)` is deduplicated across observers, recording exact
+  observer counts on each side and choosing the representative entry by
+  least plan position (then deterministic path/line/column/rule
+  tie-breaker) — completely independent of worker count or arrival
+  order.
+
+**Unkeyable entries forbid `verified` (fail closed).** Both an owned
+`made` entry whose post-image key could not be formed (`post: None`) and
+a dependency `fixed` entry whose as-if-owned or namespace-chain key could
+not be formed (`FixedAs::Unkeyable`) are emitted by `slip_digest`,
+counted in `verify.ownership.unkeyable`, reported under
+`ownership.unkeyable`, and counted alongside conflicts in `combine`. The
+ruling's principle is what one observer seeing every declaration would
+say; an entity nobody can key cannot be shown to agree, so failing
+closed is required. (`Made` with `post: None` still participates in the
+T join in addition to being reported as unkeyable.)
+
+**Verdict and `apply --write` refusal.** Any conflict or unkeyable entry
+makes `combine` return `NotVerified` (exit status 1) without changing
+individual observers' states (except bad-blob observers, which are
+`Failed`). Because `slip check` and `slip rename` run the same ownership
+fold, `conclude::permits` returns `false` and `slip apply --write`
+refuses to write.
+
+**Report (`slip.verify.v1` JSON and text).** In JSON, `"ownership"`
+follows `"agreement"` when a fold result is attached:
+
+```
+"ownership": {
+  "observers": <n>,
+  "conflicts": {
+    "total": <n>,
+    "listed": [ {
+      "kind": "split" | "merge",
+      "key": <64-hex digest>,
+      "name": <display name>,
+      "made":  { "file": <path>, "line": <n>, "column": <n>, "rule": <index>,
+                 "observers": <n>, "first_position": <n>, "first": <main file> },
+      "fixed": { "file": <path>, "through": <path>, "line": <n>, "column": <n>,
+                 "observers": <n>, "first_position": <n>, "first": <main file> }
+    }, … ]
+  },
+  "unkeyable": {
+    "total": <n>,
+    "listed": [ {
+      "kind": "made" | "fixed",
+      "key": <64-hex digest>,
+      "name": <display name or "">,
+      "file": <path>, "through": <path>, "rule": <index or null>,
+      "line": <n>, "column": <n>,
+      "observers": <n>, "first_position": <n>, "first": <main file>
+    }, … ]
+  }
+}
+```
+
+Both `listed` arrays are sorted by `(key, kind)` and truncated to the
+run's findings limit (`limit`), with exact `total`. In text, after the
+lines of §9.4:
+
+```
+ownership observers <n> of <m> conflicts <c> unkeyable <u>
+ownership <split|merge> <key16> <name> made <file>:<line>:<col> rule <r> observers <n> first <main> fixed <file>:<line>:<col>[ through <path>] observers <n> first <main>
+  says <what to do>
+ownership unkeyable <made|fixed> <key16>[ <name>] <file>:<line>:<col>[ rule <r>][ through <path>] observers <n> first <main>
+  says <why fail closed>
+```
+
+At most 100 conflict entries and 100 unkeyable entries are printed in
+text, followed by `ownership: <n> more conflict(s) (see the report)` or
+`ownership: <n> more unkeyable (see the report)` when truncated. For a
+`split`, the `says` line advises keeping the entity with `kept` or
+moving the dependency's declaration as part of the edit; for a `merge`,
+it advises renaming the entity as it moves or keeping it with `kept`.
 
 ## 10. Spelled entities
 
@@ -3482,7 +3840,8 @@ Obligation := file: uv        index into the overlay's `files`
 
 The bytes `[lo, hi)` of the post-image file are the text of one spelled
 piece, or of one identifier piece with a key (`api.md` §7.2 rule 6;
-WP-132), of one accepted edit, and `key` is the `KeyId` the piece
+WP-132), of one accepted edit — whether a replacement or an insertion
+(`spec/edits.md` §4.2, §7.1; WP-174) — and `key` is the `KeyId` the piece
 carries. The two are one obligation: nothing below tells them apart.
 Apply derives the range when it composes the post-image
 (`spec/edits.md` §7.1). The obligations of a run are the `spellings`
@@ -3913,7 +4272,7 @@ is pending, until Kiln records a range for it
   its unit) would let it be declared with a namespace rule; until then it
   fails closed.
 - **Limits of `existing` and enumeration at scale** (§2.1 "Entities that
-  were already there", WP-144). The seven stated limits fail closed: an
+  were already there", WP-144). The eight stated limits fail closed: an
   existing entity renamed or relocated in the same run, or a rule on a
   member of an existing entity (whose parent is written in mapped terms
   without the existing lists: `rules/existing/member-of-existing-renamed`);
@@ -3924,10 +4283,12 @@ is pending, until Kiln records a range for it
   (`rules/existing/local-one-file-both`); a typedef or alias of one name
   under both roots in headers no observer includes together; a C-linkage
   declaration in an existing opening of a namespace not listed whole; a
-  reference from existing code that now names more (WP-143); and
-  enumerating every owned pre-image member of a shared namespace across
-  10^5 observers (needs map-phase candidate emission + reducer union or a
-  full parse, a package of its own before the first real run).
+  reference from existing code that now names more (WP-143); enumerating
+  every owned pre-image member of a shared namespace across 10^5 observers
+  (needs map-phase candidate emission + reducer union or a full parse, a
+  package of its own before the first real run); and a local existing
+  entity whose file is renamed in the same run (its `existing_local` entry
+  carries the pre-image subject path, so the post-image path misses).
 - **References to a namespace that two views key** (WP-140; §2.1,
   "A dependency that itself opens `acme`"; `digest.md` §3.4). A
   namespace with a unit in each view keeps **one** key wherever it is
@@ -3986,7 +4347,7 @@ is pending, until Kiln records a range for it
   WP-143 adds alternates (§4 step 1a, §4.1 `tu_alt` and alternate group
   sums) and F3 empty owned openings, so `directive-redirected`,
   `alias-redirected`, the central split directive (`c1`, `c4`, `c5`,
-  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N48
+  `c7`, `v1`, `v2`, `f3-both-guards-no-owned-acme`) and pitfall row N57
   verify without declaration. What
   still fails closed: an alias that named both parts (`a4`, `a5`; needs
   `changed L` today; a narrower `narrowed <alias>` form is proposed for
@@ -4010,22 +4371,19 @@ is pending, until Kiln records a range for it
   key that names which pre-image namespace an owned reference meant
   (the post-image cannot say, above) or a rule form that states it for
   a set of files is open: `docs/wp/WP-141.md`.
-- **Ownership differs between observers** (§2.1): **a demonstrated wrong
-  `verified`** (WP-140 review F1; to be fixed by `docs/wp/WP-146.md`). An
-  entity the dependency declares only in a header some observers do not
-  include is owned in those and a dependency entity in the others. The
-  dependency's `dep/d.h` declares `old::hook`; `u1.cpp` defines it and
-  does not include the header, so there `hook` is owned and moves with
-  `old` to `fresh::hook`; `u0.cpp` includes the header and calls the
-  dependency's `old::hook`, which stays. Each observer is verified, and
-  the run is `Verified`, but the program no longer links: nothing defines
-  `old::hook`. Source: `crates/slip_cli/tests/verify_job.rs`
-  `wp146_ownership_differs_between_observers_is_not_verified` (pending,
-  expects `NotVerified`), and each observer's answer in
-  `crates/slip_digest/tests/rules/views/hook-definer-without-dependency`
-  and `hook-user-with-dependency`. Whether the run should compare
-  ownership across observers (a count per key is too much; a count per
-  rule of entities reached both ways is not exact) is WP-146's.
+- **Ownership differs between observers** (§2.1, §9.6): **closed by
+  WP-150** (stages 2 and 3; `spec/landed/verify/WP-150.md`). Each `ok`
+  verify shard under a non-empty rule table carries section 35
+  (`ownership`), naming content-addressed `OwnershipList` blobs
+  (`model.md` §8.9). The run folds them in bounded memory (§9.6),
+  joining `made.key == fixed_T.key` (splits) and `made.post ==
+  Some(fixed_M.key)` (merges), failing closed on bad blobs and unkeyable
+  entries, making the run `not_verified` and causing `slip apply
+  --write` to refuse. `wp146_ownership_differs_between_observers_is_not_verified`
+  in `crates/slip_cli/tests/verify_job.rs`, all `*_stage3` tests in
+  `crates/slip_cli/tests/ownership_observers.rs`,
+  `crates/slip_cli/tests/ownership_fold.rs`, and pitfall rows `N58` and
+  `N59` pin it.
 - **A dependency's header no observer includes** (§2.1, the first of
   the three holes; §8; WP-146 ruling 6). Where owned code defines an
   entity that a dependency's header also declares, and no observer of

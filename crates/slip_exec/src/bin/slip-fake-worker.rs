@@ -107,12 +107,19 @@ fn ok_shard(job: &Job) -> Shard {
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 
-/// `fake.jobs = 1` and the job's protocol 2 fields, ascending by name.
+/// `fake.jobs = 1` and the job's protocol 3 fields, ascending by name.
 fn echo(job: &Job) -> Vec<Counter> {
     let mut out = vec![("fake.jobs", 1)];
+    if let Some(f) = &job.files {
+        out.push(("fake.files", u64::from(f.0[0])));
+    }
     if let Some(post) = &job.post {
         out.push(("fake.post.declared", u64::from(post.declared.0[0])));
         match &post.image {
@@ -131,6 +138,7 @@ fn echo(job: &Job) -> Vec<Counter> {
     if let Some(t) = &job.transform {
         out.push(("fake.transform", u64::from(t.0[0])));
     }
+    out.sort_by_key(|(name, _)| *name);
     out.into_iter().map(|(name, value)| Counter { name: name.to_owned(), value }).collect()
 }
 

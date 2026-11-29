@@ -1,0 +1,3 @@
+# WP-156 fix round 4 (ruling 1, A3 inside a specialisation): the pattern's `_BitInt(e)` written in a macro is the named spelling cause, on the pattern and its operand unit, so the transform is refused whatever the specialisation shows. The specialisation `c37<lib::X>`, determinate, holds its own row (Kiln §18.9) of `make` as a site-9 entry of its definition's operand unit (`lib::make` on side A, `::make<lib::X>` on side B).
+indeterminate template <class> int c37(type-parameter-0-0)
+indeterminate template <class> int c37(type-parameter-0-0)::<operands>

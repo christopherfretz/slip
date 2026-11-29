@@ -125,11 +125,17 @@ pub fn run_test(
     run::run_test(test, slip, work, clang, bless)
 }
 
+/// Checks a fixture's `pre/` and expected `post/` under `clang`, without
+/// running `slip` (`spec/harness.md` §6.4).
+pub fn clang_lint_one(test: &Test, work: &Path, clang: &Path) -> Outcome {
+    run::clang_lint_one(test, work, clang)
+}
+
 /// The test directories under `<root>/tests/transform/`: every directory
 /// `<area>/<name>`, in byte order of paths. None if the directory does
 /// not exist. Every entry of `tests/transform/` and of an area must be a
-/// directory (not a symbolic link): anything else is an error, not
-/// ignored.
+/// directory (not a symbolic link), except a regular `INDEX.md` inside an
+/// area directory: anything else is an error, not ignored.
 pub fn discover(root: &Path) -> Result<Vec<PathBuf>, String> {
     let base = root.join("tests").join("transform");
     match std::fs::symlink_metadata(&base) {
@@ -140,7 +146,7 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>, String> {
         }
         Ok(_) => {}
     }
-    let dirs = |d: &Path| -> Result<Vec<PathBuf>, String> {
+    let dirs = |d: &Path, allow_index: bool| -> Result<Vec<PathBuf>, String> {
         let mut v = Vec::new();
         for e in std::fs::read_dir(d).map_err(|e| format!("{}: {e}", d.display()))? {
             let e = e.map_err(|e| format!("{}: {e}", d.display()))?;
@@ -149,6 +155,9 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>, String> {
             let rel = rel.strip_prefix(root).unwrap_or(&rel).display().to_string();
             if kind.is_symlink() {
                 return Err(format!("{rel}: a symbolic link, not a test or an area directory"));
+            }
+            if allow_index && kind.is_file() && e.file_name() == "INDEX.md" {
+                continue;
             }
             if !kind.is_dir() {
                 return Err(format!(
@@ -161,8 +170,8 @@ pub fn discover(root: &Path) -> Result<Vec<PathBuf>, String> {
         Ok(v)
     };
     let mut out = Vec::new();
-    for area in dirs(&base)? {
-        out.extend(dirs(&area)?);
+    for area in dirs(&base, false)? {
+        out.extend(dirs(&area, true)?);
     }
     Ok(out)
 }
@@ -213,10 +222,11 @@ pub fn work_base(root: &Path, test_root: Option<&OsStr>) -> Result<PathBuf, Stri
 }
 
 const USAGE: &str = "usage: cargo xtask transform [--only <substring>]… [--bless] [-j <n>] \
-                     [--no-clang] [--slip <path>] [--verbose]";
+                     [--no-clang] [--slip <path>] [--verbose] [--clang-lint]";
 
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent CLI flags of `xtask transform`")]
 pub struct Options {
     pub only: Vec<String>,
     pub bless: bool,
@@ -225,6 +235,8 @@ pub struct Options {
     pub slip: Option<PathBuf>,
     /// Print, per test, each oracle that did not run and why.
     pub verbose: bool,
+    /// Check fixture `pre/` and expected `post/` under clang without running `slip`.
+    pub clang_lint: bool,
 }
 
 /// Parses the arguments after `transform`; `Err` is the usage error.
@@ -238,6 +250,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             "--bless" => o.bless = true,
             "--no-clang" => o.no_clang = true,
             "--verbose" => o.verbose = true,
+            "--clang-lint" => o.clang_lint = true,
             "--slip" => {
                 let v = value("--slip")?;
                 if v.is_empty() || o.slip.is_some() {
@@ -259,6 +272,11 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
             other => return Err(format!("unexpected argument `{other}`")),
         }
     }
+    if o.clang_lint && (o.bless || o.no_clang || o.slip.is_some()) {
+        return Err(
+            "`--clang-lint` cannot be combined with `--bless`, `--no-clang` or `--slip`".into()
+        );
+    }
     Ok(o)
 }
 
@@ -271,7 +289,138 @@ pub fn main(root: &Path, args: &[String]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    if run_all(root, &opts) { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    let ok = if opts.clang_lint { run_clang_lint(root, &opts) } else { run_all(root, &opts) };
+    if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+/// One clang-lint outcome and the work directory it created, if any.
+type LintRan = (Outcome, Option<PathBuf>);
+
+/// Runs the clang fixture lint over every `migrate` test (or every test
+/// matching `--only`), compiling `pre/` and expected `post/` without `slip`.
+pub fn run_clang_lint(root: &Path, opts: &Options) -> bool {
+    let tests = match discover(root) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("clang-lint: {e}");
+            return false;
+        }
+    };
+    let selected: Vec<PathBuf> = tests
+        .into_iter()
+        .filter(|t| {
+            let rel = t.strip_prefix(root.join("tests").join("transform")).unwrap_or(t);
+            let rel = rel.to_string_lossy();
+            if opts.only.is_empty() {
+                t.parent().and_then(Path::file_name) == Some(OsStr::new("migrate"))
+            } else {
+                opts.only.iter().any(|o| rel.contains(o.as_str()))
+            }
+        })
+        .collect();
+    if selected.is_empty() {
+        if opts.only.is_empty() {
+            println!("clang-lint: no migrate tests found");
+        } else {
+            println!("clang-lint: --only {} matches no test", opts.only.join(" --only "));
+        }
+        return false;
+    }
+    let Some(clang) = find_clang(&|n| std::env::var_os(n)) else {
+        println!("clang-lint: no compiler: $SLIP_CLANG, clang++-19 and clang++ not found");
+        return false;
+    };
+    let base = match work_base(root, std::env::var_os("SLIP_TEST_ROOT").as_deref()) {
+        Ok(b) => b,
+        Err(e) => {
+            println!("clang-lint: {e}");
+            return false;
+        }
+    };
+    let pool = Pool::from_env();
+    let jobs = opts.jobs.unwrap_or_else(|| pool.jobs()).min(selected.len()).max(1);
+    let next = AtomicUsize::new(0);
+    let results: Mutex<Vec<Option<LintRan>>> = Mutex::new(vec![None; selected.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(dir) = selected.get(i) else { break };
+                    let token = pool.acquire();
+                    let r = clang_lint_dir(dir, &base, &clang);
+                    drop(token);
+                    results.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[i] = Some(r);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    print_clang_lint_outcomes(root, opts, &selected, results)
+}
+
+fn clang_lint_dir(dir: &Path, base: &Path, clang: &Path) -> LintRan {
+    match parse_test(dir) {
+        Ok(test) => {
+            let work = base.join(&test.area).join(&test.name);
+            let outcome = run::clang_lint_one(&test, &work, clang);
+            let made = tree::check_work_dir(&work, &test.area, &test.name, &test.dir).is_ok();
+            (outcome, made.then_some(work))
+        }
+        Err(e) => (Outcome::Error(e), None),
+    }
+}
+
+fn print_clang_lint_outcomes(
+    root: &Path,
+    opts: &Options,
+    selected: &[PathBuf],
+    results: Vec<Option<LintRan>>,
+) -> bool {
+    let (mut passed, mut failed, mut skipped, mut errors) = (0usize, 0usize, 0usize, 0usize);
+    for (dir, r) in selected.iter().zip(results) {
+        let Some((o, work)) = r else { continue };
+        let id = dir
+            .strip_prefix(root.join("tests").join("transform"))
+            .unwrap_or(dir)
+            .to_string_lossy()
+            .into_owned();
+        match &o {
+            Outcome::Pass => passed += 1,
+            Outcome::Fail(m) => {
+                failed += 1;
+                println!("FAIL {id}: {m}");
+            }
+            Outcome::Skip(m) => {
+                skipped += 1;
+                if opts.verbose {
+                    println!("SKIP {id}: {m}");
+                }
+            }
+            Outcome::Error(m) => {
+                errors += 1;
+                println!("ERROR {id}: {m}");
+            }
+            Outcome::XFail | Outcome::XPass | Outcome::Killed(_) => {}
+        }
+        if let Some(w) = work {
+            let keep = matches!(o, Outcome::Fail(_) | Outcome::Error(_));
+            if keep {
+                println!("  kept {}", w.display());
+            } else if let Err(e) = tree::remove(&w) {
+                println!("  cannot remove {}: {e}", w.display());
+            }
+        }
+    }
+    let mut parts = vec![format!("{passed} passed"), format!("{failed} failed")];
+    if skipped > 0 {
+        parts.push(format!("{skipped} skipped"));
+    }
+    if errors > 0 {
+        parts.push(format!("{errors} error"));
+    }
+    println!("clang-lint: {}", parts.join(", "));
+    failed == 0 && errors == 0
 }
 
 /// Runs every selected test and prints the outcomes; whether the gate
@@ -507,8 +656,10 @@ fn one(
     };
     let work = base.join(&test.area).join(&test.name);
     let report = run::run_test(&test, slip, &work, clang, bless);
-    // A work directory refused by the runner was never made: keep nothing.
-    let made = tree::check_work_dir(&work, &test.area, &test.name, &test.dir).is_ok();
+    // A work directory refused by the runner (or never created, e.g. refused
+    // `--bless`) was never made: keep nothing.
+    let made =
+        tree::check_work_dir(&work, &test.area, &test.name, &test.dir).is_ok() && work.exists();
     (report, made.then_some(work))
 }
 

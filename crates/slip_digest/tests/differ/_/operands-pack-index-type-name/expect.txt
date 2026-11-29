@@ -1,0 +1,3 @@
+exact derived
+# WP-156 fix round 6 (ruling 1, option (b)): the specialisation's row, `unjoined`.
+derived-changed P<n::S, n::S, long>::f::<operands>

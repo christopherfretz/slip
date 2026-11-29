@@ -14,8 +14,8 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, digests, edits, existing_use,
-    found, names, negatives, open, ownership, read_container, rebuilt_use, render_container, seal,
-    spellings, verdict,
+    found, insertions, names, negatives, open, owned_lists, ownership, read_container, rebuilt_use,
+    relaxed, render_container, seal, spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -35,6 +35,11 @@ const FOUND: u64 = found::ID;
 const REBUILT_USE: u64 = rebuilt_use::ID;
 const EXISTING_USE: u64 = existing_use::ID;
 const OWNERSHIP: u64 = ownership::ID;
+const TOKEN_USE: u64 = token_use::ID;
+const WATCHED_ROWS: u64 = watched::ID;
+const INSERTIONS: u64 = insertions::ID;
+const RELAXED: u64 = relaxed::ID;
+const OWNED_LISTS: u64 = owned_lists::ID;
 
 use super::MESSAGE_MAX;
 
@@ -61,6 +66,11 @@ enum Loc {
     RebuiltUse(rebuilt_use::Loc),
     ExistingUse(existing_use::Loc),
     Ownership(ownership::Loc),
+    TokenUse(token_use::Loc),
+    WatchedRows(watched::Loc),
+    Insertions(insertions::Loc),
+    Relaxed(relaxed::Loc),
+    OwnedLists(owned_lists::Loc),
 }
 
 impl Loc {
@@ -83,6 +93,11 @@ impl Loc {
             Loc::RebuiltUse(l) => l.path(),
             Loc::ExistingUse(l) => l.path(),
             Loc::Ownership(l) => l.path(),
+            Loc::TokenUse(l) => l.path(),
+            Loc::WatchedRows(l) => l.path(),
+            Loc::Insertions(l) => l.path(),
+            Loc::Relaxed(l) => l.path(),
+            Loc::OwnedLists(l) => l.path(),
         }
     }
 }
@@ -207,11 +222,42 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Edits(l), what));
     }
-    // `ownership`, id 35 (WP-150): last.
+    // `ownership`, id 35 (WP-150).
     if let Some(o) = &s.ownership
         && let Some((l, what)) = ownership::violation(o, phase, status)
     {
         return Some((Loc::Ownership(l), what));
+    }
+    if let Some(t) = &s.token_use
+        && let Some((l, what)) = token_use::violation(t, phase, status)
+    {
+        return Some((Loc::TokenUse(l), what));
+    }
+    if let Some(w) = &s.watched_rows
+        && let Some((l, what)) = watched::violation(w, phase, status)
+    {
+        return Some((Loc::WatchedRows(l), what));
+    }
+    // `insertions`, id 38 (WP-174).
+    if let Some(e) = &s.edits
+        && e.has_insertions()
+        && let Some((l, what)) = insertions::violation(e)
+    {
+        return Some((Loc::Insertions(l), what));
+    }
+    // `relaxed`, id 42 (WP-187).
+    if let Some(r) = &s.relaxed {
+        let cx =
+            relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
+        if let Some((l, what)) = relaxed::violation(r, cx) {
+            return Some((Loc::Relaxed(l), what));
+        }
+    }
+    // `owned_lists`, id 43 (WP-172): last.
+    if let Some(o) = &s.owned_lists
+        && let Some((l, what)) = owned_lists::violation(o, phase, status)
+    {
+        return Some((Loc::OwnedLists(l), what));
     }
     None
 }
@@ -276,6 +322,11 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (REBUILT_USE, section(s.rebuilt_use.as_ref(), rebuilt_use::encode)),
         (EXISTING_USE, section(s.existing_use.as_ref(), existing_use::encode)),
         (OWNERSHIP, section(s.ownership.as_ref(), |e, x| ownership::encode(e, x))),
+        (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
+        (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
+        (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
+        (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -319,6 +370,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             REBUILT_USE,
             EXISTING_USE,
             OWNERSHIP,
+            TOKEN_USE,
+            WATCHED_ROWS,
+            INSERTIONS,
+            RELAXED,
+            OWNED_LISTS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -343,6 +399,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         rebuilt_use,
         existing_use,
         ownership,
+        token_use,
+        watched_rows,
+        insertions_sec,
+        relaxed,
+        owned_lists,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -378,12 +439,31 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
     })?;
     d.finish()?;
 
-    let (edits, edits_at) = match edits {
+    let (mut edits, edits_at) = match edits {
         None => (None, None),
         Some(mut d) => {
             let (v, at) = edits::decode(&mut d)?;
             d.finish()?;
             (Some(v), Some(at))
+        }
+    };
+    let insertions_at = match insertions_sec {
+        None => None,
+        Some(mut d) => {
+            let (claims, groups, at) = insertions::decode(&mut d)?;
+            d.finish()?;
+            if claims.is_empty() && groups.is_empty() {
+                return Err(malformed(at.section, "an insertions section is empty"));
+            }
+            let Some(e) = edits.as_mut() else {
+                return Err(malformed(
+                    at.section,
+                    "an insertions section in a shard with no edits section",
+                ));
+            };
+            e.insertions = claims;
+            e.insert_groups = groups;
+            Some(at)
         }
     };
     let (digests, digests_at) = match digests {
@@ -482,6 +562,38 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (token_use, token_use_at) = match token_use {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = token_use::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (watched_rows, watched_rows_at) = match watched_rows {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = watched::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (relaxed, relaxed_at) = match relaxed {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = relaxed::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (owned_lists, owned_lists_at) = match owned_lists {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = owned_lists::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -503,6 +615,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         surplus,
         existing_use,
         ownership,
+        token_use,
+        watched_rows,
+        relaxed,
+        owned_lists,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -559,6 +675,25 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an ownership violation without ownership"),
                 |o| o.of(l),
             ),
+            Loc::TokenUse(l) => token_use_at.as_ref().map_or_else(
+                || unreachable!("a token_use violation without token_use"),
+                |o| o.of(l),
+            ),
+            Loc::WatchedRows(l) => watched_rows_at.as_ref().map_or_else(
+                || unreachable!("a watched_rows violation without watched_rows"),
+                |o| o.of(l),
+            ),
+            Loc::Insertions(l) => insertions_at.as_ref().map_or_else(
+                || unreachable!("an insertions violation without insertions"),
+                |o| o.of(l),
+            ),
+            Loc::Relaxed(l) => relaxed_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a relaxed violation without relaxed"), |o| o.of(l)),
+            Loc::OwnedLists(l) => owned_lists_at.as_ref().map_or_else(
+                || unreachable!("an owned_lists violation without owned_lists"),
+                |o| o.of(l),
+            ),
         };
         return Err(malformed(at, what));
     }
@@ -568,7 +703,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 17] = [
+const SECTION_NAMES: [SectionName; 22] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -586,6 +721,11 @@ const SECTION_NAMES: [SectionName; 17] = [
     SectionName { id: REBUILT_USE, name: "rebuilt_use", required: false },
     SectionName { id: EXISTING_USE, name: "existing_use", required: false },
     SectionName { id: OWNERSHIP, name: "ownership", required: false },
+    SectionName { id: TOKEN_USE, name: "token_use", required: false },
+    SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
+    SectionName { id: INSERTIONS, name: "insertions", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
+    SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -656,10 +796,28 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership {
         sections.push(("ownership", ownership::render(x)));
     }
+    if let Some(x) = &s.token_use {
+        sections.push(("token_use", token_use::render(x)));
+    }
+    if let Some(x) = &s.watched_rows {
+        sections.push(("watched_rows", watched::render(x)));
+    }
+    if let Some(x) = &s.edits
+        && x.has_insertions()
+    {
+        sections.push(("insertions", insertions::render(x)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
+    }
+    if let Some(x) = &s.owned_lists {
+        sections.push(("owned_lists", owned_lists::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.
+#[allow(clippy::too_many_lines, reason = "one block per section of spec/model.md §8")]
 pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let s = read_container(v, Shard::KIND, Shard::VERSION, &SECTION_NAMES)?;
     if s.version < FIRST_READ {
@@ -683,6 +841,11 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         rebuilt_use,
         existing_use,
         ownership,
+        token_use,
+        watched_rows,
+        insertions_sec,
+        relaxed,
+        owned_lists,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -716,7 +879,19 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         })
     })?;
 
-    let edits = edits.map(|v| edits::read(v, &sections.key("edits"))).transpose()?;
+    let mut edits = edits.map(|v| edits::read(v, &sections.key("edits"))).transpose()?;
+    if let Some(v) = insertions_sec {
+        let at_ins = sections.key("insertions");
+        let (claims, groups) = insertions::read(v, &at_ins)?;
+        if claims.is_empty() && groups.is_empty() {
+            return Err(at_ins.error("an insertions section is empty"));
+        }
+        let Some(e) = edits.as_mut() else {
+            return Err(at_ins.error("an insertions section in a shard with no edits section"));
+        };
+        e.insertions = claims;
+        e.insert_groups = groups;
+    }
     let digests = digests.map(|v| digests::read(v, &sections.key("digests"))).transpose()?;
     let verdict = verdict.map(|v| verdict::read(v, &sections.key("verdict"))).transpose()?;
     let surplus =
@@ -737,6 +912,13 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         existing_use.map(|v| existing_use::read(v, &sections.key("existing_use"))).transpose()?;
     let ownership =
         ownership.map(|v| ownership::read(v, &sections.key("ownership"))).transpose()?;
+    let token_use =
+        token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
+    let watched_rows =
+        watched_rows.map(|v| watched::read(v, &sections.key("watched_rows"))).transpose()?;
+    let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
+    let owned_lists =
+        owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -758,6 +940,10 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         surplus,
         existing_use,
         ownership,
+        token_use,
+        watched_rows,
+        relaxed,
+        owned_lists,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

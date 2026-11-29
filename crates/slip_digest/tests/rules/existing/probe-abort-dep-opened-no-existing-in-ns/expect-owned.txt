@@ -7,5 +7,8 @@ indeterminate acme
 indeterminate acme::Dep
 indeterminate acme::g()
 indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>
 indeterminate u(acme::Dep *)
+# WP-156 (the merge): `f`'s operand unit is indeterminate with `f`'s cause (an operand unit inherits its parent's).

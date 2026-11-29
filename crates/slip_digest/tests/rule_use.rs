@@ -73,6 +73,7 @@ fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
             detail: Detail::All,
             names: true,
             rule_use,
+            owned_lists: false,
         },
     )
 }

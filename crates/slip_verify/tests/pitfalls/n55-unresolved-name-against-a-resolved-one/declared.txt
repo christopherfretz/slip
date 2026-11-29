@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+created acme::<using legacy::mk>
+created acme::<shadow template <class> int legacy::mk(type-parameter-0-0 *)>

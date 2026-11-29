@@ -57,7 +57,7 @@ fn digest(dep: &str, body: &str) -> Output {
     };
     let extra = slip_kiln::snippet::Extra::default();
     let table = table();
-    slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+    slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -83,6 +83,7 @@ fn digest(dep: &str, body: &str) -> Output {
             detail: Detail::All,
             names: true,
             rule_use: false,
+            owned_lists: false,
         };
         slip_digest::digest(&input, &options)
     })
@@ -213,6 +214,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 detail: Detail::All,
                 names: true,
                 rule_use: true,
+                owned_lists: false,
             };
             slip_digest::digest(&input, &options)
         })

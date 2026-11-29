@@ -238,6 +238,7 @@ fn job(store: &Store, o: &Observer, phase: Phase, round: u64) -> Job {
         observer: o.clone(),
         transform: None,
         post: None,
+        files: None,
     }
 }
 
