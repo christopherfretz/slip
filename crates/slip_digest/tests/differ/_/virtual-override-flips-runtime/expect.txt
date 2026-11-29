@@ -1,0 +1,2 @@
+# WP-207: run-time form of WA-2; `VS<n::S>::g` overrides `I::g` on side B only.
+derived-changed VS<n::S>::<definition>
