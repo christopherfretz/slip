@@ -1,0 +1,41 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175b/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 2.73s
+     Running tests/fold.rs (/build/slip-helper/target-rev-175b/debug/deps/fold-90a73a03f8f66c77)
+
+running 20 tests
+test fold_fixed_point_cap_fails_closed ... ok
+test basis_stale_preprocessing_incomplete ... ok
+test basis_stale_observer_missing ... ok
+test consulted_negative_lookup_remaps ... ok
+test basis_stale_content ... ok
+test basis_digest_stable_under_observer_order ... ok
+test fold_fixed_point_three_steps ... ok
+test fold_kept_excludes_all_observer_dependency_regardless_of_reasons ... FAILED
+test fold_mixed_missing_file_fails_and_run_split_guards ... ok
+test fold_policy_moves_overrides_s2_never_s1 ... ok
+test fold_policy_wildcard_normalised_sig_and_allow_overload ... ok
+test fold_rejects_bad_shards_and_blobs ... ok
+test fold_rejects_blob_not_named_by_content ... ok
+test fold_rejects_shard_without_facts_section ... ok
+test fold_s2_class_members_virtual_used_unused_and_incomplete ... ok
+test fold_s6_pins_stay_and_propagate_s7 ... ok
+test observers_to_remap_remaps_wrong_basis_and_all_part_kinds ... ok
+test pluggable_fold_rule_custom_fact_kind ... ok
+test verify_basis_consulted_extra_prior_and_single_open ... ok
+test cost_guide_2400_shards_3000_blobs_and_lazy_part_loading ... ok
+
+failures:
+
+---- fold_kept_excludes_all_observer_dependency_regardless_of_reasons stdout ----
+
+thread 'fold_kept_excludes_all_observer_dependency_regardless_of_reasons' (12649) panicked at crates/slip_reduce/tests/fold.rs:1781:5:
+assertion failed: out.stay_set.kept.binary_search(&k_dep_s2).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fold_kept_excludes_all_observer_dependency_regardless_of_reasons
+
+test result: FAILED. 19 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+error: test failed, to rerun pass `-p slip_reduce --test fold`

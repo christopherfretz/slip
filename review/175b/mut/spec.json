@@ -1,0 +1,226 @@
+{
+ "M2_factsless_shard_saw_nothing": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "        let Some(facts) = shard.facts else {\n            return Err(FoldError::MissingObserver {\n                observer: expected_obs,\n                detail: \"shard has no facts section\".to_owned(),\n            });\n        };",
+    "        let Some(facts) = shard.facts else {\n            observers.insert(expected_obs);\n            continue;\n        };"
+   ]
+  ]
+ },
+ "M3_root_omits_observers": {
+  "file": "crates/slip_model/src/migrate.rs",
+  "tests": "reduce,model",
+  "edits": [
+   [
+    "        e.count(self.observers.len());\n        for obs in &self.observers {\n            e.digest(obs);\n        }\n        e.digest(&self.stay_set)",
+    "        e.digest(&self.stay_set)"
+   ]
+  ]
+ },
+ "M4_root_omits_policy": {
+  "file": "crates/slip_model/src/migrate.rs",
+  "tests": "reduce,model,refactor",
+  "edits": [
+   [
+    "        self.rule.encode(&mut e);\n        self.policy.encode(&mut e);\n        e.count(self.observers.len());",
+    "        self.rule.encode(&mut e);\n        e.count(self.observers.len());"
+   ]
+  ]
+ },
+ "M5_changed_skips_residents": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "    if old_root.residents != new_root.residents {\n        let old_r = load_residents",
+    "    if false && old_root.residents != new_root.residents {\n        let old_r = load_residents"
+   ]
+  ]
+ },
+ "M6_changed_skips_blocks": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "            if ob != nb {\n                changed.insert(consult_block_key(file, off));",
+    "            if false && ob != nb {\n                changed.insert(consult_block_key(file, off));"
+   ]
+  ]
+ },
+ "M7_remap_ignores_basis_id": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "if c.basis != old_id || c.keys.iter()",
+    "if c.keys.iter()"
+   ]
+  ]
+ },
+ "M11_s2_ignores_moves": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "if !all_defined.contains(key) && !policy_moves.contains(key) {",
+    "if !all_defined.contains(key) {"
+   ]
+  ]
+ },
+ "M9_runs_ignore_barriers": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "    for b in barriers {\n        if b.lo == b.hi {",
+    "    for b in barriers.iter().filter(|_| false) {\n        if b.lo == b.hi {"
+   ]
+  ]
+ },
+ "M10_runs_ignore_bytes": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "            !point_between && !span_between && bytes_ok\n",
+    "            { let _ = bytes_ok; !point_between && !span_between }\n"
+   ]
+  ]
+ },
+ "M12_staynamespace_nothing_ok": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                if let Some(keys) = by_ns.get(&prefix) {\n                    stay.extend(keys.iter().copied());\n                } else {\n                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });\n                }",
+    "                if let Some(keys) = by_ns.get(&prefix) {\n                    stay.extend(keys.iter().copied());\n                }"
+   ]
+  ]
+ },
+ "F_B1_nested_stayers_uncounted": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                        total_stayers[i] += direct_stayers[j].len();\n",
+    ""
+   ]
+  ]
+ },
+ "F_MF1_key_by_entity": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "            let unit_ent = namespace_scope_unit(ast, keys, m);",
+    "            let unit_ent = { let _ = namespace_scope_unit; keys.entity(m) };"
+   ]
+  ]
+ },
+ "F_MF3_residents_unfiltered": {
+  "file": "crates/slip_refactor/src/relocate/existing.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "        if class == FileClass::ReadOnly {\n            continue;\n        }",
+    "        let _ = class;"
+   ],
+   [
+    "        if !keys.owned(e) {\n            continue;\n        }",
+    ""
+   ]
+  ]
+ },
+ "F_SF1a_kept_by_reason_count": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "entities.get(key).is_some_and(|info| info.ever_dependency && !info.ever_owned);",
+    "entities.get(key).is_some_and(|info| info.ever_dependency && !info.ever_owned && reasons.len() == 1);"
+   ]
+  ]
+ },
+ "F_SF2b_virtual_ignored": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "        if (is_virtual || any_incomplete_use_record || all_used_declared_only.contains(member))",
+    "        if (any_incomplete_use_record || all_used_declared_only.contains(member)) && (is_virtual || !is_virtual)"
+   ]
+  ]
+ },
+ "O1_no_mixed_propagation": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                    && total_stayers[i] > 0\n                {\n                    disp = BlockDisposition::Mixed;",
+    "                    && total_stayers[i] > 0\n                    && false\n                {\n                    disp = BlockDisposition::Mixed;"
+   ]
+  ]
+ },
+ "O2_nested_movers_uncounted": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                        total_movers[i] += direct_movers[j].len();\n",
+    ""
+   ]
+  ]
+ },
+ "O3_nested_skipped_uncounted": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                        total_skipped[i] |= aj.has_skipped_group;\n",
+    ""
+   ]
+  ]
+ },
+ "O5_no_pattern_extent": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "    ast.decl_extents.get(m).or_else(|| {\n        ast.template_info(m).and_then(|info| info.pattern).and_then(|pat| ast.decl_extents.get(pat))\n    })",
+    "    ast.decl_extents.get(m)"
+   ]
+  ]
+ },
+ "O6_unit_stops_at_first_class": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "            _ => {\n                cur = parent_ent;\n            }\n        }\n    }\n    cur\n}",
+    "            _ => {\n                return parent_ent;\n            }\n        }\n    }\n    cur\n}"
+   ]
+  ]
+ },
+ "O7_containment_strict_close": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {",
+    "if ai.body_lo <= oj && aj.close_offset < ai.body_hi {"
+   ]
+  ]
+ },
+ "O8_runs_only_at_root": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                let runs = if disposition == BlockDisposition::Mixed {",
+    "                let runs = if disposition == BlockDisposition::Mixed && enclosing[i].is_none() {"
+   ]
+  ]
+ }
+}

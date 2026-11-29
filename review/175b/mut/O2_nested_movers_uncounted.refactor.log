@@ -1,0 +1,28 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175b/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 4.20s
+     Running tests/relocate_fold.rs (/build/slip-helper/target-rev-175b/debug/deps/relocate_fold-8a877055403e8bbb)
+
+running 20 tests
+test fold_members_disposition_all_stayers ... ok
+test fold_kept_excludes_spec_of_dependency_template_and_readonly_decls ... ok
+test fold_members_disposition_all_movers ... ok
+test fold_existing_two_classes ... ok
+test fold_declared_only ... ok
+test fold_members_all_stayers_with_skipped_group_is_mixed ... ok
+test fold_members_disposition_mixed ... ok
+test fold_members_out_of_line_dependency_member ... ok
+test fold_policy_change_no_new_facts ... ok
+test fold_existing_excludes_readonly_dep_entities ... ok
+test fold_policy_entry_names_nothing ... ok
+test facts_blob_written_once ... ok
+test mf2_perf_benchmark_std_headers_and_openings ... ignored, MF2 performance benchmark; run in --release with --ignored --nocapture
+test fold_policy_stay ... ok
+test fold_policy_wildcard_and_normalised_signature_cxx ... ok
+test fold_ownership_two_observers ... ok
+test fold_members_nested_stayer ... ok
+test fold_runs_by_file_bytes ... ok
+test fold_s7_primary_stays ... ok
+test fold_s2_class_members_cxx_rules ... ok
+
+test result: ok. 19 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
