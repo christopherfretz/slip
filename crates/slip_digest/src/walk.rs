@@ -1064,12 +1064,15 @@ pub(crate) fn run_relaxed<R>(
         relax_scope: None,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
+        owned_causes: Vec::new(),
     };
     // Structural inertness: `output` is already built before forming the owned
     // lists and finalizing relaxed units, so nothing here can feed into any
-    // strict field of `Output`.
+    // strict field of `Output`, while any cause raised during list formation
+    // is returned in `owned_causes` rather than dropped on `Walk::taints`.
     if options.owned_lists {
-        (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
+        (output.owned_lists, output.owned_unkeyed, output.owned_causes) =
+            crate::owned_lists::lists(&mut w);
     }
     let (relaxed, relax_missing, relax_scope) = crate::relax::collect_relaxed(
         &mut w,
