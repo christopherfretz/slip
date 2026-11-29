@@ -64,12 +64,20 @@ fn with_side_parsed<R>(
     let extra =
         Extra { args: &args, target: head.target.as_deref(), defines: &defines, undefines: &[] };
     let errors_ok = head.errors;
-    parse_with_tables(&snippet, &extra, |p| {
+    let r = parse_with_tables(&snippet, &extra, |p| {
         if p.errors > 0 && !errors_ok {
             return Err("errors".to_owned());
         }
         Ok(f(p))
-    })?
+    });
+    // A panic in the callback (the tree builder's debug-build checks among
+    // them, WP-185 FR3 part b) fails the test; it is not a skipped fixture.
+    if let Err(m) = &r
+        && m.starts_with("the callback panicked")
+    {
+        panic!("{}: {m}", dir.display());
+    }
+    r?
 }
 
 fn node_at<'a>(root: &'a TreeNode, path: &[u32]) -> &'a TreeNode {

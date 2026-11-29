@@ -3696,3 +3696,96 @@ fn fr3_rule13_non_templated_redeclaration_writes_nothing() {
         assert_eq!(ta.t_root, tb.t_root);
     });
 }
+
+/// FR3 part b shapes: a declaration whose own type, exception
+/// specification or trailing requires-clause holds a found set that the
+/// two sides read differently (`long f(long)` before the template on side
+/// B, after it on side A), each with the one node whose shallow digest
+/// differs and, when it is not the declaration's, that node's text.
+const FR3B_SHAPES: &[(&str, &str, &str, &[u32], Option<&str>)] = &[
+    (
+        "member-return-type",
+        "m",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> struct S { auto m(T t) -> decltype(f(t)); };\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[],
+        None,
+    ),
+    (
+        "member-noexcept",
+        "m",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> struct S { void m(T t) noexcept(noexcept(f(t))); };\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[],
+        None,
+    ),
+    (
+        "template-return-type",
+        "g",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> auto g(T t) -> decltype(f(t));\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[1],
+        None,
+    ),
+    (
+        "template-noexcept",
+        "g",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> void g(T t) noexcept(noexcept(f(t)));\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[1],
+        None,
+    ),
+    (
+        "member-trailing-requires",
+        "m",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> struct S { void m(T t) requires (sizeof(f(T())) > 0); };\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[1, 0, 0, 0, 0, 0],
+        Some("f"),
+    ),
+    (
+        "template-trailing-requires",
+        "g",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> void g(T t) requires (sizeof(f(T())) > 0);\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[1, 1, 0, 0, 0, 0, 0],
+        Some("f"),
+    ),
+];
+
+/// FR3 part b (bug class: a fact of a node drained into an earlier child):
+/// the found sets of a function's own type and exception specification
+/// land in the function declaration's node (the root for a member, the
+/// pattern `[1]` for a function template), not in its `ParamList`
+/// (`[0]`, `[1, 0]`), which finishes first; a trailing requires-clause is
+/// a child expression, and its found set lands in the node of the name it
+/// was read for (`f`), by the source-token rule. Killed by letting the
+/// return type's facts, or the exception specification's, drain into the
+/// first node finished after them.
+#[test]
+fn fr3b_own_type_facts_land_in_the_declarations_node() {
+    on_walk_stack(|| {
+        for &(shape, name, src, path, text) in FR3B_SHAPES {
+            let (ta, tb) = rule13_sides(src, name);
+            assert_eq!((ta.cause, tb.cause), (None, None), "{shape}");
+            assert_ne!(ta.t_root, tb.t_root, "{shape}: the found set must change t_root");
+            assert_eq!(
+                differing_shallow_paths(&ta.root, &tb.root),
+                vec![path.to_vec()],
+                "{shape}: only the node that read the fact differs"
+            );
+            if let Some(want) = text {
+                let b = format!("#define B\n{src}");
+                let x = node_at(&tb.root, path).extent.expect("the node has an extent");
+                let at = tb.base_offset as usize + x.offset as usize;
+                assert_eq!(&b[at..at + x.len as usize], want, "{shape}");
+            }
+        }
+    });
+}

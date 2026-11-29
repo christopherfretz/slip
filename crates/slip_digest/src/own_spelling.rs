@@ -543,34 +543,6 @@ pub(crate) fn redecl_spellings(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, e: D
     }
 }
 
-/// Rule 13 for the tree digest (`spec/digest.md` §15.2, WP-185 FR3):
-/// [`redecl_spellings`] at the flat walk's place, with its `Redecl` fact
-/// handed back instead of left in the unit's list, and the list's `due`
-/// as it was. The tree builder drains the list into a node's shallow
-/// stream whenever a node is finished, and a declaration's node finishes
-/// eager children (a function's `ParamList`, its parameters, a
-/// `CtorInitList`) before itself: the caller pushes the fact back with
-/// [`push_held`] just before it finishes the declaration's own node, so
-/// the fact is hashed into that node and no other.
-pub(crate) fn redecl_spellings_held(
-    w: &mut Walk<'_>,
-    s: &mut Stream,
-    d: DeclId,
-    e: DeclId,
-) -> Option<Fact> {
-    let (len, due) = (w.unit.facts.len(), w.unit.facts_due);
-    redecl_spellings(w, s, d, e);
-    let mut held = w.unit.facts.split_off(len);
-    w.unit.facts_due = due;
-    debug_assert!(held.len() <= 1, "rule 13 pushes one `Redecl` fact at most");
-    held.pop()
-}
-
-/// Pushes a fact [`redecl_spellings_held`] handed back onto the unit's list.
-pub(crate) fn push_held(w: &mut Walk<'_>, f: Fact) {
-    push(w, f);
-}
-
 /// Encodes the own-spelling facts of declaration `x` (and its template head
 /// and pattern when `x` is a template) into a self-contained byte vector.
 fn decl_spelling_blob(w: &mut Walk<'_>, x: DeclId) -> (Vec<u8>, bool, Option<Cause>) {

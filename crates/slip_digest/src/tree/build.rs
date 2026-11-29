@@ -232,7 +232,12 @@ impl<'a> TreeContext<'a> {
             base_offset,
         };
         let mut builder = TreeBuilder::new(&mut self.walk, ext, place_map);
+        if cfg!(debug_assertions) {
+            builder.root_extent = builder.ext.decl_extent(read, false, None);
+        }
         let mut root = builder.build_decl_tree(read, e, true, false);
+        #[cfg(debug_assertions)]
+        builder.check_fact_placement();
         let cause = builder.cause.or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
@@ -276,7 +281,12 @@ impl<'a> TreeContext<'a> {
             base_offset,
         };
         let mut builder = TreeBuilder::new(&mut self.walk, ext, place_map);
+        if cfg!(debug_assertions) {
+            builder.root_extent = builder.ext.decl_extent(def, false, None);
+        }
         let mut root = builder.build_definition_root(e, def);
+        #[cfg(debug_assertions)]
+        builder.check_fact_placement();
         let cause = builder.cause.or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
@@ -374,6 +384,30 @@ struct TreeBuilder<'a, 'b, 'c> {
     nesting: usize,
     /// First indeterminate cause encountered, if any.
     cause: Option<Cause>,
+    /// The tree root's own extent (debug builds only, else `None`): the
+    /// fact-placement check (WP-185 FR3 part b) skips a fact whose source
+    /// lies outside it, a fact read from another declaration.
+    root_extent: Option<RelExtent>,
+    /// Debug builds only: each `Found`/`Oper` fact a node took whose
+    /// source lies in the root, with that node and the source's extent.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    fact_checks: Vec<(Owner, String, RelExtent)>,
+    /// Debug builds only: each finished node's final extent.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
+    node_extents: Vec<(Owner, Option<RelExtent>)>,
+}
+
+/// The node a [`TreeBuilder::finish_shallow`] finishes: the owner the
+/// pending own-spelling facts land in, for the debug-build placement check
+/// (WP-185 FR3 part b).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(debug_assertions), allow(dead_code))]
+enum Owner {
+    Decl(DeclId, bool),
+    DefRoot(DeclId),
+    Stmt(StmtId),
+    Expr(ExprId),
+    CtorInit(Loc),
 }
 
 /// Unified iterative work item for statements, expressions, declarations, and
@@ -443,6 +477,12 @@ enum BuildTask {
     PushLeaf(TreeNode),
 }
 
+/// Whether extent `outer` holds extent `inner`.
+#[cfg(debug_assertions)]
+fn holds(outer: RelExtent, inner: RelExtent) -> bool {
+    inner.offset >= outer.offset && inner.end() <= outer.end()
+}
+
 impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     fn new(
         w: &'b mut Walk<'a>,
@@ -459,6 +499,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             node_count: 0,
             nesting: 0,
             cause: None,
+            root_extent: None,
+            fact_checks: Vec::new(),
+            node_extents: Vec::new(),
         }
     }
 
@@ -477,15 +520,146 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         true
     }
 
-    fn finish_shallow(&mut self, mut s: Stream) -> Digest {
-        // Drain any `own_spelling` facts accumulated while hashing this node's
-        // types/qualifiers directly onto this node's shallow stream!
+    /// Finishes the shallow stream of node `owner`, draining into it the
+    /// own-spelling facts pending: those read while this node was expanded.
+    /// Every sub-build run before this point (a nested [`Self::run_tasks`],
+    /// a constructor initialiser) runs in its own fact frame
+    /// ([`Self::fact_frame`]), and a synthetic list finishes with
+    /// [`Self::finish_synth_shallow`], so neither drains a fact of this
+    /// node's (WP-185 FR3 part b: a hole over the node that took the fact
+    /// would hide a change to it).
+    fn finish_shallow(&mut self, owner: Owner, mut s: Stream) -> Digest {
+        #[cfg(debug_assertions)]
+        self.check_fact_owner(owner);
+        let _ = owner;
         crate::own_spelling::write_unit_list(self.w, &mut s);
         self.w.unit.facts.clear();
         self.w.unit.facts_due = false;
         let h = s.finish(TAG_SHALLOW);
         self.note_cause(h.cause);
         h.digest
+    }
+
+    /// Finishes the shallow stream of a synthetic list node (`ParamList`,
+    /// `CtorInitList`, `ArgList`, `Handlers`, an `InitRun`): no fact is a
+    /// synthetic node's, so the pending facts stay pending for the node
+    /// being expanded around it.
+    fn finish_synth_shallow(&mut self, s: Stream) -> Digest {
+        let h = s.finish(TAG_SHALLOW);
+        self.note_cause(h.cause);
+        h.digest
+    }
+
+    /// Runs `f` with the pending own-spelling facts held aside, and puts
+    /// them back after it: the facts `f` reads land in the nodes `f`
+    /// finishes, and the facts of the node around it are not drained into
+    /// them (WP-185 FR3 part b).
+    fn fact_frame<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let held = std::mem::take(&mut self.w.unit.facts);
+        let held_due = std::mem::take(&mut self.w.unit.facts_due);
+        let out = f(self);
+        let left = std::mem::replace(&mut self.w.unit.facts, held);
+        let left_due = std::mem::replace(&mut self.w.unit.facts_due, held_due);
+        debug_assert!(left.is_empty(), "a fact frame left facts no node took: {left:?}");
+        self.w.unit.facts.extend(left);
+        self.w.unit.facts_due |= left_due;
+        out
+    }
+
+    /// The debug-build placement checks (WP-185 FR3 part b), first half:
+    /// what the node finishing now takes. A rule 13 `Redecl` fact (its
+    /// sources are in other declarations) lands in a declaration's node;
+    /// each `Found` or `Oper` fact whose source expression lies in the
+    /// root is noted for [`Self::check_fact_placement`], which runs once
+    /// every node's final extent is known.
+    #[cfg(debug_assertions)]
+    fn check_fact_owner(&mut self, owner: Owner) {
+        use crate::own_spelling::Fact;
+        let Some(root) = self.root_extent else { return };
+        for f in &self.w.unit.facts {
+            match f {
+                Fact::Found(x, _) | Fact::Oper(x, _) => {
+                    if let Some(src) = self.ext.expr_extent(*x)
+                        && holds(root, src)
+                    {
+                        let what = format!("{f:?} ({:?})", self.w.ast.exprs.get(*x).kind());
+                        self.fact_checks.push((owner, what, src));
+                    }
+                }
+                Fact::Redecl(_) => assert!(
+                    matches!(owner, Owner::Decl(..)),
+                    "a rule 13 fact lands in {owner:?}, not a declaration's node"
+                ),
+                Fact::Chosen(_) | Fact::Alias(_) | Fact::Profile(_) | Fact::Round(..) => {}
+            }
+        }
+    }
+
+    /// The debug-build placement check, second half (WP-185 FR3 part b),
+    /// over the finished tree: a `Found` or `Oper` fact whose source lies
+    /// in the root lands in a node whose extent holds the source, or else
+    /// the fact was read through a declared type: its source lies in a
+    /// declaration's node elsewhere in the tree (one whose extent does not
+    /// hold the node that took it: a block-scope alias, typedef or
+    /// variable whose written type holds it, read where the type is used).
+    /// A node or source without an extent is not checked, nor a source
+    /// outside the root (read from another declaration: a default
+    /// argument from `default_giver`, an alias's own spelling).
+    #[cfg(debug_assertions)]
+    fn check_fact_placement(&self) {
+        for (owner, what, src) in &self.fact_checks {
+            let owns: Vec<RelExtent> = self
+                .node_extents
+                .iter()
+                .filter(|(o, _)| o == owner)
+                .filter_map(|&(_, x)| x)
+                .collect();
+            if owns.is_empty() || owns.iter().any(|&o| holds(o, *src)) {
+                continue;
+            }
+            let elsewhere = self.node_extents.iter().any(|&(o, x)| {
+                matches!(o, Owner::Decl(..))
+                    && x.is_some_and(|x| holds(x, *src) && !owns.iter().any(|&w| holds(x, w)))
+            });
+            assert!(
+                elsewhere,
+                "fact {what} (source {src:?}) lands in {owner:?} (extent {owns:?}), which does \
+                 not hold its source, and no declaration elsewhere holds it; root {:?}",
+                self.root_extent
+            );
+        }
+    }
+
+    /// Debug builds: notes a finished node's final extent for
+    /// [`Self::check_fact_placement`].
+    ///
+    /// A declaration's node whose extent is the fallback's, not the
+    /// table's ([`ExtentCtx::decl_extent_from_table`]), is noted without
+    /// an extent: the fallback's extent (an instantiated member
+    /// template's pattern: `g(U u)` without its return type) need not
+    /// hold what the declaration spells, so the check does not read it.
+    fn note_extent(&mut self, owner: Owner, extent: Option<RelExtent>) {
+        #[cfg(debug_assertions)]
+        if self.root_extent.is_some() {
+            let table = match owner {
+                Owner::Decl(d, use_own) => self.ext.decl_extent_from_table(d, use_own),
+                Owner::DefRoot(d) => self.ext.decl_extent_from_table(d, false),
+                Owner::Stmt(_) | Owner::Expr(_) | Owner::CtorInit(_) => true,
+            };
+            self.node_extents.push((owner, extent.filter(|_| table)));
+        }
+        let _ = (owner, extent);
+    }
+
+    /// Debug builds: no fact is pending when a node's expansion begins, so
+    /// every fact a node takes was read while it was expanded, outside the
+    /// sub-builds it runs in their own frames (WP-185 FR3 part b).
+    fn assert_no_pending_facts(&self, what: &str) {
+        debug_assert!(
+            self.w.unit.facts.is_empty(),
+            "facts pending when {what} begins: {:?}",
+            self.w.unit.facts
+        );
     }
 
     fn make_placeholder(what: &'static str) -> TreeNode {
@@ -504,7 +678,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             return Self::make_placeholder("nesting/limit");
         }
         self.nesting += 1;
-        let node = self.run_task_loop(initial);
+        let node = self.fact_frame(|b| b.run_task_loop(initial));
         self.nesting -= 1;
         node
     }
@@ -570,6 +744,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let children_bounds = children_bounds_of(&children);
                     let extent = self.ext.decl_extent(d, use_own, children_bounds);
+                    self.note_extent(Owner::Decl(d, use_own), extent);
                     results.push(finalize_tree_node(shallow, flags, extent, None, children));
                 }
                 BuildTask::FinishStmt { st, shallow, flags, child_count } => {
@@ -577,6 +752,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let children_bounds = children_bounds_of(&children);
                     let extent = self.ext.stmt_extent(st, children_bounds);
+                    self.note_extent(Owner::Stmt(st), extent);
                     results.push(finalize_tree_node(shallow, flags, extent, None, children));
                 }
                 BuildTask::FinishExpr {
@@ -605,6 +781,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let start = results.len() - child_count;
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let extent = self.ext.expr_extent(e);
+                    self.note_extent(Owner::Expr(e), extent);
                     results.push(finalize_tree_node(
                         shallow,
                         flags,
@@ -644,6 +821,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let children_bounds = children_bounds_of(&children);
                     let extent = self.ext.decl_extent(def, false, children_bounds);
+                    self.note_extent(Owner::DefRoot(def), extent);
                     results.push(finalize_tree_node(
                         shallow,
                         NodeFlags(NodeFlags::WRITTEN),
@@ -667,6 +845,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         reason = "builds resolved definition root for functions and variables"
     )]
     fn build_definition_root(&mut self, e: DeclId, def: DeclId) -> TreeNode {
+        self.assert_no_pending_facts("a definition root");
         let ast = self.w.ast;
         let kind = ast.decls.get(def).kind();
         let mut s = Stream::new();
@@ -780,7 +959,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             crate::demand::definition_stream(self.w, &mut s, e, def);
         }
 
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_shallow(Owner::DefRoot(def), s);
         let child_count = children.len();
         let mut tasks = vec![BuildTask::FinishDefRoot { def, shallow, child_count }];
         tasks.extend(children.into_iter().rev());
@@ -794,6 +973,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let kids: Vec<TreeNode> = results.drain(start..).collect();
                     let bounds = children_bounds_of(&kids);
                     let extent = self.ext.decl_extent(def, false, bounds);
+                    self.note_extent(Owner::DefRoot(def), extent);
                     results.push(finalize_tree_node(
                         shallow,
                         NodeFlags(NodeFlags::WRITTEN),
@@ -946,7 +1126,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     fn push_param_list_task(&mut self, fn_decl: DeclId, params: &[DeclId]) -> BuildTask {
         let mut s = Stream::new();
         s.uv(DOMAIN_SYNTH_PARAM_LIST);
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_synth_shallow(s);
         let mut kids: Vec<TreeNode> = Vec::with_capacity(params.len());
         for &p in params {
             let first = self.w.ast.first(p);
@@ -962,10 +1142,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     fn push_ctor_init_list_task(&mut self, inits: &[CtorInit]) -> BuildTask {
         let mut s = Stream::new();
         s.uv(DOMAIN_SYNTH_CTOR_INIT_LIST);
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_synth_shallow(s);
         let mut kids: Vec<TreeNode> = Vec::with_capacity(inits.len());
         for ci in inits {
-            kids.push(self.build_ctor_init_node(ci));
+            kids.push(self.fact_frame(|b| b.build_ctor_init_node(ci)));
         }
         let bounds = children_bounds_of(&kids);
         let any_macro = kids.iter().any(|c| c.extent.is_some_and(|e| e.macro_expanded));
@@ -980,6 +1160,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     }
 
     fn build_ctor_init_node(&mut self, ci: &CtorInit) -> TreeNode {
+        self.assert_no_pending_facts("a constructor initialiser's node");
         let ast = self.w.ast;
         let CtorInit { target, kind, written_index: _, init, loc } = *ci;
         let mut s = Stream::new();
@@ -1018,7 +1199,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 }
             }
         }
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_shallow(Owner::CtorInit(loc), s);
         let init_node = self.run_tasks(BuildTask::Expr {
             e: init,
             keep_paren: reads_paren(ast, init),
@@ -1026,6 +1207,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         });
         let init_macro = init_node.extent.is_some_and(|e| e.macro_expanded);
         let extent = self.ext.ctor_init_extent(loc, init_node.bounds, init_macro);
+        self.note_extent(Owner::CtorInit(loc), extent);
         let written_flag = if extent.is_some() { NodeFlags::WRITTEN } else { 0 };
         finalize_tree_node(shallow, NodeFlags(written_flag), extent, None, vec![init_node])
     }
@@ -1046,6 +1228,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         use_own: bool,
         tasks: &mut Vec<BuildTask>,
     ) {
+        self.assert_no_pending_facts("a declaration's node");
         let ast = self.w.ast;
         let n = ast.decls.get(d);
         let kind = n.kind();
@@ -1147,11 +1330,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         // locals are numbered before the tree is built; a template's
         // pattern: returns, the template's node reads it; `templated_at`:
         // the holder is the entity, as `units::write` sets it). Its causes
-        // are absorbed into `s`; its `Redecl` fact is held and pushed back
-        // just before this node's own `finish_shallow`, so that the eager
-        // children finished first (`ParamList`, `CtorInitList`) do not
-        // drain it: it is this declaration's node's, the signature's.
-        let held_redecl = crate::own_spelling::redecl_spellings_held(self.w, &mut s, d, e);
+        // are absorbed into `s`; its `Redecl` fact lands in this node, the
+        // signature's (the eager children run in their own fact frames).
+        crate::own_spelling::redecl_spellings(self.w, &mut s, d, e);
 
         // WA4: when entering a named local class or enumeration, push it onto
         // `local.scopes` (matching `local::local_type`) so `__func__`,
@@ -1203,10 +1384,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             crate::enclosing::write(self.w, &mut s, e);
         }
 
-        if let Some(f) = held_redecl {
-            crate::own_spelling::push_held(self.w, f);
-        }
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_shallow(Owner::Decl(d, use_own), s);
         let child_count = children.len();
         tasks.push(BuildTask::FinishDecl {
             d,
@@ -2139,6 +2317,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
     #[allow(clippy::too_many_lines, reason = "exhaustive attribution of all 26 StmtKind variants")]
     fn expand_stmt(&mut self, st: StmtId, tasks: &mut Vec<BuildTask>) {
+        self.assert_no_pending_facts("a statement's node");
         let ast = self.w.ast;
         let n = *ast.stmts.get(st);
         let kind = n.kind();
@@ -2476,7 +2655,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 // Wrap handlers in a synthetic list so catch handler count is a list.
                 let mut hs = Stream::new();
                 hs.uv(DOMAIN_SYNTH_HANDLERS);
-                let h_shallow = self.finish_shallow(hs);
+                let h_shallow = self.finish_synth_shallow(hs);
                 let h_count = handlers.len();
                 let mut h_tasks = vec![BuildTask::FinishSynthList {
                     shallow: h_shallow,
@@ -2686,7 +2865,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             }
         }
 
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_shallow(Owner::Stmt(st), s);
         let child_count = children.len();
         tasks.push(BuildTask::FinishStmt { st, shallow, flags, child_count });
         for c in children.into_iter().rev() {
@@ -2709,6 +2888,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         decayed: bool,
         tasks: &mut Vec<BuildTask>,
     ) {
+        self.assert_no_pending_facts("an expression's node");
         let ast = self.w.ast;
         let words = *ast.exprs.get(e);
         let kind = words.kind();
@@ -2742,7 +2922,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             let op = ExprId::try_new(a).expect("checked above");
             let mut s = Stream::new();
             s.uv(DOMAIN_EXPR).tag(expr_kind::row(&kind));
-            let shallow = self.finish_shallow(s);
+            let shallow = self.finish_shallow(Owner::Expr(e), s);
             let flags = NodeFlags(
                 (if written { NodeFlags::WRITTEN } else { 0 })
                     | NodeFlags::TRANSPARENT_PAREN
@@ -3190,7 +3370,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         // distinct from `{7, 7, 7}`.
                         let mut rs = Stream::new();
                         rs.uv(DOMAIN_SYNTH_INIT_RUN).uv(run_len as u64);
-                        let run_shallow = self.finish_shallow(rs);
+                        let run_shallow = self.finish_synth_shallow(rs);
                         let child_node = self.run_tasks(BuildTask::Expr {
                             e: item,
                             keep_paren: false,
@@ -3989,7 +4169,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         self.write_expr_cold(&mut s, e, b, tail, &mut children);
         crate::templ::expr_maps(self.w, &mut s, e);
 
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_shallow(Owner::Expr(e), s);
         let child_count = children.len();
         let flags = NodeFlags(flag_bits);
 
@@ -4018,7 +4198,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
     ) {
         let mut s = Stream::new();
         s.uv(DOMAIN_SYNTH_ARG_LIST);
-        let shallow = self.finish_shallow(s);
+        let shallow = self.finish_synth_shallow(s);
         children.push(BuildTask::ArgList { call, shallow, callee_is_prev, args: args.to_vec() });
     }
 

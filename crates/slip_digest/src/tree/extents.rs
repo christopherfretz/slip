@@ -683,6 +683,23 @@ impl ExtentCtx<'_> {
         }
     }
 
+    /// Whether [`Self::decl_extent`] of `d` comes from Kiln's declaration
+    /// extent table (and not from its fallback, which spans from the
+    /// declaration's first token to its declarator's end and its children:
+    /// the extent of an instantiated declaration whose pattern origin is
+    /// not its written pattern, such as a member template of a class
+    /// template specialisation). Debug-build placement check only.
+    #[cfg(debug_assertions)]
+    pub(crate) fn decl_extent_from_table(&self, d: DeclId, use_own: bool) -> bool {
+        let origin = pattern_origin(self.ast, d);
+        [origin, d].into_iter().any(|cand| {
+            self.ast.decl_extent(cand).is_some_and(|de| {
+                let span = if use_own && de.own.lo.is_valid() { de.own } else { de.full };
+                self.span_to_rel(span).is_some()
+            })
+        })
+    }
+
     /// Relative extent of declaration `d` (`own` for a local declarator inside
     /// a multi-declarator `DeclStmt`, `full` otherwise).
     pub(crate) fn decl_extent(
