@@ -1,0 +1,26 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_model)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 9.09s
+     Running tests/pins.rs (/build/slip-helper/target-rev-193/debug/deps/pins-016a6028f469aa3c)
+
+running 2 tests
+test reduce_omits_edts_section_3_when_no_shard_has_pins ... ok
+test reduce_unions_pin_sets_across_observers_and_preserves_pin_none ... FAILED
+
+failures:
+
+---- reduce_unions_pin_sets_across_observers_and_preserves_pin_none stdout ----
+
+thread 'reduce_unions_pin_sets_across_observers_and_preserves_pin_none' (49137) panicked at crates/slip_reduce/tests/pins.rs:217:5:
+assertion `left == right` failed
+  left: [PinEntry { site: Range(Place { file: 0, lo: 10, hi: 20 }), pins: [Digest(1010101010101010101010101010101010101010101010101010101010101010), Digest(2020202020202020202020202020202020202020202020202020202020202020)] }, PinEntry { site: Insert(InsertSite { file: 0, at: 50, side: Before, rank: 0 }), pins: [Digest(3030303030303030303030303030303030303030303030303030303030303030)] }]
+ right: [PinEntry { site: Range(Place { file: 0, lo: 10, hi: 20 }), pins: [Digest(1010101010101010101010101010101010101010101010101010101010101010), Digest(2020202020202020202020202020202020202020202020202020202020202020)] }, PinEntry { site: Range(Place { file: 0, lo: 30, hi: 40 }), pins: [] }, PinEntry { site: Insert(InsertSite { file: 0, at: 50, side: Before, rank: 0 }), pins: [Digest(3030303030303030303030303030303030303030303030303030303030303030)] }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reduce_unions_pin_sets_across_observers_and_preserves_pin_none
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_reduce --test pins`

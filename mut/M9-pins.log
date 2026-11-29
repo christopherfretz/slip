@@ -1,0 +1,31 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 5.72s
+     Running tests/pins.rs (/build/slip-helper/target-rev-193/debug/deps/pins-181d86ad23baad61)
+
+running 4 tests
+test edts_section_3_round_trip_and_absent_preserves_bytes ... ok
+test section_44_round_trip_and_absent_preserves_bytes ... ok
+test edts_section_3_reader_guards_every_field ... FAILED
+test section_44_reader_guards_every_field ... FAILED
+
+failures:
+
+---- edts_section_3_reader_guards_every_field stdout ----
+
+thread 'edts_section_3_reader_guards_every_field' (15464) panicked at crates/slip_model/tests/pins.rs:243:28:
+expected validate error: ()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- section_44_reader_guards_every_field stdout ----
+
+thread 'section_44_reader_guards_every_field' (15466) panicked at crates/slip_model/tests/pins.rs:229:28:
+expected validate error: ()
+
+
+failures:
+    edts_section_3_reader_guards_every_field
+    section_44_reader_guards_every_field
+
+test result: FAILED. 2 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_model --test pins`

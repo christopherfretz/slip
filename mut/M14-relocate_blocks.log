@@ -1,0 +1,58 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 8.93s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_m5_m6_complete_self_contained_cases ... ok
+test move_basis_lookups_recorded_as_consulted ... ok
+test move_extern_c_inside ... ok
+test move_braces_from_macro_refused ... FAILED
+test move_all_stayers_untouched ... ok
+test move_crossing_block_name_refused_and_pins_movers ... FAILED
+test move_block_renamed ... ok
+test move_mixed_block_header_renamed ... ok
+test move_nested_opening_inside_renamed_untouched ... ok
+test move_nested_form ... ok
+test move_out_of_line_qualifier ... ok
+test move_readonly_macro_block_name_pins_movers ... FAILED
+test move_unnamed_inside ... ok
+test move_two_observers_one_claim ... ok
+test move_owned_macro_block_name_votes ... ok
+test driver_runs_assigned_cases ... FAILED
+
+failures:
+
+---- move_braces_from_macro_refused stdout ----
+
+thread 'move_braces_from_macro_refused' (22951) panicked at crates/slip_refactor/tests/relocate_blocks.rs:184:5:
+expected full PASS on move-braces-from-macro-refused: move-braces-from-macro-refused: FAIL (refusals actual={"refuse(macro_body) dep/ns.h:2:32 pin legacy::mover()"} != expected={"refuse(macro_body) a.cpp:2:1 pin legacy::mover()"}; edit_set.state=Refused)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- move_crossing_block_name_refused_and_pins_movers stdout ----
+
+thread 'move_crossing_block_name_refused_and_pins_movers' (22952) panicked at crates/slip_refactor/tests/relocate_blocks.rs:504:5:
+crossing-block-name: FAIL (refusals actual={"refuse(crossing) a.cpp:2:6 pin legacy::mover()"} != expected={"refuse(crossing) a.cpp:2:1 pin legacy::mover()"}; edit_set.state=Refused)
+
+---- move_readonly_macro_block_name_pins_movers stdout ----
+
+thread 'move_readonly_macro_block_name_pins_movers' (23085) panicked at crates/slip_refactor/tests/relocate_blocks.rs:468:5:
+readonly-macro-pins-movers: FAIL (refusals actual={"refuse(macro_body) dep/ns.h:2:32 pin legacy::m1(), legacy::m2()"} != expected={"refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()"}; edit_set.state=Refused)
+
+---- driver_runs_assigned_cases stdout ----
+
+thread 'driver_runs_assigned_cases' (22947) panicked at crates/slip_refactor/tests/relocate_blocks.rs:41:5:
+assertion `left == right` failed: move-braces-from-macro-refused: refusals mismatch
+  left: {"refuse(macro_body) dep/ns.h:2:32 pin legacy::mover()"}
+ right: {"refuse(macro_body) a.cpp:2:1 pin legacy::mover()"}
+
+
+failures:
+    driver_runs_assigned_cases
+    move_braces_from_macro_refused
+    move_crossing_block_name_refused_and_pins_movers
+    move_readonly_macro_block_name_pins_movers
+
+test result: FAILED. 12 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_blocks`

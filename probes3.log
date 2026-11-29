@@ -1,0 +1,71 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 3.67s
+     Running tests/zz_rev193.rs (/build/slip-helper/target-rev-193/debug/deps/zz_rev193-674f179dc77c9a6a)
+
+running 1 test
+test zz_p20_readonly_name_cure_check ... 
+######## PROBE p20-no-skip-stay-m
+  state=Refused edits=0 kept=0 refusals=1 pins=[]
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={}
+  --- post a.cpp:
+#include "dep/n.h"
+namespace NSNAME {
+inline int m() { return 1; }
+}
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+
+######## PROBE p20-p17-cure
+  state=Refused edits=0 kept=0 refusals=1 pins=[]
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/ns.h:
+#pragma once
+#define DEP_BEGIN_NS namespace legacy {
+#define DEP_END_NS }
+
+  --- post h.h:
+#pragma once
+#include "dep/ns.h"
+DEP_BEGIN_NS
+#ifdef A
+inline int s() { return 0; }
+#endif
+inline int m() { return 1; }
+DEP_END_NS
+
+
+######## PROBE p20-skip-trailing-stay-m
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 42, hi: 48 }), pins: [] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=42 hi=48
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={"refuse(macro_body) h.h:3:11 pin none"}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+  --- post h.h:
+#pragma once
+#include "dep/n.h"
+namespace NSNAME {
+inline int m() { return 1; }
+#ifdef A
+inline int s() { return 0; }
+#endif
+}
+
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 27 filtered out; finished in 0.09s
+
+PROBES-DONE 0

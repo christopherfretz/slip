@@ -1,0 +1,465 @@
+    Finished `test` profile [unoptimized] target(s) in 0.40s
+     Running tests/zz_rev193.rs (/build/slip-helper/target-rev-193/debug/deps/zz_rev193-674f179dc77c9a6a)
+
+running 22 tests
+test zz_p01_mixed_one_config ... 
+######## PROBE p01
+  state=Accepted edits=1 kept=0 refusals=0 pins=[]
+    edit file=0 lo=23 hi=29 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=2
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={}
+  --- post a.cpp:
+#include "a.h"
+int use() { return 0; }
+
+  --- post a.h:
+#pragma once
+namespace acme {
+inline int s() { return 0; }
+#ifdef CFG
+inline int m() { return 1; }
+#endif
+}
+
+ok
+test zz_p02_reopened_two_headers ... 
+######## PROBE p02
+  state=Accepted edits=1 kept=1 refusals=0 pins=[]
+    edit file=0 lo=23 hi=29 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 6da6e678ab5f75ba0b980acab088eb68b4b11f70774793447c6043deed99706e legacy::a()
+  rendered={}
+  --- post a.cpp:
+#include "h1.h"
+#include "h2.h"
+
+  --- post b.cpp:
+#include "h2.h"
+
+  --- post h1.h:
+#pragma once
+namespace acme {
+inline int a() { return 1; }
+}
+
+  --- post h2.h:
+#pragma once
+namespace legacy {
+inline int b() { return 2; }
+}
+
+ok
+test zz_p03_nested_form_mixed ... 
+######## PROBE p03
+  state=Accepted edits=1 kept=0 refusals=0 pins=[]
+    edit file=0 lo=10 hi=16 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 850a33d63066636a530d0c87d5fe61cc4852305c429644a96e3bbada028a339e legacy::detail::m()
+  rendered={}
+  --- post a.cpp:
+namespace acme::detail {
+inline int s() { return 0; }
+inline int m() { return 1; }
+}
+
+ok
+test zz_p04_inline ... 
+######## PROBE p04
+  state=Accepted edits=2 kept=0 refusals=0 pins=[]
+    edit file=0 lo=17 hi=23 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    edit file=0 lo=67 hi=73 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 1ef19b5fef18b868965d554ffe19634c0fc21cc590dc07b69c3a9d1be70f0096 f()
+    subject 5878f2d1531c2ca5c61840fe5b4990e1878649c9ea0ccfd74382b19c1925f225 g()
+  rendered={}
+  --- post a.cpp:
+inline namespace acme {
+inline int f() { return 1; }
+}
+namespace acme {
+inline namespace v1 {
+inline int g() { return 2; }
+}
+}
+
+ok
+test zz_p04b_inline_multi_to ... 
+######## PROBE p04b
+  state=Accepted edits=2 kept=0 refusals=0 pins=[]
+    edit file=0 lo=17 hi=23 pieces=[Literal([97, 99, 109, 101, 58, 58, 118, 50])] subjects=1 observers=1
+    edit file=0 lo=82 hi=88 pieces=[Literal([97, 99, 109, 101, 58, 58, 118, 50])] subjects=1 observers=1
+    subject 1ef19b5fef18b868965d554ffe19634c0fc21cc590dc07b69c3a9d1be70f0096 f()
+    subject 87db7134584f2bd3315aef749c8fe7015b589d2b0ad8c438195a6b010bb36403 g()
+  rendered={}
+  --- post a.cpp:
+inline namespace acme::v2 {
+inline int f() { return 1; }
+}
+namespace [[deprecated]] acme::v2 {
+inline int g() { return 2; }
+}
+
+ok
+test zz_p05_owned_macro_two_blocks_one_tu ... 
+######## PROBE p05
+  state=Accepted edits=1 kept=0 refusals=0 pins=[]
+    edit file=0 lo=40 hi=46 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=2 observers=1
+    subject 3e66af0e38c341fe74e9371c310f4c41f48dd2c6c62b118d785b5263fe0d844b legacy::m1()
+    subject 8e809461b39bc891ae4c73ee9a440a6b386297ea3f3ea4531d4ffa59c8bb3c5e legacy::m2()
+  rendered={}
+  --- post a.cpp:
+#include "ns.h"
+BEGIN_NS
+inline int m1() { return 1; }
+END_NS
+BEGIN_NS
+inline int m2() { return 2; }
+END_NS
+
+  --- post ns.h:
+#pragma once
+#define BEGIN_NS namespace acme {
+#define END_NS }
+
+ok
+test zz_p05b_owned_macro_stayer_block_same_tu ... 
+######## PROBE p05b
+  state=Refused edits=0 kept=0 refusals=1 pins=[]
+    refusal cause=Contested reason=None file=Some(0) lo=40 hi=46
+    subject 3e66af0e38c341fe74e9371c310f4c41f48dd2c6c62b118d785b5263fe0d844b legacy::m1()
+  rendered={"refuse(contested) ns.h:2:28 pin none"}
+  --- post a.cpp:
+#include "ns.h"
+BEGIN_NS
+inline int m1() { return 1; }
+END_NS
+BEGIN_NS
+inline int s() { return 2; }
+END_NS
+
+  --- post ns.h:
+#pragma once
+#define BEGIN_NS namespace legacy {
+#define END_NS }
+
+ok
+test zz_p06_name_via_define_owned ... 
+######## PROBE p06
+  state=Accepted edits=1 kept=0 refusals=0 pins=[]
+    edit file=0 lo=15 hi=21 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={}
+  --- post a.cpp:
+#define NSNAME acme
+namespace NSNAME {
+inline int m() { return 1; }
+}
+
+ok
+test zz_p06b_name_via_define_readonly ... 
+######## PROBE p06b
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 29, hi: 35 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=29 hi=35
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(macro_body) a.cpp:2:11 pin legacy::m()"}
+  --- post a.cpp:
+#include "dep/n.h"
+namespace NSNAME {
+inline int m() { return 1; }
+}
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+ok
+test zz_p06c_name_via_define_used_as_qualifier ... 
+######## PROBE p06c
+  state=Accepted edits=1 kept=1 refusals=0 pins=[]
+    edit file=1 lo=28 hi=34 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={}
+  --- post a.cpp:
+#include "n.h"
+namespace NSNAME {
+inline int m() { return 1; }
+}
+
+  --- post b.cpp:
+#include "n.h"
+namespace legacy {
+inline int s() { return 0; }
+}
+int ub() { return NSNAME::s(); }
+
+  --- post n.h:
+#pragma once
+#define NSNAME acme
+
+ok
+test zz_p07_readonly_main_observer ... 
+######## PROBE p07
+  state=Refused edits=0 kept=1 refusals=1 pins=[]
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={}
+  --- post a.cpp:
+#include "a.h"
+
+  --- post a.h:
+#pragma once
+namespace legacy {
+inline int f() { return 1; }
+}
+
+  --- post dep/d.cpp:
+#include "a.h"
+
+ok
+test zz_p08_views_disagree ... 
+######## PROBE p08
+  state=Accepted edits=1 kept=0 refusals=0 pins=[]
+    edit file=0 lo=10 hi=16 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 1ef19b5fef18b868965d554ffe19634c0fc21cc590dc07b69c3a9d1be70f0096 legacy::f()
+  rendered={}
+  --- post a.cpp:
+#include "x.h"
+int ua() { return 0; }
+
+  --- post b.cpp:
+namespace other {
+#include "x.h"
+}
+int ub() { return other::legacy::f(); }
+
+  --- post x.h:
+namespace acme {
+inline int f() { return 1; }
+}
+
+ok
+test zz_p09_braces_two_files ... 
+######## PROBE p09
+  FOLD/SETUP ERROR: unit_unknown: owned unit legacy::m() is written in a namespace opened by one included file and closed by another, inside no opening of any file; nothing could move its text (spec/migrate.md §4.3)
+  rendered={}
+  --- post a.cpp:
+#include "open.h"
+inline int m() { return 1; }
+#include "close.h"
+
+  --- post close.h:
+}
+
+  --- post open.h:
+namespace legacy {
+
+ok
+test zz_p09b_close_in_other_file ... 
+######## PROBE p09b
+  FOLD/SETUP ERROR: unit_unknown: owned unit legacy::m() is written in a namespace opened by one included file and closed by another, inside no opening of any file; nothing could move its text (spec/migrate.md §4.3)
+  rendered={}
+  --- post a.cpp:
+namespace legacy {
+inline int m() { return 1; }
+#include "close.h"
+int after() { return 0; }
+
+  --- post close.h:
+}
+
+ok
+test zz_p10_union_across_observers ... 
+######## PROBE p10
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 33, hi: 45 }), pins: [Digest(3e66af0e38c341fe74e9371c310f4c41f48dd2c6c62b118d785b5263fe0d844b), Digest(8e809461b39bc891ae4c73ee9a440a6b386297ea3f3ea4531d4ffa59c8bb3c5e)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=33 hi=45
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 3e66af0e38c341fe74e9371c310f4c41f48dd2c6c62b118d785b5263fe0d844b legacy::m1()
+    subject 8e809461b39bc891ae4c73ee9a440a6b386297ea3f3ea4531d4ffa59c8bb3c5e legacy::m2()
+  rendered={"refuse(macro_body) h.h:3:1 pin legacy::m1(), legacy::m2()"}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/ns.h:
+#pragma once
+#define DEP_BEGIN_NS namespace legacy {
+#define DEP_END_NS }
+
+  --- post h.h:
+#pragma once
+#include "dep/ns.h"
+DEP_BEGIN_NS
+#ifdef A
+inline int m1() { return 1; }
+#else
+inline int m2() { return 2; }
+#endif
+DEP_END_NS
+
+ok
+test zz_p11_skipped_group_pin_cures_nothing ... 
+######## PROBE p11-round1
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 20, hi: 32 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=20 hi=32
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(macro_body) a.cpp:2:1 pin legacy::m()"}
+  --- post a.cpp:
+#include "dep/ns.h"
+DEP_BEGIN_NS
+inline int m() { return 1; }
+#ifdef NEVER
+inline int n() { return 2; }
+#endif
+DEP_END_NS
+
+  --- post dep/ns.h:
+#pragma once
+#define DEP_BEGIN_NS namespace legacy {
+#define DEP_END_NS }
+
+
+######## PROBE p11-round2
+  state=Refused edits=0 kept=0 refusals=1 pins=[]
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={}
+  --- post a.cpp:
+#include "dep/ns.h"
+DEP_BEGIN_NS
+inline int m() { return 1; }
+#ifdef NEVER
+inline int n() { return 2; }
+#endif
+DEP_END_NS
+
+  --- post dep/ns.h:
+#pragma once
+#define DEP_BEGIN_NS namespace legacy {
+#define DEP_END_NS }
+
+ok
+test zz_p12_observers_disagree_opening ... 
+######## PROBE p12
+  state=Refused edits=0 kept=0 refusals=1 pins=[PinEntry { site: Range(Place { file: 0, lo: 42, hi: 54 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=42 hi=54
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(macro_body) h.h:4:1 pin legacy::m()"}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/ns.h:
+#pragma once
+#define DEP_BEGIN_NS namespace legacy {
+
+  --- post h.h:
+#pragma once
+#include "dep/ns.h"
+#ifdef A
+DEP_BEGIN_NS
+#else
+namespace legacy {
+#endif
+inline int m() { return 1; }
+}
+
+ok
+test zz_p13_multi_from ... 
+######## PROBE p13
+  state=Accepted edits=3 kept=0 refusals=0 pins=[]
+    edit file=0 lo=27 hi=33 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    edit file=0 lo=85 hi=91 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    edit file=0 lo=141 hi=147 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 220cb23a9764a0445aab2be7fbbf3cbc38c6a542929909c76638f5d49506ada1 llvm::legacy::d::h()
+    subject 26db7d93e138afbb91de7087489809bff36d39b7676554a6223dff2de8ac0d32 llvm::legacy::g()
+    subject 9f8e24264aebb267416f79ddd715a78c3ea216107f7adda873aa763eadc67d40 llvm::legacy::f()
+  rendered={}
+  --- post a.cpp:
+namespace llvm {
+namespace acme {
+inline int f() { return 1; }
+}
+}
+namespace llvm::acme {
+inline int g() { return 2; }
+}
+namespace llvm::acme::d {
+inline int h() { return 3; }
+}
+
+ok
+test zz_p14_owned_macro_args_tier1 ... 
+######## PROBE p14
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 30, hi: 34 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=Crossing file=Some(0) lo=30 hi=34
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(crossing) a.cpp:2:1 pin legacy::m()"}
+  --- post a.cpp:
+#define OPEN(N) namespace N {
+OPEN(legacy)
+inline int m() { return 1; }
+}
+
+ok
+test zz_p15_extern_cxx_and_attr ... 
+######## PROBE p15
+  state=Accepted edits=2 kept=0 refusals=0 pins=[]
+    edit file=0 lo=25 hi=31 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    edit file=0 lo=92 hi=98 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 1ef19b5fef18b868965d554ffe19634c0fc21cc590dc07b69c3a9d1be70f0096 legacy::f()
+    subject 87db7134584f2bd3315aef749c8fe7015b589d2b0ad8c438195a6b010bb36403 legacy::g()
+  rendered={}
+  --- post a.cpp:
+extern "C++" {
+namespace acme {
+inline int f() { return 1; }
+}
+}
+namespace [[deprecated]] acme {
+inline int g() { return 2; }
+}
+
+ok
+test zz_p16_owned_macro_nested_chain ... 
+######## PROBE p16
+  state=Accepted edits=1 kept=0 refusals=0 pins=[]
+    edit file=0 lo=40 hi=46 pieces=[Identifier { text: [97, 99, 109, 101], key: None }] subjects=1 observers=1
+    subject 88bb8a6594ec2e50f8b87065e24c5198d92f2d76d1a2f761a3a6a1ca7e748ea0 legacy::m()
+  rendered={}
+  --- post a.cpp:
+#include "ns.h"
+BEGIN_NS
+inline int m() { return 1; }
+END_NS
+
+  --- post ns.h:
+#pragma once
+#define BEGIN_NS namespace acme { inline namespace v1 {
+#define END_NS } }
+
+ok
+test zz_p17_readonly_macro_mixed_stayer_in_other_tu ... 
+######## PROBE p17
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 33, hi: 45 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=33 hi=45
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(macro_body) h.h:3:1 pin legacy::m()"}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/ns.h:
+#pragma once
+#define DEP_BEGIN_NS namespace legacy {
+#define DEP_END_NS }
+
+  --- post h.h:
+#pragma once
+#include "dep/ns.h"
+DEP_BEGIN_NS
+#ifdef A
+inline int s() { return 0; }
+#endif
+inline int m() { return 1; }
+DEP_END_NS
+
+ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.44s
+

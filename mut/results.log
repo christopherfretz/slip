@@ -1,0 +1,32 @@
+APPLIED N1 crates/slip_refactor/src/relocate/blocks.rs
+N1 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_crossing_block_name_refused_and_pins_movers move_mixed_block_header_renamed move_readonly_macro_block_name_pins_movers ]
+APPLIED N2 crates/slip_refactor/src/relocate/blocks.rs
+N2 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_all_stayers_untouched driver_runs_assigned_cases move_owned_macro_block_name_votes ]
+APPLIED N3 crates/slip_refactor/src/relocate/blocks.rs
+N3 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[driver_runs_assigned_cases move_block_renamed move_m5_m6_complete_self_contained_cases move_nested_opening_inside_renamed_untouched move_nested_form move_unnamed_inside ]
+APPLIED N4 crates/slip_refactor/src/relocate/blocks.rs
+N4 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_braces_from_macro_refused move_crossing_block_name_refused_and_pins_movers move_readonly_macro_block_name_pins_movers driver_runs_assigned_cases ]
+APPLIED N5 crates/slip_refactor/src/relocate/blocks.rs
+N5 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_crossing_block_name_refused_and_pins_movers move_mixed_block_header_renamed move_readonly_macro_block_name_pins_movers ]
+APPLIED N6 crates/slip_model/src/migrate.rs
+N6 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_basis_lookups_recorded_as_consulted ]
+APPLIED M7 crates/slip_reduce/src/set.rs
+M7 slip_reduce/pins rc=101 compile_errors=1 failed=[reduce_unions_pin_sets_across_observers_and_preserves_pin_none ]
+M7 slip_refactor/relocate_blocks rc=0 compile_errors=0 failed=[]
+APPLIED M8 crates/slip_reduce/src/records.rs
+M8 slip_reduce/pins rc=101 compile_errors=1 failed=[reduce_unions_pin_sets_across_observers_and_preserves_pin_none ]
+M8 slip_refactor/relocate_blocks rc=0 compile_errors=0 failed=[]
+APPLIED M9 crates/slip_model/src/formats/pins.rs
+M9 slip_model/pins rc=101 compile_errors=1 failed=[edts_section_3_reader_guards_every_field section_44_reader_guards_every_field ]
+APPLIED M10 crates/slip_refactor/src/relocate/blocks.rs
+M10 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_braces_from_macro_refused move_readonly_macro_block_name_pins_movers driver_runs_assigned_cases ]
+APPLIED M11 crates/slip_refactor/src/relocate/blocks.rs
+M11 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_block_renamed ]
+APPLIED M12 crates/slip_refactor/src/relocate/blocks.rs
+M12 slip_refactor/relocate_blocks rc=0 compile_errors=0 failed=[]
+APPLIED M13 crates/slip_reduce/src/pass1.rs
+M13 slip_reduce/pins rc=101 compile_errors=1 failed=[reduce_unions_pin_sets_across_observers_and_preserves_pin_none ]
+M13 slip_refactor/relocate_blocks rc=0 compile_errors=0 failed=[]
+APPLIED M14 crates/slip_refactor/src/relocate/blocks.rs
+M14 slip_refactor/relocate_blocks rc=101 compile_errors=1 failed=[move_braces_from_macro_refused move_crossing_block_name_refused_and_pins_movers move_readonly_macro_block_name_pins_movers driver_runs_assigned_cases ]
+MUT-DONE

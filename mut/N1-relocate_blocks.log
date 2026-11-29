@@ -1,0 +1,51 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 5.52s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_extern_c_inside ... ok
+test move_basis_lookups_recorded_as_consulted ... ok
+test move_crossing_block_name_refused_and_pins_movers ... FAILED
+test move_all_stayers_untouched ... ok
+test move_block_renamed ... ok
+test move_braces_from_macro_refused ... ok
+test move_m5_m6_complete_self_contained_cases ... ok
+test move_mixed_block_header_renamed ... FAILED
+test move_nested_opening_inside_renamed_untouched ... ok
+test move_nested_form ... ok
+test move_readonly_macro_block_name_pins_movers ... FAILED
+test move_out_of_line_qualifier ... ok
+test move_unnamed_inside ... ok
+test move_two_observers_one_claim ... ok
+test move_owned_macro_block_name_votes ... ok
+test driver_runs_assigned_cases ... ok
+
+failures:
+
+---- move_crossing_block_name_refused_and_pins_movers stdout ----
+
+thread 'move_crossing_block_name_refused_and_pins_movers' (44625) panicked at crates/slip_refactor/tests/relocate_blocks.rs:504:5:
+crossing-block-name: FAIL (refusals actual={} != expected={"refuse(crossing) a.cpp:2:1 pin legacy::mover()"}; edit_set.state=Refused)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- move_mixed_block_header_renamed stdout ----
+
+thread 'move_mixed_block_header_renamed' (44662) panicked at crates/slip_refactor/tests/relocate_blocks.rs:364:5:
+mixed-header-renamed: FAIL (post-image differs in a.cpp; edit_set.state=Refused)
+
+---- move_readonly_macro_block_name_pins_movers stdout ----
+
+thread 'move_readonly_macro_block_name_pins_movers' (44685) panicked at crates/slip_refactor/tests/relocate_blocks.rs:468:5:
+readonly-macro-pins-movers: FAIL (refusals actual={} != expected={"refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()"}; edit_set.state=Refused)
+
+
+failures:
+    move_crossing_block_name_refused_and_pins_movers
+    move_mixed_block_header_renamed
+    move_readonly_macro_block_name_pins_movers
+
+test result: FAILED. 13 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.57s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_blocks`

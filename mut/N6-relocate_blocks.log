@@ -1,0 +1,43 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_model)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_cdb)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_kiln)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_apply)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 21.62s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_crossing_block_name_refused_and_pins_movers ... ok
+test move_m5_m6_complete_self_contained_cases ... ok
+test move_basis_lookups_recorded_as_consulted ... FAILED
+test move_braces_from_macro_refused ... ok
+test move_extern_c_inside ... ok
+test move_all_stayers_untouched ... ok
+test move_block_renamed ... ok
+test move_nested_form ... ok
+test move_nested_opening_inside_renamed_untouched ... ok
+test move_mixed_block_header_renamed ... ok
+test move_readonly_macro_block_name_pins_movers ... ok
+test move_out_of_line_qualifier ... ok
+test move_unnamed_inside ... ok
+test move_owned_macro_block_name_votes ... ok
+test move_two_observers_one_claim ... ok
+test driver_runs_assigned_cases ... ok
+
+failures:
+
+---- move_basis_lookups_recorded_as_consulted stdout ----
+
+thread 'move_basis_lookups_recorded_as_consulted' (34723) panicked at crates/slip_refactor/tests/relocate_blocks.rs:652:5:
+negative stay lookup for m() must be recorded in consulted
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    move_basis_lookups_recorded_as_consulted
+
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.97s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_blocks`

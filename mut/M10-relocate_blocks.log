@@ -1,0 +1,64 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_model)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_cdb)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_kiln)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+warning: unused variable: `file_cache`
+   --> crates/slip_refactor/src/relocate/blocks.rs:653:5
+    |
+653 |     file_cache: &mut FileCache<'_>,
+    |     ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_file_cache`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_refactor` (lib) generated 1 warning (run `cargo fix --lib -p slip_refactor` to apply 1 suggestion)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_apply)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 19.31s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_m5_m6_complete_self_contained_cases ... ok
+test move_block_renamed ... ok
+test move_crossing_block_name_refused_and_pins_movers ... ok
+test move_basis_lookups_recorded_as_consulted ... ok
+test move_all_stayers_untouched ... ok
+test move_extern_c_inside ... ok
+test move_braces_from_macro_refused ... FAILED
+test move_mixed_block_header_renamed ... ok
+test move_out_of_line_qualifier ... ok
+test move_nested_form ... ok
+test move_nested_opening_inside_renamed_untouched ... ok
+test move_readonly_macro_block_name_pins_movers ... FAILED
+test move_unnamed_inside ... ok
+test move_two_observers_one_claim ... ok
+test move_owned_macro_block_name_votes ... ok
+test driver_runs_assigned_cases ... FAILED
+
+failures:
+
+---- move_braces_from_macro_refused stdout ----
+
+thread 'move_braces_from_macro_refused' (28905) panicked at crates/slip_refactor/tests/relocate_blocks.rs:183:30:
+called `Result::unwrap()` on an `Err` value: "reduce: the shard of observer d3ce4b94671684ec4ab9ac1445a70b52979fb1f46c2e49889db7263851e38fb1: edits.claims[0] replaces bytes of a file the request does not own"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- move_readonly_macro_block_name_pins_movers stdout ----
+
+thread 'move_readonly_macro_block_name_pins_movers' (29078) panicked at crates/slip_refactor/tests/relocate_blocks.rs:467:6:
+called `Result::unwrap()` on an `Err` value: "reduce: the shard of observer fc29621e7d9646dd0b6b242c195a2612b4293da6c070c57377a1d0d333d4726b: edits.claims[0] replaces bytes of a file the request does not own"
+
+---- driver_runs_assigned_cases stdout ----
+
+thread 'driver_runs_assigned_cases' (28900) panicked at crates/slip_refactor/tests/relocate_blocks.rs:697:54:
+called `Result::unwrap()` on an `Err` value: "reduce: the shard of observer 117ed9bbe548b40f500cb39c90dbf5304a9c351ff892a42d78912f4c02eb012f: edits.claims[0] replaces bytes of a file the request does not own"
+
+
+failures:
+    driver_runs_assigned_cases
+    move_braces_from_macro_refused
+    move_readonly_macro_block_name_pins_movers
+
+test result: FAILED. 13 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_blocks`

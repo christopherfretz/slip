@@ -1,0 +1,132 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 6.51s
+     Running tests/zz_rev193.rs (/build/slip-helper/target-rev-193/debug/deps/zz_rev193-674f179dc77c9a6a)
+
+running 4 tests
+test zz_p09c_split_root_nested_recorded ... 
+######## PROBE p09c
+  state=Refused edits=0 kept=0 refusals=1 pins=[]
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={}
+  --- post a.cpp:
+namespace legacy {
+namespace sub {
+inline int m() { return 1; }
+}
+#include "close.h"
+int after() { return 0; }
+
+  --- post close.h:
+}
+
+ok
+test zz_p11c_skipped_group_name_macro_only ... 
+######## PROBE p11c-round1
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 29, hi: 35 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=29 hi=35
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(macro_body) a.cpp:2:11 pin legacy::m()"}
+  --- post a.cpp:
+#include "dep/n.h"
+namespace NSNAME {
+inline int m() { return 1; }
+#ifdef NEVER
+inline int n() { return 2; }
+#endif
+}
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+
+######## PROBE p11c-round2
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 29, hi: 35 }), pins: [] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=29 hi=35
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={"refuse(macro_body) a.cpp:2:11 pin none"}
+  --- post a.cpp:
+#include "dep/n.h"
+namespace NSNAME {
+inline int m() { return 1; }
+#ifdef NEVER
+inline int n() { return 2; }
+#endif
+}
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+ok
+test zz_p18_union_pin_none_with_set ... 
+######## PROBE p18-round1
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 42, hi: 48 }), pins: [Digest(78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369)] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=42 hi=48
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 78268b34c8f4d0777ab914a6b936b9ab2fb63e88daed4ea45afa8820e6f39369 legacy::m()
+  rendered={"refuse(macro_body) h.h:3:11 pin legacy::m()"}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+  --- post h.h:
+#pragma once
+#include "dep/n.h"
+namespace NSNAME {
+#ifdef A
+inline int s() { return 0; }
+#else
+inline int m() { return 1; }
+#endif
+}
+
+
+######## PROBE p18-round2
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 42, hi: 48 }), pins: [] }]
+    refusal cause=SiteRefused reason=MacroBody file=Some(0) lo=42 hi=48
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+  rendered={"refuse(macro_body) h.h:3:11 pin none"}
+  --- post a.cpp:
+#include "h.h"
+
+  --- post dep/n.h:
+#pragma once
+#define NSNAME legacy
+
+  --- post h.h:
+#pragma once
+#include "dep/n.h"
+namespace NSNAME {
+#ifdef A
+inline int s() { return 0; }
+#else
+inline int m() { return 1; }
+#endif
+}
+
+ok
+test zz_p19_refused_block_movers_only_nested ... 
+######## PROBE p19
+  state=Refused edits=0 kept=0 refusals=2 pins=[PinEntry { site: Range(Place { file: 0, lo: 30, hi: 34 }), pins: [Digest(063a3a4ff6b813a97dfbf6655c238680d89abdc59fb02c67584313ae6d3e3cac)] }]
+    refusal cause=SiteRefused reason=Crossing file=Some(0) lo=30 hi=34
+    refusal cause=NoEdit reason=None file=None lo=0 hi=0
+    subject 063a3a4ff6b813a97dfbf6655c238680d89abdc59fb02c67584313ae6d3e3cac legacy::sub::m()
+  rendered={"refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"}
+  --- post a.cpp:
+#define OPEN(N) namespace N {
+OPEN(legacy)
+namespace sub {
+inline int m() { return 1; }
+}
+}
+
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 23 filtered out; finished in 0.20s
+
+PROBES-DONE 0

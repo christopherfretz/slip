@@ -1,0 +1,24 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 4.33s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_crossing_block_name_refused_and_pins_movers ... ok
+test move_block_renamed ... ok
+test move_extern_c_inside ... ok
+test move_basis_lookups_recorded_as_consulted ... ok
+test move_braces_from_macro_refused ... ok
+test move_all_stayers_untouched ... ok
+test move_m5_m6_complete_self_contained_cases ... ok
+test move_nested_opening_inside_renamed_untouched ... ok
+test move_nested_form ... ok
+test move_mixed_block_header_renamed ... ok
+test move_readonly_macro_block_name_pins_movers ... ok
+test move_out_of_line_qualifier ... ok
+test move_unnamed_inside ... ok
+test move_two_observers_one_claim ... ok
+test move_owned_macro_block_name_votes ... ok
+test driver_runs_assigned_cases ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.18s
+

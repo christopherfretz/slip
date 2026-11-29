@@ -1,0 +1,37 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 7.29s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_basis_lookups_recorded_as_consulted ... ok
+test move_crossing_block_name_refused_and_pins_movers ... ok
+test move_extern_c_inside ... ok
+test move_m5_m6_complete_self_contained_cases ... ok
+test move_all_stayers_untouched ... ok
+test move_block_renamed ... FAILED
+test move_braces_from_macro_refused ... ok
+test move_mixed_block_header_renamed ... ok
+test move_nested_opening_inside_renamed_untouched ... ok
+test move_out_of_line_qualifier ... ok
+test move_nested_form ... ok
+test move_readonly_macro_block_name_pins_movers ... ok
+test move_unnamed_inside ... ok
+test move_owned_macro_block_name_votes ... ok
+test move_two_observers_one_claim ... ok
+test driver_runs_assigned_cases ... ok
+
+failures:
+
+---- move_block_renamed stdout ----
+
+thread 'move_block_renamed' (60448) panicked at crates/slip_refactor/tests/relocate_blocks.rs:101:30:
+called `Result::unwrap()` on an `Err` value: "reduce: reduce: /build/slip-helper/zz-193/slip_refactor/relocate_blocks.60430.18ec9ee0632c3932/drv-reduce-move-block-renamed-60430/slip-reduce-60430-4-basis: No such file or directory (os error 2)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    move_block_renamed
+
+test result: FAILED. 15 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.70s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_blocks`

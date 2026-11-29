@@ -1,0 +1,73 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-193/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 6.09s
+     Running tests/relocate_blocks.rs (/build/slip-helper/target-rev-193/debug/deps/relocate_blocks-74288e9d12489f73)
+
+running 16 tests
+test move_basis_lookups_recorded_as_consulted ... ok
+test move_extern_c_inside ... ok
+test move_braces_from_macro_refused ... ok
+test driver_runs_assigned_cases ... FAILED
+test move_block_renamed ... FAILED
+test move_crossing_block_name_refused_and_pins_movers ... ok
+test move_all_stayers_untouched ... ok
+test move_m5_m6_complete_self_contained_cases ... FAILED
+test move_mixed_block_header_renamed ... ok
+test move_nested_opening_inside_renamed_untouched ... FAILED
+test move_nested_form ... FAILED
+test move_out_of_line_qualifier ... ok
+test move_readonly_macro_block_name_pins_movers ... ok
+test move_unnamed_inside ... FAILED
+test move_two_observers_one_claim ... ok
+test move_owned_macro_block_name_votes ... ok
+
+failures:
+
+---- driver_runs_assigned_cases stdout ----
+
+thread 'driver_runs_assigned_cases' (81147) panicked at crates/slip_refactor/tests/relocate_blocks.rs:697:54:
+called `Result::unwrap()` on an `Err` value: "reduce: reduce: /build/slip-helper/zz-193/slip_refactor/relocate_blocks.81144.18ec9eb438747fb3/drv-reduce-move-block-renamed-81144/slip-reduce-81144-2-basis: No such file or directory (os error 2)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- move_block_renamed stdout ----
+
+thread 'move_block_renamed' (81150) panicked at crates/slip_refactor/tests/relocate_blocks.rs:103:5:
+assertion `left == right` failed
+  left: Refused
+ right: Accepted
+
+---- move_m5_m6_complete_self_contained_cases stdout ----
+
+thread 'move_m5_m6_complete_self_contained_cases' (81156) panicked at crates/slip_refactor/tests/relocate_blocks.rs:553:5:
+m1-m6-self-contained: FAIL (refusals actual={"refuse(crossing) a.cpp:1:1 pin legacy::(anonymous namespace)::hidden()", "refuse(not_plain) a.cpp:9:19 pin legacy::a::b::nested_fn()", "refuse(not_plain) a.cpp:9:22 pin legacy::a::b::nested_fn()"} != expected={}; post-image differs in a.cpp; edit_set.state=Refused)
+
+---- move_nested_opening_inside_renamed_untouched stdout ----
+
+thread 'move_nested_opening_inside_renamed_untouched' (81196) panicked at crates/slip_refactor/tests/relocate_blocks.rs:392:5:
+nested-inside-untouched: FAIL (refusals actual={"refuse(not_plain) a.cpp:2:11 pin legacy::sub::f()"} != expected={}; post-image differs in a.cpp; edit_set.state=Refused)
+
+---- move_nested_form stdout ----
+
+thread 'move_nested_form' (81195) panicked at crates/slip_refactor/tests/relocate_blocks.rs:117:5:
+assertion `left == right` failed
+  left: Refused
+ right: Accepted
+
+---- move_unnamed_inside stdout ----
+
+thread 'move_unnamed_inside' (81213) panicked at crates/slip_refactor/tests/relocate_blocks.rs:161:5:
+assertion `left == right` failed
+  left: Refused
+ right: Accepted
+
+
+failures:
+    driver_runs_assigned_cases
+    move_block_renamed
+    move_m5_m6_complete_self_contained_cases
+    move_nested_form
+    move_nested_opening_inside_renamed_untouched
+    move_unnamed_inside
+
+test result: FAILED. 10 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_blocks`
