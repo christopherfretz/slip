@@ -1,0 +1,114 @@
+    Finished `test` profile [unoptimized] target(s) in 0.71s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_cli-dc654217c850d3eb)
+     Running unittests src/main.rs (/build/slip-helper/target-rev-206/debug/deps/slip-19fa4db80e564b2b)
+     Running tests/args.rs (/build/slip-helper/target-rev-206/debug/deps/args-000f3f8b890dd529)
+     Running tests/cli.rs (/build/slip-helper/target-rev-206/debug/deps/cli-222991419d0bd553)
+     Running tests/declare.rs (/build/slip-helper/target-rev-206/debug/deps/declare-aae7c15acdc50805)
+     Running tests/identifier_obligation.rs (/build/slip-helper/target-rev-206/debug/deps/identifier_obligation-3652098c68e36ba9)
+     Running tests/image.rs (/build/slip-helper/target-rev-206/debug/deps/image-1902e666779ca0ab)
+     Running tests/locate.rs (/build/slip-helper/target-rev-206/debug/deps/locate-06491aeb011bbc68)
+     Running tests/names_relocation.rs (/build/slip-helper/target-rev-206/debug/deps/names_relocation-a70f0e396aa31eed)
+     Running tests/negatives_cost.rs (/build/slip-helper/target-rev-206/debug/deps/negatives_cost-014e2907059fc069)
+     Running tests/ownership_fold.rs (/build/slip-helper/target-rev-206/debug/deps/ownership_fold-bd8b56672234da1c)
+     Running tests/ownership_observers.rs (/build/slip-helper/target-rev-206/debug/deps/ownership_observers-8af4b647826899ae)
+     Running tests/pitfalls.rs (/build/slip-helper/target-rev-206/debug/deps/pitfalls-011d5cf72ca8c1f8)
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-206/debug/deps/rebuilt-8eaa3ee4d5089237)
+     Running tests/rename.rs (/build/slip-helper/target-rev-206/debug/deps/rename-540c23bf60524d79)
+     Running tests/stages.rs (/build/slip-helper/target-rev-206/debug/deps/stages-1c7f50d9d00c19d4)
+     Running tests/tasks.rs (/build/slip-helper/target-rev-206/debug/deps/tasks-b5db43be530bad05)
+     Running tests/verify.rs (/build/slip-helper/target-rev-206/debug/deps/verify-0b61488b0ef659ea)
+     Running tests/verify_job.rs (/build/slip-helper/target-rev-206/debug/deps/verify_job-653b7948e631dcef)
+     Running tests/verify_overlay.rs (/build/slip-helper/target-rev-206/debug/deps/verify_overlay-751fd0aa4c1ed01d)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_digest-ba9c4abacac9056b)
+     Running tests/api_keys.rs (/build/slip-helper/target-rev-206/debug/deps/api_keys-40faf5c0486a5623)
+     Running tests/demand.rs (/build/slip-helper/target-rev-206/debug/deps/demand-449aeb316d1744fe)
+     Running tests/determinism.rs (/build/slip-helper/target-rev-206/debug/deps/determinism-0507ad06cf93b39e)
+     Running tests/differ.rs (/build/slip-helper/target-rev-206/debug/deps/differ-ef7ebc1d8f5c005b)
+     Running tests/dynamic_exception_cxx14.rs (/build/slip-helper/target-rev-206/debug/deps/dynamic_exception_cxx14-5278acf2fd79610b)
+     Running tests/emitted.rs (/build/slip-helper/target-rev-206/debug/deps/emitted-c48ef0ed815a0d85)
+     Running tests/equal.rs (/build/slip-helper/target-rev-206/debug/deps/equal-0fa304e401f618fd)
+     Running tests/expr_chains.rs (/build/slip-helper/target-rev-206/debug/deps/expr_chains-a52dd300e31d1ae4)
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-206/debug/deps/indeterminate-de2dcd0f191680d4)
+     Running tests/inert.rs (/build/slip-helper/target-rev-206/debug/deps/inert-bff214e083096512)
+     Running tests/ledger_facts.rs (/build/slip-helper/target-rev-206/debug/deps/ledger_facts-37c659b0979d0318)
+     Running tests/local_chains.rs (/build/slip-helper/target-rev-206/debug/deps/local_chains-9afe5a29c9c65ab2)
+     Running tests/map.rs (/build/slip-helper/target-rev-206/debug/deps/map-78e5d8ab8fc0098a)
+     Running tests/names.rs (/build/slip-helper/target-rev-206/debug/deps/names-68aa4cc5269b55ba)
+     Running tests/ns_found.rs (/build/slip-helper/target-rev-206/debug/deps/ns_found-3681ecd8c84bd508)
+     Running tests/ns_holds_order.rs (/build/slip-helper/target-rev-206/debug/deps/ns_holds_order-7524f825e52ffa94)
+     Running tests/ns_views_order.rs (/build/slip-helper/target-rev-206/debug/deps/ns_views_order-904fb1162d688ead)
+     Running tests/one_spelling.rs (/build/slip-helper/target-rev-206/debug/deps/one_spelling-06d3aab052b80a89)
+     Running tests/operands.rs (/build/slip-helper/target-rev-206/debug/deps/operands-8141a4c14854cb99)
+     Running tests/records.rs (/build/slip-helper/target-rev-206/debug/deps/records-ee7d9831ff7c154d)
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-206/debug/deps/relaxed-086fb1184e3b06f7)
+     Running tests/resolved.rs (/build/slip-helper/target-rev-206/debug/deps/resolved-3dfd5cad78d6c097)
+     Running tests/rule_use.rs (/build/slip-helper/target-rev-206/debug/deps/rule_use-0e213a5123101b49)
+     Running tests/rules.rs (/build/slip-helper/target-rev-206/debug/deps/rules-1ae60179a28a6a87)
+     Running tests/runner.rs (/build/slip-helper/target-rev-206/debug/deps/runner-9b28d53255d75fb7)
+     Running tests/spelling.rs (/build/slip-helper/target-rev-206/debug/deps/spelling-b51dfdeef66dfb3e)
+     Running tests/stmt_chains.rs (/build/slip-helper/target-rev-206/debug/deps/stmt_chains-372f8e068759ae60)
+     Running tests/tables.rs (/build/slip-helper/target-rev-206/debug/deps/tables-b1a3ff1ffe1a87b5)
+     Running tests/trace.rs (/build/slip-helper/target-rev-206/debug/deps/trace-a688eeadd4472dc7)
+     Running tests/written_on_off.rs (/build/slip-helper/target-rev-206/debug/deps/written_on_off-bd0cc0612b7dd800)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_kiln-0dca93ffdd435832)
+     Running tests/check.rs (/build/slip-helper/target-rev-206/debug/deps/check-0fced6900d60f56e)
+     Running tests/lookups.rs (/build/slip-helper/target-rev-206/debug/deps/lookups-d0f3dd11bf9de090)
+     Running tests/one_spelling.rs (/build/slip-helper/target-rev-206/debug/deps/one_spelling-bf92f868767adb71)
+     Running tests/overlay.rs (/build/slip-helper/target-rev-206/debug/deps/overlay-6136b01b1ab63096)
+     Running tests/parse.rs (/build/slip-helper/target-rev-206/debug/deps/parse-ba6173d9fcfce890)
+     Running tests/ranges.rs (/build/slip-helper/target-rev-206/debug/deps/ranges-f01e4bd454d16e9b)
+     Running tests/scan.rs (/build/slip-helper/target-rev-206/debug/deps/scan-08fa41a9a7055ef5)
+     Running tests/session.rs (/build/slip-helper/target-rev-206/debug/deps/session-3d1deeb35b3eec1c)
+     Running tests/sites.rs (/build/slip-helper/target-rev-206/debug/deps/sites-d088cc6f88bee3b1)
+     Running tests/snippet.rs (/build/slip-helper/target-rev-206/debug/deps/snippet-463b0762ea96e830)
+     Running tests/written.rs (/build/slip-helper/target-rev-206/debug/deps/written-b15e4aa4569eedb5)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_refactor-7fc8d5e3b00accf1)
+     Running tests/rename.rs (/build/slip-helper/target-rev-206/debug/deps/rename-7d877e000ed4d70c)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_script-33f80afe5b4dceac)
+     Running tests/api.rs (/build/slip-helper/target-rev-206/debug/deps/api-a3a6c1a207be6ac2)
+     Running tests/budgets.rs (/build/slip-helper/target-rev-206/debug/deps/budgets-aa42933fa561b80c)
+     Running tests/contexts.rs (/build/slip-helper/target-rev-206/debug/deps/contexts-dcc66f0a4861536f)
+     Running tests/demo.rs (/build/slip-helper/target-rev-206/debug/deps/demo-054da5f6c48aca7e)
+     Running tests/effects.rs (/build/slip-helper/target-rev-206/debug/deps/effects-87bba853cabce644)
+     Running tests/entry.rs (/build/slip-helper/target-rev-206/debug/deps/entry-e5e18e561b8cc6a3)
+     Running tests/examples.rs (/build/slip-helper/target-rev-206/debug/deps/examples-61a3c20a5ab8ade5)
+     Running tests/header.rs (/build/slip-helper/target-rev-206/debug/deps/header-cc66bae1eaf44105)
+     Running tests/identity.rs (/build/slip-helper/target-rev-206/debug/deps/identity-5c0a2ff25745718d)
+     Running tests/isolation.rs (/build/slip-helper/target-rev-206/debug/deps/isolation-6e1962f1d676e10a)
+     Running tests/script_runner.rs (/build/slip-helper/target-rev-206/debug/deps/script_runner-97309fa606e382a2)
+     Running tests/stack.rs (/build/slip-helper/target-rev-206/debug/deps/stack-30a01118117df839)
+     Running tests/subject_calls.rs (/build/slip-helper/target-rev-206/debug/deps/subject_calls-259e935a1bb64f03)
+     Running tests/subject_entities.rs (/build/slip-helper/target-rev-206/debug/deps/subject_entities-fa0796643827b63a)
+     Running tests/subject_keys.rs (/build/slip-helper/target-rev-206/debug/deps/subject_keys-6f4c9b462b6a6156)
+     Running tests/subject_references.rs (/build/slip-helper/target-rev-206/debug/deps/subject_references-49e346f1ca588516)
+     Running tests/wire.rs (/build/slip-helper/target-rev-206/debug/deps/wire-6b8503b630eb8208)
+   Doc-tests slip_cli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_digest
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_kiln
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_refactor
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_script
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

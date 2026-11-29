@@ -1,0 +1,155 @@
+    Finished `test` profile [unoptimized] target(s) in 0.17s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_apply-4a44d286affa9450)
+     Running tests/compose.rs (/build/slip-helper/target-rev-206/debug/deps/compose-be352873c3af1cc1)
+     Running tests/patch.rs (/build/slip-helper/target-rev-206/debug/deps/patch-4e099eb35c36b594)
+     Running tests/splice.rs (/build/slip-helper/target-rev-206/debug/deps/splice-f588bad988388bff)
+     Running tests/write.rs (/build/slip-helper/target-rev-206/debug/deps/write-34a9f2060b39a94c)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_cdb-76d4eae112caf7da)
+     Running tests/check.rs (/build/slip-helper/target-rev-206/debug/deps/check-c9ce49c8cc42cbc5)
+     Running tests/database.rs (/build/slip-helper/target-rev-206/debug/deps/database-6bfe0bb99aaceed4)
+     Running tests/normalise.rs (/build/slip-helper/target-rev-206/debug/deps/normalise-0506da8b85da7bf7)
+     Running tests/one_spelling.rs (/build/slip-helper/target-rev-206/debug/deps/one_spelling-5b2147a6f2704335)
+     Running tests/plan.rs (/build/slip-helper/target-rev-206/debug/deps/plan-e6d801e45ed9c5aa)
+     Running tests/split.rs (/build/slip-helper/target-rev-206/debug/deps/split-8ab2db257d69b8b9)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_exec-1155a89cdebd133a)
+     Running tests/admission.rs (/build/slip-helper/target-rev-206/debug/deps/admission-3cc779a4b93bd88a)
+     Running tests/jobserver.rs (/build/slip-helper/target-rev-206/debug/deps/jobserver-b75600471a97960f)
+     Running tests/objects.rs (/build/slip-helper/target-rev-206/debug/deps/objects-e613a41b928e4ec8)
+     Running tests/pool.rs (/build/slip-helper/target-rev-206/debug/deps/pool-e4a953b4ea71c562)
+     Running tests/process.rs (/build/slip-helper/target-rev-206/debug/deps/process-0f719fb768c2a0ae)
+     Running tests/signals.rs (/build/slip-helper/target-rev-206/debug/deps/signals-6ecb6a09c0c9ae84)
+     Running tests/store.rs (/build/slip-helper/target-rev-206/debug/deps/store-06a9c7e9c72ba801)
+     Running tests/worker.rs (/build/slip-helper/target-rev-206/debug/deps/worker-ea8633b234b29ef0)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_model-7cbbf94cfa49bb05)
+     Running tests/blake3.rs (/build/slip-helper/target-rev-206/debug/deps/blake3-353744d34cb1b53f)
+     Running tests/container.rs (/build/slip-helper/target-rev-206/debug/deps/container-c71570216f6dc006)
+     Running tests/declared.rs (/build/slip-helper/target-rev-206/debug/deps/declared-168c5fd15f1141f8)
+     Running tests/edits.rs (/build/slip-helper/target-rev-206/debug/deps/edits-09d0e51cbf12a723)
+     Running tests/edits_properties.rs (/build/slip-helper/target-rev-206/debug/deps/edits_properties-9fbd647425b956d7)
+     Running tests/editset.rs (/build/slip-helper/target-rev-206/debug/deps/editset-ef34563f15842695)
+     Running tests/editset_properties.rs (/build/slip-helper/target-rev-206/debug/deps/editset_properties-f7635745b647fe9e)
+     Running tests/formats.rs (/build/slip-helper/target-rev-206/debug/deps/formats-e2cb790252e31bf5)
+     Running tests/found.rs (/build/slip-helper/target-rev-206/debug/deps/found-71cb5dddc8bc87cb)
+     Running tests/json.rs (/build/slip-helper/target-rev-206/debug/deps/json-d95161c86bdff134)
+     Running tests/keys.rs (/build/slip-helper/target-rev-206/debug/deps/keys-c44f780c3d825775)
+     Running tests/landings.rs (/build/slip-helper/target-rev-206/debug/deps/landings-964ca034b96e6f97)
+     Running tests/negatives.rs (/build/slip-helper/target-rev-206/debug/deps/negatives-f3169ad561cf80bc)
+     Running tests/ownership.rs (/build/slip-helper/target-rev-206/debug/deps/ownership-81ad510c258699bb)
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-206/debug/deps/relaxed-a3385fc7c94eaf18)
+     Running tests/sections.rs (/build/slip-helper/target-rev-206/debug/deps/sections-8be6d97cbd0f35fe)
+     Running tests/token_use.rs (/build/slip-helper/target-rev-206/debug/deps/token_use-a85f150427e1997b)
+     Running tests/watched_rows.rs (/build/slip-helper/target-rev-206/debug/deps/watched_rows-70cff938e49754af)
+     Running tests/wire.rs (/build/slip-helper/target-rev-206/debug/deps/wire-92c36fd5cd5def9b)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_reduce-f4492ad17e26be5c)
+     Running tests/groups.rs (/build/slip-helper/target-rev-206/debug/deps/groups-b6fff362dac21e63)
+     Running tests/memory.rs (/build/slip-helper/target-rev-206/debug/deps/memory-bddb317e9508d7c7)
+     Running tests/order.rs (/build/slip-helper/target-rev-206/debug/deps/order-97e0fbe1d5f58d42)
+     Running tests/pieces.rs (/build/slip-helper/target-rev-206/debug/deps/pieces-5dec85cd27f5940a)
+     Running tests/reduce.rs (/build/slip-helper/target-rev-206/debug/deps/reduce-70203c846fd25a54)
+     Running tests/window.rs (/build/slip-helper/target-rev-206/debug/deps/window-d8d26dd756f19109)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_spelling-4a4e8d2517800cb3)
+     Running tests/disk.rs (/build/slip-helper/target-rev-206/debug/deps/disk-a36f4e3f2c74f7e6)
+     Running tests/walk.rs (/build/slip-helper/target-rev-206/debug/deps/walk-66dcceb7e087fa2b)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/slip_verify-d0b09948df4f2fc8)
+     Running tests/agreement.rs (/build/slip-helper/target-rev-206/debug/deps/agreement-11064caa343c495f)
+     Running tests/compare.rs (/build/slip-helper/target-rev-206/debug/deps/compare-a19c9548d4a96836)
+     Running tests/conclude.rs (/build/slip-helper/target-rev-206/debug/deps/conclude-d279cd831d25a030)
+     Running tests/groups.rs (/build/slip-helper/target-rev-206/debug/deps/groups-407be96177c880b7)
+     Running tests/ownership.rs (/build/slip-helper/target-rev-206/debug/deps/ownership-5ec7c1aab6ec6ef0)
+     Running tests/rebuilt.rs (/build/slip-helper/target-rev-206/debug/deps/rebuilt-8e03e66a8973bc6b)
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-206/debug/deps/relaxed-b2747b7677b16a92)
+     Running tests/run.rs (/build/slip-helper/target-rev-206/debug/deps/run-e203a683e1b7c2ff)
+     Running tests/spelling.rs (/build/slip-helper/target-rev-206/debug/deps/spelling-091b6032c818b723)
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/xtask-0c210e2133a0f727)
+
+running 18 tests
+test api_table::tests::blocks_are_found ... ok
+test api_table::tests::numbers_compare_as_numbers ... ok
+test api_table::tests::rows_are_filtered_and_ordered ... ok
+test corpus::build_tree::tests::counts_database_entries ... ok
+test census::tests::inputs_current_rejects_missing_inputs_even_when_negatives_present ... ok
+test corpus::build_tree::tests::outputs_of_a_target ... ok
+test corpus::rename::tests::df_output ... ok
+test corpus::rename::tests::judge_accept_prefers_crashed_side_diagnostic ... ok
+test corpus::rename::tests::judge_accept_rejects_abnormal_exits ... ok
+test corpus::rename::tests::target_names ... ok
+test lint::api_tests::tests::headings_give_their_numbers ... ok
+test lint::api_tests::tests::the_spec_line_is_read_from_the_header_block_only ... ok
+test lint::crates::tests::dependency_tables ... ok
+test lint::crates::tests::globs ... ok
+test lint::manifest::tests::reads_tables_entries_and_arrays ... ok
+test lint::rust_tokens::tests::lines ... ok
+test lint::rust_tokens::tests::skips_comments_and_literals ... ok
+test api_table::tests::the_landed_tables_are_current ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running unittests src/bin/fake-slip.rs (/build/slip-helper/target-rev-206/debug/deps/fake_slip-2197d23a8ca1b257)
+     Running unittests src/main.rs (/build/slip-helper/target-rev-206/debug/deps/xtask-bb0cfdd9a5e02c7b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/census.rs (/build/slip-helper/target-rev-206/debug/deps/census-f4357daf04891936)
+     Running tests/ci.rs (/build/slip-helper/target-rev-206/debug/deps/ci-d74a763a2120d91a)
+     Running tests/corpus.rs (/build/slip-helper/target-rev-206/debug/deps/corpus-c2d67d318f78e471)
+     Running tests/corpus_rename.rs (/build/slip-helper/target-rev-206/debug/deps/corpus_rename-256d8addcd485ffc)
+     Running tests/demo.rs (/build/slip-helper/target-rev-206/debug/deps/demo-34a57bd64b08ac15)
+     Running tests/fscheck.rs (/build/slip-helper/target-rev-206/debug/deps/fscheck-07593a9589c522ee)
+     Running tests/invariants.rs (/build/slip-helper/target-rev-206/debug/deps/invariants-80b72f2766f62585)
+     Running tests/jobserver.rs (/build/slip-helper/target-rev-206/debug/deps/jobserver-5b28dd2497e5bbdb)
+     Running tests/lint.rs (/build/slip-helper/target-rev-206/debug/deps/lint-4ac890873a4d1b7b)
+     Running tests/perf.rs (/build/slip-helper/target-rev-206/debug/deps/perf-57fb902d062d07eb)
+     Running tests/test_runner.rs (/build/slip-helper/target-rev-206/debug/deps/test_runner-6cf456102ad39eef)
+     Running tests/transform.rs (/build/slip-helper/target-rev-206/debug/deps/transform-5dcde8d0fcbfc1e7)
+     Running tests/wp.rs (/build/slip-helper/target-rev-206/debug/deps/wp-dfd8c65d4ed7aebb)
+     Running tests/zz_probe.rs (/build/slip-helper/target-rev-206/debug/deps/zz_probe-922d936e4ccf3b45)
+   Doc-tests slip_apply
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_cdb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_exec
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_model
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_reduce
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_spelling
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests slip_verify
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests xtask
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

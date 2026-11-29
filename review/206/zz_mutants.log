@@ -1,0 +1,11 @@
+M1: exit=101 failed_tests=['test wp206_verdict_is_order_independent_and_times_file_works ... FAILED', 'test wp206_failing_binary_fails_step_and_runs_remaining ... FAILED', 'test wp206_scheduler_respects_max_concurrency_and_jobserver_tokens ... FAILED'] compile_errors=[]
+M2: exit=101 failed_tests=['test wp206_scheduler_respects_max_concurrency_and_jobserver_tokens ... FAILED'] compile_errors=[]
+M4: exit=101 failed_tests=['test s2_binary_runs_cargo_steps ... FAILED', 'test wp206_doc_tests_are_run_and_failure_fails_step ... FAILED', 'test s2_full_gate_order ... FAILED'] compile_errors=[]
+M5: exit=101 failed_tests=['test wp206_signal_killed_binary_fails_step_and_names_signal ... FAILED'] compile_errors=[]
+M6: exit=0 failed_tests=[] compile_errors=[]
+M7: exit=101 failed_tests=['test wp206_artifact_parser_picks_exact_test_executables ... FAILED'] compile_errors=[]
+M8: exit=0 failed_tests=[] compile_errors=[]
+M10: exit=0 failed_tests=[] compile_errors=[]
+M12: exit=0 failed_tests=[] compile_errors=[]
+M13: exit=0 failed_tests=[] compile_errors=[]
+MUTANTS DONE

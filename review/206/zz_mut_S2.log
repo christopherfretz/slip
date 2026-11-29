@@ -1,0 +1,60 @@
+
+running 1 test
+test driver::tests::a_tripped_guard_is_seen_before_a_run_and_retires ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.52s
+
+warning: unreachable statement
+   --> crates/slip_script/src/driver.rs:363:58
+    |
+363 |               return Err(LoadError::Compile { rendered }); return Err(LoadError::Host {
+    |  _____________-------------------------------------------__^
+    | |             |
+    | |             any code following this expression is unreachable
+364 | |                 message: "Kiln's stack guard tripped while compiling the transform: the host's \
+365 | |                           thread has too little stack for it, which is the host's limit and \
+366 | |                           not an error of the transform"
+367 | |                     .to_owned(),
+368 | |                 rendered,
+369 | |             });
+    | |_______________^ unreachable statement
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_script` (lib) generated 1 warning
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_script)
+    Finished `test` profile [unoptimized] target(s) in 3.55s
+     Running tests/stack.rs (/build/slip-helper/target-rev-206/debug/deps/stack-30a01118117df839)
+
+running 5 tests
+test measure ... ignored, a measure
+test s12_a_trip_at_load_is_the_hosts_limit ... FAILED
+test s2_5_rule5_a_trip_in_a_run_is_a_host_failure_and_retires ... ok
+test s2_5_rule5_constexpr_calls_reach_the_depth_budget ... ok
+test s2_5_rule5_each_recursion_reaches_kilns_limit_before_the_guard ... ok
+
+failures:
+
+---- s12_a_trip_at_load_is_the_hosts_limit stdout ----
+
+thread 's12_a_trip_at_load_is_the_hosts_limit' (96767) panicked at crates/slip_script/tests/stack.rs:201:5:
+assertion `left == right` failed: transform-compile:
+In file included from /build/slip-helper/test/slip_script/stack.96755.18ec732f53b71007/driver-96755-1-load_trip/load_trip.cpp:1:
+In file included from /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/resource/include/slip/meta.h:23:
+/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/resource/include/slip/__intrinsics.h:25:1: fatal error: kiln: stack exhausted during parsing; reduce nesting or raise -fkiln-stack-size
+   25 | namespace slip::__l0 {
+      | ^
+1 error generated.
+kiln: error: cannot open an evaluation session: the translation unit has 1 error(s)
+
+  left: "transform-compile"
+ right: "host-failure"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s12_a_trip_at_load_is_the_hosts_limit
+
+test result: FAILED. 3 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.72s
+
+error: test failed, to rerun pass `-p slip_script --test stack`

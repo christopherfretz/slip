@@ -1,0 +1,357 @@
+   Compiling xtask v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/xtask)
+    Finished `test` profile [unoptimized] target(s) in 7.76s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-206/debug/deps/xtask-0c210e2133a0f727)
+
+running 18 tests
+test api_table::tests::blocks_are_found ... ok
+test api_table::tests::rows_are_filtered_and_ordered ... ok
+test api_table::tests::numbers_compare_as_numbers ... ok
+test corpus::build_tree::tests::counts_database_entries ... ok
+test corpus::build_tree::tests::outputs_of_a_target ... ok
+test census::tests::inputs_current_rejects_missing_inputs_even_when_negatives_present ... ok
+test corpus::rename::tests::df_output ... ok
+test corpus::rename::tests::judge_accept_prefers_crashed_side_diagnostic ... ok
+test corpus::rename::tests::judge_accept_rejects_abnormal_exits ... ok
+test corpus::rename::tests::target_names ... ok
+test lint::api_tests::tests::headings_give_their_numbers ... ok
+test lint::api_tests::tests::the_spec_line_is_read_from_the_header_block_only ... ok
+test lint::crates::tests::dependency_tables ... ok
+test lint::crates::tests::globs ... ok
+test lint::manifest::tests::reads_tables_entries_and_arrays ... ok
+test lint::rust_tokens::tests::lines ... ok
+test lint::rust_tokens::tests::skips_comments_and_literals ... ok
+test api_table::tests::the_landed_tables_are_current ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running unittests src/bin/fake-slip.rs (/build/slip-helper/target-rev-206/debug/deps/fake_slip-2197d23a8ca1b257)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (/build/slip-helper/target-rev-206/debug/deps/xtask-bb0cfdd9a5e02c7b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/census.rs (/build/slip-helper/target-rev-206/debug/deps/census-f4357daf04891936)
+
+running 13 tests
+test s9_5_is_clean_guards_and_counter_edge_cases ... ok
+test s9_5_reuse_kiln_pin_invalidation ... ok
+test s9_5_summarize_causes_and_non_ok ... ok
+test s9_5_reuse_rejects_foreign_newer_run ... ok
+test s9_5_clean_and_reuse_rule ... ok
+test s9_5_unparsed_clean_and_not_ok_statuses ... ok
+test s9_5_usage_errors ... ok
+test s9_5_unparsed_and_no_digests_end_to_end ... ok
+test s9_5_store_deletion_guard ... ok
+test s9_5_selection_default_store_and_omitted_count ... ok
+test s9_5_stand_in_counters_non_ok_selection_and_exit_codes ... ok
+test s9_5_reuse_negative_inputs_and_missing_sections ... ok
+test s9_5_reuse_invalidation_rules ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+
+     Running tests/ci.rs (/build/slip-helper/target-rev-206/debug/deps/ci-d74a763a2120d91a)
+
+running 13 tests
+test s2_parse_selects_steps_in_gate_order ... ok
+test s2_lint_step_fails_on_violations ... ok
+test s2_missing_cargo_fails_the_step ... ok
+test s2_transform_step_without_tests ... ok
+test s2_failure_stops_the_gate ... ok
+test s2_clang_lint_step ... ok
+test s2_transform_step_with_a_test ... ok
+test wp090_the_gate_never_blesses ... ok
+test s2_usage_errors ... ok
+test wp206_doc_tests_are_run_and_failure_fails_step ... ok
+test s2_binary_runs_cargo_steps ... ok
+test s2_keep_going ... ok
+test s2_full_gate_order ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+     Running tests/corpus.rs (/build/slip-helper/target-rev-206/debug/deps/corpus-c2d67d318f78e471)
+
+running 11 tests
+test corpus_root_and_layout ... ok
+test parses_a_row_and_its_kiln_pin ... ok
+test missing_tool_message ... ok
+test rejects_malformed_rows ... ok
+test the_committed_llvm_row ... ok
+test lock ... ok
+test path_command_and_usage ... ok
+test generated_check ... ok
+test fetch_of_a_missing_tag ... ok
+test stamps_make_steps_idempotent ... ok
+test fetch_and_configure_a_local_project ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.72s
+
+     Running tests/corpus_rename.rs (/build/slip-helper/target-rev-206/debug/deps/corpus_rename-256d8addcd485ffc)
+
+running 26 tests
+test copy_and_compare ... ok
+test s6_5_accept_refuses_a_plan_under_another_id ... ok
+test s6_5_back_checks_database ... ok
+test s6_5_coverage_lists_at_most_ten ... ok
+test s6_5_counters_compared ... ok
+test s6_5_coverage_expected_parsed_or_changed ... ok
+test s6_5_coverage_ok ... ok
+test s6_5_coverage_store_failure_paths ... ok
+test s6_5_exact_differences ... ok
+test s6_5_coverage_excluded ... ok
+test s6_5_determinism_fails ... ok
+test s6_5_not_plain_at_macro ... ok
+test s6_5_coverage_unexpected_not_ok ... ok
+test s6_5_expect_refused ... ok
+test s6_5_preflight_database_before_census ... ok
+test s6_5_accept ... ok
+test s6_5_preflight_database_entries ... ok
+test s6_5_usage ... ok
+test s6_5_preflight_database_edge_cases ... ok
+test s6_5_result_file ... ok
+test s6_5_verified_without_a_patch ... ok
+test s6_5_accept_removes_accept_tmp ... ok
+test s6_5_failing_check_keeps_the_copy ... ok
+test s6_5_rename_verifies ... ok
+test s6_5_census_gate ... ok
+test s6_5_accept_crash_is_not_rejection ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.33s
+
+     Running tests/demo.rs (/build/slip-helper/target-rev-206/debug/deps/demo-34a57bd64b08ac15)
+
+running 24 tests
+test s10_1_edit_errors ... ok
+test s10_1_demo_toml ... ok
+test s10_1_plan_edit_errors ... ok
+test clean_is_never_printed_as_verified ... ok
+test missing_fails_the_demo ... ok
+test s10_3_different ... ok
+test s10_3_missed_when_verified ... ok
+test not_parsed_is_error ... ok
+test s10_3_found ... ok
+test blocked_needs_the_indeterminate_flag ... ok
+test s10_3_partly_no_place ... ok
+test s10_5_indeterminate_units ... ok
+test s10_3_verified ... ok
+test s11_3_build_tree ... ok
+test s11_3_read_back_finds_a_difference ... ok
+test s11_3_written_names_never_linked ... ok
+test wrong_place_fails_the_demo ... ok
+test s10_usage_and_errors ... ok
+test s10_1_expect ... ok
+test s10_1_edit_forms ... ok
+test an_edit_through_a_link_is_an_error ... ok
+test s10_3_ok ... ok
+test s10_3_failed ... ok
+test s10_3_partial_table ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/fscheck.rs (/build/slip-helper/target-rev-206/debug/deps/fscheck-07593a9589c522ee)
+
+running 6 tests
+test s11_2_parse ... ok
+test s11_2_no_directory ... ok
+test s11_2_a_wrong_read_fails_a_relied_row ... ok
+test s11_2_create_new_xproc ... ok
+test s11_2_rows_run ... ok
+test s11_5_inode_stable ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.00s
+
+     Running tests/invariants.rs (/build/slip-helper/target-rev-206/debug/deps/invariants-80b72f2766f62585)
+
+running 26 tests
+test s9_1_equal ... ok
+test s9_1_last_entry ... ok
+test s9_1_failed ... ok
+test s9_1_different ... ok
+test s9_1_store_shard_not_the_runs ... ok
+test s9_1_fifty_lines ... ok
+test s9_1_render ... ok
+test s9_1_missing_observer ... ok
+test s9_2_no_map_ok ... ok
+test s9_2_not_map_ok ... ok
+test s9_2_each_state ... ok
+test s9_2_report_encodings ... ok
+test s9_2_verified ... ok
+test s9_find_slip ... ok
+test s9_2_report_errors ... ok
+test s9_remove_tree ... ok
+test s9_not_configured ... ok
+test s9_2_render ... ok
+test s9_run_and_line ... ok
+test s9_usage ... ok
+test s9_slip_exits_3 ... ok
+test s9_1_command_fails ... ok
+test s9_1_command_holds ... ok
+test s9_2_command ... ok
+test s9_2_command_fails ... ok
+test s9_1_command_errors ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/jobserver.rs (/build/slip-helper/target-rev-206/debug/deps/jobserver-5b28dd2497e5bbdb)
+
+running 13 tests
+test bad_n ... ok
+test fifo_default_is_resolved_not_opened ... ok
+test n_precedence ... ok
+test missing_path_and_regular_file ... ok
+test refill_of_a_full_pool_adds_nothing ... ok
+test usage_errors ... ok
+test refill_tops_up_a_short_pool ... ok
+test refill_of_a_pool_above_n_leaves_it ... ok
+test status_counts_and_leaves_the_tokens ... ok
+test status_of_an_empty_pool ... ok
+test refill_takes_n_from_slip_jobs_then_8 ... ok
+test fifo_precedence ... ok
+test through_the_executable ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/lint.rs (/build/slip-helper/target-rev-206/debug/deps/lint-4ac890873a4d1b7b)
+
+running 22 tests
+test s3_dependencies_without_kiln_lock ... ok
+test s3_fixture_passes_every_lint ... ok
+test s3_dependencies ... ok
+test s3_forbid_unsafe ... ok
+test s3_doc_links ... ok
+test s3_binary_reports_and_exits_1 ... ok
+test s3_kiln_boundary_dependents ... ok
+test s3_kiln_boundary_kiln_crates ... ok
+test s3_local_paths_are_not_prefixes_inside_paths ... ok
+test s3_landed ... ok
+test s3_spec_index_missing_table ... ok
+test s3_local_paths ... ok
+test s3_kiln_boundary_kiln_modules ... ok
+test s3_spec_index ... ok
+test s3_kiln_boundary_only_members ... ok
+test s3_real_path ... ok
+test s3_wp ... ok
+test s3_spec_shape ... ok
+test s3_violations_follow_the_table_order ... ok
+test s3_swallowed_result ... ok
+test wp090_api_tests ... ok
+test s3_reads_tracked_files_in_a_checkout ... ok
+
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/perf.rs (/build/slip-helper/target-rev-206/debug/deps/perf-57fb902d062d07eb)
+
+running 26 tests
+test check_tools_and_measured_are_informational ... ok
+test measured_leaves_out_incomplete_and_unknown ... ok
+test measured_over_job_counts ... ok
+test parse_run_path_good ... ok
+test parse_run_path_malformed ... ok
+test percentile_nearest_rank ... ok
+test check_counter_differences ... ok
+test counters_every_row ... ok
+test counters_overflow_and_collision ... ok
+test counters_missing_shard ... ok
+test check_through_run ... ok
+test check_rejects_malformed_baselines ... ok
+test seconds_rounding ... ok
+test check_different_pin ... ok
+test summarize_cancelled ... ok
+test record_disagreeing_with_its_path ... ok
+test record_golden ... ok
+test record_refuses_partial_coverage ... ok
+test record_observer_not_in_plan ... ok
+test record_then_check_is_ok ... ok
+test shard_of_another_observer_or_invalid ... ok
+test summarize_full ... ok
+test summarize_edges ... ok
+test summarize_two_records_through_the_executable ... ok
+test unknown_corpus_and_unreadable_record_exit_1 ... ok
+test usage_errors_exit_2 ... ok
+
+test result: ok. 26 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/test_runner.rs (/build/slip-helper/target-rev-206/debug/deps/test_runner-6cf456102ad39eef)
+
+running 6 tests
+test wp206_artifact_parser_picks_exact_test_executables ... ok
+test wp206_signal_killed_binary_fails_step_and_names_signal ... ok
+test wp206_runner_wrapper_wraps_test_binaries ... ok
+test wp206_verdict_is_order_independent_and_times_file_works ... ok
+test wp206_failing_binary_fails_step_and_runs_remaining ... ok
+test wp206_scheduler_respects_max_concurrency_and_jobserver_tokens ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.01s
+
+     Running tests/transform.rs (/build/slip-helper/target-rev-206/debug/deps/transform-5dcde8d0fcbfc1e7)
+
+running 45 tests
+test s11_5_work_base ... ok
+test s6_2_post_errors ... ok
+test s6_2_require_case_insensitive ... ok
+test s6_2_parse_every_directive ... ok
+test s6_2_parse_defaults ... ok
+test s6_2_migrate_area_why_and_policy ... ok
+test s6_3_discovery ... ok
+test s6_2_parse_malformed ... ok
+test s6_3_normalisation ... ok
+test s6_3_missing_command_xfail ... ok
+test s6_3_output_structure ... ok
+test s6_3_permission_table ... ok
+test s6_3_directives_reach_the_command_lines ... ok
+test s11_5_work_directories_under_slip_test_root ... ok
+test s6_2_symlink_directive ... ok
+test s6_3_a_run_that_writes_nothing ... ok
+test s6_3_usage ... ok
+test s6_3_passing_test_and_its_command_lines ... ok
+test s6_3_usage_and_input ... ok
+test s6_3_work_directory ... ok
+test s6_3_writes_outside_the_tree ... ok
+test s6_3_write_without_permission ... ok
+test s6_3_each_difference_fails ... ok
+test s6_3_the_records_are_of_the_tree ... ok
+test s6_3_bless ... ok
+test s6_4_find_clang ... ok
+test s6_3_the_store_is_the_output ... ok
+test s6_4_clang_tmp_isolated_and_crash_reported ... ok
+test s6_4_back ... ok
+test s6_4_mutation_sample ... ok
+test s6_4_mutation_shapes ... ok
+test s6_3_the_command ... ok
+test s6_4_mutation_passes ... ok
+test s6_killed ... ok
+test s6_4_clang ... ok
+test s6_4_determinism ... ok
+test s6_4_mutation_runs_for_verified_results_only ... ok
+test s6_4_mutation_single_edit ... ok
+test s6_xfail ... ok
+test wp177_fr1_migrate_expect_bless_no_clang_and_stderr ... ok
+test s6_4_verify ... ok
+test s6_4_clang_lint ... ok
+test s6_timeout_without_a_kill_program ... ok
+test s6_4_mutation_failures ... ok
+test s6_timeout ... ok
+
+test result: ok. 45 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+
+     Running tests/wp.rs (/build/slip-helper/target-rev-206/debug/deps/wp-dfd8c65d4ed7aebb)
+
+running 4 tests
+test s4_malformed_file_is_an_error ... ok
+test s4_ready ... ok
+test s4_table_ordered_by_id ... ok
+test s4_binary ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+   Doc-tests xtask
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

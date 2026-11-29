@@ -1,0 +1,23 @@
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_kiln)
+    Finished `test` profile [unoptimized] target(s) in 4.19s
+     Running tests/ranges.rs (/build/slip-helper/target-rev-206/debug/deps/ranges-f01e4bd454d16e9b)
+
+running 1 test
+test s5_4_test4_property_over_digest_pair_tests_shards_cover_all has been running for over 60 seconds
+test s5_4_test4_property_over_digest_pair_tests_shards_cover_all ... FAILED
+
+failures:
+
+---- s5_4_test4_property_over_digest_pair_tests_shards_cover_all stdout ----
+
+thread 's5_4_test4_property_over_digest_pair_tests_shards_cover_all' (34552) panicked at crates/slip_kiln/tests/ranges.rs:1968:13:
+snippet `demand/_/friend-template-declared-by-instantiation-written-later` landed in more than one shard
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s5_4_test4_property_over_digest_pair_tests_shards_cover_all
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 51 filtered out; finished in 68.32s
+
+error: test failed, to rerun pass `-p slip_kiln --test ranges`

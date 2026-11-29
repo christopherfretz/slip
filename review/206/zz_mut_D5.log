@@ -1,0 +1,22 @@
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_script)
+    Finished `test` profile [unoptimized] target(s) in 4.00s
+     Running tests/isolation.rs (/build/slip-helper/target-rev-206/debug/deps/isolation-6e1962f1d676e10a)
+
+running 1 test
+test s2_4_rule3_s2_7_isolation_shards_cover_all_groups ... FAILED
+
+failures:
+
+---- s2_4_rule3_s2_7_isolation_shards_cover_all_groups stdout ----
+
+thread 's2_4_rule3_s2_7_isolation_shards_cover_all_groups' (42637) panicked at crates/slip_script/tests/isolation.rs:212:13:
+group `calls/r4-callee` landed in more than one shard
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s2_4_rule3_s2_7_isolation_shards_cover_all_groups
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 6.00s
+
+error: test failed, to rerun pass `-p slip_script --test isolation`

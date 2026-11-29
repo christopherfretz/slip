@@ -1,0 +1,9 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_model)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_reduce)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_verify)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_cdb)
+   Compiling xtask v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/xtask)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_exec)
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_apply)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-206/crates/slip_spelling)
+    Finished `test` profile [unoptimized] target(s) in 15.45s
