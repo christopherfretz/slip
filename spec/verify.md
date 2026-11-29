@@ -1311,7 +1311,10 @@ neither image has an alternate for `k`, both units have a `RelaxedUnit`
 (`digest.md` §8.1) matching `(class, key, digest)`, their `relaxed` digests are
 equal, and every site passes, then the pair is an **accepted difference**
 recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
-finding is emitted). A site passes when its strict payloads are equal; or it is
+finding is emitted). Each changed set site records `flags` (`model.md`
+§8.11): `exposed` (bit 0) unless the site is `non_overloadable` or
+`constraint_spine` on either side, and `main_file` (bit 1) when some element
+passed by the main-file exemption alone. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
@@ -1319,10 +1322,16 @@ and every differing element carrying a mapped key outside `created` and having
 `scoped == 2` or (`scoped == 1` with `hider` true on the lacking image's
 lexical chain, failing closed on any `using namespace` directive on that chain);
 `scoped == 3` (a non-moving member of a source namespace, `digest.md` §8.1)
-never passes by `hider` and passes only under the main-file exemption below,
-`scoped == 4` (a destination member at a site whose context did not move) and
-`scoped == 0` never pass; this applies identically to `non_overloadable` and
-`constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
+never passes by `hider`, and passes only as an element the pre-image has and
+the post-image lacks at a site written in the observer's **main file** in both
+images (`RelaxedSite::main`: the site's expansion is in the main file's own
+buffer, not in an inclusion of any file, the main file included; the
+**main-file exemption**, WP-189 FR2 MF3: every instantiation of a template
+defined there is in this translation unit, so `sel` covers them all, and an
+observer that `#include`s that file sees the site in an inclusion and keeps
+it strict); `scoped == 4` (a destination member at a site whose context did
+not move) and `scoped == 0` never pass; this applies identically to
+`non_overloadable` and `constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
 the declaration, equal non-empty `marks`, and every claim holding in both
 parses of this observer. If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
@@ -1694,7 +1703,7 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 
 **Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
-section 42, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+section 44, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
 shards under the fold checks of §9.3 (namespace rule present and `OVLY` v2
 overlay with spans). For a claim kind 1 (spelled obligation) mark in step 2r,
@@ -2470,7 +2479,7 @@ bytes, and `rank` from the kind:
 - The report's groups (§7.1) use the same rank. `names_changed` and
   `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
   a `names_changed` note (§4.4) is in the shard's `names` section, and a
-  `strings_changed` note (§4.4) is in shard section 42 (`relaxed`,
+  `strings_changed` note (§4.4) is in shard section 44 (`relaxed`,
   `Accepted.strings > 0`). Only the report makes them findings, under
   `--strict-names` and `--strict-strings` (§7.1), ranked together after every
   kind of this table.
@@ -3104,7 +3113,16 @@ empty message.
   in the pre-image is `scoped = 4` (`digest.md` §8.1), and the pair is refused
   (`changed`), since an instantiation outside the run with an argument that
   converts to the mover's parameter type gets no ADL into the destination and
-  loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). For
+  loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
+  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3) accepts a lost
+  non-moving member at a site written in the observer's main file because
+  no other translation unit can instantiate that template; its residual
+  limit is **a translation unit outside the database that `#include`s that
+  `.cpp` file** (an observer in the run that does sees the site in an
+  inclusion and is refused there): its instantiations are not in the run.
+  Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d);
+  a key whose changed sites are all `non_overloadable` or
+  `constraint_spine` carries no exposure. For
   `non_overloadable` and `constraint_spine` sites (`digest.md` §8.1), ISO C++
   (`[over.match.oper]/1`, `[temp.constr.op]/1`) guarantees no user-defined
   operator can be selected for any template arguments, while condition 2 still
@@ -3666,7 +3684,7 @@ for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, one whose `relaxed` section (section 42, `model.md` §8.11, WP-187)
+rules, one whose `relaxed` section (section 44, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, is present when
 the declaration has no namespace rule (neither changed set sites nor
 `strings > 0` are accepted without a namespace rule), has any non-empty
@@ -3741,7 +3759,7 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
-matching `rule_use` and `spellings`), each `Accepted` entry of section 42 with
+matching `rule_use` and `spellings`), each `Accepted` entry of section 44 with
 non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site
 is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that

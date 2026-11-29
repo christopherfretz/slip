@@ -33,7 +33,7 @@ use std::fmt::Write as _;
 use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
-use slip_model::relaxed::UnwitnessedPattern;
+use slip_model::relaxed::{CHANGED_EXPOSED, UnwitnessedPattern};
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
@@ -525,7 +525,7 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
-/// Fold check configuration for section 42 (`relaxed`, `spec/verify.md` §9.3,
+/// Fold check configuration for section 44 (`relaxed`, `spec/verify.md` §9.3,
 /// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
 #[derive(Clone, Debug)]
 struct RelaxedFold {
@@ -558,6 +558,10 @@ struct PatternKeyEntry {
     observers: u64,
     sites: u64,
     first_at: u64,
+    /// Some observer accepted a changed site of this key that carries an
+    /// exposure (`CHANGED_EXPOSED`): only such keys get a `pattern_accepted`
+    /// note (WP-189 FR2 N-d).
+    exposed: bool,
 }
 
 /// Per-key note for a template pattern accepted via G-pat (`spec/verify.md`
@@ -574,7 +578,7 @@ pub struct AcceptedPatternNote {
     pub sites: u64,
 }
 
-/// Cross-observer fold of section 42 accepted pattern differences (`WP-189`).
+/// Cross-observer fold of section 44 accepted pattern differences (`WP-189`).
 #[derive(Clone, Debug, Default)]
 struct PatternsFold {
     accepted_keys: BTreeMap<Digest, PatternKeyEntry>,
@@ -598,7 +602,9 @@ pub struct PatternsReport {
     pub pairs: u64,
     /// Total changed set sites across those records.
     pub sites: u64,
-    /// Per-key `pattern_accepted` notes for every distinct accepted pattern key,
+    /// Per-key `pattern_accepted` notes for every distinct accepted pattern key
+    /// with an exposed changed site (`CHANGED_EXPOSED`; WP-189 FR2 N-d: not for a
+    /// key whose changed sites are all `non_overloadable` or `constraint_spine`),
     /// strictly ascending by `(file, name, key)` (WP-189 SF4).
     pub notes: Vec<AcceptedPatternNote>,
     /// Changed set sites with `rows == 0` in every observer that accepted that
@@ -704,7 +710,7 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
-    /// Cross-observer G-pat witness fold of section 42 (`spec/verify.md` §9.3,
+    /// Cross-observer G-pat witness fold of section 44 (`spec/verify.md` §9.3,
     /// `m4-trusted-base-gaps.md` §3.3; WP-189).
     patterns: PatternsFold,
 }
@@ -1003,6 +1009,7 @@ impl Report {
             .patterns
             .accepted_keys
             .iter()
+            .filter(|(_, e)| e.exposed)
             .map(|(&key, e)| AcceptedPatternNote {
                 key,
                 file: e.file.clone(),
@@ -1214,7 +1221,7 @@ impl Report {
                 _ => {}
             }
             // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
-            // section 42 (`relaxed`) fold checks.
+            // section 44 (`relaxed`) fold checks.
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
@@ -1661,7 +1668,7 @@ impl Report {
             }
         }
         // WP-189 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3):
-        // fold section 42 (`relaxed`) over verified and mismatch shards,
+        // fold section 44 (`relaxed`) over verified and mismatch shards,
         // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
             self.fold_relaxed_patterns(index, relaxed);
@@ -1678,6 +1685,7 @@ impl Report {
             }
             observer_had_patterns = true;
             let site_count = a.changed.len() as u64;
+            let exposed = a.changed.iter().any(|c| c.flags & CHANGED_EXPOSED != 0);
             let first_in_observer = seen_keys.insert(a.key);
             match self.patterns.accepted_keys.get_mut(&a.key) {
                 Some(entry) => {
@@ -1685,6 +1693,7 @@ impl Report {
                         entry.observers = entry.observers.saturating_add(1);
                     }
                     entry.sites = entry.sites.max(site_count);
+                    entry.exposed |= exposed;
                     if index < entry.first_at
                         || (index == entry.first_at && entry.name.is_empty() && !a.name.is_empty())
                     {
@@ -1702,6 +1711,7 @@ impl Report {
                             observers: 1,
                             sites: site_count,
                             first_at: index,
+                            exposed,
                         },
                     );
                 }

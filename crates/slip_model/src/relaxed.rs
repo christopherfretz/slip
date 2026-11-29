@@ -1,4 +1,4 @@
-//! The `relaxed` section of a verify shard (section 42, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 44, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
 //! Plain data for accepted relaxed-pair differences and the four tagged
@@ -74,7 +74,7 @@ pub const SCOPED_STAYER: u64 = 4;
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "four independent per-site flags: keep, hider, non_overloadable, constraint_spine"
+    reason = "five independent per-site flags: keep, hider, non_overloadable, constraint_spine, main"
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelaxedSite {
@@ -102,6 +102,12 @@ pub struct RelaxedSite {
     /// `concept` definition per C++20 `[temp.constr.normal]/1`,
     /// `[temp.constr.op]`; empty `sel`, still subject to conditions 1 and 2).
     pub constraint_spine: bool,
+    /// Kind 1 (set): `true` when the site is written in the observer's main
+    /// file itself, not in an inclusion (WP-189 FR2 MF3). Every instantiation
+    /// of a template defined there is in this translation unit, so `sel`
+    /// covers them all and a lost `SCOPED_NON_MOVING` element may pass
+    /// (`spec/verify.md` §4 step 2r, §8).
+    pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
 }
@@ -150,7 +156,22 @@ pub struct ChangedSite {
     pub index: u64,
     /// Number of selection rows of kind 1 or 2 in the post-image at this site.
     pub rows: u64,
+    /// [`CHANGED_EXPOSED`] and [`CHANGED_MAIN_FILE`]; no other bit
+    /// (`spec/model.md` §8.11; WP-189 FR2).
+    pub flags: u64,
 }
+
+/// `ChangedSite::flags` bit 0: the site can select a user-defined function
+/// (neither `non_overloadable` nor `constraint_spine`), so §8's limit for an
+/// instantiation outside the run applies and the key gets a
+/// `pattern_accepted` note (WP-189 FR2 N-d).
+pub const CHANGED_EXPOSED: u64 = 1;
+/// `ChangedSite::flags` bit 1: a lost non-moving member of a source namespace
+/// passed only because the site is written in the observer's main file
+/// (WP-189 FR2 MF3; `spec/verify.md` §4 step 2r, §8).
+pub const CHANGED_MAIN_FILE: u64 = 2;
+/// Every bit `ChangedSite::flags` may have.
+pub const CHANGED_FLAGS: u64 = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
 
 /// One pair of units accepted by step 2r (`spec/model.md` §8,
 /// `spec/verify.md` §4 step 2r).

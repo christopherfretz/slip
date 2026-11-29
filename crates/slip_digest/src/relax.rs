@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, HashMap};
 use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
 use slip_kiln::kiln::pp::PpRecord;
-use slip_kiln::kiln::source::SourceManager;
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
@@ -359,6 +359,10 @@ pub struct Relax<'a> {
     pub edits: &'a [MarkableEdit],
     predicate: Option<SitePredicate<'a>>,
     scope: Option<&'a RelaxScope>,
+    /// The observer's main file (WP-189 FR2 MF3): a set site written in it
+    /// (not in a re-inclusion of it) carries `RelaxedSite::main`. `None`
+    /// marks no site.
+    main_file: Option<FileId>,
 }
 
 impl std::fmt::Debug for Relax<'_> {
@@ -369,6 +373,7 @@ impl std::fmt::Debug for Relax<'_> {
             .field("edits_len", &self.edits.len())
             .field("predicate", &self.predicate.is_some())
             .field("scope", &self.scope.is_some())
+            .field("main_file", &self.main_file)
             .finish()
     }
 }
@@ -400,7 +405,14 @@ impl<'a> Relax<'a> {
     /// the observer's own `rule_use` (emits nothing when no namespace rule is
     /// used); admits no string sites.
     pub const fn production(tables: RelaxTables<'a>) -> Relax<'a> {
-        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: None, scope: None }
+        Relax {
+            tables,
+            side: RelaxSide::Post,
+            edits: &[],
+            predicate: None,
+            scope: None,
+            main_file: None,
+        }
     }
 
     /// Production configuration for G-str (`m4-trusted-base-gaps.md` §4.2,
@@ -412,7 +424,7 @@ impl<'a> Relax<'a> {
         side: RelaxSide,
         edits: &'a [MarkableEdit],
     ) -> Relax<'a> {
-        Relax { tables, side, edits, predicate: None, scope: None }
+        Relax { tables, side, edits, predicate: None, scope: None, main_file: None }
     }
 
     /// Production configuration for the pre-image walk (step 4): runs G-pat set
@@ -423,7 +435,14 @@ impl<'a> Relax<'a> {
         scope: &'a RelaxScope,
         edits: &'a [MarkableEdit],
     ) -> Relax<'a> {
-        Relax { tables, side: RelaxSide::Pre, edits, predicate: None, scope: Some(scope) }
+        Relax {
+            tables,
+            side: RelaxSide::Pre,
+            edits,
+            predicate: None,
+            scope: Some(scope),
+            main_file: None,
+        }
     }
 
     /// Test-only configuration that drives the relaxed-pair splice via
@@ -434,8 +453,42 @@ impl<'a> Relax<'a> {
     /// incremented).
     #[doc(hidden)]
     pub fn with_predicate(tables: RelaxTables<'a>, predicate: SitePredicate<'a>) -> Relax<'a> {
-        Relax { tables, side: RelaxSide::Post, edits: &[], predicate: Some(predicate), scope: None }
+        Relax {
+            tables,
+            side: RelaxSide::Post,
+            edits: &[],
+            predicate: Some(predicate),
+            scope: None,
+            main_file: None,
+        }
     }
+}
+
+impl Relax<'_> {
+    /// The same configuration with the observer's main file (WP-189 FR2 MF3,
+    /// `spec/verify.md` §4 step 2r): set sites written in `main` carry
+    /// `RelaxedSite::main`, so a lost non-moving member there may pass.
+    #[must_use]
+    pub const fn with_main(mut self, main: FileId) -> Self {
+        self.main_file = Some(main);
+        self
+    }
+}
+
+/// Whether `loc` is written in the observer's main file `main` itself: its
+/// expansion is in `main`'s own buffer range, not in an inclusion (so a
+/// re-inclusion of the main file, or a file another observer includes, is
+/// not; WP-189 FR2 MF3). Fails closed (`false`) for any location the source
+/// manager cannot place.
+fn written_in_main(sm: &SourceManager, main: Option<FileId>, loc: Loc) -> bool {
+    let Some(main) = main else {
+        return false;
+    };
+    let at = sm.expansion_loc(loc);
+    if !at.is_valid() || sm.include_loc(at).is_valid() {
+        return false;
+    }
+    sm.offset_of(at).is_some_and(|(f, _)| f == main)
 }
 
 /// Per-walk relaxed state stored on [`Walk`].
@@ -990,6 +1043,7 @@ impl Walk<'_> {
                     elems,
                     non_overloadable: false,
                     constraint_spine: false,
+                    main: false,
                     marks: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);
@@ -1049,6 +1103,7 @@ impl Walk<'_> {
                             elems: Vec::new(),
                             non_overloadable: false,
                             constraint_spine: false,
+                            main: false,
                             marks: data.marks,
                         },
                     });
@@ -1082,6 +1137,7 @@ impl Walk<'_> {
                     elems: Vec::new(),
                     non_overloadable: false,
                     constraint_spine: false,
+                    main: false,
                     marks: data.marks,
                 });
             }
@@ -1122,6 +1178,7 @@ impl Walk<'_> {
                     elems,
                     non_overloadable: false,
                     constraint_spine: false,
+                    main: false,
                     marks: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);
@@ -1451,6 +1508,18 @@ fn finalize_set_site(
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
     };
     let ctx_moved = rule_scope.site_context_moved(w, site_enclosing);
+    // The site's place (WP-189 FR2 MF3): written in the observer's main file.
+    let site_loc = match join {
+        SetJoin::Pattern { entries, .. } => {
+            entries.first().map(|&(_, id)| w.ast.written_refs.get(id).range.lo)
+        }
+        SetJoin::NonOverloadable { site_loc, .. } | SetJoin::ConstraintSpine { site_loc, .. } => {
+            Some(*site_loc)
+        }
+        SetJoin::NotSite | SetJoin::NotAdmitted => None,
+    };
+    let main_file = w.relax.as_ref().and_then(|r| r.config.main_file);
+    let main = site_loc.is_some_and(|l| written_in_main(w.sm, main_file, l));
     let mut elems: Vec<SetElem> = Vec::with_capacity(decls.len());
     for &d in decls {
         let mut one = Stream::new();
@@ -1495,6 +1564,7 @@ fn finalize_set_site(
                     elems,
                     non_overloadable: false,
                     constraint_spine: false,
+                    main,
                     marks: Vec::new(),
                 },
                 sel_rows,
@@ -1513,6 +1583,7 @@ fn finalize_set_site(
                     elems,
                     non_overloadable: true,
                     constraint_spine: false,
+                    main,
                     marks: Vec::new(),
                 },
                 Vec::new(),
@@ -1531,6 +1602,7 @@ fn finalize_set_site(
                     elems,
                     non_overloadable: false,
                     constraint_spine: true,
+                    main,
                     marks: Vec::new(),
                 },
                 Vec::new(),
@@ -1565,6 +1637,7 @@ mod tests {
             elems: Vec::new(),
             non_overloadable: false,
             constraint_spine: false,
+            main: false,
             marks: Vec::new(),
         }
     }

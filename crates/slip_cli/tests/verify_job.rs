@@ -5042,7 +5042,7 @@ fn wp187_step4_parse_options_and_production_invariance() {
     // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
     // `digest.relax.no_tables.pp_record`), and a genuine mismatch (entering
-    // step 4): production Relax admits no sites, writes no section 42, emits
+    // step 4): production Relax admits no sites, writes no section 44, emits
     // no relax/relaxed counters, and keeps the verdict.
     let pre = "namespace old { void f(int); }\n\
                void sink(const char*);\n\
@@ -5061,7 +5061,7 @@ fn wp187_step4_parse_options_and_production_invariance() {
     let v = tree.verify_with(&o, &params).unwrap();
     v.validate().unwrap();
     assert_eq!(kind(&v), VerdictKind::Mismatch);
-    assert!(v.relaxed.is_none(), "production Relax must not write section 42");
+    assert!(v.relaxed.is_none(), "production Relax must not write section 44");
     assert!(
         v.counters
             .iter()
@@ -5072,9 +5072,9 @@ fn wp187_step4_parse_options_and_production_invariance() {
 }
 
 // WP-189 end-to-end `slip_cli::verify_job::verify` test:
-// - Observer 1 does not instantiate `pat` -> verify shard is `Verified` with section 42
+// - Observer 1 does not instantiate `pat` -> verify shard is `Verified` with section 44
 //   `relaxed` carrying `rows == 0`, so `Report` alone reports 1 unwitnessed site!
-// - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 42
+// - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 44
 //   carrying `rows >= 1`, and folding BOTH observers covers the header pattern!
 #[test]
 #[allow(
@@ -5132,8 +5132,8 @@ fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
 
     assert_eq!(kind(&v1), VerdictKind::Verified, "uninstantiated observer verifies via step 2r");
     assert_eq!(kind(&v2), VerdictKind::Verified, "instantiated observer verifies via step 2r");
-    let r1 = v1.relaxed.as_ref().expect("v1 has section 42 relaxed");
-    let r2 = v2.relaxed.as_ref().expect("v2 has section 42 relaxed");
+    let r1 = v1.relaxed.as_ref().expect("v1 has section 44 relaxed");
+    let r2 = v2.relaxed.as_ref().expect("v2 has section 44 relaxed");
     assert_eq!(r1.len(), 1);
     assert_eq!(r2.len(), 1);
     assert_eq!(r1[0].changed[0].rows, 0, "observer 1 did not instantiate pat");
@@ -5337,5 +5337,130 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
             VerdictKind::Mismatch,
             "a stayer that loses a mover must be refused end-to-end (MF2)"
         );
+    }
+}
+
+/// WP-189 FR2 MF3 end-to-end (probe R1): `w == 0` in a moved `ELFT` template
+/// whose found set loses a read-only `legacy::operator==`.
+/// 1. The template is written in `a.cpp`, the observer's main file, and no
+///    other observer includes it -> `Verified`, the changed site flagged
+///    `CHANGED_MAIN_FILE`; a run of that observer alone is verified.
+/// 2. The same template in an owned header `isz.h` -> `Mismatch`.
+/// 3. A second observer `b.cpp` that `#include`s `a.cpp` -> `Mismatch` for it,
+///    and the run of both is not verified.
+#[test]
+#[allow(clippy::too_many_lines, reason = "three end-to-end MF3 cases and a two-observer run")]
+fn wp189_fr2_mf3_main_file_pattern_e2e() {
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+    let adt = "namespace legacy { struct StringRef {}; \
+               inline bool operator==(StringRef, StringRef) { return true; } }\n\
+               struct ELF32 { using Word = unsigned; };\n";
+    let body = |ns: &str| {
+        format!(
+            "namespace {ns} {{ namespace objcopy {{ template <class ELFT> bool \
+             isz(typename ELFT::Word w) {{ return w == 0; }} \
+             template bool isz<ELF32>(unsigned); }} }}\n"
+        )
+    };
+    let owned_of = |tree: &Tree, owned: &[&str]| Ownership {
+        owned: owned
+            .iter()
+            .map(|f| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec())
+            .collect(),
+        readonly: vec![tree.subject.join("adt.h").to_str().unwrap().as_bytes().to_vec()],
+        rebuilt: vec![],
+    };
+
+    // (1) and (3): `a.cpp` holds the template; `b.cpp` includes `a.cpp`.
+    {
+        let a = |ns: &str| format!("#include \"adt.h\"\n{}", body(ns));
+        let b = "#include \"a.cpp\"\nint b() { return 0; }\n";
+        let tree = Tree::new(
+            "wp189_fr2_mf3_main",
+            &[("adt.h", adt), ("a.cpp", &a("legacy")), ("b.cpp", b)],
+        );
+        write(&tree.post.join("a.cpp"), &a("acme"));
+        let o1 = tree.observer_of("a.cpp", &[]);
+        let o2 = tree.observer_of("b.cpp", &[]);
+        let m1 = tree.map(&o1);
+        let m2 = tree.map(&o2);
+        let m1_id = content_id(&m1.to_bytes()).unwrap();
+        let m2_id = content_id(&m2.to_bytes()).unwrap();
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned_of(&tree, &["a.cpp", "b.cpp"])));
+        let params = tree.params(declared.clone());
+        let v1 = tree.verify_with(&o1, &params).unwrap();
+        let v2 = tree.verify_with(&o2, &params).unwrap();
+        v1.validate().unwrap();
+        v2.validate().unwrap();
+        assert_eq!(kind(&v1), VerdictKind::Verified, "R1 in the main file verifies");
+        let r1 = v1.relaxed.as_ref().expect("v1 has the relaxed section");
+        assert!(
+            r1.iter().any(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0)),
+            "the accept used the main-file exemption: {r1:?}"
+        );
+        assert_eq!(
+            kind(&v2),
+            VerdictKind::Mismatch,
+            "an observer that includes the .cpp sees the pattern in an inclusion: refused"
+        );
+        let run_header = |n: u64| slip_verify::run::Header {
+            plan: Digest([0; 32]),
+            round: 1,
+            declared: params.declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: params.limit as u64,
+            locate: params.locate as u64,
+            plan_observers: n,
+            run: b"/run".to_vec(),
+        };
+        let mut alone = slip_verify::run::Report::new(run_header(1), &declared);
+        alone.add_at(
+            0,
+            &v1.observer,
+            &o1.main.path,
+            Some(&v1),
+            Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+        );
+        assert_eq!(alone.verdict(), slip_verify::run::RunVerdict::Verified);
+        assert_eq!(alone.patterns().notes.len(), 1, "a main-file accept still gets its note");
+        let mut both = slip_verify::run::Report::new(run_header(2), &declared);
+        both.add_at(
+            0,
+            &v1.observer,
+            &o1.main.path,
+            Some(&v1),
+            Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+        );
+        both.add_at(
+            1,
+            &v2.observer,
+            &o2.main.path,
+            Some(&v2),
+            Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m2_id }),
+        );
+        assert_eq!(both.verdict(), slip_verify::run::RunVerdict::NotVerified);
+    }
+
+    // (2): the template in an owned header.
+    {
+        let h = |ns: &str| format!("#include \"adt.h\"\n{}", body(ns));
+        let main = "#include \"isz.h\"\nint m() { return 0; }\n";
+        let tree = Tree::new(
+            "wp189_fr2_mf3_header",
+            &[("adt.h", adt), ("isz.h", &h("legacy")), ("m.cpp", main)],
+        );
+        write(&tree.post.join("isz.h"), &h("acme"));
+        let o = tree.observer_of("m.cpp", &[]);
+        let _ = tree.map(&o);
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned_of(&tree, &["isz.h", "m.cpp"])));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&o, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(kind(&v), VerdictKind::Mismatch, "R1 in a header is refused");
     }
 }

@@ -245,7 +245,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Insertions(l), what));
     }
-    // `relaxed`, id 42 (WP-187).
+    // `relaxed`, id 44 (WP-187; 42 retired by WP-189 FR2).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -325,8 +325,9 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
         (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
+        // `relaxed` is id 44 since WP-189 FR2 (42 retired), after `owned_lists`.
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -373,8 +374,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             TOKEN_USE,
             WATCHED_ROWS,
             INSERTIONS,
-            RELAXED,
             OWNED_LISTS,
+            RELAXED,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -402,8 +403,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         token_use,
         watched_rows,
         insertions_sec,
-        relaxed,
         owned_lists,
+        relaxed,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -724,8 +725,8 @@ const SECTION_NAMES: [SectionName; 22] = [
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -807,11 +808,11 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     {
         sections.push(("insertions", insertions::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(x) = &s.owned_lists {
         sections.push(("owned_lists", owned_lists::render(x)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
     }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
@@ -844,8 +845,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         token_use,
         watched_rows,
         insertions_sec,
-        relaxed,
         owned_lists,
+        relaxed,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")

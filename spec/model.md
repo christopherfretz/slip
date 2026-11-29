@@ -591,8 +591,9 @@ the same bytes.
 | 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
 | 37 | watched_rows | no | `WatchedRows` (§8.10): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
 | 38 | insertions | no | `Insertions` (`edits.md` §4.2): insertion claims and atomic groups that include an insertion (WP-174); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
-| 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
+| 42 | — | — | retired (WP-189 FR2): `relaxed` before `ChangedSite::flags`; no writer writes it |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
+| 44 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187; id 44 since WP-189 FR2); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -621,16 +622,16 @@ harness gates on counters exactly (`spec/harness.md`).
 A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
-A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
+A reserved id (16, 18, 20) or a retired one (17, 19, 25, 42) is a critical id no
 reader knows: a file with one is `UnknownSection`. Ids 30 and 39–41 are
 not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
-`insertions`; WP-187 took section 42 for `relaxed`; WP-172 took section 43
-for `owned_lists`).
+`insertions`; WP-187 took section 42 for `relaxed`, moved to 44 by WP-189
+FR2; WP-172 took section 43 for `owned_lists`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
-38 by WP-174, 42 by WP-187, and 43 by WP-172, without a change of the
+38 by WP-174, 42 by WP-187 (44 since WP-189 FR2), and 43 by WP-172, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -641,7 +642,8 @@ section whose payload changes takes a new id and the old one is retired,
 so that a reader never meets a payload it does not know under an id it
 knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 `instances`, `edits.md` §4.5; WP-143: 19 to 22, when `Digests` gained
-`alt`, `digest.md` §11). `Shard::VERSION` stays 2 (it moves only for
+`alt`, `digest.md` §11; WP-189 FR2: 42 to 44, when `ChangedSite` gained
+`flags`). `Shard::VERSION` stays 2 (it moves only for
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
@@ -658,7 +660,7 @@ before the status. Their own invariants are `edits.md` §4.7,
 §8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
-`insertions` (38, `edits.md` §4.7), `relaxed` (42, §8.11), and
+`insertions` (38, `edits.md` §4.7), `relaxed` (44, §8.11), and
 `owned_lists` (43, §8.12), each section's phase and status first. An
 `insertions` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions`.
@@ -1467,7 +1469,7 @@ differ); finally, every string in `strings` is referenced by some entry's
 
 ### 8.11 The `relaxed` section
 
-Section 42 of a verify shard (`relaxed`, WP-187): present when `phase` is `verify`, `status` is `ok`, `verdict`
+Section 44 of a verify shard (`relaxed`, WP-187; section 42 before WP-189 FR2, now retired): present when `phase` is `verify`, `status` is `ok`, `verdict`
 is `verified` or `mismatch`, and step 2r (`verify.md` §4) accepted at least one
 pair. Absent otherwise.
 
@@ -1482,7 +1484,11 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                strings: uv          count of string sites whose payloads differ
                file:    bytes       as a finding's file (verify.md §6.1)
                name:    str         as a finding's name, at most 4096 bytes
-ChangedSite := index: uv, rows: uv  rows is the post-image's selection row count (kind 1 or 2)
+ChangedSite := index: uv, rows: uv, flags: uv
+                                    rows is the post-image's selection row count (kind 1 or 2);
+                                    flags bit 0 exposed (neither non_overloadable nor constraint_spine),
+                                    bit 1 main_file (a lost non-moving member passed by the main-file
+                                    exemption, verify.md §4 step 2r); no other bit (WP-189 FR2)
 ```
 
 Invariants checked after section 37 (`watched_rows`), in order:
@@ -1496,10 +1502,11 @@ Invariants checked after section 37 (`watched_rows`), in order:
 | strictly ascending by `(class, key)` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` non-empty or `strings > 0` | first byte of entry `i` | `sections.relaxed[i]` |
 | `changed` strictly ascending by `index` | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
+| `changed[j].flags` has no bit above 1: "a changed set site has an unknown flag" | first byte of `changed[j]` | `sections.relaxed[i].changed[j]` |
 | `name` at most 4096 bytes | first byte of `name` | `sections.relaxed[i].name` |
 
 JSON: member `"relaxed"` holding an array of objects with members `"class"`,
-`"key"`, `"relaxed"`, `"pattern"`, `"changed"` (array of `{"index", "rows"}`),
+`"key"`, `"relaxed"`, `"pattern"`, `"changed"` (array of `{"index", "rows", "flags"}`),
 `"strings"`, `"file"`, `"name"`, in that order.
 
 ### 8.12 The `owned_lists` section and `OwnedList` blobs
@@ -1507,7 +1514,7 @@ JSON: member `"relaxed"` holding an array of objects with members `"class"`,
 Section **43, `owned_lists`** (work package WP-172; WP-150 took section 35
 for `ownership`, WP-154 took sections 36 and 37 for `token_use` and
 `watched_rows`, WP-174 took section 38 for `insertions`, WP-187 took
-section 42 for `relaxed`, and ids 39–41 are unassigned):
+section 42 for `relaxed` (44 since WP-189 FR2), and ids 39–41 are unassigned):
 the owned namespace tree and namespace-parented owned candidates of one
 observer's pre-image, formed under the empty rule table and the run's
 files (`Ownership` blob), phase `map`, status `ok`.
@@ -1523,7 +1530,8 @@ a native `rename` transform). An observer with no candidate and no owned
 namespace opening still writes section 43 with `lists` empty (`[]`), so an
 absent section never reads as "nothing owned here".
 
-**Section 43 invariants**, checked after section 42 (`relaxed`):
+**Section 43 invariants**, checked after section 44 (`relaxed`, whose
+invariants are checked before section 43's although its id is higher):
 
 | # | Rule | Offset | JSON path |
 |---|---|---|---|

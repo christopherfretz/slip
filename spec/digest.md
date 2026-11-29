@@ -1969,6 +1969,11 @@ no `RelaxedUnit` is emitted.
     - Condition 2 (`spec/verify.md` §4 step 2r) passes `2`; `1` only with
       `hider` in the lacking image; `3` only under the main-file exemption;
       never `0` or `4`.
+  - `main` (WP-189 FR2 MF3): `true` when the site's expansion location is in
+    the observer's main file's own buffer range (`SourceManager::include_loc`
+    invalid, and the buffer is the parse's main file), so not in an inclusion
+    of any file, a re-inclusion of the main file included; `false` when the
+    walk has no main file or cannot place the location.
   - `hider` is `true` iff some used namespace rule's namespace on the site's
     lexical chain (stopping at the first scope that declares a visible
     non-hidden-friend declaration of the site's name before the site in TU

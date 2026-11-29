@@ -111,6 +111,14 @@ pub fn verify(store: &Store, job: &Job, params: &Params) -> Result<Shard, String
     verify_caching(store, job, params, &mut HashSet::new())
 }
 
+/// `relax` with the observer's main file, when the front end entered one
+/// (WP-189 FR2 MF3): set sites written there may lose a non-moving member.
+fn in_main(relax: Relax<'_>, main: Option<slip_kiln::kiln::source::FileId>) -> Relax<'_> {
+    match main {
+        Some(m) => relax.with_main(m),
+        None => relax,
+    }
+}
 /// [`verify`], remembering the content ids of ownership list blobs already
 /// published to `store` in `published` so a worker skips redundant
 /// `Store::publish_blob` calls across observers (`spec/model.md` §8.9,
@@ -447,7 +455,12 @@ fn post_walk(
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
                     match tables {
-                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        Some(t) => digest_relaxed(
+                            input,
+                            &options,
+                            kept,
+                            in_main(Relax::production(t), unit.main_file()),
+                        ),
                         None => digest_kept(input, &options, kept),
                     }
                 });
@@ -608,7 +621,10 @@ fn overlay_walk<'o>(
                             input,
                             &options,
                             kept,
-                            Relax::for_strings(t, RelaxSide::Post, &edits),
+                            in_main(
+                                Relax::for_strings(t, RelaxSide::Post, &edits),
+                                unit.main_file(),
+                            ),
                         ),
                         None => digest_kept(input, &options, kept),
                     };
@@ -851,14 +867,17 @@ fn pre_image(
                                     input,
                                     &pre_opts,
                                     &[],
-                                    Relax::for_pre(t, scope, edits),
+                                    in_main(Relax::for_pre(t, scope, edits), unit.main_file()),
                                 )
                             }
                             (Some(t), None) => digest_relaxed(
                                 input,
                                 &options,
                                 &[],
-                                Relax::for_strings(t, RelaxSide::Pre, edits),
+                                in_main(
+                                    Relax::for_strings(t, RelaxSide::Pre, edits),
+                                    unit.main_file(),
+                                ),
                             ),
                             (None, _) => digest(input, &options),
                         };
@@ -980,7 +999,7 @@ struct Post {
     relaxed_units: Vec<RelaxedUnit>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
-    /// Section 42 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Section 44 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,

@@ -1,5 +1,5 @@
 //! Tests for step 2r (`spec/verify.md` §4 step 2r) and the fold's checks for
-//! section 42 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
+//! section 44 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
 //! §1.2, §1.3, §5.1; work package WP-187).
 
 mod common;
@@ -12,8 +12,9 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_NON_MOVING, SCOPED_STAYER, SetElem,
-    SiteKind, frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
+    Accepted, CHANGED_EXPOSED, ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_NON_MOVING,
+    SCOPED_STAYER, SetElem, SiteKind, frame_digest, pattern_digest, payload_digest, relaxed_digest,
+    set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -49,6 +50,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         elems,
         non_overloadable: false,
         constraint_spine: false,
+        main: false,
         marks: Vec::new(),
     }
 }
@@ -63,6 +65,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         elems: Vec::new(),
         non_overloadable: false,
         constraint_spine: false,
+        main: false,
         marks,
     }
 }
@@ -155,7 +158,10 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     );
     assert_eq!(cmp.accepted[0].class, GroupClass::Declared);
     assert_eq!(cmp.accepted[0].key, d(1));
-    assert_eq!(cmp.accepted[0].changed, vec![ChangedSite { index: 0, rows: 4 }]);
+    assert_eq!(
+        cmp.accepted[0].changed,
+        vec![ChangedSite { index: 0, rows: 4, flags: CHANGED_EXPOSED }]
+    );
     assert_eq!(cmp.accepted[0].strings, 0);
     assert_eq!(cmp.accepted[0].name, "unit_1");
     assert_eq!(cmp.accepted[1].class, GroupClass::Derived);
@@ -759,6 +765,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         elems: vec![e_post.clone(), e_post],
         non_overloadable: false,
         constraint_spine: false,
+        main: false,
         marks: Vec::new(),
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
@@ -1193,7 +1200,8 @@ fn fold_refuses_strings_without_namespace_rule_or_overlay_spans() {
 /// namespace rule is used.
 #[test]
 fn fold_checks_changed_set_sites_against_used_namespace_rule() {
-    let entry_set = accepted_entry(vec![ChangedSite { index: 0, rows: 2 }], 0);
+    let entry_set =
+        accepted_entry(vec![ChangedSite { index: 0, rows: 2, flags: CHANGED_EXPOSED }], 0);
 
     // 1) Class rule only (no namespace rule) -> refused.
     let decl_cls = make_declared(vec![class_rule()]);
@@ -1273,7 +1281,10 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
         name: "acme::pat".to_owned(),
         relaxed: d(0x21),
         pattern: pat_digest,
-        changed: vec![ChangedSite { index: 0, rows: rows0 }, ChangedSite { index: 1, rows: rows1 }],
+        changed: vec![
+            ChangedSite { index: 0, rows: rows0, flags: CHANGED_EXPOSED },
+            ChangedSite { index: 1, rows: rows1, flags: CHANGED_EXPOSED },
+        ],
         strings: 0,
     };
 
@@ -1365,9 +1376,9 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         relaxed: d(0x98),
         pattern: d(0x99),
         changed: vec![
-            ChangedSite { index: 0, rows: 2 },
-            ChangedSite { index: 1, rows: 0 },
-            ChangedSite { index: 2, rows: 3 },
+            ChangedSite { index: 0, rows: 2, flags: CHANGED_EXPOSED },
+            ChangedSite { index: 1, rows: 0, flags: CHANGED_EXPOSED },
+            ChangedSite { index: 2, rows: 3, flags: CHANGED_EXPOSED },
         ],
         strings: 0,
     };
@@ -1497,10 +1508,13 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
         name: "acme::pat".to_owned(),
         relaxed: d(0x76),
         pattern: d(0x77),
-        changed: vec![ChangedSite { index: 0, rows: 0 }],
+        changed: vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_EXPOSED }],
         strings: 0,
     };
-    let acc1 = Accepted { changed: vec![ChangedSite { index: 0, rows: 5 }], ..acc0.clone() };
+    let acc1 = Accepted {
+        changed: vec![ChangedSite { index: 0, rows: 5, flags: CHANGED_EXPOSED }],
+        ..acc0.clone()
+    };
 
     let (mut h, mut s0, p0) = verify_shard_with_relaxed(&decl, ns_use.clone(), Some(vec![acc0]));
     let (_, mut s1, p1) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![acc1]));
@@ -1551,7 +1565,7 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
             name: format!("acme::pat_{i:03}"),
             relaxed: Digest(pat_bytes),
             pattern: Digest(pat_bytes),
-            changed: vec![ChangedSite { index: 0, rows: 1 }],
+            changed: vec![ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED }],
             strings: 0,
         });
     }
