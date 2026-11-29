@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod declare_writer;
 mod declared;
 pub mod existing;
 pub mod fold;
