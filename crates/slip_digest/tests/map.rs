@@ -322,6 +322,8 @@ fn s8_5_cause_counters() {
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
+        relaxed: Vec::new(),
+        relax_missing: Vec::new(),
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
     };

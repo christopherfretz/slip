@@ -513,6 +513,7 @@ fn ok_shard(job: &Job) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
         owned_lists: None,
     }
 }

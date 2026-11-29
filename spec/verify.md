@@ -1203,6 +1203,29 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
+**Step 2r — relaxed pairs** (WP-187). After step 1a (when present) and before
+emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
+for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
+`changed` (in `D`), each image has **exactly one unit** for `k` (multiplicity 1
+in `P(k)` and `Q(k)`, and in `R(k)` and `A(k)`, of the same `GroupClass`),
+neither image has an alternate for `k`, both units have a `RelaxedUnit`
+(`digest.md` §8.1) matching `(class, key, digest)`, their `relaxed` digests are
+equal, and every site passes, then the pair is an **accepted difference**
+recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
+finding is emitted). A site passes when its strict payloads are equal; or it is
+a set site (`keep == false`) accepted with a used namespace rule in this
+observer, each side's `payload` matching `payload_digest(count ‖ sorted,
+unique elems.ref_bytes)`, and every differing element carrying a mapped key
+outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
+true in the lacking image); or it is a string site
+accepted with a namespace rule in the declaration, equal non-empty `marks`, and
+every claim holding in both parses of this observer. If every site passes yet
+no site's strict payloads differ, the strict digests could not have differed
+and comparison fails with `CompareError::RelaxedNoSiteDiff`. `verdict` ignores
+`Comparison::accepted`, as it ignores `notes`. Step 4, `removed`, `added`,
+`indeterminate`, the one-sided derived rules, and §4.1 (`G` computed from
+strict sums) are untouched.
+
 **Why a derived unit on one side only is not a difference, unless it is
 emitted.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
@@ -2709,6 +2732,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
+| `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
 `verify.findings` and the eight by kind always (the job writes them with
@@ -3351,7 +3375,13 @@ for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, and one whose `spellings`
+rules, one whose `relaxed` section (section 42, `model.md` §8.11, WP-187)
+contains an entry with both `changed` empty and `strings == 0`, is present when
+the declaration has no namespace rule (neither changed set sites nor
+`strings > 0` are accepted without a namespace rule), has any non-empty
+`changed` without a namespace rule having a non-zero count in the shard's
+`rule_use`, or has any `strings > 0` when the image is not an overlay with
+spans, and one whose `spellings`
 is absent although the overlay has obligations, present although it has
 none, or refused by the fold (§10.4). A shard a worker wrote without a
 `binding` is never this run's, whatever the image and the rules (the

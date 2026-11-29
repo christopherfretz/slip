@@ -473,6 +473,7 @@ fn map_shard() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
         owned_lists: None,
     }
 }
@@ -586,6 +587,7 @@ fn verify_shard() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
         owned_lists: None,
     }
 }
@@ -841,6 +843,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
         owned_lists: None,
     }
 }
