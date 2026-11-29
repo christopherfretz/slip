@@ -2402,6 +2402,15 @@ under no rule, and with both lists empty no byte changes. The separate
 whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
 
+WP-207 writes a sorted virtual-overrides list into every class's
+definition (`RecordData` after `bases`, and the empty form in the own
+unit of a class in the definition class, `digest-kinds.md` §5.5, §11.9).
+It changes the streams of classes and instantiated classes' `<definition>`
+units, closing wrong equals where an instantiated class's virtual member
+changes whether or what it overrides through a one-sided derived member
+(WA-2). No baseline of scheme 3 is recorded since WP-156, so it shares
+the number 3. The supervisor confirms that at the merge.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 

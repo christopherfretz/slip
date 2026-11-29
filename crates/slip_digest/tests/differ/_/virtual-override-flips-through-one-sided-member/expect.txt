@@ -1,4 +1,2 @@
-# pending
-# needs: WP-207 (an instantiated class's virtual members and what each overrides, in its `<definition>`)
-# The class specialisation both sides have changes: `VS<n::S>::g` overrides `I::g` on side B only.
+# WP-207: the class specialisation both sides have changes: `VS<n::S>::g` overrides `I::g` on side B only.
 derived-changed VS<n::S>::<definition>

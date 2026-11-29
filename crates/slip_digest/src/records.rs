@@ -978,6 +978,7 @@ mod tests {
                 detail: crate::Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
                 let acme = w.entity(named(w, "acme", DeclKind::Namespace));
@@ -1062,6 +1063,7 @@ mod tests {
             detail: crate::Detail::None,
             names: false,
             rule_use: false,
+            reach_net: false,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {
             let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();

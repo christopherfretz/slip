@@ -1,0 +1,4 @@
+# WP-207: `D<Mid>::<definition>` changes only through its implicit virtual destructor.
+changed Mid
+changed Mid::~Mid()
+derived-changed D<Mid>::<definition>
