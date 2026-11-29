@@ -97,7 +97,14 @@ impl Walk<'_> {
         let h = s.finish(UNIT_TAG);
         // Its operand unit (`operands.rs`), read when the unit is written.
         let operands = crate::operands::finish(self);
-        if !already_memoised {
+        // The operand unit, the emits and the templated mark are kept only
+        // from a computation that does not depend on its depth: one that met
+        // no abort (every such computation writes the same), or one entered
+        // at depth 0, where `units::write` asks for the unit (one
+        // computation, or the abort memo of it). A deeper one stopped
+        // elsewhere, and the last of them won (WP-208 fix round 2, SF-C).
+        let kept = !already_memoised && (self.aborts == aborts || h_mark.1 == 0);
+        if kept {
             self.content_operands.insert(e, operands);
         }
         self.keys_in_progress = keys;
@@ -119,10 +126,10 @@ impl Walk<'_> {
         {
             self.content_abort_memo.insert((e, h_mark.1), h);
         }
-        if !already_memoised && !emits.is_empty() {
+        if kept && !emits.is_empty() {
             self.content_emits.insert(e, emits);
         }
-        if stream_templated {
+        if kept && stream_templated {
             self.content_templated.insert(e);
         }
         h

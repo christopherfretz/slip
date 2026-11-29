@@ -38,20 +38,95 @@ fn on_stack(f: impl FnOnce() + Send) {
     });
 }
 
+/// A walk as `crate::digest` sets one up, with rule use counted and the
+/// lists' parents recorded (`record_parents`), so that the harness sees
+/// every side channel (WP-208 fix round 2, ruling 6).
 fn fresh_walk<'a>(input: &Input<'a>, rules: &'a RuleTable, existing: &'a [Digest]) -> Walk<'a> {
     let mut w = Walk::new(input, rules);
     w.read_only = ReadOnly::NO_FILE;
     w.existing = existing;
+    if !rules.is_empty() {
+        // As `walk::run_decided` sets them: only under a table.
+        w.rule_use = Some(crate::rule_use::Counting::new(&[]));
+        w.owned_state.record_parents = true;
+    }
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
     w.ensure_ns_table();
     w
 }
 
+/// What the walk keeps across queries, joined over walks (`absorb`) and
+/// compared (`dump`): every side channel a memo hit skips.
+#[derive(Default)]
+struct Sides {
+    counting: crate::rule_use::Counting,
+    maps: BTreeMap<(&'static str, u32), String>,
+    sets: std::collections::BTreeSet<(&'static str, String)>,
+    matched: bool,
+    conflicts: Vec<String>,
+}
+
+impl Sides {
+    fn absorb(&mut self, w: &Walk<'_>) {
+        if let Some(c) = &w.rule_use {
+            self.conflicts.extend(self.counting.absorb(c));
+        }
+        let mut put = |name: &'static str, e: DeclId, v: String| {
+            if let Some(old) = self.maps.insert((name, e.index()), v.clone())
+                && old != v
+            {
+                self.conflicts.push(format!("{name} {e:?}: {old} and {v}"));
+            }
+        };
+        for (&m, &n) in &w.owned_state.ns_parents {
+            put("ns_parents", m, format!("{n:?}"));
+        }
+        for (&e, k) in &w.owned_state.keyed {
+            put("keyed", e, format!("{k:?}"));
+        }
+        for (&e, c) in &w.existing_state.probe_causes {
+            put("probe_causes", e, format!("{c:?}"));
+        }
+        for (&e, o) in &w.content_operands {
+            put("content_operands", e, format!("{o:?}"));
+        }
+        for (&e, x) in &w.content_emits {
+            put("content_emits", e, format!("{x:?}"));
+        }
+        for &e in &w.content_templated {
+            self.sets.insert(("content_templated", format!("{e:?}")));
+        }
+        for &i in &w.existing_state.used_existing {
+            self.sets.insert(("used_existing", format!("{i}")));
+        }
+        self.matched |= w.rule_matched.get();
+    }
+
+    fn dump(&self) -> String {
+        format!(
+            "{}\nmaps {:?}\nsets {:?}\nmatched {}",
+            self.counting.dump(),
+            self.maps,
+            self.sets,
+            self.matched
+        )
+    }
+}
+
+/// The query's result, and what it wrote that its caller reads at once:
+/// whether it aborted, its height when it did not, and for a type whether
+/// it moved the counters a type hit replays (`left_out`, `op_refs`, the
+/// unit's local uses; their callers read whether they moved, never by how
+/// much). A key, a probe and a content digest promise none of the three:
+/// every stream that reads one through a reference counts the reference
+/// itself (`Walk::write_ref`, `ns_refs.rs`), before asking, and a hit on
+/// those memos has never replayed them.
 fn run_query(w: &mut Walk<'_>, q: MemoQuery, depth: u32, tys: &[QualType]) -> String {
     let id = DeclId::new;
     w.depth = depth;
     w.max_depth = depth;
+    let before = (w.aborts, w.left_out, w.op_refs, w.unit.local_uses);
     let r = match q {
         MemoQuery::Key(e) => format!("{:?}", w.key(id(e))),
         MemoQuery::View(e, b) => format!("{:?}", w.view_key(id(e), b)),
@@ -62,6 +137,18 @@ fn run_query(w: &mut Walk<'_>, q: MemoQuery, depth: u32, tys: &[QualType]) -> St
         MemoQuery::Content(e) => format!("{:?}", w.content_hash(id(e))),
     };
     assert_eq!(w.depth, depth, "balanced depth after {q:?}@{depth}");
+    let aborted = w.aborts != before.0;
+    let height = if aborted { None } else { Some(w.max_depth - depth) };
+    let r = if matches!(q, MemoQuery::Ty(..)) {
+        format!(
+            "{r} aborted={aborted} height={height:?} left_out={} op_refs={} local_uses={}",
+            w.left_out != before.1,
+            w.op_refs != before.2,
+            w.unit.local_uses != before.3
+        )
+    } else {
+        format!("{r} aborted={aborted} height={height:?}")
+    };
     w.depth = 0;
     w.max_depth = 0;
     r
@@ -189,13 +276,34 @@ fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &
         let (tys, qs) = collect_queries(p, &input, rules);
         let depths = [0u32, 1, 80, 140, 170, 195, 198, 199, 200];
         let mut cold: BTreeMap<(MemoQuery, u32), String> = BTreeMap::new();
+        // The side channels of every cold query, joined: what any order of
+        // them in one walk must end with.
+        let mut cold_sides = Sides::default();
         for &q in &qs {
             for &d in &depths {
                 let mut w = fresh_walk(&input, rules, &existing);
                 cold.insert((q, d), run_query(&mut w, q, d, &tys));
+                cold_sides.absorb(&w);
             }
         }
         let mut problems = Vec::new();
+        problems.extend(cold_sides.conflicts.iter().map(|c| format!("cold: {c}")));
+        let cold_dump = cold_sides.dump();
+        let check_sides = |name: &str, w: &Walk<'_>, problems: &mut Vec<String>| {
+            let mut warm = Sides::default();
+            warm.absorb(w);
+            problems.extend(warm.conflicts.iter().map(|c| format!("{name}: {c}")));
+            let warm_dump = warm.dump();
+            if warm_dump != cold_dump {
+                let (a, b): (Vec<_>, Vec<_>) =
+                    (warm_dump.split(';').collect(), cold_dump.split(';').collect());
+                let only_warm: Vec<_> = a.iter().filter(|x| !b.contains(x)).take(5).collect();
+                let only_cold: Vec<_> = b.iter().filter(|x| !a.contains(x)).take(5).collect();
+                problems.push(format!(
+                    "{name}: side channels differ; warm only {only_warm:?}; cold only {only_cold:?}"
+                ));
+            }
+        };
         // W1: warm every query at depth 0, then replay at every depth.
         {
             let mut w = fresh_walk(&input, rules, &existing);
@@ -210,6 +318,7 @@ fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &
                     }
                 }
             }
+            check_sides("W1", &w, &mut problems);
         }
         let pairs: Vec<(MemoQuery, u32)> = cold.keys().copied().collect();
         let mut deep_first = pairs.clone();
@@ -225,6 +334,7 @@ fn check_every_memo(label: &str, src: &str, rules: &RuleTable, existing_names: &
                     problems.push(format!("{ord_name} {q:?}@{d}: warm {r} cold {}", cold[&(q, d)]));
                 }
             }
+            check_sides(ord_name, &w, &mut problems);
         }
         assert!(
             problems.is_empty(),
@@ -725,4 +835,71 @@ fn first_too_deep_cause(input: &Input<'_>, rules: &RuleTable) -> Option<Cause> {
     };
     let out = crate::digest(input, &opts);
     out.causes.iter().find(|(_, c)| *c == TOO_DEEP).map(|(_, c)| *c)
+}
+
+/// WP-208 fix round 2, SF-C: what a content-keyed entity's unit reads of
+/// it (its operand unit, emits and templated mark, `units::write`) does
+/// not depend on which deep computation came last. The entity (a
+/// `static_assert` naming a function whose key is past the depth limit)
+/// is never clean; its
+/// unit asks for it at depth 0 and hits the abort memo the first depth-0
+/// computation stored. Two deep entry depths, in both orders, against a
+/// walk that only ever computed it at depth 0.
+#[test]
+fn content_side_channels_do_not_depend_on_the_deep_depth() {
+    on_stack(|| {
+        let (mut src, _) = d_chain_src(205);
+        src.push_str("template <class T> constexpr bool ok = true;\nint g(DT*);\n");
+        src.push_str("static_assert(ok<decltype(&g)>);\n");
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = RuleTable::empty();
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
+            let sa = p
+                .ast
+                .decls
+                .ids()
+                .find(|&d| matches!(info(p.ast.decls.get(d).kind()).role, Role::Content(_)))
+                .expect("the static_assert");
+            let seen = |depths: &[u32]| {
+                let mut w = fresh_walk(&input, &rules, &[]);
+                let mut res = Vec::new();
+                for &d in depths {
+                    w.depth = d;
+                    w.max_depth = d;
+                    res.push(w.content_hash(sa));
+                    w.depth = 0;
+                    w.max_depth = 0;
+                }
+                let at_0 = *res.last().expect("a depth-0 query last");
+                assert_eq!(at_0.cause, Some(TOO_DEEP), "never clean");
+                (
+                    at_0,
+                    w.content_operands.get(&sa).copied(),
+                    w.content_emits.get(&sa).cloned(),
+                    w.content_templated.contains(&sa),
+                )
+            };
+            let cold = seen(&[0]);
+            assert!(cold.1.is_some(), "the depth-0 computation keeps its operands");
+            // Past 196 its operand unit differs by the entry depth.
+            for order in [[0, 197, 198, 0], [0, 198, 197, 0], [197, 0, 199, 0], [199, 198, 0, 0]] {
+                assert_eq!(seen(&order), cold, "{order:?}");
+            }
+        })
+        .expect("parses");
+    });
 }
