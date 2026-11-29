@@ -140,6 +140,31 @@ fn collect_candidates(
                 }
                 (id, kind)
             }
+            // No input reaches this branch today (WP-172 N2; only the
+            // synthetic `tests::counts_unkeyed_owned_member` does). The
+            // lists are formed under the empty table, and `Walk::keys`
+            // holds a `KeyRes::None` only for an error that is no abort
+            // (a cycle or the depth limit raises `aborts`, and such a key
+            // is not memoised, so the entity is not in `keys` at all). For
+            // an entity `candidate_namespace` takes (a role `Entity` or
+            // `Content`, keyed under a namespace, no specialisation) the
+            // errors left are: a refused table (none under the empty
+            // table); its namespace parent's key (a namespace is keyed by
+            // its parent and an identifier or no name, which fails only by
+            // an abort); and `key/name` or a `Name::validate` refusal,
+            // which C++ gives no namespace member: every namespace-scope
+            // declaration of a kind other than a namespace, class,
+            // enumeration, field or variable has a name; an unnamed
+            // namespace-scope variable is the object of an anonymous
+            // union, named by its union; an unnamed class or enumeration
+            // is named by its typedef, declarator or member, or by its
+            // ordinal in its namespace; `UnnamedBy` nests once there, and
+            // no operator's tag is 0. The two counts below (a space chain
+            // that cannot be formed) are as unreached: a candidate's key
+            // was formed through its namespaces' keys, which `space_chain`
+            // reads again, memoised. The branches stay as the spec's count
+            // of "an entity whose key cannot be formed", should the key
+            // rules gain an error.
             KeyRes::None(_) => {
                 if w.candidate_namespace(e).is_some() && w.owned(e) {
                     unkeyed += 1;

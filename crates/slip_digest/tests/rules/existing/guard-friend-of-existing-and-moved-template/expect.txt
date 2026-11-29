@@ -1,0 +1,8 @@
+# Guard G2: f is declared by existing acme::S<int> and defined by moved R<int>: one of its instantiating templates moved, so f is not existing.
+use 1 via 1 direct 0
+exact derived
+derived-added acme::S<int>::<friend acme::f(acme::S<int>, acme::R<int>)>
+derived-changed acme::S<int>::<definition>
+derived-changed legacy::f(acme::S<int>, legacy::R<int>)
+derived-removed acme::S<int>::<friend acme::f(acme::S<int>, legacy::R<int>)>
+derived-removed acme::f(acme::S<int>, legacy::R<int>)

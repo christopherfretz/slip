@@ -275,6 +275,22 @@ fn wp172_owned_lists_fixtures() {
     );
 }
 
+/// Entries of `tests/rules/existing/` that no owned list carries, on
+/// purpose: instantiated hidden friends, which the lists leave out and
+/// `existing_res` decides by their class template (WP-172 S1), listed to
+/// show that such an entry changes nothing
+/// (`rules.rs::wp172_instantiated_friend_entries_unused`).
+const P3_UNLISTED: &[(&str, &str)] = &[
+    (
+        "rules/existing/hidden-friend-of-existing-template-instances-listed",
+        "acme::hf(acme::S<int>)",
+    ),
+    (
+        "rules/existing/hidden-friend-of-existing-template-instances-listed",
+        "acme::operator==(acme::S<int>, acme::S<int>)",
+    ),
+];
+
 /// WP-172 Probe P3: in `tests/rules/existing/`, for every fixture whose
 /// `existing.txt` names pre-image entities, the key the pre-image walk
 /// memoised (and placed into its owned lists / digests) equals the key
@@ -296,10 +312,12 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
         let Ok(text) = std::fs::read_to_string(&existing_path) else {
             continue;
         };
+        let rel = common::rel(dir);
         let pre_lines: Vec<String> = text
             .lines()
             .map(|l| l.split('#').next().unwrap_or("").trim())
             .filter(|l| !l.is_empty() && !l.starts_with("post "))
+            .filter(|l| !P3_UNLISTED.contains(&(rel.as_str(), *l)))
             .map(str::to_owned)
             .collect();
         if pre_lines.is_empty() {

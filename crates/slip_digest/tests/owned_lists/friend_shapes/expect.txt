@@ -1,0 +1,32 @@
+file /case/main.cpp
+  space ns opened
+    wide e_blk(int) 10:23
+    wide ns::A 2:8
+    wide ns::B 4:8
+    wide ns::C 6:27
+    wide ns::C2 8:8
+    wide ns::D 9:8
+    wide ns::DenseMapIterator 20:27
+    wide ns::F 12:8
+    wide ns::FX 12:25
+    wide ns::G 13:27
+    wide ns::GX 13:44
+    wide ns::GY 13:62
+    wide ns::J 25:27
+    wide ns::a_hf(ns::A) 2:24
+    wide ns::b_after(int) 4:51
+    wide ns::b_before(int) 3:6
+    wide ns::ci 7:8
+    wide ns::d_hf(ns::D::In) 9:36
+    wide ns::e_outer() 10:6
+    wide ns::f_exist() 11:6
+    wide ns::gi 14:8
+    wide ns::iterator_facade_base 17:42
+    wide ns::use_it() 24:13
+    wide template <class> void ns::c2_tf(ns::C2, type-parameter-0-0) 8:44
+  space ns::(anonymous) opened
+    local ns::(anonymous namespace)::I 16:20
+    local ns::(anonymous namespace)::i_unn(ns::(anonymous namespace)::I) 16:36
+  space ns::v1 opened
+    wide ns::v1::H 15:30
+    wide ns::v1::h_inl(ns::v1::H) 15:46
