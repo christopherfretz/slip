@@ -4608,3 +4608,66 @@ N<q::K> nk; int n1 = N<int>::d; int n2 = N<q::K>::s + N<q::K>::e1 + nk.a;
         }
     });
 }
+
+/// WP-191 fix round 2 MF-C: a `SPEC_BUILTIN` row with no ADL set is
+/// skipped only where Phase 2 visited its `(spec, loc)` and found it
+/// non-overloadable. A class operand's member-only `[]` (`CP` converts to
+/// `const int*`) in positions the walk does not reach in a specialization
+/// is reported, not dropped: `alignas`, `explicit(bool)`, an
+/// alias-declaration, a requires-clause and a class template's default
+/// template argument. `noexcept(…)` is walked and matched. Non-overloadable
+/// rows the walk did visit (a call through a function pointer, a rebuilt
+/// `ptr->m`, folds over `int` with one, two or no elements) stay excused.
+/// clang (`clang/mfc_hole.cpp`): every position is well-formed.
+#[test]
+fn wp191_fr2_mfc_unvisited_adl_none_rows_reported() {
+    let src = r"
+struct CP { operator const int*() const { return nullptr; } };
+template <class T> struct K {
+  alignas(sizeof(T{}[0])) int al;
+  explicit(sizeof(T{}[0]) == 4) K(int) {}
+  K() = default;
+  using U = decltype(T{}[0]);
+};
+K<CP> k1;
+template <class T> requires (sizeof(T{}[0]) == 4) void rq(T) {}
+void call_rq() { rq(CP{}); }
+template <class T> struct NX { void h() noexcept(noexcept(T{}[0])) {} };
+template <class T, int N = sizeof(T{}[0])> struct DT { int v = N; };
+void use_nx() { NX<CP>{}.h(); DT<CP> d; (void)d; }
+template<class F> int fp(F p) { return p(1); } int g(int); int x1 = fp(g);
+struct S { int m; }; template<class T> int pm(T t) { return t->m; } S s; int x2 = pm(&s);
+template<class... T> int fo(T... t) { return (t + ...); } int x3 = fo(1); int x4 = fo(1, 2);
+template<class... T> bool fe(T... t) { (... , t); return (t && ...) || (... || t); } bool x5 = fe();
+";
+    with_unit("wp191_fr2_mfc_unvisited_adl_none_rows_reported", src, |u| {
+        let all = operator_exprs(u);
+        let at = |needle: &str| src.find(needle).expect("needle") + needle.find('[').unwrap();
+        let spec_entries = |o: usize| -> Vec<&OperatorExpr> {
+            all.iter().filter(|e| e.spec.is_some() && off(u, e.op_range.lo) == o).collect()
+        };
+        for needle in [
+            "alignas(sizeof(T{}[0]))",
+            "explicit(sizeof(T{}[0])",
+            "decltype(T{}[0])",
+            "requires (sizeof(T{}[0])",
+            "int N = sizeof(T{}[0])",
+        ] {
+            let es = spec_entries(at(needle));
+            assert_eq!(es.len(), 1, "{needle}: one Phase 2 entry: {es:#?}");
+            assert!(
+                es[0].callee == OperatorCallee::Unknown("operator/unwalked-spec-row")
+                    || es[0].callee == OperatorCallee::Builtin,
+                "{needle}: reported or matched: {es:#?}"
+            );
+        }
+        let nx = spec_entries(at("noexcept(T{}[0])"));
+        assert_eq!(nx.len(), 1, "{nx:#?}");
+        assert_eq!(nx[0].callee, OperatorCallee::Builtin);
+        // The excused non-overloadable rows produce no entry at all.
+        let tail = src.find("template<class F>").unwrap();
+        let late: Vec<_> =
+            all.iter().filter(|e| e.spec.is_some() && off(u, e.op_range.lo) >= tail).collect();
+        assert!(late.is_empty(), "no reports for visited non-overloadable rows: {late:#?}");
+    });
+}

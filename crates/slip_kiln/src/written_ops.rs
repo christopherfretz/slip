@@ -61,15 +61,16 @@ use crate::Unit;
 use crate::kiln::ast::Ast;
 use crate::kiln::ast::attr::AttrKind;
 use crate::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits, FriendTarget};
-use crate::kiln::ast::expr::{BinaryOp, CastKind, ExprKind, GenericControl, UnaryOp};
+use crate::kiln::ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, GenericControl, UnaryOp};
 use crate::kiln::ast::ids::{AttrId, DeclId, ExprId, QualType, RawId, StmtId};
 use crate::kiln::ast::names::OverloadedOperator as OO;
 use crate::kiln::ast::stmt::StmtKind;
 use crate::kiln::ast::templates::{Requirement, SpecKind};
 use crate::kiln::ast::types::{ArgView, TypeFlags, TypeKind};
 use crate::kiln::ast::written_refs::{
-    REF_BUILTIN, REF_DEPENDENT, REF_GROUP, REF_MEMBER, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED,
-    RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef, WrittenRefId, WrittenRefs,
+    PatternNode, REF_BUILTIN, REF_DEPENDENT, REF_GROUP, REF_MEMBER, REF_REVERSED, REF_REWRITTEN,
+    REF_UNRESOLVED, RefRole, SPEC_BUILTIN, SpecRef, SpecRefId, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::kiln::source::fx::FxHashMap;
 use crate::kiln::source::{Loc, Span};
@@ -280,6 +281,14 @@ struct KilnBuiltinRow {
     adl: Option<AssocSet>,
 }
 
+/// A Phase 1 fold-expression (WP-191 fix round 2 MF-C): its operator
+/// tokens and the extents of its written operands (a pattern and, for a
+/// binary fold, the init).
+struct FoldInfo {
+    tokens: Vec<Loc>,
+    operands: Vec<Span>,
+}
+
 fn is_alloc_operator(ast: &Ast, decl: DeclId) -> bool {
     matches!(
         ast.decls.get(decl).name().as_operator(),
@@ -397,6 +406,25 @@ struct OpWalker<'a, 'u> {
     /// `SpecRefId`s matched during Phase 2 (used by the SF4 end-of-walk
     /// cross-check so any unwalked `SpecRef` fails closed).
     matched_spec_ids: HashSet<SpecRefId>,
+    /// `(row_spec, op_loc)` keys of operators Phase 2 visited and found
+    /// non-overloadable (no class or enum operand: `int + int`, `ptr->m`,
+    /// `fn_ptr(x)`, `.*`, a fold applying no operator). WP-191 fix round 2
+    /// MF-C: only these excuse a `SPEC_BUILTIN` row with `adl == None` from
+    /// `emit_unmatched_spec_rows`.
+    spec_nonoverloadable: HashSet<(DeclId, Loc)>,
+    /// Phase 1 fold-expressions by their `(` (the `ParenExpr` an expanded
+    /// fold is wrapped in, Kiln §21.2): the fold's operator tokens (Kiln's
+    /// `PatternNode::Oper` entries) and its written operands' extents
+    /// (WP-191 fix round 2 MF-C).
+    fold_info: HashMap<Loc, FoldInfo>,
+    /// The `...` of each Phase 1 unary fold, to its fold's `(`: where the
+    /// expansion of an empty pack synthesizes `true`, `false` or `void()`
+    /// (Kiln §21.2; WP-191 fix round 2 MF-C).
+    fold_ellipses: HashMap<Loc, Loc>,
+    /// Phase 1 dependent `->` member accesses by their `loc` (the member
+    /// name): the `->` token of Kiln's `PatternNode::Oper` entry (WP-191
+    /// fix round 2 MF-C and N-2).
+    arrow_tokens: HashMap<Loc, Loc>,
     /// `(spec, op_loc)` keys already emitted as unplaceable during Phase 2.
     matched_spec_unplaceable: HashSet<(DeclId, Loc)>,
     /// Operator kind recorded for each pattern token start in Phase 1 (used
@@ -641,6 +669,10 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             kiln_spec_decls: spec.spec_decls,
             matched_spec_ids: HashSet::new(),
             matched_spec_unplaceable: HashSet::new(),
+            spec_nonoverloadable: HashSet::new(),
+            fold_info: HashMap::new(),
+            fold_ellipses: HashMap::new(),
+            arrow_tokens: HashMap::new(),
             pattern_kinds: HashMap::new(),
             phase1_no_row_builtins: HashSet::new(),
             current_spec: None,
@@ -739,7 +771,12 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 // When Phase 2 DID walk `r.spec`, those are legitimately
                 // skipped as non-overloadable; when `r.adl.is_some()` or
                 // `r.spec` was never walked at all, fail closed.
-                if r.adl.is_none() && self.seen_decls.contains(&r.spec) {
+                // WP-191 fix round 2 MF-C: only a row whose `(spec, loc)`
+                // Phase 2 visited and found non-overloadable is skipped;
+                // a row in a position the walk never reached (`alignas`,
+                // `explicit(bool)`, an alias, a requires-clause) or a
+                // class-operand row it did not match is reported.
+                if r.adl.is_none() && self.spec_nonoverloadable.contains(&key) {
                     continue;
                 }
             } else if r.entity.is_none() {
@@ -1297,6 +1334,29 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 // produce spurious operators.
                 self.work.push(WorkItem::Expr(ex.pseudo_syntactic(e, &ast.lists)));
             }
+            ExprKind::ParenExpr if self.row_spec.is_some() => {
+                self.note_fold_expansion(e);
+                self.push_expr_children(e);
+            }
+            ExprKind::CXXBoolLiteralExpr | ExprKind::CXXScalarValueInitExpr
+                if self.row_spec.is_some() =>
+            {
+                // An empty unary fold's value, synthesized at its `...`.
+                let loc = n.loc();
+                if let Some(&lparen) = self.fold_ellipses.get(&loc)
+                    && let Some(info) = self.fold_info.get(&lparen)
+                {
+                    let tokens = info.tokens.clone();
+                    for t in tokens {
+                        self.note_nonoverloadable(t);
+                    }
+                }
+                self.push_expr_children(e);
+            }
+            ExprKind::MemberExpr if self.row_spec.is_some() => {
+                self.note_rebuilt_arrow(e);
+                self.push_expr_children(e);
+            }
             ExprKind::GenericSelectionExpr => {
                 let mark = self.work.len();
                 if let GenericControl::Expr(c) = ex.generic_control(e, &ast.lists) {
@@ -1769,6 +1829,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let ex = &ast.exprs;
         if ex.binary_op(e) == BinaryOp::PtrMemD {
             // `.*` is never overloadable ([over.oper]/3).
+            self.note_nonoverloadable(ex.get(e).loc());
             return;
         }
         let n = *ex.get(e);
@@ -1875,6 +1936,17 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             );
             return;
         }
+        // WP-191 fix round 2 MF-C: a rebuilt call through a non-class
+        // callee (`fn_ptr(x)`, a function reference) is Kiln's `SPEC_BUILTIN`
+        // row at the `(` after the callee.
+        if self.row_spec.is_some()
+            && !n.is_type_dependent()
+            && !names_function(ast, callee_expr)
+            && !is_overloadable_expr(ast, unpeel_implicit(ast, callee_expr))
+            && let Some(lparen) = self.next_token_start(ast.end_loc(callee_expr))
+        {
+            self.note_nonoverloadable(lparen);
+        }
         // Dependent call whose callee is not a function name and could have
         // class type (e.g. `t(x)` where `T t`).
         if n.is_type_dependent()
@@ -1907,9 +1979,17 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         }
         let Some(base) = ExprId::from_raw(n.a()) else { return };
         let base = unpeel_implicit(ast, base);
+        // WP-191 fix round 2 N-2: the entry's token is Kiln's `->`
+        // (`PatternNode::Oper(e, 0)`), not the member name at `n.loc()`.
+        let arrow = self.oper_entry_loc(e, 0);
+        if self.row_spec.is_none()
+            && let Some(a) = arrow
+        {
+            self.arrow_tokens.insert(n.loc(), a);
+        }
         if is_overloadable_expr(ast, base) {
             let expr_range = self.expr_span(e);
-            let op_range = self.token_span(n.loc());
+            let op_range = self.token_span(arrow.unwrap_or(n.loc()));
             self.push_out(OperatorExpr {
                 expr: Some(e),
                 spec: self.current_spec,
@@ -1925,6 +2005,32 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     fn handle_fold(&mut self, e: ExprId) {
         let ast = self.ast;
         let n = *ast.exprs.get(e);
+        if self.row_spec.is_none() {
+            let tokens: Vec<Loc> = [self.oper_entry_loc(e, 0), self.oper_entry_loc(e, 1)]
+                .into_iter()
+                .flatten()
+                .collect();
+            let operands: Vec<Span> = [ExprId::from_raw(n.a()), ExprId::from_raw(n.b())]
+                .into_iter()
+                .flatten()
+                .map(|o| self.expr_span(o))
+                .collect();
+            if let Some(&op_tok) = tokens.first() {
+                // A unary fold's `...` follows the `(` of a left fold
+                // `(... op e)` and the operator of a right fold `(e op ...)`.
+                let lhs = ExprId::from_raw(n.a());
+                let rhs = ExprId::from_raw(n.b());
+                let before = match (lhs, rhs) {
+                    (None, Some(_)) => Some(n.loc()),
+                    (Some(_), None) => Some(op_tok),
+                    _ => None,
+                };
+                if let Some(ellipsis) = before.and_then(|b| self.next_token_start(b)) {
+                    self.fold_ellipses.insert(ellipsis, n.loc());
+                }
+                self.fold_info.insert(n.loc(), FoldInfo { tokens, operands });
+            }
+        }
         let ops: Vec<ExprId> = [ExprId::from_raw(n.a()), ExprId::from_raw(n.b())]
             .into_iter()
             .flatten()
@@ -1983,7 +2089,9 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             }
         }
         // No `operator co_await` selected (the awaitable is its own awaiter).
-        if is_overloadable_expr(ast, awaitable) {
+        if !is_overloadable_expr(ast, awaitable) {
+            self.note_nonoverloadable(n.loc());
+        } else {
             let (op_range, callee, assoc) = if self.check_unplaceable(n.loc()) {
                 (
                     self.token_span(n.loc()),
@@ -2073,6 +2181,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     ) {
         let ast = self.ast;
         if !operands.iter().any(|&o| is_overloadable_expr(ast, o)) {
+            self.note_nonoverloadable(op_loc);
             return;
         }
         let expr_range = self.expr_span(e);
@@ -2224,6 +2333,114 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             break;
         }
         inst
+    }
+
+    /// The start of the token after the one at `loc`, in the same file
+    /// (`None` for a macro location or none found nearby).
+    fn next_token_start(&self, loc: Loc) -> Option<Loc> {
+        if !loc.is_valid() || loc.is_macro() {
+            return None;
+        }
+        let end = self.fast_token_end(loc);
+        let sm = self.unit.sm();
+        let (file, _) = sm.offset_of(end)?;
+        let mut l = end;
+        for _ in 0..4096 {
+            if sm.offset_of(l).map(|(f, _)| f) != Some(file) {
+                return None;
+            }
+            if self.unit.is_token_start(l) {
+                return Some(l);
+            }
+            l = Loc::from_raw(l.to_raw() + 1);
+        }
+        None
+    }
+
+    /// The token of Kiln's `PatternNode::Oper(e, slot)` entry: the
+    /// operator of a dependent node (a binary fold's second operator is
+    /// slot 1).
+    fn oper_entry_loc(&self, e: ExprId, slot: u8) -> Option<Loc> {
+        let t = &self.ast.written_refs;
+        t.pattern_entry(PatternNode::Oper(e, slot)).map(|id| t.get(id).range.lo)
+    }
+
+    /// WP-191 fix round 2 MF-C: a Phase 2 `ParenExpr` at a Phase 1 fold's
+    /// `(` is that fold's expansion (Kiln §21.2). When it applies no
+    /// overloadable operator (no combination, as for a single element or
+    /// an empty pack, or only combinations with no class or enum operand),
+    /// the fold's tokens were reached and are non-overloadable here.
+    fn note_fold_expansion(&mut self, e: ExprId) {
+        let ast = self.ast;
+        let loc = ast.exprs.get(e).loc();
+        let Some(info) = self.fold_info.get(&loc) else { return };
+        let sm = self.unit.sm();
+        let in_operand = |l: Loc| {
+            info.operands.iter().any(|s| {
+                unit_order(sm, s.lo, l) != Ordering::Greater
+                    && unit_order(sm, l, s.hi) == Ordering::Less
+            })
+        };
+        let mut overloadable = false;
+        let mut stack = vec![ast.exprs.operand(e)];
+        while let Some(x) = stack.pop() {
+            let x = peel_wrappers(ast, x);
+            let xn = ast.exprs.get(x);
+            if in_operand(xn.loc()) {
+                // An element or the init: no operator applied here.
+                continue;
+            }
+            match xn.kind() {
+                ExprKind::BinaryOperator | ExprKind::CompoundAssignOperator => {
+                    let lhs = unpeel_implicit(ast, ExprId::new(xn.a()));
+                    let rhs = unpeel_implicit(ast, ExprId::new(xn.b()));
+                    if is_overloadable_expr(ast, lhs) || is_overloadable_expr(ast, rhs) {
+                        overloadable = true;
+                        break;
+                    }
+                    stack.push(ExprId::new(xn.a()));
+                    stack.push(ExprId::new(xn.b()));
+                }
+                // Synthesized for an empty `&&`, `||` or `,` fold at `...`.
+                ExprKind::CXXBoolLiteralExpr | ExprKind::CXXScalarValueInitExpr => {}
+                _ => {
+                    // An operator function call or a node not recognised as
+                    // a combination: not excused.
+                    overloadable = true;
+                    break;
+                }
+            }
+        }
+        if !overloadable {
+            let tokens = info.tokens.clone();
+            for t in tokens {
+                self.note_nonoverloadable(t);
+            }
+        }
+    }
+
+    /// WP-191 fix round 2 MF-C: a Phase 2 `MemberExpr` through `->` that
+    /// rebuilds a Phase 1 dependent `t->m` on a pointer: Kiln's
+    /// `SPEC_BUILTIN` row at the `->` is non-overloadable.
+    fn note_rebuilt_arrow(&mut self, e: ExprId) {
+        let ast = self.ast;
+        let n = *ast.exprs.get(e);
+        if !n.has(ExprFlags::ARROW) {
+            return;
+        }
+        let Some(&arrow) = self.arrow_tokens.get(&n.loc()) else { return };
+        let Some(base) = ExprId::from_raw(n.a()) else { return };
+        if !is_overloadable_expr(ast, unpeel_implicit(ast, base)) {
+            self.note_nonoverloadable(arrow);
+        }
+    }
+
+    /// WP-191 fix round 2 MF-C: Phase 2 visited an operator at `op_loc`
+    /// and found it non-overloadable.
+    fn note_nonoverloadable(&mut self, op_loc: Loc) {
+        if let Some(spec) = self.row_spec {
+            self.spec_nonoverloadable.insert((spec, op_loc));
+        }
     }
 
     fn check_unplaceable(&mut self, op_loc: Loc) -> bool {
