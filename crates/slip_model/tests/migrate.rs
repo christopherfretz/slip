@@ -298,7 +298,9 @@ fn fact_blob_and_payload_reader_guards() {
     let mut e = Encoder::new();
     e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(4).str("a").count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
-    for (byte, dependency, is_unit) in [(0u8, false, true), (1, true, true), (2, false, false), (3, true, false)] {
+    for (byte, dependency, is_unit) in
+        [(0u8, false, true), (1, true, true), (2, false, false), (3, true, false)]
+    {
         let mut e = Encoder::new();
         e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(byte).str("a").count(0).count(0);
         let f = OwnershipFact::from_bytes(e.as_bytes()).unwrap();

@@ -404,14 +404,9 @@ pub(super) fn collect(
                     Some((mf, mlo, mhi)) if mf == file => {
                         (body_lo <= mlo && mlo < mhi && mhi <= body_hi).then_some((mlo, mhi))
                     }
-                    Some(_) => include_span_in_file(
-                        sm,
-                        file,
-                        body_lo,
-                        body_hi,
-                        file_incs,
-                        m_ext.full.lo,
-                    ),
+                    Some(_) => {
+                        include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)
+                    }
                     None => None,
                 };
                 let Some((mlo, mhi)) = span else { continue };

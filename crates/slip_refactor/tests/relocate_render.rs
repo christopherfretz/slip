@@ -2250,6 +2250,7 @@ fn foreign_kept_whole(tag: &str, r: &Done) {
 /// `extern "C"` holding a stayer, holding a nested opening, around the root at file
 /// scope), and WG2: an explicit specialisation whose body spans two headers.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_mfg1_wg1_wg2_constructs_across_headers() {
     let lopen_close = |open: &'static str| [("lopen.h", open), ("lclose.h", "}\n")];
     // The re-check's minimal WG1: `stay legacy::Q`, Q and Y in a cross-file `extern "C++"`.
@@ -2273,7 +2274,8 @@ fn render_mfg1_wg1_wg2_constructs_across_headers() {
         }
         // Holding a nested opening.
         // `w` (S2) only in the C++ form: the harness names no entity of C linkage.
-        let (w, use_w) = if lk == "cxx" { ("int w();\n", " + $(legacy::v2::w)()") } else { ("", "") };
+        let (w, use_w) =
+            if lk == "cxx" { ("int w();\n", " + $(legacy::v2::w)()") } else { ("", "") };
         let x3 = format!(
             "namespace legacy {{\nstruct A {{ int v; }};\n#include \"lopen.h\"\nnamespace v2 {{\n\
              struct Y {{ int v; }};\n{w}}}\n#include \"lclose.h\"\nstruct Z {{ int v; }};\n}}\n"
@@ -2332,17 +2334,16 @@ fn render_mfg1_wg1_wg2_constructs_across_headers() {
     );
     let so = ("sopen.h", "template <> struct P<int> {\n");
     let sc = ("sclose.h", "};\n");
-    let a = (
-        "a.cpp",
-        "#include \"y.h\"\nint u() { return $(legacy::P)<int>{}.v + $(legacy::w)(); }\n",
-    );
+    let a =
+        ("a.cpp", "#include \"y.h\"\nint u() { return $(legacy::P)<int>{}.v + $(legacy::w)(); }\n");
     let r = run("mfg1_wg2_minimal", &[xs, ys, so, sc, a], &one("a.cpp"), "");
     assert!(all_stay(&r, "y.h") && r.stays("legacy::P"), "{}", r.summary());
     let a = format!(
         "#include \"y.h\"\nint u() {{ return $(legacy::P)<int>{{}}.v + $(legacy::P)<long>{{}}.v + \
          $(legacy::w)(); }}\n{MINE7}"
     );
-    let r = run("mfg1_wg2_spec_body_across_files", &[xs, ys, so, sc, ("a.cpp", &a)], &one("a.cpp"), "");
+    let r =
+        run("mfg1_wg2_spec_body_across_files", &[xs, ys, so, sc, ("a.cpp", &a)], &one("a.cpp"), "");
     assert!(all_stay(&r, "y.h") && !r.stays("legacy::Mine"), "{}", r.summary());
 }
 
@@ -2351,6 +2352,7 @@ fn render_mfg1_wg1_wg2_constructs_across_headers() {
 /// in `x.h` and closed in a `.inc`, with no policy and a stayer inside, before and after
 /// the construct, in one TU and in two. The root stays whole every time.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_mfg1_variants() {
     // (name, prelude, open, content, close, uses, the policy staying a unit inside)
     let constructs: &[(&str, &str, &str, &str, &str, &str, &str)] = &[
@@ -2431,12 +2433,16 @@ fn render_mfg1_variants() {
             };
             let a = format!("#include \"x.h\"\n{uses}{tail}{MINE7}");
             let b = format!("#include \"x.h\"\nnamespace bns {{\n{uses}{tail}}}\n");
-            for (pn, pol) in
-                [("none", ""), ("inside", inside), ("before", "stay legacy::B\n"), ("after", "stay legacy::A\n")]
-            {
+            for (pn, pol) in [
+                ("none", ""),
+                ("inside", inside),
+                ("before", "stay legacy::B\n"),
+                ("after", "stay legacy::A\n"),
+            ] {
                 for tus in [1, 2] {
                     let tag = format!("mfg1_{cn}_{form}_{pn}_{tus}tu");
-                    let mut files: Vec<(&str, &str)> = extra.iter().map(|(p, s)| (*p, s.as_str())).collect();
+                    let mut files: Vec<(&str, &str)> =
+                        extra.iter().map(|(p, s)| (*p, s.as_str())).collect();
                     files.push(("x.h", &x));
                     files.push(("a.cpp", &a));
                     let obs = if tus == 1 {
@@ -2458,6 +2464,7 @@ fn render_mfg1_variants() {
 /// in the same file; the macro form; one TU including `x.h` twice). Each opening of an
 /// owned file not under `--from` is a view, so the readings disagree and the block stays.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_mfg2_wg3_open_point() {
     let x = (
         "x.h",
@@ -2466,7 +2473,11 @@ fn render_mfg2_wg3_open_point() {
     let a = format!("#include \"x.h\"\nint f($(legacy::Y) &y) {{ return y.v; }}\n{MINE7}");
     let b = ("b.cpp", "#include \"x.h\"\nint g(other::legacy::Y &y) { return y.v; }\n");
     let r = run("mfg2_wg3_minimal", &[x, ("a.cpp", &a), b], &two_tus(&[], &["-DO"]), "");
-    assert!(r.stays("legacy::Y") && all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{}", r.summary());
+    assert!(
+        r.stays("legacy::Y") && all_stay(&r, "x.h") && !r.stays("legacy::Mine"),
+        "{}",
+        r.summary()
+    );
     let xm = (
         "x.h",
         "#ifdef O\n#define OTHER_BEGIN namespace other {\n#define OTHER_END }\n#else\n#define OTHER_BEGIN\n\
@@ -2488,10 +2499,21 @@ fn render_mfg2_wg3_open_point() {
 /// ruling, the root itself present in one reading only (`namespace detail` alone in the
 /// other: its path holds no `legacy`).
 #[test]
+#[allow(
+    clippy::many_single_char_names,
+    clippy::type_complexity,
+    reason = "the files are named x, a, b; one row per form"
+)]
 fn render_mfg2_variants() {
     let forms: &[(&str, &str, &str, &[&str], &[&str])] = &[
         ("ifdef", "#ifdef O\nnamespace other {\n#endif\n", "#ifdef O\n}\n#endif\n", &[], &["-DO"]),
-        ("if", "#if USE_O\nnamespace other {\n#endif\n", "#if USE_O\n}\n#endif\n", &["-DUSE_O=0"], &["-DUSE_O=1"]),
+        (
+            "if",
+            "#if USE_O\nnamespace other {\n#endif\n",
+            "#if USE_O\n}\n#endif\n",
+            &["-DUSE_O=0"],
+            &["-DUSE_O=1"],
+        ),
         (
             "fnmacro",
             "#ifdef O\n#define BEGIN_NS(n) namespace n {\n#define END_NS(n) }\n#else\n#define BEGIN_NS(n)\n\
@@ -2578,7 +2600,8 @@ fn render_mfg2_variants() {
              int gz($(legacy::detail::Z) &z) {{ return z.v; }}\n"
         );
         let tag = format!("mfg2_conditional_root_{pn}_2tu");
-        let r = run(&tag, &[("x.h", &x), ("a.cpp", &a), ("b.cpp", &b)], &two_tus(&[], &["-DO"]), pol);
+        let r =
+            run(&tag, &[("x.h", &x), ("a.cpp", &a), ("b.cpp", &b)], &two_tus(&[], &["-DO"]), pol);
         assert!(r.stays("legacy::detail::Y") && all_stay(&r, "x.h"), "{tag}: {}", r.summary());
     }
 }
@@ -2589,15 +2612,26 @@ fn render_mfg2_variants() {
 /// and outside, an S2 stayer inside, holding a nested opening, written in an included
 /// header; unbraced on a function and a variable; the libc++abi `cxa_guard.cpp` shape.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_sfg1_linkage_blocks_in_the_root() {
     let a = ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\n");
     for (lk, open) in [("cxx", "extern \"C++\" {\n"), ("c", "extern \"C\" {\n")] {
         // The re-check's WG4 forms.
-        let x = format!("namespace legacy {{\n{open}struct Y {{ int v; }};\n}}\nstruct Z {{ int v; }};\n}}\n");
+        let x = format!(
+            "namespace legacy {{\n{open}struct Y {{ int v; }};\n}}\nstruct Z {{ int v; }};\n}}\n"
+        );
         let r = run(&format!("sfg1_wg4_braced_{lk}_movers"), &[("x.h", &x), a], &one("a.cpp"), "");
         assert!(!r.stays("legacy::Y") && !r.stays("legacy::Z"), "{lk}: {}", r.summary());
-        let az = ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) { return y.v + z.v; }\n");
-        let r = run(&format!("sfg1_wg4_braced_{lk}_stay_z"), &[("x.h", &x), az], &one("a.cpp"), "stay legacy::Z\n");
+        let az = (
+            "a.cpp",
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) { return y.v + z.v; }\n",
+        );
+        let r = run(
+            &format!("sfg1_wg4_braced_{lk}_stay_z"),
+            &[("x.h", &x), az],
+            &one("a.cpp"),
+            "stay legacy::Z\n",
+        );
         assert!(!r.stays("legacy::Y") && r.stays("legacy::Z"), "{lk}: {}", r.summary());
 
         let x = format!(
@@ -2623,8 +2657,12 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             assert_eq!(r.stays("legacy::Z"), z, "{tag}: {}", r.summary());
             assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
         }
-        let x = format!("namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n");
-        let a = format!("#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n{MINE7}");
+        let x = format!(
+            "namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n"
+        );
+        let a = format!(
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n{MINE7}"
+        );
         let tag = format!("sfg1_braced_{lk}_s2_inside");
         let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
         assert!(r.stays("legacy::Y") && !r.stays("legacy::Z"), "{tag}: {}", r.summary());
@@ -2637,7 +2675,11 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             "#include \"x.h\"\nint f($(legacy::v2::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n\
              int fb($(legacy::B) &b) {{ return b.v; }}\n{MINE7}"
         );
-        for (pn, pol) in [("movers", ""), ("stay_inside", "stay legacy::v2::Y\n"), ("stay_outside", "stay legacy::Z\n")] {
+        for (pn, pol) in [
+            ("movers", ""),
+            ("stay_inside", "stay legacy::v2::Y\n"),
+            ("stay_outside", "stay legacy::Z\n"),
+        ] {
             let tag = format!("sfg1_nested_{lk}_{pn}");
             let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), pol);
             assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
@@ -2649,7 +2691,11 @@ fn render_sfg1_linkage_blocks_in_the_root() {
             "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n\
              int fb($(legacy::B) &b) {{ return b.v; }}\n{MINE7}"
         );
-        for (pn, pol) in [("movers", ""), ("stay_inside", "stay legacy::Y\n"), ("stay_outside", "stay legacy::Z\n")] {
+        for (pn, pol) in [
+            ("movers", ""),
+            ("stay_inside", "stay legacy::Y\n"),
+            ("stay_outside", "stay legacy::Z\n"),
+        ] {
             let tag = format!("sfg1_included_{lk}_{pn}");
             let r = run(&tag, &[("blk.h", &blk), ("x.h", x), ("a.cpp", &a)], &one("a.cpp"), pol);
             assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
@@ -2659,8 +2705,14 @@ fn render_sfg1_linkage_blocks_in_the_root() {
     let r = run(
         "sfg1_wg4_unbraced_cxx_fn_def",
         &[
-            ("x.h", "namespace legacy {\nextern \"C++\" inline int cf() { return 1; }\nstruct Y { int v; };\n}\n"),
-            ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::cf)(); }\n"),
+            (
+                "x.h",
+                "namespace legacy {\nextern \"C++\" inline int cf() { return 1; }\nstruct Y { int v; };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::cf)(); }\n",
+            ),
         ],
         &one("a.cpp"),
         "",
@@ -2705,6 +2757,7 @@ fn render_sfg1_linkage_blocks_in_the_root() {
 /// is no unit of its own (`is_unit == false`; its unit is the function): `legacy::x`,
 /// declared only, keeps its unit `g` (S2) with it.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_sfg2_completeness_fails_closed() {
     let e = fold_error(
         "sfg2_owned_in_read_only_opening",
@@ -2721,8 +2774,14 @@ fn render_sfg2_completeness_fails_closed() {
     let r = run(
         "sfg2_block_extern",
         &[
-            ("x.h", "namespace legacy {\nint g() { extern int x; return x; }\nstruct Y { int v; };\n}\n"),
-            ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::g)(); }\n"),
+            (
+                "x.h",
+                "namespace legacy {\nint g() { extern int x; return x; }\nstruct Y { int v; };\n}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::g)(); }\n",
+            ),
         ],
         &one("a.cpp"),
         "",
@@ -2733,17 +2792,42 @@ fn render_sfg2_completeness_fails_closed() {
 
 /// SF-G3 (R1): the `namespace NAME` keyword alone in a header (`kw.h` = `namespace
 /// detail`), its braces in the includer: with `stay legacy::detail::Q` the opening's
-/// units are recorded at a home span behind a barrier and the root stays whole.
+/// units are recorded at a home span behind a barrier and the root stays whole. N-G1:
+/// the root's own keyword alone in a header fails the extract closed, named so.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_sfg3_keyword_in_header() {
     let a = (
         "a.cpp",
         "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::detail::Q) &q) { return y.v + q.v; }\n",
     );
-    let x = ("x.h", "namespace legacy {\n#include \"kw.h\"\n{\nstruct Q { int v; };\n}\nstruct Y { int v; };\n}\n");
-    for (t, pol) in [("none", ""), ("stay_q", "stay legacy::detail::Q\n"), ("stay_y", "stay legacy::Y\n")] {
+    let x = (
+        "x.h",
+        "namespace legacy {\n#include \"kw.h\"\n{\nstruct Q { int v; };\n}\nstruct Y { int v; };\n}\n",
+    );
+    for (t, pol) in
+        [("none", ""), ("stay_q", "stay legacy::detail::Q\n"), ("stay_y", "stay legacy::Y\n")]
+    {
         let tag = format!("sfg3_kw_nested_{t}");
         let r = run(&tag, &[("kw.h", "namespace detail\n"), x, a], &one("a.cpp"), pol);
         assert!(all_stay(&r, "x.h") && r.stays("legacy::Y"), "{tag}: {}", r.summary());
     }
+    // N-G1: the root's keyword alone in a header (`kw.h` = `namespace legacy`): no opening
+    // of any file holds `Y`; the extract fails closed and its message says so.
+    let e = fold_error(
+        "sfg3_kw_root",
+        &[
+            ("kw.h", "namespace legacy\n"),
+            ("x.h", "#include \"kw.h\"\n{\nstruct Y { int v; };\n}\n"),
+            ("a.cpp", "#include \"x.h\"\nint f(legacy::Y &y) { return y.v; }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(
+        e.starts_with("extract: unit_unknown: owned unit legacy::Y is written in a namespace"),
+        "{e}"
+    );
+    assert!(e.contains("its name and its braces, are in different files"), "{e}");
+    assert!(e.contains("spec/migrate.md §2.2, kind 3"), "{e}");
 }

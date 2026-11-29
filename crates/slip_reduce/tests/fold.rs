@@ -3375,39 +3375,41 @@ fn owned(key: Digest, kind: KeyKind, name: &str, dependency: bool) -> OwnershipE
 #[test]
 fn fold_mff1_mover_unknown_fails_closed() {
     let (k_known, k_ghost) = (d(1), d(2));
-    let fold_with = |ghost_kind: KeyKind, ghost_dep: bool, ghost_unit: bool, outside: Vec<Digest>| {
-        let mut store = BTreeMap::new();
-        let mut members = members_row(&[k_known]);
-        if !outside.is_empty() {
-            members = MembersFact {
-                openings: vec![x_opening(&["legacy"], false, &[(19, 30, k_known)])],
-                outside,
+    let fold_with =
+        |ghost_kind: KeyKind, ghost_dep: bool, ghost_unit: bool, outside: Vec<Digest>| {
+            let mut store = BTreeMap::new();
+            let mut members = members_row(&[k_known]);
+            if !outside.is_empty() {
+                members = MembersFact {
+                    openings: vec![x_opening(&["legacy"], false, &[(19, 30, k_known)])],
+                    outside,
+                }
+                .into_row();
             }
-            .into_row();
-        }
-        let b = put_blob(
-            &mut store,
-            &FactBlob::new(
-                b"/src/a.h".to_vec(),
-                vec![
-                    OwnershipFact {
-                        entities: vec![
-                            owned(k_known, KeyKind::Class, "legacy::K", false),
-                            OwnershipEntry {
-                                is_unit: ghost_unit,
-                                ..owned(k_ghost, ghost_kind, "legacy::Y", ghost_dep)
-                            },
-                        ],
-                        local: Vec::new(),
-                    }
-                    .into_row(),
-                    members,
-                ],
-            ),
-        );
-        let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
-        fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule()))
-    };
+            let b = put_blob(
+                &mut store,
+                &FactBlob::new(
+                    b"/src/a.h".to_vec(),
+                    vec![
+                        OwnershipFact {
+                            entities: vec![
+                                owned(k_known, KeyKind::Class, "legacy::K", false),
+                                OwnershipEntry {
+                                    is_unit: ghost_unit,
+                                    ..owned(k_ghost, ghost_kind, "legacy::Y", ghost_dep)
+                                },
+                            ],
+                            local: Vec::new(),
+                        }
+                        .into_row(),
+                        members,
+                    ],
+                ),
+            );
+            let shards =
+                VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+            fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule()))
+        };
     for kind in [
         KeyKind::Class,
         KeyKind::Function,
