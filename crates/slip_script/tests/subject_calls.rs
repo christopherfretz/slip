@@ -166,14 +166,12 @@ int g(S s) { return s.f(2); }
     });
 }
 
-/// Kiln hole (`docs/wp/WP-148.md` "For Kiln" #2, `kiln_ast/src/expr_extent.rs:238`):
+/// Kiln WP-3691 (pinned in WP-191, fixing WP-148 "For Kiln" #2):
 /// `WrittenExtents::written_first` starts an explicit-object-parameter member
-/// call `s.f(2)` at the callee `f` rather than the object `s`, returning `f(2)`
-/// instead of `s.f(2)`. `calls::expr_tokens` adjusts `first` for `Object::Before`
-/// (`calls.rs:1038-1049`). This test pins the defect so it fails once Kiln fixes
-/// it and the adjustment can be deleted.
+/// call `s.f(2)` at the object `s` (returning `"s.f(2)"`, not `"f(2)"`), so
+/// `calls::expr_tokens` no longer needs an `Object::Before` adjustment.
 #[test]
-fn kiln_hole_explicit_object_call_written_extent_starts_at_callee() {
+fn wp191_explicit_object_call_written_extent_starts_at_object() {
     use slip_kiln::kiln::ast::expr::ExprKind;
     use slip_kiln::kiln::ast::ids::ExprId;
     use slip_kiln::kiln::parse::ExprExtents;
@@ -191,10 +189,7 @@ int g(S s) { return s.f(2); }
         let (first, last) = ee.written_extent(call).expect("written extent");
         let r = slip_kiln::ranges::file_range(u, first, last).expect("file range");
         let text = &u.sm().text(r.file)[r.lo as usize..r.hi as usize];
-        assert_eq!(
-            text, "f(2)",
-            "Kiln fixed WrittenExtents::written_first: delete calls.rs Object::Before adjustment"
-        );
+        assert_eq!(text, "s.f(2)");
     });
 }
 

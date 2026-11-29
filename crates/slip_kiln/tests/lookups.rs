@@ -791,3 +791,18 @@ fn found_absolute_name_through_read() {
     assert_eq!(status, Status::Ok, "{l:?}");
     assert!(l.read.contains(&h), "{l:?}");
 }
+
+// WP-191 item 2 (Kiln WP-3692): `#include` and `#embed` of the same file now
+// appear in BOTH `fe.sm` and `fe.consulted`; `Lookups::read` stays exact
+// (every path read appears once, without duplicates).
+#[test]
+fn wp191_include_and_embed_same_file_read_set_exact() {
+    let d = Dir::new("wp191-include-embed-same");
+    d.write("both.h", "/* shared */\n");
+    d.write("a.cpp", "#include \"both.h\"\nconst unsigned char raw[] = {\n#embed \"both.h\"\n};\n");
+    let (status, l) = d.lookups("", &[]);
+    assert_eq!(status, Status::Ok, "{l:?}");
+    let both = d.at("both.h");
+    let count = l.read.iter().filter(|p| *p == &both).count();
+    assert_eq!(count, 1, "expected `both.h` exactly once in Lookups::read: {:?}", l.read);
+}
