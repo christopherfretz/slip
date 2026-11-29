@@ -1,0 +1,7 @@
+exact derived
+changed S
+changed u()
+added S::operator new(unsigned long, int)
+derived-changed A<S>::m(S *)::<default_argument 0>
+derived-changed A<S>::m(S *)::<default_argument 0>::<operands>
+derived-changed A<S>::m(S *)::<definition>::<operands>

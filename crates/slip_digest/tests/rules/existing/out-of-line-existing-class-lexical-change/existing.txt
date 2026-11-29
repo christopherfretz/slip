@@ -1,0 +1,3 @@
+outer::h()
+outer::inner::h()
+outer::inner::C
