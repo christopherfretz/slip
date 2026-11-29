@@ -1638,6 +1638,7 @@ fn wp136_unmarked_invalid_pre_image_and_unchanged() {
             path: b"/s/edited.h".to_vec(),
             pre: Content { size: 1, content: d(1) },
             post: Content { size: 1, content: d(2) },
+            spans: Vec::new(),
         }],
         spellings: Vec::new(),
     };

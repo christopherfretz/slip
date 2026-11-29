@@ -189,7 +189,12 @@ impl Tree {
                             |p| std::fs::read(p).unwrap_or_else(|_| pre.clone()),
                         );
                         self.store.publish_blob(&post).unwrap();
-                        OverlayFile { path: self.b(rel), pre: content(&pre), post: content(&post) }
+                        OverlayFile {
+                            path: self.b(rel),
+                            pre: content(&pre),
+                            post: content(&post),
+                            spans: Vec::new(),
+                        }
                     })
                     .collect();
                 entries.sort_by(|a, b| a.path.cmp(&b.path));

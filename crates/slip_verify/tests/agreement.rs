@@ -887,6 +887,7 @@ fn lists(cases: &[(&[u8], Case)]) -> (Vec<FileRef>, Vec<FileRef>, Overlay) {
                 path: p.to_vec(),
                 pre: Content { size: 9, content: d(0x9) },
                 post: Content { size: x.0, content: d(x.1) },
+                spans: Vec::new(),
             });
         }
     }
@@ -975,6 +976,7 @@ fn s5_3_guards_duplicate_entries() {
             path: p.to_vec(),
             pre: Content { size: 1, content: d(0xa) },
             post: Content { size: 1, content: d(0xa) },
+            spans: Vec::new(),
         }],
         ..o
     };
