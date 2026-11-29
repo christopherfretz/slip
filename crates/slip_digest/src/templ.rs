@@ -139,15 +139,42 @@ enum Head<'h> {
     Unit(&'h [TemplateParamListId]),
 }
 
+/// Writes a template parameter depth: raw `depth` normally, or relative to
+/// [`Walk::head_depth_base`] while writing a friend class template's head in
+/// key form (`own_spelling::write_friend_heads_key`, WP-126 FR2).
+///
+/// Under `Some(base)`, depths `>= base` (the head's own parameters and nested
+/// TTP heads) are written as `(true, depth - base)` and enclosing outer
+/// parameters (`< base`) are written as `(false, depth)`, keeping outer
+/// parameters distinct from the head's own parameters.
+pub(crate) fn write_head_depth(w: &Walk<'_>, s: &mut Stream, depth: u32) {
+    match w.head_depth_base {
+        None => {
+            s.uv(u64::from(depth));
+        }
+        Some(base) => {
+            if let Some(rel) = depth.checked_sub(base) {
+                s.bool(true).uv(u64::from(rel));
+            } else {
+                s.bool(false).uv(u64::from(depth));
+            }
+        }
+    }
+}
+
 fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>) {
     if !w.enter() {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
     }
+    let forced_key = matches!(how, Head::Key);
+    if forced_key {
+        w.head_key_mode += 1;
+    }
     let ast = w.ast;
     let list = ast.templates.param_list(l);
     let (depth, params, requires) = (list.depth, list.params, list.requires);
-    s.uv(u64::from(depth));
+    write_head_depth(w, s, u32::from(depth));
     let params: Vec<DeclId> = ast.lists.iter::<DeclId>(params).collect();
     s.count(params.len());
     // The other declarations' parameters, each list read once (linear).
@@ -176,6 +203,9 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
             Head::Key => crate::expr_dep::profile_expr(w, s, r),
             Head::Unit(_) => crate::expr::requires_clause(w, s, r),
         }
+    }
+    if forced_key {
+        w.head_key_mode -= 1;
     }
     w.leave();
 }
@@ -223,11 +253,12 @@ pub(crate) fn template_parm_info(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         s.uv(0).indeterminate(Cause::Unaccounted("TemplateParmInfo/missing"));
         return;
     };
-    s.uv(u64::from(depth)).uv(u64::from(index)).flags(FlagWord::new().bit(pack));
+    write_head_depth(w, s, u32::from(depth));
+    s.uv(u64::from(index)).flags(FlagWord::new().bit(pack));
     crate::expr::child_opt(w, s, constraint);
     s.opt(params.is_some());
     if let Some(l) = params {
-        if w.in_key > 0 {
+        if w.in_key > 0 || w.head_key_mode > 0 {
             template_head(w, s, l);
         } else {
             template_head_unit(w, s, l);

@@ -1,0 +1,3 @@
+changed O::S
+added O::S::<friend O::In>
+removed O::S::<friend O::In>

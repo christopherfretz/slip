@@ -627,6 +627,23 @@ that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
 
+**A friend class template's own head** (WP-126 fix round 3). An entry
+written in the template-head of a friend that names a class template of
+no class is the friend's unit's, on both spellings of the friend. An
+unqualified friend (`FriendFormAnswer::None`) redeclares its target, and
+the redeclaration holds the entries of its head (Kiln `spec/ast.md`
+§18.3), so each entry that redeclaration holds is the friend's. A
+qualified one (a resolved `Class` row of `Ast::friend_form` with a head
+of its own) leaves them to the befriending class, so an entry that class
+holds is the friend's when its expansion location lies in exactly one
+such friend's span, from its first head's `template` through its name
+(one macro invocation that writes two such friends gives no entry to
+either). The friend's key-form head (`own_spelling::write_friend_heads_key`)
+meets the names its expressions write in its own stream, concept-ids
+included, not those of a key or a type's digest it computes: a name in
+a written type of the head (`decltype(n)` in a parameter's type) is a
+site-9 entry of the friend's operand unit on both sides.
+
 **A specialisation's own rows** (WP-156 fix round 4, the fourth
 review's WRONG-ANSWER 1). A dependent entry of a pattern takes no part
 itself; what it binds to in each specialisation is Kiln's
@@ -1079,8 +1096,10 @@ declaration of which was **made by instantiation** (a hidden friend Kiln
 declares in an instantiation of a class template: a member of the
 namespace, [namespace.memdef]/3, that no declaration in source writes) is
 named by neither list, and is existing iff the class each of its
-declarations was instantiated in is (WP-172: the class or class template
-keyed directly under a namespace that the declaration's class climbs to,
+declarations was instantiated in is (WP-172: starting from the
+declaration's lexical class, climbing semantic contexts (`ctx()`) through
+enclosing classes and from each class specialisation to its template to
+the first class or class template keyed directly under a namespace,
 `Walk::instantiating_class`; not existing when there is none). The
 definition and the reason are `verify.md` §2.1 "Rules rename
 owned entities only" and "Entities that were already there". A file may
@@ -1091,7 +1110,17 @@ above is therefore: a parent that is not a namespace has its own key; a
 namespace parent is mapped from the point of view of the entity being
 keyed: the same namespace can have two keys in one walk, one in the
 **mapped** (owned, moved) view and one in the **unmapped** (dependency or
-existing) view, and its own unit has the key of its own view.
+existing) view, and its own unit has the key of its own view. Likewise,
+a stream row that writes an enclosing namespace scope
+(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace in the same
+view — mapped or unmapped — as the entity's semantic parent chain uses
+for its enclosing namespaces (`Walk::key_namespace_view`), rather than
+in the namespace's own view: an out-of-line member defined inside a
+namespace opening (`namespace acme { int C::f() {…} }`) writes the
+opening in the mapped view when its class moves and in the unmapped view
+when its class stays (existing or dependency), whatever `Declared.existing`
+holds, while any real lexical change (moving to file scope, to another
+opening, or into an unmoved namespace) still differs.
 
 **A namespace's unit in each view** (WP-140, WP-144). A namespace is
 owned iff none of its openings lies in a read-only file (`verify.md`
@@ -2471,6 +2500,17 @@ units, closing wrong equals where an instantiated class's virtual member
 changes whether or what it overrides through a one-sided derived member
 (WA-2). No baseline of scheme 3 is recorded since WP-156, so it shares
 the number 3. The supervisor confirms that at the merge.
+
+WP-126 reads `Ast::friend_form` (Kiln WP-3164) in `own_spelling::friend_name`
+(turning previously indeterminate `spelling/friend-name` friends determinate,
+and writing own `heads` and `requires` on resolved rows that carry them;
+`NotCarried` from a module image stays indeterminate) and writes the unit
+own-spelling list at the end of resolved and `default_argument` unit streams
+(`demand::write_part`, closing wrong equals where a resolved `definition` or
+`default_argument` unit pushed spelling facts such as `Fact::Chosen` or
+`Fact::Found`; `spec/landed/digest/WP-126.md`). **Ruled: `scheme` stays 3:**
+no baseline of scheme 3 has been recorded (`bench/baselines` dates from
+WP-050), so WP-126 shares `scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

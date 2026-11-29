@@ -1,0 +1,5 @@
+changed (anonymous namespace)::V1::S
+added (anonymous namespace)::V1::S::<friend template <class> void (anonymous namespace)::V1::Host::f(type-parameter-1-0) requires C2<U>>
+added (anonymous namespace)::V1::S::friend template <class> void (anonymous namespace)::V1::Host::f(type-parameter-1-0) requires C2<U>
+removed (anonymous namespace)::V1::S::<friend template <class> void (anonymous namespace)::V1::Host::f(type-parameter-1-0) requires C1<U>>
+removed (anonymous namespace)::V1::S::friend template <class> void (anonymous namespace)::V1::Host::f(type-parameter-1-0) requires C1<U>
