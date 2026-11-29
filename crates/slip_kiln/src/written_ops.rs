@@ -1225,9 +1225,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     /// for those when the condition depends on the template's own
     /// parameters, and the specialization carries no explicit-specifier
     /// expression to walk, so each such operator gets an `Unknown` entry
-    /// keyed on `d`. The pattern is found through `instantiated_from` and,
-    /// for a specialization whose definition was never instantiated, the
-    /// template's pattern.
+    /// keyed on `d`. The pattern is found through `instantiated_from` (at
+    /// most 64 steps). WP-191 fix round 4 SF-d2: Kiln sets an implicit
+    /// function specialization's `SpecInfo::from` to the pattern as it
+    /// creates it (`get_function_spec_signature`), with or without a
+    /// definition, so `instantiated_from` reaches the pattern; `from` names
+    /// the template only for an explicit specialization, which is not
+    /// walked here. The `spec_info` fallback to the template's pattern was
+    /// unreachable and is gone.
     fn emit_explicit_spec_no_row(&mut self, d: DeclId) {
         let ast = self.ast;
         if self.current_spec != Some(d) || ast.spec_info(d).is_none() {
@@ -1242,13 +1247,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 found = Some(v.clone());
                 break;
             }
-            let next = ast.instantiated_from(cur).or_else(|| {
-                let (_, i) = ast.spec_info(cur)?;
-                [i.from, i.template]
-                    .into_iter()
-                    .find_map(|t| ast.template_info(t).and_then(|ti| ti.pattern))
-            });
-            match next {
+            match ast.instantiated_from(cur) {
                 Some(n) if n != cur => cur = n,
                 _ => break,
             }

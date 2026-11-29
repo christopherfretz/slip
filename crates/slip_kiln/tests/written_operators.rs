@@ -5104,7 +5104,8 @@ fn sld1_entries(u: &Unit<'_>, src: &str) -> Vec<(String, Option<DeclId>)> {
 /// is not explicit and `v1`, `v2`, `v3`, `v4` deduce `G<long>`,
 /// `G<long>`, `C<int>`, `H<a::X>`; with `ADD` it is explicit and they
 /// deduce `G<a::X>`, `G<a::X>`, ill-formed, `H<W<a::X>>`. Kiln deduces the
-/// `ADD` answers in both (K6).
+/// `ADD` answers in both (K6). Clang 19 has no P2582 and rejects `v5` and
+/// `g3`; Kiln deduces them (as later clangs do).
 #[test]
 fn wp191_fr4_sld1_synthesized_guides_fail_closed() {
     for add in [false, true] {
@@ -5314,6 +5315,77 @@ template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
 template <class T> using GA = G<T>;
 GA gal = a::X{};
 static_assert(same<decltype(gal), G<long>> == WANT);
+";
+
+/// WP-191 fix round 4 SF-d2: `emit_explicit_spec_no_row` finds a
+/// specialization's pattern through `instantiated_from` alone. Kiln sets
+/// an implicit function specialization's `SpecInfo::from` to the pattern
+/// as it creates it, whether or not its definition is instantiated, so for
+/// every shape here (a constructor template declared only, defined, used;
+/// a conversion function template declared only or named by address; a
+/// deduction guide; a member template of a class template specialization,
+/// declared only, defined out of line, in a member class template;
+/// explicit instantiation definitions and declarations) the pattern
+/// holding the `explicit(expr)` is one `instantiated_from` step away, and
+/// each specialization fails closed. The `spec_info` fallback to the
+/// template's pattern reached none of them and is gone.
+#[test]
+fn wp191_fr4_sfd2_explicit_pattern_by_instantiated_from() {
+    for add in [false, true] {
+        let src = format!("{}{SLD1_PRE}{SFD2_SRC}", if add { "#define ADD\n" } else { "" });
+        let name = if add { "wp191_fr4_sfd2_add" } else { "wp191_fr4_sfd2" };
+        with_unit(name, &src, |u| {
+            let ast = u.ast();
+            let all = operator_exprs(u);
+            let ex = OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW);
+            let mut shapes = 0;
+            for (i, line) in src.lines().enumerate() {
+                let Some(at) = line.find("U{} == U{}") else { continue };
+                shapes += 1;
+                let o = src.lines().take(i).map(|l| l.len() + 1).sum::<usize>() + at + 4;
+                let p2: Vec<_> = all
+                    .iter()
+                    .filter(|e| e.spec.is_some() && off(u, e.op_range.lo) == o && e.callee == ex)
+                    .collect();
+                assert!(!p2.is_empty(), "add={add} {line}: {all:#?}");
+                for e in p2 {
+                    let spec = e.spec.unwrap();
+                    let pat = ast.instantiated_from(spec).expect("a pattern");
+                    assert!(ast.decls.cold.explicit_expr.get(pat).is_some(), "add={add} {line}");
+                }
+            }
+            assert_eq!(shapes, 12, "add={add}");
+        });
+    }
+}
+
+const SFD2_SRC: &str = r"struct E1 { template <class U> explicit(!(U{} == U{})) E1(U); };
+bool e1 = __is_convertible(a::X, E1);
+struct E2 { template <class U> explicit(!(U{} == U{})) E2(U) {} };
+bool e2 = __is_convertible(a::X, E2);
+struct E3 { template <class U> constexpr explicit(!(U{} == U{})) E3(U) {} };
+constexpr E3 e3{a::X{}};
+struct CV1 { template <class U> explicit(!(U{} == U{})) operator U() const; };
+bool cv1 = __is_convertible(CV1, a::X);
+template <class T> struct G { constexpr G(T) {} template <class U> constexpr G(U) {} };
+template <class U> explicit(!(U{} == U{})) G(U) -> G<long>;
+G g5 = a::X{};
+template <class T> struct O { template <class U> explicit(!(U{} == U{})) O(U); };
+bool o6 = __is_convertible(a::X, O<int>);
+template <class T> struct O2 { template <class U> explicit(!(U{} == U{})) O2(U); };
+template <class T> template <class U> O2<T>::O2(U) {}
+bool o7 = __is_convertible(a::X, O2<int>);
+template <class T> struct N1 { template <class V> struct N { template <class U> explicit(!(U{} == U{})) N(U); }; };
+bool n8 = __is_convertible(a::X, N1<int>::N<int>);
+struct E9 { template <class U> constexpr explicit(!(U{} == U{})) E9(U) {} };
+template E9::E9(a::X);
+struct E10 { template <class U> constexpr explicit(!(U{} == U{})) E10(U) {} };
+extern template E10::E10(a::X);
+struct CV11 { template <class U> explicit(!(U{} == U{})) operator U() const { return U{}; } };
+auto p11 = &CV11::operator a::X;
+template <class T> struct E12 { template <class U> constexpr explicit(!(U{} == U{})) E12(U) {} };
+template struct E12<a::X>;
+template E12<a::X>::E12(a::X);
 ";
 
 /// WP-191 fix round 2 N-2: every `Dependent` entry's `op_range` is its
