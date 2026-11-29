@@ -1018,6 +1018,41 @@ fn insert_expansion_after_code_breaks_line() {
     assert_eq!(ob_ranges, h_ranges);
 }
 
+/// WP-174 FR7 merge with WP-188: with insertions, each top-level edit and
+/// batch of insertions keeps a span of its own, as the post-image is
+/// written once the line structure is settled. A run's span starts at the
+/// white space it moves after it; runs that meet are one span.
+#[test]
+fn fr7_ovly2_spans_with_insertions() {
+    use slip_model::overlay::OverlaySpan;
+    let span = |pre_lo, pre_hi, post_lo, post_hi| OverlaySpan { pre_lo, pre_hi, post_lo, post_hi };
+    let pre = "x = foo; y = bar;\n";
+    let (set, id, mem) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(13, 16, lit("baz"))],
+        vec![ins(4, Side::Before, 0, (4, 7), lit("g;"))],
+    );
+    let built = build(&set, id, &mem).unwrap();
+    assert_eq!(built.blobs[0].1, b"x =\ng;\n foo; y = baz;\n");
+    assert_eq!(built.overlay.files[0].spans, vec![span(3, 4, 3, 8), span(13, 16, 17, 20)]);
+
+    // Two batches with only a space between them meet: one run, one span.
+    let pre = "f(a, b);\n";
+    let (set, id, mem) = make_set(
+        b"/src/b.cc",
+        pre.as_bytes(),
+        vec![rep(0, 1, lit("h"))],
+        vec![
+            ins(4, Side::After, 0, (3, 4), lit("// A")),
+            ins(5, Side::Before, 0, (5, 6), lit("// B")),
+        ],
+    );
+    let built = build(&set, id, &mem).unwrap();
+    assert_eq!(built.blobs[0].1, b"h(a,\n// A\n// B\n b);\n");
+    assert_eq!(built.overlay.files[0].spans, vec![span(0, 1, 0, 1), span(4, 5, 4, 16)]);
+}
+
 /// WP-174 FR1 (S2 D4): a keyed `Piece::Identifier` in an insertion records an
 /// exact spelling obligation (both at root and carried by a copy); an unkeyed
 /// `Piece::Identifier` records none.

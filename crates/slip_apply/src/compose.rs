@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use slip_model::edits::{KeyId, Piece, Side};
 use slip_model::editset::InsertEdit;
 use slip_model::landings::{Layout, POST_MAX};
+use slip_model::overlay::OverlaySpan;
 
 use crate::ApplyError;
 use crate::Files;
@@ -293,6 +294,11 @@ impl Expansion {
         unreachable!("every run that closes was opened")
     }
 
+    /// The offset of the run [`Self::open_at_tail`] finds.
+    fn run_at_tail(&self) -> Option<usize> {
+        self.open_at_tail().map(|a| self.marks[a].0)
+    }
+
     /// Whether `self` starts with `[ \t]*` (holding no landing) and then a run.
     fn opens_at_head(&self) -> bool {
         matches!(self.marks.first(), Some(&(at, Mark::Open))
@@ -511,7 +517,14 @@ struct Run {
 /// Runs with only `[ \t]` between them were made one run when they met
 /// ([`Expansion::merge_runs`]). Landings move with their bytes; none lies
 /// in moved white space.
-fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyError> {
+///
+/// Returns the settled text and the [`Region`]s it rewrote: outside them,
+/// each byte of `raw` is written as it was, shifted.
+fn settle(
+    raw: &Expansion,
+    limit: u64,
+    path: &[u8],
+) -> Result<(Expansion, Vec<Region>), ApplyError> {
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
@@ -520,6 +533,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
         src: Vec::new(),
     };
     let mut runs: Vec<Run> = Vec::new();
+    let mut regions: Vec<Region> = Vec::new();
     let mut next_spell = 0;
     let mut cur = 0;
     let mut k = 0;
@@ -537,6 +551,24 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
                 let mut ws = out.bytes.len();
                 while ws > keep && matches!(out.bytes[ws - 1], b' ' | b'\t') {
                     ws -= 1;
+                }
+                if runs.is_empty() {
+                    // A top-level run: the region it rewrites starts at the
+                    // white space it moves. Up to here `out` is `raw` shifted
+                    // since the last region, unless that white space reaches
+                    // into the last region (its moved white space): the two
+                    // are one region.
+                    match regions.last_mut() {
+                        Some(last) if ws < last.post.1 => last.opens.1 = k - 1,
+                        _ => {
+                            let raw_lo = at - (out.bytes.len() - ws);
+                            regions.push(Region {
+                                opens: (k - 1, k - 1),
+                                raw: (raw_lo, at),
+                                post: (ws, ws),
+                            });
+                        }
+                    }
                 }
                 let pending_ws = out.bytes.split_off(ws);
                 let after_code = ws > line_start;
@@ -603,13 +635,184 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
                     )));
                 }
                 out.push_bytes(&run.pending_ws, limit, path)?;
+                if runs.is_empty() {
+                    let region = regions.last_mut().expect("a top-level run has a region");
+                    region.raw.1 = at;
+                    region.post.1 = out.bytes.len();
+                }
             }
         }
     }
     debug_assert!(runs.is_empty(), "every run of insertions is closed");
     out.copy_raw(raw, &mut next_spell, (cur, raw.bytes.len()), limit, path)?;
     debug_assert_eq!(next_spell, raw.spells.len(), "every landing is moved");
-    Ok(out)
+    Ok((out, regions))
+}
+
+/// What [`settle`] rewrote for one or more top-level runs of insertions:
+/// the bytes `raw.0..raw.1` of the raw text (the `[ \t]*` it moved, then the
+/// runs) became `post.0..post.1`; `opens` are the mark indices of the first
+/// and last run's `Open`. Two runs are one region when the white space the
+/// second moves reaches into the first's.
+#[derive(Clone, Copy, Debug)]
+struct Region {
+    opens: (usize, usize),
+    raw: (usize, usize),
+    post: (usize, usize),
+}
+
+/// What the root text of a post-image wrote for one of its top-level edits
+/// or batches of insertions (or several, when their runs of insertions met
+/// and became one: [`Expansion::merge_runs`]), for its `OVLY` v2 span
+/// (`spec/edits.md` §7.1, WP-188): the source bytes `pre.0..pre.1` it
+/// replaces, the raw bytes `raw.0..raw.1` it wrote, and the marks
+/// `marks.0..marks.1` it wrote. Outside its items, the raw text is the
+/// file's own text.
+#[derive(Clone, Copy, Debug)]
+struct RootItem {
+    pre: (u64, u64),
+    raw: (usize, usize),
+    marks: (usize, usize),
+}
+
+/// Records a root item written from `(raw, marks)` (the lengths before it)
+/// to the end of `out`. `meet`: the raw offset of the run it met, when its
+/// run met one `out` ended with; every item from that run on is part of it.
+fn record_item(
+    items: &mut Vec<RootItem>,
+    pre: (u64, u64),
+    (raw, marks): (usize, usize),
+    out: &Expansion,
+    meet: Option<usize>,
+) {
+    let mut it = RootItem { pre, raw: (raw, out.bytes.len()), marks: (marks, out.marks.len()) };
+    if let Some(s) = meet {
+        while let Some(prev) = items.last()
+            && prev.raw.1 >= s
+        {
+            it.pre.0 = prev.pre.0;
+            it.raw.0 = prev.raw.0;
+            it.marks.0 = prev.marks.0;
+            items.pop();
+        }
+    }
+    items.push(it);
+}
+
+/// The `OVLY` v2 spans of a post-image (`spec/edits.md` §7.1, WP-188): one
+/// per root item ([`RootItem`]) as [`settle`] wrote it (`regions`; none
+/// when the post-image has no insertions). An item whose region moved white
+/// space from before it starts there; items that one region or moved white
+/// space joins are one span.
+fn root_spans(items: &[RootItem], regions: &[Region]) -> Vec<OverlaySpan> {
+    /// Items joined: their `pre` and `raw`, the raw start `lo` of the white
+    /// space their first region moved, the last open of their regions and
+    /// their regions' indices.
+    struct Group {
+        pre: (u64, u64),
+        raw: (usize, usize),
+        lo: usize,
+        reach: Option<usize>,
+        regions: Option<(usize, usize)>,
+    }
+    let mut groups: Vec<Group> = Vec::with_capacity(items.len());
+    let mut rp = 0;
+    for it in items {
+        let mut g = Group { pre: it.pre, raw: it.raw, lo: it.raw.0, reach: None, regions: None };
+        while let Some(r) = regions.get(rp)
+            && r.opens.0 < it.marks.1
+        {
+            debug_assert!(r.opens.0 >= it.marks.0, "every region is an item's");
+            g.lo = g.lo.min(r.raw.0);
+            g.regions = Some((g.regions.map_or(rp, |x| x.0), rp));
+            g.reach = Some(r.opens.1);
+            rp += 1;
+        }
+        while let Some(prev) = groups.last() {
+            let joined = prev.reach.is_some_and(|k| k >= it.marks.0) || g.lo < prev.raw.1;
+            if !joined {
+                break;
+            }
+            let prev = groups.pop().expect("a group is there");
+            g = Group {
+                pre: (prev.pre.0, g.pre.1),
+                raw: (prev.raw.0, g.raw.1),
+                lo: prev.lo.min(g.lo),
+                reach: g.reach.or(prev.reach),
+                regions: match (prev.regions, g.regions) {
+                    (Some((a, _)), Some((_, b))) => Some((a, b)),
+                    (a, b) => a.or(b),
+                },
+            };
+        }
+        groups.push(g);
+    }
+    debug_assert_eq!(rp, regions.len(), "every region is an item's");
+    let mut spans = Vec::with_capacity(groups.len());
+    // The settled offset of a raw byte outside the regions, less its own.
+    let mut shift = 0i64;
+    for g in &groups {
+        let lo = g.lo.min(g.raw.0);
+        let post_lo = lo as i64 + shift;
+        if let Some((_, last)) = g.regions {
+            let r = regions[last];
+            shift = r.post.1 as i64 - r.raw.1 as i64;
+        }
+        let post_hi = g.raw.1 as i64 + shift;
+        let span = OverlaySpan {
+            pre_lo: g.pre.0 - (g.raw.0 - lo) as u64,
+            pre_hi: g.pre.1,
+            post_lo: post_lo as u64,
+            post_hi: post_hi as u64,
+        };
+        push_span(&mut spans, span);
+    }
+    spans
+}
+
+/// Appends `s` to `spans`, keeping the list strictly ascending and disjoint in
+/// both coordinates (merging only if whitespace displacement caused an overlap
+/// or identical coordinate endpoint with the previous span).
+fn push_span(spans: &mut Vec<OverlaySpan>, s: OverlaySpan) {
+    if s.pre_lo == s.pre_hi && s.post_lo == s.post_hi {
+        return;
+    }
+    if let Some(prev) = spans.last_mut() {
+        let pre_ok = prev.pre_hi <= s.pre_lo && (prev.pre_lo, prev.pre_hi) < (s.pre_lo, s.pre_hi);
+        let post_ok =
+            prev.post_hi <= s.post_lo && (prev.post_lo, prev.post_hi) < (s.post_lo, s.post_hi);
+        if !pre_ok || !post_ok {
+            prev.pre_lo = prev.pre_lo.min(s.pre_lo);
+            prev.pre_hi = prev.pre_hi.max(s.pre_hi);
+            prev.post_lo = prev.post_lo.min(s.post_lo);
+            prev.post_hi = prev.post_hi.max(s.post_hi);
+            return;
+        }
+    }
+    spans.push(s);
+}
+
+// Not `cfg(debug_assertions)`: `debug_assert!` type-checks its argument in
+// release builds too, so the function must exist there.
+fn spans_match_bytes(pre: &[u8], post: &[u8], spans: &[OverlaySpan]) -> bool {
+    let mut pre_cur = 0usize;
+    let mut post_cur = 0usize;
+    for s in spans {
+        let (pre_lo, pre_hi, post_lo, post_hi) =
+            (s.pre_lo as usize, s.pre_hi as usize, s.post_lo as usize, s.post_hi as usize);
+        if pre_lo < pre_cur || pre_lo > pre_hi || pre_hi > pre.len() {
+            return false;
+        }
+        if post_lo < post_cur || post_lo > post_hi || post_hi > post.len() {
+            return false;
+        }
+        if pre[pre_cur..pre_lo] != post[post_cur..post_lo] {
+            return false;
+        }
+        pre_cur = pre_hi;
+        post_cur = post_hi;
+    }
+    pre[pre_cur..] == post[post_cur..]
 }
 
 /// A run of a [`Level`]: its offset in the text, its range of `afters` and
@@ -959,6 +1162,10 @@ pub(crate) struct Work<'a, 'b> {
     splits: Vec<Vec<Split>>,
 }
 
+/// Result of [`Work::post_image`]: post-image bytes, spelled landings, and
+/// applied `OVLY` v2 spans.
+pub type PostImage = (Vec<u8>, Vec<Landing>, Vec<OverlaySpan>);
+
 impl<'a, 'b> Work<'a, 'b> {
     pub fn new(lay: &'b Layout<'a>) -> Work<'a, 'b> {
         Self::with_max(lay, POST_MAX)
@@ -990,14 +1197,11 @@ impl<'a, 'b> Work<'a, 'b> {
         }
     }
 
-    /// The post-image bytes of file `f`, and its spelled landings when
-    /// insertions are present (empty when there are no insertions, as
-    /// [`slip_model::landings`] computes them).
-    pub fn post_image(
-        &mut self,
-        f: usize,
-        files: &dyn Files,
-    ) -> Result<(Vec<u8>, Vec<Landing>), ApplyError> {
+    /// The post-image bytes of file `f`, its spelled landings (when
+    /// insertions are present; empty otherwise, as [`slip_model::landings`]
+    /// computes them), and its applied edit spans (`OVLY` v2; `spec/edits.md`
+    /// §7.1, WP-188).
+    pub fn post_image(&mut self, f: usize, files: &dyn Files) -> Result<PostImage, ApplyError> {
         let lay = self.lay;
         self.epoch += 1;
         let epoch = self.epoch;
@@ -1051,16 +1255,30 @@ impl<'a, 'b> Work<'a, 'b> {
         let roots = &lay.children[lay.root(f)];
         let root_ins = &lay.root_inserts[f];
         let mut post = Expansion::default();
-        self.text(&mut post, (f, &bytes[&f], true), roots, root_ins, (0, size), path)?;
+        let mut items = Vec::new();
+        self.text(
+            &mut post,
+            (f, &bytes[&f], true),
+            (roots, root_ins),
+            (0, size),
+            path,
+            Some(&mut items),
+        )?;
         debug_assert!(
             needed.iter().all(|&e| self.expansions[e].is_none()),
             "every expansion was used"
         );
+        let mut regions = Vec::new();
         if !post.marks.is_empty() {
             check_contexts(&post, &self.splits, path)?;
-            post = settle(&post, self.post_max, path)?;
+            (post, regions) = settle(&post, self.post_max, path)?;
         }
-        Ok((post.bytes, post.spells))
+        let spans = root_spans(&items, &regions);
+        debug_assert!(
+            spans_match_bytes(&bytes[&f], &post.bytes, &spans),
+            "compose emitted OVLY v2 spans that do not match pre/post bytes"
+        );
+        Ok((post.bytes, post.spells, spans))
     }
 
     /// Whether node `e` is an identity copy: a replace edit whose pieces are
@@ -1125,10 +1343,10 @@ impl<'a, 'b> Work<'a, 'b> {
                     self.text(
                         &mut out,
                         (c.file, &bytes[&c.file], identity),
-                        lay.carried(&c),
-                        &lay.carried_inserts[ci],
+                        (lay.carried(&c), &lay.carried_inserts[ci]),
                         (c.lo, c.hi),
                         path,
+                        None,
                     )?;
                 }
             }
@@ -1141,15 +1359,17 @@ impl<'a, 'b> Work<'a, 'b> {
     /// `carried_ins` (sorted by `(at, side, rank)`) placed at its offset,
     /// clamped to `[lo, hi)`, as a marked run ([`settle`] writes the line
     /// structure). `in_place`: the text is written where it lies (the
-    /// root, or an identity copy's), as [`Src`] records.
+    /// root, or an identity copy's), as [`Src`] records. `items`, for the
+    /// root text only: what each edit and batch of insertions wrote
+    /// ([`RootItem`], for the `OVLY` v2 spans).
     fn text(
         &mut self,
         out: &mut Expansion,
         (fi, file, in_place): (usize, &[u8], bool),
-        carried: &[usize],
-        carried_ins: &[usize],
+        (carried, carried_ins): (&[usize], &[usize]),
         (lo, hi): (u64, u64),
         path: &[u8],
+        mut items: Option<&mut Vec<RootItem>>,
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
         let limit = self.post_max;
@@ -1175,7 +1395,11 @@ impl<'a, 'b> Work<'a, 'b> {
                 own.text(at, pos);
                 let end = ins_i
                     + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
+                let (before, meet) = ((out.bytes.len(), out.marks.len()), out.run_at_tail());
                 self.emit_insertions(out, file, &carried_ins[ins_i..end], &own, path)?;
+                if let Some(items) = items.as_deref_mut() {
+                    record_item(items, (pos, pos), before, out, meet);
+                }
                 at = pos;
                 ins_i = end;
             }
@@ -1185,7 +1409,12 @@ impl<'a, 'b> Work<'a, 'b> {
             let x = self.expansions[m]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("edit {m} is expanded before it is used"));
+            let before = (out.bytes.len(), out.marks.len());
+            let meet = if x.opens_at_head() { out.run_at_tail() } else { None };
             out.append(x, in_place, limit, path)?;
+            if let Some(items) = items.as_deref_mut() {
+                record_item(items, (edit.lo, edit.hi), before, out, meet);
+            }
             own.skeleton += x.skeleton_len();
             self.uses[m] -= 1;
             if self.uses[m] == 0 {
@@ -1200,7 +1429,11 @@ impl<'a, 'b> Work<'a, 'b> {
             own.text(at, pos);
             let end = ins_i
                 + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
+            let (before, meet) = ((out.bytes.len(), out.marks.len()), out.run_at_tail());
             self.emit_insertions(out, file, &carried_ins[ins_i..end], &own, path)?;
+            if let Some(items) = items.as_deref_mut() {
+                record_item(items, (pos, pos), before, out, meet);
+            }
             at = pos;
             ins_i = end;
         }

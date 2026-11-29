@@ -1680,8 +1680,29 @@ writes them to the post shard's `names` section, with the post-image's
 file and name of the key, only when the verdict is `verified` or
 `mismatch` (an `unverifiable` shard has none). A pre shard with `digests`
 and without `names` is refused by the shard's decoder (`model.md` §8.7
-row 1): a shard of another build is not "no note". Under the run's
-`--strict-names` (§7.1) each note is a finding of kind `names_changed`.
+row 1): a shard of another build is not "no note". Under the run's `--strict-names` (§7.1) each note is a finding of kind
+`names_changed`.
+
+**Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
+accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
+section 42, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+`name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
+shards under the fold checks of §9.3 (namespace rule present and `OVLY` v2
+overlay with spans). For a claim kind 1 (spelled obligation) mark in step 2r,
+the claim holds in an observer iff it holds in **both** parses of that same
+observer: *post*, the obligation is in this parse's `held` (§10.2); *pre*, the
+step-4 parse has at least one resolved written reference whose whole written
+range (qualifier, leading `::` or unqualified destructor `~` included) is
+**exact**ly the markable edit's non-empty pre range, no unresolved/dependent
+name answering that range, and every such reference's origin has the
+obligation's non-colliding pre-image key `K` (computed under an empty rule
+table and `ReadOnly::EVERY_FILE`; because no rules apply in the pre-image key
+space, ownership has no effect there). The exact-range check is one-sided:
+*pre* requires an exact single-name range, while *post* uses §10.2's `held`
+(any answering reference ending at `hi`), so extra tokens before the name in
+the post range are caught on the substituted copy by `stream'` equality. Under
+`--strict-strings` (§7.1) each such pair is a finding of kind
+`strings_changed`, ranked with `names_changed`.
 
 ## 5. The verify job
 
@@ -2207,6 +2228,7 @@ only withdraws: guard G3.
 | O2 | step 2, overlay form, and tree form other than the identity: (i) every entry of the post-image parse's `inputs` whose path the overlay does not name (tree form: that is under no post root) and the pre shard's `inputs` also list has the size and content digest the pre shard gives it; (ii), tree form, after (i): every entry of the pre shard's `inputs` that is under no subject root (`Resolver::under_subject`, judged on the path as recorded: when the nearest of the path and its ancestors that exists now is not its own real path, a link made since, the entry is taken as under no root) and whose path the post-image parse's `inputs` do not list (the same identity as (i): the path's bytes; both are real paths) is, now, links followed, a regular file whose real path is the path itself (the map parse recorded real paths) and of the size and content digest listed; overlay form: (ii) runs within the subject's sums, over every entry of the pre shard's `inputs` the post-image parse's do not list (there is no subject root) | (i) `pre-image: <path> changed since the map phase` (the first such path, in path order), followed, when the path is a rebuilt file, by ` (a rebuilt file under no root: give its directory as a root)` (WP-118), or, overlay form, when the entry is an overlay file by identity and not by path, `pre-image: <path> is another name of the overlay's <overlay path>`; (ii) `pre-image: <path> is gone since the map phase (run `slip parse` again)` when no regular file is there, `pre-image: <path> now leads to <real path>, not the file the map parse read (run `slip parse` again)` when its real path is now another, `pre-image: <path> changed since the map phase (run `slip parse` again)` when its size or content differs or it cannot be read (the first such path, in path order) |
 | N1 | step 2, tree form other than the identity, after O2, and overlay form: the pre shard has a `negatives` section (`model.md` §8.6), and no path of it at which a file now exists is, in the tree form, outside every subject root, judged by the file's real path now (links and `..` resolved; `Resolver::under_subject`, its directory by identity), not by the path as written (`s/../ext/h.h` is outside); in the overlay form none may exist. A file exists as Kiln's lookup decides it: the path, links followed now, names a regular file that can be opened (a directory, a dangling link, a device, a file that cannot be opened are none) | `pre-image: the map shard has no negative inputs (run `slip parse` again)`; `pre-image: <path> appeared since the map phase` (the first such path, in path order) |
 | S | step 2, overlay form, after O2 (the subject's sums): every entry of the pre shard's `inputs` whose path the overlay names has the overlay's `pre` size and content digest (the overlay was made from the pre-image the map phase read); then O2 (ii), over every entry | `pre-image: the overlay was made from another <path> than the map phase read` (the first such path, in path order); then O2 (ii)'s |
+| O-spans | step 2, overlay form (`OVLY` version 2 with spans, WP-188): for every loaded file of the overlay, the pre bytes on disk match `file.pre` and outside `file.spans` `pre` and `post` are byte-for-byte equal gap by gap and end with equal tails (`edits.md` §7.1) | `overlay: spans do not match the contents` |
 | N2 | step 2, tree form other than the identity, after N1, and overlay form (with no subject root, every place): the pre shard has a `found` section (`model.md` §8.8), and (i) for each place of it in path order, under a subject root or not, the place as written, walked now (its real path; when it does not exist, the real path of its deepest prefix that does, then the rest as written), is the path of the input it led to, or the place and that input are now the same file (device and file number, links followed: a hard link the front end read as the input's buffer); (ii) after (i), twice, for each two inputs of the pre shard: each at its recorded path, and each taken where the post parse would read it (an input under a subject root, as O2 (ii) judges it on the path as recorded, at its post tree's counterpart `p/x`; any other at its path); of each pair both of whose members exist there: they are one file there (device and file number, links followed) exactly when one class of the section holds both | `pre-image: the map shard has no record of where its lookups led (run `slip parse` again)`; (i) `pre-image: <place> now leads to <walk>, not to <input> (run `slip parse` again)` (the first place); (ii) `pre-image: <a> and <b> are one file now, two at the map phase (run `slip parse` again)` or `pre-image: <a> and <b> were one file at the map phase, two now (run `slip parse` again)` (the first pair `a < b` of either comparison, by index into `inputs`, the inputs' recorded paths) |
 | RB | step 2, tree form other than the identity and overlay form, after the form's other guards: no row of the step 1 walk's `declares` (§9.1) with `left > 0` names a **frozen** rebuilt file: in the overlay form any rebuilt file, in the tree form one whose subject path is under no subject root. Rows that only have `mapped` or `left_kept` are accounting (WP-118) | `post-image: <file> is rebuilt and still declares an entity under the name rule <index> says was left; an overlay holds no regenerated file (verify a post tree: slip verify --root … --post …)`; tree form: `post-image: <file> is rebuilt, is under no root of the image, and still declares an entity under the name rule <index> says was left; give its directory as a root (--root <dir> --post <regenerated dir>)` (the first such row, by file then rule) |
 | O3 | step 2, overlay form, beside O1: no path of the overlay's `files` has class rebuilt under `Declared.files` (WP-118) | `post-image: the overlay names <path>, a rebuilt file` (the first, in path order) |
@@ -2436,12 +2458,13 @@ bytes, and `rank` from the kind:
   writer.
 - No two findings are equal in all three, so the first `limit` are
   determined.
-- The report's groups (§7.1) use the same rank. `names_changed` is not a
-  `FindingKind` and is never in a verdict: a note (§4.4) is in the
-  shard's `names` section, with the key, the file and the name a finding
-  of that key would have (the post-image's first unit of the key, named
-  as §6.1 names it). Only the report makes a note a finding, under
-  `--strict-names` (§7.1), ranked after every kind of this table.
+- The report's groups (§7.1) use the same rank. `names_changed` and
+  `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
+  a `names_changed` note (§4.4) is in the shard's `names` section, and a
+  `strings_changed` note (§4.4) is in shard section 42 (`relaxed`,
+  `Accepted.strings > 0`). Only the report makes them findings, under
+  `--strict-names` and `--strict-strings` (§7.1), ranked together after every
+  kind of this table.
 
 `pre`, `post` and `file` are defined on what §4 looked at, so that they too
 are the same whether or not the comparison was restricted to `G`:
@@ -2812,6 +2835,7 @@ only when it applies.
                       "findings": <n>, "indeterminate": <n>, "listed": <n> }, … ],
   "exemptions": [ { "list": "changed" | "created" | "removed", "key": <id>, "observers": <n> }, … ],
   "names_changed": { "total": <n>, "listed": [ <NameNote>, … ] },     only with a note
+  "strings": { "changed": <n>, "markers": <n>, "listed": [ <StringNote>, … ] },   only with a string note (WP-188)
   "unmarked_invalid": { "observers": <n>, "declarations": <n> },      only when > 0 (WP-136)
   "run": <path of the run record>
 }
@@ -2823,6 +2847,9 @@ FindingGroup := { "kind": <FindingKind by name>, "key": <id>, "name": <str>,
 
 NameNote     := { "key": <id>, "name": <str>, "file": <path>, "observers": <n>,
                   "first": <main file of the first of them in plan order> }
+
+StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
+                  "observers": <n>, "first": <main file of the first of them in plan order> }
 ```
 
 - Ids are 64 hexadecimal digits; paths and names are rendered as
@@ -2868,6 +2895,19 @@ NameNote     := { "key": <id>, "name": <str>, "file": <path>, "observers": <n>,
   each noted key is a group of kind `names_changed` after every other
   kind (its `pre`, `post` and `where` are `null`). Without the option
   nothing a note says reaches a state, a count or the verdict.
+- `strings` and `--strict-strings` (WP-188, §4.4): `strings` is present only
+  when an observer's shard has an accepted entry with `strings > 0`. `changed`
+  is the number of distinct keys, `markers` is the sum of each key's greatest
+  observed `strings` count (counting changed string sites/literals rather than
+  individual markers within one literal; a literal with two markers contributes
+  `1`, while keeping the JSON field name `markers`), and `listed` is the first
+  100 by `(name, key)`.
+  Text output prints `note: stringised argument changed <file> <name> (<n>)`
+  (at most 100, then `note: stringised argument changed: <n> more`). Under
+  `--strict-strings`, each accepted pair with `strings > 0` of a `verified` or
+  `mismatch` shard is a finding of kind `strings_changed`, ranked with
+  `names_changed`, turning the observer into `mismatch` and the run into
+  `not_verified`.
 
 The text, on standard output:
 
@@ -3039,6 +3079,17 @@ empty message.
   in the tree form), never silently `verified`. Specialisations made
   only outside the run remain outside verification, like any template
   instantiation.
+- **Stringised macro arguments read at run time** (WP-188). G-str (§4.4,
+  `digest.md` §9) shows that outside the marked runs (including every separator
+  next to or between marked runs), a stringised argument literal is
+  byte-for-byte what it was, and inside each marked run the pre-image bytes
+  were exactly one name denoting `K` while the post-image obligation ending at
+  the run's end denotes `K` as C++ code in this observer (with any extra tokens
+  in the post range checked on the substituted copy by `stream'`).
+  It does **not** show that a program which reads the string's text at run time
+  (a test matching a failure message, a registry keyed by `#x`) behaves as
+  before. Every such unit is reported as a `strings_changed` note (and becomes
+  a finding under `--strict-strings`).
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
