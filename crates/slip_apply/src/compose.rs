@@ -61,7 +61,11 @@ pub(crate) struct Expansion {
 /// from one contiguous source text when they have one file and consecutive
 /// offsets, whatever piece wrote each: the file's own text, a copy, two
 /// copies meeting (fix round 7, R1; fix round 6 asked for one piece).
-type Src = Option<(usize, u64)>;
+/// The flag says the byte is **in place**: written by the file's own text
+/// where it lies, or by identity copies ([`Work::identity`]) at every
+/// level, and never by a copy an edit makes elsewhere (fix round 7, R3:
+/// Kiln's split of a source holds for its bytes in place only).
+type Src = Option<(usize, u64, bool)>;
 
 /// A line-structure mark at an offset of an expansion's bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,8 +202,8 @@ impl Expansion {
                 return;
             }
             let continues = match (last.1, src) {
-                (Some((id, off)), Some((next_id, next_off))) => {
-                    id == next_id && off + (at - last.0) as u64 == next_off
+                (Some((id, off, ip)), Some((next_id, next_off, next_ip))) => {
+                    id == next_id && ip == next_ip && off + (at - last.0) as u64 == next_off
                 }
                 (None, None) => true,
                 _ => false,
@@ -211,11 +215,12 @@ impl Expansion {
         self.src.push((at, src));
     }
 
-    /// Where byte `r` was written from: its piece and source offset.
+    /// Where byte `r` was written from: its file, source offset and
+    /// whether it is in place.
     fn src_at(&self, r: usize) -> Src {
         let k = self.src.partition_point(|e| e.0 <= r).checked_sub(1)?;
         let (at, src) = self.src[k];
-        src.map(|(id, off)| (id, off + (r - at) as u64))
+        src.map(|(id, off, ip)| (id, off + (r - at) as u64, ip))
     }
 
     /// The entries of `src` for the bytes `lo..hi`, as if they were at `to`.
@@ -231,8 +236,16 @@ impl Expansion {
 
     /// Appends `other`'s bytes, landings and marks, shifted; a run that
     /// `other` starts with meets the run `self` ends with when only `[ \t]`
-    /// lies between them, and the two become one.
-    fn append(&mut self, other: &Expansion, limit: u64, path: &[u8]) -> Result<(), ApplyError> {
+    /// lies between them, and the two become one. Unless `in_place`,
+    /// `other`'s bytes are not in place here ([`Src`]): it is written by a
+    /// copy an edit makes.
+    fn append(
+        &mut self,
+        other: &Expansion,
+        in_place: bool,
+        limit: u64,
+        path: &[u8],
+    ) -> Result<(), ApplyError> {
         if (self.bytes.len() as u64).saturating_add(other.bytes.len() as u64) > limit {
             return Err(ApplyError::TooLarge(path.to_vec()));
         }
@@ -243,7 +256,12 @@ impl Expansion {
             other.spells.iter().map(|&(lo, hi, k)| (lo + shift as u64, hi + shift as u64, k)),
         );
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
-        self.src.extend(other.src.iter().map(|&(at, s)| (at + shift, s)));
+        self.src.extend(
+            other
+                .src
+                .iter()
+                .map(|&(at, s)| (at + shift, s.map(|(f, off, ip)| (f, off, ip && in_place)))),
+        );
         self.bytes.extend_from_slice(&other.bytes);
         if let Some(a) = meet {
             self.merge_runs(a, b);
@@ -729,14 +747,17 @@ fn check_level(
     // Where `text[lo..hi]` was written from, when it was written from one
     // contiguous source text: one file, its bytes at consecutive offsets,
     // from any pieces (fix round 7, R1).
+    // The flag: every byte in place (fix round 7, R3).
     let src_run = |lo: u64, hi: u64| -> Src {
         let mut first: Src = None;
         for i in lo as usize..hi as usize {
             let k = starts.partition_point(|&s| s <= i) - 1;
-            let (f, off) = raw.src_at(l.segs[k].0 + (i - starts[k]))?;
+            let (f, off, ip) = raw.src_at(l.segs[k].0 + (i - starts[k]))?;
             match first {
-                None => first = Some((f, off)),
-                Some((f0, o0)) if (f0, o0 + (i - lo as usize) as u64) == (f, off) => {}
+                None => first = Some((f, off, ip)),
+                Some((f0, o0, ip0)) if (f0, o0 + (i - lo as usize) as u64) == (f, off) => {
+                    first = Some((f0, o0, ip0 && ip));
+                }
                 Some(_) => return None,
             }
         }
@@ -775,17 +796,32 @@ fn check_level(
                 // Kiln splits a `>>` it reads in a source text, in its
                 // context: not one the post-image forms or cuts.
                 let inside = if p < hi {
+                    let kept = || {
+                        split_kept(SplitAt {
+                            splits,
+                            cuts: &l.cuts[c0..c1],
+                            trigraphs,
+                            punct: (lo, hi),
+                            prev,
+                            p,
+                            src_run: &src_run,
+                        })
+                    };
                     kind != Lex::Token
-                        || !(kiln_split(&text, lo, p, trigraphs)
-                            && split_kept(SplitAt {
-                                splits,
-                                cuts: &l.cuts[c0..c1],
-                                trigraphs,
-                                punct: (lo, hi),
-                                prev,
-                                p,
-                                src_run: &src_run,
-                            }))
+                        || !kiln_split(&text, lo, p, trigraphs)
+                        || match kept() {
+                            Kept::Yes => false,
+                            Kept::No => true,
+                            Kept::Displaced => {
+                                return Err(ApplyError::Invalid(format!(
+                                    "{}: a run of insertions would land at a `>` split of the source \
+                                 written through a copy an edit makes, where Kiln's split may not \
+                                 hold; only the source in place or an identity copy keeps it \
+                                 (spec/edits.md §7.1)",
+                                    String::from_utf8_lossy(path)
+                                )));
+                            }
+                        }
                 } else {
                     kind != Lex::Token && token_in(lo, hi)
                 };
@@ -832,18 +868,24 @@ struct SplitAt<'a> {
 ///   deleted it, nor put the punctuator after another token (a copy of a
 ///   `>>` alone placed elsewhere).
 ///
-/// This does not see the `<` the split closes: a copy that carries the
-/// token before the punctuator, but not that `<`, is accepted (fix round
-/// 7, R3, not done: the edit set has no record of the `<`).
-fn split_kept(at: SplitAt<'_>) -> bool {
+/// - and those bytes are in place ([`Src`]): the file's own text, or
+///   identity copies. Through a copy an edit makes the bytes reach another
+///   context, where only a parse could say the split holds (a copied `n>>`
+///   in an expression is a shift): [`Kept::Displaced`], refused with its
+///   own cause (fix round 7, R3, fail closed).
+///
+/// Apply does not see the `<` the split closes: an edit that changes the
+/// context before the token before, the bytes staying in place, is not
+/// refused by this rule.
+fn split_kept(at: SplitAt<'_>) -> Kept {
     let SplitAt { splits, cuts, trigraphs, punct: (lo, hi), prev, p, src_run } = at;
     // The token before, what lies between, and the punctuator: one run of
     // one file's bytes at consecutive offsets, whatever the pieces.
     let Some((u_lo, u_hi)) = prev else {
-        return false;
+        return Kept::No;
     };
-    let Some((f, t)) = src_run(u_lo, hi) else {
-        return false;
+    let Some((f, t, in_place)) = src_run(u_lo, hi) else {
+        return Kept::No;
     };
     let s = t + (lo - u_lo);
     let cut = s + (p - lo);
@@ -856,12 +898,30 @@ fn split_kept(at: SplitAt<'_>) -> bool {
     // (`check_gaps`; `fr7_split_through_a_splice`). It is kept as the
     // statement of the rule (mutant K2b is equivalent).
     if cuts.is_empty() || cuts.iter().any(|&c| c != (f as u64, cut)) {
-        return false;
+        return Kept::No;
     }
     let Some(split) = splits[f].iter().find(|x| (x.trigraphs, x.cut) == (trigraphs, cut)) else {
-        return false;
+        return Kept::No;
     };
-    split.punct == (s, s + (hi - lo)) && split.prev == Some((t, t + (u_hi - u_lo)))
+    if split.punct != (s, s + (hi - lo)) || split.prev != Some((t, t + (u_hi - u_lo))) {
+        Kept::No
+    } else if !in_place {
+        Kept::Displaced
+    } else {
+        Kept::Yes
+    }
+}
+
+/// What [`split_kept`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    /// One of Kiln's splits of the source, kept.
+    Yes,
+    /// Not a split of the source, or not kept whole.
+    No,
+    /// A split of the source, kept whole, written through a copy an edit
+    /// makes: refused with its own cause (R3).
+    Displaced,
 }
 
 /// Closed intervals, sorted and with those that meet made one.
@@ -991,7 +1051,7 @@ impl<'a, 'b> Work<'a, 'b> {
         let roots = &lay.children[lay.root(f)];
         let root_ins = &lay.root_inserts[f];
         let mut post = Expansion::default();
-        self.text(&mut post, (f, &bytes[&f]), roots, root_ins, (0, size), path)?;
+        self.text(&mut post, (f, &bytes[&f]), roots, root_ins, (0, size), true, path)?;
         debug_assert!(
             needed.iter().all(|&e| self.expansions[e].is_none()),
             "every expansion was used"
@@ -1001,6 +1061,27 @@ impl<'a, 'b> Work<'a, 'b> {
             post = settle(&post, self.post_max, path)?;
         }
         Ok((post.bytes, post.spells))
+    }
+
+    /// Whether node `e` is an identity copy: a replace edit whose pieces are
+    /// all copies of its own file that, in order, write exactly the bytes
+    /// it replaces (`spec/edits.md` §7.1; cut anywhere). Its copies write
+    /// their bytes in place ([`Src`]). An insertion never is one.
+    fn identity(&self, e: usize) -> bool {
+        let lay = self.lay;
+        if e >= lay.edits() {
+            return false;
+        }
+        let edit = lay.edit(e);
+        let copies = lay.copies_of(e);
+        let mut at = edit.lo;
+        copies.len() == edit.pieces.len()
+            && copies.iter().all(|c| {
+                let ok = c.file as u64 == edit.file && c.lo == at;
+                at = c.hi;
+                ok
+            })
+            && at == edit.hi
     }
 
     /// The expansion of node `e` (replace or insert): its pieces in order.
@@ -1015,6 +1096,7 @@ impl<'a, 'b> Work<'a, 'b> {
         let record_spells = lay.inserts() > 0;
         let mut out = Expansion::default();
         let mut copy = lay.copy_at[e];
+        let identity = record_spells && self.identity(e);
         for p in lay.pieces_of(e) {
             if record_spells && !matches!(p, Piece::Copy(_)) {
                 out.origin(None);
@@ -1046,6 +1128,7 @@ impl<'a, 'b> Work<'a, 'b> {
                         lay.carried(&c),
                         &lay.carried_inserts[ci],
                         (c.lo, c.hi),
+                        identity,
                         path,
                     )?;
                 }
@@ -1066,6 +1149,7 @@ impl<'a, 'b> Work<'a, 'b> {
         carried: &[usize],
         carried_ins: &[usize],
         (lo, hi): (u64, u64),
+        in_place: bool,
         path: &[u8],
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
@@ -1078,7 +1162,7 @@ impl<'a, 'b> Work<'a, 'b> {
         let track = lay.inserts() > 0;
         let from = |out: &mut Expansion, x: u64| {
             if track {
-                out.origin(Some((fi, x)));
+                out.origin(Some((fi, x, in_place)));
             }
         };
         let mut ins_i = 0;
@@ -1102,7 +1186,7 @@ impl<'a, 'b> Work<'a, 'b> {
             let x = self.expansions[m]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("edit {m} is expanded before it is used"));
-            out.append(x, limit, path)?;
+            out.append(x, in_place, limit, path)?;
             own.skeleton += x.skeleton_len();
             self.uses[m] -= 1;
             if self.uses[m] == 0 {
@@ -1165,7 +1249,7 @@ impl<'a, 'b> Work<'a, 'b> {
             let x = self.expansions[node]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("insertion {node} is expanded before it is used"));
-            out.append(x, limit, path)?;
+            out.append(x, true, limit, path)?;
             self.uses[node] -= 1;
             if self.uses[node] == 0 {
                 self.expansions[node] = None;
