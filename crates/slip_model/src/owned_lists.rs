@@ -65,6 +65,29 @@ pub struct OwnedLists {
     pub lists: Vec<Digest>,
 }
 
+/// Staleness record published under `<store>/existing/<declared id>` by
+/// `slip declare` when an `enumerate` line is used (`docs/wp/WP-172.md` item 8;
+/// `spec/exec.md` §2, §8.7, §8.8).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ExistingRecord {
+    /// Content id of the plan's latest map run record when the enumeration ran.
+    pub map_run: Digest,
+    /// Content id of the encoded `Ownership` (v3 form) the lists were formed under.
+    pub files: Digest,
+    /// Namespaces listed whole.
+    pub whole: u64,
+    /// Non-whole program-wide keys in `Declared.existing`.
+    pub keys: u64,
+    /// Entries in `Declared.existing_local`.
+    pub local: u64,
+    /// Distinct `OwnedList` blobs folded.
+    pub lists: u64,
+    /// Observers with an `ok` map shard that contributed.
+    pub observers: u64,
+    /// Observers skipped (no shard or status not `ok`).
+    pub skipped: u64,
+}
+
 /// Encodes an [`OwnedList`] blob (`OwnedList::to_bytes`).
 pub fn encode(list: &OwnedList) -> Vec<u8> {
     list.to_bytes()
