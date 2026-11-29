@@ -223,6 +223,11 @@ pub enum FoldError {
     UnitUnknown { key: Digest, name: Option<String> },
     /// A file read from [`FileSource`] failed or was absent for a mixed block.
     FileRead { file: Vec<u8>, detail: String },
+    /// After the fixed point, a tie link (a friend-first tie of `09` §7 U4, or any S7
+    /// link: the fold cannot tell them apart) has one end staying and the other moving
+    /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
+    /// fail-closed guard of a fold that would not hold it.
+    FriendFirstDeclaration { dependent: Digest, primary: Digest },
 }
 
 impl fmt::Display for FoldError {
@@ -274,6 +279,10 @@ impl fmt::Display for FoldError {
             FoldError::FileRead { file, detail } => {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
             }
+            FoldError::FriendFirstDeclaration { dependent, primary } => write!(
+                f,
+                "fold: friend_first_declaration: tie {dependent} -> {primary} has one end staying and one moving"
+            ),
         }
     }
 }
@@ -897,6 +906,10 @@ fn fold_from_summary(
         }
     }
 
+    // SF-E3 (`09` §7 U4 `friend_first_declaration`): every tie link has both ends on one
+    // side after the fixed point; fail closed otherwise.
+    check_ties(&primary_to_dependents, &|k: &Digest| stay_set.contains_key(k))?;
+
     // Pass 5: build canonical parts and root.
     let mut entries_vec: Vec<StayEntry> = Vec::with_capacity(stay_set.len());
     let mut kept_vec: Vec<Digest> = Vec::new();
@@ -1053,6 +1066,30 @@ fn fold_from_summary(
                 dispositions.push(disp);
             }
 
+            // MF-A: find each opening's root opening in this file.
+            let root_of: Vec<usize> = (0..n)
+                .map(|i| {
+                    let mut r = i;
+                    while let Some(p) = enclosing[r] {
+                        r = p;
+                    }
+                    r
+                })
+                .collect();
+
+            // MF-E1 (FR5): one text read two ways through the nesting of openings. A nested
+            // or inline opening present in one reading and not in another (`#ifdef`, or a
+            // macro written as `namespace v2 {` or as nothing) makes one member text a direct
+            // member of different blocks in different readings: a wrap written for one
+            // reading lands inside, or outside, an opening of the other.
+            let nesting_split = nesting_split_roots(
+                &ordered,
+                &enclosing,
+                &root_of,
+                &total_stayers,
+                &|k: &Digest| stay_set.contains_key(k),
+            );
+
             // SF3: read pre-image file bytes ONLY if at least one block in this file is Mixed,
             // and require those bytes to be present (never silently treat missing bytes as clean).
             let any_mixed = dispositions.contains(&BlockDisposition::Mixed);
@@ -1069,17 +1106,6 @@ fn fold_from_summary(
             } else {
                 None
             };
-
-            // MF-A: find each opening's root opening in this file.
-            let root_of: Vec<usize> = (0..n)
-                .map(|i| {
-                    let mut r = i;
-                    while let Some(p) = enclosing[r] {
-                        r = p;
-                    }
-                    r
-                })
-                .collect();
 
             // W1 / W2 / N2 / N3 / WA2 / MF-A: compute block-level and member-level refusals
             // across all openings in this file first so a nested block's `macro_body` refusal
@@ -1204,6 +1230,68 @@ fn fold_from_summary(
                 }
 
                 include_spans_all.push(include_spans);
+            }
+
+            // MF-E1: refuse `include_split` at the root with the root's subtree movers and
+            // write no wrap anywhere in the root's subtree.
+            for r in 0..n {
+                if nesting_split[r] && root_of[r] == r {
+                    let (root_open, root_acc) = ordered[r];
+                    refusal_maps[r]
+                        .entry((root_open, root_acc.close_offset, BlockRefusalKind::IncludeSplit))
+                        .or_default()
+                        .extend(subtree_movers[r].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == r {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
+            // MF-E1 / SF-E1: a refusal must pin something or it never converges. A
+            // block-level refusal whose pin set is empty (the block holds no mover: it is
+            // `Mixed` for a skipped group or for its enclosing `Mixed` opening, or it is
+            // empty) cannot be met by pinning:
+            // - when the root's subtree holds movers, the refusal is recorded at the root
+            //   with them, so the root is kept whole once they are pinned (`09` §5.3);
+            // - otherwise the root and every block inside it are kept as they are
+            //   (`AllStayers`, skipped groups or not): nothing in their text changes, so a
+            //   disagreement of views or of nesting cannot break them.
+            let mut keep_whole = vec![false; n];
+            for i in 0..n {
+                let (open_offset, acc) = ordered[i];
+                let empty: Vec<(u64, u64, BlockRefusalKind)> = refusal_maps[i]
+                    .iter()
+                    .filter(|((lo, hi, _), pins)| {
+                        *lo == open_offset && *hi == acc.close_offset && pins.is_empty()
+                    })
+                    .map(|(k, _)| *k)
+                    .collect();
+                for key in empty {
+                    refusal_maps[i].remove(&key);
+                    let r = root_of[i];
+                    if subtree_movers[r].is_empty() {
+                        keep_whole[r] = true;
+                        continue;
+                    }
+                    let (root_open, root_acc) = ordered[r];
+                    refusal_maps[r]
+                        .entry((root_open, root_acc.close_offset, key.2))
+                        .or_default()
+                        .extend(subtree_movers[r].iter().copied());
+                    let mut cur = Some(i);
+                    while let Some(idx) = cur {
+                        block_refused[idx] = true;
+                        cur = enclosing[idx];
+                    }
+                }
+            }
+            for i in 0..n {
+                if keep_whole[root_of[i]] {
+                    dispositions[i] = BlockDisposition::AllStayers;
+                    block_refused[i] = true;
+                }
             }
 
             for i in 0..n {
@@ -1438,8 +1526,90 @@ fn resolve_policy(
     Ok((stay, moves))
 }
 
+/// SF-E3: the `friend_first_declaration` guard (`09` §7 U4). Every primaries link (a
+/// friend-first tie or an S7 link) must have both ends on one side once the stay set is at
+/// its fixed point. `O(E log V)`.
+pub fn check_ties(
+    primary_to_dependents: &BTreeMap<Digest, BTreeSet<Digest>>,
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Result<(), FoldError> {
+    for (primary, dependents) in primary_to_dependents {
+        let p = stays(primary);
+        for dependent in dependents {
+            if stays(dependent) != p {
+                return Err(FoldError::FriendFirstDeclaration {
+                    dependent: *dependent,
+                    primary: *primary,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // M3 stayer runs by file bytes (09 §5.1 M3)
+
+/// MF-E1 (`09` §5.3 `include_split`, `spec/migrate.md` §4.4): the roots of a file whose
+/// openings nest differently in different readings of one text. Ascending `ordered` by
+/// `open_offset`, `enclosing` its containment parents and `root_of` their roots. A root is
+/// flagged when, in its subtree:
+///
+/// - one member span is a direct member of two different blocks (`namespace v2 {` opened
+///   in one reading only, or `v1` in one reading and `v2` in another), and a member at that
+///   span stays; or
+/// - a direct member of block `i` lies inside the body of another opening `j` (one it does
+///   not belong to in the reading that recorded it), and the member stays or `j`'s subtree
+///   holds a stayer.
+///
+/// A span read by every reading as a mover is harmless (no wrap is written there), so it
+/// does not flag. `O(M log(M + K) + M · depth)` for `M` members and `K` openings.
+fn nesting_split_roots(
+    ordered: &[(u64, &BlockAcc)],
+    enclosing: &[Option<usize>],
+    root_of: &[usize],
+    total_stayers: &[usize],
+    stays: &dyn Fn(&Digest) -> bool,
+) -> Vec<bool> {
+    let n = ordered.len();
+    let mut flagged = vec![false; n];
+    // The innermost opening whose body holds `[lo, hi)`: the last opening that starts
+    // before `lo`, or one of its ancestors.
+    let innermost = |lo: u64, hi: u64| -> Option<usize> {
+        let mut k = ordered.partition_point(|(o, _)| *o < lo).checked_sub(1)?;
+        loop {
+            let a = ordered[k].1;
+            if a.body_lo <= lo && hi <= a.body_hi {
+                return Some(k);
+            }
+            k = enclosing[k]?;
+        }
+    };
+    let mut span_blocks: BTreeMap<(u64, u64), (BTreeSet<usize>, bool)> = BTreeMap::new();
+    for (i, &(_, acc)) in ordered.iter().enumerate() {
+        for m in &acc.members {
+            let st = stays(&m.key);
+            let e = span_blocks.entry((m.lo, m.hi)).or_default();
+            e.0.insert(i);
+            e.1 |= st;
+            if let Some(c) = innermost(m.lo, m.hi)
+                && c != i
+                && (st || total_stayers[c] > 0)
+            {
+                flagged[root_of[i]] = true;
+                flagged[root_of[c]] = true;
+            }
+        }
+    }
+    for (blocks, any_stays) in span_blocks.values() {
+        if blocks.len() > 1 && *any_stays {
+            for &b in blocks {
+                flagged[root_of[b]] = true;
+            }
+        }
+    }
+    flagged
+}
 
 /// Computes maximal adjacent stayer runs inside a `Mixed` namespace opening.
 ///

@@ -20,7 +20,8 @@ use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldRule,
-    NoFiles, ObserverError, fold, observers_to_remap, verify_basis, verify_basis_with_prior,
+    NoFiles, ObserverError, check_ties, fold, observers_to_remap, verify_basis,
+    verify_basis_with_prior,
 };
 
 fn d(n: u8) -> Digest {
@@ -3066,4 +3067,240 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         err.to_string(),
         "observer /src/z.cpp has errors: /dep/bad.h:1:11: use of undeclared identifier 'x'"
     );
+}
+
+/// An opening of `/src/x.h` at `open..close` (body one byte inside each brace).
+fn opening_at(
+    path: &[&str],
+    open: u64,
+    body_lo: u64,
+    body_hi: u64,
+    members: &[(u64, u64, Digest)],
+    skipped: bool,
+) -> NamespaceOpening {
+    NamespaceOpening {
+        namespace_path: path.iter().map(|c| c.as_bytes().to_vec()).collect(),
+        is_inline: false,
+        open_offset: open,
+        body_lo,
+        body_hi,
+        close_offset: body_hi + 1,
+        members: members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect(),
+        barriers: Vec::new(),
+        has_skipped_group: skipped,
+        in_included_root: false,
+    }
+}
+
+fn x_blob(store: &mut BTreeMap<Digest, Vec<u8>>, openings: Vec<NamespaceOpening>) -> Digest {
+    put_blob(
+        store,
+        &FactBlob::new(
+            b"/src/x.h".to_vec(),
+            vec![MembersFact { openings, outside: Vec::new() }.into_row()],
+        ),
+    )
+}
+
+fn blank_x(len: usize) -> BTreeMap<Vec<u8>, Vec<u8>> {
+    let mut text = b"namespace legacy {".to_vec();
+    text.resize(len, b' ');
+    text.extend_from_slice(b"}\n");
+    [(b"/src/x.h".to_vec(), text)].into_iter().collect()
+}
+
+/// FR5 MF-E1 (WC1): reading A has `Y` (51..71) a direct member of the root; reading B has
+/// the same text inside `namespace v2 {` (29) as `v2::Y`. With `Y` pinned the root refuses
+/// `include_split` with its subtree's movers and no block writes a wrap; once those are
+/// pinned the root and `v2` are kept whole although reading A holds a skipped group.
+#[test]
+fn fold_fr5_mfe1_nesting_split_refuses_at_root_and_converges() {
+    let (k_y, k_vy, k_z) = (d(1), d(2), d(3));
+    let mut store = BTreeMap::new();
+    let a = x_blob(
+        &mut store,
+        vec![opening_at(&["legacy"], 0, 18, 110, &[(51, 71, k_y), (91, 103, k_z)], true)],
+    );
+    let b = x_blob(
+        &mut store,
+        vec![
+            opening_at(&["legacy"], 0, 18, 110, &[(91, 103, k_z)], false),
+            opening_at(&["legacy", "v2"], 29, 43, 75, &[(51, 71, k_vy)], false),
+        ],
+    );
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![a]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b]))),
+        ],
+    };
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_y];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks.len(), 2);
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_vy, k_z])]);
+    assert!(fp.blocks[1].refusals.is_empty());
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "no wrap in a refused root: {fp:?}");
+
+    // Both readings pinned (the re-check's probe): the same refusal, then convergence.
+    opts = FoldOptions::new(rule());
+    opts.pins = vec![k_y, k_vy];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].refusals.len(), 1);
+    assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_z]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "no wrap in a refused root: {fp:?}");
+    opts = FoldOptions::new(rule());
+    opts.pins = vec![k_y, k_vy, k_z];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    for b in &fp.blocks {
+        assert_eq!(b.disposition, BlockDisposition::AllStayers, "{fp:?}");
+        assert!(b.refusals.is_empty() && b.runs.is_empty(), "{fp:?}");
+    }
+
+    // Every reading moves the span: harmless, no refusal; the root splits around nothing.
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty()), "{fp:?}");
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllMovers);
+}
+
+/// FR5 MF-E1, the second shape: reading B opens `v2` (29) but records no member at the
+/// stayer's span (a macro empty in that reading). A direct stayer of the root lying inside
+/// an opening it does not belong to refuses at the root. A mover there whose `v2` holds
+/// no stayer is harmless.
+#[test]
+fn fold_fr5_mfe1_stayer_inside_foreign_opening() {
+    let (k_y, k_z) = (d(1), d(3));
+    let mut store = BTreeMap::new();
+    let a = x_blob(
+        &mut store,
+        vec![opening_at(&["legacy"], 0, 18, 110, &[(51, 71, k_y), (91, 103, k_z)], false)],
+    );
+    let b = x_blob(
+        &mut store,
+        vec![
+            opening_at(&["legacy"], 0, 18, 110, &[(91, 103, k_z)], false),
+            opening_at(&["legacy", "v2"], 29, 43, 75, &[], false),
+        ],
+    );
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![a]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b]))),
+        ],
+    };
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_y];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].refusals.len(), 1, "{fp:?}");
+    assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_z]);
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+
+    opts = FoldOptions::new(rule());
+    opts.pins = vec![k_z];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    assert!(fp.blocks.iter().all(|b| b.refusals.is_empty()), "{fp:?}");
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+}
+
+/// FR5 SF-E1: a block whose views disagree and that holds no mover is kept as is
+/// (`AllStayers`), not refused with an empty pin set: with no member (an empty
+/// inclusion), and with every member pinned and a skipped group.
+#[test]
+fn fold_fr5_sfe1_no_mover_views_disagree_kept() {
+    let k_y = d(1);
+    let mut store = BTreeMap::new();
+    let mut fs = x_opening(&["legacy"], false, &[]);
+    fs.has_skipped_group = true;
+    let a = x_blob(&mut store, vec![fs]);
+    let b = x_blob(&mut store, vec![x_opening(&["other", "legacy"], true, &[])]);
+    let c = x_blob(&mut store, vec![x_opening(&["legacy"], false, &[(19, 30, k_y)])]);
+    for (blobs, pins) in [(vec![a, b], vec![]), (vec![c, b], vec![k_y]), (vec![a, c, b], vec![k_y])]
+    {
+        let items = blobs
+            .iter()
+            .enumerate()
+            .map(|(i, bl)| {
+                let o = d(0x10 + u8::try_from(i).unwrap());
+                (o, Some(make_shard(o, true, vec![*bl])))
+            })
+            .collect();
+        let mut opts = FoldOptions::new(rule());
+        opts.pins = pins;
+        let out = fold(&VecShards { items }, &store, &blank_x(61), &mut opts).unwrap();
+        let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+        assert_eq!(fp.blocks[0].disposition, BlockDisposition::AllStayers, "{fp:?}");
+        assert!(fp.blocks[0].refusals.is_empty(), "{fp:?}");
+    }
+}
+
+/// FR5 (the class of SF-E1): a nested block's block-level refusal whose own pin set is
+/// empty is recorded at the root with the root's subtree movers, so pinning converges.
+#[test]
+fn fold_fr5_empty_nested_refusal_escalates_to_root() {
+    let (k_m, k_s) = (d(1), d(2));
+    let mut store = BTreeMap::new();
+    let root = opening_at(&["legacy"], 0, 18, 110, &[(19, 28, k_m)], false);
+    let inner = |p: &[&str], inc: bool| {
+        let mut o = opening_at(p, 30, 44, 80, &[(50, 60, k_s)], false);
+        o.in_included_root = inc;
+        o
+    };
+    let a = x_blob(&mut store, vec![root.clone(), inner(&["legacy", "a"], false)]);
+    let b = x_blob(&mut store, vec![root, inner(&["other", "legacy", "a"], true)]);
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![a]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![b]))),
+        ],
+    };
+    let files = blank_x(110);
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_s];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    let r: Vec<_> =
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect();
+    assert_eq!(r, vec![(0, 111, BlockRefusalKind::IncludeSplit, vec![k_m])], "{fp:?}");
+    assert!(fp.blocks[1].refusals.is_empty(), "{fp:?}");
+    assert!(fp.blocks.iter().all(|b| b.runs.is_empty()), "{fp:?}");
+    opts = FoldOptions::new(rule());
+    opts.pins = vec![k_s, k_m];
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+    let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+    for b in &fp.blocks {
+        assert_eq!(b.disposition, BlockDisposition::AllStayers, "{fp:?}");
+        assert!(b.refusals.is_empty(), "{fp:?}");
+    }
+}
+
+/// FR5 SF-E3 (`09` §7 U4 `friend_first_declaration`): a tie link with one end staying and
+/// the other moving fails closed. The fold's S7 iff never produces one; this is the guard.
+#[test]
+fn fold_fr5_sfe3_tie_split_fails_closed() {
+    let (k_class, k_friend, k_other) = (d(1), d(2), d(3));
+    let ties: BTreeMap<Digest, BTreeSet<Digest>> =
+        [(k_class, [k_friend].into_iter().collect())].into_iter().collect();
+    let stay_class = |k: &Digest| *k == k_class;
+    let err = check_ties(&ties, &stay_class).unwrap_err();
+    assert!(
+        matches!(err, FoldError::FriendFirstDeclaration { dependent, primary }
+            if dependent == k_friend && primary == k_class),
+        "{err:?}"
+    );
+    assert!(err.to_string().starts_with("fold: friend_first_declaration: "), "{err}");
+    let stay_friend = |k: &Digest| *k == k_friend;
+    assert!(check_ties(&ties, &stay_friend).is_err());
+    assert!(check_ties(&ties, &|k: &Digest| *k == k_class || *k == k_friend).is_ok());
+    assert!(check_ties(&ties, &|k: &Digest| *k == k_other).is_ok());
 }

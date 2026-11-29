@@ -1165,3 +1165,553 @@ fn render_sf1_two_level_member_explicit_instantiation() {
     assert!(!r.stays("legacy::Z"), "{}", r.summary());
     assert_eq!(r.dispositions("m.cpp"), [BlockDisposition::Mixed], "{}", r.summary());
 }
+
+// ===================================================================================
+// FR5 MF-E1 (WC1): one text read two ways through the nesting of openings. A nested or
+// inline opening exists in one reading and not in another, so one member text is a
+// direct member of different blocks in different readings.
+
+fn two_tus<'a>(a: &'a [&'a str], b: &'a [&'a str]) -> Vec<(&'static str, &'a [&'a str])> {
+    vec![("a.cpp", a), ("b.cpp", b)]
+}
+
+/// Whether every entity displayed as `name` stays (an inline namespace's member and the
+/// root's member of one name display alike), and there is at least one.
+fn stays_every(r: &Done, name: &str) -> bool {
+    let mut keys = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+                for ent in OwnershipFact::from_bytes(pl).unwrap().entities {
+                    if ent.name == name || ent.name.split('(').next() == Some(name) {
+                        keys.insert(ent.key);
+                    }
+                }
+            }
+        }
+    }
+    !keys.is_empty() && keys.iter().all(|k| r.out.stay_set.contains(k))
+}
+
+/// Every block of `rel` stays whole.
+fn all_stay(r: &Done, rel: &str) -> bool {
+    !r.blocks(rel).is_empty() && r.blocks(rel).iter().all(|b| b.disposition == STAY)
+}
+
+const X_IFDEF_V2: &str = "namespace legacy {\n#ifdef V2\nnamespace v2 {\n#endif\n\
+                          struct Y { int v; };\n#ifdef V2\n}\n#endif\nstruct Z {};\n}\n";
+
+/// The re-check's WC1: `#ifdef V2` around `namespace v2 {`, two TUs, `stay legacy::Y`.
+/// `b.cpp`'s reading has the member inside `v2`: the root refuses `include_split` with
+/// its subtree's movers, and `x.h` stays whole.
+#[test]
+fn render_mfe1_ifdef_nested_policy() {
+    let r = run(
+        "mfe1_ifdef_policy",
+        &[
+            ("x.h", X_IFDEF_V2),
+            (
+                "a.cpp",
+                "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\n$(legacy::Z) gz;\n",
+            ),
+            ("b.cpp", "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\n"),
+        ],
+        &two_tus(&[], &["-DV2"]),
+        "stay legacy::Y\n",
+    );
+    assert!(r.refused(0, "x.h", IS), "{}", r.summary());
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(r.stays("legacy::v2::Y") && r.stays("legacy::Z"), "{}", r.summary());
+    assert!(all_stay(&r, "x.h"), "{}", r.summary());
+}
+
+/// The re-check's both-pinned probe: both readings stay. The span is a direct member of
+/// two blocks; once the root has no movers it is kept whole although it holds a skipped
+/// group, so the round converges.
+#[test]
+fn render_mfe1_ifdef_nested_both_pinned() {
+    let r = run(
+        "mfe1_both_pinned",
+        &[
+            ("x.h", X_IFDEF_V2),
+            (
+                "a.cpp",
+                "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\n$(legacy::Z) gz;\n",
+            ),
+            ("b.cpp", "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\n"),
+        ],
+        &two_tus(&[], &["-DV2"]),
+        "stay legacy::Y\nstay legacy::v2::Y\n",
+    );
+    assert!(r.refused(0, "x.h", IS), "{}", r.summary());
+    assert_eq!(r.rounds.len(), 2, "{}", r.summary());
+    assert!(all_stay(&r, "x.h"), "{}", r.summary());
+}
+
+/// The re-check's macro form with S1: `cfg.h` defines `NS_OPEN` as `[inline] namespace v2 {`
+/// or as nothing; a dependency declares `legacy::Y` in `a.cpp`. Also the `#ifdef` form.
+#[test]
+fn render_mfe1_macro_ns_open_s1() {
+    let dep = ("dep/d.h", "namespace legacy {\nstruct Y;\n}\n");
+    let xm = (
+        "x.h",
+        "#include \"cfg.h\"\nnamespace legacy {\nNS_OPEN\nstruct Y { int v; };\nNS_CLOSE\n}\n",
+    );
+    let a =
+        ("a.cpp", "#include \"d.h\"\n#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\n");
+    let b = (
+        "b.cpp",
+        "#include \"x.h\"\nint g($(legacy::v2::Y) &y) { return y.v; }\n\
+         namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+    );
+    // An inline namespace's member displays as the root's: `legacy::Y`, spelled so.
+    let b_inline = (
+        "b.cpp",
+        "#include \"x.h\"\nint g($(legacy::Y) &y) { return y.v; }\n\
+         namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+    );
+    for (tag, inline) in [("mfe1_macro_s1", ""), ("mfe1_macro_s1_inline", "inline ")] {
+        let b = if inline.is_empty() { b } else { b_inline };
+        let cfg = format!(
+            "#ifdef V2\n#define NS_OPEN {inline}namespace v2 {{\n#define NS_CLOSE }}\n\
+             #else\n#define NS_OPEN\n#define NS_CLOSE\n#endif\n"
+        );
+        let xi = format!(
+            "namespace legacy {{\n#ifdef V2\n{inline}namespace v2 {{\n#endif\n\
+             struct Y {{ int v; }};\n#ifdef V2\n}}\n#endif\n}}\n"
+        );
+        for (t, files) in [
+            (format!("{tag}_macro"), vec![dep, xm, ("cfg.h", cfg.as_str()), a, b]),
+            (format!("{tag}_ifdef"), vec![dep, ("x.h", xi.as_str()), a, b]),
+        ] {
+            let r = run(&t, &files, &two_tus(&[], &["-DV2"]), "");
+            assert!(r.refused_any(0, "x.h"), "{t}: {}", r.summary());
+            let yb = if inline.is_empty() { "legacy::v2::Y" } else { "legacy::Y" };
+            assert!(stays_every(&r, yb) && !r.stays("legacy::Mine"), "{t}: {}", r.summary());
+            assert!(all_stay(&r, "x.h"), "{t}: {}", r.summary());
+        }
+    }
+}
+
+/// The re-check's one-TU form: `x.h` included twice under different `NS_OPEN`, so one
+/// text is `legacy::Y` (S1) and `legacy::inner::Y`.
+#[test]
+fn render_mfe1_one_tu_twice_ns_open() {
+    for (tag, open) in
+        [("mfe1_one_tu", "namespace inner {"), ("mfe1_one_tu_inline", "inline namespace inner {")]
+    {
+        // `legacy::Y` is ambiguous after an inline `inner::Y`, and both display as
+        // `legacy::Y`: name neither when inline.
+        let inline = open.starts_with("inline");
+        let (use_y, use_inner) = if inline {
+            ("", "")
+        } else {
+            (
+                "int f($(legacy::Y) &y) { return y.v; }\n",
+                "int g($(legacy::inner::Y) &y) { return y.v; }\n",
+            )
+        };
+        let m = format!(
+            "#include \"d.h\"\n#define NS_OPEN\n#define NS_CLOSE\n#include \"x.h\"\n#undef NS_OPEN\n\
+             #undef NS_CLOSE\n#define NS_OPEN {open}\n#define NS_CLOSE }}\n#include \"x.h\"\n\
+             {use_y}{use_inner}\
+             namespace legacy {{\nstruct Mine {{}};\n}}\n$(legacy::Mine) gm;\n"
+        );
+        let r = run(
+            tag,
+            &[
+                ("dep/d.h", "namespace legacy {\nstruct Y;\n}\n"),
+                ("x.h", "namespace legacy {\nNS_OPEN\nstruct Y { int v; };\nNS_CLOSE\n}\n"),
+                ("m.cpp", &m),
+            ],
+            &one("m.cpp"),
+            "",
+        );
+        assert!(r.refused_any(0, "x.h"), "{tag}: {}", r.summary());
+        let inner = if inline { "legacy::Y" } else { "legacy::inner::Y" };
+        assert!(stays_every(&r, inner) && !r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+        assert!(all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+    }
+}
+
+/// How a variant opens the nested namespace in reading B (and A).
+#[derive(Clone, Copy, Debug)]
+enum Ctl {
+    /// `#ifdef V2` / `namespace v2 {` / `#endif`.
+    Ifdef,
+    /// `#if V2` (V2 is 0 or 1).
+    If,
+    /// A function-like macro `NS_OPEN(v2)`, defined as `namespace n {` or as nothing.
+    FnMacro,
+    /// `ABSL_NAMESPACE_BEGIN`-style: an inline namespace in one reading only.
+    Absl,
+    /// Two levels, `namespace v2 { namespace v3 {`, in one reading only.
+    TwoLevel,
+    /// Present in both readings, named `v1` in A and `v2` in B.
+    Renamed,
+}
+
+impl Ctl {
+    fn cfg(self) -> &'static str {
+        match self {
+            Ctl::FnMacro => {
+                "#undef NS_OPEN\n#undef NS_CLOSE\n#ifdef V2\n#define NS_OPEN(n) namespace n {\n\
+                 #define NS_CLOSE(n) }\n#else\n#define NS_OPEN(n)\n#define NS_CLOSE(n)\n#endif\n"
+            }
+            Ctl::Absl => {
+                "#undef ABSL_NAMESPACE_BEGIN\n#undef ABSL_NAMESPACE_END\n#ifdef V2\n\
+                 #define ABSL_NAMESPACE_BEGIN inline namespace lts_v2 {\n\
+                 #define ABSL_NAMESPACE_END }\n#else\n#define ABSL_NAMESPACE_BEGIN\n\
+                 #define ABSL_NAMESPACE_END\n#endif\n"
+            }
+            _ => "",
+        }
+    }
+
+    fn open_close(self) -> (&'static str, &'static str) {
+        match self {
+            Ctl::Ifdef => ("#ifdef V2\nnamespace v2 {\n#endif\n", "#ifdef V2\n}\n#endif\n"),
+            Ctl::If => ("#if V2\nnamespace v2 {\n#endif\n", "#if V2\n}\n#endif\n"),
+            Ctl::FnMacro => ("NS_OPEN(v2)\n", "NS_CLOSE(v2)\n"),
+            Ctl::Absl => ("ABSL_NAMESPACE_BEGIN\n", "ABSL_NAMESPACE_END\n"),
+            Ctl::TwoLevel => {
+                ("#ifdef V2\nnamespace v2 { namespace v3 {\n#endif\n", "#ifdef V2\n} }\n#endif\n")
+            }
+            Ctl::Renamed => ("#ifdef V2\nnamespace v2 {\n#else\nnamespace v1 {\n#endif\n", "}\n"),
+        }
+    }
+
+    /// The qualified name of the conditional member in reading A and in reading B.
+    fn names(self, base: &str) -> (String, String) {
+        match self {
+            Ctl::Ifdef | Ctl::If | Ctl::FnMacro => {
+                (format!("legacy::{base}"), format!("legacy::v2::{base}"))
+            }
+            // An inline namespace's member displays (and is spelled) as the root's.
+            Ctl::Absl => (format!("legacy::{base}"), format!("legacy::{base}")),
+            Ctl::TwoLevel => (format!("legacy::{base}"), format!("legacy::v2::v3::{base}")),
+            Ctl::Renamed => (format!("legacy::v1::{base}"), format!("legacy::v2::{base}")),
+        }
+    }
+
+    /// The `-D` arguments of readings A and B.
+    fn args(self) -> (&'static [&'static str], &'static [&'static str]) {
+        match self {
+            Ctl::If => (&["-DV2=0"], &["-DV2=1"]),
+            _ => (&[], &["-DV2"]),
+        }
+    }
+
+    /// The text that switches a TU from reading A to reading B between two inclusions.
+    fn switch(self) -> (&'static str, &'static str) {
+        match self {
+            Ctl::If => ("#define V2 0\n", "#undef V2\n#define V2 1\n"),
+            _ => ("", "#define V2\n"),
+        }
+    }
+}
+
+/// The stayer's rule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    S1,
+    S2,
+    Policy,
+}
+
+/// The stayer's place: before, inside or after the conditional opening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pos {
+    Before,
+    Inside,
+    After,
+}
+
+/// A declaration of `name` (`Before`, `In`, `After`) for `kind`, and a use of the entity
+/// `qual` spelled `spell`.
+fn decl_and_use(kind: Kind, stayer: bool, name: &str, spell: &str, qual: &str) -> (String, String) {
+    if stayer && kind == Kind::S2 {
+        (
+            format!("int {name}();\n"),
+            format!("int u_{}() {{ return $({spell}|{qual})(); }}\n", name),
+        )
+    } else {
+        (
+            format!("struct {name} {{ int v; }};\n"),
+            format!("int u_{name}($({spell}|{qual}) &x) {{ return x.v; }}\n"),
+        )
+    }
+}
+
+/// One MF-E1 variant: the conditional opening `ctl`, the stayer `pos` and `kind`, two TUs
+/// (`-D` per reading) or one TU including the header twice.
+fn mfe1_variant(ctl: Ctl, pos: Pos, kind: Kind, one_tu: bool) {
+    let tag =
+        format!("mfe1_{ctl:?}_{pos:?}_{kind:?}_{}", if one_tu { "one_tu" } else { "two_tus" })
+            .to_lowercase();
+    let (open, close) = ctl.open_close();
+    let (in_a, in_b) = ctl.names("In");
+    let stayer_name = match pos {
+        Pos::Before => "Before",
+        Pos::Inside => "In",
+        Pos::After => "After",
+    };
+    // The declarations at root level before and after the conditional region (two TUs only;
+    // one TU including the header twice would redefine them).
+    let (before_decl, before_use) =
+        decl_and_use(kind, pos == Pos::Before, "Before", "legacy::Before", "legacy::Before");
+    let (after_decl, after_use) =
+        decl_and_use(kind, pos == Pos::After, "After", "legacy::After", "legacy::After");
+    let (in_decl, _) = decl_and_use(kind, pos == Pos::Inside, "In", "x", "x");
+    let mut x = String::new();
+    if !ctl.cfg().is_empty() {
+        x.push_str("#include \"cfg.h\"\n");
+    }
+    x.push_str("namespace legacy {\n");
+    if !one_tu {
+        x.push_str(&before_decl);
+    }
+    x.push_str(open);
+    x.push_str(&in_decl);
+    x.push_str(close);
+    if !one_tu {
+        x.push_str(&after_decl);
+    }
+    x.push_str("}\n");
+    // S1: a dependency declares the stayer in reading A.
+    let dep_name = match pos {
+        Pos::Inside => in_a.clone(),
+        Pos::Before => "legacy::Before".to_owned(),
+        Pos::After => "legacy::After".to_owned(),
+    };
+    let dep = {
+        let parts: Vec<&str> = dep_name.split("::").collect();
+        let mut s = String::new();
+        for p in &parts[..parts.len() - 1] {
+            let _ = write!(s, "namespace {p} {{ ");
+        }
+        if pos != Pos::Inside && kind == Kind::S2 {
+            let _ = write!(s, "int {}();", parts[parts.len() - 1]);
+        } else {
+            let _ = write!(s, "struct {};", parts[parts.len() - 1]);
+        }
+        for _ in &parts[..parts.len() - 1] {
+            s.push_str(" }");
+        }
+        s.push('\n');
+        s
+    };
+    let inc_dep = if kind == Kind::S1 { "#include \"d.h\"\n" } else { "" };
+    let (_, use_in_a) = decl_and_use(kind, pos == Pos::Inside, "InA", &in_a, &in_a);
+    let (_, use_in_b) = decl_and_use(kind, pos == Pos::Inside, "InB", &in_b, &in_b);
+    // `legacy::In` is ambiguous once an inline `lts_v2::In` is declared too (one TU).
+    let (use_in_a, use_in_b) = if one_tu && matches!(ctl, Ctl::Absl) {
+        (String::new(), String::new())
+    } else {
+        (use_in_a, use_in_b)
+    };
+    let mine = "namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n";
+    let mut files: Vec<(String, String)> = vec![("x.h".to_owned(), x)];
+    if !ctl.cfg().is_empty() {
+        files.push(("cfg.h".to_owned(), ctl.cfg().to_owned()));
+    }
+    if kind == Kind::S1 {
+        files.push(("dep/d.h".to_owned(), dep));
+    }
+    let policy = if kind == Kind::Policy {
+        format!(
+            "stay {}\n",
+            match pos {
+                Pos::Inside => in_a.clone(),
+                Pos::Before => "legacy::Before".to_owned(),
+                Pos::After => "legacy::After".to_owned(),
+            }
+        )
+    } else {
+        String::new()
+    };
+    let (args_a, args_b) = ctl.args();
+    let obs: Vec<(&str, &[&str])> = if one_tu {
+        let (sw_a, sw_b) = ctl.switch();
+        files.push((
+            "m.cpp".to_owned(),
+            format!("{inc_dep}{sw_a}#include \"x.h\"\n{sw_b}#include \"x.h\"\n{use_in_a}{use_in_b}{mine}"),
+        ));
+        vec![("m.cpp", &[][..])]
+    } else {
+        files.push((
+            "a.cpp".to_owned(),
+            format!("{inc_dep}#include \"x.h\"\n{use_in_a}{before_use}{after_use}"),
+        ));
+        let inc_dep_b = if pos == Pos::Inside { "" } else { inc_dep };
+        files.push((
+            "b.cpp".to_owned(),
+            format!("{inc_dep_b}#include \"x.h\"\n{use_in_b}{before_use}{after_use}{mine}"),
+        ));
+        two_tus(args_a, args_b)
+    };
+    let file_refs: Vec<(&str, &str)> =
+        files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let r = run(&tag, &file_refs, &obs, &policy);
+    let _ = stayer_name;
+    if pos == Pos::Inside {
+        // The stayer's text is the other reading's member too: refused, then kept whole.
+        // (In one TU the header holds no mover when both readings stay at once: S2, both
+        // declared only; or a policy line naming both, an inline namespace's member and
+        // the root's displaying alike. It is then kept whole without a refusal.)
+        let no_mover = one_tu && (kind == Kind::S2 || (kind == Kind::Policy && in_a == in_b));
+        if !no_mover {
+            assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+        }
+        assert!(stays_every(&r, &in_a) && stays_every(&r, &in_b), "{tag}: {}", r.summary());
+        assert!(all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+    } else {
+        // The stayer is a root member in every reading; the conditional member moves in
+        // both: no refusal, the block splits.
+        assert!(r.rounds[0].is_empty(), "{tag}: {}", r.summary());
+        assert!(!r.stays(&in_a) && !r.stays(&in_b), "{tag}: {}", r.summary());
+        assert!(!r.rounds.is_empty());
+        assert!(r.stays(&format!("legacy::{stayer_name}")), "{tag}: {}", r.summary());
+        assert!(r.dispositions("x.h").contains(&BlockDisposition::Mixed), "{tag}: {}", r.summary());
+    }
+}
+
+fn mfe1_variants(ctl: Ctl) {
+    for kind in [Kind::S1, Kind::S2, Kind::Policy] {
+        for pos in [Pos::Before, Pos::Inside, Pos::After] {
+            mfe1_variant(ctl, pos, kind, false);
+        }
+        mfe1_variant(ctl, Pos::Inside, kind, true);
+    }
+}
+
+#[test]
+fn render_mfe1_variants_ifdef() {
+    mfe1_variants(Ctl::Ifdef);
+}
+
+#[test]
+fn render_mfe1_variants_if() {
+    mfe1_variants(Ctl::If);
+}
+
+#[test]
+fn render_mfe1_variants_function_like_macro() {
+    mfe1_variants(Ctl::FnMacro);
+}
+
+#[test]
+fn render_mfe1_variants_inline_one_reading() {
+    mfe1_variants(Ctl::Absl);
+}
+
+#[test]
+fn render_mfe1_variants_two_levels() {
+    mfe1_variants(Ctl::TwoLevel);
+}
+
+#[test]
+fn render_mfe1_variants_renamed() {
+    mfe1_variants(Ctl::Renamed);
+}
+
+// ===================================================================================
+// FR5 SF-E1: a block with no movers whose views disagree is kept, not refused (a refusal
+// with no pins never converges).
+
+/// `DECL` empty at file scope and `struct Y {};` inside `other`, and the reverse.
+#[test]
+fn render_sfe1_empty_inclusion_other_view() {
+    for (tag, a, b) in [
+        ("sfe1_emptyfs_other_mover", "", "struct Y {};"),
+        ("sfe1_moverfs_other_empty", "struct Y {};", ""),
+    ] {
+        let fs_use = if a.is_empty() { "" } else { "$(legacy::Y) g1;\n" };
+        let ot_use = if b.is_empty() { "" } else { "other::legacy::Y g2;\n" };
+        let m = format!(
+            "#define DECL {a}\n#include \"x.h\"\n#undef DECL\n#define DECL {b}\n\
+             namespace other {{\n#include \"x.h\"\n}}\n\
+             namespace legacy {{\nstruct Mine {{}};\n}}\n{fs_use}{ot_use}$(legacy::Mine) gm;\n"
+        );
+        let r =
+            run(tag, &[("x.h", "namespace legacy {\nDECL\n}\n"), ("m.cpp", &m)], &one("m.cpp"), "");
+        assert!(all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+    }
+}
+
+/// `namespace legacy {}` included at file scope and inside `other`; and one that only
+/// holds an alias.
+#[test]
+fn render_sfe1_empty_namespace_two_views() {
+    let r = run(
+        "sfe1_empty_ns",
+        &[
+            ("x.h", "namespace legacy {\n}\n"),
+            (
+                "m.cpp",
+                "#include \"x.h\"\nnamespace other {\n#include \"x.h\"\n}\n\
+                 namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+            ),
+        ],
+        &one("m.cpp"),
+        "",
+    );
+    assert!(r.rounds[0].is_empty(), "{}", r.summary());
+    assert!(all_stay(&r, "x.h"), "{}", r.summary());
+}
+
+/// An include guard inside the namespace, file scope first and `other` first.
+#[test]
+fn render_sfe1_guard_inside_namespace_both_orders() {
+    let x = "namespace legacy {\n#ifndef X_H\n#define X_H\nstruct Y {};\n#endif\n}\n";
+    for (tag, m) in [
+        (
+            "sfe1_guard_in_fs_then_other",
+            "#include \"x.h\"\nnamespace other {\n#include \"x.h\"\n}\n$(legacy::Y) g1;\n\
+             namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+        ),
+        (
+            "sfe1_guard_in_other_then_fs",
+            "namespace other {\n#include \"x.h\"\n}\n#include \"x.h\"\nother::legacy::Y g2;\n\
+             namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+        ),
+    ] {
+        let r = run(tag, &[("x.h", x), ("m.cpp", m)], &one("m.cpp"), "");
+        assert!(all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+    }
+}
+
+// ===================================================================================
+// FR5 SF-E2: a friend-first function of a class written only outside every opening.
+
+/// `template <> struct legacy::P<int> { friend void fp(P); };` at file scope, `fp` used:
+/// the tie reaches the specialisation's `outside` unit, which follows `P` (S2 on `fp`, or
+/// a policy pin on `P`).
+#[test]
+fn render_sfe2_friend_in_outside_specialisation() {
+    for (tag, policy) in
+        [("sfe2_out_spec_friend_s2", ""), ("sfe2_out_spec_friend_stay", "stay legacy::P\n")]
+    {
+        let r = run(
+            tag,
+            &[
+                (
+                    "h.h",
+                    "namespace legacy {\ntemplate <class T> struct P {};\nstruct Other {};\n}\n",
+                ),
+                (
+                    "c.cpp",
+                    "#include \"h.h\"\ntemplate <> struct $(legacy::P|legacy::P<int>)<int> { friend void fp(P); };\n\
+                     void u() { fp($(legacy::P|legacy::P<int>)<int>{}); }\n$(legacy::Other) go;\n",
+                ),
+            ],
+            &one("c.cpp"),
+            policy,
+        );
+        assert!(r.stays("legacy::P") && r.stays("legacy::P<int>"), "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+    }
+}
