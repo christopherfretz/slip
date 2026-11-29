@@ -1,0 +1,42 @@
+[
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t0.cpp",
+  "command": "clang++ -std=c++20 -c src/t0.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t1.cpp",
+  "command": "clang++ -std=c++20 -c src/t1.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t2.cpp",
+  "command": "clang++ -std=c++20 -c src/t2.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t3.cpp",
+  "command": "clang++ -std=c++20 -c src/t3.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t4.cpp",
+  "command": "clang++ -std=c++20 -c src/t4.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t5.cpp",
+  "command": "clang++ -std=c++20 -c src/t5.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t6.cpp",
+  "command": "clang++ -std=c++20 -c src/t6.cpp"
+ },
+ {
+  "directory": "/build/slip-helper/zz-208/par",
+  "file": "src/t7.cpp",
+  "command": "clang++ -std=c++20 -c src/t7.cpp"
+ }
+]

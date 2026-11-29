@@ -1,0 +1,29 @@
+== M1 rc=101 204s applied M1 ['walk.rs']
+    deep_nesting_digest_matches_query_keys
+    deep_nesting_is_order_and_warmth_independent
+    records::tests::wp208_adversarial_depth_variants
+    records::tests::wp208_deep_nesting_order_independent
+    wp146_made_without_post
+    wp150_fixed_unkeyable
+== R10 rc=101 190s applied R10 ['records.rs']
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+== R11 rc=101 223s applied R11 ['records.rs']
+    records::tests::counterfactual_oracle_toggles_beyond_16
+== R12 rc=101 206s applied R12 ['records.rs']
+    records::tests::counterfactual_oracle_toggles_beyond_16
+    records::tests::counterfactual_oracle_unions_cf_all_hits
+== O1 rc=101 199s applied O1 ['walk.rs']
+    deep_nesting_digest_matches_query_keys
+    expr_profile::tests::a_chain_at_the_depth_limit_is_linear
+    records::tests::wp208_adversarial_depth_variants
+    records::tests::wp208_deep_nesting_order_independent
+    wp144_probe_abort_on_using_directive
+== O2 rc=0 237s applied O2 ['local.rs']
+== O3 rc=0 233s applied O3 ['own_spelling.rs']
+== O4 rc=0 262s applied O4 ['types.rs']
+== O5 rc=0 213s applied O5 ['keys.rs']
+== O6 rc=101 170s applied O6 ['keys.rs']
+    wp144_probe_abort_on_using_directive
+== O7 rc=0 150s applied O7 ['decl.rs']
+== O8 rc=0 142s applied O8 ['owned.rs']
+EXIT

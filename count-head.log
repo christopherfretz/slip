@@ -1,0 +1,11 @@
+CommandLine.cpp 8.4 ZZCOUNT fit_hit=599212 fit_miss=0 enter=756535 aborts=0 walk_aborts=0 keys=49932 types=26009 ns_deep=0 status Ok 
+APFloat.cpp 5.5 ZZCOUNT fit_hit=398364 fit_miss=0 enter=471711 aborts=0 walk_aborts=0 keys=28184 types=15368 ns_deep=0 status Ok 
+VirtualFileSystem.cpp 9.5 ZZCOUNT fit_hit=655381 fit_miss=0 enter=840609 aborts=0 walk_aborts=0 keys=53664 types=29533 ns_deep=0 status Ok 
+Path.cpp 5.8 ZZCOUNT fit_hit=391866 fit_miss=0 enter=469958 aborts=0 walk_aborts=0 keys=31339 types=16819 ns_deep=0 status Ok 
+raw_ostream.cpp 5.3 ZZCOUNT fit_hit=371364 fit_miss=0 enter=440537 aborts=0 walk_aborts=0 keys=30102 types=16042 ns_deep=0 status Ok 
+YAMLParser.cpp 5.7 ZZCOUNT fit_hit=417400 fit_miss=0 enter=481234 aborts=0 walk_aborts=0 keys=31665 types=16678 ns_deep=0 status Ok 
+JSON.cpp 6.6 ZZCOUNT fit_hit=490614 fit_miss=0 enter=585104 aborts=0 walk_aborts=0 keys=35839 types=18129 ns_deep=0 status Ok 
+StringRef.cpp 4.9 ZZCOUNT fit_hit=345145 fit_miss=0 enter=388687 aborts=0 walk_aborts=0 keys=25895 types=13735 ns_deep=0 status Ok 
+APInt.cpp 4.8 ZZCOUNT fit_hit=353119 fit_miss=0 enter=381266 aborts=0 walk_aborts=0 keys=24470 types=11876 ns_deep=0 status Ok 
+KnownBits.cpp 3.6 ZZCOUNT fit_hit=247303 fit_miss=0 enter=273446 aborts=0 walk_aborts=0 keys=18722 types=10012 ns_deep=0 status Ok 
+DONE

@@ -1,0 +1,64 @@
+diff --git a/crates/slip_digest/examples/digest_one.rs b/crates/slip_digest/examples/digest_one.rs
+index 8f040003..a9aed995 100644
+--- a/crates/slip_digest/examples/digest_one.rs
++++ b/crates/slip_digest/examples/digest_one.rs
+@@ -73,7 +73,7 @@ fn main() -> ExitCode {
+     parse.written = true;
+     let result = parse_observer_with(observer, Phase::Map, 0, parse, |unit| {
+         let types = if expr_args { expr_arg_types(unit.ast(), unit.sm()) } else { Vec::new() };
+-        (slip_digest::map::map_unit(unit, &options, &identity), types)
++        { let zt = std::time::Instant::now(); let m = slip_digest::map::map_unit(unit, &options, &identity); eprintln!("ZZTIME map_unit {:.3}", zt.elapsed().as_secs_f64()); (m, types) }
+     });
+     let (shard, walked) = match result {
+         Ok(x) => x,
+diff --git a/crates/slip_digest/src/lib.rs b/crates/slip_digest/src/lib.rs
+index 1819b295..39d199b1 100644
+--- a/crates/slip_digest/src/lib.rs
++++ b/crates/slip_digest/src/lib.rs
+@@ -256,6 +256,8 @@ mod walk;
+ 
+ #[cfg(test)]
+ mod tests;
++#[cfg(test)]
++mod zz_208;
+ 
+ pub use names::display_name;
+ pub use ns_refs::{NamespaceOpening, NamespacePart};
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index 856c622d..3b898baa 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -1072,6 +1072,33 @@ pub(crate) fn run_relaxed<R>(
+     if options.owned_lists {
+         (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
+     }
++    if let Some(path) = std::env::var_os("ZZ208_DUMP") {
++        use std::hash::{Hash as _, Hasher as _};
++        use std::io::Write as _;
++        let h = |s: String| {
++            let mut x = std::collections::hash_map::DefaultHasher::new();
++            s.hash(&mut x);
++            x.finish()
++        };
++        let strict = h(format!(
++            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
++            output.digests, output.causes, output.names, output.rule_use, output.kept,
++            output.name_strings, output.namespace_parts
++        ));
++        let all = h(format!("{output:?}"));
++        let mut first: Vec<&str> = output.names.iter().map(|(_, n)| n.as_str()).collect();
++        first.sort_unstable();
++        first.truncate(4);
++        let deep = output.causes.iter().filter(|(_, c)| format!("{c:?}").contains("walk/depth")).count();
++        let line = format!(
++            "{strict:016x} {all:016x} deep={deep} n={} {:?}\n",
++            output.names.len(),
++            first.iter().map(|s| &s[..s.len().min(40)]).collect::<Vec<_>>()
++        );
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++            let _ = f.write_all(line.as_bytes());
++        }
++    }
+     f(&mut w, &written, output)
+ }
+ 

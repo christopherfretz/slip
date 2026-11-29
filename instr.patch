@@ -1,0 +1,93 @@
+diff --git a/crates/slip_digest/examples/digest_one.rs b/crates/slip_digest/examples/digest_one.rs
+index 8f040003..a9aed995 100644
+--- a/crates/slip_digest/examples/digest_one.rs
++++ b/crates/slip_digest/examples/digest_one.rs
+@@ -73,7 +73,7 @@ fn main() -> ExitCode {
+     parse.written = true;
+     let result = parse_observer_with(observer, Phase::Map, 0, parse, |unit| {
+         let types = if expr_args { expr_arg_types(unit.ast(), unit.sm()) } else { Vec::new() };
+-        (slip_digest::map::map_unit(unit, &options, &identity), types)
++        { let zt = std::time::Instant::now(); let m = slip_digest::map::map_unit(unit, &options, &identity); eprintln!("ZZTIME map_unit {:.3}", zt.elapsed().as_secs_f64()); (m, types) }
+     });
+     let (shard, walked) = match result {
+         Ok(x) => x,
+diff --git a/crates/slip_digest/src/keys.rs b/crates/slip_digest/src/keys.rs
+index d935abbf..c460d47e 100644
+--- a/crates/slip_digest/src/keys.rs
++++ b/crates/slip_digest/src/keys.rs
+@@ -257,6 +257,7 @@ impl Walk<'_> {
+         is_ns: bool,
+     ) -> (Option<KeyRes>, bool) {
+         if is_ns && self.depth_aborted_ns.contains(&e) {
++            crate::walk::ZZ_NSDEEP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+             self.aborts += 1;
+             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+             return (Some(KeyRes::None(Some(TOO_DEEP))), false);
+diff --git a/crates/slip_digest/src/lib.rs b/crates/slip_digest/src/lib.rs
+index 1819b295..39d199b1 100644
+--- a/crates/slip_digest/src/lib.rs
++++ b/crates/slip_digest/src/lib.rs
+@@ -256,6 +256,8 @@ mod walk;
+ 
+ #[cfg(test)]
+ mod tests;
++#[cfg(test)]
++mod zz_208;
+ 
+ pub use names::display_name;
+ pub use ns_refs::{NamespaceOpening, NamespacePart};
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index 856c622d..480f9911 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -629,8 +629,10 @@ impl<'a> Walk<'a> {
+     /// Enters one level of nesting; `false` (and the level is not
+     /// entered) past [`DEPTH_LIMIT`].
+     pub(crate) fn enter(&mut self) -> bool {
++        ZZ_ENTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         stack_probe();
+         if self.depth >= DEPTH_LIMIT {
++            ZZ_ABORTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+             self.aborts += 1;
+             return false;
+         }
+@@ -654,6 +656,11 @@ impl<'a> Walk<'a> {
+     /// `walk/depth` outcome regardless of memo warmth.
+     #[inline]
+     pub(crate) fn fits_depth(&mut self, height: u32) -> bool {
++        if self.depth.saturating_add(height) > DEPTH_LIMIT {
++            ZZ_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        } else {
++            ZZ_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        }
+         if self.depth.saturating_add(height) <= DEPTH_LIMIT {
+             let peak = self.depth + height;
+             if peak > self.max_depth {
+@@ -939,6 +946,12 @@ pub(crate) fn stack_probe() {
+     }
+ }
+ 
++pub(crate) static ZZ_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub(crate) static ZZ_MISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub(crate) static ZZ_ENTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub(crate) static ZZ_ABORTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++pub(crate) static ZZ_NSDEEP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
++
+ /// The walk: units, then collisions, groups, counters, causes and names.
+ pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
+     run_with(input, options, |_, _, o| o)
+@@ -1072,6 +1085,14 @@ pub(crate) fn run_relaxed<R>(
+     if options.owned_lists {
+         (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
+     }
++    if std::env::var_os("ZZ208_COUNT").is_some() {
++        use std::sync::atomic::Ordering::Relaxed;
++        eprintln!(
++            "ZZCOUNT fit_hit={} fit_miss={} enter={} aborts={} walk_aborts={} keys={} types={} ns_deep={}",
++            ZZ_HIT.load(Relaxed), ZZ_MISS.load(Relaxed), ZZ_ENTER.load(Relaxed),
++            ZZ_ABORTS.load(Relaxed), w.aborts, w.keys.len(), w.type_memo.len(), ZZ_NSDEEP.load(Relaxed)
++        );
++    }
+     f(&mut w, &written, output)
+ }
+ 

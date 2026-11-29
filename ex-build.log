@@ -1,0 +1,4 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest)
+    Finished `dev` profile [unoptimized] target(s) in 10.96s
+EXIT 0

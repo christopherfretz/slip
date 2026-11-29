@@ -1,0 +1,83 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest)
+warning: unused variable: `height`
+  --> crates/slip_digest/src/decl.rs:97:13
+   |
+97 |         let height = self.finish_height(h_mark);
+   |             ^^^^^^ help: if this is intentional, prefix it with an underscore: `_height`
+   |
+   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `height`
+   --> crates/slip_digest/src/owned.rs:457:17
+    |
+457 |             let height = self.finish_height(h_mark);
+    |                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_height`
+
+warning: `slip_digest` (lib test) generated 2 warnings (run `cargo fix --lib -p slip_digest --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 14.98s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-208/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 2 tests
+test zz_208::zz_every_memo_at_every_depth_no_rules has been running for over 60 seconds
+test zz_208::zz_every_memo_at_every_depth_rules_existing has been running for over 60 seconds
+ZZ norules: 3089 queries x 13 depths, 18546 cold walk/depth results, 0 problems
+test zz_208::zz_every_memo_at_every_depth_no_rules ... ok
+ZZ rules: 2802 queries x 13 depths, 15508 cold walk/depth results, 4043 problems
+ZZPROBLEM rules: S1 Content(159)@120: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(ab835d63c0c0825e758c72121651d0a1461fb73c6d7fc8a50e4a6fc25bff52f5), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@170: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(a4a3104c454e37119073683164b1b1462460f9d7a3532f5d8eb0631e79070333), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@185: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(57fcd52dc6bf72cf3061fffb4953b4b971638e5ea789ad01b050bc9df563a710), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@195: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(55ef30cae8675574ab00dfc139e615d2ffd1573d0c94789ba6658eba7ebedeea), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@197: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(159)@198: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(159)@199: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(159)@200: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(159)@60: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(ab835d63c0c0825e758c72121651d0a1461fb73c6d7fc8a50e4a6fc25bff52f5), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(165)@120: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(9119b5cf20e12a7c19ffda7460118024dbe875f82e9532fd78bd0d9c66b0904d), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@170: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(018c12068078283edac4bc2431ff0095c89d6cba3067324d2b51b2f9d5d17825), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@185: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(4c229363375ab865d6a51500734e396c9969410e38f4b10e5cadad9eaa166c1c), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@195: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(273772221817c1f1ca7cfe40648ad5231762b5885c6a74ca505fcdfa901c47b7), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@197: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(e53cb217884ca6b06325060c10efe29dada6b3fb5af342ece83fa03929c81344), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@198: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(165)@199: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(165)@200: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(165)@60: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(9119b5cf20e12a7c19ffda7460118024dbe875f82e9532fd78bd0d9c66b0904d), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(189)@120: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(705e89840d239751f09141c90be60a05775448278a1cf1d6be69a439746c4351), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@170: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(46c9fcb9db5cf92592cb868ff685decc712c7d06cda9df8b71bb637f8174ab20), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@185: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(1b736d074d4e02a1ce9a20c2ecd3ed4ff99e9663e85be42bc2a6444996c0712b), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@195: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(6afbb031ada448a532eaa2dbd840496d3331db0ee1e49631a1fc4561bc6789b5), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@197: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(189)@198: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(189)@200: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(189)@60: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(3b8547206a98ca1a23bb0b734743899ef848fb3c41a65063ef0cb7d93264fdcb), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(195)@120: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(4bf5ce9d62040adf5d28a8e32510c9365dfb6ac396c34248e56321504770d993), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@170: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(e54dd45b9499057a72ea567a6bb825e962fb41d90bc0cc7b481da452f86c3a37), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@185: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(b792c5b0348daadc78d90385ef74bc112b8765692f834811a0f24ab86b91c645), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@197: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(9fd9868406cf564a375b5bf514dfed2d1fdde6a90223cd33ecb098a5c71c9506), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@199: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(195)@200: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(211)@120: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(429d0cd90b961029cf45bc40497025dfe81961a1bd61226e30650f0b8e066d57), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@170: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(5a9ff4e085e4b59012c8a73e3b1fc1807005f4e47a3836fa4ad90ac8618d832b), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@185: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(6f636e2219b40b024fc72fb9c3f028bbab0242328fa9db248dc55af7bb912c90), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@195: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(6749918062edcc229158185359333fae4fec59cd4f414a180726096458c93632), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@197: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(211)@200: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(211)@2: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(482fc427bd3aaf946ac2ecfce3b5c23034ee2142ac839403f4b324d615ae7143), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@3: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(482fc427bd3aaf946ac2ecfce3b5c23034ee2142ac839403f4b324d615ae7143), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+
+thread '<unnamed>' (86259) panicked at crates/slip_digest/src/zz_208.rs:180:9:
+rules: 4043 problems
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (86259) panicked at crates/slip_digest/src/zz_208.rs:182:6:
+parses: "the callback panicked: rules: 4043 problems"
+test zz_208::zz_every_memo_at_every_depth_rules_existing ... FAILED
+
+failures:
+
+failures:
+    zz_208::zz_every_memo_at_every_depth_rules_existing
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 369 filtered out; finished in 713.02s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+EXIT 101

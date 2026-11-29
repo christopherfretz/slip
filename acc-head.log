@@ -1,0 +1,15 @@
+
+running 7 tests
+......ZZACC k=60: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=61: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=62: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=63: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=64: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=65: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=66: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=1 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=67: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=1 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+ZZACC k=68: with [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=1 | without [Use { rule: 0, via: 1, direct: 0, kept_via: 0 }] deep=0
+.
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+EXIT 0

@@ -1,0 +1,1284 @@
+//! `Walk`, the context of one walk, and `run`, which drives it.
+
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::RawId;
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::source::SourceManager;
+use slip_model::Digest;
+use slip_model::hash::tagged_digest;
+use slip_model::keys::RuleTable;
+use slip_model::wire::Encoder;
+
+use crate::keys::KeyRes;
+use crate::stream::{Hashed, Stream};
+use crate::types::TypeRef;
+use crate::units::{UnitClass, Written};
+use crate::{Cause, Input, NamesUnit, Options, Output};
+
+/// How deep types, keys and declarations walked in place may nest before
+/// the unit is indeterminate (`Cause::Unaccounted("walk/depth")`). The
+/// closure `slip_kiln::snippet` runs, and the worker's walk, run outside
+/// Kiln's stack guard: this bound is what keeps the walk's own stack
+/// finite (WP-024 "what bounds the stack"). The stack 200 levels take is
+/// measured with [`NODE_LIMIT`]'s (`lib.rs` "What bounds the stack").
+pub(crate) const DEPTH_LIMIT: u32 = 200;
+
+/// The cause of a walk deeper than [`DEPTH_LIMIT`] or [`NODE_LIMIT`].
+pub(crate) const TOO_DEEP: Cause = Cause::Unaccounted("walk/depth");
+
+/// How deep statements and expressions may nest through Rust recursion
+/// before the unit is indeterminate ([`TOO_DEEP`]): each
+/// [`Walk::enter_node`] is one level. The expression walk does not
+/// recurse for the children of the kinds it writes itself (`expr.rs`
+/// "The walk"), so an operator chain or a call chain of any length takes
+/// one level; what recurses is a kind function that calls
+/// `expr::child` itself, and the statements. The stack this needs is
+/// [`STACK_SIZE`] (`lib.rs` "What bounds the stack").
+pub(crate) const NODE_LIMIT: u32 = 10_000;
+
+/// The stack `crate::digest` needs, in bytes (`lib.rs` "What bounds the
+/// stack"): [`NODE_LIMIT`] levels of statement or expression recursion
+/// and [`DEPTH_LIMIT`] levels of types, keys and declarations at the
+/// frame sizes `expr::tests::frames_fit_the_stack` measures (about 9.0 MB
+/// in the test profile), with a margin of more than four, which that test
+/// checks.
+pub const STACK_SIZE: usize = 64 << 20;
+
+/// The state of the unit being written (`spec/digest.md` §4.3).
+#[derive(Debug, Default)]
+pub(crate) struct UnitState {
+    /// Ordinals of the parameters, variables, bindings and labels met.
+    pub locals: HashMap<DeclId, u64>,
+    pub next_local: u64,
+    /// Bumped whenever a stream writes a reference to a local entity of
+    /// this unit: a type digest that did is memoised for this unit only
+    /// (§4.2).
+    pub local_uses: u64,
+    /// Type digests that hold a reference to a local entity of this unit,
+    /// paired with their intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub types: HashMap<u64, (TypeRef, u32)>,
+    /// The expression walk's state.
+    pub expr: ExprState,
+    /// The left-out facts of the unit's own spellings, in walk order
+    /// (`own_spelling.rs`), and whether one of them makes the list due.
+    pub facts: Vec<crate::own_spelling::Fact>,
+    pub facts_due: bool,
+    /// How many expressions the unit's reading of its spellings has met
+    /// (`own_spelling::Fact::Round`).
+    pub roots: u64,
+    /// The unit is a resolved unit `definition` (`demand.rs`), whose
+    /// stream reads every declaration of its entity, those an
+    /// instantiation made out of line included (`Walk::redecls`).
+    pub definition: bool,
+    /// The functions with `constructor`, `destructor` or `used` whose
+    /// definitions the stream wrote in place, in the full walk (rule 1 of
+    /// the mark "emitted unreferenced", `emitted::in_place`, WP-155): the
+    /// unit is marked when there is one.
+    pub emits: Vec<DeclId>,
+    /// The stream's holder and the local types it declared
+    /// (`local::UnitLocals`).
+    pub local: crate::local::UnitLocals,
+    /// The unit's operand unit being collected (`operands.rs`, WP-156).
+    pub operands: crate::operands::State,
+    /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
+    /// `Walk::relax` is active and a unit's own stream is being written.
+    pub relax: Option<crate::relax::UnitRelax>,
+}
+
+/// The state of the expression walk in a unit (`expr.rs`): put aside with
+/// the rest of [`UnitState`] for a key, a content digest or a unit
+/// ([`Walk::take_unit`]), and alone for a type digest
+/// ([`Walk::take_expr_state`]), whose bytes must not depend on the unit
+/// that asks first.
+#[derive(Debug, Default)]
+pub(crate) struct ExprState {
+    /// The number of each opaque value's source, in the order the walk
+    /// numbers it (digest-kinds §7, "Opaque values"), and the next number.
+    pub opaques: HashMap<slip_kiln::kiln::ast::ExprId, u64>,
+    pub next_opaque: u64,
+    /// How many instantiation-dependent expressions enclose the node the
+    /// expression walk is writing, itself included
+    /// (`expr_core::this`).
+    pub dependent: u32,
+    /// Where the walk records the `default_imm` values it meets, when a
+    /// `default_immediates` unit asks (`demand::immediates`).
+    pub imms: Option<Vec<slip_kiln::kiln::ast::ConstValueId>>,
+    /// The numbering of the profile being walked (`expr_dep::profile_expr`,
+    /// digest-kinds §4.4); `None` outside one.
+    pub profile: Option<crate::expr_dep::Frame>,
+    /// The nodes written first, with the state they were written in and
+    /// their stream, and each one's count (`spec/digest.md` §4.3
+    /// "Back-references", [`Walk::back_ref`]).
+    pub nodes: NodeMemo,
+}
+
+/// A statement or expression node, as the memo of back-references knows
+/// it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NodeRef {
+    Expr(slip_kiln::kiln::ast::ExprId),
+    Stmt(slip_kiln::kiln::ast::StmtId),
+}
+
+/// The memo of back-references ([`Walk::back_ref`]): for each stream
+/// that has written a node under this expression state, the nodes it
+/// wrote first and their counts. The stream being written is kept apart
+/// from the rest, so the common case (one stream at a time) is one map
+/// lookup; a stream left for another (an element of a `*sorted` list
+/// written alone, a reference's own stream) keeps its maps until it is
+/// written again or the state is dropped.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct NodeMemo {
+    /// The identity of the stream `maps` belongs to; `None` before any.
+    current: Option<u64>,
+    maps: StateMaps,
+    others: HashMap<u64, StateMaps, BuildHasherDefault<NodeHasher>>,
+}
+
+/// One stream's first writings: a map from a node's id to its count for
+/// each state a row can read, indexed by `KEY_STMT | KEY_DEPENDENT |
+/// KEY_IN_KEY`. Four bytes of key and four of count per node: the memo
+/// is on the path of every node of every unit (WP-049 decision 7).
+type StateMaps = [HashMap<u32, u32, BuildHasherDefault<NodeHasher>>; 8];
+
+impl NodeMemo {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.current.is_none() && self.others.is_empty()
+    }
+
+    /// The maps of stream `id`, made the current ones.
+    fn maps(&mut self, id: u64) -> &mut StateMaps {
+        if self.current != Some(id) {
+            let maps = self.others.remove(&id).unwrap_or_default();
+            let left = std::mem::replace(&mut self.maps, maps);
+            if let Some(c) = self.current
+                && left.iter().any(|m| !m.is_empty())
+            {
+                self.others.insert(c, left);
+            }
+            self.current = Some(id);
+        }
+        &mut self.maps
+    }
+}
+
+/// A multiplicative hasher for the memo's keys, which are words the walk
+/// makes (not input an adversary picks: a node id and a counter).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NodeHasher(u64);
+
+impl Hasher for NodeHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(u64::from(v));
+    }
+
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+}
+
+/// The bits of a memo's state index (`Walk::back_ref`).
+const KEY_STMT: usize = 1;
+const KEY_DEPENDENT: usize = 2;
+const KEY_IN_KEY: usize = 4;
+
+impl ExprState {
+    /// Nothing numbered and nothing around: the state a type digest
+    /// starts from.
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.opaques.is_empty()
+            && self.next_opaque == 0
+            && self.dependent == 0
+            && self.profile.is_none()
+            && self.nodes.is_empty()
+    }
+}
+
+/// The context of one walk: the memo, the key table, the worklist and the
+/// unit being written.
+pub(crate) struct Walk<'a> {
+    pub ast: &'a Ast,
+    pub sm: &'a SourceManager,
+    pub subject_path: &'a dyn Fn(slip_kiln::kiln::source::FileId) -> Vec<u8>,
+    pub rules: &'a RuleTable,
+    /// Which files are read-only, read under a non-empty table only
+    /// (`owned.rs`, WP-110).
+    pub read_only: crate::ReadOnly<'a>,
+    /// Program-wide entities and whole namespaces already in the target
+    /// namespace (`spec/verify.md` §2.1, WP-144).
+    pub existing: &'a [Digest],
+    /// Local entities already in the target namespace (`spec/verify.md`
+    /// §2.1, WP-144).
+    pub existing_local: &'a [slip_model::declared::ExistingLocal],
+    /// Ownership of entities and namespace views (`owned.rs`).
+    pub owned_state: crate::owned::OwnedState,
+    /// State for `existing` / `existing_local` (`owned.rs`, WP-144).
+    pub existing_state: crate::owned::ExistingState,
+    /// Nesting depth of probe writing (WP-144 amendment 2): above 0,
+    /// namespaces are written by their dependency-view key without R1, R2,
+    /// or `ns_table`, using the separate probe memos.
+    pub probe: u32,
+    /// Separate memos swapped into `Walk` while `probe > 0`.
+    pub probe_memos: ProbeMemos,
+    /// References to namespaces under rules (`ns_refs.rs`, WP-141).
+    pub ns_refs: crate::ns_refs::NsRefState,
+    /// Type digests by the raw canonical `QualType`, paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub type_memo: HashMap<u32, (TypeRef, u32)>,
+    /// Digests of function types written without their exception
+    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub type_memo_no_exc: HashMap<u32, (TypeRef, u32)>,
+    /// The typedefs carrying an alignment that layout reads through a
+    /// sugared type (digest-kinds §4.2 rule 9), by raw `QualType`;
+    /// `None` past the bound of the walk.
+    pub aligned_sugar: HashMap<u32, Option<Box<[DeclId]>>>,
+    /// Keys by entity (its first declaration), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub keys: HashMap<DeclId, (KeyRes, u32)>,
+    /// Namespaces whose key computation already hit `TOO_DEEP` from
+    /// `self.depth == 0` (intrinsic parent-chain height > `DEPTH_LIMIT`):
+    /// every subsequent lookup at any depth returns `KeyRes::None(Some(TOO_DEEP))`
+    /// in O(1) time and O(1) stack without altering `Walk::keys` (WP-208).
+    pub depth_aborted_ns: HashSet<DeclId>,
+    /// Entities whose key is being computed: a cycle is `Unaccounted`.
+    pub keys_in_progress: HashSet<DeclId>,
+    /// The unit digests of content-keyed entities, needed by their keys,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub content: HashMap<DeclId, (Hashed, u32)>,
+    pub content_in_progress: HashSet<DeclId>,
+    /// Content digests of the constants a pointer names (`PtrBase::Const`),
+    /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub const_memo: HashMap<u32, (Hashed, u32)>,
+    /// The scopes whose unnamed types and fields have been numbered
+    /// (`spec/digest.md` §3.3), and each one's ordinal.
+    pub ordinal_scopes: HashSet<DeclId>,
+    pub ordinal_of: HashMap<DeclId, u64>,
+    /// Declarations of a kind with no key kind, with the entity around
+    /// them (`None`: the top level) and their cause (`units::apply_taints`).
+    pub taints: Vec<(Option<DeclId>, Cause)>,
+    /// Entities queued as units.
+    pub queued: HashSet<DeclId>,
+    /// The worklist, in the order units are written.
+    pub queue: Vec<(DeclId, UnitClass)>,
+    pub unit: UnitState,
+    /// How many key computations are under way: a key is computed with
+    /// the unit's state put aside, and nothing in it may take a local
+    /// ordinal (`write_ref`).
+    pub in_key: u32,
+    pub depth: u32,
+    /// Deepest `depth` reached (including through warm memo hits) since the
+    /// enclosing memoised computation called [`Walk::start_height`] (WP-208).
+    pub max_depth: u32,
+    /// The levels of statement and expression recursion entered
+    /// ([`Walk::enter_node`]).
+    pub node_depth: u32,
+    /// How many times the depth limit was hit or a cycle was met (a key or
+    /// a content digest that needs itself): a memo entry is not kept for a
+    /// result computed below such a hit (its cause depends on the path
+    /// that reached it).
+    pub aborts: u64,
+    /// How many facts a profile walk left out that its spelling holds
+    /// (`expr_profile.rs`): a type digest whose stream raised it is
+    /// marked (`TypeRef::spelling`).
+    pub left_out: u64,
+    /// How many `type_digest` calls are under way.
+    pub type_nesting: u32,
+    /// Type digests computed below a depth-limit hit or a cycle, by raw
+    /// canonical `QualType`, whether the exception specification was left
+    /// out, and entry `depth`, with whether they used a local entity: kept
+    /// only for the outermost `type_digest` call (their cause depends on the
+    /// path that reached them, which at one depth within one call is the
+    /// same), so a type met again at the limit is not walked again (WP-036,
+    /// F4; depth-keyed in WP-208).
+    pub abort_memo: HashMap<(u32, bool, u32), (TypeRef, bool)>,
+    /// `digest.bytes` (`spec/digest.md` §12).
+    pub bytes: u64,
+    /// Whether the own spelling of a typedef-name holds a left-out fact
+    /// (`own_spelling.rs`), by its first declaration.
+    pub alias_due: HashMap<DeclId, bool>,
+    /// How many profiles the unit writes straight into its stream are
+    /// being walked (`expr_dep::profile_expr`): their facts are read by
+    /// that site, not by `absorb_type` for the types inside them.
+    pub spelling_off: u32,
+    /// Numberings of owners and the numbering mode (`local.rs`).
+    pub local: crate::local::LocalState,
+    /// The temporaries each variable extends, by its first declaration,
+    /// built when a `value` unit first needs it (`demand.rs`).
+    pub lets: Option<HashMap<DeclId, Vec<(u32, DeclId)>>>,
+    /// The declarations around a local function with the attribute
+    /// `constructor`, `destructor` or `used`, built when the mark first
+    /// needs it (`emitted::hosts`, WP-155).
+    pub emitted_hosts: Option<HashSet<DeclId>>,
+    /// What [`UnitState::emits`] held for each content-keyed entity's
+    /// stream (`Walk::content_hash`, memoised), read when its unit is
+    /// written.
+    pub content_emits: HashMap<DeclId, Vec<DeclId>>,
+    /// The local functions with `constructor`, `destructor` or `used` the
+    /// mark placed: met by rule 1 in a unit's own stream, or reached by
+    /// [`crate::emitted`]'s second way (`emitted::unplaced`).
+    pub emits_placed: HashSet<DeclId>,
+    /// The declarations the second way marked an entity for, as `hosts`
+    /// holds them.
+    pub hosts_hit: HashSet<DeclId>,
+    /// The function bodies a unit's stream wrote, and the default
+    /// arguments and default member initialisers (`Walk::hold_body`,
+    /// `Walk::hold_expr`): what `demand::unheld` checks Kiln's
+    /// instantiations against (WP-158).
+    pub held_bodies: HashSet<slip_kiln::kiln::ast::StmtId>,
+    pub held_exprs: HashSet<slip_kiln::kiln::ast::ExprId>,
+    /// The local types a unit's stream met and could not number, so wrote
+    /// as indeterminate without their members (`local::local_type`): what
+    /// they enclose is in that unit, which is unequal to everything
+    /// (`Walk::hold_type`, `demand::unheld`).
+    pub held_types: HashSet<DeclId>,
+    /// What the unit being written would hold (`Walk::hold_begin`): put
+    /// into the held sets only if the unit is kept (`Walk::hold_end`), so
+    /// a stream written and dropped (a second walk, a mark, a trace)
+    /// holds nothing.
+    pub(crate) hold_pending: Option<Vec<Hold>>,
+    /// Streams being written that are dropped, nested (`demand::immediates`'
+    /// second walk, `units::canonical_decl`'s candidate streams): what they
+    /// meet is no kept unit's ([`Walk::in_own_stream`]).
+    pub(crate) dropped: u32,
+    /// The objects of the store that hold values of digest §9 (the
+    /// source-location strings and objects), built when a constant first
+    /// needs it (`value.rs`, WP-104).
+    pub name_values: Option<crate::value::NameValues>,
+    /// Above 0, a name-derived value is written by value, not
+    /// symbolically (digest §9: where what is written is read as a
+    /// constant whose result the walk does not see): in a key, in a type
+    /// digest, in a block-scope variable's evaluated value and in a
+    /// `static_assert` condition (`value.rs` "Values that come from
+    /// names").
+    pub by_value: u32,
+    /// The `ConstantExpr`s the walk is inside (digest §9 "Defaults at a
+    /// use"): a use of a default under one is an operand of an immediate
+    /// invocation evaluated where it is written, whose value is written
+    /// as every constant is, and contributes nothing more. Set to 0 around
+    /// a local or closure type's stream (`local::local_type`): its
+    /// members' bodies are evaluation contexts of their own.
+    pub in_constant: u32,
+    /// What each default expression reaches (digest §9 "Defaults at a
+    /// use"), by the default's `ExprId`: it does not depend on the use,
+    /// so each default is walked once (`expr_misc::reach_default`).
+    pub default_reach: HashMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
+    /// [`Walk::const_memo`] for the content digests computed with
+    /// [`Walk::by_value`] above 0, paired with intrinsic `DEPTH_LIMIT` height.
+    pub const_memo_by_value: HashMap<u32, (Hashed, u32)>,
+    /// How each rule was used (`rule_use.rs`): `None` unless asked for
+    /// under a table that is not empty.
+    pub rule_use: Option<crate::rule_use::Counting>,
+    /// The names digest being fed (digest §9 "The names digest", WP-112):
+    /// the entries of the unit (or constant) being written, `None` where
+    /// nothing is collected ([`Walk::feed`]).
+    pub names: Option<Encoder>,
+    /// The names digests of the constants a pointer names, by
+    /// `ConstValueId` index, for the content digests of
+    /// [`Walk::const_memo`] (computed with [`Walk::by_value`] at 0); a
+    /// constant with no entry has none (`value::const_names`).
+    pub const_names: HashMap<u32, Digest>,
+    /// How many references to an entity the walk has written
+    /// (`Walk::write_ref`, and a type digest that holds one,
+    /// `TypeRef::refs`): an operand is written only if its walk moved it
+    /// (`operands.rs`, S5).
+    pub op_refs: u64,
+    /// The counters of operand units (`operands::counters`).
+    pub op_counts: crate::operands::Counts,
+    /// The operand unit of the entity's unit `units::write` wrote last,
+    /// taken by `run_kept`.
+    pub pending_operands: Option<Hashed>,
+    /// The operand units of the parts written since they were last taken
+    /// (`demand::write_part`), taken by the arms' callers.
+    pub part_operands: Vec<Written>,
+    /// The operand unit of each content-keyed entity's stream
+    /// (`Walk::content_hash`), read when its unit is written.
+    pub content_operands: HashMap<DeclId, Option<Hashed>>,
+    /// The ledger of written names (`operands::ledger`, WP-156 fix round
+    /// 3), built once.
+    pub ledger: Option<crate::operands::ledger::Ledger>,
+    /// `<order>`'s site-9 entries (`operands::order_names`): their count
+    /// and stream, written by `operands::order`.
+    pub order_names: Option<crate::operands::Names>,
+    /// Relaxed-pair configuration and walk counters (`relax.rs`, WP-187).
+    pub relax: Option<crate::relax::RelaxState<'a>>,
+    /// Memoised relaxed drafts of content-keyed entities (`Walk::content_hash`).
+    pub content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+}
+
+/// `H("slip.names.v1", entries)`: the names digest of a unit or a constant
+/// (digest §9 "The names digest").
+pub(crate) const NAMES_TAG: &str = "slip.names.v1";
+
+/// `H("slip.names.key.v1", count, digests)`: the names digest of a key
+/// with several units that have one (`spec/model.md` §8.7).
+pub(crate) const NAMES_KEY_TAG: &str = "slip.names.key.v1";
+
+/// What [`Walk::take_types`] puts aside.
+pub(crate) struct TypeState {
+    left_out: u64,
+    type_nesting: u32,
+    spelling_off: u32,
+    abort_memo: HashMap<(u32, bool, u32), (TypeRef, bool)>,
+}
+
+/// Separate memos swapped into [`Walk`] during probe writing (WP-144
+/// amendment 2), so probe keys never pollute normal memos or read
+/// `ns_table`-dependent entries from them.
+#[derive(Default)]
+pub(crate) struct ProbeMemos {
+    type_memo: HashMap<u32, (TypeRef, u32)>,
+    type_memo_no_exc: HashMap<u32, (TypeRef, u32)>,
+    keys: HashMap<DeclId, (KeyRes, u32)>,
+    keys_in_progress: HashSet<DeclId>,
+    views: HashMap<(DeclId, bool), (KeyRes, u32)>,
+    content: HashMap<DeclId, (Hashed, u32)>,
+    content_in_progress: HashSet<DeclId>,
+    content_emits: HashMap<DeclId, Vec<DeclId>>,
+    content_relaxed: HashMap<DeclId, crate::relax::RelaxedDraft>,
+    /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
+    content_operands: HashMap<DeclId, Option<Hashed>>,
+    const_memo: HashMap<u32, (Hashed, u32)>,
+    const_memo_by_value: HashMap<u32, (Hashed, u32)>,
+}
+
+/// Saved walk state while an outermost probe call is active.
+pub(crate) struct ProbeSaved {
+    rule_use: Option<crate::rule_use::Counting>,
+    bytes: u64,
+    record_parents: bool,
+    pending: Option<Vec<DeclId>>,
+}
+
+impl std::fmt::Debug for Walk<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Walk").field("queue", &self.queue.len()).finish_non_exhaustive()
+    }
+}
+
+impl<'a> Walk<'a> {
+    pub(crate) fn new(input: &Input<'a>, rules: &'a RuleTable) -> Walk<'a> {
+        Walk {
+            ast: input.ast,
+            sm: input.sm,
+            subject_path: input.subject_path,
+            rules,
+            read_only: crate::ReadOnly::EVERY_FILE,
+            existing: &[],
+            existing_local: &[],
+            owned_state: crate::owned::OwnedState::default(),
+            existing_state: crate::owned::ExistingState::default(),
+            probe: 0,
+            probe_memos: ProbeMemos::default(),
+            ns_refs: crate::ns_refs::NsRefState::default(),
+            type_memo: HashMap::new(),
+            type_memo_no_exc: HashMap::new(),
+            aligned_sugar: HashMap::new(),
+            keys: HashMap::new(),
+            depth_aborted_ns: HashSet::new(),
+            keys_in_progress: HashSet::new(),
+            content: HashMap::new(),
+            content_in_progress: HashSet::new(),
+            const_memo: HashMap::new(),
+            ordinal_scopes: HashSet::new(),
+            ordinal_of: HashMap::new(),
+            taints: Vec::new(),
+            queued: HashSet::new(),
+            queue: Vec::new(),
+            unit: UnitState::default(),
+            in_key: 0,
+            depth: 0,
+            max_depth: 0,
+            node_depth: 0,
+            aborts: 0,
+            left_out: 0,
+            type_nesting: 0,
+            abort_memo: HashMap::new(),
+            bytes: 0,
+            alias_due: HashMap::new(),
+            spelling_off: 0,
+            local: crate::local::LocalState::default(),
+            lets: None,
+            emitted_hosts: None,
+            content_emits: HashMap::new(),
+            emits_placed: HashSet::new(),
+            hosts_hit: HashSet::new(),
+            held_bodies: HashSet::new(),
+            held_exprs: HashSet::new(),
+            held_types: HashSet::new(),
+            hold_pending: None,
+            dropped: 0,
+            name_values: None,
+            by_value: 0,
+            in_constant: 0,
+            default_reach: HashMap::new(),
+            const_memo_by_value: HashMap::new(),
+            rule_use: None,
+            names: None,
+            const_names: HashMap::new(),
+            op_refs: 0,
+            op_counts: crate::operands::Counts::default(),
+            pending_operands: None,
+            part_operands: Vec::new(),
+            content_operands: HashMap::new(),
+            ledger: None,
+            order_names: None,
+            relax: None,
+            content_relaxed: HashMap::new(),
+        }
+    }
+
+    /// Where an entry of the names digest is written (digest §9 "The names
+    /// digest"): the encoder of the unit or constant being written, when
+    /// one is collecting, name-derived values are written symbolically
+    /// ([`Walk::by_value`] at 0) and no owner is being numbered; else
+    /// `None`, and nothing is fed. A key and a type digest raise
+    /// `by_value`, so nothing they write is fed: they are memoised
+    /// across units.
+    pub(crate) fn feed(&mut self) -> Option<&mut Encoder> {
+        if self.by_value > 0 || crate::local::numbering_mode(self) {
+            return None;
+        }
+        self.names.as_mut()
+    }
+
+    /// Enters probe writing (WP-144 amendment 2). On the outermost entry
+    /// (`probe == 0`), swaps the normal memos with [`Walk::probe_memos`]
+    /// and puts aside `rule_use`, `bytes`, `record_parents`, and `pending`.
+    pub(crate) fn enter_probe(&mut self) -> Option<ProbeSaved> {
+        let saved = if self.probe == 0 {
+            self.swap_probe_memos();
+            self.dropped += 1;
+            let rule_use = self.rule_use.take();
+            let bytes = self.bytes;
+            let record_parents = std::mem::replace(&mut self.owned_state.record_parents, false);
+            let pending = self.ns_refs.pending.take();
+            Some(ProbeSaved { rule_use, bytes, record_parents, pending })
+        } else {
+            None
+        };
+        self.probe += 1;
+        saved
+    }
+
+    /// Leaves probe writing, restoring the normal memos and state when the
+    /// outermost probe finishes.
+    pub(crate) fn leave_probe(&mut self, saved: Option<ProbeSaved>) {
+        self.probe -= 1;
+        if let Some(s) = saved {
+            debug_assert_eq!(self.probe, 0);
+            self.ns_refs.pending = s.pending;
+            self.owned_state.record_parents = s.record_parents;
+            self.bytes = s.bytes;
+            self.rule_use = s.rule_use;
+            self.dropped -= 1;
+            self.swap_probe_memos();
+        }
+    }
+
+    fn swap_probe_memos(&mut self) {
+        std::mem::swap(&mut self.type_memo, &mut self.probe_memos.type_memo);
+        std::mem::swap(&mut self.type_memo_no_exc, &mut self.probe_memos.type_memo_no_exc);
+        std::mem::swap(&mut self.keys, &mut self.probe_memos.keys);
+        std::mem::swap(&mut self.keys_in_progress, &mut self.probe_memos.keys_in_progress);
+        std::mem::swap(&mut self.owned_state.views, &mut self.probe_memos.views);
+        std::mem::swap(&mut self.content, &mut self.probe_memos.content);
+        std::mem::swap(&mut self.content_in_progress, &mut self.probe_memos.content_in_progress);
+        std::mem::swap(&mut self.content_emits, &mut self.probe_memos.content_emits);
+        std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
+        std::mem::swap(&mut self.content_operands, &mut self.probe_memos.content_operands);
+        std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
+        std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
+    }
+
+    /// Starts collecting a names digest, and returns what was being
+    /// collected, which [`Walk::names_end`] puts back.
+    pub(crate) fn names_start(&mut self) -> Option<Encoder> {
+        self.names.replace(Encoder::default())
+    }
+
+    /// Stops collecting (for a stream whose strings are not the unit's:
+    /// a candidate stream); [`Walk::names_end`] puts back what was being
+    /// collected.
+    pub(crate) fn names_off(&mut self) -> Option<Encoder> {
+        self.names.take()
+    }
+
+    /// Ends what [`Walk::names_start`] or [`Walk::names_off`] began,
+    /// putting `saved` back: the names digest collected meanwhile, `None`
+    /// when nothing was fed.
+    pub(crate) fn names_end(&mut self, saved: Option<Encoder>) -> Option<Digest> {
+        let mine = std::mem::replace(&mut self.names, saved)?;
+        (!mine.as_bytes().is_empty()).then(|| tagged_digest(NAMES_TAG, mine.as_bytes()))
+    }
+
+    /// Enters one level of nesting; `false` (and the level is not
+    /// entered) past [`DEPTH_LIMIT`].
+    pub(crate) fn enter(&mut self) -> bool {
+        stack_probe();
+        if self.depth >= DEPTH_LIMIT {
+            self.aborts += 1;
+            return false;
+        }
+        self.depth += 1;
+        if self.depth > self.max_depth {
+            self.max_depth = self.depth;
+        }
+        true
+    }
+
+    pub(crate) fn leave(&mut self) {
+        debug_assert!(self.depth > 0, "leave without enter");
+        self.depth -= 1;
+    }
+
+    /// Checks whether a memoised entry of intrinsic `DEPTH_LIMIT` height
+    /// `height` fits under [`DEPTH_LIMIT`] from the current `self.depth`
+    /// (WP-208). When it fits, records the virtual peak `self.depth + height`
+    /// in `self.max_depth` and returns `true`; otherwise returns `false` so
+    /// the caller falls through to a cold walk that reproduces the exact
+    /// `walk/depth` outcome regardless of memo warmth.
+    #[inline]
+    pub(crate) fn fits_depth(&mut self, height: u32) -> bool {
+        if self.depth.saturating_add(height) <= DEPTH_LIMIT {
+            let peak = self.depth + height;
+            if peak > self.max_depth {
+                self.max_depth = peak;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Begins tracking the intrinsic `DEPTH_LIMIT` height of a memoised
+    /// computation starting at `self.depth`. Pair with [`Walk::finish_height`].
+    #[inline]
+    pub(crate) fn start_height(&mut self) -> (u32, u32) {
+        let saved = self.max_depth;
+        let start = self.depth;
+        self.max_depth = start;
+        (saved, start)
+    }
+
+    /// Finishes tracking the intrinsic height started by
+    /// [`Walk::start_height`], propagating the inner peak into the enclosing
+    /// `self.max_depth` and returning `peak - start`.
+    #[inline]
+    pub(crate) fn finish_height(&mut self, (saved_max, start): (u32, u32)) -> u32 {
+        let peak = self.max_depth;
+        self.max_depth = saved_max.max(peak);
+        peak.saturating_sub(start)
+    }
+
+    /// Enters one level of statement or expression recursion; `false`
+    /// (and the level is not entered) past [`NODE_LIMIT`]. The caller then
+    /// writes a placeholder and makes the stream indeterminate with
+    /// [`TOO_DEEP`].
+    pub(crate) fn enter_node(&mut self) -> bool {
+        stack_probe();
+        if self.node_depth >= NODE_LIMIT {
+            self.aborts += 1;
+            return false;
+        }
+        self.node_depth += 1;
+        true
+    }
+
+    pub(crate) fn leave_node(&mut self) {
+        debug_assert!(self.node_depth > 0, "leave_node without enter_node");
+        self.node_depth -= 1;
+    }
+
+    /// The unit's state, put aside for a computation that must not depend
+    /// on the unit that asks for it (a key, a content digest, a unit),
+    /// leaving a fresh one; the caller puts it back.
+    pub(crate) fn take_unit(&mut self) -> UnitState {
+        std::mem::take(&mut self.unit)
+    }
+
+    /// The type digests' state, put aside for a key or a content digest
+    /// (memoised): what they compute neither depends on the enclosing
+    /// type digest nor raises its `left_out`, so whether a unit is
+    /// marked does not depend on which was computed
+    /// first (WP-036, F-G). The caller puts it back with
+    /// [`Walk::restore_types`].
+    pub(crate) fn take_types(&mut self) -> TypeState {
+        TypeState {
+            left_out: self.left_out,
+            type_nesting: std::mem::take(&mut self.type_nesting),
+            spelling_off: std::mem::take(&mut self.spelling_off),
+            abort_memo: std::mem::take(&mut self.abort_memo),
+        }
+    }
+
+    /// Puts back what [`Walk::take_types`] put aside.
+    pub(crate) fn restore_types(&mut self, t: TypeState) {
+        self.left_out = t.left_out;
+        self.type_nesting = t.type_nesting;
+        self.spelling_off = t.spelling_off;
+        self.abort_memo = t.abort_memo;
+    }
+
+    /// The expression walk's state alone, put aside for a type digest
+    /// (memoised across units); the unit's locals stay, since a type may
+    /// name one (§4.2). The caller puts it back.
+    pub(crate) fn take_expr_state(&mut self) -> ExprState {
+        std::mem::take(&mut self.unit.expr)
+    }
+
+    /// Starts recording what the units written next hold
+    /// ([`Walk::hold_body`]).
+    pub(crate) fn hold_begin(&mut self) {
+        self.hold_pending = Some(Vec::new());
+    }
+
+    /// Stops recording; what was recorded is held if `kept` (the units
+    /// written are in the output), else dropped.
+    pub(crate) fn hold_end(&mut self, kept: bool) {
+        let Some(p) = self.hold_pending.take() else { return };
+        if !kept {
+            return;
+        }
+        for h in p {
+            match h {
+                Hold::Body(b) => {
+                    self.held_bodies.insert(b);
+                }
+                Hold::Expr(x) => {
+                    self.held_exprs.insert(x);
+                }
+                Hold::Type(t) => {
+                    self.held_types.insert(t);
+                }
+            }
+        }
+    }
+
+    /// Records that a unit's stream holds function body `b`
+    /// (`demand::unheld`, WP-158): only between [`Walk::hold_begin`] and
+    /// [`Walk::hold_end`] (the run's loop, around a unit that is kept and
+    /// its resolved units), and only in its own stream
+    /// ([`Walk::in_own_stream`]).
+    pub(crate) fn hold_body(&mut self, b: slip_kiln::kiln::ast::StmtId) {
+        if self.in_own_stream()
+            && let Some(p) = self.hold_pending.as_mut()
+        {
+            p.push(Hold::Body(b));
+        }
+    }
+
+    /// Records that a unit's stream holds default argument or default
+    /// member initialiser `x` ([`Walk::hold_body`]'s conditions).
+    pub(crate) fn hold_expr(&mut self, x: slip_kiln::kiln::ast::ExprId) {
+        if self.in_own_stream()
+            && let Some(p) = self.hold_pending.as_mut()
+        {
+            p.push(Hold::Expr(x));
+        }
+    }
+
+    /// Records that a unit's stream met local type `t` and wrote it as
+    /// indeterminate, its members unwritten ([`Walk::hold_body`]'s
+    /// conditions).
+    pub(crate) fn hold_type(&mut self, t: DeclId) {
+        if self.in_own_stream()
+            && let Some(p) = self.hold_pending.as_mut()
+        {
+            p.push(Hold::Type(t));
+        }
+    }
+
+    /// Whether what is written now goes into the own stream of the unit
+    /// being written, the stream that is kept: at unit level
+    /// ([`Walk::unit_level`]), not while an owner is numbered, not in a
+    /// profile walk, not in a stream whose local state is put aside
+    /// (`local::detached`), not in a stream that is dropped
+    /// ([`Walk::dropped`]). Read by `emitted::in_place` (rule 1 of the
+    /// mark) and by [`Walk::hold_body`] and its siblings (WP-158).
+    pub(crate) fn in_own_stream(&self) -> bool {
+        !crate::local::numbering_mode(self)
+            && self.unit_level()
+            && self.unit.expr.profile.is_none()
+            && !self.unit.local.detached
+            && self.dropped == 0
+    }
+
+    /// Whether what is written now goes straight into a unit stream: not
+    /// inside a key, a type digest or a profile written into the unit
+    /// (the places a unit reads its own spellings, `own_spelling.rs`).
+    pub(crate) fn unit_level(&self) -> bool {
+        self.in_key == 0 && self.type_nesting == 0 && self.spelling_off == 0
+    }
+
+    /// `spec/digest.md` §4.3 "Back-references": the count of `node` when
+    /// stream `s` has written it already in the state the walk is in now,
+    /// which the caller then writes as `tag BACKREF`, `uv` the count, in
+    /// place of the node. Otherwise `None`, and `node` is counted as a
+    /// first writing of `s` in this state, unless a profile is being
+    /// walked (outside the memo: neither counted nor referred to).
+    ///
+    /// The state is what any row reads of the walk besides the node
+    /// (`spec/landed/digest-kinds/WP-049.md` "The state"): whether an
+    /// instantiation-dependent expression encloses the node and whether a
+    /// key is being computed. The memo lives in [`ExprState`], so it is
+    /// put aside and fresh with it for a type digest, a profile, a key, a
+    /// content digest and a unit; the stream's identity keeps a
+    /// back-reference inside the stream that wrote the node, so a stream
+    /// written alone (an element of a `*sorted` list, a discriminator)
+    /// neither names nor is named by another.
+    pub(crate) fn back_ref(&mut self, s: &mut Stream, node: NodeRef) -> Option<u64> {
+        #[cfg(test)]
+        if NO_BACKREFS.with(std::cell::Cell::get) {
+            return None;
+        }
+        let expr = &mut self.unit.expr;
+        if expr.profile.is_some() {
+            return None;
+        }
+        let (id, mut state) = match node {
+            NodeRef::Expr(e) => (e.raw(), 0),
+            NodeRef::Stmt(st) => (st.raw(), KEY_STMT),
+        };
+        if expr.dependent > 0 {
+            state |= KEY_DEPENDENT;
+        }
+        if self.in_key > 0 {
+            state |= KEY_IN_KEY;
+        }
+        match expr.nodes.maps(s.id())[state].entry(id) {
+            std::collections::hash_map::Entry::Occupied(n) => {
+                #[cfg(test)]
+                BACKREFS.with(|c| c.set(c.get() + 1));
+                Some(u64::from(*n.get()))
+            }
+            std::collections::hash_map::Entry::Vacant(v) => {
+                // A count past `u32` (never met: a stream would hold four
+                // billion nodes) is counted and not remembered: the node
+                // is written in full if reached again, which is the same
+                // for every writing of the stream.
+                if let Ok(n) = u32::try_from(s.count_node()) {
+                    v.insert(n);
+                }
+                None
+            }
+        }
+    }
+
+    /// Counts the bytes of a hashed stream.
+    pub(crate) fn hashed(&mut self, h: Hashed) -> Hashed {
+        self.bytes += h.bytes;
+        h
+    }
+
+    /// Queues `e` as a unit of class `class` unless it is queued already.
+    pub(crate) fn enqueue(&mut self, e: DeclId, class: UnitClass) {
+        if self.queued.insert(e) {
+            self.queue.push((e, class));
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "backref_tests.rs"]
+mod backref_tests;
+
+#[cfg(test)]
+thread_local! {
+    /// How many back-references [`Walk::back_ref`] gave on this thread
+    /// (`backref_tests`).
+    pub(crate) static BACKREFS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Set: [`Walk::back_ref`] gives none and counts nothing, for a test
+    /// that measures an encoding as it would be without back-references.
+    static NO_BACKREFS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with back-references off on this thread (`NO_BACKREFS`).
+#[cfg(test)]
+pub(crate) fn without_back_refs<T>(f: impl FnOnce() -> T) -> T {
+    NO_BACKREFS.with(|c| c.set(true));
+    let t = f();
+    NO_BACKREFS.with(|c| c.set(false));
+    t
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The lowest stack address [`stack_probe`] saw on this thread, and
+    /// the address of each depth of [`Walk::enter`] first seen: what the
+    /// frame-size test reads (`expr::tests`).
+    pub(crate) static STACK_LOW: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// Records how deep the stack is here (tests only; nothing otherwise).
+#[inline]
+pub(crate) fn stack_probe() {
+    #[cfg(test)]
+    {
+        let here = 0u8;
+        let at = std::ptr::addr_of!(here) as usize;
+        STACK_LOW.with(|low| {
+            if at < low.get() {
+                low.set(at);
+            }
+        });
+    }
+}
+
+/// The walk: units, then collisions, groups, counters, causes and names.
+pub(crate) fn run(input: &Input<'_>, options: &Options<'_>) -> Output {
+    run_with(input, options, |_, _, o| o)
+}
+
+/// The walk, with its context and its written units still at hand.
+pub(crate) fn run_with<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_kept(input, options, &[], f)
+}
+
+/// The cause of `<order>` when Kiln instantiated something no unit holds
+/// (`demand::unheld`; `spec/digest.md` §2.2).
+pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
+
+/// One thing a unit's stream holds (`Walk::hold_pending`).
+pub(crate) enum Hold {
+    Body(slip_kiln::kiln::ast::StmtId),
+    Expr(slip_kiln::kiln::ast::ExprId),
+    Type(DeclId),
+}
+
+/// [`run_with`], counting rule use with `Declared.kept` (`kept`,
+/// ascending; `spec/verify.md` §9.2).
+#[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
+pub(crate) fn run_kept<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    run_relaxed(input, options, kept, None, f)
+}
+
+/// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
+/// work package WP-187).
+pub(crate) fn run_relaxed<R>(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Option<crate::relax::Relax<'_>>,
+    f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
+) -> R {
+    let mut w = Walk::new(input, options.rules);
+    w.read_only = options.read_only;
+    w.existing = options.existing;
+    w.existing_local = options.existing_local;
+    if let Some(cfg) = relax {
+        w.relax = Some(crate::relax::RelaxState::new(cfg));
+    }
+    if options.rule_use && !options.rules.is_empty() {
+        w.rule_use = Some(crate::rule_use::Counting::new(kept));
+        w.owned_state.record_parents = true;
+    }
+    crate::units::collect(&mut w);
+    crate::local::number_all(&mut w);
+    w.ensure_ns_table();
+    let mut written: Vec<Written> = Vec::new();
+    // The names digests (digest §9 "The names digest"): by the index in
+    // `written` of the entity's unit, which its resolved units' strings
+    // are fed to as well.
+    let mut fed: Vec<(usize, Digest)> = Vec::new();
+    write_queue(&mut w, &mut written, &mut fed);
+    let mut order = crate::units::order_unit(&mut w);
+    // Its operand unit: the ledger's (L0, `operands::order`).
+    let order_operands = crate::operands::order(&mut w, &order);
+    // What Kiln instantiated that no unit holds (`demand::unheld`,
+    // WP-158): counted always, and `<order>` fails closed for it (WP-156
+    // fix round 5, the coordinator's note), so a route by which an
+    // instantiation has no unit is never a silent `equal` in production.
+    let unheld = crate::demand::unheld(&w);
+    if unheld > 0 {
+        order.cause = Some(crate::units::merge(order.cause, UNHELD));
+    }
+    written.push(order);
+    written.extend(order_operands);
+    crate::units::apply_taints(&w, &mut written);
+    crate::units::view_units(&mut w, &mut written);
+    let collisions = crate::units::mark_collisions(&mut written)
+        + crate::keys::mark_mapped_collisions(&w, input, &mut written);
+    let collisions = collisions + crate::units::mark_part_collisions(&mut written);
+    // Before the alternates, so an indeterminate unit never gets one.
+    crate::operands::inherit_causes(&mut written);
+    crate::ns_refs::alternates(&mut w, &mut written);
+    let namespace_parts = crate::ns_refs::notes(&mut w, &written);
+    let namespace_openings = crate::ns_refs::openings(&mut w, &written);
+    let names = if options.names { crate::names::names(&w, &written) } else { Vec::new() };
+    let (digests, totals) = crate::groups::build(&written, &options.detail);
+    let causes = causes(&written);
+    let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
+    extra_counters(&mut w, &mut counters);
+    crate::operands::counters(&w, &mut counters);
+    // Sorted by name (`spec/model.md` §8.1) whether or not `Relax` is on:
+    // the operand counters come after the others.
+    counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
+    let (relaxed, relax_missing) = collect_relaxed(&w, &written, &digests, &mut counters);
+    let counting = w.rule_use.take();
+    let name_strings = name_strings(&w, &written, &fed);
+    // Last: the lists form keys of their own (`own_lists.rs`, inert).
+    let (made, fixed) = crate::own_lists::lists(&mut w, counting.as_ref());
+    let rebuilt =
+        crate::rule_use::rebuilt(counting.as_ref(), &w.owned_state.cutters, w.subject_path);
+    let existing_use = existing_use(&w, options);
+    let (rule_use, kept) = crate::rule_use::finish(counting);
+    let mut output = Output {
+        digests,
+        counters,
+        causes,
+        names,
+        rule_use,
+        kept,
+        name_strings,
+        namespace_parts,
+        namespace_openings,
+        namespace_surplus,
+        made,
+        fixed,
+        rebuilt,
+        existing_use,
+        relaxed,
+        relax_missing,
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
+    };
+    // Structural inertness: `output` is already built before forming the owned
+    // lists, so nothing here can feed into any other field of `Output`.
+    if options.owned_lists {
+        (output.owned_lists, output.owned_unkeyed) = crate::owned_lists::lists(&mut w);
+    }
+    f(&mut w, &written, output)
+}
+
+fn existing_use(w: &Walk<'_>, options: &Options<'_>) -> slip_model::ExistingUse {
+    if options.rule_use && !options.rules.is_empty() {
+        slip_model::ExistingUse {
+            existing: w.existing_state.used_existing.iter().map(|&i| i as u64).collect(),
+            local: w.existing_state.used_local.iter().map(|&i| i as u64).collect(),
+        }
+    } else {
+        slip_model::ExistingUse::default()
+    }
+}
+
+/// [`run_kept`]'s queue: each unit written with its operand and resolved
+/// units, then the local default arguments and `<order>`'s names, each
+/// followed by a drain of what it demands. `fed` holds the names digests
+/// by the index in `written` of the entity's unit.
+fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usize, Digest)>) {
+    let mut i = 0;
+    // The `default_argument` units of local functions an instantiation
+    // made (`demand::local_default_arguments`, WP-158): written once the
+    // queue is empty, and the queue drained again for what they demand.
+    // The second drain is a defence, not a need found: every entity such
+    // a default refers to is queued already (an implicit instantiation is
+    // a derived unit from `units::collect`, and `local_default_arguments`
+    // scans every declaration, not the queue), so today one pass is the
+    // fixpoint and dropping the drain changes no test (review of WP-158,
+    // mutation MC). It is kept so that a unit only such a default demands
+    // (a `Ref` to an on-demand unit) is written all the same.
+    let mut local_defaults = false;
+    // The ledger of written names (`operands::ledger`), indexed before the
+    // first unit; `<order>`'s names are written once the queue is drained,
+    // and the queue drained again for the units their references demand.
+    crate::operands::ensure_ledger(w);
+    let mut order_names = false;
+    loop {
+        if i == w.queue.len() {
+            if !local_defaults {
+                local_defaults = true;
+                w.hold_begin();
+                crate::demand::local_default_arguments(w, written);
+                w.hold_end(true);
+                continue;
+            }
+            if !order_names {
+                order_names = true;
+                crate::operands::order_names(w);
+                continue;
+            }
+            break;
+        }
+        let (e, class) = w.queue[i];
+        i += 1;
+        let saved = w.names_start();
+        w.hold_begin();
+        if let Some(mut u) = crate::units::write(w, e, class) {
+            // Its operand unit (`operands.rs`, WP-156), written with its
+            // stream.
+            let operands = w.pending_operands.take();
+            // Its resolved units (`demand.rs`), after it.
+            let mut resolved = Vec::new();
+            crate::demand::resolved_units(w, e, &u, &mut resolved);
+            w.hold_end(true);
+            // The mark "emitted unreferenced" (`emitted.rs`, WP-155).
+            crate::emitted::mark(w, e, &mut u, &mut resolved);
+            if let Some(d) = w.names_end(saved) {
+                fed.push((written.len(), d));
+            }
+            let operands = operands.map(|h| crate::operands::unit(w, e, &u, h));
+            written.push(u);
+            written.extend(operands);
+            written.append(&mut resolved);
+        } else {
+            w.hold_end(false);
+            w.names_end(saved);
+        }
+    }
+}
+
+fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+    // Rule 3 of the second fix round of WP-155: what neither way of the
+    // mark placed, always counted (`emitted::unplaced`).
+    let unplaced = crate::emitted::unplaced(w);
+    counters
+        .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
+    // What Kiln instantiated that no unit holds (`demand::unheld`,
+    // WP-158), always counted.
+    counters.push(slip_model::Counter {
+        name: "digest.instantiated.unheld".to_owned(),
+        value: crate::demand::unheld(w),
+    });
+    // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
+    // invalid declarations without Kiln's `subst_failed` mark. Must be 0
+    // in an observer with no error diagnostic.
+    counters.push(slip_model::Counter {
+        name: "digest.invalid.unmarked".to_owned(),
+        value: crate::units::unmarked_invalid(w.ast),
+    });
+    crate::ns_refs::counters(w, counters);
+}
+
+fn collect_relaxed(
+    w: &Walk<'_>,
+    written: &[Written],
+    digests: &slip_model::digests::Digests,
+    counters: &mut Vec<slip_model::Counter>,
+) -> (Vec<crate::relax::RelaxedUnit>, Vec<crate::relax::RelaxMissing>) {
+    let Some(state) = &w.relax else {
+        return (Vec::new(), Vec::new());
+    };
+    state.counters(counters);
+    counters.sort_by(|a, b| a.name.cmp(&b.name));
+    let selected: Vec<&Written> = written
+        .iter()
+        .filter(|u| {
+            // Only determinate units with at least one site in groups this
+            // walk gives detail for (`spec/digest.md` §8).
+            u.cause.is_none()
+                && u.relaxed.is_some()
+                && digests
+                    .groups
+                    .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
+                    .ok()
+                    .is_some_and(|i| digests.groups[i].units.is_some())
+        })
+        .collect();
+    let shown: Vec<(Digest, String)> = if selected.is_empty() {
+        Vec::new()
+    } else {
+        let owned: Vec<Written> = selected.iter().map(|&u| u.clone()).collect();
+        crate::names::names(w, &owned)
+    };
+    let mut units: Vec<crate::relax::RelaxedUnit> = selected
+        .into_iter()
+        .map(|u| {
+            let draft = u.relaxed.as_ref().expect("filtered to u.relaxed.is_some()");
+            let name = shown
+                .binary_search_by(|(k, _)| k.cmp(&u.key))
+                .map_or_else(|_| String::new(), |at| shown[at].1.clone());
+            crate::relax::RelaxedUnit {
+                class: u.class,
+                key: u.key,
+                digest: u.digest,
+                relaxed: draft.relaxed,
+                frame: draft.frame,
+                sites: draft.sites.clone(),
+                name,
+            }
+        })
+        .collect();
+    units.sort_by_key(|u| (u.class, u.key, u.digest));
+    let missing: Vec<crate::relax::RelaxMissing> = state.missing.iter().copied().collect();
+    (units, missing)
+}
+
+/// `Output::name_strings` from the names digests `fed` (by index in
+/// `written`): one entry per key, sorted by key. A key whose units have
+/// one names digest has it; a key with several has
+/// `H("slip.names.key.v1", count, digests)` of them in the order of its
+/// units, by `(digest, names digest)` (`spec/model.md` §8.7). Its file and
+/// name are those of the first of these units.
+fn name_strings(w: &Walk<'_>, written: &[Written], fed: &[(usize, Digest)]) -> Vec<NamesUnit> {
+    if fed.is_empty() {
+        return Vec::new();
+    }
+    let mut by_key: Vec<(Digest, Digest, Digest, usize)> =
+        fed.iter().map(|&(i, d)| (written[i].key, written[i].digest, d, i)).collect();
+    by_key.sort_unstable();
+    let firsts: Vec<Written> = by_key
+        .iter()
+        .enumerate()
+        .filter(|&(j, x)| j == 0 || by_key[j - 1].0 != x.0)
+        .map(|(_, x)| written[x.3].clone())
+        .collect();
+    let shown = crate::names::names(w, &firsts);
+    let mut out: Vec<NamesUnit> = Vec::with_capacity(firsts.len());
+    let mut j = 0;
+    while j < by_key.len() {
+        let key = by_key[j].0;
+        let run = by_key[j..].iter().take_while(|x| x.0 == key).count();
+        let names = if run == 1 {
+            by_key[j].2
+        } else {
+            let mut e = Encoder::default();
+            e.count(run);
+            for x in &by_key[j..j + run] {
+                e.digest(&x.2);
+            }
+            tagged_digest(NAMES_KEY_TAG, e.as_bytes())
+        };
+        let first = &written[by_key[j].3];
+        let name = shown
+            .binary_search_by(|(k, _)| k.cmp(&key))
+            .map_or_else(|_| String::new(), |at| shown[at].1.clone());
+        out.push(NamesUnit { key, names, file: first.file.clone(), name });
+        j += run;
+    }
+    out
+}
+
+/// One cause per indeterminate key: of the unit first in `(key, digest)`
+/// order.
+fn causes(written: &[Written]) -> Vec<(Digest, Cause)> {
+    let mut out: Vec<(Digest, Digest, Cause)> =
+        written.iter().filter_map(|u| u.cause.map(|c| (u.key, u.digest, c))).collect();
+    out.sort();
+    out.dedup_by(|b, a| a.0 == b.0);
+    out.into_iter().map(|(k, _, c)| (k, c)).collect()
+}

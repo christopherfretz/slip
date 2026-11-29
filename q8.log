@@ -1,0 +1,9 @@
+== -p slip_digest --lib rc=0 48s test result: ok. 365 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 37.37s
+== -p slip_digest --test determinism rc=0 37s test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.27s
+== -p slip_digest --test rules rc=0 21s test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.42s
+== -p slip_digest --test differ rc=0 11s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.58s
+== -p slip_digest --test equal rc=0 5s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+== -p slip_digest --test api_keys rc=0 20s test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.97s
+== -p slip_cli --test ownership_fold rc=0 30s test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+== -p slip_cli --test pitfalls rc=0 55s test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.54s
+EXIT

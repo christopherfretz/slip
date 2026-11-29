@@ -1,0 +1,63 @@
+ZZCOST dag_sym_20: 0.366s, 25 names, 0 walk/depth
+ZZCOST dag_sym_21: 0.715s, 26 names, 0 walk/depth
+ZZCOST dag_sym_22: 1.394s, 27 names, 0 walk/depth
+ZZCOST dag_sym_23: 2.756s, 28 names, 0 walk/depth
+ZZCOST dag_sym_24: 5.473s, 29 names, 0 walk/depth
+ZZCOST dag_sym_20: 0.002s, 0 names, 0 walk/depth
+ZZCOST dag_sym_21: 0.002s, 0 names, 0 walk/depth
+ZZCOST dag_sym_22: 0.002s, 0 names, 0 walk/depth
+ZZCOST dag_sym_23: 0.002s, 0 names, 0 walk/depth
+ZZCOST dag_sym_24: 0.002s, 0 names, 0 walk/depth
+ZZCOST dag_sym_30: 0.002s, 0 names, 0 walk/depth
+ZZCOST dag_sym_60: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_24: 0.003s, 0 names, 0 walk/depth
+ZZCOST dag_sym_40: 0.003s, 0 names, 0 walk/depth
+ZZCOST dag_sym_60: 0.004s, 0 names, 0 walk/depth
+ZZCOST dag_sym_64: 0.004s, 0 names, 0 walk/depth
+ZZCOST dag_sym_66: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_68: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_70: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_80: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_100: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_sym_150: 0.010s, 0 names, 0 walk/depth
+ZZCOST dag_asym_24: 0.003s, 0 names, 0 walk/depth
+ZZCOST dag_asym_40: 0.004s, 0 names, 0 walk/depth
+ZZCOST dag_asym_60: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_asym_64: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_asym_66: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_asym_68: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_asym_70: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_asym_80: 0.008s, 0 names, 0 walk/depth
+ZZCOST dag_asym_100: 0.010s, 0 names, 0 walk/depth
+ZZCOST dag_asym_150: 0.015s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_24: 0.003s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_40: 0.004s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_60: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_64: 0.006s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_66: 0.006s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_68: 0.006s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_70: 0.006s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_80: 0.007s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_100: 0.009s, 0 names, 0 walk/depth
+ZZCOST dag_asym1_150: 0.013s, 0 names, 0 walk/depth
+ZZCOST dag_sym_200: 0.013s, 0 names, 0 walk/depth
+ZZCOST dag_sym_300: 0.020s, 0 names, 0 walk/depth
+ZZCOST dag_sym_400: 0.025s, 0 names, 0 walk/depth
+ZZCOST dag_sym_600: 0.037s, 0 names, 0 walk/depth
+ZZCOST dag_asym_200: 0.020s, 0 names, 0 walk/depth
+ZZCOST dag_asym_300: 0.030s, 0 names, 0 walk/depth
+ZZCOST dag_asym_400: 0.039s, 0 names, 0 walk/depth
+ZZCOST dag_asym_600: 0.060s, 0 names, 0 walk/depth
+ZZCOST class_chain_260x10: 1.320s, 2861 names, 0 walk/depth
+ZZCOST many_uses_fit_3000: 0.273s, 3008 names, 0 walk/depth
+ZZCOST many_uses_3000: 0.274s, 3008 names, 0 walk/depth
+ZZCOST value_dag_120: 0.024s, 605 names, 0 walk/depth
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 1.95s
+ZZCOST alias_cold_40: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_60: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_64: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_65: 0.003s, 0 names, 0 walk/depth
+ZZTIMEOUT after 60s
+ZZTIMEOUT after 60s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+EXITA

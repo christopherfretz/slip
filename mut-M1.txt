@@ -1,0 +1,126 @@
+
+running 369 tests
+....................................................................................... 87/369
+........i........................i.i................................................... 174/369
+................................................................................... 257/369
+records::tests::wp208_adversarial_depth_variants --- FAILED
+......................... 283/369
+records::tests::wp208_deep_nesting_order_independent --- FAILED
+.......................................................................i.............
+failures:
+
+---- records::tests::wp208_adversarial_depth_variants stdout ----
+
+thread '<unnamed>' (85517) panicked at crates/slip_digest/src/records.rs:1485:25:
+assertion `left == right` failed: warm=false: expected TOO_DEEP for n201, got Key { id: Digest(3a9b07b87d00980680af97e008ddaa4cf43bf21a677172a6c096ab32f75ddbc6), kind: Namespace, cause: None }
+  left: Key { id: Digest(3a9b07b87d00980680af97e008ddaa4cf43bf21a677172a6c096ab32f75ddbc6), kind: Namespace, cause: None }
+ right: None(Some(Unaccounted("walk/depth")))
+
+thread '<unnamed>' (85517) panicked at crates/slip_digest/src/records.rs:1498:14:
+variant snippet parses: "the callback panicked: assertion `left == right` failed: warm=false: expected TOO_DEEP for n201, got Key { id: Digest(3a9b07b87d00980680af97e008ddaa4cf43bf21a677172a6c096ab32f75ddbc6), kind: Namespace, cause: None }\n  left: Key { id: Digest(3a9b07b87d00980680af97e008ddaa4cf43bf21a677172a6c096ab32f75ddbc6), kind: Namespace, cause: None }\n right: None(Some(Unaccounted(\"walk/depth\")))"
+
+---- records::tests::wp208_deep_nesting_order_independent stdout ----
+
+thread '<unnamed>' (85522) panicked at crates/slip_digest/src/records.rs:1354:22:
+deep nesting passes key_agreement: "the key of ...::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::t4 (DeclId(426)) is Key { id: Digest(17e2976adade776418eea672bf27277613b2e161408bf6577f891591816ecbf8), kind: Namespace, cause: Some(Unaccounted(\"walk/depth\")) } in the walk and None(Some(Unaccounted(\"walk/depth\"))) alone"
+
+thread '<unnamed>' (85522) panicked at crates/slip_digest/src/records.rs:1430:14:
+deep nesting snippet parses: "the callback panicked: deep nesting passes key_agreement: \"the key of ...::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::(anonymous namespace)::t4 (DeclId(426)) is Key { id: Digest(17e2976adade776418eea672bf27277613b2e161408bf6577f891591816ecbf8), kind: Namespace, cause: Some(Unaccounted(\\\"walk/depth\\\")) } in the walk and None(Some(Unaccounted(\\\"walk/depth\\\"))) alone\""
+
+
+failures:
+    records::tests::wp208_adversarial_depth_variants
+    records::tests::wp208_deep_nesting_order_independent
+
+test result: FAILED. 363 passed; 2 failed; 4 ignored; 0 measured; 0 filtered out; finished in 38.88s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+
+running 28 tests
+............................
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.42s
+
+
+running 11 tests
+....... 7/11
+deep_nesting_digest_matches_query_keys --- FAILED
+deep_nesting_is_order_and_warmth_independent --- FAILED
+..
+failures:
+
+---- deep_nesting_digest_matches_query_keys stdout ----
+
+thread 'walk' (63667) panicked at crates/slip_digest/tests/determinism.rs:412:17:
+assertion `left == right` failed
+  left: Ok(Digest(3a9b07b87d00980680af97e008ddaa4cf43bf21a677172a6c096ab32f75ddbc6))
+ right: Err(Indeterminate(Unaccounted("walk/depth")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'walk' (63667) panicked at crates/slip_digest/tests/determinism.rs:432:10:
+ns snippet parses: "the callback panicked: assertion `left == right` failed\n  left: Ok(Digest(3a9b07b87d00980680af97e008ddaa4cf43bf21a677172a6c096ab32f75ddbc6))\n right: Err(Indeterminate(Unaccounted(\"walk/depth\")))"
+
+---- deep_nesting_is_order_and_warmth_independent stdout ----
+
+thread 'deep_nesting_is_order_and_warmth_independent' (63668) panicked at crates/slip_digest/tests/determinism.rs:331:5:
+assertion `left == right` failed: fn_over (height 201) must be walk/depth regardless of memo warmth
+  left: None
+ right: Some(Unaccounted("walk/depth"))
+
+
+failures:
+    deep_nesting_digest_matches_query_keys
+    deep_nesting_is_order_and_warmth_independent
+
+test result: FAILED. 9 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.38s
+
+error: test failed, to rerun pass `-p slip_digest --test determinism`
+
+running 10 tests
+..........
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+
+
+running 14 tests
+..............
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.48s
+
+
+running 9 tests
+.........
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.35s
+
+
+running 22 tests
+............... 15/22
+wp146_made_without_post --- FAILED
+wp150_fixed_unkeyable --- FAILED
+.....
+failures:
+
+---- wp146_made_without_post stdout ----
+
+thread 'wp146_made_without_post' (31342) panicked at crates/slip_digest/tests/rules.rs:2360:5:
+assertion `left == right` failed: []
+  left: []
+ right: [Unaccounted("walk/depth")]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp150_fixed_unkeyable stdout ----
+
+thread 'wp150_fixed_unkeyable' (31460) panicked at crates/slip_digest/tests/rules.rs:2393:5:
+assertion `left == right` failed: []
+  left: []
+ right: [Unaccounted("walk/depth")]
+
+
+failures:
+    wp146_made_without_post
+    wp150_fixed_unkeyable
+
+test result: FAILED. 20 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.87s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`
+error: 3 targets failed:
+    `-p slip_digest --lib`
+    `-p slip_digest --test determinism`
+    `-p slip_digest --test rules`

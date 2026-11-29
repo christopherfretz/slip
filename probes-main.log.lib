@@ -1,0 +1,114 @@
+    Finished `test` profile [unoptimized] target(s) in 0.56s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-208/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 2 tests
+test zz_208::zz_every_memo_at_every_depth_no_rules has been running for over 60 seconds
+test zz_208::zz_every_memo_at_every_depth_rules_existing has been running for over 60 seconds
+ZZ norules: 3089 queries x 13 depths, 18546 cold walk/depth results, 105234 problems
+ZZPROBLEM norules: S1 Key(10)@200: warm Key { id: Digest(1768b2bba44313f4e623c4e1fd0197f271788f47b84b2890882396c0be5292e6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@120: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@170: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@185: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@195: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@197: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@198: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@199: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(100)@200: warm Key { id: Digest(537541aa966dd8f8a39aa71187f9d337b3f8931d3b41655edf3ce5249cfe440f), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@120: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@170: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@185: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@195: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@197: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@198: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@199: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@200: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1000)@60: warm Key { id: Digest(90c11e2c445fde05434aca9b39e6f96b1723c9a69eb352a32546608f4806bc20), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@120: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@170: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@185: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@195: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@197: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@198: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@199: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@200: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1001)@60: warm Key { id: Digest(4f910a1762f7d850f3021631d9ec20ed8f5cfff93d62f3b7c01eeb4e3f2480d6), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@120: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@170: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@185: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@195: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@197: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@198: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@199: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@200: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1002)@60: warm Key { id: Digest(19d53a08cc1c6b0666f296c1570a2ec806a9a60caaf09d18218643546a7b1af3), kind: Function, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1003)@120: warm Key { id: Digest(ec0c8921ba26867f9f9bfeea0e8083e2a9074979e90e8dad50971bfe67577863), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1003)@170: warm Key { id: Digest(ec0c8921ba26867f9f9bfeea0e8083e2a9074979e90e8dad50971bfe67577863), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1003)@185: warm Key { id: Digest(ec0c8921ba26867f9f9bfeea0e8083e2a9074979e90e8dad50971bfe67577863), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+ZZPROBLEM norules: S1 Key(1003)@195: warm Key { id: Digest(ec0c8921ba26867f9f9bfeea0e8083e2a9074979e90e8dad50971bfe67577863), kind: Class, cause: None } cold None(Some(Unaccounted("walk/depth")))
+
+thread '<unnamed>' (47601) panicked at crates/slip_digest/src/zz_208.rs:178:9:
+norules: 105234 problems
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (47601) panicked at crates/slip_digest/src/zz_208.rs:180:6:
+parses: "the callback panicked: norules: 105234 problems"
+test zz_208::zz_every_memo_at_every_depth_no_rules ... FAILED
+ZZ rules: 2802 queries x 13 depths, 11418 cold walk/depth results, 64218 problems
+ZZPROBLEM rules: S1 Content(159)@120: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(ab835d63c0c0825e758c72121651d0a1461fb73c6d7fc8a50e4a6fc25bff52f5), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@170: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(c4e6a47455576c3edc898749784bb1d63990b17e2a94650127492a37062ebb0e), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@185: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(f56df3246d86e7d843e7fd85835b5e8940fb0ece5f067f1fcda5454702fda55e), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@195: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(a584ef067e1ee6d06d86a3f0d6ce17f1b38ca0b1e1284ba58e3ec047dbe9ce22), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(159)@197: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(159)@198: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(159)@199: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(159)@200: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(159)@60: warm Hashed { digest: Digest(74bb37ccabe1f710da01f1ba75127c8318ef5b6223e406bd8d737ad44479a98d), cause: None, bytes: 72 } cold Hashed { digest: Digest(ab835d63c0c0825e758c72121651d0a1461fb73c6d7fc8a50e4a6fc25bff52f5), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(165)@120: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(9119b5cf20e12a7c19ffda7460118024dbe875f82e9532fd78bd0d9c66b0904d), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@170: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(e12ff00ba2f73faeaab858d9ebf741ac3f570219a7e6ff279e8f24645e8d2d2e), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@185: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(57e1d933551d1993663570202c7f6335e07d314821b544741783ee9c062bbf85), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@195: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(ecec9b0248d3c65dc1b6d32aec7be3a36808f667166d4ccd34b6fc7e1205f7b0), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@197: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(e53cb217884ca6b06325060c10efe29dada6b3fb5af342ece83fa03929c81344), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(165)@198: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(165)@199: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(165)@200: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(165)@60: warm Hashed { digest: Digest(77d8fb1bf656bda037f9c7d6e0c46f9a1b0d459e8dbc2e572f266a23b5f68be4), cause: None, bytes: 71 } cold Hashed { digest: Digest(9119b5cf20e12a7c19ffda7460118024dbe875f82e9532fd78bd0d9c66b0904d), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(189)@120: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(6cecdd09d0d22936a10b42d492c6ab9be9dee7967ac9e67ee6627f0b1dad0f83), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@170: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(da517bc2b637b2dbff79cdd832f16ab36b06a598806adcc53d77a10645e9ffab), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@185: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(0b0492c438e4b7886a98d65aebee96b5620a15b3c71330983dfa5b52d5ca47d1), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@195: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(72dec25b76dcca1096526e19aa603a23e8006d6ffd70a4ceeaa0ad471f8477cc), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(189)@197: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(189)@198: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(189)@199: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(fc375a69522699e7220f77d48ccafd290865e954ad15f3f276067a8d3b67b934), cause: Some(Unaccounted("walk/depth")), bytes: 40 }
+ZZPROBLEM rules: S1 Content(189)@200: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(189)@60: warm Hashed { digest: Digest(73f245ea4621e21a7b87b1698bcafe6c060e04f999c11b54539fe60d582a7a61), cause: None, bytes: 72 } cold Hashed { digest: Digest(3b8547206a98ca1a23bb0b734743899ef848fb3c41a65063ef0cb7d93264fdcb), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(195)@120: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(e76555954043f01a4487e5233f437486859a578051a2278ce11da1739e5f296b), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@170: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(5c676606b62f400c182392da354e04fd9d4f583b0b3502cc76004d188b08d8ab), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@185: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(6198e841f84d18170e1db9de83aa482d6a4f30009dba7c958231a32d50e93e29), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@195: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(08368cfcc741e8b60a555aa0a7bc1bdb49ed5324e2fb40a57e45d1188769525e), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@197: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(9fd9868406cf564a375b5bf514dfed2d1fdde6a90223cd33ecb098a5c71c9506), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(195)@198: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(195)@199: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(2730f425bc6f0ad49742d8b52127d2c08f245d6b07978f60fdcf5b872d6e0ee4), cause: Some(Unaccounted("walk/depth")), bytes: 39 }
+ZZPROBLEM rules: S1 Content(195)@200: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(798363ebb6ea6712d8dd6132d792946fb91d34e3a9b05cb0e401fd9101b1c14a), cause: Some(Unaccounted("walk/depth")), bytes: 1 }
+ZZPROBLEM rules: S1 Content(195)@60: warm Hashed { digest: Digest(42b10bfaf869e4b131974a06e7c2fc935eb39949ce51388ed5515029ddcaa268), cause: None, bytes: 71 } cold Hashed { digest: Digest(9d13ee05c7ad1e3bd6cd325fb494e4084525ccc1aeff9ed659514b3ca36364eb), cause: Some(Unaccounted("walk/depth")), bytes: 71 }
+ZZPROBLEM rules: S1 Content(211)@120: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(fde8eec66e732471de479423ab5570a6ead07b1e02402d17ca1c078403c28854), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@170: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(fdc72355a217b88a884c66b4f93a4b34fdab9fe9c0022582b78f52795c9058fd), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@185: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(8c8dca3e1ff64075004e7e11fc1ccdc7eabf5a5eabe2471eb711c8dfb97078f7), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+ZZPROBLEM rules: S1 Content(211)@195: warm Hashed { digest: Digest(8890ccfca19f756f68db70ccf38035449be7f9e8850847c8ece99af9518de635), cause: None, bytes: 72 } cold Hashed { digest: Digest(f4f3cf0e306d02a56cde3146ed226de36718b5b30748ee38b62d6fbd9f176e2d), cause: Some(Unaccounted("walk/depth")), bytes: 72 }
+
+thread '<unnamed>' (47603) panicked at crates/slip_digest/src/zz_208.rs:178:9:
+rules: 64218 problems
+
+thread '<unnamed>' (47603) panicked at crates/slip_digest/src/zz_208.rs:180:6:
+parses: "the callback panicked: rules: 64218 problems"
+test zz_208::zz_every_memo_at_every_depth_rules_existing ... FAILED
+
+failures:
+
+failures:
+    zz_208::zz_every_memo_at_every_depth_no_rules
+    zz_208::zz_every_memo_at_every_depth_rules_existing
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 366 filtered out; finished in 701.87s
+
+error: test failed, to rerun pass `-p slip_digest --lib`
+EXIT 101

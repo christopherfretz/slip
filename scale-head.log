@@ -1,0 +1,9 @@
+ZZCOST dag_asym_20: 1.006s, 25 names, 0 walk/depth
+ZZTIMEOUT after 150s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST dag_sym_20: 0.354s, 25 names, 0 walk/depth
+ZZTIMEOUT after 150s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST dag_asym1_20: 0.690s, 25 names, 0 walk/depth
+ZZTIMEOUT after 150s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`

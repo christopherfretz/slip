@@ -1,0 +1,7 @@
+
+running 1 test
+ZZSIZE KeyRes=64 (KeyRes,u32)=72 TypeRef=64 (TypeRef,u32)=72 Hashed=64 (Hashed,u32)=72 ProbeKey=40 (ProbeKey,u32)=48 listed=32 abort_key=12
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 371 filtered out; finished in 0.00s
+
+EXIT 0

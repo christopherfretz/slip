@@ -1,0 +1,41 @@
+ZZCOST dag_sym_24: 0.019s, 0 names, 0 walk/depth
+ZZCOST dag_sym_60: 0.004s, 0 names, 0 walk/depth
+ZZTIMEOUT after 50s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST dag_asym_24: 3.330s, 0 names, 4 walk/depth
+ZZTIMEOUT after 50s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST dag_asym1_24: 0.003s, 0 names, 0 walk/depth
+ZZTIMEOUT after 50s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZDEEP class_chain_260x10: ...::C136::C137::C138::C139::C140::C141::C142::C143::C144::C145::C146::C147::C148::C149::C150::C151::C152::C153::C154::C155::C156::C157::C158::C159::C160::C161::C162::C163::
+ZZDEEP class_chain_260x10: ...::C137::C138::C139::C140::C141::C142::C143::C144::C145::C146::C147::C148::C149::C150::C151::C152::C153::C154::C155::C156::C157::C158::C159::C160::C161::C162::C163::C164::
+ZZDEEP class_chain_260x10: ...::C138::C139::C140::C141::C142::C143::C144::C145::C146::C147::C148::C149::C150::C151::C152::C153::C154::C155::C156::C157::C158::C159::C160::C161::C162::C163::C164::C165::
+ZZDEEP class_chain_260x10: ...::C138::C139::C140::C141::C142::C143::C144::C145::C146::C147::C148::C149::C150::C151::C152::C153::C154::C155::C156::C157::C158::C159::C160::C161::C162::C163::C164::C165::
+ZZCOST class_chain_260x10: 6.197s, 2861 names, 4 walk/depth
+ZZCOST many_uses_fit_3000: 0.291s, 3008 names, 0 walk/depth
+ZZCOST many_uses_3000: 10.185s, 3008 names, 3003 walk/depth
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 16.81s
+ZZCOST value_dag_20: 0.005s, 105 names, 0 walk/depth
+ZZCOST value_dag_40: 0.008s, 205 names, 0 walk/depth
+ZZCOST value_dag_60: 0.012s, 305 names, 0 walk/depth
+ZZTIMEOUT after 60s
+ZZTIMEOUT after 60s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST dag_sym_60: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_64: 0.005s, 0 names, 0 walk/depth
+ZZTIMEOUT after 60s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST alias_cold_40: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_60: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_62: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_64: 0.003s, 0 names, 0 walk/depth
+ZZCOST alias_cold_65: 0.003s, 0 names, 0 walk/depth
+ZZTIMEOUT after 60s
+ZZTIMEOUT after 60s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`
+ZZCOST dag_sym_64: 0.005s, 0 names, 0 walk/depth
+ZZCOST dag_sym_65: 0.005s, 0 names, 0 walk/depth
+ZZTIMEOUT after 40s
+ZZTIMEOUT after 40s
+error: test failed, to rerun pass `-p slip_digest --test zz_208_cost`

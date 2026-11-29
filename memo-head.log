@@ -1,0 +1,15 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-208/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 15.51s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-208/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 2 tests
+test zz_208::zz_every_memo_at_every_depth_no_rules has been running for over 60 seconds
+test zz_208::zz_every_memo_at_every_depth_rules_existing has been running for over 60 seconds
+ZZ norules: 3089 queries x 13 depths, 18546 cold walk/depth results, 0 problems
+test zz_208::zz_every_memo_at_every_depth_no_rules ... ok
+ZZ rules: 2802 queries x 13 depths, 20225 cold walk/depth results, 0 problems
+test zz_208::zz_every_memo_at_every_depth_rules_existing ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 369 filtered out; finished in 754.25s
+
+EXIT 0
