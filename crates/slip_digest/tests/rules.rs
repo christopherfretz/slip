@@ -1646,6 +1646,39 @@ fn wp144_shared_detail_view_name_and_existing_use() {
     );
 }
 
+/// WP-172 S1: on `existing/hidden-friend-of-existing-template-instances-listed`
+/// the instantiated friends `acme::hf(acme::S<int>)` and `acme::operator==`
+/// are existing through `acme::S`, the class template whose instantiation
+/// declared them, and not through their own entries: `existing_use` holds
+/// the entries of `acme::S` and `acme::si` alone. The friends' entries are
+/// unused (the report lists them, and no verdict changes, `spec/verify.md`
+/// §9.2), as no list carries such an entity (Probe P3 leaves them out).
+#[test]
+fn wp172_instantiated_friend_entries_unused() {
+    let dir = common::manifest()
+        .join("tests/rules/existing/hidden-friend-of-existing-template-instances-listed");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let plain = common::with_side(&dir, Side::B, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let (existing, _) = existing_of(&dir, &pre, &plain).unwrap();
+    assert_eq!(existing.len(), 4, "{existing:?}");
+    let index = |name: &str| {
+        let id = pre.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}")).id;
+        existing.binary_search(&id).unwrap() as u64
+    };
+    let mut want = vec![index("acme::S"), index("acme::si")];
+    want.sort_unstable();
+    let o = post_side(&dir, &pre, &[], &Own::All, false).unwrap().digested.output;
+    assert_eq!(o.existing_use, slip_model::ExistingUse { existing: want, local: Vec::new() });
+}
+
 /// WP-144 M1: a dep-opened namespace listed whole in `existing` (even with no
 /// owned members of its own) sets `stays` (propagating to `acme`, naming its
 /// view unit `legacy (the moved part of acme)`) and records `existing_use`.

@@ -562,6 +562,37 @@ impl Walk<'_> {
         (ans, cause)
     }
 
+    /// `existing(e)` for an entity `e` every declaration of which was made
+    /// by instantiation (an instantiated hidden friend), whose namespace is
+    /// not listed: no list names it (WP-172), and it is existing iff the
+    /// class template every one of them was instantiated from is
+    /// (`instantiating_class`, WP-172 S1). A friend of a moved template is
+    /// moved with it, one of an existing template stays with it, and one
+    /// that a moved template declares too is moved. `n_cause` is the
+    /// namespace's probe abort cause.
+    fn instantiated_existing_res(
+        &mut self,
+        e: DeclId,
+        n_cause: Option<Cause>,
+    ) -> (bool, Option<Cause>) {
+        let mut cause = n_cause;
+        let chain = self.chain(e);
+        let mut all = !chain.is_empty();
+        for d in chain {
+            let Some(t) = self.instantiating_class(d) else {
+                all = false;
+                break;
+            };
+            let (t_existing, t_cause) = self.existing_res(t);
+            if !t_existing {
+                all = false;
+                cause = cause.or(t_cause);
+                break;
+            }
+        }
+        if all { (true, None) } else { (false, cause) }
+    }
+
     /// `existing(e)` (WP-144): for an owned non-namespace entity `e` whose
     /// key's parent is a namespace `n`, `listed(n)`; or `e` is program-wide
     /// and `U(e)` is in `existing`; or `e` is local and `(U(e), file(d))`
@@ -601,7 +632,7 @@ impl Walk<'_> {
         let (ans, cause) = if n_listed {
             (true, None)
         } else if self.candidate_namespace(e).is_none() {
-            (false, n_cause)
+            self.instantiated_existing_res(e, n_cause)
         } else if let Some(kind) = self.key_kind_of(e) {
             if self.is_program_wide(e, kind) {
                 if self.existing.is_empty() {

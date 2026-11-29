@@ -1,0 +1,2 @@
+# S1 variant: friends of member classes of instantiations, two deep (Outer<int>::Mid::Inner), of a member template's (Outer<int>::In<long>), and of a template member of a class (C::N<int>) -> equal.
+use 1 via 1 direct 0
