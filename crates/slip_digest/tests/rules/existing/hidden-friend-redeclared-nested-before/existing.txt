@@ -1,0 +1,7 @@
+acme::d1::d2::Outer
+acme::d1::d2::oi
+acme::d1::d2::hf(acme::d1::d2::Outer<int>::Inner)
+# The friend in the pattern of an out-of-line member class definition is keyed
+# as a namespace member (`in_templated_class` climbs lexical contexts only):
+# a candidate of its own, listed here by its name (WP-172 follow-ups, found).
+acme::d1::d2::hf(acme::d1::d2::Outer::Inner)
