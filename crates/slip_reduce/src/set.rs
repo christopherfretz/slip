@@ -454,6 +454,7 @@ impl Builder {
         let Some((s, claims, observed)) = self.pending_insert.take() else { return Ok(()) };
         let pid = self.pid(&s.path)?;
         let out = insert_site(&s, claims, &observed, cx.selected);
+        self.sites += 1;
         let psite = PSite { pid, at: s.at, side: s.side, rank: s.rank };
         let rejected_site = matches!(out.outcome, InsertOutcome::Rejected { .. });
         let mut live_root = None;
@@ -503,6 +504,7 @@ impl Builder {
                         KPiece::Dependent { text, was } => P2::Dependent { text, was },
                     });
                 }
+                self.sites_live += 1;
                 self.live_inserts.push(LiveInsert {
                     site: psite,
                     token,
@@ -515,9 +517,11 @@ impl Builder {
                 });
             }
             InsertOutcome::Kept => {
+                self.sites_kept += 1;
                 self.insert_kept.push(psite);
             }
             InsertOutcome::Unresolved => {
+                self.sites_unresolved += 1;
                 self.insert_unresolved.push(psite);
             }
             InsertOutcome::Rejected { cause, reason, macro_site, sample } => {
@@ -1275,22 +1279,26 @@ impl Builder {
         }
         refusals.sort_by(Refusal::cmp_key);
 
+        let mut rejected_insert_sites: BTreeSet<PSite> = BTreeSet::new();
         let mut insert_refusals: Vec<InsertRefusal> = insert_site_refusals
             .iter()
-            .map(|r| InsertRefusal {
-                cause: r.cause,
-                file: index[r.site.pid as usize],
-                at: r.site.at,
-                side: r.site.side,
-                rank: r.site.rank,
-                reason: r.reason,
-                subject: r.subject,
-                display: r.subject.and_then(parts.display),
-                macro_site: r.macro_site.clone(),
-                other: r.other.map(|o| pl(place_of(o))),
-                other_insert: r.other_insert.map(isite),
-                observers: r.sample.observers,
-                first: first(&r.sample),
+            .map(|r| {
+                rejected_insert_sites.insert(r.site);
+                InsertRefusal {
+                    cause: r.cause,
+                    file: index[r.site.pid as usize],
+                    at: r.site.at,
+                    side: r.site.side,
+                    rank: r.site.rank,
+                    reason: r.reason,
+                    subject: r.subject,
+                    display: r.subject.and_then(parts.display),
+                    macro_site: r.macro_site.clone(),
+                    other: r.other.map(|o| pl(place_of(o))),
+                    other_insert: r.other_insert.map(isite),
+                    observers: r.sample.observers,
+                    first: first(&r.sample),
+                }
             })
             .collect();
         insert_refusals.sort_by(InsertRefusal::cmp_key);
@@ -1362,7 +1370,7 @@ impl Builder {
         set("reduce.sites.live", self.sites_live);
         set("reduce.sites.kept", self.sites_kept);
         set("reduce.sites.unresolved", self.sites_unresolved);
-        set("reduce.sites.rejected", rejected_sites.len() as u64);
+        set("reduce.sites.rejected", (rejected_sites.len() + rejected_insert_sites.len()) as u64);
         let (groups_all, groups_rejected) = if parts.indivisible {
             let any = self.replaces > 0 || self.insert_claims > 0;
             let rejected = any && (set_refused || (edits.is_empty() && insert_edits.is_empty()));

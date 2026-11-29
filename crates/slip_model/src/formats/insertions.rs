@@ -228,6 +228,9 @@ fn claim_violation(e: &Edits, i: usize, c: &InsertClaim) -> Option<(Loc, &'stati
             "reason is none for a refuse insertion claim or not none for another",
         ));
     }
+    if is_insert && c.subjects.is_empty() {
+        return Some((Loc::Subjects(i), "an insert claim has no subjects"));
+    }
     if ascending(&c.subjects).is_some() {
         return Some((
             Loc::Subjects(i),

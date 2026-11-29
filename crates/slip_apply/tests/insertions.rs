@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::process::Command;
 
-use slip_apply::{ApplyError, Files, build, patch};
+use slip_apply::{ApplyError, Files, build, patch, plan};
 use slip_model::edits::{Piece, Place, Side, TokenRange, tiers};
 use slip_model::editset::{Edit, EditSet, InsertEdit, SCHEME, SetInsertions, SetState};
 use slip_model::formats;
@@ -92,7 +92,7 @@ fn ins(at: u64, side: Side, rank: u32, tok: (u64, u64), pieces: Vec<Piece>) -> I
         rank,
         token: TokenRange { lo: tok.0, hi: tok.1 },
         pieces,
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         tiers: tiers::T0,
         macro_site: None,
         notes: vec![],
@@ -416,6 +416,7 @@ fn insert_spelled_obligation_ranges() {
     let pre = "namespace n {\n  int f();\n  int g() { return 0; }\n}\n";
     let g_lo = pre.find("int g").unwrap() as u64;
     let key = d(0x99);
+    // 1. Root insertion.
     let (set, id, mem) = make_set(
         b"/src/a.cc",
         pre.as_bytes(),
@@ -439,4 +440,480 @@ fn insert_spelled_obligation_ranges() {
     assert_eq!(ob.file, 0);
     assert_eq!(ob.key, key);
     assert_eq!(&post[ob.lo as usize..ob.hi as usize], "n::f");
+
+    // 2. Carried through a Copy (both moved and duplicated into two slots).
+    let pre2 = "int a;\nSLOT1\nSLOT2\n";
+    let slot1 = pre2.find("SLOT1").unwrap() as u64;
+    let slot2 = pre2.find("SLOT2").unwrap() as u64;
+    let (set2, id2, mem2) = make_set(
+        b"/src/b.cc",
+        pre2.as_bytes(),
+        vec![
+            rep(0, 7, vec![]),
+            rep(slot1, slot1 + 5, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 6 })]),
+            rep(slot2, slot2 + 5, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 6 })]),
+        ],
+        vec![ins(
+            0,
+            Side::Before,
+            0,
+            (0, 3),
+            vec![
+                Piece::Literal(b"// call ".to_vec()),
+                Piece::Spelled { key, text: b"n::f".to_vec() },
+            ],
+        )],
+    );
+    let built2 = build(&set2, id2, &mem2).unwrap();
+    let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
+    assert_eq!(built2.overlay.spellings.len(), 2, "expected 2 carried obligations: {post2:?}");
+    let mut found_positions = Vec::new();
+    for ob in &built2.overlay.spellings {
+        assert_eq!(ob.file, 0);
+        assert_eq!(ob.key, key);
+        assert_eq!(&post2[ob.lo as usize..ob.hi as usize], "n::f");
+        found_positions.push((ob.lo as usize, ob.hi as usize));
+    }
+    let expected_positions: Vec<(usize, usize)> =
+        post2.match_indices("n::f").map(|(i, s)| (i, i + s.len())).collect();
+    assert_eq!(found_positions, expected_positions, "post2={post2:?}");
+}
+
+/// WP-174 FR1 (W1): `handled_by_inner_copy` must inspect only edit `m`'s own
+/// copy indices, never an unrelated edit's copy.
+///
+/// 1. Exact reproduction probe from PR #26 review.
+/// 2. Property check over generated edit sets with insertion copies and keyed
+///    identifiers: spelled text appears in the post-image iff it has an
+///    obligation with that exact byte range.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0 >> 33
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() as usize) % n
+        }
+    }
+
+    let pre = "aa bb cc;\nXX;\nYY;\n";
+    let key = d(0x77);
+    let ins_bb =
+        ins(3, Side::Before, 0, (3, 5), vec![Piece::Spelled { key, text: b"INS".to_vec() }]);
+
+    // Baseline without X: Y copies 0..8 which carries rep(3,5,"zz") and INS.
+    let (set_base, id_base, mem_base) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(3, 5, lit("zz")), rep(10, 12, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })])],
+        vec![ins_bb.clone()],
+    );
+    let built_base = build(&set_base, id_base, &mem_base).unwrap();
+    let post_base = String::from_utf8(built_base.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_base, "aa zz cc;\naa \nINS\nzz cc;\nYY;\n");
+    assert_eq!(built_base.overlay.spellings.len(), 1);
+    let ob = built_base.overlay.spellings[0];
+    assert_eq!(&post_base[ob.lo as usize..ob.hi as usize], "INS");
+
+    // Adding unrelated X = rep(14, 16, copy 3..5) must NOT suppress INS from Y's copy!
+    let (set_x, id_x, mem_x) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![
+            rep(3, 5, lit("zz")),
+            rep(10, 12, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })]),
+            rep(14, 16, vec![Piece::Copy(Place { file: 0, lo: 3, hi: 5 })]),
+        ],
+        vec![ins_bb],
+    );
+    let built_x = build(&set_x, id_x, &mem_x).unwrap();
+    let post_x = String::from_utf8(built_x.blobs[0].1.clone()).unwrap();
+    assert_eq!(post_x, "aa zz cc;\naa \nINS\nzz cc;\nINS\nbb;\n");
+    let ob_ranges: Vec<(usize, usize, Digest)> =
+        built_x.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize, o.key)).collect();
+    let text_ranges: Vec<(usize, usize, Digest)> =
+        post_x.match_indices("INS").map(|(i, s)| (i, i + s.len(), key)).collect();
+    assert_eq!(ob_ranges.len(), 2, "both Y and X must keep INS and its obligation: {post_x:?}");
+    assert_eq!(ob_ranges, text_ranges, "obligations must match INS occurrences 1-to-1");
+
+    // Property check over generated edit sets with insertion copies & keyed identifiers.
+    // Pre-image with 5 disjoint token slots on separate lines and 3 copy target slots.
+    // Tokens `aa`, `bb`, `cc`, `dd`, `ee` never collide with generated markers `SP_k` / `ID_k`.
+    let prop_pre = "aa bb cc;\ndd ee;\nS0;\nS1;\nS2;\n";
+    let tok_ranges: [(u64, u64); 5] = [
+        (0, 2),   // aa
+        (3, 5),   // bb
+        (6, 8),   // cc
+        (10, 12), // dd
+        (13, 15), // ee
+    ];
+    let copy_ranges: [(u64, u64); 6] = [
+        (0, 8),   // aa bb cc
+        (3, 5),   // bb
+        (0, 5),   // aa bb
+        (10, 15), // dd ee
+        (13, 15), // ee
+        (0, 15),  // aa bb cc;\ndd ee
+    ];
+    let slots: [(u64, u64); 3] = [
+        (prop_pre.find("S0").unwrap() as u64, prop_pre.find("S0").unwrap() as u64 + 2),
+        (prop_pre.find("S1").unwrap() as u64, prop_pre.find("S1").unwrap() as u64 + 2),
+        (prop_pre.find("S2").unwrap() as u64, prop_pre.find("S2").unwrap() as u64 + 2),
+    ];
+
+    let mut rng = Lcg(0x05ee_d174);
+    let mut tested = 0usize;
+    for case in 0..300usize {
+        let mut edits = Vec::new();
+        let mut insertions = Vec::new();
+        let mut markers: Vec<(String, Digest)> = Vec::new();
+
+        // Optional replace on 0..2 of the base tokens (literal, spelled, or self-copy).
+        for (ti, &(lo, hi)) in tok_ranges.iter().enumerate() {
+            match rng.below(5) {
+                0 => {
+                    edits.push(rep(lo, hi, lit(&format!("r{ti}"))));
+                }
+                1 => {
+                    let marker = format!("SP_R{ti}");
+                    let k = d(0x20 + ti as u8);
+                    markers.push((marker.clone(), k));
+                    edits.push(rep(
+                        lo,
+                        hi,
+                        vec![Piece::Spelled { key: k, text: marker.into_bytes() }],
+                    ));
+                }
+                2 => {
+                    edits.push(rep(lo, hi, vec![Piece::Copy(Place { file: 0, lo, hi })]));
+                }
+                _ => {}
+            }
+        }
+        // Populate 1..3 slots with copies of `copy_ranges` (some with keyed identifiers).
+        for (si, &(slo, shi)) in slots.iter().enumerate() {
+            if rng.below(4) == 0 {
+                continue;
+            }
+            let (clo, chi) = copy_ranges[rng.below(copy_ranges.len())];
+            let mut pieces = vec![Piece::Copy(Place { file: 0, lo: clo, hi: chi })];
+            if rng.below(3) == 0 {
+                let marker = format!("ID_S{si}");
+                let k = d(0x40 + si as u8);
+                markers.push((marker.clone(), k));
+                pieces.push(Piece::Literal(b" ".to_vec()));
+                pieces.push(Piece::Identifier { text: marker.into_bytes(), key: Some(k) });
+            }
+            edits.push(rep(slo, shi, pieces));
+        }
+        edits.sort_by_key(|e| (e.file, e.lo, e.hi));
+
+        // Add 1..4 insertions on the base tokens using Spelled, keyed Identifier, and/or Copy.
+        let n_ins = 1 + rng.below(4);
+        for ii in 0..n_ins {
+            let (tlo, thi) = tok_ranges[rng.below(tok_ranges.len())];
+            let side = if rng.below(2) == 0 { Side::Before } else { Side::After };
+            let at = if side == Side::Before { tlo } else { thi };
+            let rank = ii as u32;
+            let mut pieces = Vec::new();
+            match rng.below(4) {
+                0 => {
+                    let marker = format!("SP_I{ii}");
+                    let k = d(0x60 + ii as u8);
+                    markers.push((marker.clone(), k));
+                    pieces.push(Piece::Spelled { key: k, text: marker.into_bytes() });
+                }
+                1 => {
+                    let marker = format!("ID_I{ii}");
+                    let k = d(0x80 + ii as u8);
+                    markers.push((marker.clone(), k));
+                    pieces.push(Piece::Identifier { text: marker.into_bytes(), key: Some(k) });
+                }
+                2 => {
+                    let marker = format!("ID_C{ii}");
+                    let k = d(0xa0 + ii as u8);
+                    markers.push((marker.clone(), k));
+                    let (clo, chi) = tok_ranges[rng.below(tok_ranges.len())];
+                    pieces.push(Piece::Identifier { text: marker.into_bytes(), key: Some(k) });
+                    pieces.push(Piece::Literal(b" ".to_vec()));
+                    pieces.push(Piece::Copy(Place { file: 0, lo: clo, hi: chi }));
+                }
+                _ => {
+                    // Unkeyed identifier + spelled piece.
+                    let marker = format!("SP_M{ii}");
+                    let k = d(0xc0 + ii as u8);
+                    markers.push((marker.clone(), k));
+                    pieces.push(Piece::Identifier {
+                        text: format!("uk{ii}").into_bytes(),
+                        key: None,
+                    });
+                    pieces.push(Piece::Literal(b" ".to_vec()));
+                    pieces.push(Piece::Spelled { key: k, text: marker.into_bytes() });
+                }
+            }
+            insertions.push(ins(at, side, rank, (tlo, thi), pieces));
+        }
+        insertions.sort_by_key(|e| (e.file, e.at, e.side, e.rank));
+
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: d(1),
+            round: 1,
+            transform: d(2),
+            basis: d(3),
+            state: SetState::Accepted,
+            files: vec![FileRef {
+                path: b"/src/p.cc".to_vec(),
+                size: prop_pre.len() as u64,
+                content: content_digest(prop_pre.as_bytes()),
+            }],
+            subjects: vec![],
+            rules: vec![],
+            edits,
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+            insertions: SetInsertions {
+                edits: insertions,
+                groups: vec![],
+                kept: vec![],
+                unresolved: vec![],
+                refusals: vec![],
+            },
+        };
+        if set.validate().is_err() || plan(&set).is_err() {
+            continue;
+        }
+        let id = formats::content_id(&set.to_bytes()).unwrap();
+        let mem = Mem(BTreeMap::from([(b"/src/p.cc".to_vec(), prop_pre.as_bytes().to_vec())]));
+        let built = build(&set, id, &mem).unwrap();
+        let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
+
+        let mut want: Vec<(u64, u64, Digest)> = Vec::new();
+        for (marker, k) in &markers {
+            for (pos, m) in post.match_indices(marker.as_str()) {
+                want.push((pos as u64, (pos + m.len()) as u64, *k));
+            }
+        }
+        want.sort_unstable();
+        let got: Vec<(u64, u64, Digest)> =
+            built.overlay.spellings.iter().map(|o| (o.lo, o.hi, o.key)).collect();
+        assert_eq!(got, want, "case {case}: obligations mismatch\npost={post:?}");
+        tested += 1;
+    }
+    assert!(tested >= 100, "expected >= 100 valid generated cases, ran {tested}");
+}
+
+/// WP-174 FR1 (S1): an expansion starting with an insertion must judge BOL
+/// from the post-image, never the empty expansion scratch buffer.
+#[test]
+fn insert_expansion_after_code_breaks_line() {
+    // 1. `return foo;` with `rep[6,10)=copy(6,10)` and a spelled `g` before `foo`.
+    let pre1 = "return foo;\n";
+    let key = d(0x88);
+    let foo_lo = pre1.find("foo").unwrap() as u64;
+    let (set1, id1, mem1) = make_set(
+        b"/src/a.cc",
+        pre1.as_bytes(),
+        vec![rep(6, 10, vec![Piece::Copy(Place { file: 0, lo: 6, hi: 10 })])],
+        vec![ins(
+            foo_lo,
+            Side::Before,
+            0,
+            (foo_lo, foo_lo + 3),
+            vec![Piece::Spelled { key, text: b"g".to_vec() }],
+        )],
+    );
+    let built1 = build(&set1, id1, &mem1).unwrap();
+    let post1 = String::from_utf8(built1.blobs[0].1.clone()).unwrap();
+    assert!(!post1.contains("returng"), "must not merge `return` and `g`: {post1:?}");
+    assert_eq!(post1, "return\ng\n foo;\n");
+    assert_eq!(built1.overlay.spellings.len(), 1);
+    let ob = built1.overlay.spellings[0];
+    assert_eq!(&post1[ob.lo as usize..ob.hi as usize], "g");
+
+    // 2. `x = foo;` with `rep[4,7)=copy(4,7)` and a literal `g;` before `foo`.
+    let pre2 = "x = foo;\n";
+    let (set2, id2, mem2) = make_set(
+        b"/src/b.cc",
+        pre2.as_bytes(),
+        vec![rep(4, 7, vec![Piece::Copy(Place { file: 0, lo: 4, hi: 7 })])],
+        vec![ins(4, Side::Before, 0, (4, 7), lit("g;"))],
+    );
+    let built2 = build(&set2, id2, &mem2).unwrap();
+    let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
+    assert!(!post2.contains("x = g;"), "must break line before `g;`: {post2:?}");
+    assert_eq!(post2, "x = \ng;\nfoo;\n");
+
+    // 3. Nested copy chain spliced after code propagates leading_insert_eol.
+    let pre3 = "foo;\nx = BAR;\n";
+    let bar_lo = pre3.find("BAR").unwrap() as u64;
+    let (set3, id3, mem3) = make_set(
+        b"/src/c.cc",
+        pre3.as_bytes(),
+        vec![
+            rep(0, 3, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 3 })]),
+            rep(bar_lo, bar_lo + 3, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 4 })]),
+        ],
+        vec![ins(0, Side::Before, 0, (0, 3), vec![Piece::Spelled { key, text: b"h".to_vec() }])],
+    );
+    let built3 = build(&set3, id3, &mem3).unwrap();
+    let post3 = String::from_utf8(built3.blobs[0].1.clone()).unwrap();
+    assert_eq!(post3, "h\nfoo;\nx = \nh\nfoo;;\n");
+    let ob_ranges: Vec<(usize, usize)> =
+        built3.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize)).collect();
+    let h_ranges: Vec<(usize, usize)> =
+        post3.match_indices('h').map(|(i, s)| (i, i + s.len())).collect();
+    assert_eq!(ob_ranges, h_ranges);
+}
+
+/// WP-174 FR1 (S2 D4): a keyed `Piece::Identifier` in an insertion records an
+/// exact spelling obligation (both at root and carried by a copy); an unkeyed
+/// `Piece::Identifier` records none.
+#[test]
+fn insert_keyed_identifier_obligation() {
+    let pre = "int target;\nSLOT\n";
+    let slot_lo = pre.find("SLOT").unwrap() as u64;
+    let key = d(0x42);
+    // 1. Root insertion with keyed and unkeyed identifier pieces.
+    let (set1, id1, mem1) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![],
+        vec![ins(
+            0,
+            Side::Before,
+            0,
+            (0, 3),
+            vec![
+                Piece::Identifier { text: b"unkeyed_fn".to_vec(), key: None },
+                Piece::Literal(b"(".to_vec()),
+                Piece::Identifier { text: b"keyed_sym".to_vec(), key: Some(key) },
+                Piece::Literal(b");".to_vec()),
+            ],
+        )],
+    );
+    let built1 = build(&set1, id1, &mem1).unwrap();
+    let post1 = String::from_utf8(built1.blobs[0].1.clone()).unwrap();
+    assert_eq!(built1.overlay.spellings.len(), 1);
+    let ob = built1.overlay.spellings[0];
+    assert_eq!(ob.key, key);
+    assert_eq!(&post1[ob.lo as usize..ob.hi as usize], "keyed_sym");
+
+    // 2. Carried through a Copy.
+    let (set2, id2, mem2) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![
+            rep(0, 12, vec![]),
+            rep(slot_lo, slot_lo + 4, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 11 })]),
+        ],
+        vec![ins(
+            0,
+            Side::Before,
+            0,
+            (0, 3),
+            vec![
+                Piece::Literal(b"int r = ".to_vec()),
+                Piece::Identifier { text: b"keyed_sym".to_vec(), key: Some(key) },
+                Piece::Literal(b";".to_vec()),
+            ],
+        )],
+    );
+    let built2 = build(&set2, id2, &mem2).unwrap();
+    let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
+    assert_eq!(built2.overlay.spellings.len(), 1);
+    let ob2 = built2.overlay.spellings[0];
+    assert_eq!(ob2.key, key);
+    assert_eq!(&post2[ob2.lo as usize..ob2.hi as usize], "keyed_sym");
+}
+
+/// WP-174 FR1 (S2 X5): an `after` insertion at `m.hi` (exact upper boundary of
+/// a replace edit `m`) lands right after `m`'s expansion at root and travels
+/// with a copy containing `m`.
+#[test]
+fn insert_after_at_edit_hi() {
+    let pre = "int old;\nint next;\nSLOT\n";
+    let old_hi = pre.find("old;").unwrap() as u64 + 4; // 8, right after `;`
+    let slot_lo = pre.find("SLOT").unwrap() as u64;
+
+    // 1. At root: `m = rep(0, 8, "int renamed;")` with `After` at `m.hi = 8`.
+    let (set1, id1, mem1) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(0, old_hi, lit("int renamed;"))],
+        vec![ins(old_hi, Side::After, 0, (old_hi - 1, old_hi), lit("// AFTER_M_HI"))],
+    );
+    let built1 = build(&set1, id1, &mem1).unwrap();
+    let post1 = String::from_utf8(built1.blobs[0].1.clone()).unwrap();
+    assert_eq!(post1, "int renamed;\n// AFTER_M_HI\nint next;\nSLOT\n");
+
+    // 2. Carried by copy of `0..9` (`int old;\n`).
+    let (set2, id2, mem2) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![
+            rep(0, old_hi, lit("int renamed;")),
+            rep(slot_lo, slot_lo + 4, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 9 })]),
+        ],
+        vec![ins(old_hi, Side::After, 0, (old_hi - 1, old_hi), lit("// AFTER_M_HI"))],
+    );
+    let built2 = build(&set2, id2, &mem2).unwrap();
+    let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
+    assert_eq!(post2, "int renamed;\nint next;\nint renamed;\n// AFTER_M_HI\n\n");
+}
+
+/// WP-174 FR1: `POST_MAX` is checked before building the post-image (an
+/// exponential doubling chain of insertion copies fails in `plan`/`build` with
+/// `ApplyError::TooLarge` without reading any file bytes).
+#[test]
+fn insert_copy_chain_exceeding_post_max_rejected_before_build() {
+    struct PanicFiles;
+    impl Files for PanicFiles {
+        fn read(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+            panic!("build must reject POST_MAX overflow before reading file bytes");
+        }
+        fn identity(&self, _: &[u8]) -> io::Result<Option<(u64, u64)>> {
+            Ok(None)
+        }
+    }
+
+    // 32 non-overlapping 6-byte slots `" abcd "`; edit i replaces `[i*6+1, i*6+5)`
+    // with two copies of slot `i+1` (`[(i+1)*6, (i+1)*6+6)`), so edit `i+1` is
+    // properly inside edit `i`'s copies; insertion at slot 31 adds `"XX"` ->
+    // 2^31 * (6 + 3) > POST_MAX.
+    let pre = " abcd ".repeat(32);
+    let mut edits = Vec::new();
+    for i in 0..31u64 {
+        let lo = i * 6 + 1;
+        let next_slot = (i + 1) * 6;
+        edits.push(rep(
+            lo,
+            lo + 4,
+            vec![
+                Piece::Copy(Place { file: 0, lo: next_slot, hi: next_slot + 6 }),
+                Piece::Copy(Place { file: 0, lo: next_slot, hi: next_slot + 6 }),
+            ],
+        ));
+    }
+    let last_tok = 31 * 6 + 1;
+    let insertions = vec![ins(last_tok, Side::Before, 0, (last_tok, last_tok + 4), lit("XX"))];
+    let (set, id, _) = make_set(b"/src/big.cc", pre.as_bytes(), edits, insertions);
+    assert!(matches!(plan(&set), Err(ApplyError::TooLarge(_))));
+    assert!(matches!(build(&set, id, &PanicFiles), Err(ApplyError::TooLarge(_))));
 }

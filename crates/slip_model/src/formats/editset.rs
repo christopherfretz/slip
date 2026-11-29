@@ -152,6 +152,8 @@ enum Loc {
     InsertSubjects(usize),
     InsertTiers(usize),
     InsertNotes(usize),
+    InsertObservers(usize),
+    InsertVotes(usize),
     InsertFirst(usize),
     InsertGroup(usize),
     InsertKept(usize),
@@ -220,6 +222,8 @@ impl Loc {
             Loc::InsertSubjects(i) => format!("{I}.edits[{i}].subjects"),
             Loc::InsertTiers(i) => format!("{I}.edits[{i}].tiers"),
             Loc::InsertNotes(i) => format!("{I}.edits[{i}].notes"),
+            Loc::InsertObservers(i) => format!("{I}.edits[{i}].observers"),
+            Loc::InsertVotes(i) => format!("{I}.edits[{i}].votes"),
             Loc::InsertFirst(i) => format!("{I}.edits[{i}].first"),
             Loc::InsertGroup(i) => format!("{I}.groups[{i}]"),
             Loc::InsertKept(i) => format!("{I}.kept[{i}]"),
@@ -406,6 +410,9 @@ fn insertions_violation(x: &EditSet) -> Violation {
         if let Some((j, what)) = piece_violation(&x.files, &e.pieces) {
             return Some((Loc::InsertPiece(i, j), what));
         }
+        if e.subjects.is_empty() {
+            return Some((Loc::InsertSubjects(i), "an insertion edit has no subjects"));
+        }
         if ascending(&e.subjects).is_some() {
             return Some((
                 Loc::InsertSubjects(i),
@@ -425,6 +432,15 @@ fn insertions_violation(x: &EditSet) -> Violation {
             insert_tier_violation(e.tiers, InsertStance::Insert, e.macro_site.is_some())
         {
             return Some((Loc::InsertTiers(i), what));
+        }
+        if e.observers == 0 {
+            return Some((Loc::InsertObservers(i), "observers is 0"));
+        }
+        if e.votes == 0 {
+            return Some((Loc::InsertVotes(i), "votes is 0"));
+        }
+        if e.votes < e.observers {
+            return Some((Loc::InsertVotes(i), "votes is less than observers"));
         }
         if let Some(what) = first_what(&e.first, e.observers) {
             return Some((Loc::InsertFirst(i), what));
@@ -1369,6 +1385,8 @@ struct InsertEditOffsets {
     subjects: usize,
     tiers: usize,
     notes: usize,
+    observers: usize,
+    votes: usize,
     first: usize,
 }
 
@@ -1458,6 +1476,8 @@ impl Offsets {
             Loc::InsertSubjects(i) => self.insert_edit[i].subjects,
             Loc::InsertTiers(i) => self.insert_edit[i].tiers,
             Loc::InsertNotes(i) => self.insert_edit[i].notes,
+            Loc::InsertObservers(i) => self.insert_edit[i].observers,
+            Loc::InsertVotes(i) => self.insert_edit[i].votes,
             Loc::InsertFirst(i) => self.insert_edit[i].first,
             Loc::InsertGroup(i) => self.insert_group[i],
             Loc::InsertKept(i) => self.insert_kept[i],
@@ -1703,7 +1723,9 @@ fn dec_insertions(d: &mut Decoder<'_>, o: &mut Offsets) -> Result<SetInsertions>
         let macro_site = dec_macro(d)?;
         eo.notes = d.offset();
         let notes = dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))?;
+        eo.observers = d.offset();
         let observers = d.uv()?;
+        eo.votes = d.offset();
         let votes = d.uv()?;
         eo.first = d.offset();
         let first = dec_digests(d)?;

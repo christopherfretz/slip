@@ -765,12 +765,12 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
                     continue;
                 }
                 // If a replace edit `m` properly inside `c` replaces `ie.token`
-                // and a copy inside `m` already carries `ie.token`, let that
-                // inner copy emit `ie` so it is not emitted twice.
+                // and a copy belonging to `m` itself already carries `ie.token`,
+                // let that inner copy emit `ie` so it is not emitted twice.
                 let handled_by_inner_copy = carried_reps.iter().any(|&m| {
                     ed[m].lo <= ie.token.lo
                         && ie.token.hi <= ed[m].hi
-                        && copies.iter().any(|c2| {
+                        && copies[copy_at[m]..copy_at[m + 1]].iter().any(|c2| {
                             c2.file == c.file
                                 && ed[m].lo <= c2.lo
                                 && c2.hi <= ed[m].hi
@@ -952,7 +952,9 @@ fn copy_length(lay: &Layout<'_>, c: &CopyRef, carried_ins: &[usize]) -> u64 {
         grown = grown.saturating_add(lay.lengths[m]);
     }
     for &m in carried_ins {
-        grown = grown.saturating_add(lay.lengths[m]);
+        // Each emitted insertion contributes its expansion plus at least one
+        // line-ending byte (`\n`).
+        grown = grown.saturating_add(lay.lengths[m].saturating_add(1));
     }
     len.saturating_add(grown)
 }

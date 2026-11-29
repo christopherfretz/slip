@@ -7,18 +7,26 @@
 //! - `insert_inside_replaced_contested` (`insert-inside-replaced-contested`)
 //! - `insert_in_readonly_file_refused` (`insert-in-readonly-file-refused`)
 //!
-//! Plus: different `side` at one offset stays distinct (mutation 5),
-//! insertion carried by a copy survives, mixed groups, and cyclic copies.
+//! Additional tests (incl. WP-174 FR1):
+//! - `insert_different_sides_at_one_offset_are_distinct_sites` (mutation 5)
+//! - `insert_inside_replaced_but_carried_by_copy_is_accepted`
+//! - `insert_keep_and_unresolved_at_site` (S2 X1)
+//! - `insert_after_at_replace_hi_accepted` (S2 X5)
+//! - `insert_inside_keep_or_unresolved_contested` (S2 X2)
+//! - `insert_order_independence` (S2)
+//! - `insert_mixed_groups` (S2)
+//! - `insert_cyclic_sets` (S2)
+//! - `insert_sites_counted_in_reduce_counters` (`reduce.sites*`)
 
 #![forbid(unsafe_code)]
 
 use std::path::PathBuf;
 
 use slip_model::edits::{
-    Claim, Edits, GroupMember, InsertClaim, InsertStance, Piece, Place, Reason,
-    SCHEME as EDITS_SCHEME, Side, Stance, TokenRange, tiers,
+    Claim, Edits, GroupMember, InsertClaim, InsertStance, Piece, Place, Reason, Role,
+    SCHEME as EDITS_SCHEME, Side, Stance, Subject, TokenRange, tiers,
 };
-use slip_model::editset::{Cause, SetState};
+use slip_model::editset::{Cause, InsertSite, SetState};
 use slip_model::formats;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
@@ -73,6 +81,17 @@ impl Shards for VecShards {
     }
 }
 
+fn seed_subject() -> Subject {
+    Subject {
+        id: d(0x10),
+        rule: None,
+        role: Role::Seed,
+        of: vec![],
+        flags: 0,
+        display: "ns::s".into(),
+    }
+}
+
 fn make_shard(
     obs: Digest,
     req_id: Digest,
@@ -81,12 +100,17 @@ fn make_shard(
     insertions: Vec<InsertClaim>,
     insert_groups: Vec<Vec<GroupMember>>,
 ) -> (Digest, Vec<u8>) {
+    let subjects = if insertions.iter().any(|c| !c.subjects.is_empty()) {
+        vec![seed_subject()]
+    } else {
+        vec![]
+    };
     let mut edits = Edits {
         scheme: EDITS_SCHEME,
         transform: req_id,
         failure: None,
         files,
-        subjects: vec![],
+        subjects,
         links: vec![],
         claims,
         groups: vec![],
@@ -138,7 +162,7 @@ fn insert_claim(at: u64, side: Side, rank: u32, tok: (u64, u64), text: &[u8]) ->
         stance: InsertStance::Insert,
         token: Some(TokenRange { lo: tok.0, hi: tok.1 }),
         pieces: vec![Piece::Literal(text.to_vec())],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
@@ -362,4 +386,398 @@ fn insert_inside_replaced_but_carried_by_copy_is_accepted() {
     assert_eq!(res.edits.insertions.edits.len(), 1);
     assert!(res.edits.refusals.is_empty());
     assert!(res.edits.insertions.refusals.is_empty());
+}
+
+fn keep_insert_claim(at: u64, side: Side, rank: u32) -> InsertClaim {
+    InsertClaim {
+        file: 0,
+        at,
+        side,
+        rank,
+        stance: InsertStance::Keep,
+        token: None,
+        pieces: vec![],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    }
+}
+
+fn unresolved_insert_claim(at: u64, side: Side, rank: u32) -> InsertClaim {
+    InsertClaim {
+        file: 0,
+        at,
+        side,
+        rank,
+        stance: InsertStance::Unresolved,
+        token: None,
+        pieces: vec![],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    }
+}
+
+fn stance_claim(lo: u64, hi: u64, stance: Stance) -> Claim {
+    Claim {
+        file: 0,
+        lo,
+        hi,
+        stance,
+        pieces: vec![],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    }
+}
+
+/// WP-174 FR1 (S2 X1): `Keep` and `Unresolved` claims at an insertion site.
+#[test]
+fn insert_keep_and_unresolved_at_site() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+
+    // 1. `Insert` + `Keep` at the same insertion site -> `Cause::Contested`.
+    let c_ins = insert_claim(10, Side::Before, 0, (10, 14), b"// ins");
+    let c_keep = keep_insert_claim(10, Side::Before, 0);
+    let shards = VecShards(vec![
+        make_shard(d(1), req_id, f.clone(), vec![], vec![c_ins.clone()], vec![]),
+        make_shard(d(2), req_id, f.clone(), vec![], vec![c_keep.clone()], vec![]),
+    ]);
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("x1_contested"))).unwrap();
+    assert_eq!(res.edits.state, SetState::Refused);
+    assert!(res.edits.insertions.edits.is_empty());
+    assert_eq!(res.edits.insertions.refusals.len(), 1);
+    let r = &res.edits.insertions.refusals[0];
+    assert_eq!(r.cause, Cause::Contested);
+    assert_eq!((r.at, r.side, r.rank), (10, Side::Before, 0));
+    assert_eq!(r.observers, 1);
+    assert_eq!(r.first, vec![d(2)]);
+
+    // 2. `Keep` alone -> `insertions.kept`; `Unresolved` alone -> `insertions.unresolved`;
+    //    `Insert` + `Unresolved` -> accepted `InsertEdit`.
+    let live_ins = insert_claim(30, Side::Before, 0, (30, 34), b"// live");
+    let live_unres = unresolved_insert_claim(30, Side::Before, 0);
+    let only_keep = keep_insert_claim(40, Side::After, 1);
+    let only_unres = unresolved_insert_claim(50, Side::Before, 2);
+    let shards2 = VecShards(vec![
+        make_shard(d(1), req_id, f.clone(), vec![], vec![live_ins, only_keep, only_unres], vec![]),
+        make_shard(d(2), req_id, f, vec![], vec![live_unres], vec![]),
+    ]);
+    let res2 =
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("x1_kept_unres"))).unwrap();
+    assert_eq!(res2.edits.state, SetState::Accepted);
+    assert_eq!(res2.edits.insertions.edits.len(), 1);
+    assert_eq!(res2.edits.insertions.edits[0].at, 30);
+    assert_eq!(
+        res2.edits.insertions.kept,
+        vec![InsertSite { file: 0, at: 40, side: Side::After, rank: 1 }]
+    );
+    assert_eq!(
+        res2.edits.insertions.unresolved,
+        vec![InsertSite { file: 0, at: 50, side: Side::Before, rank: 2 }]
+    );
+}
+
+/// WP-174 FR1 (S2 X5): an `after` insertion at `m.hi` (exact upper boundary of
+/// a replace edit `m`) is NOT contested.
+#[test]
+fn insert_after_at_replace_hi_accepted() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+    let rep = replace_claim(10, 20, vec![Piece::Literal(b"acme::Mine".to_vec())]);
+    let ins_after = insert_claim(20, Side::After, 0, (15, 20), b"} namespace acme {");
+    let shards = VecShards(vec![make_shard(d(1), req_id, f, vec![rep], vec![ins_after], vec![])]);
+    let res =
+        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("x5_after_hi"))).unwrap();
+    assert_eq!(res.edits.state, SetState::Accepted);
+    assert_eq!(res.edits.edits.len(), 1);
+    assert_eq!(res.edits.insertions.edits.len(), 1);
+    assert_eq!(res.edits.insertions.edits[0].at, 20);
+    assert_eq!(res.edits.insertions.edits[0].side, Side::After);
+    assert!(res.edits.refusals.is_empty());
+    assert!(res.edits.insertions.refusals.is_empty());
+}
+
+/// WP-174 FR1 (S2 X2): an insertion strictly inside a `Keep` or `Unresolved`
+/// range is rejected with `Cause::Contested`; at the boundary (`lo` or `hi`) it
+/// is accepted.
+#[test]
+fn insert_inside_keep_or_unresolved_contested() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+
+    // 1. Strictly inside a `Keep` range [10, 30) at 20 -> Contested.
+    let keep = stance_claim(10, 30, Stance::Keep);
+    let ins_mid = insert_claim(20, Side::Before, 0, (20, 24), b"// mid");
+    let shards = VecShards(vec![make_shard(
+        d(1),
+        req_id,
+        f.clone(),
+        vec![keep.clone()],
+        vec![ins_mid.clone()],
+        vec![],
+    )]);
+    let res = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("x2_keep"))).unwrap();
+    assert_eq!(res.edits.state, SetState::Refused);
+    assert!(res.edits.insertions.edits.is_empty());
+    assert_eq!(res.edits.insertions.refusals.len(), 1);
+    assert_eq!(res.edits.insertions.refusals[0].cause, Cause::Contested);
+    assert_eq!(res.edits.insertions.refusals[0].other, Some(Place { file: 0, lo: 10, hi: 30 }));
+
+    // 2. Strictly inside an `Unresolved` range [10, 30) at 20 -> Contested.
+    let unres = stance_claim(10, 30, Stance::Unresolved);
+    let shards2 =
+        VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![unres], vec![ins_mid], vec![])]);
+    let res2 = reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("x2_unres"))).unwrap();
+    assert_eq!(res2.edits.state, SetState::Refused);
+    assert!(res2.edits.insertions.edits.is_empty());
+    assert_eq!(res2.edits.insertions.refusals.len(), 1);
+    assert_eq!(res2.edits.insertions.refusals[0].cause, Cause::Contested);
+    assert_eq!(res2.edits.insertions.refusals[0].other, Some(Place { file: 0, lo: 10, hi: 30 }));
+
+    // 3. Contrast: at the exact boundaries (`at == 10` Before, `at == 30` After) -> Accepted.
+    let ins_lo = insert_claim(10, Side::Before, 0, (10, 14), b"// at_lo");
+    let ins_hi = insert_claim(30, Side::After, 0, (26, 30), b"// at_hi");
+    let shards3 =
+        VecShards(vec![make_shard(d(1), req_id, f, vec![keep], vec![ins_lo, ins_hi], vec![])]);
+    let res3 =
+        reduce(&req, req_id, d(9), 1, &shards3, &Options::new(scratch("x2_boundary"))).unwrap();
+    assert_eq!(res3.edits.state, SetState::Accepted);
+    assert_eq!(res3.edits.insertions.edits.len(), 2);
+    assert!(res3.edits.insertions.refusals.is_empty());
+}
+
+/// WP-174 FR1 (S2): order independence across claim order, `fan_in`, and threads.
+#[test]
+fn insert_order_independence() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+    let i1 = insert_claim(10, Side::Before, 0, (10, 14), b"// first");
+    let i2 = insert_claim(20, Side::After, 1, (16, 20), b"// second");
+    let k1 = keep_insert_claim(30, Side::Before, 0);
+    let u1 = unresolved_insert_claim(40, Side::After, 0);
+    let r1 = replace_claim(50, 54, vec![Piece::Literal(b"acme::X".to_vec())]);
+
+    let make_all = |reverse_claims: bool| {
+        let mut s = Vec::new();
+        for idx in 1u8..=6 {
+            let mut ins = vec![i1.clone(), i2.clone(), k1.clone(), u1.clone()];
+            if reverse_claims {
+                ins.reverse();
+            }
+            let grp = vec![vec![GroupMember::Replace(0), GroupMember::Insert(0)]];
+            // Only attach group using post-normalise index when not reversed; normalise maps indices.
+            let g = if reverse_claims {
+                vec![vec![GroupMember::Replace(0), GroupMember::Insert(3)]]
+            } else {
+                grp
+            };
+            s.push(make_shard(d(idx), req_id, f.clone(), vec![r1.clone()], ins, g));
+        }
+        VecShards(s)
+    };
+
+    let mut opt1 = Options::new(scratch("ord_1"));
+    opt1.fan_in = 2;
+    opt1.threads = 1;
+    let res1 = reduce(&req, req_id, d(9), 1, &make_all(false), &opt1).unwrap();
+
+    let mut opt2 = Options::new(scratch("ord_2"));
+    opt2.fan_in = 3;
+    opt2.threads = 2;
+    let res2 = reduce(&req, req_id, d(9), 1, &make_all(true), &opt2).unwrap();
+
+    assert_eq!(res1.edits.state, SetState::Accepted);
+    assert_eq!(res1.edits.to_bytes(), res2.edits.to_bytes());
+}
+
+/// WP-174 FR1 (S2): mixed groups (replace + insert) — accepted, replace fails
+/// taking down insert (`WithGroup` + `other`), and insert fails taking down
+/// replace and sibling insert (`WithGroup` + `other_insert`).
+#[test]
+fn insert_mixed_groups() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+    let rep_ok = replace_claim(10, 14, vec![Piece::Literal(b"acme::Ok".to_vec())]);
+    let ins_ok = insert_claim(20, Side::Before, 0, (20, 24), b"// ok");
+    let ins_sib = insert_claim(30, Side::After, 0, (26, 30), b"// sib");
+
+    // 1. Accepted mixed group stays in `insertions.groups` (and not `set.groups`).
+    let shards_ok = VecShards(vec![make_shard(
+        d(1),
+        req_id,
+        f.clone(),
+        vec![rep_ok.clone()],
+        vec![ins_ok.clone()],
+        vec![vec![GroupMember::Replace(0), GroupMember::Insert(0)]],
+    )]);
+    let out_ok =
+        reduce(&req, req_id, d(9), 1, &shards_ok, &Options::new(scratch("mg_ok"))).unwrap();
+    assert_eq!(out_ok.edits.state, SetState::Accepted);
+    assert!(out_ok.edits.groups.is_empty());
+    assert_eq!(
+        out_ok.edits.insertions.groups,
+        vec![vec![GroupMember::Replace(0), GroupMember::Insert(0)]]
+    );
+
+    // 2. Replace member diverges -> insertion member is taken down with `WithGroup` + `other`.
+    let rep_div = replace_claim(10, 14, vec![Piece::Literal(b"acme::Other".to_vec())]);
+    let shards_rep_fail = VecShards(vec![
+        make_shard(
+            d(1),
+            req_id,
+            f.clone(),
+            vec![rep_ok.clone()],
+            vec![ins_ok.clone()],
+            vec![vec![GroupMember::Replace(0), GroupMember::Insert(0)]],
+        ),
+        make_shard(d(2), req_id, f.clone(), vec![rep_div], vec![ins_ok.clone()], vec![]),
+    ]);
+    let out_rep_fail =
+        reduce(&req, req_id, d(9), 1, &shards_rep_fail, &Options::new(scratch("mg_rep_fail")))
+            .unwrap();
+    assert_eq!(out_rep_fail.edits.state, SetState::Refused);
+    assert!(out_rep_fail.edits.edits.is_empty());
+    assert!(out_rep_fail.edits.insertions.edits.is_empty());
+    assert_eq!(out_rep_fail.edits.insertions.refusals.len(), 1);
+    let ir = &out_rep_fail.edits.insertions.refusals[0];
+    assert_eq!(ir.cause, Cause::WithGroup);
+    assert_eq!(ir.other, Some(Place { file: 0, lo: 10, hi: 14 }));
+    assert_eq!(ir.other_insert, None);
+
+    // 3. Insertion member diverges -> replace member AND sibling insertion taken down (`WithGroup`).
+    let ins_div = insert_claim(20, Side::Before, 0, (20, 24), b"// other");
+    let shards_ins_fail = VecShards(vec![
+        make_shard(
+            d(1),
+            req_id,
+            f.clone(),
+            vec![rep_ok.clone()],
+            vec![ins_ok.clone(), ins_sib.clone()],
+            vec![vec![GroupMember::Replace(0), GroupMember::Insert(0), GroupMember::Insert(1)]],
+        ),
+        make_shard(d(2), req_id, f, vec![rep_ok], vec![ins_div, ins_sib], vec![]),
+    ]);
+    let out_ins_fail =
+        reduce(&req, req_id, d(9), 1, &shards_ins_fail, &Options::new(scratch("mg_ins_fail")))
+            .unwrap();
+    assert_eq!(out_ins_fail.edits.state, SetState::Refused);
+    assert!(out_ins_fail.edits.edits.is_empty());
+    assert!(out_ins_fail.edits.insertions.edits.is_empty());
+    assert_eq!(out_ins_fail.edits.refusals.len(), 1);
+    assert_eq!(out_ins_fail.edits.refusals[0].cause, Cause::WithGroup);
+    assert_eq!(out_ins_fail.edits.insertions.refusals.len(), 2);
+    let wg = out_ins_fail
+        .edits
+        .insertions
+        .refusals
+        .iter()
+        .find(|r| r.cause == Cause::WithGroup)
+        .expect("sibling WithGroup refusal");
+    assert_eq!(wg.other, None);
+    assert_eq!(wg.other_insert, Some(InsertSite { file: 0, at: 20, side: Side::Before, rank: 0 }));
+}
+
+/// WP-174 FR1 (S2): cyclic sets involving insertions (self-cycle, replace<->insert
+/// cycle, and insert<->insert cycle) are rejected with `Cause::Cyclic`.
+#[test]
+fn insert_cyclic_sets() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+
+    // 1. Self-cycle: insertion at 10 bound to [10, 14) copies [10, 14).
+    let self_ins = InsertClaim {
+        pieces: vec![Piece::Copy(Place { file: 0, lo: 10, hi: 14 })],
+        ..insert_claim(10, Side::Before, 0, (10, 14), b"x")
+    };
+    let shards1 =
+        VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![], vec![self_ins], vec![])]);
+    let res1 = reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch("cyc_self"))).unwrap();
+    assert_eq!(res1.edits.state, SetState::Refused);
+    assert_eq!(res1.edits.insertions.refusals.len(), 1);
+    assert_eq!(res1.edits.insertions.refusals[0].cause, Cause::Cyclic);
+
+    // 2. Mutual cycle: replace [40, 44) copies [10, 14) (ins's token); ins copies [35, 50) (contains replace).
+    let rep = replace_claim(40, 44, vec![Piece::Copy(Place { file: 0, lo: 10, hi: 14 })]);
+    let ins_mut = InsertClaim {
+        pieces: vec![Piece::Copy(Place { file: 0, lo: 35, hi: 50 })],
+        ..insert_claim(10, Side::Before, 0, (10, 14), b"x")
+    };
+    let shards2 =
+        VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![rep], vec![ins_mut], vec![])]);
+    let res2 =
+        reduce(&req, req_id, d(9), 1, &shards2, &Options::new(scratch("cyc_rep_ins"))).unwrap();
+    assert_eq!(res2.edits.state, SetState::Refused);
+    assert_eq!(res2.edits.refusals.len(), 1);
+    assert_eq!(res2.edits.refusals[0].cause, Cause::Cyclic);
+    assert_eq!(res2.edits.insertions.refusals.len(), 1);
+    assert_eq!(res2.edits.insertions.refusals[0].cause, Cause::Cyclic);
+
+    // 3. Mutual insert<->insert cycle: ins A copies B's token, ins B copies A's token.
+    let ins_a = InsertClaim {
+        pieces: vec![Piece::Copy(Place { file: 0, lo: 30, hi: 34 })],
+        ..insert_claim(10, Side::Before, 0, (10, 14), b"x")
+    };
+    let ins_b = InsertClaim {
+        pieces: vec![Piece::Copy(Place { file: 0, lo: 10, hi: 14 })],
+        ..insert_claim(30, Side::Before, 0, (30, 34), b"y")
+    };
+    let shards3 = VecShards(vec![make_shard(d(1), req_id, f, vec![], vec![ins_a, ins_b], vec![])]);
+    let res3 =
+        reduce(&req, req_id, d(9), 1, &shards3, &Options::new(scratch("cyc_ins_ins"))).unwrap();
+    assert_eq!(res3.edits.state, SetState::Refused);
+    assert_eq!(res3.edits.insertions.refusals.len(), 2);
+    assert!(res3.edits.insertions.refusals.iter().all(|r| r.cause == Cause::Cyclic));
+}
+
+/// WP-174 FR1: `reduce.sites*` counters include insertion sites.
+#[test]
+fn insert_sites_counted_in_reduce_counters() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+    let live_ins = insert_claim(10, Side::Before, 0, (10, 14), b"// live");
+    let kept_ins = keep_insert_claim(20, Side::Before, 0);
+    let unres_ins = unresolved_insert_claim(30, Side::After, 0);
+    let ref_ins = InsertClaim {
+        file: 0,
+        at: 40,
+        side: Side::Before,
+        rank: 0,
+        stance: InsertStance::Refuse,
+        token: None,
+        pieces: vec![],
+        subjects: vec![],
+        reason: Reason::Directive,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    let shards = VecShards(vec![make_shard(
+        d(1),
+        req_id,
+        f,
+        vec![],
+        vec![live_ins, kept_ins, unres_ins, ref_ins],
+        vec![],
+    )]);
+    let res = reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("sites_cnt"))).unwrap();
+    assert_eq!(res.edits.state, SetState::Accepted);
+    let cnt = |name: &str| res.edits.counters.iter().find(|c| c.name == name).map(|c| c.value);
+    assert_eq!(cnt("reduce.sites"), Some(4));
+    assert_eq!(cnt("reduce.sites.live"), Some(1));
+    assert_eq!(cnt("reduce.sites.kept"), Some(1));
+    assert_eq!(cnt("reduce.sites.unresolved"), Some(1));
+    assert_eq!(cnt("reduce.sites.rejected"), Some(1));
 }

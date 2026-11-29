@@ -605,7 +605,7 @@ InsertClaim  := file:     uv                       index into `edits.files`
                 stance:   InsertStance
                 token:    opt<TokenRange>          bound token in `file`; present iff stance = insert
                 pieces:   list<Piece>              non-empty for insert; empty for other stances
-                subjects: list<KeyId>              sorted, no two equal
+                subjects: list<KeyId>              sorted, no two equal; non-empty for insert
                 reason:   Reason                   `none` unless stance = refuse
                 tiers:    uv                       tier 0 alone (1) unless stance = refuse
                 macro:    opt<MacroSite>           absent if `tiers` is bit 0 alone
@@ -817,7 +817,7 @@ the job.
 | an insertion claim's `file` is an index of `edits.files`; `at <= size`; `rank <= u32::MAX` | the claim's first byte (or `rank`) | `sections.insertions.claims[i]` |
 | `token` present iff `stance = insert`; `lo < hi <= size`; `before => at <= lo`; `after => hi <= at` | the `token` field | `sections.insertions.claims[i].token` |
 | `pieces` non-empty for `insert`, empty otherwise; piece rules as above | the `pieces` field or piece | `sections.insertions.claims[i].pieces[j]` |
-| `reason` is `none` iff `stance != refuse`; `subjects` and `notes` strictly ascending; `tiers` is tier 0 alone unless `refuse` (valid bits, no macro at tier 0 alone); `votes >= 1`; `claims` strictly ascending in sort key | the field or claim | `sections.insertions.claims[i].*` |
+| `reason` is `none` iff `stance != refuse`; `subjects` non-empty for `insert` and strictly ascending; `notes` strictly ascending; `tiers` is tier 0 alone unless `refuse` (valid bits, no macro at tier 0 alone); `votes >= 1`; `claims` strictly ascending in sort key | the field or claim | `sections.insertions.claims[i].*` |
 | an insertion group has >= 2 strictly ascending `GroupMember`s, at least one `insert`, every member a valid `replace`/`insert` claim, no member in two groups (including `edits.groups`), `groups` strictly ascending | that group's first byte | `sections.insertions.groups[i]` |
 
 Checked in this order, the claim rules for each claim in turn. That a
@@ -1370,7 +1370,7 @@ row's rules and messages).
 | `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
-| `insertions` (section 2, WP-174): non-empty when present; `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only, valid `subjects`, `notes`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
+| `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and

@@ -6,8 +6,8 @@
 
 use slip_model::container::Writer;
 use slip_model::edits::{
-    Claim, Edits, Failure, FailureKind, GroupMember, InsertClaim, InsertStance, Piece, Place,
-    Reason, SCHEME as EDITS_SCHEME, Side, Stance, TokenRange, tiers,
+    Claim, Edits, Failure, FailureKind, GroupMember, InsertClaim, InsertStance, MacroSite, Piece,
+    Place, Reason, Role, SCHEME as EDITS_SCHEME, Side, Stance, Subject, TokenRange, tiers,
 };
 use slip_model::editset::{
     Cause, Edit, EditSet, InsertEdit, InsertRefusal, InsertSite, SCHEME as SET_SCHEME,
@@ -39,7 +39,7 @@ fn ins_claim(file: u64, at: u64, side: Side, rank: u32, tok: (u64, u64)) -> Inse
         stance: InsertStance::Insert,
         token: Some(TokenRange { lo: tok.0, hi: tok.1 }),
         pieces: vec![Piece::Literal(b"using namespace acme;".to_vec())],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
@@ -159,7 +159,7 @@ fn sample_set() -> EditSet {
                     rank: 0,
                     token: TokenRange { lo: 10, hi: 14 },
                     pieces: vec![Piece::Literal(b"} namespace legacy {".to_vec())],
-                    subjects: vec![],
+                    subjects: vec![d(0x10)],
                     tiers: tiers::T0,
                     macro_site: None,
                     notes: vec![b"wrap".to_vec()],
@@ -438,7 +438,29 @@ fn shard_insertions_reader_guards_per_field() {
     c.pieces.clear();
     check_shard_invalid(&s, "sections.insertions.claims[0].reason");
 
-    // subjects and notes unsorted
+    // subjects empty on Insert (S3) and unsorted; Keep allows empty subjects
+    let mut s = shard_with(empty_edits());
+    s.edits.as_mut().unwrap().insertions[0].subjects.clear();
+    check_shard_invalid(&s, "sections.insertions.claims[0].subjects");
+    let mut s = shard_with(empty_edits());
+    let keep_claim = InsertClaim {
+        file: 0,
+        at: 30,
+        side: Side::Before,
+        rank: 0,
+        stance: InsertStance::Keep,
+        token: None,
+        pieces: vec![],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    s.edits.as_mut().unwrap().insertions.push(keep_claim);
+    assert_eq!(s.validate(), Ok(()));
+
     let mut s = shard_with(empty_edits());
     s.edits.as_mut().unwrap().insertions[0].subjects = vec![d(2), d(1)];
     check_shard_invalid(&s, "sections.insertions.claims[0].subjects");
@@ -455,7 +477,7 @@ fn shard_insertions_reader_guards_per_field() {
     check_shard_invalid(&s, "sections.insertions.claims[0].tiers");
     let mut s = shard_with(empty_edits());
     s.edits.as_mut().unwrap().insertions[0].macro_site =
-        Some(slip_model::edits::MacroSite { name_start: 0, name: b"M".to_vec() });
+        Some(MacroSite { name_start: 0, name: b"M".to_vec() });
     check_shard_invalid(&s, "sections.insertions.claims[0].tiers");
 
     // votes == 0
@@ -468,7 +490,7 @@ fn shard_insertions_reader_guards_per_field() {
     s.edits.as_mut().unwrap().insertions.swap(0, 1);
     check_shard_invalid(&s, "sections.insertions.claims[1]");
 
-    // insert_groups guards
+    // insert_groups guards (incl. S3: member in two groups and edits.groups count/overlap)
     let mut s = shard_with(empty_edits());
     s.edits.as_mut().unwrap().insert_groups = vec![vec![GroupMember::Insert(0)]];
     check_shard_invalid(&s, "sections.insertions.groups[0]");
@@ -480,6 +502,108 @@ fn shard_insertions_reader_guards_per_field() {
     s.edits.as_mut().unwrap().insert_groups =
         vec![vec![GroupMember::Replace(0), GroupMember::Insert(9)]];
     check_shard_invalid(&s, "sections.insertions.groups[0]");
+    // Member in two insert_groups
+    let mut s = shard_with(empty_edits());
+    s.edits.as_mut().unwrap().insert_groups = vec![
+        vec![GroupMember::Replace(0), GroupMember::Insert(0)],
+        vec![GroupMember::Insert(0), GroupMember::Insert(1)],
+    ];
+    check_shard_invalid(&s, "sections.insertions.groups[1]");
+    // Member in both edits.groups and insertions.groups
+    let mut s = shard_with(empty_edits());
+    let extra_replace = Claim {
+        file: 0,
+        lo: 30,
+        hi: 34,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"acme::Two".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    s.edits.as_mut().unwrap().claims.push(extra_replace);
+    s.edits.as_mut().unwrap().groups = vec![vec![0, 1]];
+    check_shard_invalid(&s, "sections.insertions.groups[0]");
+    // edits.groups with < 2 members alongside insert_groups
+    let mut s = shard_with(empty_edits());
+    s.edits.as_mut().unwrap().groups = vec![vec![0]];
+    check_shard_invalid(&s, "sections.edits.groups[0]");
+    // insert_groups with no insertion member (only replaces)
+    let mut s = shard_with(empty_edits());
+    let extra_replace2 = Claim {
+        file: 0,
+        lo: 30,
+        hi: 34,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"acme::Two".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    s.edits.as_mut().unwrap().claims.push(extra_replace2);
+    s.edits.as_mut().unwrap().insert_groups =
+        vec![vec![GroupMember::Replace(0), GroupMember::Replace(1)]];
+    check_shard_invalid(&s, "sections.insertions.groups[0]");
+    // insert_groups unsorted
+    let mut s = shard_with(empty_edits());
+    let extra_replace3 = Claim {
+        file: 0,
+        lo: 30,
+        hi: 34,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"acme::Two".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    s.edits.as_mut().unwrap().claims.push(extra_replace3);
+    s.edits.as_mut().unwrap().insert_groups = vec![
+        vec![GroupMember::Replace(1), GroupMember::Insert(1)],
+        vec![GroupMember::Replace(0), GroupMember::Insert(0)],
+    ];
+    check_shard_invalid(&s, "sections.insertions.groups[1]");
+    // Disjoint edits.groups + insert_groups is valid and preserves edits.groups count
+    let mut s = shard_with(empty_edits());
+    s.edits.as_mut().unwrap().claims.push(Claim {
+        file: 0,
+        lo: 30,
+        hi: 34,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"acme::Two".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    });
+    s.edits.as_mut().unwrap().claims.push(Claim {
+        file: 0,
+        lo: 40,
+        hi: 44,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"acme::Three".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    });
+    s.edits.as_mut().unwrap().groups = vec![vec![1, 2]];
+    let bytes = s.to_bytes();
+    let rt = Shard::from_bytes(&bytes).unwrap();
+    assert_eq!(rt.edits.as_ref().unwrap().groups.len(), 1);
+    assert_eq!(rt.edits.as_ref().unwrap().insert_groups.len(), 1);
 
     // JSON rank > u32::MAX rejected
     let s = shard_with(empty_edits());
@@ -624,6 +748,255 @@ fn editset_section_2_wire_and_field_guards() {
     let mut x = sample_set();
     x.insertions.refusals[0].reason = Reason::OutcomeOnly;
     check_set_invalid(&x, "sections.insertions.refusals[0].reason");
+}
+
+/// WP-174 FR1 (S3): reader-guard rows for `EDTS` section 2:
+/// `InsertEdit` (`file`, `side`/`rank` wire values, non-empty/sorted `subjects`,
+/// `macro`, `observers`, `votes`, `first`), `InsertRefusal` (`file`, `at`,
+/// `side`/`rank` wire values, `subject`, `display`, `first`), `kept`/`unresolved`
+/// sort, and `groups` disjoint from `set.groups`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn editset_section_2_s3_reader_guards() {
+    // --- Wire guards on EDTS section 2: unlisted Side and rank > u32::MAX ---
+    let mut plain = sample_set();
+    plain.files.truncate(1);
+    plain.insertions = SetInsertions::default();
+    let base = plain.to_bytes();
+    let reader =
+        slip_model::container::Reader::open(&base, EditSet::KIND, EditSet::VERSION).unwrap();
+    let make_sec2 = |payload: &[u8]| {
+        let mut w = Writer::new(EditSet::KIND, reader.version());
+        w.section(1, reader.section(1).unwrap());
+        w.section(2, payload);
+        w.finish()
+    };
+    // InsertEdit unlisted Side = 2
+    let mut bad_side = Encoder::new();
+    bad_side.count(1).uv(0).uv(0).uv(2);
+    assert_eq!(
+        EditSet::from_bytes(&make_sec2(bad_side.as_bytes())).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+    // InsertEdit rank > u32::MAX
+    let mut bad_rank = Encoder::new();
+    bad_rank.count(1).uv(0).uv(0).uv(0).uv(u64::from(u32::MAX) + 1);
+    let err = EditSet::from_bytes(&make_sec2(bad_rank.as_bytes())).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
+    assert!(err.what.contains("rank"), "{err}");
+    // InsertRefusal unlisted Side = 2 (edits=0, groups=0, kept=0, unresolved=0, refusals=1)
+    let mut bad_ref_side = Encoder::new();
+    bad_ref_side.count(0).count(0).count(0).count(0).count(1).uv(8).uv(0).uv(0).uv(2);
+    assert_eq!(
+        EditSet::from_bytes(&make_sec2(bad_ref_side.as_bytes())).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+    // InsertRefusal rank > u32::MAX
+    let mut bad_ref_rank = Encoder::new();
+    bad_ref_rank
+        .count(0)
+        .count(0)
+        .count(0)
+        .count(0)
+        .count(1)
+        .uv(8)
+        .uv(0)
+        .uv(0)
+        .uv(0)
+        .uv(u64::from(u32::MAX) + 1);
+    let err = EditSet::from_bytes(&make_sec2(bad_ref_rank.as_bytes())).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
+    assert!(err.what.contains("rank"), "{err}");
+
+    // JSON side and rank guards on InsertEdit
+    let mut j = sample_set().to_json();
+    if let Value::Object(ref mut m) = j
+        && let Some((_, Value::Object(sm))) = m.iter_mut().find(|(k, _)| k == "sections")
+        && let Some((_, Value::Object(im))) = sm.iter_mut().find(|(k, _)| k == "insertions")
+        && let Some((_, Value::Array(arr))) = im.iter_mut().find(|(k, _)| k == "edits")
+        && let Value::Object(em) = &mut arr[0]
+    {
+        for (fk, fv) in em.iter_mut() {
+            if fk == "side" {
+                *fv = Value::Str("middle".into());
+            }
+        }
+    }
+    let err = EditSet::from_json(&j).unwrap_err();
+    assert_eq!(err.path, "sections.insertions.edits[0].side");
+
+    let mut j = sample_set().to_json();
+    if let Value::Object(ref mut m) = j
+        && let Some((_, Value::Object(sm))) = m.iter_mut().find(|(k, _)| k == "sections")
+        && let Some((_, Value::Object(im))) = sm.iter_mut().find(|(k, _)| k == "insertions")
+        && let Some((_, Value::Array(arr))) = im.iter_mut().find(|(k, _)| k == "edits")
+        && let Value::Object(em) = &mut arr[0]
+    {
+        for (fk, fv) in em.iter_mut() {
+            if fk == "rank" {
+                *fv = Value::Int(i128::from(u32::MAX) + 1);
+            }
+        }
+    }
+    let err = EditSet::from_json(&j).unwrap_err();
+    assert_eq!(err.path, "sections.insertions.edits[0].rank");
+
+    // --- InsertEdit field guards ---
+    // file out of range
+    let mut x = sample_set();
+    x.insertions.edits[0].file = 9;
+    check_set_invalid(&x, "sections.insertions.edits[0]");
+
+    // subjects empty, unsorted, duplicate
+    let mut x = sample_set();
+    x.insertions.edits[0].subjects.clear();
+    check_set_invalid(&x, "sections.insertions.edits[0].subjects");
+    let mut x = sample_set();
+    x.insertions.edits[0].subjects = vec![d(2), d(1)];
+    check_set_invalid(&x, "sections.insertions.edits[0].subjects");
+    let mut x = sample_set();
+    x.insertions.edits[0].subjects = vec![d(1), d(1)];
+    check_set_invalid(&x, "sections.insertions.edits[0].subjects");
+
+    // macro present on tier 0 alone
+    let mut x = sample_set();
+    x.insertions.edits[0].macro_site = Some(MacroSite { name_start: 0, name: b"M".to_vec() });
+    check_set_invalid(&x, "sections.insertions.edits[0].tiers");
+
+    // observers == 0
+    let mut x = sample_set();
+    x.insertions.edits[0].observers = 0;
+    x.insertions.edits[0].first.clear();
+    check_set_invalid(&x, "sections.insertions.edits[0].observers");
+
+    // votes == 0 and votes < observers
+    let mut x = sample_set();
+    x.insertions.edits[0].votes = 0;
+    check_set_invalid(&x, "sections.insertions.edits[0].votes");
+    let mut x = sample_set();
+    x.insertions.edits[0].observers = 2;
+    x.insertions.edits[0].votes = 1;
+    check_set_invalid(&x, "sections.insertions.edits[0].votes");
+
+    // first > 8
+    let mut x = sample_set();
+    x.insertions.edits[0].observers = 9;
+    x.insertions.edits[0].votes = 9;
+    x.insertions.edits[0].first = (0..9u8).map(|i| d(0xa0 + i)).collect();
+    check_set_invalid(&x, "sections.insertions.edits[0].first");
+
+    // --- InsertRefusal field guards ---
+    // file out of range
+    let mut x = sample_set();
+    x.insertions.refusals[0].file = 9;
+    check_set_invalid(&x, "sections.insertions.refusals[0]");
+
+    // at > file.size
+    let mut x = sample_set();
+    x.insertions.refusals[0].at = 101;
+    check_set_invalid(&x, "sections.insertions.refusals[0]");
+
+    // display without subject
+    let mut x = sample_set();
+    x.insertions.refusals[0].subject = None;
+    x.insertions.refusals[0].display = Some("ns::f".into());
+    check_set_invalid(&x, "sections.insertions.refusals[0].display");
+
+    // display differs from subject's display in set.subjects
+    let mut x = sample_set();
+    x.subjects = vec![Subject {
+        id: d(0x10),
+        rule: None,
+        role: Role::Seed,
+        of: vec![],
+        flags: 0,
+        display: "ns::real".into(),
+    }];
+    x.insertions.refusals[0].subject = Some(d(0x10));
+    x.insertions.refusals[0].display = Some("ns::wrong".into());
+    check_set_invalid(&x, "sections.insertions.refusals[0].display");
+
+    // refusals unsorted by subject (same cause, file, at, side, rank)
+    let mut x = sample_set();
+    let mut r2 = x.insertions.refusals[0].clone();
+    x.insertions.refusals[0].subject = Some(d(0x20));
+    r2.subject = Some(d(0x10));
+    x.insertions.refusals.push(r2);
+    check_set_invalid(&x, "sections.insertions.refusals[1]");
+
+    // refusal first > observers and first > 8
+    let mut x = sample_set();
+    x.insertions.refusals[0].observers = 0;
+    check_set_invalid(&x, "sections.insertions.refusals[0].first");
+    let mut x = sample_set();
+    x.insertions.refusals[0].observers = 9;
+    x.insertions.refusals[0].first = (0..9u8).map(|i| d(0xa0 + i)).collect();
+    check_set_invalid(&x, "sections.insertions.refusals[0].first");
+
+    // --- kept and unresolved sort ---
+    let mut x = sample_set();
+    x.insertions.kept.push(InsertSite { file: 0, at: 25, side: Side::After, rank: 0 });
+    check_set_invalid(&x, "sections.insertions.kept[1]");
+    let mut x = sample_set();
+    let dup = x.insertions.kept[0];
+    x.insertions.kept.push(dup);
+    check_set_invalid(&x, "sections.insertions.kept[1]");
+
+    let mut x = sample_set();
+    x.insertions.unresolved.push(InsertSite { file: 0, at: 35, side: Side::Before, rank: 0 });
+    check_set_invalid(&x, "sections.insertions.unresolved[1]");
+    let mut x = sample_set();
+    let dup = x.insertions.unresolved[0];
+    x.insertions.unresolved.push(dup);
+    check_set_invalid(&x, "sections.insertions.unresolved[1]");
+
+    // --- insertions.groups disjoint from set.groups ---
+    let mut x = sample_set();
+    x.edits.push(Edit {
+        file: 0,
+        lo: 20,
+        hi: 24,
+        pieces: vec![Piece::Literal(b"acme::Two".to_vec())],
+        subjects: vec![],
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        observers: 1,
+        votes: 1,
+        first: vec![d(0xa0)],
+    });
+    x.groups = vec![vec![0, 1]];
+    // `Replace(0)` is in both `set.groups[0]` and `insertions.groups[0]`.
+    check_set_invalid(&x, "sections.insertions.groups[0]");
+
+    // Member in two insertions.groups
+    let mut x = sample_set();
+    x.insertions.groups = vec![
+        vec![GroupMember::Replace(0), GroupMember::Insert(0)],
+        vec![GroupMember::Insert(0), GroupMember::Insert(1)],
+    ];
+    check_set_invalid(&x, "sections.insertions.groups[1]");
+
+    // Unsorted insertions.groups
+    let mut x = sample_set();
+    x.edits.push(Edit {
+        file: 0,
+        lo: 20,
+        hi: 24,
+        pieces: vec![Piece::Literal(b"acme::Two".to_vec())],
+        subjects: vec![],
+        tiers: tiers::T0,
+        macro_site: None,
+        notes: vec![],
+        observers: 1,
+        votes: 1,
+        first: vec![d(0xa0)],
+    });
+    x.insertions.groups = vec![
+        vec![GroupMember::Replace(1), GroupMember::Insert(1)],
+        vec![GroupMember::Replace(0), GroupMember::Insert(0)],
+    ];
+    check_set_invalid(&x, "sections.insertions.groups[1]");
 }
 
 #[test]

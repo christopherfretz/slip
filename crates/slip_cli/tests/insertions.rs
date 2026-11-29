@@ -24,31 +24,24 @@ use slip_digest::spelling::{Obligation as CheckObligation, Spelling, check_spell
 use slip_digest::{Input, ReadOnly};
 use slip_exec::store::{Access, Object, Store};
 use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with_tables};
-use slip_model::declared::Declared;
-use slip_model::digests::{
-    Digests, Group, GroupClass, SCHEME as DIG_SCHEME, Unit, group_digest, tu_digest,
-};
 use slip_model::edits::{
-    Claim, Edits, InsertClaim, InsertStance, Piece, Place, Reason, SCHEME as EDITS_SCHEME, Side,
-    Stance, TokenRange, tiers,
+    Claim, Edits, InsertClaim, InsertStance, Piece, Place, Reason, Role, SCHEME as EDITS_SCHEME,
+    Side, Stance, Subject, TokenRange, tiers,
 };
 use slip_model::editset::SetState;
 use slip_model::formats::content_id;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
-use slip_model::names::Names;
-use slip_model::result::{RunVerdict, State, Why};
-use slip_model::spellings::{Failed as SpellingFailed, Spellings};
+use slip_model::result::{RunVerdict, State, TransformResult, Why};
+use slip_model::spellings::Spellings;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::transform_run::TransformRun;
-use slip_model::verdict::{Verdict, VerdictKind};
+use slip_model::verdict::VerdictKind;
 use slip_model::{
-    Binding, Command as Cmd, Configuration, Counter, Digest, End, FileRef, Job, Language, Observer,
-    Origin, Outcome, Phase, Plan, Run, RunRecord, Shard, Status,
+    Command as Cmd, Configuration, Digest, End, FileRef, Job, Language, Observer, Origin, Outcome,
+    Phase, Plan, Run, RunRecord, Shard, Status,
 };
 use slip_reduce::{Options, Shards, reduce};
-use slip_verify::conclude::{Facts, Scan, conclude};
-use slip_verify::run::{Header, MapShard, Report};
 use slip_verify::spelling::{Fold, Outcome as Checked};
 
 const SLIP: &str = env!("CARGO_BIN_EXE_slip");
@@ -159,6 +152,17 @@ fn script_request(owned: &[u8]) -> (Transform, Digest) {
     (t, id)
 }
 
+fn seed_subject() -> Subject {
+    Subject {
+        id: d(0x10),
+        rule: None,
+        role: Role::Seed,
+        of: vec![],
+        flags: 0,
+        display: "n::s".into(),
+    }
+}
+
 fn map_shard(
     obs: Digest,
     req_id: Digest,
@@ -166,12 +170,17 @@ fn map_shard(
     claims: Vec<Claim>,
     insertions: Vec<InsertClaim>,
 ) -> Shard {
+    let subjects = if insertions.iter().any(|c| !c.subjects.is_empty()) {
+        vec![seed_subject()]
+    } else {
+        vec![]
+    };
     let mut edits = Edits {
         scheme: EDITS_SCHEME,
         transform: req_id,
         failure: None,
         files: vec![file.clone()],
-        subjects: vec![],
+        subjects,
         links: vec![],
         claims,
         groups: vec![],
@@ -210,22 +219,6 @@ fn map_shard(
     shard
 }
 
-fn zero_verify_counters() -> Vec<Counter> {
-    let mut cs = vec![
-        Counter { name: "verify.findings".into(), value: 0 },
-        Counter { name: "verify.findings.added".into(), value: 0 },
-        Counter { name: "verify.findings.changed".into(), value: 0 },
-        Counter { name: "verify.findings.derived_changed".into(), value: 0 },
-        Counter { name: "verify.findings.derived_indeterminate".into(), value: 0 },
-        Counter { name: "verify.findings.derived_only_post".into(), value: 0 },
-        Counter { name: "verify.findings.derived_only_pre".into(), value: 0 },
-        Counter { name: "verify.findings.indeterminate".into(), value: 0 },
-        Counter { name: "verify.findings.removed".into(), value: 0 },
-    ];
-    cs.sort_by(|a, b| a.name.cmp(&b.name));
-    cs
-}
-
 /// WP-174 named test: `insert-spelled-obligation-holds` (Decision 7 trusted base).
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -257,7 +250,7 @@ fn insert_spelled_obligation_holds() {
             Piece::Spelled { key: f_key, text: b"n::f".to_vec() },
             Piece::Literal(b"(1); }".to_vec()),
         ],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
@@ -323,7 +316,7 @@ fn insert_spelled_obligation_holds() {
             Piece::Spelled { key: f_key, text: b"n::g".to_vec() },
             Piece::Literal(b"(1); }".to_vec()),
         ],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
@@ -357,23 +350,73 @@ fn insert_spelled_obligation_holds() {
 }
 
 /// WP-174 named test: `insert-spelled-obligation-unseen-fails` (Decision 7 trusted base).
+///
+/// Runs the real `slip parse` -> `slip reduce` -> `slip check` verify worker
+/// end-to-end (no hand-built `Spellings` section): inserting a `Piece::Spelled`
+/// inside a `#if 0` group produces an obligation in `Overlay.spellings` that the
+/// real verify worker reports as unseen, failing the run with `State::NotVerified`
+/// and `Why::Unseen`.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn insert_spelled_obligation_unseen_fails() {
+    let root = scratch("spelled_unseen_worker");
+    let src = root.join("src");
+    let store_dir = root.join("store");
+    fs::create_dir_all(&src).unwrap();
     let pre = "namespace n {\n  int f(int);\n}\n#if 0\n  int dead();\n#endif\n";
-    let f_key = key_of(pre, "n::f(int)");
-    let path = b"/src/main.cpp".to_vec();
-    let fref = FileRef {
-        path: path.clone(),
-        size: pre.len() as u64,
-        content: content_digest(pre.as_bytes()),
-    };
-    let dead_lo = pre.find("int dead").unwrap() as u64;
-    let (req, req_id) = script_request(b"/src");
+    let main_path = src.join("main.cpp");
+    fs::write(&main_path, pre).unwrap();
+    let real_src = fs::canonicalize(&src).unwrap();
+    let cdb_path = root.join("cdb.json");
+    fs::write(
+        &cdb_path,
+        format!(
+            "[{{\"directory\": \"{}\", \"file\": \"main.cpp\", \"command\": \"clang++ -std=c++20 -c main.cpp\"}}]\n",
+            real_src.display()
+        ),
+    )
+    .unwrap();
 
-    // Insert a spelled piece inside the skipped `#if 0` group: no directive
-    // lies between `dead_lo` and `int dead`, so apply accepts it and records
-    // the obligation, but no observer resolves it -> `NotSeen` -> `Unseen` -> `NotVerified`.
+    // 1. Real `slip parse` to produce the plan and round-0 map shard with real digests & names.
+    let out_parse = Command::new(SLIP)
+        .args([
+            "parse",
+            "--db",
+            cdb_path.to_str().unwrap(),
+            "--store",
+            store_dir.to_str().unwrap(),
+            "-j",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_parse.status.success(),
+        "slip parse failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out_parse.stdout),
+        String::from_utf8_lossy(&out_parse.stderr)
+    );
+    let parse_stdout = String::from_utf8_lossy(&out_parse.stdout);
+    let plan_hex =
+        parse_stdout.lines().find_map(|l| l.strip_prefix("plan ")).expect("plan line").trim();
+    let plan_id = Digest::from_hex(plan_hex).expect("valid plan digest");
+
+    let store = Store::open(&store_dir, Access::Shared).unwrap();
+    let plan = Plan::from_bytes(&store.read_plan(&plan_id).unwrap().expect("plan bytes")).unwrap();
+    assert_eq!(plan.observers.len(), 1);
+    let obs_id = plan.observers[0].id;
+    let real_file = plan.observers[0].main.clone();
+    let real_src_bytes = real_src.as_os_str().as_encoded_bytes().to_vec();
+
+    let base_shard_bytes =
+        store.read_shard(&plan_id, Phase::Map, 0, &obs_id).unwrap().expect("round 0 map shard");
+    let base_shard = Shard::from_bytes(&base_shard_bytes).unwrap();
+    let f_key = key_of(pre, "n::f(int)");
+
+    // 2. Attach an insertion with `Piece::Spelled { key: f_key, text: "n::f" }` inside `#if 0`
+    //    and publish as round 1's map shard alongside real pre-image digests & names.
+    let (req, req_id) = script_request(&real_src_bytes);
+    let dead_lo = pre.find("int dead").unwrap() as u64;
     let ins = InsertClaim {
         file: 0,
         at: dead_lo,
@@ -386,146 +429,165 @@ fn insert_spelled_obligation_unseen_fails() {
             Piece::Spelled { key: f_key, text: b"n::f".to_vec() },
             Piece::Literal(b"(1); }".to_vec()),
         ],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
         votes: 1,
         notes: vec![],
     };
-    let shard = map_shard(d(1), req_id, fref.clone(), vec![], vec![ins]);
-    let pre_shard_id = content_id(&shard.to_bytes()).unwrap();
-    let shards = VecShards(vec![(d(1), shard.to_bytes())]);
-    let reduced =
-        reduce(&req, req_id, d(9), 1, &shards, &Options::new(scratch("spelled_unseen"))).unwrap();
-    assert_eq!(reduced.edits.state, SetState::Accepted);
-
-    let set_id = content_id(&reduced.edits.to_bytes()).unwrap();
-    let mem = Mem(BTreeMap::from([(path.clone(), pre.as_bytes().to_vec())]));
-    let built = build(&reduced.edits, set_id, &mem).unwrap();
-    let overlay_id = content_id(&built.overlay.to_bytes()).unwrap();
-    let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
-
-    assert_eq!(built.overlay.spellings.len(), 1);
-    let ob = built.overlay.spellings[0];
-    assert_eq!(&post[ob.lo as usize..ob.hi as usize], "n::f");
-
-    let rules = RuleTable::new(vec![]).unwrap();
-    let checked = check_post_spellings(
-        &post,
-        &rules,
-        &[CheckObligation {
-            file: MAIN.as_bytes().to_vec(),
-            lo: u32::try_from(ob.lo).unwrap(),
-            hi: u32::try_from(ob.hi).unwrap(),
-            key: ob.key,
-        }],
-    );
-    assert_eq!(checked, [Spelling::NotSeen]);
-
-    // Verify full `Fold` -> `Report` -> `conclude` rejects the run as `NotVerified` with `Why::Unseen`.
-    let ov_file = &built.overlay.files[0];
-    let post_inputs = vec![FileRef {
-        path: ov_file.path.clone(),
-        size: ov_file.post.size,
-        content: ov_file.post.content,
-    }];
-    let sp_sec = Spellings { seen: 1, held: vec![], failed: Vec::<SpellingFailed>::new() };
-    let mut fold = Fold::new(&built.overlay);
-    fold.add(0, &post_inputs, &sp_sec).unwrap();
-    assert_eq!(fold.finish(), [Checked::Unseen]);
-
-    // Build a minimal verified verify shard carrying `sp_sec` and run `Report` + `conclude`.
-    let decl = Declared::none();
-    let decl_id = content_id(&decl.to_bytes()).unwrap();
-    let unit = Unit { key: f_key, digest: d(0xaa), flags: 0 };
-    let group = Group {
-        class: GroupClass::Declared,
-        file: path.clone(),
-        count: 1,
-        indeterminate: 0,
-        digest: group_digest(&[unit]),
-        units: Some(vec![unit]),
+    let mut edits = Edits {
+        scheme: EDITS_SCHEME,
+        transform: req_id,
+        failure: None,
+        files: vec![real_file],
+        subjects: vec![seed_subject()],
+        links: vec![],
+        claims: vec![],
+        groups: vec![],
+        reports: vec![],
+        changed: vec![],
+        renamed: vec![],
+        instances: vec![],
+        insertions: vec![ins],
+        insert_groups: vec![],
     };
-    let digests = Digests {
-        scheme: DIG_SCHEME,
-        tu: tu_digest(std::slice::from_ref(&group)),
-        groups: vec![group],
-        alt: None,
-    };
-    let verify_shard = Shard {
-        observer: d(1),
-        phase: Phase::Verify,
-        round: 1,
-        outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
-        inputs: Some(post_inputs),
-        counters: zero_verify_counters(),
-        digests: Some(digests),
-        verdict: Some(Verdict {
-            kind: VerdictKind::Verified,
-            pre: pre_shard_id,
-            rules: decl.rules_id(),
-            reason: String::new(),
-            total: 0,
-            findings: vec![],
-            used: vec![],
-            only_pre: 0,
-            only_post: 0,
-        }),
-        edits: None,
-        binding: Some(Binding { overlay: Some(overlay_id), declared: decl_id, pre: 1 }),
-        rule_use: None,
-        spellings: Some(sp_sec),
-        names: Some(Names::default()),
-        negatives: None,
-        found: None,
-        rebuilt_use: None,
-        surplus: None,
-        existing_use: None,
-        ownership: None,
-        token_use: None,
-        watched_rows: None,
-    };
-    verify_shard.validate().unwrap();
-    let mut report = Report::new(
-        Header {
-            plan: d(9),
+    edits.normalise();
+    let mut map_round1 = base_shard;
+    map_round1.round = 1;
+    map_round1.edits = Some(edits);
+    map_round1.validate().unwrap();
+
+    let published_req = store.publish_object(Object::Transform, &req.to_bytes()).unwrap();
+    assert_eq!(published_req, req_id);
+    store.publish_shard(&plan_id, Phase::Map, 1, &obs_id, &map_round1.to_bytes()).unwrap();
+    let started = 1_001u64;
+    let run_rec = RunRecord {
+        run: Run {
+            tool_slip: "slip test".into(),
+            tool_kiln: slip_kiln::kiln_version().into(),
+            plan: plan_id,
+            phase: Phase::Map,
             round: 1,
-            declared: decl_id,
-            rules: decl.rules_id(),
-            image: vec![],
-            limit: 100,
-            locate: 0,
-            plan_observers: 1,
-            run: b"/store/run".to_vec(),
+            started_unix_ns: started,
+            wall_ns: 1,
+            cores: 1,
+            workers_max: 1,
+            memory_budget: 0,
+            peak_rss_sum: 0,
         },
-        &decl,
+        jobs: vec![Job {
+            observer: obs_id,
+            attempt: 1,
+            end: End::Completed,
+            shard: None,
+            queued_ns: 0,
+            wall_ns: 1,
+            cpu_ns: 1,
+            peak_rss: 0,
+            estimate: 0,
+        }],
+    };
+    store.publish_run(&plan_id, Phase::Map, 1, started, &run_rec.to_bytes()).unwrap();
+    let runt = TransformRun {
+        tool_slip: "slip test".into(),
+        tool_kiln: slip_kiln::kiln_version().into(),
+        plan: plan_id,
+        round: 1,
+        transform: req_id,
+        edits: None,
+        declared: None,
+        overlay: None,
+        result: None,
+        started_unix_ns: started,
+        wall_ns: 1,
+        steps: vec![],
+    };
+    store.publish_transform_run(&plan_id, 1, started, &runt.to_bytes()).unwrap();
+    drop(store);
+
+    // 3. Real `slip reduce`.
+    let out_reduce = Command::new(SLIP)
+        .args([
+            "reduce",
+            "--store",
+            store_dir.to_str().unwrap(),
+            "--plan",
+            &plan_id.to_string(),
+            "--round",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out_reduce.status.success(),
+        "slip reduce failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&out_reduce.stdout),
+        String::from_utf8_lossy(&out_reduce.stderr)
     );
-    report.pre_round(1);
-    report.overlay(overlay_id, &built.overlay);
-    report.add_at(
-        0,
-        &d(1),
-        &path,
-        Some(&verify_shard),
-        Some(MapShard::Read { status: Status::Ok, id: pre_shard_id }),
+    let red_stdout = String::from_utf8_lossy(&out_reduce.stdout);
+    let set_id_str =
+        red_stdout.lines().find_map(|l| l.strip_prefix("edits ")).expect("edits line").trim();
+
+    // 4. Real `slip check` (builds overlay and runs the real verify worker through Kiln).
+    let out_check = Command::new(SLIP)
+        .args([
+            "check",
+            "--store",
+            store_dir.to_str().unwrap(),
+            "--plan",
+            &plan_id.to_string(),
+            "--round",
+            "1",
+            "--edits",
+            set_id_str,
+            "-j",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out_check.status.code(),
+        Some(1),
+        "expected exit status 1 (not_verified) from real verify worker, got {:?}\nstdout={}\nstderr={}",
+        out_check.status.code(),
+        String::from_utf8_lossy(&out_check.stdout),
+        String::from_utf8_lossy(&out_check.stderr),
     );
-    assert_eq!(report.verdict(), RunVerdict::NotVerified);
-    let concluded = conclude(
-        &Facts {
-            set: &reduced.edits,
-            selected: 1,
-            report: Some(&report),
-            allow_unparsed: false,
-            scan: Scan::NotApplicable,
-        },
-        Some(&built.overlay),
+    let check_stdout = String::from_utf8_lossy(&out_check.stdout);
+    let result_hex = check_stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("result "))
+        .expect("result line")
+        .split(':')
+        .next()
+        .unwrap()
+        .trim();
+    let result_id = Digest::from_hex(result_hex).expect("valid result digest");
+
+    // 5. Inspect the real verify worker's shard and concluded TransformResult.
+    let store = Store::open(&store_dir, Access::Shared).unwrap();
+    let verify_bytes =
+        store.read_shard(&plan_id, Phase::Verify, 1, &obs_id).unwrap().expect("real verify shard");
+    let verify_shard = Shard::from_bytes(&verify_bytes).unwrap();
+    assert_eq!(verify_shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+    assert_eq!(
+        verify_shard.spellings,
+        Some(Spellings { seen: 1, held: vec![], failed: vec![] }),
+        "real verify worker must report 1 seen obligation with 0 held and 0 failed (unseen)"
     );
-    assert_eq!(concluded.state, State::NotVerified);
-    assert_eq!(concluded.spellings.obligations, 1);
-    assert_eq!(concluded.spellings.passed, 0);
-    assert_eq!(concluded.spellings.failed.len(), 1);
-    assert_eq!(concluded.spellings.failed[0].why, Why::Unseen);
+
+    let result_bytes =
+        store.read_object(Object::Result, &result_id).unwrap().expect("result bytes");
+    let result = TransformResult::from_bytes(&result_bytes).unwrap();
+    assert_eq!(result.state, State::NotVerified);
+    assert_eq!(result.verdict, Some(RunVerdict::NotVerified));
+    assert_eq!(result.spellings.obligations, 1);
+    assert_eq!(result.spellings.passed, 0);
+    assert_eq!(result.spellings.failed.len(), 1);
+    assert_eq!(result.spellings.failed[0].why, Why::Unseen);
+
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// Decision 7 + travel with copy: an insertion with a `Piece::Spelled` bound to
@@ -586,7 +648,7 @@ fn insert_spelled_carried_by_copy_obligation_holds() {
             Piece::Spelled { key: f_key, text: b"n::f".to_vec() },
             Piece::Literal(b"(2); }".to_vec()),
         ],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,
@@ -688,7 +750,7 @@ fn insert_at_directive_refused_by_slip_check() {
         stance: InsertStance::Insert,
         token: Some(TokenRange { lo: tok_int, hi: tok_int + 3 }),
         pieces: vec![Piece::Literal(b"// crosses #define".to_vec())],
-        subjects: vec![],
+        subjects: vec![d(0x10)],
         reason: Reason::None,
         tiers: tiers::T0,
         macro_site: None,

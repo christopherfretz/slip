@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use slip_model::edits::{KeyId, Piece, Side};
-use slip_model::landings::Layout;
+use slip_model::landings::{Layout, POST_MAX};
 
 use crate::ApplyError;
 use crate::Files;
@@ -28,15 +28,50 @@ pub(crate) type Landing = (u64, u64, KeyId);
 pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
     pub spells: Vec<Landing>,
+    /// When an expansion begins with an insertion (no `\n` and no non-whitespace
+    /// byte before that first insertion in the expansion buffer), the line ending
+    /// to prepend if this expansion is spliced onto a line that already has code.
+    pub leading_insert_eol: Option<&'static [u8]>,
 }
 
 impl Expansion {
-    fn append(&mut self, other: &Expansion) {
+    fn push_bytes(&mut self, slice: &[u8], limit: u64, path: &[u8]) -> Result<(), ApplyError> {
+        if (self.bytes.len() as u64).saturating_add(slice.len() as u64) > limit {
+            return Err(ApplyError::TooLarge(path.to_vec()));
+        }
+        self.bytes.extend_from_slice(slice);
+        Ok(())
+    }
+
+    fn append(
+        &mut self,
+        other: &Expansion,
+        in_expansion: bool,
+        limit: u64,
+        path: &[u8],
+    ) -> Result<(), ApplyError> {
+        if let Some(eol) = other.leading_insert_eol {
+            let line_start = self.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+            let tail = &self.bytes[line_start..];
+            let at_bol = tail.is_empty();
+            let only_ws_no_spell = !at_bol
+                && tail.iter().all(|&b| b == b' ' || b == b'\t')
+                && self.spells.last().is_none_or(|s| s.1 <= line_start as u64);
+            if !at_bol && !only_ws_no_spell {
+                self.push_bytes(eol, limit, path)?;
+            } else if in_expansion && line_start == 0 {
+                self.leading_insert_eol.get_or_insert(eol);
+            }
+        }
+        if (self.bytes.len() as u64).saturating_add(other.bytes.len() as u64) > limit {
+            return Err(ApplyError::TooLarge(path.to_vec()));
+        }
         if !other.spells.is_empty() {
             let shift = self.bytes.len() as u64;
             self.spells.extend(other.spells.iter().map(|&(lo, hi, k)| (lo + shift, hi + shift, k)));
         }
         self.bytes.extend_from_slice(&other.bytes);
+        Ok(())
     }
 }
 
@@ -53,10 +88,16 @@ pub(crate) struct Work<'a, 'b> {
     expansions: Vec<Option<Expansion>>,
     /// Files whose insertions have already passed the directive check.
     checked_directives: Vec<bool>,
+    /// Maximum permitted post-image size in bytes (defaults to [`POST_MAX`]).
+    post_max: u64,
 }
 
 impl<'a, 'b> Work<'a, 'b> {
     pub fn new(lay: &'b Layout<'a>) -> Work<'a, 'b> {
+        Self::with_max(lay, POST_MAX)
+    }
+
+    pub fn with_max(lay: &'b Layout<'a>, post_max: u64) -> Work<'a, 'b> {
         let n = lay.nodes();
         let mut position = vec![0; n];
         for (k, &e) in lay.order.iter().enumerate() {
@@ -70,6 +111,7 @@ impl<'a, 'b> Work<'a, 'b> {
             uses: vec![0; n],
             expansions: (0..n).map(|_| None).collect(),
             checked_directives: vec![false; lay.set.files.len()],
+            post_max,
         }
     }
 
@@ -117,9 +159,10 @@ impl<'a, 'b> Work<'a, 'b> {
             }
             bytes.insert(g, content);
         }
+        let path = &lay.set.files[f].path;
         needed.sort_unstable_by_key(|&e| self.position[e]);
         for &e in &needed {
-            let x = self.expand(e, &bytes);
+            let x = self.expand(e, &bytes, path)?;
             if lay.inserts() == 0 {
                 debug_assert_eq!(
                     x.bytes.len() as u64,
@@ -133,7 +176,7 @@ impl<'a, 'b> Work<'a, 'b> {
         let roots = &lay.children[lay.root(f)];
         let root_ins = &lay.root_inserts[f];
         let mut post = Expansion::default();
-        self.text(&mut post, &bytes[&f], roots, root_ins, 0, size);
+        self.text(&mut post, &bytes[&f], roots, root_ins, (0, size), false, path)?;
         debug_assert!(
             needed.iter().all(|&e| self.expansions[e].is_none()),
             "every expansion was used"
@@ -142,29 +185,35 @@ impl<'a, 'b> Work<'a, 'b> {
     }
 
     /// The expansion of node `e` (replace or insert): its pieces in order.
-    fn expand(&mut self, e: usize, bytes: &BTreeMap<usize, Vec<u8>>) -> Expansion {
+    fn expand(
+        &mut self,
+        e: usize,
+        bytes: &BTreeMap<usize, Vec<u8>>,
+        path: &[u8],
+    ) -> Result<Expansion, ApplyError> {
         let lay = self.lay;
+        let limit = self.post_max;
         let record_spells = lay.inserts() > 0;
         let mut out = Expansion::default();
         let mut copy = lay.copy_at[e];
         for p in lay.pieces_of(e) {
             match p {
-                Piece::Literal(b) => out.bytes.extend_from_slice(b),
+                Piece::Literal(b) => out.push_bytes(b, limit, path)?,
                 Piece::Spelled { key, text } => {
                     let lo = out.bytes.len() as u64;
-                    out.bytes.extend_from_slice(text);
+                    out.push_bytes(text, limit, path)?;
                     if record_spells {
                         out.spells.push((lo, out.bytes.len() as u64, *key));
                     }
                 }
                 Piece::Identifier { text, key } => {
                     let lo = out.bytes.len() as u64;
-                    out.bytes.extend_from_slice(text);
+                    out.push_bytes(text, limit, path)?;
                     if record_spells && let Some(key) = key {
                         out.spells.push((lo, out.bytes.len() as u64, *key));
                     }
                 }
-                Piece::Dependent { text, .. } => out.bytes.extend_from_slice(text),
+                Piece::Dependent { text, .. } => out.push_bytes(text, limit, path)?,
                 Piece::Copy(_) => {
                     let ci = copy;
                     copy += 1;
@@ -174,29 +223,33 @@ impl<'a, 'b> Work<'a, 'b> {
                         &bytes[&c.file],
                         lay.carried(&c),
                         &lay.carried_inserts[ci],
-                        c.lo,
-                        c.hi,
-                    );
+                        (c.lo, c.hi),
+                        true,
+                        path,
+                    )?;
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// Appends the text of `[lo, hi)` of `file` to `out`: its bytes with
     /// each edit of `carried` replaced by its expansion and each insertion of
     /// `carried_ins` written on a line of its own in `(side, rank)` order
     /// (`after` before `before`) with its bound token's indentation.
+    #[allow(clippy::too_many_arguments)]
     fn text(
         &mut self,
         out: &mut Expansion,
         file: &[u8],
         carried: &[usize],
         carried_ins: &[usize],
-        lo: u64,
-        hi: u64,
-    ) {
+        (lo, hi): (u64, u64),
+        in_expansion: bool,
+        path: &[u8],
+    ) -> Result<(), ApplyError> {
         let lay = self.lay;
+        let limit = self.post_max;
         let mut at = lo;
         let mut ins_i = 0;
         for &m in carried {
@@ -206,7 +259,7 @@ impl<'a, 'b> Work<'a, 'b> {
                 if pos > edit.lo {
                     break;
                 }
-                out.bytes.extend_from_slice(&file[at as usize..pos as usize]);
+                out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
                 at = pos;
                 let end = ins_i
                     + carried_ins[ins_i..]
@@ -221,14 +274,21 @@ impl<'a, 'b> Work<'a, 'b> {
                         .and_then(|x| x.bytes.first().copied())
                         .or_else(|| file.get(edit.hi as usize).copied())
                 };
-                self.emit_insertions(out, file, &carried_ins[ins_i..end], next_byte);
+                self.emit_insertions(
+                    out,
+                    file,
+                    &carried_ins[ins_i..end],
+                    next_byte,
+                    in_expansion,
+                    path,
+                )?;
                 ins_i = end;
             }
-            out.bytes.extend_from_slice(&file[at as usize..edit.lo as usize]);
+            out.push_bytes(&file[at as usize..edit.lo as usize], limit, path)?;
             let x = self.expansions[m]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("edit {m} is expanded before it is used"));
-            out.append(x);
+            out.append(x, in_expansion, limit, path)?;
             self.uses[m] -= 1;
             if self.uses[m] == 0 {
                 self.expansions[m] = None;
@@ -237,7 +297,7 @@ impl<'a, 'b> Work<'a, 'b> {
         }
         while ins_i < carried_ins.len() {
             let pos = lay.insert_edit(carried_ins[ins_i]).at.clamp(lo, hi);
-            out.bytes.extend_from_slice(&file[at as usize..pos as usize]);
+            out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
             at = pos;
             let end = ins_i
                 + carried_ins[ins_i..]
@@ -245,10 +305,17 @@ impl<'a, 'b> Work<'a, 'b> {
                     .take_while(|&&node| lay.insert_edit(node).at.clamp(lo, hi) == pos)
                     .count();
             let next_byte = if pos < hi { file.get(pos as usize).copied() } else { None };
-            self.emit_insertions(out, file, &carried_ins[ins_i..end], next_byte);
+            self.emit_insertions(
+                out,
+                file,
+                &carried_ins[ins_i..end],
+                next_byte,
+                in_expansion,
+                path,
+            )?;
             ins_i = end;
         }
-        out.bytes.extend_from_slice(&file[at as usize..hi as usize]);
+        out.push_bytes(&file[at as usize..hi as usize], limit, path)
     }
 
     /// Emits a non-empty batch of insertions landing at one offset, already
@@ -260,8 +327,11 @@ impl<'a, 'b> Work<'a, 'b> {
         file: &[u8],
         batch: &[usize],
         next_byte: Option<u8>,
-    ) {
+        in_expansion: bool,
+        path: &[u8],
+    ) -> Result<(), ApplyError> {
         let lay = self.lay;
+        let limit = self.post_max;
         let line_start = out.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
         let tail = &out.bytes[line_start..];
         let at_bol = tail.is_empty();
@@ -272,37 +342,44 @@ impl<'a, 'b> Work<'a, 'b> {
         let pending_ws =
             if only_ws_no_spell { out.bytes.split_off(line_start) } else { Vec::new() };
         let started_after_code = !at_bol && !only_ws_no_spell;
+        let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
         if started_after_code {
-            let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
-            out.bytes.extend_from_slice(first_eol);
+            out.push_bytes(first_eol, limit, path)?;
+        } else if in_expansion && line_start == 0 {
+            // An expansion buffer starts empty, so `at_bol` inside it does not
+            // know whether the outer post-image is at beginning of line.
+            // Remember the line ending so `Expansion::append` breaks the line
+            // if spliced after code.
+            out.leading_insert_eol.get_or_insert(first_eol);
         }
 
         for (idx, &node) in batch.iter().enumerate() {
             let ie = lay.insert_edit(node);
             let (indent, eol) = indent_and_eol(file, ie.token.lo);
-            out.bytes.extend_from_slice(indent);
+            out.push_bytes(indent, limit, path)?;
             let x = self.expansions[node]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("insertion {node} is expanded before it is used"));
-            out.append(x);
+            out.append(x, in_expansion, limit, path)?;
             self.uses[node] -= 1;
             if self.uses[node] == 0 {
                 self.expansions[node] = None;
             }
             let is_last = idx + 1 == batch.len();
             if !is_last || !started_after_code || !matches!(next_byte, Some(b'\n' | b'\r')) {
-                out.bytes.extend_from_slice(eol);
+                out.push_bytes(eol, limit, path)?;
             }
         }
         if !pending_ws.is_empty() {
-            out.bytes.extend_from_slice(&pending_ws);
+            out.push_bytes(&pending_ws, limit, path)?;
         }
+        Ok(())
     }
 }
 
 /// The leading `[ \t]*` indentation and line ending (`\r\n` or `\n`) of the
 /// line containing byte offset `offset` in `file`.
-fn indent_and_eol(file: &[u8], offset: u64) -> (&[u8], &[u8]) {
+fn indent_and_eol(file: &[u8], offset: u64) -> (&[u8], &'static [u8]) {
     let off = (offset as usize).min(file.len());
     let line_start = file[..off].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
     let mut indent_end = line_start;
@@ -311,7 +388,7 @@ fn indent_and_eol(file: &[u8], offset: u64) -> (&[u8], &[u8]) {
     }
     let line_end =
         file[line_start..].iter().position(|&b| b == b'\n').map_or(file.len(), |i| line_start + i);
-    let eol: &[u8] =
+    let eol: &'static [u8] =
         if line_end > line_start && file[line_end - 1] == b'\r' { b"\r\n" } else { b"\n" };
     (&file[line_start..indent_end], eol)
 }
@@ -577,4 +654,86 @@ fn scan_directives(bytes: &[u8]) -> Vec<(u64, u64)> {
         i += 1;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use slip_model::edits::{Piece, Side, TokenRange, tiers};
+    use slip_model::editset::{EditSet, InsertEdit, SCHEME, SetInsertions, SetState};
+    use slip_model::hash::content_digest;
+    use slip_model::landings::layout;
+    use slip_model::{Digest, FileRef};
+
+    use super::*;
+
+    struct OneFile(Vec<u8>);
+    impl Files for OneFile {
+        fn read(&self, _: &[u8]) -> io::Result<Vec<u8>> {
+            Ok(self.0.clone())
+        }
+        fn identity(&self, _: &[u8]) -> io::Result<Option<(u64, u64)>> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn post_max_enforced_incrementally_before_allocating_past_limit() {
+        let pre = format!("{}int x;\n", " ".repeat(40));
+        let tok_lo = 40u64;
+        let set = EditSet {
+            scheme: SCHEME,
+            plan: Digest([1; 32]),
+            round: 1,
+            transform: Digest([2; 32]),
+            basis: Digest([3; 32]),
+            state: SetState::Accepted,
+            files: vec![FileRef {
+                path: b"/src/a.cc".to_vec(),
+                size: pre.len() as u64,
+                content: content_digest(pre.as_bytes()),
+            }],
+            subjects: vec![],
+            rules: vec![],
+            edits: vec![],
+            groups: vec![],
+            changed: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+            reports: vec![],
+            failures: vec![],
+            unparsed: vec![],
+            counters: vec![],
+            instances: vec![],
+            unresolved_reasons: vec![],
+            insertions: SetInsertions {
+                edits: vec![InsertEdit {
+                    file: 0,
+                    at: tok_lo,
+                    side: Side::Before,
+                    rank: 0,
+                    token: TokenRange { lo: tok_lo, hi: tok_lo + 3 },
+                    pieces: vec![Piece::Literal(b"//".to_vec())],
+                    subjects: vec![Digest([0x10; 32])],
+                    tiers: tiers::T0,
+                    macro_site: None,
+                    notes: vec![],
+                    observers: 1,
+                    votes: 1,
+                    first: vec![Digest([0xa0; 32])],
+                }],
+                groups: vec![],
+                kept: vec![],
+                unresolved: vec![],
+                refusals: vec![],
+            },
+        };
+        let lay = layout(&set).unwrap();
+        let files = OneFile(pre.into_bytes());
+        // Limit below formatted size (40 indent + 2 + 1 + 40 + 7 = 90) fails immediately.
+        let mut work = Work::with_max(&lay, 60);
+        assert!(matches!(work.post_image(0, &files), Err(ApplyError::TooLarge(_))));
+    }
 }
