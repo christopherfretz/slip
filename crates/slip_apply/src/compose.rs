@@ -202,8 +202,8 @@ impl Expansion {
                 return;
             }
             let continues = match (last.1, src) {
-                (Some((id, off, ip)), Some((next_id, next_off, next_ip))) => {
-                    id == next_id && ip == next_ip && off + (at - last.0) as u64 == next_off
+                (Some((id, off, here)), Some((next_id, next_off, there))) => {
+                    id == next_id && here == there && off + (at - last.0) as u64 == next_off
                 }
                 (None, None) => true,
                 _ => false,
@@ -1051,7 +1051,7 @@ impl<'a, 'b> Work<'a, 'b> {
         let roots = &lay.children[lay.root(f)];
         let root_ins = &lay.root_inserts[f];
         let mut post = Expansion::default();
-        self.text(&mut post, (f, &bytes[&f]), roots, root_ins, (0, size), true, path)?;
+        self.text(&mut post, (f, &bytes[&f], true), roots, root_ins, (0, size), path)?;
         debug_assert!(
             needed.iter().all(|&e| self.expansions[e].is_none()),
             "every expansion was used"
@@ -1124,11 +1124,10 @@ impl<'a, 'b> Work<'a, 'b> {
                     let c = lay.copies[ci];
                     self.text(
                         &mut out,
-                        (c.file, &bytes[&c.file]),
+                        (c.file, &bytes[&c.file], identity),
                         lay.carried(&c),
                         &lay.carried_inserts[ci],
                         (c.lo, c.hi),
-                        identity,
                         path,
                     )?;
                 }
@@ -1141,15 +1140,15 @@ impl<'a, 'b> Work<'a, 'b> {
     /// each edit of `carried` replaced by its expansion and each insertion of
     /// `carried_ins` (sorted by `(at, side, rank)`) placed at its offset,
     /// clamped to `[lo, hi)`, as a marked run ([`settle`] writes the line
-    /// structure).
+    /// structure). `in_place`: the text is written where it lies (the
+    /// root, or an identity copy's), as [`Src`] records.
     fn text(
         &mut self,
         out: &mut Expansion,
-        (fi, file): (usize, &[u8]),
+        (fi, file, in_place): (usize, &[u8], bool),
         carried: &[usize],
         carried_ins: &[usize],
         (lo, hi): (u64, u64),
-        in_place: bool,
         path: &[u8],
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
