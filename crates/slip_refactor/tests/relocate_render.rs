@@ -4158,6 +4158,46 @@ fn render_fr10_keyless_pass_3b() {
             none,
         );
     }
+    // Rows that are no member of the namespace (WA1): a member's explicit
+    // instantiation, directly (3b's direct row) and through an `#include` (3b's
+    // explicit-instantiation path).
+    let xm =
+        format!("namespace legacy {{\n{KC}template int C<int>::m();\nstruct K {{ int v; }};\n}}\n");
+    let xmi =
+        format!("namespace legacy {{\n{KC}#include \"minst.h\"\nstruct K {{ int v; }};\n}}\n");
+    let minst = ("minst.h", "template int C<int>::m();\n");
+    for (pn, pol) in KL_POLS {
+        let none = pn == "none";
+        let tag = format!("fr10_kl_member_inst_direct_{pn}");
+        let r =
+            kl_case(&tag, &[("x.h", &xm), ("m.cpp", m)], &["m.cpp"], pol, "x.h", "legacy::C", none);
+        let at = xm.find("template int").unwrap() as u64;
+        assert!(
+            unkeyed_of(&r, "x.h")
+                .iter()
+                .any(|(_, lo, _, n, b)| *lo == at && n.starts_with("legacy::C") && *b),
+            "{tag}: no entry at the instantiation: {:?}",
+            unkeyed_of(&r, "x.h")
+        );
+        let tag = format!("fr10_kl_member_inst_include_{pn}");
+        let r = kl_case(
+            &tag,
+            &[("x.h", &xmi), minst, ("m.cpp", m)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::C",
+            none,
+        );
+        let inc = xmi.find("#include").unwrap() as u64;
+        assert!(
+            unkeyed_of(&r, "x.h")
+                .iter()
+                .any(|(_, lo, _, n, b)| *lo == inc && n.starts_with("legacy::C") && *b),
+            "{tag}: no entry at the #include: {:?}",
+            unkeyed_of(&r, "x.h")
+        );
+    }
     let xf = format!(
         "namespace legacy {{\n#include \"open.h\"\n{RF}#include \"close.h\"\nstruct K {{ int v; }};\n}}\n"
     );
@@ -4178,13 +4218,9 @@ fn render_fr10_keyless_pass_3b() {
 }
 
 /// WB4 with a class with no unit key: FR9's friend-first class in a keyless class
-/// template (which failed the extract closed on `F`), and the case FR9 flagged as
-/// unbuilt: the TU also declares `F` at namespace scope (in another header, defined by
-/// another TU) so the completeness check passes, and the tie must keep `F` with the
-/// pinned class or the friendship grants the wrong `F`. And a keyless hidden friend of a
-/// keyed class: an `unkeyed` entry at the class's span.
+/// template (which failed the extract closed on `F`).
 #[test]
-fn render_fr10_keyless_friend_ties() {
+fn render_fr10_keyless_class_friend() {
     let x5 = "namespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct C { friend struct F; \
               int m() { return 3; } };\nstruct K { int v; };\n}\n";
     let f5 = (
@@ -4207,6 +4243,15 @@ fn render_fr10_keyless_friend_ties() {
         // `F` stays with `C`; `fv` moves and requalifies its use of `F`.
         assert!(r.stays("legacy::F") && !r.stays("legacy::fv"), "{}", r.summary());
     }
+}
+
+/// The case FR9 flagged as unbuilt: the class has no unit key and the TU also declares
+/// `F` at namespace scope (in another header, defined by another TU), so the
+/// completeness check passes; the tie must keep `F` with the pinned class, or the
+/// friendship grants the wrong `F` (before FR10: silent, and `F::get` cannot reach the
+/// private member).
+#[test]
+fn render_fr10_keyless_class_friend_nsdecl() {
     let x6 = "namespace legacy {\ntemplate <class T> requires ([] { return true; }()) struct C { friend struct F; \
               private: int p = 3; };\nstruct K { int v; };\n}\n";
     let fd = ("fd.h", "namespace legacy {\nstruct F { int get(); };\n}\n");
@@ -4232,6 +4277,11 @@ fn render_fr10_keyless_friend_ties() {
             r.summary()
         );
     }
+}
+
+/// A keyless hidden friend of a keyed class: an `unkeyed` entry at the class's span.
+#[test]
+fn render_fr10_keyless_hidden_friend() {
     let x7 = "namespace legacy {\nstruct H { template <class T> requires ([] { return true; }()) \
               friend int ff(T) { return 3; } };\nstruct K { int v; };\n}\n";
     let m7 = "#include \"x.h\"\nint main() { return ff($(legacy::H){}) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
