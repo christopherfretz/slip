@@ -4199,10 +4199,21 @@ decoded as `OwnershipList` version 2 (`model.md` §8.9) at most once:
   (§10.6), an `unverifiable` observer's blobs are checked (failing
   closed if bad) but its entries are not folded.
 - **Bounded memory (`docs/wp/WP-142.md`):** entries from distinct valid
-  blobs are partitioned by the leading bits of their join key (top bits
-  of `key[0]`, 64 partitions by default) into temporary files under
-  `<store>/tmp/` (cleaned up on completion or drop), then sorted and
-  folded one partition at a time via `slip_verify::ownership::fold_part`.
+  blobs are spilled to framed temporary partition files under `<store>/tmp/`
+  (cleaned up on completion or drop) and folded one partition at a time via
+  `slip_verify::ownership::fold_part`. Each partition file ends with an
+  explicit zero-length marker, magic, and record count checked fail-closed
+  against both the footer count and the writer's expected count (with zero
+  trailing bytes allowed); an out-of-range `list_id` returns an error rather
+  than panicking. `OwnershipFolder::new` starts with one spill file and
+  sizes partition fan-out dynamically from the bytes written
+  (`parts_for_bytes`, target 4 MiB per partition, up to 256-way per level on
+  consecutive MSB slices of `key`), so small runs open one file while large
+  runs bound per-partition memory. Exact high-water byte and file counts are
+  exposed via `Peak::counters()` as `verify.ownership.peak.{bad_lists,
+  distinct_lists, meta_bytes, open_files, part_bytes, parts_used,
+  spill_bytes}` and attached to `Report` (`Report::set_ownership_counters`)
+  by `slip verify`, `slip check`, and `slip rename`.
 - **Selection (`--only`):** the fold runs only over the selected
   observers and reports how many observers were folded.
 - **Determinism:** each conflict `(key, kind)` and each unkeyable entry
@@ -4258,9 +4269,25 @@ follows `"agreement"` when a fold result is attached:
       "line": <n>, "column": <n>,
       "observers": <n>, "first_position": <n>, "first": <main file>
     }, … ]
+  },
+  "counters": {
+    "verify.ownership.peak.bad_lists": <n>,
+    "verify.ownership.peak.distinct_lists": <n>,
+    "verify.ownership.peak.meta_bytes": <bytes>,
+    "verify.ownership.peak.open_files": <n>,
+    "verify.ownership.peak.part_bytes": <bytes>,
+    "verify.ownership.peak.parts_used": <n>,
+    "verify.ownership.peak.spill_bytes": <bytes>
   }
 }
 ```
+
+`"counters"` is informational (matching `reduce.peak.*` in `edits.md` §5.6)
+and omitted when no fold I/O counters were attached (e.g. pure `fold_lists`
+callers). For `unkeyable` entries of kind `"made"`, `MadeEntry` in
+`OwnershipList` v2 (`model.md` §8.9) carries no `name` field to keep blobs
+compact, so `"name"` is `""` and text omits `<name>` (identifying the
+declaration by `<key16>`, `<file>:<line>:<col>`, and `rule <r>`).
 
 Both `listed` arrays are sorted by `(key, kind)` and truncated to the
 run's findings limit (`limit`), with exact `total`. In text, after the
