@@ -861,8 +861,8 @@ enum ExtItem {
 /// (`X<_Atomic int>::In`). With `any`, `true` at any class specialisation
 /// too.
 fn ext_quals_in(ast: &slip_kiln::kiln::ast::Ast, root: ExtItem, any: bool) -> bool {
-    use slip_kiln::kiln::ast::types::{FuncProto, TypeView};
     use ExtItem as Item;
+    use slip_kiln::kiln::ast::types::{FuncProto, TypeView};
 
     let types = &ast.types;
     let mut seen = std::collections::HashSet::new();

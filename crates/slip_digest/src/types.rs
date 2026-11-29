@@ -1177,7 +1177,9 @@ impl Walk<'_> {
     /// W2).
     pub(crate) fn lost_sugar_args(&self, l: ArgListId) -> Option<Cause> {
         let ast = self.ast;
-        if l == ast.types.canonical_args(l) && !ast.types.args(l).iter().any(|a| holds_written_expr(a.view())) {
+        if l == ast.types.canonical_args(l)
+            && !ast.types.args(l).iter().any(|a| holds_written_expr(a.view()))
+        {
             return None;
         }
         sugar_of(ast, &mut self.sugar_memo.borrow_mut(), ScanItem::Args(l))
@@ -1420,7 +1422,11 @@ fn sugar_of(ast: &slip_kiln::kiln::ast::Ast, m: &mut SugarMemo, root: ScanItem) 
 
 /// Opens `item`: `Some` when it is a leaf (it has a cause of its own or no
 /// child the scan reads), else pushes its frame and children.
-fn sugar_open(ast: &slip_kiln::kiln::ast::Ast, m: &mut SugarMemo, item: ScanItem) -> Option<SugarRes> {
+fn sugar_open(
+    ast: &slip_kiln::kiln::ast::Ast,
+    m: &mut SugarMemo,
+    item: ScanItem,
+) -> Option<SugarRes> {
     let start = m.kids.len();
     let own = expand(ast, item, &mut m.kids, &mut m.expr_kids);
     if own.is_some() || m.kids.len() == start {
@@ -1608,12 +1614,7 @@ fn expand(
                 TypeView::DependentName { keyword: _, nns, name: _ } => {
                     out.push(ScanItem::Nns(nns));
                 }
-                TypeView::DependentTemplateSpecialization {
-                    keyword: _,
-                    nns,
-                    name: _,
-                    args,
-                } => {
+                TypeView::DependentTemplateSpecialization { keyword: _, nns, name: _, args } => {
                     out.push(ScanItem::Nns(nns));
                     out.push(ScanItem::Args(args));
                 }
@@ -1696,11 +1697,7 @@ fn expand(
             | TemplateName::DependentOperator { nns, op: _ } => {
                 out.push(ScanItem::Nns(nns));
             }
-            TemplateName::SubstTemplateTemplateParm {
-                replacement,
-                associated: _,
-                index: _,
-            } => {
+            TemplateName::SubstTemplateTemplateParm { replacement, associated: _, index: _ } => {
                 out.push(ScanItem::TName(replacement));
             }
             TemplateName::SubstTemplateTemplateParmPack { associated: _, index: _, args } => {
@@ -2442,9 +2439,9 @@ fn declaration_aligned(ast: &slip_kiln::kiln::ast::Ast, r: DeclId) -> bool {
 mod tests {
     use std::collections::BTreeMap;
 
+    use slip_kiln::kiln::ast::QualType;
     use slip_kiln::kiln::ast::decl::DeclKind;
     use slip_kiln::kiln::ast::ids::DeclId;
-    use slip_kiln::kiln::ast::QualType;
     use slip_kiln::kiln::ast::types::TypeView;
     use slip_model::Digest;
     use slip_model::keys::RuleTable;
@@ -3365,7 +3362,9 @@ mod tests {
                 let mut memo = super::SugarMemo::default();
                 causes = tys
                     .iter()
-                    .filter(|(_, q)| super::sugar_of(ast, &mut memo, super::ScanItem::Type(*q)).is_some())
+                    .filter(|(_, q)| {
+                        super::sugar_of(ast, &mut memo, super::ScanItem::Type(*q)).is_some()
+                    })
                     .count();
                 best = best.min(t.elapsed());
             }
@@ -3402,7 +3401,11 @@ mod tests {
             let alone: Vec<Option<Cause>> = tys
                 .iter()
                 .map(|(_, q)| {
-                    super::sugar_of(ast, &mut super::SugarMemo::default(), super::ScanItem::Type(*q))
+                    super::sugar_of(
+                        ast,
+                        &mut super::SugarMemo::default(),
+                        super::ScanItem::Type(*q),
+                    )
                 })
                 .collect();
             let mut memo = super::SugarMemo::default();
