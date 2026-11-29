@@ -36,6 +36,8 @@ struct EntityMeta {
     pre_key: Digest,
     kind: KeyKind,
     namespace_path: Vec<Vec<u8>>,
+    /// SF-G2 (FR7): the entity is its own namespace-scope unit.
+    is_unit: bool,
 }
 
 #[derive(Default)]
@@ -135,7 +137,8 @@ pub(super) fn collect(
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                EntityMeta { pre_key: id, kind: key_kind, namespace_path: ns }
+                let is_unit = namespace_scope_unit(ast, keys, d) == e;
+                EntityMeta { pre_key: id, kind: key_kind, namespace_path: ns, is_unit }
             });
         } else if !is_internal_unit && meta.len() < needed_keys.len() {
             under_from_decls.push((d, e, id, key_kind));
@@ -163,6 +166,7 @@ pub(super) fn collect(
                     key: id,
                     kind: key_kind,
                     dependency,
+                    is_unit: namespace_scope_unit(ast, keys, d) == e,
                     name,
                     namespace_path: ns,
                 };
@@ -244,9 +248,10 @@ pub(super) fn collect(
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                let is_unit = namespace_scope_unit(ast, keys, d) == e;
                 meta.insert(
                     list_key,
-                    EntityMeta { pre_key: pre_id, kind: key_kind, namespace_path: ns },
+                    EntityMeta { pre_key: pre_id, kind: key_kind, namespace_path: ns, is_unit },
                 );
             }
         }
@@ -266,15 +271,16 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone()),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone()),
+        let (pre_key, kind, namespace_path, is_unit) = meta.get(&list_key).map_or_else(
+            || (list_key, KeyKind::Class, rule.from.clone(), true),
+            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit),
         );
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
             key: pre_key,
             kind,
             dependency: false,
+            is_unit,
             name,
             namespace_path,
         });
@@ -292,9 +298,9 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone()),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone()),
+        let (pre_key, kind, namespace_path, is_unit) = meta.get(&list_key).map_or_else(
+            || (list_key, KeyKind::Class, rule.from.clone(), true),
+            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.is_unit),
         );
         let name = if f.name.is_empty() { format!("{pre_key}") } else { f.name.clone() };
         by_file
@@ -312,6 +318,7 @@ pub(super) fn collect(
                 key: pre_key,
                 kind,
                 dependency: true,
+                is_unit,
                 name,
                 namespace_path,
             });
@@ -325,6 +332,7 @@ pub(super) fn collect(
             .entry(ent.key)
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
+                cur.is_unit |= ent.is_unit;
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
                 }
@@ -342,6 +350,7 @@ pub(super) fn collect(
             .entry(ent.key)
             .and_modify(|cur| {
                 cur.dependency |= ent.dependency;
+                cur.is_unit |= ent.is_unit;
                 if ent.name < cur.name {
                     cur.name.clone_from(&ent.name);
                 }

@@ -678,6 +678,12 @@ pub struct OwnershipEntry {
     pub kind: KeyKind,
     /// `true` iff this declaration makes the entity a dependency entity (S1).
     pub dependency: bool,
+    /// `true` iff the entity is its own namespace-scope unit (`09` §2); `false` for a
+    /// class member the digest lists (a member specialisation such as
+    /// `template <> template <> int S<int>::mt<int>(int)`), whose unit is its class
+    /// (WP-175 fix round 7, SF-G2). Encoded as bit 1 of the flags byte, set when
+    /// `false`, so a blob written before the bit reads every entry as a unit.
+    pub is_unit: bool,
     /// Qualified display name (for policy resolution and diagnostics).
     pub name: String,
     /// Enclosing namespace path (or own path for a namespace), for `stay-namespace`.
@@ -719,7 +725,8 @@ fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
     for ent in list {
         e.digest(&ent.key);
         ent.kind.encode(e);
-        e.u8(u8::from(ent.dependency)).str(&ent.name).count(ent.namespace_path.len());
+        let flags = u8::from(ent.dependency) | (u8::from(!ent.is_unit) << 1);
+        e.u8(flags).str(&ent.name).count(ent.namespace_path.len());
         for comp in &ent.namespace_path {
             e.bytes(comp);
         }
@@ -737,11 +744,12 @@ fn decode_ownership_list(
         let key = d.digest()?;
         let kind = KeyKind::decode(d)?;
         let dep_at = d.offset();
-        let dependency = match d.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(malformed(dep_at, "boolean byte is not 0 or 1")),
-        };
+        let flags = d.u8()?;
+        if flags > 3 {
+            return Err(malformed(dep_at, "OwnershipEntry flags byte has a bit above 1 set"));
+        }
+        let dependency = flags & 1 != 0;
+        let is_unit = flags & 2 == 0;
         let name_at = d.offset();
         let name = d.str()?.to_owned();
         if name.is_empty() {
@@ -763,7 +771,7 @@ fn decode_ownership_list(
         if i > 0 && list[i - 1].key >= key {
             return Err(malformed(entry_at, not_sorted_msg));
         }
-        list.push(OwnershipEntry { key, kind, dependency, name, namespace_path });
+        list.push(OwnershipEntry { key, kind, dependency, is_unit, name, namespace_path });
     }
     Ok(list)
 }

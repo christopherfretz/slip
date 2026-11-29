@@ -84,6 +84,9 @@ pub struct EntityInfo {
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
     pub ever_owned: bool,
+    /// True if any observer/file saw this entity as its own namespace-scope unit
+    /// (`OwnershipEntry::is_unit`; WP-175 fix round 7, SF-G2).
+    pub ever_unit: bool,
 }
 
 /// Read-only view of fold state passed to each [`FoldRule`] during the
@@ -617,6 +620,7 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
+                                cur.ever_unit |= ent.is_unit;
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
@@ -631,6 +635,7 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_unit: ent.is_unit,
                             });
                     }
                     // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
@@ -643,6 +648,7 @@ fn fold_from_summary(
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
+                                cur.ever_unit |= ent.is_unit;
                                 if ent.name < cur.name {
                                     cur.name.clone_from(&ent.name);
                                 }
@@ -657,6 +663,7 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_unit: ent.is_unit,
                             });
                     }
                 }
@@ -959,17 +966,12 @@ fn fold_from_summary(
     }
     // MF-F1 (FR6), the mirror of WA3: an owned mover that no `MembersFact` records as a
     // unit (in an opening or in `outside`) would be requalified at its uses with nothing
-    // moving its text (a root opening written by included headers). Fail closed.
-    // Specialisations and deduction guides are not checked here: one may be a class
-    // member whose unit is its class (`template<> void S<int>::f<int>()`), which the
-    // facts do not tell apart; the extract fails closed for those (`spec/migrate.md` §4.3).
-    let checked = |info: &EntityInfo| {
-        info.ever_owned
-            && !matches!(
-                info.kind,
-                KeyKind::Specialisation | KeyKind::PartialSpecialisation | KeyKind::DeductionGuide
-            )
-    };
+    // moving its text (a root opening written by included headers). Fail closed. SF-G2
+    // (FR7): every kind is checked; an entry the ownership fact marks as no unit of its own
+    // (a member specialisation `template <> void S<int>::f<int>()`, whose unit is its
+    // class) is not. The extract's completeness check is the first line (`spec/migrate.md`
+    // §2.2, kind 3); this is the second.
+    let checked = |info: &EntityInfo| info.ever_owned && info.ever_unit;
     for (key, info) in &entities {
         if checked(info) && !stay_set.contains_key(key) && !all_member_units.contains(key) {
             return Err(FoldError::MoverUnknown { key: *key, name: Some(info.name.clone()) });
