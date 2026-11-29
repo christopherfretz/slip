@@ -26,12 +26,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use slip_cli::image::{Image, RootMap};
+use slip_cli::ownership_fold::OwnershipFolder;
 use slip_cli::verify_job::{Params, verify};
 use slip_cli::worker::MapTask;
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, Task};
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
+use slip_model::json::Value;
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::transform::Ownership;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Shard};
@@ -254,6 +256,8 @@ struct Ran {
     verdict: RunVerdict,
     /// The run's report as text (`Report::to_text`).
     text: String,
+    /// The run's report as JSON (`Report::to_json`).
+    json: Value,
 }
 
 fn run(shape: Shape<'_>) -> Ran {
@@ -274,8 +278,10 @@ fn run(shape: Shape<'_>) -> Ran {
         run: b"runs/0001.run".to_vec(),
     };
     let mut report = Report::new(header, &params.declared);
+    let mut folder = report.has_rules().then(|| OwnershipFolder::new(&tree.store));
     let mut summary = String::new();
-    for (main, flags) in shape.observers {
+    let mut mains = Vec::with_capacity(shape.observers.len());
+    for (pos, (main, flags)) in shape.observers.iter().enumerate() {
         let o = tree.observer_of(main, flags);
         tree.map(&o);
         let v = tree.verify_with(&o, &params);
@@ -298,7 +304,20 @@ fn run(shape: Shape<'_>) -> Ran {
         }
         summary.push_str(line.trim_end());
         summary.push('\n');
-        report.add(&o.id, &o.main.path, Some(&v), Some(tree.stored_map(&o)));
+        let map = tree.stored_map(&o);
+        if let Some(f) = folder.as_mut() {
+            f.add_observer(&mut report, pos as u64, &o.id, &o.main.path, Some(&v), Some(map))
+                .expect("ownership fold add_observer");
+        } else {
+            report.add_at(pos as u64, &o.id, &o.main.path, Some(&v), Some(map));
+        }
+        mains.push(o.main.path);
+    }
+    if let Some(f) = folder {
+        f.finish(&mut report, params.limit, &|pos| {
+            mains.get(pos as usize).cloned().unwrap_or_default()
+        })
+        .expect("ownership fold finish");
     }
     let verdict = report.verdict();
     let _ = writeln!(
@@ -308,7 +327,8 @@ fn run(shape: Shape<'_>) -> Ran {
         report.unused().len()
     );
     let text = report.to_text();
-    Ran { summary, verdict, text }
+    let json = report.to_json();
+    Ran { summary, verdict, text, json }
 }
 
 /// Pins today's summary of `shape`.
@@ -317,23 +337,61 @@ fn pin(shape: Shape<'_>, want: &str) {
     assert_eq!(ran.summary, want, "\n{}", ran.summary);
 }
 
-/// The answer stage 3 must give a shape whose lists join (the package's
-/// "Done when", WP-146 ruling 2 F4): the run is not verified, and its
-/// report has an `ownership` finding: one line of `Report::to_text` that
-/// says `ownership`, names the entity by `key` (its key as the report
-/// names a key: the entity's name) and names each of `files` (the files
-/// of the two entries, or where both are one file, that file and the two
-/// observers' main files). The text's format for it is stage 3's; this is
-/// its specification.
-fn ownership_finding(shape: Shape<'_>, key: &str, files: &[&str]) {
+/// The answer stage 3 gives a shape whose lists join (WP-150 item 8,
+/// WP-146 ruling 2 F4): the run is not verified, and its report has an
+/// `ownership` finding of `kind` (`"split"` or `"merge"`) in both text and
+/// JSON, naming the entity by `name` with a 64-hex key and naming each of
+/// `files` (the files of the two entries, or where both are one file, that
+/// file and the two observers' main files).
+fn ownership_finding(shape: Shape<'_>, kind: &str, name: &str, files: &[&str]) {
     let ran = run(shape);
     assert_eq!(ran.verdict, RunVerdict::NotVerified, "\n{}", ran.summary);
-    let found = ran.text.lines().any(|l| {
-        l.to_lowercase().contains("ownership")
-            && l.contains(key)
+    let found_text = ran.text.lines().any(|l| {
+        let low = l.to_lowercase();
+        low.contains("ownership")
+            && low.contains(kind)
+            && l.contains(name)
             && files.iter().all(|f| l.contains(f))
     });
-    assert!(found, "no ownership finding for {key} naming {files:?}:\n{}", ran.text);
+    assert!(
+        found_text,
+        "no ownership {kind} finding for {name} naming {files:?} in text:\n{}",
+        ran.text
+    );
+    let listed = ran
+        .json
+        .get("ownership")
+        .and_then(|o| o.get("conflicts"))
+        .and_then(|c| c.get("listed"))
+        .and_then(Value::as_array)
+        .expect("ownership.conflicts.listed array in JSON");
+    let found_json = listed.iter().any(|c| {
+        let got_kind = c.get("kind").and_then(Value::as_str) == Some(kind);
+        let got_key = c
+            .get("key")
+            .and_then(Value::as_str)
+            .is_some_and(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()));
+        let got_name = c.get("name").and_then(Value::as_str).is_some_and(|n| n.contains(name));
+        let made = c.get("made");
+        let fixed = c.get("fixed");
+        let paths: Vec<&str> = [
+            made.and_then(|m| m.get("file")).and_then(Value::as_str),
+            made.and_then(|m| m.get("first")).and_then(Value::as_str),
+            fixed.and_then(|f| f.get("file")).and_then(Value::as_str),
+            fixed.and_then(|f| f.get("through")).and_then(Value::as_str),
+            fixed.and_then(|f| f.get("first")).and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let got_files = files.iter().all(|want| paths.iter().any(|p| p.contains(want)));
+        got_kind && got_key && got_name && got_files
+    });
+    assert!(
+        found_json,
+        "no ownership {kind} finding for {name} naming {files:?} in JSON:\n{}",
+        slip_model::json::write_pretty(&ran.json).unwrap()
+    );
 }
 
 const RO: &[&str] = &["dep"];
@@ -366,25 +424,24 @@ const U1_U0: &[(&str, &[&str])] = &[("u1.cpp", &[]), ("u0.cpp", &[])];
 
 #[test]
 fn s1_hook_pair_today() {
-    // WV: each observer is verified alone, the run is `Verified`, and the
-    // program no longer links (old::hook has no definition).
+    // Stage 3: each observer stays `Verified`, while the run is `NotVerified`
+    // because the ownership fold joins T on `old::hook(int)`.
     pin(
         s1(U0_U1),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
     pin(
         s1(U1_U0),
         "u1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu0.cpp: Verified\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S1: an ownership finding, T, the run not verified)"]
 fn s1_hook_pair_stage3() {
     for order in [U0_U1, U1_U0] {
-        ownership_finding(s1(order), "old::hook(int)", &["dep/d.h", "u1.cpp"]);
+        ownership_finding(s1(order), "split", "old::hook(int)", &["dep/d.h", "u1.cpp"]);
     }
 }
 
@@ -422,30 +479,30 @@ fn s10(
 
 #[test]
 fn s10_mirror_today() {
-    // WV, as §0.1 says by reading.
+    // Stage 3: each observer stays `Verified`, while the run is `NotVerified`
+    // because the ownership fold joins M on `fresh::g(int)`.
     pin(
         s10(U0_U1, false),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
     pin(
         s10(U1_U0, false),
         "u1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu0.cpp: Verified\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
-    // Under the rule on the function itself: WV too (§0.3).
+    // Under the rule on the function itself: also caught by M join.
     pin(
         s10(U0_U1, true),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S10, the mirror: an ownership finding, M, the run not verified)"]
 fn s10_mirror_stage3() {
     for (order, own_key) in [(U0_U1, false), (U1_U0, false), (U0_U1, true)] {
-        ownership_finding(s10(order, own_key), "fresh::g(int)", &["dep/e.h", "u1.cpp"]);
+        ownership_finding(s10(order, own_key), "merge", "fresh::g(int)", &["dep/e.h", "u1.cpp"]);
     }
 }
 
@@ -480,9 +537,8 @@ fn s23_own_key_rule_pair_today() {
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S23: not verified today; plus an ownership finding, T)"]
 fn s23_own_key_rule_pair_stage3() {
-    ownership_finding(s23(), "old::hook(int)", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s23(), "split", "old::hook(int)", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -513,14 +569,13 @@ fn s2_class_forward_declared_today() {
     pin(
         s2(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S2: an ownership finding at old::W, the run not verified)"]
 fn s2_class_forward_declared_stage3() {
-    ownership_finding(s2(), "old::W", &["dep/d.h", "own/w.h"]);
+    ownership_finding(s2(), "split", "old::W", &["dep/d.h", "own/w.h"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -547,14 +602,13 @@ fn s3_extern_variable_today() {
     pin(
         s3(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S3: an ownership finding, the run not verified)"]
 fn s3_extern_variable_stage3() {
-    ownership_finding(s3(), "old::level", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s3(), "split", "old::level", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -581,14 +635,13 @@ fn s4_function_template_today() {
     pin(
         s4(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S4: an ownership finding, the run not verified)"]
 fn s4_function_template_stage3() {
-    ownership_finding(s4(), "old::conv", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s4(), "split", "old::conv", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -651,7 +704,7 @@ fn s6_inline_function_today() {
     pin(
         s6(false),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
     // u0 includes both: the collision of one observer (H).
     pin(
@@ -663,9 +716,8 @@ fn s6_inline_function_today() {
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S6: an ownership finding, the run not verified)"]
 fn s6_inline_function_stage3() {
-    ownership_finding(s6(false), "old::twice(int)", &["dep/d.h", "own/t.h"]);
+    ownership_finding(s6(false), "split", "old::twice(int)", &["dep/d.h", "own/t.h"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -708,7 +760,7 @@ fn s7_specialisation_today() {
     pin(
         s7(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
     // Every observer that sees the specialisation sees the dependency's
     // template: Mine moves, the specialisation stays the template's.
@@ -743,9 +795,8 @@ fn s7_specialisation_today() {
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S7: an ownership finding at old::box, the run not verified)"]
 fn s7_specialisation_stage3() {
-    ownership_finding(s7(), "old::box", &["dep/d.h", "own/fwd.h"]);
+    ownership_finding(s7(), "split", "old::box", &["dep/d.h", "own/fwd.h"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -780,14 +831,13 @@ fn s8_friend_of_dependency_class_today() {
     pin(
         s8(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S8: an ownership finding at old::peek, the run not verified)"]
 fn s8_friend_of_dependency_class_stage3() {
-    ownership_finding(s8(), "old::peek(const old::D &)", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s8(), "split", "old::peek(const old::D &)", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -828,11 +878,10 @@ fn s9_owned_header_both_ways_today() {
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S9: not verified today; plus an ownership finding, M)"]
 fn s9_owned_header_both_ways_stage3() {
     // Both entries are in own/own.h: the finding names it and the two
     // observers.
-    ownership_finding(s9(), "fresh::g(int)", &["own/own.h", "u0.cpp", "u1.cpp"]);
+    ownership_finding(s9(), "merge", "fresh::g(int)", &["own/own.h", "u0.cpp", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -885,14 +934,13 @@ fn s12_third_observer_today() {
     pin(
         s12(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\nu2.cpp: Verified\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S12: as S1 with a third observer, the run not verified)"]
 fn s12_third_observer_stage3() {
-    ownership_finding(s12(), "old::hook(int)", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s12(), "split", "old::hook(int)", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1088,12 +1136,15 @@ fn s17_guard_skipped_inclusion_today() {
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S17 through the dependency first: not verified today; \
-            plus an ownership finding, M)"]
 fn s17_through_dependency_first_stage3() {
     // Both entries are in own/user_types.h: the finding names it and the
     // two observers.
-    ownership_finding(s17(true), "fresh::UserData", &["own/user_types.h", "u0.cpp", "u1.cpp"]);
+    ownership_finding(
+        s17(true),
+        "merge",
+        "fresh::UserData",
+        &["own/user_types.h", "u0.cpp", "u1.cpp"],
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1136,9 +1187,8 @@ fn s18_name_token_both_ways_today() {
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S18: not verified today; plus an ownership finding, M)"]
 fn s18_name_token_both_ways_stage3() {
-    ownership_finding(s18(), "fresh::Thing", &["dep/m.h", "own/m.h"]);
+    ownership_finding(s18(), "merge", "fresh::Thing", &["dep/m.h", "own/m.h"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1225,14 +1275,13 @@ fn s21_alias_today() {
     pin(
         s21(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S21: an ownership finding by ruling 4, the run not verified)"]
 fn s21_alias_stage3() {
-    ownership_finding(s21(), "old::id_t", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s21(), "split", "old::id_t", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1270,14 +1319,13 @@ fn s22_friend_of_class_template_today() {
     pin(
         s22(),
         "u0.cpp: Verified\nu1.cpp: Verified use 0 via 1 direct 0 kept_via 0\n\
-         run: Verified stale 0 unused 0\n",
+         run: NotVerified stale 0 unused 0\n",
     );
 }
 
 #[test]
-#[ignore = "pending: WP-146 stage 3 (S22: u0 instantiates old::D<int>, so the lists join, T)"]
 fn s22_friend_of_class_template_stage3() {
-    ownership_finding(s22(), "old::peek(old::D<int> &)", &["dep/d.h", "u1.cpp"]);
+    ownership_finding(s22(), "split", "old::peek(old::D<int> &)", &["dep/d.h", "u1.cpp"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1409,6 +1457,7 @@ fn wp150_stage2_blobs_and_counters_end_to_end() {
         "verify.ownership.lists",
         "verify.ownership.bytes",
         "verify.ownership.clipped",
+        "verify.ownership.unkeyable",
     ] {
         assert_eq!(counter_value(&internal_shard, name), Some(0), "{name}");
     }

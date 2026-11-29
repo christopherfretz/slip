@@ -206,6 +206,13 @@ fn sample_list() -> OwnershipList {
                 column: 0,
                 name: "fresh::g(int)".to_owned(),
             },
+            FixedEntry {
+                key: d(0x60),
+                as_: FixedAs::Unkeyable,
+                line: 7,
+                column: 3,
+                name: "fresh::deep::X".to_owned(),
+            },
         ],
     }
 }
@@ -369,7 +376,7 @@ fn ownership_list_round_trip_and_goldens() {
 #[test]
 fn ownership_list_version_rule() {
     let list = sample_list();
-    for bad_ver in [0u64, 2, 99] {
+    for bad_ver in [0u64, 1, 3, 99] {
         let (bytes, _) = raw_list(bad_ver, &list);
         let err = OwnershipList::from_bytes(&bytes).unwrap_err();
         assert_eq!((err.kind, err.offset), (ErrorKind::UnsupportedVersion, 0), "{err}");
@@ -465,8 +472,11 @@ fn ownership_list_reader_rows() {
     for fixed in [
         vec![f(2, FixedAs::T), f(1, FixedAs::T)],
         vec![f(1, FixedAs::M), f(1, FixedAs::T)],
+        vec![f(1, FixedAs::Unkeyable), f(1, FixedAs::M)],
+        vec![f(1, FixedAs::Unkeyable), f(1, FixedAs::T)],
         vec![f(1, FixedAs::T), f(1, FixedAs::T)],
         vec![f(1, FixedAs::M), f(1, FixedAs::M)],
+        vec![f(1, FixedAs::Unkeyable), f(1, FixedAs::Unkeyable)],
     ] {
         let bad = OwnershipList { fixed, ..sample_list() };
         let (_, at) = raw_list(OwnershipList::VERSION, &bad);
@@ -504,17 +514,17 @@ fn ownership_list_wire_errors() {
     let err = OwnershipList::from_bytes(&bytes).unwrap_err();
     assert_eq!((err.kind, err.offset), (ErrorKind::Malformed, bytes.len() - 1));
 
-    // Unlisted FixedAs (code 2).
+    // Unlisted FixedAs (code 3).
     let mut enc = Encoder::new();
-    enc.uv(1).bytes(b"/a").bytes(b"").count(0).count(1).digest(&d(1));
+    enc.uv(OwnershipList::VERSION).bytes(b"/a").bytes(b"").count(0).count(1).digest(&d(1));
     let as_at = enc.as_bytes().len();
-    enc.uv(2).uv(1).uv(1).str("f");
+    enc.uv(3).uv(1).uv(1).str("f");
     let err = OwnershipList::from_bytes(enc.as_bytes()).unwrap_err();
     assert_eq!((err.kind, err.offset), (ErrorKind::Malformed, as_at));
 
     // Bad opt tag (2) for Made.post.
     let mut enc = Encoder::new();
-    enc.uv(1).bytes(b"/a").bytes(b"").count(1).digest(&d(1));
+    enc.uv(OwnershipList::VERSION).bytes(b"/a").bytes(b"").count(1).digest(&d(1));
     let tag_at = enc.as_bytes().len();
     enc.u8(2).uv(0).uv(1).uv(1).count(0);
     let err = OwnershipList::from_bytes(enc.as_bytes()).unwrap_err();
@@ -609,7 +619,11 @@ fn gen_valid_list(r: &mut Lcg) -> OwnershipList {
     let mut fixed = Vec::new();
     let n = r.below(6) + u64::from(made.is_empty());
     for _ in 0..n {
-        let as_ = if r.below(2) == 0 { FixedAs::T } else { FixedAs::M };
+        let as_ = match r.below(3) {
+            0 => FixedAs::T,
+            1 => FixedAs::M,
+            _ => FixedAs::Unkeyable,
+        };
         let (line, column) =
             if r.below(5) == 0 { (0, 0) } else { (1 + r.below(10_000), 1 + r.below(500)) };
         fixed.push(FixedEntry { key: r.digest(), as_, line, column, name: r.utf8_name() });

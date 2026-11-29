@@ -1,0 +1,1 @@
+refuse(mixed_expansion) a.cpp:3:1 pin legacy::mover()
