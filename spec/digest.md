@@ -2768,9 +2768,11 @@ true by mechanism, not by review alone.
     *instantiation copy*), verifying exact AST `DeclId` ownership
     (`ExprOwnerMap`) so instantiation copies at the same raw `Loc` cannot hide
     live lookups; anything in no class lands in `unaccounted` and fails
-    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes and
-    checks the `(class, construct, count, example)` table against
-    `tests/reach/expected.txt` over both sides of every pair directory.
+    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes
+    (save exactly the blessed Kiln K1 tripwire, which fails when it vanishes)
+    and checks the `(class, construct, count, example)` table against
+    `tests/reach/expected.txt`, and each node's class against
+    `tests/reach/nodes.txt`, over both sides of every pair directory.
     Behind `Options::reach_net` (off by default; implies `parse.written = true`
     in the worker so exact `decl_extents` are populated), `UnitLocator`
     locates strictly by exact `Ast::decl_extents` (never a fallback span,
@@ -2781,7 +2783,10 @@ true by mechanism, not by review alone.
     no exact owner (`None`, including when the locator skipped a non-friend
     `Derived` owner) fails closed across every unit of the TU (and is counted
     by `digest.reach.unowned_unaccounted` and `digest.reach.tu_wide_triggers`
-    when `reach_net` is enabled).
+    when `reach_net` is enabled). A locator that cannot be built (an extent it
+    cannot record, an inclusion chain it cannot follow) also fails closed
+    across the TU, under its own cause `Cause::Unaccounted("reach/locator-broken")`,
+    counted by `digest.reach.locator_broken`.
 
 ## 14. What the tests must show
 
