@@ -824,6 +824,7 @@ fn sample() -> EditSet {
             seen(place(0, 40, 45), Some(d(0x31)), "call<n::R>", &[], 1),
         ],
         unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 
@@ -1116,6 +1117,7 @@ fn small_set() -> EditSet {
         counters: Vec::new(),
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 
@@ -1508,7 +1510,7 @@ fn dump_undump_content_id() {
             version_of(bytes[8..12].try_into().unwrap()),
         );
         w.section(1, payload);
-        w.section(2, b"\x01");
+        w.section(63, b"\x01");
         let bad = w.finish();
         assert_eq!(error(content_id(&bad)).0, ErrorKind::UnknownSection);
         assert_eq!(error(dump(&bad)).0, ErrorKind::UnknownSection);

@@ -1,0 +1,1 @@
+refuse(adl_only) a.cpp:8:28 pin legacy::sub::g()

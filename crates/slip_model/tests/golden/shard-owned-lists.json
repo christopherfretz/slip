@@ -1,0 +1,25 @@
+{
+  "kind": "SHRD",
+  "version": 2,
+  "sections": {
+    "header": {
+      "observer": "4444444444444444444444444444444444444444444444444444444444444444",
+      "phase": "map",
+      "round": 0
+    },
+    "outcome": {
+      "status": "ok",
+      "errors": 0,
+      "warnings": 0,
+      "message": ""
+    },
+    "counters": [],
+    "owned_lists": {
+      "files": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "lists": [
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        "2222222222222222222222222222222222222222222222222222222222222222"
+      ]
+    }
+  }
+}

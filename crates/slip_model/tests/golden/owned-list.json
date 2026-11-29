@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "scheme": 3,
+  "file": "/src/own/a.h",
+  "spaces": [
+    {
+      "space": {
+        "kind": "namespace",
+        "parent": {
+          "unit": "a7768b7acae7a468803663d02fe7060c115701b53688585659f2e4d396b8916a"
+        },
+        "name": "anonymous",
+        "disc": null
+      },
+      "opened": true,
+      "wide": [],
+      "local": [
+        {
+          "key": "4040404040404040404040404040404040404040404040404040404040404040",
+          "line": 8,
+          "column": 5,
+          "name": "acme::detail::(anonymous namespace)::k"
+        }
+      ]
+    },
+    {
+      "space": {
+        "kind": "namespace",
+        "parent": {
+          "unit": "fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8"
+        },
+        "name": {
+          "identifier": "detail"
+        },
+        "disc": null
+      },
+      "opened": false,
+      "wide": [],
+      "local": []
+    },
+    {
+      "space": {
+        "kind": "namespace",
+        "parent": "root",
+        "name": {
+          "identifier": "acme"
+        },
+        "disc": null
+      },
+      "opened": true,
+      "wide": [
+        {
+          "key": "1010101010101010101010101010101010101010101010101010101010101010",
+          "line": 3,
+          "column": 5,
+          "name": "acme::f(int)"
+        },
+        {
+          "key": "2020202020202020202020202020202020202020202020202020202020202020",
+          "line": 4,
+          "column": 8,
+          "name": "acme::S"
+        }
+      ],
+      "local": [
+        {
+          "key": "3030303030303030303030303030303030303030303030303030303030303030",
+          "line": 5,
+          "column": 12,
+          "name": "acme::helper()"
+        }
+      ]
+    }
+  ]
+}

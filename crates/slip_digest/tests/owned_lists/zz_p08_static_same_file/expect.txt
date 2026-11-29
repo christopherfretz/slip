@@ -1,0 +1,5 @@
+file /case/main.cpp
+  space ns opened
+    local ns::sf() 2:13
+  space ns::(anonymous) opened
+    local ns::(anonymous namespace)::af() 5:18
