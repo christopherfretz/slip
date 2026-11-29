@@ -238,14 +238,16 @@ pub(crate) fn record_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     };
     if crate::demand::definition_class(w, d) {
         // §11.9: `members-fields`, `members-virtual`, `members-other`,
-        // `bases` and `defn` are in the resolved unit `definition`
-        // (`record_definition`); here their empty forms (three empty
-        // lists, no base, a flag word with no bit set).
-        s.count(0).count(0).count(0).count(0);
+        // `bases`, virtual overrides (WP-207) and `defn` are in the
+        // resolved unit `definition` (`record_definition`); here their
+        // empty forms (four empty lists, no base, a flag word with no bit
+        // set).
+        s.count(0).count(0).count(0).count(0).count(0);
         s.flags(FlagWord::new());
     } else {
         members(w, s, d);
         bases(w, s, d, tag);
+        virtual_overrides(w, s, d, defn);
         definition_bits(s, defn);
     }
     crate::templ::templ_link(w, s, d, templ);
@@ -272,6 +274,7 @@ pub(crate) fn record_definition(w: &mut Walk<'_>, s: &mut Stream, def: DeclId) {
     bases(w, s, def, tag);
     // Their operands are this unit's operand unit's (`operands.rs`).
     crate::operands::bases(w, def);
+    virtual_overrides(w, s, def, defn);
     definition_bits(s, defn);
     crate::decl_scope::class_definition(w, s, def);
 }
@@ -598,6 +601,119 @@ fn base_spec(w: &mut Walk<'_>, s: &mut Stream, b: BaseSpec, default: Access) {
     };
     s.tag(access::row(&effective));
     s.bool(pack_expansion);
+}
+
+/// Missing implicit virtual destructor on a complete, valid, non-dependent
+/// class that has a direct base with a virtual destructor (WP-207).
+const MISSING_IMPLICIT_VIRTUAL_DTOR: Cause =
+    Cause::Unsupported("kiln/missing-implicit-virtual-dtor");
+/// A complete, valid, non-dependent class has a direct base with a virtual
+/// destructor, yet Kiln did not mark its destructor virtual or recorded no
+/// override for it (WP-207).
+const MISSING_VIRTUAL_DTOR_OVERRIDE: Cause =
+    Cause::Unsupported("kiln/missing-virtual-dtor-override");
+
+/// The virtual member functions of class `d` and what each directly
+/// overrides (`spec/digest-kinds.md` §5.5, WP-207): written after `bases`
+/// and before `defn`, for both non-template classes and instantiated
+/// specialisations.
+///
+/// One entry per virtual member function `d` declares — including those
+/// declared `virtual`, those made virtual by overriding, implicit virtual
+/// special members (destructors, assignment operators) and instantiated
+/// members — sorted by the entry's encoded bytes (which begin with the
+/// member's mapped `KeyId`). Each entry is `key` (the member's mapped
+/// `KeyId`) followed by `key*sorted` (the mapped `KeyId`s of the functions
+/// it directly overrides, from `Ast::overridden_methods`, sorted by encoded
+/// bytes and deduplicated). Keys are written with `Walk::write_key`, never
+/// `write_ref`, so listing an implicit or unreferenced member does not
+/// demand it as a derived unit (digest §2.2).
+fn virtual_overrides(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, defn: DefinitionBits) {
+    if crate::local::numbering_mode(w) {
+        s.count(0);
+        return;
+    }
+    let ast = w.ast;
+    let class = w.entity(d);
+    let mut seen: HashSet<DeclId> = HashSet::new();
+    let mut entries: Vec<Vec<u8>> = Vec::new();
+    for m in members_of(w, s, d) {
+        // Skip declarations held lexically by the class whose semantic
+        // context is not `class` (e.g. friends).
+        if ast.decls.get(m).ctx().map(|c| w.entity(c)) != Some(class) {
+            continue;
+        }
+        let e = w.entity(m);
+        if !seen.insert(e) {
+            continue;
+        }
+        if w.chain(e).iter().all(|&x| crate::units::in_failed_substitution(ast, x)) {
+            continue;
+        }
+        if !is_virtual(w, e) {
+            continue;
+        }
+        let mut entry = Stream::new();
+        w.write_key(&mut entry, e);
+        let overridden: Vec<DeclId> = ast.overridden_methods(ast.first(e)).collect();
+        let mut ov_keys: Vec<Vec<u8>> = Vec::with_capacity(overridden.len());
+        for o in overridden {
+            let mut one = Stream::new();
+            w.write_key(&mut one, o);
+            entry.absorb(one.cause());
+            ov_keys.push(one.as_bytes().to_vec());
+        }
+        ov_keys.sort();
+        ov_keys.dedup();
+        entry.count(ov_keys.len());
+        for k in &ov_keys {
+            entry.raw(k);
+        }
+        s.absorb(entry.cause());
+        entries.push(entry.as_bytes().to_vec());
+    }
+    // Fail closed if Kiln did not record an implicit virtual destructor or
+    // its override on a complete, valid, non-dependent class whose direct
+    // base has a virtual destructor.
+    let node = ast.decls.get(d);
+    if defn.contains(DefinitionBits::COMPLETE)
+        && !node.has(DeclFlags::DEPENDENT_CTX)
+        && !node.has(DeclFlags::INVALID)
+        && base_has_virtual_dtor(w, d)
+    {
+        match ast.destructor(d) {
+            None => {
+                s.indeterminate(MISSING_IMPLICIT_VIRTUAL_DTOR);
+            }
+            Some(dtor) if !ast.decls.get(dtor).has(DeclFlags::INVALID) => {
+                let e = w.entity(dtor);
+                if !is_virtual(w, e) || ast.overridden_methods(ast.first(e)).len() == 0 {
+                    s.indeterminate(MISSING_VIRTUAL_DTOR_OVERRIDE);
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    entries.sort();
+    s.count(entries.len());
+    for entry in &entries {
+        s.raw(entry);
+    }
+}
+
+/// Whether any complete, valid, non-dependent direct base of `d` has a
+/// virtual destructor.
+fn base_has_virtual_dtor(w: &Walk<'_>, d: DeclId) -> bool {
+    let ast = w.ast;
+    ast.decls.bases(d, &ast.lists).any(|b| {
+        let Some(br) = ast.types.as_record(b.ty) else { return false };
+        let Some(bdef) = ast.definition(br) else { return false };
+        let bn = ast.decls.get(bdef);
+        if bn.has(DeclFlags::INVALID) || bn.has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        ast.destructor(bdef).is_some_and(|dt| is_virtual(w, w.entity(dt)))
+    })
 }
 
 /// `defn`: `record DefinitionBits`, one flag word.
@@ -1173,7 +1289,7 @@ mod tests {
                         assert_eq!(&s.as_bytes()[..4], &[0, 0, 0, 0], "{d:?}");
                         seen.1 += 1;
                     } else {
-                        assert_eq!(&s.as_bytes()[..5], &[0, 0, 0, 0, 0], "{d:?}");
+                        assert_eq!(&s.as_bytes()[..6], &[0, 0, 0, 0, 0, 0], "{d:?}");
                         seen.0 += 1;
                     }
                 } else {
@@ -1441,5 +1557,144 @@ mod tests {
                 "loc"
             ]
         );
+    }
+
+    // WP-207: using-declarations do not override, and uninstantiated class
+    // templates write only the declaration-level virtual-overrides list.
+    #[test]
+    fn virtual_overrides_using_and_uninstantiated() {
+        let src = "
+            struct I { virtual int f() const { return 1; } virtual int h(int *) const { return 1; } };
+            struct H { int f() const { return 3; } };
+            struct UsingD : I, H { using H::f; };
+            template <class T> struct UsingDT : I, T { using T::f; };
+            UsingDT<H> udt{};
+
+            struct VBase { virtual ~VBase() {} };
+            template <class T> struct Uninst : I, VBase {
+                int f() const { return 4; }
+                virtual int g(T) const { return 5; }
+                int h(typename T::X *) const { return 6; }
+            };
+            template <class T> struct UninstDepBase : T {
+                int f() const override { return 7; }
+            };
+        ";
+        with_walk(src, |w| {
+            let ast = w.ast;
+            let vo = |w: &mut Walk<'_>, d: DeclId| {
+                let defn = w.ast.decls.record(d).expect("RecordData").defn;
+                let mut s = Stream::new();
+                virtual_overrides(w, &mut s, d, defn);
+                assert_eq!(s.cause(), None, "determinate for {d:?}");
+                s.as_bytes().to_vec()
+            };
+
+            let using_d = named(w, "UsingD", DeclKind::CXXRecord)[0];
+            assert_eq!(vo(w, using_d), &[0], "UsingD has no virtual overrides");
+            let using_dt_spec = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.record(d).is_some()
+                        && ast.spec_info(d).is_some()
+                        && ast.definition(d) == Some(d)
+                })
+                .expect("UsingDT<H>");
+            assert_eq!(vo(w, using_dt_spec), &[0], "UsingDT<H> has no virtual overrides");
+
+            let uninst = named(w, "Uninst", DeclKind::CXXRecord)[0];
+            assert_eq!(ast.destructor(uninst), None, "Kiln declares no implicit dtor on pattern");
+            let uninst_virt: Vec<(&str, usize)> = ast
+                .members(uninst)
+                .filter_map(|m| {
+                    let e = w.entity(m);
+                    is_virtual(w, e).then(|| {
+                        let name = match ast.names.view(ast.decls.get(e).name()) {
+                            slip_kiln::kiln::ast::names::DeclNameView::Identifier(sym) => {
+                                ast.symbols().as_str(sym)
+                            }
+                            _ => "?",
+                        };
+                        (name, ast.overridden_methods(ast.first(e)).len())
+                    })
+                })
+                .collect();
+            assert_eq!(
+                uninst_virt,
+                vec![("f", 1), ("g", 0)],
+                "Uninst pattern: non-dependent override f (1), explicit virtual g (0); \
+                 dependent-sig h is not virtual and no implicit dtor is declared"
+            );
+            let uninst_dep = named(w, "UninstDepBase", DeclKind::CXXRecord)[0];
+            assert_eq!(
+                vo(w, uninst_dep),
+                &[0],
+                "UninstDepBase: deferred `override` against dependent base is not virtual on pattern"
+            );
+        });
+    }
+
+    // WP-207: both outer member keys and inner override keys are strictly
+    // sorted, and inner override keys are independent of base-class order.
+    #[test]
+    fn virtual_overrides_sorting_and_base_order() {
+        let src = "
+            struct I { virtual int f() const { return 1; } };
+            struct I2 { virtual int f() const { return 2; } };
+            struct Multi : I, I2 {
+                int f() const override { return 8; }
+                virtual int a() const { return 9; }
+            };
+            struct MultiRev : I2, I {
+                int f() const override { return 8; }
+            };
+        ";
+        with_walk(src, |w| {
+            let vo = |w: &mut Walk<'_>, d: DeclId| {
+                let defn = w.ast.decls.record(d).expect("RecordData").defn;
+                let mut s = Stream::new();
+                virtual_overrides(w, &mut s, d, defn);
+                assert_eq!(s.cause(), None, "determinate for {d:?}");
+                s.as_bytes().to_vec()
+            };
+
+            let multi = named(w, "Multi", DeclKind::CXXRecord)[0];
+            let bytes = vo(w, multi);
+            assert_eq!(bytes[0], 2, "Multi has 2 virtual entries");
+            let mut pos = 1;
+            let mut member_keys: Vec<[u8; 32]> = Vec::new();
+            let mut multi_f_overrides: Vec<[u8; 32]> = Vec::new();
+            for _ in 0..2 {
+                let mk: [u8; 32] = bytes[pos..pos + 32].try_into().unwrap();
+                pos += 32;
+                let ov_count = bytes[pos] as usize;
+                pos += 1;
+                let mut ov_keys: Vec<[u8; 32]> = Vec::new();
+                for _ in 0..ov_count {
+                    let ok: [u8; 32] = bytes[pos..pos + 32].try_into().unwrap();
+                    pos += 32;
+                    ov_keys.push(ok);
+                }
+                if ov_count == 2 {
+                    assert!(ov_keys[0] < ov_keys[1], "inner override keys must be sorted");
+                    multi_f_overrides = ov_keys;
+                }
+                member_keys.push(mk);
+            }
+            assert_eq!(pos, bytes.len());
+            assert!(member_keys[0] < member_keys[1], "outer member keys must be sorted");
+
+            let multi_rev = named(w, "MultiRev", DeclKind::CXXRecord)[0];
+            let rev_bytes = vo(w, multi_rev);
+            assert_eq!(rev_bytes[0], 1, "MultiRev has 1 virtual entry");
+            assert_eq!(rev_bytes[33], 2, "MultiRev::f overrides 2 base methods");
+            let rev_overrides: Vec<[u8; 32]> =
+                vec![rev_bytes[34..66].try_into().unwrap(), rev_bytes[66..98].try_into().unwrap()];
+            assert_eq!(
+                rev_overrides, multi_f_overrides,
+                "inner override keys are sorted identically regardless of base-class order"
+            );
+        });
     }
 }

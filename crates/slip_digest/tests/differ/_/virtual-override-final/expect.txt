@@ -1,0 +1,2 @@
+# WP-207: `final` virtual member changes key and starts overriding `I::g`.
+derived-changed VS<n::S>::<definition>
