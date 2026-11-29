@@ -395,6 +395,10 @@ struct OpWalker<'a, 'u> {
     /// Operator kind recorded for each pattern token start in Phase 1 (used
     /// when reporting an unmatched `SpecRef` row fail-closed).
     pattern_kinds: HashMap<Loc, OperatorKind>,
+    /// Operator token starts of the Phase 1 built-in entries of a Kiln
+    /// §18.13.1 no-row form (WP-191 fix round 2 SF-3: a non-dependent copy
+    /// of one in Phase 2 is a duplicate, not a missing row).
+    phase1_no_row_builtins: HashSet<Loc>,
     /// Specialization currently being walked (phase 2), or `None` in phase 1
     /// (written non-instantiated declarations and template patterns).
     current_spec: Option<DeclId>,
@@ -611,6 +615,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             matched_spec_ids: HashSet::new(),
             matched_spec_unplaceable: HashSet::new(),
             pattern_kinds: HashMap::new(),
+            phase1_no_row_builtins: HashSet::new(),
             current_spec: None,
             pending_insts: Vec::new(),
             begin_memo: FxHashMap::default(),
@@ -2086,19 +2091,37 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 // emitted in Phase 1.
                 return;
             }
-            // WP-191 MF2: Kiln records `SPEC_BUILTIN` at this pin (`fd3b10ed0`);
-            // never synthesize a `Known` / `Builtin` fact from the walk alone
-            // when no Kiln row matches (e.g. a fold's inner combinations built
-            // at `...` with a pack element's extent).
-            (
-                self.token_span(op_loc),
-                OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
-                AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-            )
+            if is_kiln_no_builtin_row_form(ast, e, operands) {
+                // WP-191 fix round 2 SF-3: a §18.13.1 no-row form (`enum =
+                // enum`, `int = class`, `ptr[enum]`, `&C::m`) has no Kiln row
+                // in Phase 2 either, and never runs ADL or selects an
+                // operator function. A non-dependent copy of a Phase 1 entry
+                // (Kiln §21.2 `unshare_temporaries`, `a = (mk(), lib::e2)`)
+                // is a duplicate; a rebuilt dependent one (`i = c` with `int
+                // i` and `C c` dependent) is accepted as Phase 1 accepts it.
+                if self.phase1_no_row_builtins.contains(&op_loc) {
+                    return;
+                }
+                (self.token_span(op_loc), OperatorCallee::Builtin, walk_assoc)
+            } else {
+                // WP-191 MF2: Kiln records `SPEC_BUILTIN` at this pin
+                // (`fd3b10ed0`); never synthesize a `Known` / `Builtin` fact
+                // from the walk alone when no Kiln row matches (e.g. a fold's
+                // inner combinations built at `...` with a pack element's
+                // extent).
+                (
+                    self.token_span(op_loc),
+                    OperatorCallee::Unknown(CAUSE_NO_KILN_ROW),
+                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                )
+            }
         } else if is_kiln_no_builtin_row_form(ast, e, operands) {
             // Phase 1: Kiln §18.13.1 intentionally records no `REF_BUILTIN`
             // entry for non-overloadable built-in forms (`enum = enum`,
-            // `ptr[enum]`, `&C::m`).
+            // `int = class`, `ptr[enum]`, `&C::m`). None of them runs ADL or
+            // can select an operator function, so the walk's set is never
+            // consulted by lookup (see the spec's audit, WP-191 fix round 2).
+            self.phase1_no_row_builtins.insert(op_loc);
             (self.token_span(op_loc), OperatorCallee::Builtin, walk_assoc)
         } else {
             // Phase 1: Kiln §18.13.1 promises `REF_BUILTIN` for every other

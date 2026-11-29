@@ -4426,3 +4426,92 @@ task x2 = cot(d::Aw{});
         });
     }
 }
+/// The member-only operators `=`, `[]`, `()` (including a surrogate call) and
+/// `->` on a class operand, in both phases: no non-member candidates exist
+/// (clang rejects a namespace-scope `operator=`, `[]`, `()` or `->`), so no
+/// ADL runs, and the walk's set stays `Known` where a Kiln row backs the
+/// entry: a member row (`how=member`, no set) or a `REF_BUILTIN` /
+/// `SPEC_BUILTIN` row for the built-in `cp[0]`. `i = ci` (an `int` left
+/// operand, clang's DR507 path) is a §18.13.1 no-row form in both phases.
+#[test]
+fn wp191_fr2_mfa_member_only_operators_stay_known() {
+    let src = r"
+namespace n { struct S { int v; S& operator=(const S&) = default; int operator[](int) const { return 1; } int operator()(int) const { return 2; } S* operator->() { return this; } };
+  struct CP { operator const int*() const { return nullptr; } };
+  int fn(int x) { return x; }
+  struct Sur { using F = int (*)(int); operator F() const { return fn; } };
+  struct CI { operator int() const { return 1; } }; }
+n::S a, b;
+int t() { a = b; n::CP cp; n::Sur sur; n::CI ci; int i = 0; i = ci; return a[0] + a(1) + a->v + cp[0] + sur(3) + i; }
+template <class T, class P, class U, class C> int tm(T x, T y, P p, U s, C c) { x = y; int i = 0; i = c; return x[0] + x(1) + x->v + p[0] + s(3) + i; }
+int tm1 = tm(n::S{}, n::S{}, n::CP{}, n::Sur{}, n::CI{});
+";
+    with_unit("wp191_fr2_mfa_member_only_operators_stay_known", src, |u| {
+        let n = find_ns(u, "n");
+        for phase2 in [false, true] {
+            let ops: Vec<_> = operator_exprs(u)
+                .into_iter()
+                .filter(|o| o.spec.is_some() == phase2)
+                .filter(|o| ["=", "[", "(", "->"].contains(&span_text(u, src, o.op_range)))
+                .filter(|o| !matches!(o.callee, OperatorCallee::Dependent))
+                .collect();
+            // `=` (member), `=` (int = class), `[`, `(`, `->`, `[` (built-in),
+            // `(` (surrogate).
+            assert_eq!(ops.len(), 7, "phase2={phase2}: {ops:#?}");
+            let mut builtins = 0;
+            for op in &ops {
+                match op.callee {
+                    OperatorCallee::Function { how: Lookup::Member, .. } => {}
+                    OperatorCallee::Builtin => builtins += 1,
+                    ref other => panic!("phase2={phase2}: {other:?} in {op:#?}"),
+                }
+                assert!(
+                    op.assoc.as_known().is_some_and(|a| a.namespaces.contains(&n)),
+                    "phase2={phase2}: member-only operator stays Known: {op:#?}"
+                );
+            }
+            assert_eq!(builtins, 2, "phase2={phase2}: `cp[0]` and `i = ci`");
+        }
+    });
+}
+
+/// SF-3: a §18.13.1 no-row form in Phase 2. `a = (mk(), lib::e2)` in `ut<int>`
+/// is a non-dependent copy (Kiln §21.2 `unshare_temporaries`, `K` has a
+/// destructor) of the Phase 1 entry: no second entry and no `Unknown`. The
+/// rebuilt dependent `i = c` (`int i`, `C c`) is `Builtin` with the member-only
+/// walk set, as in Phase 1.
+#[test]
+fn wp191_fr2_sf3_phase2_no_row_forms() {
+    let src = r"
+namespace lib { struct A { int v; }; bool operator==(A, A) { return true; } enum E { e1, e2 }; }
+struct K { ~K() {} };
+K mk();
+template <class T> void ut(T) { lib::E a = lib::e1; a = (mk(), lib::e2); lib::A x{}; bool b = (mk(), x) == x; (void)b; }
+template void ut<int>(int);
+struct C { operator int() const { return 1; } };
+template <class T> int da(T c) { int i = 0; i = c; return i; }
+int da1 = da(C{});
+";
+    with_unit("wp191_fr2_sf3_phase2_no_row_forms", src, |u| {
+        let all = operator_exprs(u);
+        let unknown: Vec<_> =
+            all.iter().filter(|o| matches!(o.callee, OperatorCallee::Unknown(_))).collect();
+        assert!(unknown.is_empty(), "no Unknown entries: {unknown:#?}");
+        let eqs = walked_with_text(u, src, "=");
+        let enum_assign: Vec<_> = eqs
+            .iter()
+            .filter(|o| span_text(u, src, o.expr_range) == "a = (mk(), lib::e2)")
+            .collect();
+        assert_eq!(enum_assign.len(), 1, "one entry (Phase 1) for the enum `=`: {enum_assign:#?}");
+        assert_eq!(enum_assign[0].spec, None);
+        assert_eq!(enum_assign[0].callee, OperatorCallee::Builtin);
+        let c_rec = find_decl(u, DeclKind::CXXRecord, "C");
+        let int_assign: Vec<_> = eqs
+            .iter()
+            .filter(|o| o.spec.is_some() && span_text(u, src, o.expr_range) == "i = c")
+            .collect();
+        assert_eq!(int_assign.len(), 1, "{int_assign:#?}");
+        assert_eq!(int_assign[0].callee, OperatorCallee::Builtin);
+        assert!(int_assign[0].assoc.as_known().is_some_and(|a| a.classes.contains(&c_rec)));
+    });
+}
