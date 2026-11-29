@@ -5166,6 +5166,10 @@ fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
 ///    read-only stayer in `dep.h` loses it) -> `VerdictKind::Verified` with
 ///    `pattern_accepted` note.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end WA1 read-only, owned-pinned, and honest moving-member verify_job cases"
+)]
 fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
     // (1) Read-only source member (WA1 `a2.cpp` shape) -> Mismatch.
     {

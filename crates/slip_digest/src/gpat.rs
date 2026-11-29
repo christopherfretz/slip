@@ -668,18 +668,20 @@ impl RuleScope {
                 continue;
             }
             let (mapped, mapped_cause) = w.mapped_res(e);
-            if in_dest && mapped && mapped_cause.is_none() {
-                if let KeyRes::Key { id, cause: None, .. } = w.key(e)
-                    && let ProbeKey::Key(unmapped) = w.probe_u(e)
-                    && unmapped != id
-                {
-                    moved_candidates.insert(id);
-                }
+            if in_dest
+                && mapped
+                && mapped_cause.is_none()
+                && let KeyRes::Key { id, cause: None, .. } = w.key(e)
+                && let ProbeKey::Key(unmapped) = w.probe_u(e)
+                && unmapped != id
+            {
+                moved_candidates.insert(id);
             }
-            if in_source && (!in_dest || !mapped) {
-                if let KeyRes::Key { id, cause: None, .. } = w.key(e) {
-                    unmoved_source.insert(id);
-                }
+            if in_source
+                && (!in_dest || !mapped)
+                && let KeyRes::Key { id, cause: None, .. } = w.key(e)
+            {
+                unmoved_source.insert(id);
             }
         }
         let mut moved: Vec<Digest> =
@@ -1256,6 +1258,10 @@ mod tests {
     /// - Admit enums
     /// - Check only the first operand
     #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "table-driven Option 2 qualifying and adversarial non-qualifying type cases"
+    )]
     fn opt2_predicate_qualifying_and_adversarial_non_qualifying() {
         let header = r"
             enum E { E0 = 0 };
@@ -1576,27 +1582,31 @@ mod tests {
 
             let entries: [(u8, WrittenRefId); 2] = [(0, e0), (1, e1)];
 
-            // Case 1: slot 0 has the same row [r_a], slot 1 differs ([r_a] vs [r_b]).
+            // Case 1: slot 0 has the same row [first_row], slot 1 differs ([first_row] vs [second_row]).
             // Mutant X7 (`entries.iter().take(1)`) ignores slot 1 and makes these equal!
-            let r_a: SpecRefId = s0_all[0];
-            let r_b: SpecRefId = s0_all[1];
-            let map_aa: HashMap<WrittenRefId, Vec<SpecRefId>> =
-                HashMap::from([(e0, vec![r_a]), (e1, vec![r_a])]);
-            let map_ab: HashMap<WrittenRefId, Vec<SpecRefId>> =
-                HashMap::from([(e0, vec![r_a]), (e1, vec![r_b])]);
-            let (sel_aa, rows_aa) = super::encode_sel_rows(&mut w, &entries, &map_aa).unwrap();
-            let (sel_ab, rows_ab) = super::encode_sel_rows(&mut w, &entries, &map_ab).unwrap();
-            assert_eq!(rows_aa, 2, "both slot 0 and slot 1 rows must be counted");
-            assert_eq!(rows_ab, 2, "both slot 0 and slot 1 rows must be counted");
-            assert_ne!(sel_aa, sel_ab, "differing rows in binary-fold slot 1 MUST change sel");
+            let first_row: SpecRefId = s0_all[0];
+            let second_row: SpecRefId = s0_all[1];
+            let same_both: HashMap<WrittenRefId, Vec<SpecRefId>> =
+                HashMap::from([(e0, vec![first_row]), (e1, vec![first_row])]);
+            let diff_slot1: HashMap<WrittenRefId, Vec<SpecRefId>> =
+                HashMap::from([(e0, vec![first_row]), (e1, vec![second_row])]);
+            let (sel_same, count_same) =
+                super::encode_sel_rows(&mut w, &entries, &same_both).unwrap();
+            let (sel_diff, count_diff) =
+                super::encode_sel_rows(&mut w, &entries, &diff_slot1).unwrap();
+            assert_eq!(count_same, 2, "both slot 0 and slot 1 rows must be counted");
+            assert_eq!(count_diff, 2, "both slot 0 and slot 1 rows must be counted");
+            assert_ne!(sel_same, sel_diff, "differing rows in binary-fold slot 1 MUST change sel");
 
-            // Case 2: swap across slots: (slot 0 -> r_a, slot 1 -> r_b) vs (slot 0 -> r_b, slot 1 -> r_a).
+            // Case 2: swap across slots: (slot 0 -> first_row, slot 1 -> second_row) vs
+            // (slot 0 -> second_row, slot 1 -> first_row).
             // Omitting `slot` from `encode_one_sel_row` makes these identical after sorting!
-            let map_ba: HashMap<WrittenRefId, Vec<SpecRefId>> =
-                HashMap::from([(e0, vec![r_b]), (e1, vec![r_a])]);
-            let (sel_ba, _) = super::encode_sel_rows(&mut w, &entries, &map_ba).unwrap();
+            let swapped_slots: HashMap<WrittenRefId, Vec<SpecRefId>> =
+                HashMap::from([(e0, vec![second_row]), (e1, vec![first_row])]);
+            let (sel_swapped, _) =
+                super::encode_sel_rows(&mut w, &entries, &swapped_slots).unwrap();
             assert_ne!(
-                sel_ab, sel_ba,
+                sel_diff, sel_swapped,
                 "swapping selections across binary-fold slots 0 and 1 MUST change sel"
             );
         })
