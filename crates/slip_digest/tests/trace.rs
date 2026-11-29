@@ -56,6 +56,7 @@ fn options(rules: &RuleTable) -> Options<'_> {
         detail: Detail::All,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     }
 }

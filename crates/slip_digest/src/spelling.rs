@@ -384,7 +384,11 @@ fn takes_part(role: Role) -> bool {
         | Role::Concept
         | Role::Designator
         // The qualified declarator-id of a redeclaration (Kiln WP-1932).
-        | Role::Redecl => true,
+        | Role::Redecl
+        // A written label use (`goto l`, `&&l`, `asm goto`; Kiln WP-3688).
+        // A label is a local entity (no key), so any spelled-entity obligation
+        // pointing at a label use fails closed.
+        | Role::Label => true,
         // Left out at the boundary (`slip_kiln::written::left_out`, WP-163):
         // an operator token and a ud-suffix (Kiln WP-2820 F1), which Kiln
         // did not record at `4a83f6e3c`; never given, so never reached here.
@@ -793,6 +797,7 @@ fn collisions(
         detail: Detail::None,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     crate::walk::run_with(input, &options, |w, written, output| {
@@ -841,8 +846,12 @@ mod tests {
             Role::SpecTarget,
             Role::Concept,
             Role::Designator,
+            Role::Redecl,
+            Role::Label,
         ];
         assert!(all.iter().all(|&r| takes_part(r)));
+        assert!(!takes_part(Role::Operator));
+        assert!(!takes_part(Role::UdSuffix));
     }
 
     // Digest §3.4, §12: a part's key (a resolved or `default_argument`
@@ -887,6 +896,7 @@ mod tests {
                     detail: Detail::None,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
