@@ -7,5 +7,3 @@ added acme::G::v
 added acme::G
 added acme
 added user(acme::G *)
-# WP-180 fix round 2 (WA1-WA3): interim indeterminate <order> from #ifdef POST/#ifdef B reading owned macro.
-indeterminate <order>

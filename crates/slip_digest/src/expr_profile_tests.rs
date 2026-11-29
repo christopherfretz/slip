@@ -91,7 +91,7 @@ pub(crate) fn each_input(dir: &Path, mut f: impl FnMut(&Input<'_>)) {
             include: &[""],
             std: &std,
         };
-        let extra = slip_kiln::snippet::Extra { args: &args, target };
+        let extra = slip_kiln::snippet::Extra { args: &args, target, ..Default::default() };
         slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
             let path = |_| Vec::new();
             let input = Input {

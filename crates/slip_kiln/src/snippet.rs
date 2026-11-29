@@ -55,7 +55,9 @@
 //! - **No predefined macros**: the predefines buffer is empty (`kiln` reads
 //!   it from its resource directory), so `__cplusplus`, `__x86_64__`,
 //!   `__aarch64__`, `__GNUC__` and the rest are not defined, whatever the
-//!   arguments and the target. The builtin macros the preprocessor
+//!   arguments and the target. `<built-in>` holds only
+//!   [`Extra::defines`] and [`Extra::undefines`], as `-D` / `-U` would
+//!   write them. The builtin macros the preprocessor
 //!   defines itself (`__FILE__`, `__LINE__`, `__COUNTER__`,
 //!   `__has_include`, `__FLT_EVAL_METHOD__`, …) are.
 //! - **No header search**: includes resolve only among the snippet's files
@@ -275,6 +277,17 @@ pub struct Extra<'a> {
     /// A target triple Kiln's driver knows; `None` is
     /// `x86_64-unknown-linux-gnu`.
     pub target: Option<&'a str>,
+    /// Command-line macros, each as `-D` spells its value (`NAME`, which
+    /// is `NAME 1`, or `NAME=VALUE`): `PpOptions::defines`, so they are
+    /// made in `<built-in>` after its (empty) predefines, as `kiln -D`
+    /// makes them. `-D` itself stays refused among [`Extra::args`]: a
+    /// test that wants a macro of its own writes `#define`; these are for
+    /// a test that needs a macro no file of the snippet makes (a build's
+    /// configuration switch).
+    pub defines: &'a [&'a str],
+    /// Command-line `-U NAME`s (`PpOptions::undefines`), after
+    /// [`Extra::defines`].
+    pub undefines: &'a [&'a str],
 }
 
 /// Parses `snippet` for x86-64 Linux and calls `f` when the AST is final
@@ -606,6 +619,9 @@ struct Language {
     args: Args,
     std: LangStd,
     target: DriverTarget,
+    /// [`Extra::defines`] and [`Extra::undefines`].
+    defines: Vec<(String, Option<String>)>,
+    undefines: Vec<String>,
 }
 
 impl Language {
@@ -691,7 +707,30 @@ impl Language {
                  written (`Args::{field}`), and a snippet's files are its only input"
             ));
         }
-        Ok(Language { line, args, std: lang, target })
+        let ident = |n: &str| {
+            let mut c = n.chars();
+            c.next().is_some_and(|f| f == '_' || f.is_ascii_alphabetic())
+                && c.all(|x| x == '_' || x.is_ascii_alphanumeric())
+        };
+        let mut defines = Vec::with_capacity(extra.defines.len());
+        for &d in extra.defines {
+            let (name, value) = match d.split_once('=') {
+                Some((n, v)) => (n, Some(v.to_owned())),
+                None => (d, None),
+            };
+            if !ident(name) {
+                return Err(format!("define `{d}`: `{name}` is not an identifier"));
+            }
+            defines.push((name.to_owned(), value));
+        }
+        let mut undefines = Vec::with_capacity(extra.undefines.len());
+        for &u in extra.undefines {
+            if !ident(u) {
+                return Err(format!("undefine `{u}` is not an identifier"));
+            }
+            undefines.push(u.to_owned());
+        }
+        Ok(Language { line, args, std: lang, target, defines, undefines })
     }
 
     fn x86(&self) -> bool {
@@ -801,6 +840,8 @@ impl Language {
         o.main_is_header = false;
         o.meta_hint = None;
         o.predefines = String::new();
+        o.defines.clone_from(&self.defines);
+        o.undefines.clone_from(&self.undefines);
         o.parser_pragmas = true;
         o.preprocessed_output = false;
         if std.cxx20() {
@@ -1575,7 +1616,7 @@ mod tests {
         target: Option<&str>,
     ) -> Result<(u32, String), String> {
         let files = [("main.cpp", text)];
-        parse_with(&one(&files, std), &Extra { args, target }, |p| {
+        parse_with(&one(&files, std), &Extra { args, target, ..Default::default() }, |p| {
             (p.errors, p.diagnostics.clone())
         })
     }
@@ -1908,7 +1949,9 @@ mod tests {
     // `-ffp-eval-method=`'s `__FLT_EVAL_METHOD__`.
     #[test]
     fn wp038_fields_set_by_hand() {
-        let lang = |args: &[&str], target| Language::new("c++20", &Extra { args, target }).unwrap();
+        let lang = |args: &[&str], target| {
+            Language::new("c++20", &Extra { args, target, ..Default::default() }).unwrap()
+        };
         assert!(!lang(&[], None).parse_options().complex_promoted);
         assert!(lang(&["-fcomplex-arithmetic=promoted"], None).parse_options().complex_promoted);
         assert!(!lang(&["-fcomplex-arithmetic=basic"], None).parse_options().complex_promoted);
@@ -1981,7 +2024,11 @@ mod tests {
                 )
             })
             .collect();
-        let extra = Extra { args: &["-fcontracts", "-frounding-math"], target: Some("aarch64") };
+        let extra = Extra {
+            args: &["-fcontracts", "-frounding-math"],
+            target: Some("aarch64"),
+            ..Default::default()
+        };
         let digest = |text: &str| {
             let files = [("main.cpp", text)];
             parse_with(&one(&files, "c++23"), &extra, |p| {
@@ -2014,12 +2061,41 @@ mod tests {
         }
     }
 
+    // WP-180 fix round 3 (SF-C4): `Extra::defines` / `Extra::undefines`
+    // are `-D` / `-U`: made in `<built-in>`, `NAME` is `NAME 1`, the
+    // undefines after the defines; a name that is no identifier is
+    // refused, and `-D` stays refused among the arguments.
+    #[test]
+    fn wp180_defines_are_command_line_macros() {
+        let text = "#if X == 1 && Y == 7 && !defined(Z)\nint ok;\n#else\n#error wrong\n#endif\n";
+        let files = [("main.cpp", text)];
+        let extra = Extra { defines: &["X", "Y=7", "Z"], undefines: &["Z"], ..Default::default() };
+        let got = parse_with(&one(&files, "c++20"), &extra, |p| {
+            let builtin = p.inclusions().stream.events.iter().any(|e| {
+                e.ctx == crate::inclusions::PpCtx::Builtin
+                    && matches!(e.kind, crate::inclusions::PpEventKind::Define { .. })
+            });
+            (p.errors, p.diagnostics.clone(), builtin)
+        })
+        .unwrap();
+        assert_eq!((got.0, got.2), (0, true), "{}", got.1);
+        let wrong = parse_with(&one(&files, "c++20"), &Extra::default(), |p| p.errors).unwrap();
+        assert!(wrong > 0, "without the defines the `#error` is reached");
+        for (d, u) in [(&["1X"][..], &[][..]), (&["X-Y=1"][..], &[][..]), (&[][..], &["Y=1"][..])] {
+            let extra = Extra { defines: d, undefines: u, ..Default::default() };
+            assert!(Language::new("c++20", &extra).is_err(), "{d:?} {u:?}");
+        }
+        let extra = Extra { args: &["-DX=1"], ..Default::default() };
+        assert!(Language::new("c++20", &extra).is_err());
+    }
+
     // WP-173 fix round 1 (item 2, kills M2 & M4): `snippet` keeps
     // `static_init_facts` off in `Language::parse_options` and refuses
     // `-fkiln-static-init-facts` through `io_change`.
     #[test]
     fn wp173_snippet_static_init_facts_is_off_and_flag_refused() {
-        let extra = Extra { args: &["-fkiln-static-init-facts"], target: None };
+        let extra =
+            Extra { args: &["-fkiln-static-init-facts"], target: None, ..Default::default() };
         let Err(err) = Language::new("c++20", &extra) else {
             panic!("-fkiln-static-init-facts must be refused by io_change");
         };

@@ -76,7 +76,7 @@ impl Source {
         let snippet =
             Snippet { files: &files, main: &self.main, include: &include, std: &self.std };
         let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
-        let extra = Extra { args: &args, target: self.target.as_deref() };
+        let extra = Extra { args: &args, target: self.target.as_deref(), ..Default::default() };
         f(&snippet, &extra)
     }
 

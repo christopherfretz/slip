@@ -1264,22 +1264,32 @@ impl Walk<'_> {
         }
     }
 
-    /// WP-180 fix round 2 (WA1, WA2, WA3): in every instance whose site is on
-    /// a read-only chain, and in every instance of a read-only file, a skipped
-    /// group whose condition — or an earlier branch of the same conditional —
-    /// read a macro definition located in a non-read-only file (or was cleared
-    /// by a non-read-only `#undef` / `pop_macro` of a non-owned macro) makes
-    /// `<order>` indeterminate with `ownership/skipped-group-reads-owned-macro`.
+    /// WP-180 fix rounds 2 and 3 (WA1, WA2, WA3, WA-C1, WA-C2): in every
+    /// instance whose site is on a read-only chain, and in every instance of
+    /// a read-only file, a skipped group whose condition — or an earlier
+    /// branch of the same conditional — read an owned or influenced macro
+    /// definition, or tested an undefined name an owned `#undef` /
+    /// `pop_macro` cleared ([`crate::macro_walk`]), makes `<order>`
+    /// indeterminate with `ownership/skipped-group-reads-owned-macro`.
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
         row_sites: &[SiteChain],
         tainted: &HashMap<FileId, Option<FileId>>,
     ) {
+        let mut walk: Option<Vec<u8>> = None;
         let mut opener: Option<Loc> = None;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
-                if self.cond_reads_owned_macro(&cond.read_def_files, &cond.read_undefs, None) {
+                if self.skipped_hit(
+                    &mut walk,
+                    inc,
+                    row_sites,
+                    tainted,
+                    cond.cond,
+                    &cond.read_def_files,
+                    None,
+                ) {
                     opener = Some(cond.hash);
                     break;
                 }
@@ -1304,9 +1314,13 @@ impl Walk<'_> {
                     // non-owned macro) in the same condition still triggers.
                     let exempt_self =
                         if cond.reads_earlier_self && row_tainted { row.file } else { None };
-                    if self.cond_reads_owned_macro(
+                    if self.skipped_hit(
+                        &mut walk,
+                        inc,
+                        row_sites,
+                        tainted,
+                        cond.cond,
                         &cond.read_def_files,
-                        &cond.read_undefs,
                         exempt_self,
                     ) {
                         opener = Some(cond.hash);
@@ -1320,7 +1334,15 @@ impl Walk<'_> {
                 let is_ro_file = ic.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
                 let on_ro_chain = self.import_site_is_ro(ic.import_at, tainted);
                 if (is_ro_file || on_ro_chain)
-                    && self.cond_reads_owned_macro(&ic.read_def_files, &ic.read_undefs, None)
+                    && self.skipped_hit(
+                        &mut walk,
+                        inc,
+                        row_sites,
+                        tainted,
+                        ic.cond,
+                        &ic.read_def_files,
+                        None,
+                    )
                 {
                     opener = Some(ic.hash);
                     break;
@@ -1333,24 +1355,80 @@ impl Walk<'_> {
         }
     }
 
-    /// Whether a skipped conditional read a macro defined in a non-read-only
-    /// file (other than `exempt_self`), or read an undefined macro most
-    /// recently cleared by a non-read-only `#undef` / `pop_macro` that ended a
-    /// read-only / command-line / predefined macro.
-    fn cond_reads_owned_macro(
+    /// Whether skipped conditional `cond` (on a read-only chain or in a
+    /// read-only file) read an owned or influenced macro: a definition its
+    /// own condition read lies in a non-read-only file other than
+    /// `exempt_self`, or the TU-order walk ([`crate::macro_walk`], run once
+    /// on the first question) says it or an earlier branch read an owned
+    /// or influenced definition or a cleared name. A stream that could
+    /// not be ordered answers yes (fail closed).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the walk's inputs, computed once in init_inclusions"
+    )]
+    fn skipped_hit(
         &mut self,
+        walk: &mut Option<Vec<u8>>,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+        cond: u32,
         read_def_files: &[FileId],
-        read_undefs: &[slip_kiln::inclusions::SkippedUndefRead],
         exempt_self: Option<FileId>,
     ) -> bool {
-        let def_hit = read_def_files
+        if read_def_files
             .iter()
-            .any(|&df| self.file_class(df) != Class::ReadOnly && exempt_self != Some(df));
-        let undef_hit = read_undefs.iter().any(|u| {
-            self.file_class(u.undef_file) != Class::ReadOnly
-                && u.ended_file.is_none_or(|ef| self.file_class(ef) == Class::ReadOnly)
-        });
-        def_hit || undef_hit
+            .any(|&df| self.file_class(df) != Class::ReadOnly && exempt_self != Some(df))
+        {
+            return true;
+        }
+        if cond == slip_kiln::inclusions::NO_COND {
+            return false;
+        }
+        if inc.stream.unordered {
+            return true;
+        }
+        let res = match walk {
+            Some(r) => r,
+            None => walk.insert(self.run_macro_walk(inc, row_sites, tainted)),
+        };
+        let bits = res.get(cond as usize).copied().unwrap_or(0);
+        if bits & crate::macro_walk::EVALUATED == 0 {
+            return false;
+        }
+        let want = if exempt_self.is_some() {
+            crate::macro_walk::HIT_EXEMPT
+        } else {
+            crate::macro_walk::HIT
+        };
+        bits & want != 0
+    }
+
+    /// Runs [`crate::macro_walk::run`] over the translation unit's stream.
+    fn run_macro_walk(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> Vec<u8> {
+        let row_ro: Vec<bool> = inc
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                matches!(row_sites.get(i), Some(SiteChain::ReadOnly(_)))
+                    || row.file.is_some_and(|f| {
+                        tainted.contains_key(&f) || self.file_class(f) == Class::ReadOnly
+                    })
+            })
+            .collect();
+        let main_ro = inc
+            .main_file
+            .is_some_and(|m| tainted.contains_key(&m) || self.file_class(m) == Class::ReadOnly);
+        let mut file_nonro = |f: FileId| self.file_class(f) != Class::ReadOnly;
+        let mut classes =
+            crate::macro_walk::Classes { file_nonro: &mut file_nonro, row_ro: &row_ro, main_ro };
+        crate::macro_walk::run(&inc.stream, &mut classes)
     }
 
     /// Whether an import site `import_at` lies on a read-only chain or in a

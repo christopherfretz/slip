@@ -200,7 +200,7 @@ fn records_of(source: &str, rules: &RuleTable) -> Vec<slip_digest::records::Reco
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (r, errors) = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -1690,4 +1690,65 @@ fn wp150_stage2_verify_task_store_switch_clears_cache() {
         "store switch must clear published cache and publish blob into store B"
     );
     assert!(store_b.read_blob(&blob_id).unwrap().is_some());
+}
+
+/// WP-180 fix round 3 (review C, cross-translation-unit form of WA-C1):
+/// the owned header `own/user_types.h` (guard `Y_H`) is owned in `u0`
+/// (no dependency) and read-only-skipped in `u1`, where read-only
+/// `dep/dep.h` includes it under a condition on the owned guard, either
+/// directly (`#ifndef Y_H`, the external guard of rule (2)) or laundered
+/// through a read-only macro it defines under `#ifdef Y_H`
+/// (`DEP_SKIP_Y`, influenced: `spec/verify.md` §2.1 rule (2)). Both
+/// observer orders: the run is never `Verified`.
+fn wp180_fr3_cross(
+    observers: &'static [(&'static str, &'static [&'static str])],
+    ext: bool,
+) -> Shape<'static> {
+    let pre_types =
+        "#ifndef Y_H\n#define Y_H\nnamespace old { struct UserData { int v; }; }\n#endif\n";
+    let post_types =
+        "#ifndef Y_H\n#define Y_H\nnamespace fresh { struct UserData { int v; }; }\n#endif\n";
+    let dep: &'static str = if ext {
+        "#ifndef Y_H\n#include \"../own/user_types.h\"\n#endif\nnamespace old { void consume(int); }\n"
+    } else {
+        "#ifdef Y_H\n#define DEP_SKIP_Y 1\n#endif\n#ifndef DEP_SKIP_Y\n#include \"../own/user_types.h\"\n#endif\nnamespace old { void consume(int); }\n"
+    };
+    let pre: &'static [(&str, &str)] = Box::leak(Box::new([
+        ("own/user_types.h", pre_types),
+        ("dep/dep.h", dep),
+        ("u0.cpp", "#include \"own/user_types.h\"\nint user0(old::UserData* p) { return p->v; }\n"),
+        (
+            "u1.cpp",
+            "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nint user1(old::UserData* p) { return p->v; }\n",
+        ),
+    ]));
+    let post: &'static [(&str, &str)] = Box::leak(Box::new([
+        ("own/user_types.h", post_types),
+        (
+            "u0.cpp",
+            "#include \"own/user_types.h\"\nint user0(fresh::UserData* p) { return p->v; }\n",
+        ),
+        (
+            "u1.cpp",
+            "#include \"own/user_types.h\"\n#include \"dep/dep.h\"\nint user1(fresh::UserData* p) { return p->v; }\n",
+        ),
+    ]));
+    Shape {
+        name: if ext { "fr3_ext" } else { "fr3_launder" },
+        pre,
+        post,
+        declared: None,
+        readonly: RO,
+        observers,
+    }
+}
+
+#[test]
+fn wp180_fr3_cross_tu_external_guard_and_launder() {
+    for (n, obs) in [("u0u1", U0_U1), ("u1u0", U1_U0)] {
+        for ext in [true, false] {
+            let r = run(wp180_fr3_cross(obs, ext));
+            assert_eq!(r.verdict, RunVerdict::NotVerified, "{n} ext={ext}\n{}", r.summary);
+        }
+    }
 }

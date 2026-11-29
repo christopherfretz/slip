@@ -5,5 +5,3 @@
 # directive's alternate (E(legacy) = {Na}), leaving only `added acme` (R14 survives).
 alternate <using_directive acme> => <using_directive legacy>
 added acme
-# WP-180 fix round 2 (WA1-WA3): interim indeterminate <order> from #ifdef POST/#ifdef B reading owned macro.
-indeterminate <order>

@@ -374,19 +374,52 @@ is a **dependency entity** if
   `ownership/skipped-group-in-tainted-file` (naming `file:line` of the
   group's opener; `tests/rules/owned/skipped-group-in-tainted-file`);
   (2) in every instance whose site is on a read-only chain and in every
-  instance of a read-only file, if a skipped conditional group has a
-  condition — or an earlier branch of the same conditional — that read a
-  macro definition located in a non-read-only file (excluding only a
-  tainted file's own file under a `reads_earlier_self` guard skip) or
-  tested an undefined macro most recently cleared by a non-read-only
-  `#undef` / `pop_macro` that ended a read-only, command-line, or
-  predefined definition, `<order>` is marked indeterminate with cause
+  instance of a read-only file (the main file included), if a skipped
+  conditional group has a condition — or an earlier branch of the same
+  conditional — that read an **owned or influenced** macro, `<order>` is
+  marked indeterminate with cause
   `ownership/skipped-group-reads-owned-macro`
   (naming `file:line` of the group's opener;
   `tests/rules/owned/skipped-external-guard-ro`,
-  `skipped-dispatch-no-decls`, `skipped-foreign-guard-tail-decl`). Once
-  Kiln records inclusion directives inside skipped groups, a later
-  package narrows both checks to groups that contain one. *Limits*:
+  `skipped-dispatch-no-decls`, `skipped-foreign-guard-tail-decl`,
+  `skipped-r*`, `skipped-s*`, `skipped-v*`). What a condition read is
+  decided by one walk of the translation unit in preprocessing order
+  (WP-180 fix round 3: its conditionals, and the `#define`s, `#undef`s,
+  `push_macro`s, `pop_macro`s and entered inclusions of every name a
+  condition reads, with one conditional stack): (a) a definition is
+  *owned* when it is made in a non-read-only file (excluding only a
+  tainted file's own file under a `reads_earlier_self` guard skip);
+  (b) a `#define`, `#undef`, `push_macro` or `pop_macro` is
+  *influenced*, and counts as made in a non-read-only file, when it is
+  made while an open taken group whose conditional lies in a read-only
+  context (a read-only file, an instance on a read-only chain, a
+  tainted file) read an owned or influenced definition or tested an
+  undefined name that is a hit (c); everything inside an inclusion
+  entered under such a group is influenced, and influence is
+  transitive (`skipped-r07*`, `skipped-v01`–`v07`, `skipped-v12*`);
+  (c) per name, a flag `cleared_by_owned` is set when a non-read-only or
+  influenced `#undef` or `pop_macro` ends a read-only, command-line or
+  predefined definition (or a chain of redefinitions holding one), and
+  is cleared only by a read-only, non-influenced `#define` of the name or
+  a `pop_macro` restoring a state pushed on the same side; a read-only
+  `#undef` does not clear it, and a test of an undefined name is a hit
+  exactly when it is set (`skipped-s01*`, `skipped-s02*`, `skipped-v09*`,
+  `skipped-v10*`); (d) a `pop_macro` restores faithfully only when it and
+  its `push_macro` are on one side (both read-only and not influenced, or
+  both non-read-only with no read-only directive of the name between
+  them): otherwise the dependency's build saw another stack, a read of
+  the name's binding is a hit and `cleared_by_owned` is set; (e) an owned
+  conditional is absent from the dependency's build, so directives under
+  an owned taken group are not influenced, as an unconditional owned
+  `#include` of a read-only header is not (`skipped-v08`, `skipped-v13`;
+  limit (iv)). A taken group that reads an owned macro and makes no
+  directive influences nothing (`skipped-v08`). When the walk cannot place
+  a directive in order (an instance it cannot reach), every skipped group
+  of the case is a hit. Once Kiln records inclusion directives inside
+  skipped groups, a later package narrows both checks to groups that
+  contain one; Kiln WP-3728's narrowing, at a later pin move, also
+  removes the interim over-refusals named in §9.2 (`skipped-t01`,
+  `skipped-t02`). *Limits*:
   (i) where a skipped file's declarations cannot be known in the
   translation unit that skipped it (for example, a guard macro defined
   before any entry so the file body was never parsed), the walk does
@@ -396,12 +429,31 @@ is a **dependency entity** if
   #define G / ... / #else / #endif` (`q14`) has a skipped `#else` arm
   in its first entry and is therefore both `fixed M` and interim
   indeterminate `<order>` until Kiln records directives inside skipped
-  groups; (iii) **a dependency built with different command-line flags
-  (`-DDEP_BUILD`)**: a skipped conditional group in a read-only file
-  whose condition reads a macro that the dependency's own build defines
-  on its command line (`-DDEP_BUILD`) and the observer's translation
-  unit never defines reads no owned macro definition in the observer's
-  translation unit and is not refused. The dependency was compiled against what it
+  groups; (iii) **a condition that reads a macro defined, or left
+  undefined, by any build's command line or predefines**: a
+  command-line or predefined definition, and a command-line `-U`, is not
+  owned, so a skipped conditional group in a read-only file whose
+  condition reads a macro the dependency's own build defines on its
+  command line (`-DDEP_BUILD`) and the observer's never does, or one the
+  observer's command line defines (`-DOWN_H`, `-DDEP_NO_OWN`) or
+  undefines (`-U`) and the dependency's build does not, reads no owned
+  macro and is not refused; the answer is then wrong where the two
+  builds differ (`wp180_fr3_command_line_macros_are_a_named_limit`,
+  review probes K1 and K2, pinned as that limit). An owned `#undef`,
+  `#define` or `pop_macro` of such a macro is refused (c); (iv) **a
+  read-only definition is taken as present in the dependency's build
+  wherever it is made**: a read-only header that owned code includes,
+  conditionally or not, is taken as the dependency's build includes it
+  (e); (v) **header units**: a header unit's locations do not chain back
+  to its import site, so an owned header that a read-only header unit
+  includes is not tainted by it; every translation unit that imports a
+  header unit is indeterminate (`<order>`, `UnitInfo/imports`), which
+  keeps it safe (`wp180_fr3_header_unit_known_wrong_behind_imports_h2`
+  pins the present, known-wrong list behind that cause), and a
+  header-unit import without a built module file (its row is
+  `Entered`, `is_header_import`) produces no `IncContext::Imported`
+  conditional, so that path of the checks is
+  tested only synthetically. The dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
   (`tests/rules/owned/dependency-built-against-owned-*`,
@@ -578,11 +630,21 @@ with two interim fail-closed checks on skipped conditional groups
 `ownership/skipped-group-reads-owned-macro`, §9.2); both former pending
 cases (`dependency-built-against-owned-eh-direct-first`,
 `dependency-built-against-owned-type-direct-first`) now produce findings
-matching their `-through-dependency-first` pairs. What remains outside
-these checks is named as a limit below (most notably, a skipped group in
-a read-only file conditioned on a macro the dependency's own build
-defines on its command line, `-DDEP_BUILD`, which the observer's TU
-never defines).
+matching their `-through-dependency-first` pairs. The checks cover the
+inclusions Kiln's record holds (entered, skipped, imported) and, for
+skipped conditional groups, what each condition read in the observer's
+translation unit; they do not cover what the observer's translation
+unit cannot show. That is every named limit of §2.1 and §9.2: (i) a
+skipped file's declarations that are absent from the translation
+unit's AST; (ii) the classic non-MI `#ifndef … #else … #endif` form,
+over-refused; (iii) a condition that reads a macro defined, or left
+undefined, by any build's command line or predefines (`-DDEP_BUILD` of
+the dependency's build, `-D` / `-U` of the observer's), not refused and
+wrong where the builds differ; (iv) a read-only definition taken as
+present in the dependency's build wherever it is made; (v) header
+units, kept safe only by `UnitInfo/imports`; and the interim
+over-refusals `skipped-t01` and `skipped-t02` until Kiln WP-3728's
+narrowing.
 
 - **A dependency header no observer includes (S15).** The dependency
   declares the entity only in a header that **no** observer of the run
@@ -3079,10 +3141,14 @@ empty message.
   is owned. WP-116's run-level check is to close the second only (§2.1).
   (A guard-skipped read-only inclusion of an owned header, S17
   direct-first, is addressed per observer by §2.1, WP-180, subject to
-  the named limits below: unparsed skipped bodies, interim over-refusal
-  of the classic `#ifndef ... #else ... #endif` non-MI form, and a
-  dependency built with different command-line flags such as
-  `-DDEP_BUILD` that the observer's TU never defines.)
+  the named limits of §2.1 and §9.2: unparsed skipped bodies, interim
+  over-refusal of the classic `#ifndef ... #else ... #endif` non-MI
+  form, a condition that reads a macro defined or left undefined by any
+  build's command line or predefines (`-DDEP_BUILD`, `-D`, `-U`), a
+  read-only definition taken as present in the dependency's build
+  wherever it is made, header units kept safe only by
+  `UnitInfo/imports`, and the interim over-refusals `skipped-t01` and
+  `skipped-t02`.)
 - **What a generated includer hides** (the safe direction). A
   read-only file the build generates that includes owned code makes
   that code read-only for the observer (§2.1), unless the user
@@ -3522,7 +3588,7 @@ collide and both are indeterminate (§2.1), so that case was already a
 finding; the count catches the observer that has only the old one.
 
 **Interim fail-closed guards on skipped conditional groups** (WP-180
-fix rounds 1 and 2, §2.1). At Kiln pin `040bc36bf`, Kiln's
+fix rounds 1 to 3, §2.1). At Kiln pin `040bc36bf`, Kiln's
 preprocessing record records every skipped conditional group
 (`PpRecord::conds()`, outcomes `NotTaken` and `NotEvaluated`) but not
 non-conditional directives inside a skipped group (`kiln/spec/pp.md`).
@@ -3542,15 +3608,20 @@ determinate, the walk applies two fail-closed checks (including
 2. *Read-only files and read-only chains reading an owned macro
    (`ownership/skipped-group-reads-owned-macro`)*: in every instance
    whose site is on a read-only chain, and in every instance of a
-   read-only file, if a skipped conditional group has a condition — or
-   an earlier branch of the same conditional — that read a macro
-   definition located in a non-read-only file (excluding only a tainted
-   file's own file under a `reads_earlier_self` guard skip) or tested an
-   undefined macro most recently cleared by a non-read-only `#undef` /
-   `pop_macro` that ended a read-only, command-line, or predefined
-   definition, `<order>` is marked indeterminate with cause
-   `ownership/skipped-group-reads-owned-macro` and the opener's
-   `file:line`. This refuses external Lakos guards in read-only
+   read-only file (the main file included), if a skipped conditional
+   group has a condition — or an earlier branch of the same conditional
+   — that read an owned or influenced macro, `<order>` is marked
+   indeterminate with cause `ownership/skipped-group-reads-owned-macro`
+   and the opener's `file:line`. Owned, influenced, `cleared_by_owned`
+   and a faithful `pop_macro` are §2.1 rule (2) (a)–(e): one walk of the
+   translation unit in preprocessing order with one conditional stack,
+   in which a read-only `#define`, `#undef`, `push_macro`, `pop_macro` or
+   entered inclusion made under a taken read-only group that read an
+   owned or influenced macro is influenced (so a dependency macro
+   derived from an owned one, at any depth, is owned), and an undefined
+   name is a hit while an owned or influenced `#undef` / `pop_macro` of
+   a read-only, command-line or predefined definition has not been
+   undone by a read-only `#define`. This refuses external Lakos guards in read-only
    files (`tests/rules/owned/skipped-external-guard-ro`), unguarded
    dispatch headers on read-only chains
    (`tests/rules/owned/skipped-dispatch-no-decls`), and foreign-macro
@@ -3565,11 +3636,41 @@ package narrows both checks to skipped groups that contain one. *Named
 limits*: (a) *classic non-MI over-refusal*: a tainted header using
 `#ifndef G / #define G / ... / #else / #endif` (`q14`) is both `fixed M`
 and interim indeterminate `<order>` because entry 0's `#else` arm is
-skipped; (b) *dependency built with different command-line flags*: a
-skipped conditional group in a read-only file conditioned on a macro
-defined only on the dependency's own build command line (`-DDEP_BUILD`)
-and never defined in the observer's translation unit reads no owned
-macro definition in the observer's TU and is not refused.
+skipped; (b) *a condition that reads a macro defined, or left
+undefined, by any build's command line or predefines*: command-line
+and predefined definitions (and `-U`) are not owned, so a skipped
+conditional group in a read-only file whose condition reads a macro
+that one build's command line defines or undefines and the other's
+does not (the dependency's own `-DDEP_BUILD`, which the observer's
+translation unit never defines; the observer's `-DOWN_H` or
+`-DDEP_NO_OWN`, which the dependency's build lacks) reads no owned
+macro and is not refused, and where the builds differ the answer is
+wrong (`wp180_fr3_command_line_macros_are_a_named_limit`: K1 and K2
+pinned as this limit, K3 and an owned `#undef` of a `-D` refused);
+(c) *a read-only definition is taken as present in the dependency's
+build wherever it is made*, including under an owned taken group or in
+a read-only header owned code includes (`skipped-v13`); (d) *header
+units*: an owned header that a read-only header unit includes is not
+tainted by the import (a header unit's locations do not chain back to
+the import site); `UnitInfo/imports` keeps every translation unit that
+imports a header unit indeterminate, which is what keeps it safe
+(`wp180_fr3_header_unit_known_wrong_behind_imports_h2` pins the
+present, known-wrong list behind that cause); a real header-unit
+import without a built module file is an `Entered` row and produces no
+`IncContext::Imported` conditional, so the checks' imported path is
+tested only synthetically (`wp180_fr2_mf2_imported_context_skipped_conds`);
+(e) *interim over-refusals until Kiln WP-3728's narrowing at a later
+pin move*: an owned X-macro definition read by a read-only `.def`'s
+default group (`skipped-t01-ro-def-owned-xmacro`, LLVM's
+`Instruction.def` idiom used as a dependency: owned code defines
+`HANDLE(n)` and includes a read-only `.def` whose `#ifndef HANDLE`
+default group is skipped) and an owned feature macro read by a
+read-only header (`skipped-t02-owned-feature-macro`, the
+`WIN32_LEAN_AND_MEAN` / `NOMINMAX` idiom: an owned `#define` before a
+read-only header whose `#ifndef` group is skipped) are refused although
+the skipped group holds no inclusion, because at the Kiln pin the
+record does not say what a skipped group holds; Kiln WP-3728's
+narrowing removes both.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and

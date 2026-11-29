@@ -29,11 +29,12 @@ fn with_input<R: Send>(
     files: &[(&str, &str)],
     std: &str,
     args: &[&str],
+    defines: &[&str],
     target: Option<&str>,
     f: impl FnOnce(&Input<'_>) -> R + Send,
 ) -> Result<(R, u32), String> {
     let snippet = slip_kiln::snippet::Snippet { files, main: files[0].0, include: &[""], std };
-    let extra = slip_kiln::snippet::Extra { args, target };
+    let extra = slip_kiln::snippet::Extra { args, target, defines, undefines: &[] };
     slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
         let paths: Vec<Vec<u8>> =
             p.sm.file_ids()
@@ -54,7 +55,7 @@ fn with_input<R: Send>(
 /// [`with_input`] over one C++20 file `main.cpp` that must parse without
 /// an error.
 fn snippet<R: Send>(source: &str, f: impl FnOnce(&Input<'_>) -> R + Send) -> R {
-    let (r, errors) = with_input(&[("main.cpp", source)], "c++20", &[], None, f)
+    let (r, errors) = with_input(&[("main.cpp", source)], "c++20", &[], &[], None, f)
         .unwrap_or_else(|e| panic!("does not parse: {e}\n{source}"));
     assert_eq!(errors, 0, "{source}");
     r
@@ -287,7 +288,8 @@ fn sweep_side(dir: &Path, side: Side) -> Result<Tally, String> {
     let main = files.iter().position(|(n, _)| *n == "main.cpp").expect("main.cpp");
     files.swap(0, main);
     let args: Vec<&str> = head.args.iter().map(String::as_str).collect();
-    let got = with_input(&files, &head.std, &args, head.target.as_deref(), |input| {
+    let defines: Vec<&str> = head.defines.iter().map(String::as_str).collect();
+    let got = with_input(&files, &head.std, &args, &defines, head.target.as_deref(), |input| {
         let mut t = Tally { sides: 1, ..Tally::default() };
         let empty = RuleTable::empty();
         let all_units = walk_units(input, &empty, ReadOnly::NO_FILE, &[], &[]);

@@ -45,17 +45,9 @@ impl InclusionOutcome {
     }
 }
 
-/// An `#undef` (or `pop_macro` restoring undefined) that cleared a macro
-/// tested as undefined by a skipped conditional (`spec/verify.md` §2.1, WP-180).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SkippedUndefRead {
-    /// The file containing the `#undef` or `pop_macro` directive.
-    pub undef_file: FileId,
-    /// A defining file of the macro definition it ended (or an earlier
-    /// definition replaced by that definition); `None` if that definition came
-    /// from `<command line>`, `<built-in>`, or a restored/builtin source.
-    pub ended_file: Option<FileId>,
-}
+/// No conditional row: an [`SkippedCond`] or [`ImportedSkippedCond`] made
+/// by hand (a test) has no event in [`PpStream`].
+pub const NO_COND: u32 = u32::MAX;
 
 /// One skipped conditional group (`NotTaken` or `NotEvaluated`) inside an
 /// entered instance or the main file (`spec/verify.md` §2.1, WP-180).
@@ -63,16 +55,18 @@ pub struct SkippedUndefRead {
 pub struct SkippedCond {
     /// The `#` location of the skipped conditional directive.
     pub hash: Loc,
+    /// Its `CondIx` in the record (the key of its [`PpEventKind::Cond`]
+    /// event in [`Inclusions::stream`]).
+    pub cond: u32,
     /// Whether this skipped conditional (or an earlier branch of the same
     /// conditional) read a macro defined in an earlier entered instance of
     /// the same file (a non-MI include guard).
     pub reads_earlier_self: bool,
-    /// Distinct defining `FileId`s of macro definitions read by this skipped
-    /// conditional or an earlier branch of the same conditional.
+    /// Distinct defining `FileId`s of macro definitions read by this
+    /// directive's own condition. What an earlier branch read, a definition
+    /// made under an owned macro's influence and an owned `#undef` are
+    /// decided by the walk over [`Inclusions::stream`] (WP-180 fix round 3).
     pub read_def_files: Vec<FileId>,
-    /// Distinct `#undef` / `pop_macro` records that cleared a macro tested as
-    /// undefined by this skipped conditional or an earlier branch.
-    pub read_undefs: Vec<SkippedUndefRead>,
 }
 
 /// A skipped conditional group whose [`IncContext`] was
@@ -81,18 +75,114 @@ pub struct SkippedCond {
 pub struct ImportedSkippedCond {
     /// The `#` location of the skipped conditional directive.
     pub hash: Loc,
+    /// Its `CondIx` in the record ([`NO_COND`]: made by hand).
+    pub cond: u32,
     /// The buffer holding `hash`, if resolved from the source manager or
     /// imported image.
     pub file: Option<FileId>,
     /// The location of the import directive that brought in the image
     /// (`ImageUnit::at`).
     pub import_at: Loc,
-    /// Distinct defining `FileId`s of macro definitions read by this skipped
-    /// conditional or an earlier branch of the same conditional.
+    /// Distinct defining `FileId`s of macro definitions read by this
+    /// directive's own condition (as [`SkippedCond::read_def_files`]).
     pub read_def_files: Vec<FileId>,
-    /// Distinct `#undef` / `pop_macro` records that cleared a macro tested as
-    /// undefined by this skipped conditional or an earlier branch.
-    pub read_undefs: Vec<SkippedUndefRead>,
+}
+
+/// Where a directive of [`PpStream`] lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PpCtx {
+    /// `<built-in>`: predefines, `-D`, `-U`, the `-include` lines.
+    Builtin,
+    /// The main file.
+    Main,
+    /// The instance of inclusion row `u32` ([`Inclusions::rows`]).
+    Row(u32),
+    /// Imported module image `u32` (`PpRecord::images`).
+    Image(u32),
+    /// A location the record did not see entered.
+    Unknown,
+}
+
+/// What one directive of [`PpStream`] did (WP-180 fix round 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PpEventKind {
+    /// A conditional directive: `cond` is its `CondIx`; its reads are
+    /// `PpStream::reads[reads_lo..reads_hi]`.
+    Cond { cond: u32, kind: CondKind, outcome: CondOutcome, reads_lo: u32, reads_hi: u32 },
+    /// A `#define` (or `-D`) of [`PpStream::defs`]`[def]`.
+    Define { def: u32 },
+    /// An `#undef` (or `-U`) of name `name`, ending definition `ended`.
+    Undef { name: u32, ended: Option<u32> },
+    /// A `push_macro` of `name`.
+    Push { name: u32 },
+    /// A `pop_macro` of `name`: `matched` is false when nothing was pushed
+    /// (nothing changed); else definition `restored` became current
+    /// (`None`: the name became undefined).
+    Pop { name: u32, restored: Option<u32>, matched: bool },
+    /// An instance ([`PpCtx::Row`] or [`PpCtx::Image`]) begins: the
+    /// directives that follow, to the matching [`PpEventKind::Leave`], are
+    /// its own (or those of instances it enters).
+    Enter,
+    /// The instance entered by the matching [`PpEventKind::Enter`] ends.
+    Leave,
+}
+
+/// One directive of [`PpStream`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PpEvent {
+    /// The instance holding it (for `Enter` and `Leave`, the instance
+    /// entered or left).
+    pub ctx: PpCtx,
+    /// The file holding it (`None`: `<built-in>`, the command line, or a
+    /// location the record did not see entered).
+    pub file: Option<FileId>,
+    /// What it did.
+    pub kind: PpEventKind,
+}
+
+/// One read of a condition: macro name `name` (an index below
+/// [`PpStream::names`]), bound to definition `def` (`None`: undefined).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PpRead {
+    /// The name read.
+    pub name: u32,
+    /// The definition bound when it was read.
+    pub def: Option<u32>,
+}
+
+/// One macro definition of a name some condition reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PpDef {
+    /// Its name (an index below [`PpStream::names`]).
+    pub name: u32,
+    /// The file holding its `#define` (`None`: command line, predefines,
+    /// builtin or restored).
+    pub file: Option<FileId>,
+    /// The definition it replaced by a redefinition (`DefEnd::Replaced`).
+    pub prev: Option<u32>,
+}
+
+/// The translation unit's conditional directives and the `#define`,
+/// `#undef`, `push_macro` and `pop_macro` of every macro name a condition
+/// reads, with the instances they lie in, in preprocessing order (WP-180
+/// fix round 3: the ownership walk reads it once with one conditional
+/// stack, `spec/verify.md` §2.1 rule (2)).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PpStream {
+    /// The directives, in translation-unit preprocessing order.
+    pub events: Vec<PpEvent>,
+    /// The reads of every conditional, by [`PpEventKind::Cond`] range.
+    pub reads: Vec<PpRead>,
+    /// The definitions of every name read, by compact index.
+    pub defs: Vec<PpDef>,
+    /// The number of distinct names read by any condition.
+    pub names: u32,
+    /// One past the largest `CondIx` in `events`.
+    pub conds: u32,
+    /// Some instance holding a directive could not be placed in the order
+    /// (its inclusion or import location was not found): its directives
+    /// follow everything else, and the walk fails closed.
+    pub unordered: bool,
 }
 
 /// One inclusion directive from Kiln's preprocessing record (`PpRecord::incs`).
@@ -139,6 +229,9 @@ pub struct Inclusions {
     /// Whether `PpRecord::gaps()` carries `TRUNCATED` or `LOC_SPACE_EXHAUSTED`,
     /// meaning the inclusion table may have lost directives or locations.
     pub incomplete: bool,
+    /// The conditionals and the macro events of every name they read, in
+    /// preprocessing order (WP-180 fix round 3).
+    pub stream: PpStream,
 }
 
 /// Where a recorded `#define` was written (`Inclusions::from_record`).
@@ -169,9 +262,11 @@ impl DefOrigin {
 }
 
 impl Inclusions {
-    /// Extracts the inclusion rows and per-instance skipped-group metadata of
-    /// `record`, with `main_file` as the root file entered by the front end.
-    /// Linear over `record.incs()`, `record.defs()`, and `record.conds()`.
+    /// Extracts the inclusion rows, per-instance skipped-group metadata and
+    /// the directive stream of `record`, with `main_file` as the root file
+    /// entered by the front end. `O(n log n)` in the number of directives
+    /// (one `inclusion_of` lookup each and one sort per instance); each
+    /// condition read is visited a constant number of times.
     pub fn from_record(
         record: &PpRecord,
         sm: &SourceManager,
@@ -205,53 +300,73 @@ impl Inclusions {
             })
             .collect();
 
-        let def_origin = collect_def_origins(record, sm, main_file, &rows);
-        let undefs_by_name = collect_undef_events(record, sm, main_file, &rows, &def_origin);
-        let row_hashes: Vec<Loc> = rows.iter().map(|r| r.hash).collect();
-        let ctx = CondReadCtx {
-            record,
-            sm,
-            row_hashes: &row_hashes,
-            def_origin: &def_origin,
-            undefs_by_name: &undefs_by_name,
-        };
+        let names = read_names(record);
+        let def_origin = collect_def_origins(record, sm, main_file, &rows, &names);
 
+        // `reads_earlier_self` of every branch so far, by opener: an
+        // earlier branch's read counts for every later branch.
+        let n_conds = record.conds().len();
+        let mut earlier_self: Vec<bool> = vec![false; n_conds];
         let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
         let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
         for (c_idx, cond) in record.conds().iter().enumerate() {
-            if !matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated) {
+            let c = CondIx::from_index(c_idx);
+            let skipped =
+                matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
+            let ctx = record.inclusion_of(sm, cond.hash);
+            let self_ctx = match ctx {
+                IncContext::Inclusion(ix) => {
+                    rows.get(ix.index()).and_then(|r| r.file).map(|f| (f, ix.index() as u32))
+                }
+                _ => None,
+            };
+            let mut own_self = false;
+            let mut read_def_files: Vec<FileId> = Vec::new();
+            for r in record.reads(c) {
+                let Some(d) = r.def() else { continue };
+                let Some(origin) = def_origin.get(d.index()).copied().flatten() else { continue };
+                if let Some((file, inst)) = self_ctx
+                    && origin.is_earlier_self(file, inst)
+                {
+                    own_self = true;
+                }
+                if skipped && !read_def_files.contains(&origin.file()) {
+                    read_def_files.push(origin.file());
+                }
+            }
+            let opener = cond.opener().map_or(c_idx, CondIx::index);
+            let reads_earlier_self = match earlier_self.get_mut(opener) {
+                Some(acc) => {
+                    *acc |= own_self;
+                    *acc
+                }
+                None => own_self,
+            };
+            if !skipped {
                 continue;
             }
-            let c = CondIx::from_index(c_idx);
-            match record.inclusion_of(sm, cond.hash) {
-                IncContext::Main => {
-                    let (_, read_def_files, read_undefs) = cond_reads_info(&ctx, c, None);
-                    main_skipped_conds.push(SkippedCond {
-                        hash: cond.hash,
-                        reads_earlier_self: false,
-                        read_def_files,
-                        read_undefs,
-                    });
-                }
+            let cond_ix = c_idx as u32;
+            match ctx {
+                IncContext::Main => main_skipped_conds.push(SkippedCond {
+                    hash: cond.hash,
+                    cond: cond_ix,
+                    reads_earlier_self: false,
+                    read_def_files,
+                }),
                 IncContext::Inclusion(ix) => {
-                    let i = ix.index();
-                    if let Some(r) = rows.get_mut(i) {
-                        let self_ctx = r.file.map(|f| (f, i as u32));
-                        let (reads_earlier_self, read_def_files, read_undefs) =
-                            cond_reads_info(&ctx, c, self_ctx);
+                    if let Some(r) = rows.get_mut(ix.index()) {
                         if reads_earlier_self {
                             r.skipped_by_own_macro = true;
                         }
                         r.skipped_conds.push(SkippedCond {
                             hash: cond.hash,
+                            cond: cond_ix,
                             reads_earlier_self,
                             read_def_files,
-                            read_undefs,
                         });
                     }
                 }
                 IncContext::Imported { image } => {
-                    let (_, read_def_files, read_undefs) = cond_reads_info(&ctx, c, None);
                     let img = record.images().get(image as usize);
                     let file = sm
                         .offset_of(sm.expansion_loc(cond.hash))
@@ -260,35 +375,57 @@ impl Inclusions {
                     let import_at = img.map_or(Loc::INVALID, |im| im.at);
                     imported_skipped_conds.push(ImportedSkippedCond {
                         hash: cond.hash,
+                        cond: cond_ix,
                         file,
                         import_at,
                         read_def_files,
-                        read_undefs,
                     });
                 }
                 IncContext::Builtin | IncContext::Unknown => {}
             }
         }
 
+        let stream = build_stream(record, sm, main_file, &rows, &names, &def_origin);
         let gaps = record.gaps();
         let incomplete = gaps.contains(RecordFlags::TRUNCATED)
             || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED);
-        Inclusions { main_file, main_skipped_conds, imported_skipped_conds, rows, incomplete }
+        Inclusions {
+            main_file,
+            main_skipped_conds,
+            imported_skipped_conds,
+            rows,
+            incomplete,
+            stream,
+        }
     }
 }
 
-/// Records where each `#define` in `record.defs()` occurred so skipped
-/// conditionals can identify both non-MI include guards (earlier instance of
-/// the same file) and macros defined in non-read-only files (WP-180 WA1–WA3).
+/// Every macro name some condition reads, with a dense index.
+fn read_names(record: &PpRecord) -> HashMap<Symbol, u32> {
+    let mut names: HashMap<Symbol, u32> = HashMap::new();
+    for c in 0..record.conds().len() {
+        for r in record.reads(CondIx::from_index(c)) {
+            let next = names.len() as u32;
+            names.entry(r.name).or_insert(next);
+        }
+    }
+    names
+}
+
+/// Records where each `#define` of a name some condition reads occurred,
+/// so skipped conditionals can identify both non-MI include guards (an
+/// earlier instance of the same file) and macros defined in non-read-only
+/// files (WP-180 WA1–WA3). `None` for every other definition.
 fn collect_def_origins(
     record: &PpRecord,
     sm: &SourceManager,
     main_file: Option<FileId>,
     rows: &[InclusionRow],
+    names: &HashMap<Symbol, u32>,
 ) -> Vec<Option<DefOrigin>> {
     let mut def_origin: Vec<Option<DefOrigin>> = Vec::with_capacity(record.defs().len());
     for def in record.defs() {
-        if !def.hash.is_valid() {
+        if !def.hash.is_valid() || !names.contains_key(&def.def.name()) {
             def_origin.push(None);
             continue;
         }
@@ -315,242 +452,258 @@ fn collect_def_origins(
     def_origin
 }
 
-/// One `#undef` or `pop_macro`-to-undefined event recorded in a file.
-struct UndefEvent {
-    at: Loc,
-    undef_file: FileId,
-    ended_files: Vec<Option<FileId>>,
+/// A directive of the record, before it is placed in the order.
+#[derive(Clone, Copy)]
+enum Item {
+    Cond(u32),
+    Def(u32),
+    Undef(u32),
+    Stack(u32),
+    /// An inclusion row: its own instance follows here.
+    Row(u32),
+    /// An import built from a module image: the image follows here.
+    Image(u32),
 }
 
-/// Shared read-only tables passed to [`cond_reads_info`].
-struct CondReadCtx<'a> {
-    record: &'a PpRecord,
-    sm: &'a SourceManager,
-    row_hashes: &'a [Loc],
-    def_origin: &'a [Option<DefOrigin>],
-    undefs_by_name: &'a HashMap<Symbol, Vec<UndefEvent>>,
+/// The context slots of [`build_stream`]: `<built-in>`, the main file, each
+/// row's instance, each image, and the unknown.
+struct Slots {
+    rows: usize,
+    images: usize,
 }
 
-/// Resolves the `FileId` of a directive location `loc`, if it lies in the main
-/// file, an entered inclusion, or an imported image.
-fn loc_file(
+impl Slots {
+    const BUILTIN: usize = 0;
+    const MAIN: usize = 1;
+
+    fn len(&self) -> usize {
+        3 + self.rows + self.images
+    }
+
+    fn unknown(&self) -> usize {
+        2 + self.rows + self.images
+    }
+
+    fn of(&self, ctx: IncContext) -> usize {
+        match ctx {
+            IncContext::Builtin => Self::BUILTIN,
+            IncContext::Main => Self::MAIN,
+            IncContext::Inclusion(ix) if ix.index() < self.rows => 2 + ix.index(),
+            IncContext::Imported { image } if (image as usize) < self.images => {
+                2 + self.rows + image as usize
+            }
+            IncContext::Inclusion(_) | IncContext::Imported { .. } | IncContext::Unknown => {
+                self.unknown()
+            }
+        }
+    }
+
+    fn ctx(&self, slot: usize) -> PpCtx {
+        match slot {
+            Self::BUILTIN => PpCtx::Builtin,
+            Self::MAIN => PpCtx::Main,
+            s if s < 2 + self.rows => PpCtx::Row((s - 2) as u32),
+            s if s < 2 + self.rows + self.images => PpCtx::Image((s - 2 - self.rows) as u32),
+            _ => PpCtx::Unknown,
+        }
+    }
+}
+
+/// Builds [`PpStream`]: every conditional, every `#define`, `#undef`,
+/// `push_macro` and `pop_macro` of a name some condition reads, placed in
+/// translation-unit order by a depth-first walk of the instances (each
+/// instance's directives sorted by location, an instance entered at its
+/// inclusion row, an image at its import).
+fn build_stream(
     record: &PpRecord,
     sm: &SourceManager,
     main_file: Option<FileId>,
     rows: &[InclusionRow],
-    loc: Loc,
-) -> Option<FileId> {
-    if !loc.is_valid() {
-        return None;
-    }
-    let exp = sm.expansion_loc(loc);
-    match record.inclusion_of(sm, exp) {
-        IncContext::Main => main_file,
-        IncContext::Inclusion(ix) => rows.get(ix.index()).and_then(|r| r.file),
-        IncContext::Imported { image } => sm.offset_of(exp).map(|(f, _)| f).or_else(|| {
-            record.images().get(image as usize).and_then(|im| im.files.first().copied())
-        }),
-        IncContext::Builtin | IncContext::Unknown => None,
-    }
-}
-
-/// Indexes every `#undef` and `pop_macro`-to-undefined that ended a definition
-/// in a file, along with the defining file(s) of the ended definition and any
-/// earlier definitions it replaced (`DefEnd::Replaced`).
-fn collect_undef_events(
-    record: &PpRecord,
-    sm: &SourceManager,
-    main_file: Option<FileId>,
-    rows: &[InclusionRow],
+    names: &HashMap<Symbol, u32>,
     def_origin: &[Option<DefOrigin>],
-) -> HashMap<Symbol, Vec<UndefEvent>> {
-    let n_defs = record.defs().len();
-    let mut prev_replaced: Vec<Option<usize>> = vec![None; n_defs];
+) -> PpStream {
+    const NONE: u32 = u32::MAX;
+    // Compact definitions of the names read.
+    let mut def_map: Vec<u32> = vec![NONE; record.defs().len()];
+    let mut defs: Vec<PpDef> = Vec::new();
+    for (i, def) in record.defs().iter().enumerate() {
+        if let Some(&name) = names.get(&def.def.name()) {
+            def_map[i] = defs.len() as u32;
+            defs.push(PpDef {
+                name,
+                file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
+                prev: None,
+            });
+        }
+    }
     for (i, def) in record.defs().iter().enumerate() {
         if let DefEnd::Replaced(next) = def.ended
-            && let Some(slot) = prev_replaced.get_mut(next.index())
+            && def_map[i] != NONE
+            && let Some(&n) = def_map.get(next.index())
+            && n != NONE
         {
-            *slot = Some(i);
+            defs[n as usize].prev = Some(def_map[i]);
         }
     }
-    let ended_origins = |start: usize| -> Vec<Option<FileId>> {
-        let mut out: Vec<Option<FileId>> = Vec::new();
-        let mut cur = Some(start);
-        for _ in 0..=n_defs {
-            let Some(i) = cur else { break };
-            let f = def_origin.get(i).copied().flatten().map(DefOrigin::file);
-            if !out.contains(&f) {
-                out.push(f);
-            }
-            cur = prev_replaced.get(i).copied().flatten();
-        }
-        out
+    let compact = |d: Option<crate::kiln::pp::DefIx>| -> Option<u32> {
+        d.and_then(|d| def_map.get(d.index()).copied()).filter(|&x| x != NONE)
     };
-    let mut map: HashMap<Symbol, Vec<UndefEvent>> = HashMap::new();
-    for u in record.undefs() {
-        let Some(ended) = u.ended else { continue };
-        let Some(undef_file) = loc_file(record, sm, main_file, rows, u.hash) else { continue };
-        map.entry(u.name).or_default().push(UndefEvent {
-            at: u.hash,
-            undef_file,
-            ended_files: ended_origins(ended.index()),
-        });
-    }
-    for ev in record.stack_events() {
-        if ev.kind() != StackKind::Pop || ev.def().is_some() {
-            continue;
-        }
-        let Some(replaced) = ev.replaced() else { continue };
-        let Some(undef_file) = loc_file(record, sm, main_file, rows, ev.at) else { continue };
-        map.entry(ev.name).or_default().push(UndefEvent {
-            at: ev.at,
-            undef_file,
-            ended_files: ended_origins(replaced.index()),
-        });
-    }
-    map
-}
 
-/// Root-first chain of expansion locations from the TU root (`<built-in>` or
-/// main file) down to `loc`, crossing both `#include` and header-unit `import`.
-fn tu_loc_chain(
-    record: &PpRecord,
-    sm: &SourceManager,
-    row_hashes: &[Loc],
-    loc: Loc,
-) -> (u8, Vec<Loc>) {
-    let mut chain: Vec<Loc> = Vec::with_capacity(8);
-    let mut cur = sm.expansion_loc(loc);
-    let mut root_rank = 2u8;
-    let limit = row_hashes.len() + 4;
-    for _ in 0..limit {
-        if !cur.is_valid() {
-            break;
-        }
-        chain.push(cur);
-        match record.inclusion_of(sm, cur) {
-            IncContext::Inclusion(ix) => {
-                if let Some(&h) = row_hashes.get(ix.index())
-                    && h.is_valid()
-                {
-                    cur = sm.expansion_loc(h);
-                } else {
-                    break;
-                }
-            }
-            IncContext::Imported { image } => {
-                if let Some(im) = record.images().get(image as usize)
-                    && im.at.is_valid()
-                {
-                    cur = sm.expansion_loc(im.at);
-                } else {
-                    break;
-                }
-            }
-            IncContext::Builtin => {
-                root_rank = 0;
-                break;
-            }
-            IncContext::Main => {
-                root_rank = 1;
-                break;
-            }
-            IncContext::Unknown => {
-                root_rank = 2;
-                break;
-            }
+    // Reads, in conditional order.
+    let mut reads: Vec<PpRead> = Vec::new();
+    let mut read_lo: Vec<u32> = Vec::with_capacity(record.conds().len() + 1);
+    for c in 0..record.conds().len() {
+        read_lo.push(reads.len() as u32);
+        for r in record.reads(CondIx::from_index(c)) {
+            let Some(&name) = names.get(&r.name) else { continue };
+            reads.push(PpRead { name, def: compact(r.def()) });
         }
     }
-    chain.reverse();
-    (root_rank, chain)
-}
+    read_lo.push(reads.len() as u32);
 
-/// Whether directive location `a` was preprocessed strictly before `b`.
-fn is_before_in_tu(
-    record: &PpRecord,
-    sm: &SourceManager,
-    row_hashes: &[Loc],
-    a: Loc,
-    b: Loc,
-) -> bool {
-    let (ra, ca) = tu_loc_chain(record, sm, row_hashes, a);
-    let (rb, cb) = tu_loc_chain(record, sm, row_hashes, b);
-    if ra != rb {
-        return ra < rb;
+    // Every item by context slot, with its location.
+    let slots = Slots { rows: rows.len(), images: record.images().len() };
+    let mut per: Vec<Vec<(u32, u32, Item)>> = (0..slots.len()).map(|_| Vec::new()).collect();
+    let mut seq: u32 = 0;
+    let mut place = |per: &mut Vec<Vec<(u32, u32, Item)>>, loc: Loc, item: Item| {
+        let at = sm.expansion_loc(loc);
+        let slot =
+            if at.is_valid() { slots.of(record.inclusion_of(sm, at)) } else { slots.unknown() };
+        per[slot].push((at.to_raw(), seq, item));
+        seq += 1;
+    };
+    for (i, cond) in record.conds().iter().enumerate() {
+        place(&mut per, cond.hash, Item::Cond(i as u32));
     }
-    for (&la, &lb) in ca.iter().zip(cb.iter()) {
-        if la != lb {
-            return la < lb;
+    for (i, def) in record.defs().iter().enumerate() {
+        if def.hash.is_valid() && def_map[i] != NONE {
+            place(&mut per, def.hash, Item::Def(i as u32));
         }
     }
-    ca.len() < cb.len()
-}
+    for (i, u) in record.undefs().iter().enumerate() {
+        if names.contains_key(&u.name) {
+            place(&mut per, u.hash, Item::Undef(i as u32));
+        }
+    }
+    for (i, ev) in record.stack_events().iter().enumerate() {
+        if names.contains_key(&ev.name) {
+            place(&mut per, ev.at, Item::Stack(i as u32));
+        }
+    }
+    for (i, row) in rows.iter().enumerate() {
+        place(&mut per, row.hash, Item::Row(i as u32));
+    }
+    for (i, im) in record.images().iter().enumerate() {
+        place(&mut per, im.at, Item::Image(i as u32));
+    }
+    for v in &mut per {
+        v.sort_unstable_by_key(|&(at, seq, _)| (at, seq));
+    }
 
-/// Collects the defining `FileId`s and undef events read by skipped conditional
-/// `c` (and any earlier branch of the same conditional), plus whether any read
-/// hit a macro defined in an earlier entered instance of `self_ctx`'s file.
-fn cond_reads_info(
-    ctx: &CondReadCtx<'_>,
-    c: CondIx,
-    self_ctx: Option<(FileId, u32)>,
-) -> (bool, Vec<FileId>, Vec<SkippedUndefRead>) {
-    let mut reads_earlier_self = false;
-    let mut read_def_files: Vec<FileId> = Vec::new();
-    let mut read_undefs: Vec<SkippedUndefRead> = Vec::new();
-    let mut visit = |ix: CondIx| {
-        let cond_hash = ctx.record.cond(ix).hash;
-        for r in ctx.record.reads(ix) {
-            if let Some(d) = r.def() {
-                if let Some(origin) = ctx.def_origin.get(d.index()).copied().flatten() {
-                    let df = origin.file();
-                    if !read_def_files.contains(&df) {
-                        read_def_files.push(df);
+    let file_of = |slot: usize, at: u32| -> Option<FileId> {
+        match slots.ctx(slot) {
+            PpCtx::Builtin | PpCtx::Unknown => None,
+            PpCtx::Main => main_file,
+            PpCtx::Row(i) => rows.get(i as usize).and_then(|r| r.file),
+            PpCtx::Image(j) => (at != NONE)
+                .then(|| sm.offset_of(Loc::from_raw(at)).map(|(f, _)| f))
+                .flatten()
+                .or_else(|| {
+                    record.images().get(j as usize).and_then(|im| im.files.first().copied())
+                }),
+        }
+    };
+    let mut events: Vec<PpEvent> = Vec::new();
+    let mut max_cond: u32 = 0;
+    let mut emit = |events: &mut Vec<PpEvent>, slot: usize, at: u32, item: Item| {
+        let ctx = slots.ctx(slot);
+        let file = file_of(slot, at);
+        let kind = match item {
+            Item::Cond(i) => {
+                let cond = record.cond(CondIx::from_index(i as usize));
+                max_cond = max_cond.max(i + 1);
+                PpEventKind::Cond {
+                    cond: i,
+                    kind: cond.kind(),
+                    outcome: cond.outcome(),
+                    reads_lo: read_lo[i as usize],
+                    reads_hi: read_lo[i as usize + 1],
+                }
+            }
+            Item::Def(i) => PpEventKind::Define { def: def_map[i as usize] },
+            Item::Undef(i) => {
+                let u = &record.undefs()[i as usize];
+                PpEventKind::Undef { name: names[&u.name], ended: compact(u.ended) }
+            }
+            Item::Stack(i) => {
+                let ev = &record.stack_events()[i as usize];
+                let name = names[&ev.name];
+                match ev.kind() {
+                    StackKind::Push => PpEventKind::Push { name },
+                    StackKind::Pop => {
+                        PpEventKind::Pop { name, restored: compact(ev.def()), matched: true }
                     }
-                    if let Some((file, inst)) = self_ctx
-                        && origin.is_earlier_self(file, inst)
-                    {
-                        reads_earlier_self = true;
+                    StackKind::PopUnmatched => {
+                        PpEventKind::Pop { name, restored: None, matched: false }
                     }
                 }
-            } else if let Some(events) = ctx.undefs_by_name.get(&r.name) {
-                let mut latest: Option<&UndefEvent> = None;
-                for ev in events {
-                    if !is_before_in_tu(ctx.record, ctx.sm, ctx.row_hashes, ev.at, cond_hash) {
-                        continue;
-                    }
-                    if latest.is_none_or(|prev| {
-                        is_before_in_tu(ctx.record, ctx.sm, ctx.row_hashes, prev.at, ev.at)
-                    }) {
-                        latest = Some(ev);
-                    }
+            }
+            Item::Row(_) | Item::Image(_) => return,
+        };
+        events.push(PpEvent { ctx, file, kind });
+    };
+
+    // Depth-first: `<built-in>` (its `-include` lines enter their files),
+    // then the main file, then what could not be placed.
+    let mut visited: Vec<bool> = vec![false; slots.len()];
+    let mut walk = |events: &mut Vec<PpEvent>, root: usize, visited: &mut Vec<bool>| {
+        if visited[root] {
+            return;
+        }
+        visited[root] = true;
+        let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
+        while let Some(top) = stack.last_mut() {
+            let (slot, pos) = *top;
+            let Some(&(at, _, item)) = per[slot].get(pos) else {
+                stack.pop();
+                if slot != root {
+                    events.push(PpEvent {
+                        ctx: slots.ctx(slot),
+                        file: file_of(slot, NONE),
+                        kind: PpEventKind::Leave,
+                    });
                 }
-                if let Some(ev) = latest {
-                    for &ended_file in &ev.ended_files {
-                        let rec = SkippedUndefRead { undef_file: ev.undef_file, ended_file };
-                        if !read_undefs.contains(&rec) {
-                            read_undefs.push(rec);
-                        }
-                    }
+                continue;
+            };
+            top.1 += 1;
+            let child = match item {
+                Item::Row(i) => Some(2 + i as usize),
+                Item::Image(j) => Some(2 + slots.rows + j as usize),
+                _ => None,
+            };
+            match child {
+                Some(ch) if !visited[ch] && !per[ch].is_empty() => {
+                    visited[ch] = true;
+                    events.push(PpEvent {
+                        ctx: slots.ctx(ch),
+                        file: file_of(ch, NONE),
+                        kind: PpEventKind::Enter,
+                    });
+                    stack.push((ch, 0));
                 }
+                Some(_) => {}
+                None => emit(events, slot, at, item),
             }
         }
     };
-    visit(c);
-    let cond = ctx.record.cond(c);
-    if cond.kind() == CondKind::Else
-        || cond.outcome() == CondOutcome::NotEvaluated
-        || cond.opener().is_some_and(|o| o != c)
-    {
-        let mut cur = cond.opener();
-        let limit = ctx.record.conds().len();
-        for _ in 0..limit {
-            let Some(step) = cur else { break };
-            if step == c {
-                break;
-            }
-            visit(step);
-            cur = ctx.record.cond(step).next();
+    walk(&mut events, Slots::BUILTIN, &mut visited);
+    walk(&mut events, Slots::MAIN, &mut visited);
+    let mut unordered = false;
+    for slot in 2..slots.len() {
+        if !visited[slot] && !per[slot].is_empty() {
+            unordered |= slot != slots.unknown();
+            walk(&mut events, slot, &mut visited);
         }
     }
-    (reads_earlier_self, read_def_files, read_undefs)
+    PpStream { events, reads, defs, names: names.len() as u32, conds: max_cond, unordered }
 }

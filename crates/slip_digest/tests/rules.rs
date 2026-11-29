@@ -1450,7 +1450,7 @@ fn fixed_through_entries(
     .unwrap();
     let snippet =
         slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let ownership = Ownership {
         owned: vec![b"/s".to_vec()],
         readonly: readonly.iter().map(|r| format!("/s/{r}").into_bytes()).collect(),
@@ -3679,10 +3679,10 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                     let mut inc = p.inclusions().clone();
                     inc.imported_skipped_conds.push(ImportedSkippedCond {
                         hash,
+                        cond: slip_kiln::inclusions::NO_COND,
                         file,
                         import_at,
                         read_def_files,
-                        read_undefs: Vec::new(),
                     });
                     let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                     let opts = Options {
@@ -4674,10 +4674,10 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                 // import_at is in x.h (owned by path, clear include chain, but tainted by dep.h!).
                 inc.imported_skipped_conds.push(ImportedSkippedCond {
                     hash: p.sm.loc(other_file, 0),
+                    cond: slip_kiln::inclusions::NO_COND,
                     file: Some(other_file),
                     import_at: p.sm.loc(x_file, 0),
                     read_def_files: Vec::new(),
-                    read_undefs: Vec::new(),
                 });
                 let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                 let opts = Options {
@@ -4710,4 +4710,286 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// A fresh real-disk case directory `<CARGO_TARGET_TMPDIR>/<name>` with
+/// `own/` and `dep/` (read-only under [`wp180_disk_digest`]).
+fn wp180_fr3_case(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    for (path, text) in files {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    root
+}
+
+/// WP-180 fix round 3, SF-C1 (review C probes K1, K2, K3) and the
+/// command-line variants: a command-line or predefined definition is not
+/// owned, so a skipped read-only group whose condition reads a macro
+/// defined, or left undefined, by a build's command line is not refused.
+/// That is `spec/verify.md` §9.2 named limit (b), pinned here as the
+/// known-wrong answer it is: in K1 and K2 the dependency's build (without
+/// `-DOWN_H` / `-DDEP_NO_OWN`) includes `own/own.h`, and `acme::T` is
+/// still `made`. An owned `#undef` / `#define` of a command-line macro
+/// (K3, V11b) is refused.
+#[test]
+fn wp180_fr3_command_line_macros_are_a_named_limit() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let made = |o: &Output| o.made.iter().any(|m| m.name == "acme::T");
+
+    // K1: the external guard on the observer's command line (named limit).
+    let root = wp180_fr3_case(
+        "wp180-fr3-k1",
+        &[
+            ("own/own.h", own),
+            (
+                "dep/dep.h",
+                "#ifndef OWN_H\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n",
+            ),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DOWN_H"], |_| {});
+    assert_eq!(cause(&out, ok), None, "K1: {:?}", out.causes);
+    assert!(made(&out), "K1 (named limit (b), known wrong): {:?}", out.made);
+
+    // K2: a dependency switch on the observer's command line (named limit).
+    let dep2 =
+        "#ifndef DEP_NO_OWN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-k2",
+        &[("own/own.h", own), ("dep/dep.h", dep2), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
+    assert_eq!(cause(&out, ok), None, "K2: {:?}", out.causes);
+    assert!(made(&out), "K2 (named limit (b), known wrong): {:?}", out.made);
+
+    // K3: an owned #undef and #define of the command-line macro: refused.
+    let main3 = format!("#undef DEP_NO_OWN\n#define DEP_NO_OWN 1\n{main}");
+    let root = wp180_fr3_case(
+        "wp180-fr3-k3",
+        &[("own/own.h", own), ("dep/dep.h", dep2), ("main.cpp", &main3)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "K3: {:?}", out.causes);
+
+    // V11: `-D` then `-U` on the command line: the name is left undefined
+    // by the command line, not cleared by an owned directive (named limit).
+    let dep11 =
+        "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-v11",
+        &[("own/own.h", own), ("dep/dep.h", dep11), ("main.cpp", main)],
+    );
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1", b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None, "V11: {:?}", out.causes);
+    assert!(made(&out), "V11: {:?}", out.made);
+
+    // V11b: an owned #undef of a command-line definition (WA-C2): refused.
+    let main11b = "#include \"own/own.h\"\n#undef DEP_WANT_Y\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-v11b",
+        &[("own/own.h", own), ("dep/dep.h", dep11), ("main.cpp", main11b)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "V11b: {:?}", out.causes);
+}
+
+/// WP-180 fix round 3, SF-C3 (review C probe H2): an import of a
+/// read-only header unit that includes an owned header entered first.
+/// The header unit's inclusion of `own/own.h` does not chain back to the
+/// import site, so the owned header is not tainted: `acme::T` is both
+/// `made` and `fixed M`, which is wrong; the unit is kept safe only by
+/// `<order>`'s `UnitInfo/imports` cause (every translation unit that
+/// imports a header unit is indeterminate, `spec/verify.md` §2.1, §9.2).
+/// The present list is pinned as known-wrong behind that cause.
+#[test]
+fn wp180_fr3_header_unit_known_wrong_behind_imports_h2() {
+    use slip_digest::FixedAs;
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let root = wp180_fr3_case(
+        "wp180-fr3-h2",
+        &[
+            ("own/own.h", "#pragma once\nnamespace acme { struct T { int v; }; }\n"),
+            ("dep/wrap.h", "#include \"../own/own.h\"\nnamespace dep_ns { void k(); }\n"),
+            ("dep/dep.h", "import \"wrap.h\";\n"),
+            (
+                "main.cpp",
+                "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n",
+            ),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert_eq!(cause(&out, ok), Some(Cause::Unaccounted("UnitInfo/imports")), "{:?}", out.causes);
+    // Known wrong (the dependency's header unit was built against
+    // `acme::T`): only the cause above keeps the unit from a verdict.
+    assert!(out.made.iter().any(|m| m.name == "acme::T"), "H2 made: {:?}", out.made);
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::T"),
+        "H2 fixed: {:?}",
+        out.fixed
+    );
+}
+
+/// WP-180 fix round 3, SF-C2 (review C probe U2, mutant c6): a read-only
+/// main file whose skipped group reads an owned guard (`OWN_H`, defined
+/// by the owned `-include`d header) is refused.
+#[test]
+fn wp180_fr3_read_only_main_file_reads_owned_guard_u2() {
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let root = wp180_fr3_case(
+        "wp180-fr3-u2",
+        &[
+            (
+                "own/own.h",
+                "#ifndef OWN_H\n#define OWN_H\nnamespace acme { struct T { int v; }; }\n#endif\n",
+            ),
+            (
+                "dep/m.cpp",
+                "#ifndef OWN_H\n#include \"../own/own.h\"\n#endif\nint u(acme::T* p) { return p->v; }\n",
+            ),
+        ],
+    );
+    let forced = std::fs::canonicalize(root.join("own/own.h")).unwrap();
+    let forced = forced.as_os_str().as_encoded_bytes();
+    let (out, ok) = wp180_disk_digest(&root, "dep/m.cpp", &[b"-include", forced], |_| {});
+    assert_eq!(
+        cause(&out, ok),
+        Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro")),
+        "U2: {:?}",
+        out.causes
+    );
+}
+
+/// The time `Inclusions::from_record` takes on `main_rel`, and the
+/// digest's (`ReadOnly::files`, dependency `dep/`).
+fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::time::Duration) {
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::hash::content_digest;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+    use slip_model::{Command, FileRef, Language, Observer, Phase};
+
+    let real_root = std::fs::canonicalize(root).unwrap();
+    let main_path = root.join(main_rel);
+    let src = std::fs::read_to_string(&main_path).unwrap();
+    let real_main = std::fs::canonicalize(&main_path).unwrap();
+    let real_main = real_main.as_os_str().as_encoded_bytes().to_vec();
+    let argv = vec![b"clang++".to_vec(), b"-std=c++20".to_vec(), b"-c".to_vec(), real_main.clone()];
+    let command = Command {
+        directory: real_root.as_os_str().as_encoded_bytes().to_vec(),
+        argv,
+        env: Vec::new(),
+    };
+    let obs = Observer {
+        id: command.observer_id(),
+        command,
+        language: Language::Cxx,
+        main: FileRef {
+            path: real_main,
+            size: src.len() as u64,
+            content: content_digest(src.as_bytes()),
+        },
+        cost_hint: src.len() as u64,
+        origins: Vec::new(),
+    };
+    let table = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+    let ownership = Ownership {
+        owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let mut p_opts = ParseOptions::default();
+    p_opts.pp_record = true;
+    let (_shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
+        assert_eq!(unit.errors(), 0);
+        let inc = unit.inclusions().expect("pp_record");
+        let rec = unit.pp_record().expect("pp_record");
+        let t = std::time::Instant::now();
+        let again = slip_kiln::inclusions::Inclusions::from_record(rec, unit.sm(), inc.main_file);
+        let from = t.elapsed();
+        assert_eq!(again.rows.len(), inc.rows.len());
+        let subject = |p: &[u8]| p.to_vec();
+        let subj_id = |f: slip_kiln::kiln::source::FileId| {
+            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+        };
+        let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
+        let d_opts = Options {
+            rules: &table,
+            read_only: ReadOnly::files(&ro),
+            existing: &[],
+            existing_local: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: true,
+        };
+        let t = std::time::Instant::now();
+        slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest");
+        (from, t.elapsed())
+    })
+    .expect("parse");
+    res.expect("ok parse")
+}
+
+/// WP-180 fix round 3, MF-C1 (review C cost probes G2, G3): building
+/// the inclusions (`Inclusions::from_record`) is O(n log n) in the
+/// directives; it was quadratic (38 s at G2 n = 4000). The bound is
+/// generous for a debug build on a loaded host.
+#[test]
+fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
+    let bound = std::time::Duration::from_secs(3);
+    // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of it.
+    let n = 4000;
+    let mut g = String::new();
+    for _ in 0..n {
+        g += "#define ZZX 1\n#undef ZZX\n";
+    }
+    for i in 0..n {
+        g += &format!("#ifdef ZZX\nint zz_{i};\n#endif\n");
+    }
+    let root = wp180_fr3_case(
+        "wp180-fr3-g2",
+        &[("dep/gen.h", &g), ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n")],
+    );
+    let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
+    eprintln!("G2 n={n}: from_record {from:?}, digest {digest:?}");
+    assert!(from < bound && digest < bound, "G2: from_record {from:?}, digest {digest:?}");
+
+    // G3: an X-macro .def included 1000 times, alternately with an
+    // optional macro defined.
+    let incs = 1000;
+    let mut m = String::new();
+    for i in 0..incs {
+        if i % 2 == 0 {
+            m += &format!("#define XOPT(x) int x##{i};\n");
+        }
+        m += "#include \"dep/x.def\"\n";
+    }
+    m += "int main() {}\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-g3",
+        &[
+            ("dep/x.def", "#ifdef XOPT\nXOPT(a)\n#endif\n#ifdef XNONE\n#endif\n#undef XOPT\n"),
+            ("main.cpp", &m),
+        ],
+    );
+    let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
+    eprintln!("G3 {incs} inclusions: from_record {from:?}, digest {digest:?}");
+    assert!(from < bound && digest < bound, "G3: from_record {from:?}, digest {digest:?}");
 }

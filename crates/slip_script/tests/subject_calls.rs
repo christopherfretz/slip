@@ -29,7 +29,7 @@ fn with_args<R>(
     f: impl FnOnce(&Parsed<'_>, &KilnSubject<'_>) -> R,
 ) -> R {
     let snippet = Snippet { files, main: files[0].0, include: &[], std: "c++23" };
-    let extra = Extra { args, target: None };
+    let extra = Extra { args, target: None, ..Default::default() };
     parse_with_tables(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let owned = |_: &[u8]| true;
@@ -2448,7 +2448,7 @@ fn run_differential_parse(
         side.files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: &side.std };
     let args: Vec<&str> = side.args.iter().map(String::as_str).collect();
-    let extra = Extra { args: &args, target: side.target.as_deref() };
+    let extra = Extra { args: &args, target: side.target.as_deref(), ..Default::default() };
     if let Err(e) = parse_with_tables(&snippet, &extra, |p| f(p, d)) {
         // `parse_with_tables`' own errors (`slip_kiln::snippet`): a callback
         // or front-end panic must fail the test rather than being counted as
@@ -2748,7 +2748,7 @@ fn review086_differential_refuses_an_oversized_dump() {
     let src = typedef_chain(4200);
     let files = [("main.cpp", src.as_str())];
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
-    let extra = Extra { args: &[], target: None };
+    let extra = Extra { args: &[], target: None, ..Default::default() };
     let calls = parse_with_tables(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0);
         let owned = |_: &[u8]| true;
