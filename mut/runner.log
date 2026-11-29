@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "/Volumes/AgentWork/slip-helper/.build/review-185/mut/zz_mutants.py", line 44, in <module>
+    assert c == cnt, (name, c)
+           ^^^^^^^^
+AssertionError: ('R10 rule A: implicit node returned', 2)
+EXIT 1

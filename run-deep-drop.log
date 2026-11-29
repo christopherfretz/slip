@@ -1,0 +1,14 @@
+    Finished `test` profile [unoptimized] target(s) in 0.98s
+     Running tests/zz_review185.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185-ec4a05c2928661bb)
+
+running 1 test
+deep chain 100000: decoded true check Ok(Err(TreeRootMismatch)) in 1.836704251s (survived drop)
+
+thread '<unknown>' (3153) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+/Volumes/AgentWork/slip-helper/scripts/capped-run.sh: line 97:   680 Aborted                 "$@" 0<&0
+error: test failed, to rerun pass `-p slip_digest --test zz_review185`
+
+Caused by:
+  process didn't exit successfully: `/Volumes/AgentWork/slip-helper/scripts/capped-run.sh /build/slip-helper/target-rev-185/debug/deps/zz_review185-ec4a05c2928661bb --nocapture zz_deep_spine_decode_drop` (exit status: 134)
+EXIT 134

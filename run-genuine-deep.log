@@ -1,0 +1,8 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.78s
+     Running tests/zz_review185.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185-ec4a05c2928661bb)
+
+running 1 test
+genuine + chain 20000: built 37.700557642s cause None spine Ok((false, 2347833)) decode+check Ok(true) total 39.43615106s (survived drop)
+test zz_genuine_deep_chain has been running for over 60 seconds
+EXIT 124

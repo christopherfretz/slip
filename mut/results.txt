@@ -1,0 +1,22 @@
+N1 callee omitted: KILLED by holed_digest_container_shallow_kept
+N2 hole repeated per element: KILLED by node_digest_local_by_place, holed_digest_hole_count_irrelevant, spine_reaches_copy_sources_inside_site, spine_subset_equals_direct, spine_fan_out_bounded
+N3 spine hole_digest not node_hole_marker: KILLED by site_claim_names_larger_node_gets_smaller_hole, spine_subset_equals_direct
+N4a check t skipped: KILLED by spine_altered_rejected, spine_of_another_entity_rejected, spine_copy_source_altered_rejected
+N4b check a skipped: KILLED by spine_altered_rejected, spine_extent_altered_rejected, spine_copy_source_altered_rejected
+N5 locate spine.places[0]: KILLED by site_claim_names_larger_node_gets_smaller_hole, spine_stops_above_the_edit_rejected, spine_subset_equals_direct
+N6 extent out of a(n): KILLED by spine_extent_altered_rejected
+N7 pruned ignored in spine locate: KILLED by spine_stops_above_the_edit_rejected
+N8 insertion at first byte inside: KILLED by site_insertion_at_first_byte_is_a_gap, holed_digest_hole_count_irrelevant, node_digest_local_by_place
+N9 shared node memoised by identity: KILLED by spine_hashed_by_position_shared_node
+N10 inner equal-extent chosen: KILLED by site_equal_extent_outermost_written_node, site_one_macro_extent_outermost_written_node, spine_subset_equals_direct
+R1 a_merkle drops bounds: SURVIVED test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.30s | lib test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s
+R2 a_merkle drops counts: SURVIVED test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.20s | lib test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s
+R3 a_merkle drops any_unknown: SURVIVED test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.07s | lib test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s
+R4 a(n) drops expr_info: SURVIVED test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.00s | lib test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s
+R5 a(n) drops flags: KILLED by spine_altered_rejected
+R6 L2R absorption off: KILLED by holed_digest_expression_hole_type
+R7 rule C: two covering children keep first: KILLED by site_range_spelling_two_nodes_unaligned, spine_hashed_by_position_shared_node, spine_subset_equals_direct
+R8 SL2 decode accepts invalid: KILLED (lib) by tree::sl2::tests::sl2_group_laws_and_non_commutativity
+R9 expr hole ignores value category: SURVIVED test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.36s | lib test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s
+R10 rule A: implicit node returned: SURVIVED test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.29s | lib test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s
+DONE

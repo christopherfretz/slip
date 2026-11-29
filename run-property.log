@@ -1,0 +1,81 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.70s
+     Running tests/zz_review185.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185-ec4a05c2928661bb)
+
+running 1 test
+DISAGREE full: direct Ok(Digest(104e59f9d1d054908ee1cf60305121148628f702a3a07a8ddf38666163651307)) via Err(SpineTooShallow) pick [ByteRange { offset: 1281, len: 0 }]
+f(int x, int y, int *p, int *a) {
+x = 1 + 2 + g(x);
+g(g(a[1]) ? g(*p) : y);
+while (y) { { if (g(*p)) { x = (a[1] ? y : a[1]); } else g(a[1]); int v956 = x; } while ((a[1])) { while (h(1, a[1])) { x = (2 + y); x = (2) ? 1 ? x : *p : h(2, y); } while (g(1)) { int v541 = (2); g((g(x))); } } }
+{ { while (1 + a[1]) { g(h(*p + 1, a[1])); g((a[1]) ? h(x, 2) : *p ? *p : 1); } int v418 = (y); } { x = ((a[1])); int v673 = y; } }
+if (h(a[1], 2)) { x = g(1); } else int v665 = a[1];
+x = g(2 + *p);
+int v81 = *p;
+if ((1)) { x = g((y)); } else x = (2) + 1;
+x = h(2 ? x : *p, g(y));
+g(g(*p));
+if ((*p)) { g((1) + g(a[1])); } else { while (a[1] ? 2 : 1) { g(g(g(x))); g(g(*p ? 2 : x)); } x = 2 + h(x, *p); }
+g(2);
+x = y;
+x = (2);
+x = (y) + h(2, 2);
+g(2);
+if (h(a[1], 1)) { { { g(g((y))); x = g(a[1] + *p); } int v539 = *p ? 2 : 2; } } else { g(g(*p ? x : a[1])); { x = y ? 1 : x + g(y); g(g(g(x))); } }
+g(g((y)));
+while (g(1)) { { int v408 = (2); x = (g(2)); } x = h(2, 1) + g(*p); }
+{ x = h(2, 1) + 2 + y; while (*p) { if ((2)) { int v894 = 2 ? 2 : 2; } else g(g(h(*p, *p))); x = g(g(a[1])); } }
+x = x;
+while (*p + *p) { { x = h(g(x), a[1] + *p); g(h(x, y)); } x = a[1]; }
+if (g(x)) { int v314 = (x); } else while (g(*p)) { x = g(1 ? a[1] : 1); g(h(1, *p + 2)); }
+while (a[1]) { while (g(1)) { x = y; x = *p + 2 + g(a[1]); } x = g(x) ? a[1] : 1; }
+g(h((x), h(a[1], a[1])));
+int v841 = x;
+int v212 = g(2);
+while (2 + x) { int v683 = h(a[1], 1); if ((2)) { g(h(h(2, y), x ? 1 : *p)); } else g((g(y))); }
+g(h(h(*p, x), g(2)));
+if (h(1, *p)) { g((a[1] ? y : y)); } else int v379 = x ? *p : 1;
+}
+
+DISAGREE full: direct Ok(Digest(5b5ada849bbf06bcd9124ca838f2a557ba4cff7ce32b854e0f98724df4f9b24d)) via Err(SpineTooShallow) pick [ByteRange { offset: 834, len: 0 }, ByteRange { offset: 988, len: 0 }, ByteRange { offset: 1008, len: 0 }, ByteRange { offset: 1421, len: 0 }]
+f(int x, int y, int *p, int *a) {
+x = 1 + 2 + g(x);
+g(g(a[1]) ? g(*p) : y);
+while (y) { { if (g(*p)) { x = (a[1] ? y : a[1]); } else g(a[1]); int v956 = x; } while ((a[1])) { while (h(1, a[1])) { x = (2 + y); x = (2) ? 1 ? x : *p : h(2, y); } while (g(1)) { int v541 = (2); g((g(x))); } } }
+{ { while (1 + a[1]) { g(h(*p + 1, a[1])); g((a[1]) ? h(x, 2) : *p ? *p : 1); } int v418 = (y); } { x = ((a[1])); int v673 = y; } }
+if (h(a[1], 2)) { x = g(1); } else int v665 = a[1];
+x = g(2 + *p);
+int v81 = *p;
+if ((1)) { x = g((y)); } else x = (2) + 1;
+x = h(2 ? x : *p, g(y));
+g(g(*p));
+if ((*p)) { g((1) + g(a[1])); } else { while (a[1] ? 2 : 1) { g(g(g(x))); g(g(*p ? 2 : x)); } x = 2 + h(x, *p); }
+g(2);
+x = y;
+x = (2);
+x = (y) + h(2, 2);
+g(2);
+if (h(a[1], 1)) { { { g(g((y))); x = g(a[1] + *p); } int v539 = *p ? 2 : 2; } } else { g(g(*p ? x : a[1])); { x = y ? 1 : x + g(y); g(g(g(x))); } }
+g(g((y)));
+while (g(1)) { { int v408 = (2); x = (g(2)); } x = h(2, 1) + g(*p); }
+{ x = h(2, 1) + 2 + y; while (*p) { if ((2)) { int v894 = 2 ? 2 : 2; } else g(g(h(*p, *p))); x = g(g(a[1])); } }
+x = x;
+while (*p + *p) { { x = h(g(x), a[1] + *p); g(h(x, y)); } x = a[1]; }
+if (g(x)) { int v314 = (x); } else while (g(*p)) { x = g(1 ? a[1] : 1); g(h(1, *p + 2)); }
+while (a[1]) { while (g(1)) { x = y; x = *p + 2 + g(a[1]); } x = g(x) ? a[1] : 1; }
+g(h((x), h(a[1], a[1])));
+int v841 = x;
+int v212 = g(2);
+while (2 + x) { int v683 = h(a[1], 1); if ((2)) { g(h(h(2, y), x ? 1 : *p)); } else g((g(y))); }
+g(h(h(*p, x), g(2)));
+if (h(1, *p)) { g((a[1] ? y : y)); } else int v379 = x ? *p : 1;
+}
+
+property: 60 entities, 11083 comparisons, 0 mismatches, 3029 ok/err disagreements {"None / Some(SpineTooShallow)": 2533}
+test zz_property_random_entities ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 19.81s
+
+EXIT 0

@@ -1,0 +1,13 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 18.96s
+     Running tests/zz_review185.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185-ec4a05c2928661bb)
+
+running 1 test
+chain 5000: entity_tree 2.605085585s spine 146.664375ms full false
+chain 10000: entity_tree 9.452413045s spine 297.171041ms full false
+chain 20000: entity_tree 36.125493891s spine 627.965959ms full false
+test zz_chain_timing_split ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 49.84s
+
+EXIT 0

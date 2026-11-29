@@ -1,0 +1,63 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_snap_derive)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_diag)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_driver)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_model)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_spelling)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_kiln)
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_source)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_verify)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_llvm)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_pp)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_oven)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_abi)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 1m 00s
+     Running tests/tree_spine.rs (/build/slip-helper/target-rev-185/debug/deps/tree_spine-596fb5d9ccdf68de)
+
+running 33 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test site_claim_names_larger_node_gets_smaller_hole ... ok
+test site_equal_extent_outermost_written_node ... ok
+test node_digest_local_by_place ... ok
+test site_insertion_at_first_byte_is_a_gap ... ok
+test site_implicit_node_is_never_a_hole ... ok
+test node_digest_shape_and_names ... ok
+test site_one_macro_extent_outermost_written_node ... ok
+test site_insertion_at_last_byte_is_a_gap ... ok
+test holed_digest_container_shallow_kept ... ok
+test site_range_spelling_two_nodes_unaligned ... ok
+test holed_digest_expression_hole_type ... ok
+test site_smallest_covering_node ... ok
+test spine_altered_rejected ... ok
+test holed_digest_hole_count_irrelevant ... ok
+test spine_content_addressed_equal_claims_one_spine ... ok
+test spine_extent_altered_rejected ... ok
+test spine_copy_source_altered_rejected ... ok
+test spine_hashed_by_position_shared_node ... ok
+test spine_of_another_entity_rejected ... ok
+test spine_per_specialisation_content_addressed ... ok
+test spine_reaches_copy_sources_inside_site ... ok
+test spine_root_equals_stored_tree_digest ... ok
+test spine_stops_above_the_edit_rejected ... ok
+test spine_size_bound ... ok
+test spine_subset_equals_direct ... ok
+test spine_larger_than_tree_stores_tree ... ok
+test spine_fan_out_bounded ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.39s
+
+EXIT 0
