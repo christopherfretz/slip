@@ -1462,18 +1462,58 @@ fn s2_1_rule_naming_a_dependency_entity_matches_nothing() {
 // that two views key): `old` relocated into `fresh`, which read-only
 // `dep/d.h` also opens, with an owned alias and an owned using-directive
 // redirected from `old` to `fresh`. A reference writes the namespace's own
-// key (the dependency's `fresh`), so the relocation alone is `mismatch`:
-// `changed L` (the alias has a key of its own) and the directive removed
-// and added (it is keyed by its content). Declared, `changed L`, and the
-// directive's pre-image unit removed and its post-image unit created, it
-// is `verified`: what a user can declare today to get past each.
+// WP-140 / WP-143: `using namespace old;` and `namespace L = old;`
+// redirected to `fresh` (which `dep/d.h` also opens). Before WP-143 both
+// mismatched without declarations; with WP-143 alternates, `relocate old
+// => :: fresh` alone verifies (and reports the informational `surplus`
+// count for the two owned references). When `old` also has a dependency
+// part (`dep/old.h`, A4 + C2), neither reference is whole for `old`, so
+// both still fail closed without declarations, and declaring `changed L`,
+// `removed <using_directive old>`, `created <using_directive fresh>`
+// verifies.
 #[test]
 fn wp140_redirected_references_declared() {
+    // Part 1 (WP-143 turnover): no dependency `old` -> verifies without
+    // declarations, and reports `surplus rule 0 references 2 observers 1`.
     let f = Fixture::new("wp140-references");
     f.both("dep/d.h", "namespace fresh { struct D {}; }\n");
     let pre = "#include \"dep/d.h\"\nnamespace old { int f(int x) { return x; } }\nnamespace L = old;\nusing namespace old;\nint u0() { return L::f(1) + f(2); }\n";
     f.write("s/u0.cpp", pre);
     f.write("post/u0.cpp", &pre.replace("old", "fresh"));
+    f.db(&["u0.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate old => :: fresh\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+    assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
+    assert!(out.stdout.contains("\nsurplus rule 0 references 2 observers 1\n"), "{out:?}");
+    assert_eq!(
+        json::write_compact(get(&report, "agreement.surplus")).unwrap(),
+        r#"[{"rule":0,"references":2,"observers":1}]"#
+    );
+
+    // Part 2 (A4 + C2): `old` also has a dependency part -> fails closed
+    // without declarations; declaring `changed L` and the directive's
+    // removal/creation verifies.
+    let f = Fixture::new("wp140-references-both-deps");
+    f.both("dep/d.h", "namespace fresh { struct D {}; }\n");
+    f.both("dep/old.h", "namespace old { int dep_fn(); }\n");
+    let pre = "#include \"dep/d.h\"\n#include \"dep/old.h\"\nnamespace old { int f(int x) { return x; } }\nnamespace L = old;\nusing namespace old;\nint u0() { return L::f(1) + f(2); }\n";
+    f.write("s/u0.cpp", pre);
+    f.write(
+        "post/u0.cpp",
+        &pre.replace("namespace old", "namespace fresh")
+            .replace("= old", "= fresh")
+            .replace("using namespace old", "using namespace fresh"),
+    );
     f.db(&["u0.cpp"]);
     let plan = f.parse();
     let mut s = Vec::new();
@@ -1507,6 +1547,182 @@ fn wp140_redirected_references_declared() {
     let (out, report) = f.verify_report(&plan, &with);
     assert_verdict(&out, &report, "verified");
     assert_eq!(out.value("agreement"), Some("rules 1 stale 0 unused 0"), "{out:?}");
+}
+
+// WP-143 Fix Round 1 (MF1 + SF2):
+// 1. C7 in O1: pre has both `using namespace legacy;` and `using namespace acme;`;
+//    post keeps `using namespace acme;` (with alternate `legacy`). Neither written
+//    sum nor alternate sum matches pre's sum, so the group MUST enter `G` and run
+//    step 1a in `verify_job.rs` (killing the `&[]` mutant on `post_alts`). Adding
+//    `int other() { return 2; }` mismatches with `added other()`.
+// 2. D1 header (`a.h`) beside D2 header (`b.h`) in O1: `a.h` matches by alternate
+//    sum while `b.h` matches by written sum and offers a non-matching alternate,
+//    so `post.tu != pre.tu` and `post.alt.tu != pre.tu`, yet `G` is empty and
+//    `at_sums` returns `Equal` -> `verified` (MF1).
+#[test]
+fn wp143_c7_through_g_and_d1_beside_d2() {
+    // Part 1: C7 in O1 (good -> verified through G + step 1a; bad -> added other()).
+    let f = Fixture::new("wp143-c7-o1");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write(
+        "s/main.cpp",
+        "#include \"dep/new_dep.h\"\nnamespace legacy { int g(int x) { return x; } }\nusing namespace legacy;\nusing namespace acme;\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/new_dep.h\"\nnamespace acme { int g(int x) { return x; } }\nusing namespace acme;\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+
+    // Bad C7: good plus `int other() { return 2; }`.
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/new_dep.h\"\nnamespace acme { int g(int x) { return x; } }\nusing namespace acme;\nint user() { return g(1) + (int)sizeof(Dep); }\nint other() { return 2; }\n",
+    );
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(groups(&report), [("added".to_owned(), "other()".to_owned())], "{out:?}");
+
+    // Part 2 (MF1): D1 header (`a.h`) beside D2 header (`b.h`) in O1 -> verified.
+    let f = Fixture::new("wp143-d1-beside-d2");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write("s/a.h", "namespace legacy { int g(int x); }\nusing namespace legacy;\n");
+    f.write("post/a.h", "namespace acme { int g(int x); }\nusing namespace acme;\n");
+    f.both("b.h", "using namespace acme;\n");
+    f.write(
+        "s/main.cpp",
+        "#include \"dep/new_dep.h\"\n#include \"a.h\"\n#include \"b.h\"\nnamespace legacy { int g(int x) { return x; } }\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/new_dep.h\"\n#include \"a.h\"\n#include \"b.h\"\nnamespace acme { int g(int x) { return x; } }\nint user() { return g(1) + (int)sizeof(Dep); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+}
+
+// WP-143 Fix Round 1 (SF3) & WP-141 F6:
+// 1. F3 missing second guard (`namespace acme {}` omitted in O2 with no owned
+//    member of `acme`): `slip verify` reports `added <using_directive acme>`
+//    with the note `add an owned opening `namespace acme {}` before the directives`
+//    in both the text output and the JSON report (`where.post.what`).
+// 2. C2 (`Output::namespace_parts`): dropping `using namespace legacy;` in O2
+//    attaches the missing-namespace note (`does not name `legacy` ...`) to
+//    `added <using_directive acme>` in both text and JSON.
+#[test]
+fn wp143_f3_opening_note_and_part_note_in_report() {
+    // Part 1: F3 missing second guard (documented refusal with note).
+    let f = Fixture::new("wp143-f3-note");
+    f.both("dep/old_dep.h", "namespace legacy { struct Old {}; int h(Old); }\n");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write("s/use.h", "using namespace legacy;\n");
+    f.write("post/use.h", "namespace legacy {}\nusing namespace acme;\nusing namespace legacy;\n");
+    f.both(
+        "main.cpp",
+        "#include \"dep/old_dep.h\"\n#include \"dep/new_dep.h\"\n#include \"use.h\"\nint user() { return h(Old{}); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "not_verified");
+    assert_eq!(
+        groups(&report),
+        [("added".to_owned(), "<using_directive acme>".to_owned())],
+        "{out:?}"
+    );
+    let expected_note = "add an owned opening `namespace acme {}` before the directives";
+    assert!(
+        out.stdout.contains(expected_note),
+        "F3 note missing from text report:\n{}",
+        out.stdout
+    );
+    let finding_groups = get(&report, "findings.groups").as_array().unwrap();
+    assert_eq!(finding_groups.len(), 1);
+    let post_what = finding_groups[0]
+        .get("where")
+        .and_then(|w| w.get("post"))
+        .and_then(|p| p.get("what"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert_eq!(post_what, expected_note, "F3 note missing from JSON report: {report:?}");
+
+    // Part 2: C2 (`Output::namespace_parts` note reaches both text and JSON).
+    let f = Fixture::new("wp143-c2-part-note");
+    f.both("dep/old_dep.h", "namespace legacy { struct Old {}; int h(Old); }\n");
+    f.both("dep/new_dep.h", "namespace acme { struct Dep {}; }\n");
+    f.write(
+        "s/main.cpp",
+        "#include \"dep/old_dep.h\"\n#include \"dep/new_dep.h\"\nnamespace legacy { int g(int x) { return x; } }\nusing namespace legacy;\nint user() { return g(1); }\n",
+    );
+    f.write(
+        "post/main.cpp",
+        "#include \"dep/old_dep.h\"\n#include \"dep/new_dep.h\"\nnamespace acme { int g(int x) { return x; } }\nusing namespace acme;\nint user() { return g(1); }\n",
+    );
+    f.db(&["main.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    f.write("t.txt", "relocate legacy => :: acme\n");
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "not_verified");
+    assert!(
+        out.stdout.contains("does not name `legacy`"),
+        "namespace_parts note missing from text report:\n{}",
+        out.stdout
+    );
+    let finding_groups = get(&report, "findings.groups").as_array().unwrap();
+    let added = finding_groups
+        .iter()
+        .find(|g| g.get("kind").and_then(Value::as_str) == Some("added"))
+        .expect("added finding");
+    let post_what = added
+        .get("where")
+        .and_then(|w| w.get("post"))
+        .and_then(|p| p.get("what"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    assert!(
+        post_what.contains("does not name `legacy`"),
+        "namespace_parts note missing from JSON report: {added:?}"
+    );
 }
 
 // WP-140 review F4: a namespace's unit in the owned view is reported under
@@ -2459,4 +2675,89 @@ fn wp173_old_kiln_pin_plan_and_map_run_are_refused() {
         "refusal must name both {old_kiln:?} and {cur_kiln:?}: {out:?}"
     );
     assert_eq!(f.verify_runs(&cur_plan_hex), before_verify_runs, "no verify run on refusal");
+}
+
+// WP-144 (PR 2b) end-to-end CLI loop: `slip declare` with `relocate` +
+// `existing` (program-wide, local across header+source, whole namespace)
+// writes a DECL v4 container and prints `existing` / `existing_local`
+// counts; `slip verify` across all observers reports `verified` with every
+// entry matched (`observers 1`), and `slip verify --only s/b.cpp` reports
+// the unmatched entries with `observers 0` while still `verified`.
+#[test]
+fn wp144_declare_existing_and_verify_end_to_end() {
+    let f = Fixture::new("wp144-declare-existing");
+    f.both(
+        "a.h",
+        "namespace acme {\n  int x(int);\n  static int helper();\n  namespace newlib { int k(); }\n}\n",
+    );
+    f.both("dep/d.h", "namespace acme { int dep_fn(int); }\n");
+    f.write(
+        "s/a.cpp",
+        "#include \"a.h\"\n#include \"dep/d.h\"\n\
+         namespace acme {\n  int x(int v) { return v + 1; }\n  static int helper() { return 10; }\n  namespace newlib { int k() { return 20; } }\n}\n\
+         namespace legacy { int g(int v) { return v + 2; } }\n\
+         int use_a() { return acme::x(1) + acme::helper() + acme::newlib::k() + legacy::g(2) + acme::dep_fn(3); }\n",
+    );
+    f.write(
+        "post/a.cpp",
+        "#include \"a.h\"\n#include \"dep/d.h\"\n\
+         namespace acme {\n  int x(int v) { return v + 1; }\n  static int helper() { return 10; }\n  namespace newlib { int k() { return 20; } }\n  int g(int v) { return v + 2; }\n}\n\
+         int use_a() { return acme::x(1) + acme::helper() + acme::newlib::k() + acme::g(2) + acme::dep_fn(3); }\n",
+    );
+    f.write(
+        "s/b.cpp",
+        "namespace legacy {\n  static int helper() { return 30; }\n  int m() { return helper(); }\n}\n",
+    );
+    f.write(
+        "post/b.cpp",
+        "namespace acme {\n  static int helper() { return 30; }\n  int m() { return helper(); }\n}\n",
+    );
+    f.db(&["a.cpp", "b.cpp"]);
+    let plan = f.parse();
+    let mut s = Vec::new();
+    let img = image(&f, &mut s);
+    let mut extra = img.clone();
+    extra.extend(["--owned", "s", "--readonly", "s/dep"]);
+
+    // Errors via CLI: `Refused` on target namespace, `DependencyEntity` on dep_fn.
+    let err = line_error(&f, &plan, "relocate legacy => :: acme\nexisting acme\n", &extra);
+    assert!(err.contains(":2: refused: "), "{err}");
+    let err =
+        line_error(&f, &plan, "relocate legacy => :: acme\nexisting acme::dep_fn(int)\n", &extra);
+    assert!(err.contains(":2: dependency entity: "), "{err}");
+
+    // Valid declaration: program-wide + whole namespace + multi-file local.
+    f.write(
+        "t.txt",
+        "relocate legacy => :: acme\nexisting acme::x(int)\nexisting acme::helper()\nexisting acme::newlib\n",
+    );
+    let out = declare(&f, &plan, "t.txt", &extra);
+    assert_eq!(out.code(), Some(0), "{out:?}");
+    assert_eq!(out.stderr, "");
+    assert!(out.stdout.contains("existing 2\nexisting_local 2\n"), "{out:?}");
+
+    let mut with = img.clone();
+    with.extend(["--declared", "d.decl"]);
+    let (out, report) = f.verify_report(&plan, &with);
+    assert_verdict(&out, &report, "verified");
+    let ex = report.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 4, "{ex:?}");
+    for row in ex {
+        assert_eq!(row.get("observers").unwrap().as_u64(), Some(1), "{row:?}");
+    }
+    assert!(!out.stdout.contains("observers 0"), "{out:?}");
+
+    // Selecting only `b.cpp` leaves `a.cpp`'s existing entries unmatched
+    // (`observers 0`), reported in text & JSON without changing `verified`.
+    let mut only_b = with.clone();
+    only_b.extend(["--only", "b.cpp"]);
+    let (out, report) = f.verify_report(&plan, &only_b);
+    assert_verdict(&out, &report, "verified");
+    let ex = report.get("exemptions").unwrap().as_array().unwrap();
+    assert_eq!(ex.len(), 4, "{ex:?}");
+    for row in ex {
+        assert_eq!(row.get("observers").unwrap().as_u64(), Some(0), "{row:?}");
+    }
+    assert!(out.stdout.contains("exemption existing "), "{out:?}");
+    assert!(out.stdout.contains("exemption existing_local "), "{out:?}");
 }

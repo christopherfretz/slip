@@ -1,0 +1,7 @@
+# WP-143 F6 shape 2: both using namespace acme; declarations lie in main.cpp with parent
+# key legacy and identical digest, writing ONE unit. The one in `namespace acme` is paired
+# with `using namespace legacy;` (whole for legacy -> offers alternate), while the one in
+# `namespace legacy` is NOT whole for legacy (no alternate). Intersection is empty -> NO
+# alternate (kills F6 mutant "any declaration offers it").
+added legacy::<using_directive acme>
+use 1 via 1 direct 1

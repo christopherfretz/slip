@@ -30,7 +30,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use slip_model::declared::Declared;
+use slip_model::declared::{Declared, ExistingLocal};
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
@@ -554,10 +554,18 @@ pub struct Report {
     names: BTreeMap<Digest, NameGroup>,
     /// Section 33's fold (WP-118).
     rebuilt: RebuiltFold,
-    /// Lengths of `Declared.existing` and `Declared.existing_local` for
-    /// section 34 bounds checks (WP-144; unused reporting lands in 2b).
-    existing_len: u64,
-    existing_local_len: u64,
+    /// Section 23's fold (WP-143 Item 5): per rule, `(references, observers)`
+    /// across `verified` and `mismatch` shards. Purely informational; never
+    /// affects the verdict.
+    surplus: BTreeMap<u64, (u64, u64)>,
+    /// `Declared.existing` and `Declared.existing_local`, and per entry the
+    /// observers whose folded `existing_use` (section 34, WP-144) says some
+    /// entity matched it (§9.2: an entry no folded observer matched is
+    /// reported like a `kept` key with 0 observers, changing no verdict).
+    existing: Vec<Digest>,
+    existing_seen: Vec<u64>,
+    existing_local: Vec<ExistingLocal>,
+    existing_local_seen: Vec<u64>,
     /// Accepted `ok` observers whose `digest.invalid.unmarked` counter (on the
     /// post-image, the pre-image via `verify.invalid.unmarked.pre`, or an
     /// `unchanged` map shard) is non-zero (WP-136, `spec/digest.md` §10): an
@@ -614,8 +622,11 @@ impl Report {
             names: BTreeMap::new(),
             identities: None,
             rebuilt,
-            existing_len: declared.existing().len() as u64,
-            existing_local_len: declared.existing_local().len() as u64,
+            surplus: BTreeMap::new(),
+            existing: declared.existing().to_vec(),
+            existing_seen: vec![0; declared.existing().len()],
+            existing_local: declared.existing_local().to_vec(),
+            existing_local_seen: vec![0; declared.existing_local().len()],
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
         }
@@ -737,7 +748,10 @@ impl Report {
     /// `Err` is the reason the shard is not this run's, in the order of
     /// the checks: it is the observer's message in `not_verified` and on
     /// standard error (§7.1; `spec/landed/verify/WP-121.md` §4).
-    #[allow(clippy::too_many_lines, reason = "one check per shard section of §7.3, §9.3, §10.4")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one check per shard section of spec/verify.md §7.3, §9.1, §9.3, §10.4"
+    )]
     fn ours(&self, s: &Shard, observer: &Digest) -> Result<(), String> {
         let h = &self.header;
         // The phase first: a map shard in the verify slot has no binding,
@@ -822,14 +836,28 @@ impl Report {
                     ));
                 }
             }
+            if let Some(surplus) = &s.surplus {
+                if !self.has_rules() {
+                    return Err(
+                        "the shard has a surplus section and the run has no rule".to_owned()
+                    );
+                }
+                let n = self.rules as u64;
+                if let Some(x) = surplus.iter().find(|x| x.rule >= n) {
+                    return Err(format!(
+                        "the shard's surplus names rule {}; the run has {n}",
+                        x.rule
+                    ));
+                }
+            }
             if let Some(e) = &s.existing_use {
-                let n = self.existing_len;
+                let n = self.existing.len() as u64;
                 if let Some(i) = e.existing.iter().find(|&&i| i >= n) {
                     return Err(format!(
                         "the shard's existing_use names existing entry {i}; the run has {n}"
                     ));
                 }
-                let m = self.existing_local_len;
+                let m = self.existing_local.len() as u64;
                 if let Some(i) = e.local.iter().find(|&&i| i >= m) {
                     return Err(format!(
                         "the shard's existing_use names existing_local entry {i}; the run has {m}"
@@ -1221,6 +1249,34 @@ impl Report {
                 }
             }
         }
+        // WP-143 Item 5: informational surplus counts over `verified` and
+        // `mismatch` shards, folded per rule.
+        if let (true, Some(surplus)) = (fold, &s.surplus) {
+            for x in surplus {
+                let entry = self.surplus.entry(x.rule).or_default();
+                entry.0 = entry.0.saturating_add(x.references);
+                entry.1 += 1;
+            }
+        }
+        // WP-144: section 34 (`existing_use`), folded over verified and
+        // mismatch shards only (as `rule_use.kept` is).
+        if let (true, Some(e)) = (fold, &s.existing_use) {
+            for &i in &e.existing {
+                // Checked against `Declared.existing` by `ours`.
+                if let Some(n) = usize::try_from(i).ok().and_then(|i| self.existing_seen.get_mut(i))
+                {
+                    *n += 1;
+                }
+            }
+            for &i in &e.local {
+                // Checked against `Declared.existing_local` by `ours`.
+                if let Some(n) =
+                    usize::try_from(i).ok().and_then(|i| self.existing_local_seen.get_mut(i))
+                {
+                    *n += 1;
+                }
+            }
+        }
         // WP-118 R7.3: section 33, whatever the verdict.
         if let Some(r) = &s.rebuilt_use {
             let fold = &mut self.rebuilt;
@@ -1345,6 +1401,13 @@ impl Report {
         (0u64..).zip(&self.used_rules).filter(|(_, u)| !**u).map(|(i, _)| i).collect()
     }
 
+    /// Per-rule surplus reference counts folded across `verified` and
+    /// `mismatch` observers (`spec/verify.md` §8, §9.4; WP-143 Item 5):
+    /// `(rule, references, observers)`, ascending by rule; informational.
+    pub fn surplus(&self) -> Vec<(u64, u64, u64)> {
+        self.surplus.iter().map(|(&rule, &(refs, obs))| (rule, refs, obs)).collect()
+    }
+
     /// The outcome of every obligation of the overlay (§10.3, §10.6), in
     /// its order; empty for a run without an overlay or obligations.
     pub fn spellings(&self) -> &[Outcome] {
@@ -1386,20 +1449,36 @@ impl Report {
         v
     }
 
-    /// The exemption entries: `(list, key, observers)` in the order
-    /// `changed`, `created`, `removed`, then by key; then `kept` (§9.2,
-    /// WP-111), by key, `observers` being those that have the key.
-    fn exemptions(&self) -> Vec<(&'static str, Digest, u64)> {
+    /// The exemption entries in the order `changed`, `created`, `removed`
+    /// (by key), then `kept` (§9.2, WP-111, by key), then `existing` and
+    /// `existing_local` (§9.2, WP-144, in their ascending order).
+    fn exemptions(&self) -> Vec<ExemptionRow<'_>> {
         let lists =
             [("changed", &self.changed), ("created", &self.created), ("removed", &self.removed)];
         let mut out = Vec::new();
         for (list, keys) in lists {
             for k in keys {
-                out.push((list, *k, self.used.get(k).copied().unwrap_or(0)));
+                out.push(ExemptionRow {
+                    list,
+                    key: *k,
+                    file: None,
+                    observers: self.used.get(k).copied().unwrap_or(0),
+                });
             }
         }
-        for (k, n) in self.kept.iter().zip(&self.kept_seen) {
-            out.push(("kept", *k, *n));
+        for (k, &n) in self.kept.iter().zip(&self.kept_seen) {
+            out.push(ExemptionRow { list: "kept", key: *k, file: None, observers: n });
+        }
+        for (k, &n) in self.existing.iter().zip(&self.existing_seen) {
+            out.push(ExemptionRow { list: "existing", key: *k, file: None, observers: n });
+        }
+        for (e, &n) in self.existing_local.iter().zip(&self.existing_local_seen) {
+            out.push(ExemptionRow {
+                list: "existing_local",
+                key: e.key,
+                file: Some(&e.file),
+                observers: n,
+            });
         }
         out
     }
@@ -1408,6 +1487,30 @@ impl Report {
     /// ascending: reported like an exemption no observer needed.
     pub fn unseen_kept(&self) -> Vec<Digest> {
         self.kept.iter().zip(&self.kept_seen).filter(|(_, n)| **n == 0).map(|(k, _)| *k).collect()
+    }
+
+    /// The keys of `Declared.existing` no folded shard of this run matched
+    /// (§9.2, WP-144), ascending: reported like a `kept` key with 0
+    /// observers, changing no verdict.
+    pub fn unseen_existing(&self) -> Vec<Digest> {
+        self.existing
+            .iter()
+            .zip(&self.existing_seen)
+            .filter(|(_, n)| **n == 0)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
+    /// The entries of `Declared.existing_local` no folded shard of this run
+    /// matched (§9.2, WP-144), ascending: reported like a `kept` key with 0
+    /// observers, changing no verdict.
+    pub fn unseen_existing_local(&self) -> Vec<ExistingLocal> {
+        self.existing_local
+            .iter()
+            .zip(&self.existing_local_seen)
+            .filter(|(_, n)| **n == 0)
+            .map(|(e, _)| e.clone())
+            .collect()
     }
 
     /// The JSON document of §7.1.
@@ -1446,12 +1549,13 @@ impl Report {
         let exemptions = self
             .exemptions()
             .into_iter()
-            .map(|(list, key, n)| {
-                obj(vec![
-                    ("list", Value::Str(list.to_owned())),
-                    ("key", digest(&key)),
-                    ("observers", uv(n)),
-                ])
+            .map(|e| {
+                let mut m = vec![("list", Value::Str(e.list.to_owned())), ("key", digest(&e.key))];
+                if let Some(f) = e.file {
+                    m.push(("file", bytes(f)));
+                }
+                m.push(("observers", uv(e.observers)));
+                obj(m)
             })
             .collect();
         let mut members = vec![
@@ -1590,11 +1694,26 @@ impl Report {
                 ])
             })
             .collect();
-        obj(vec![
+        let mut members = vec![
             ("rules", uv(self.rules as u64)),
             ("stale", Value::Array(stale)),
             ("unused", Value::Array(self.unused().into_iter().map(uv).collect())),
-        ])
+        ];
+        if !self.surplus.is_empty() {
+            let surplus = self
+                .surplus
+                .iter()
+                .map(|(&rule, &(references, observers))| {
+                    obj(vec![
+                        ("rule", uv(rule)),
+                        ("references", uv(references)),
+                        ("observers", uv(observers)),
+                    ])
+                })
+                .collect();
+            members.push(("surplus", Value::Array(surplus)));
+        }
+        obj(members)
     }
 
     /// WP-118 R7.3 `rebuilt`: every entry in its order with the observers
@@ -1844,8 +1963,28 @@ impl Report {
             self.listed,
             groups.len() + strict_names.len()
         );
-        for (list, key, n) in self.exemptions() {
-            let _ = writeln!(out, "exemption {list} {} observers {n}", short(&key));
+        for e in self.exemptions() {
+            match e.file {
+                None => {
+                    let _ = writeln!(
+                        out,
+                        "exemption {} {} observers {}",
+                        e.list,
+                        short(&e.key),
+                        e.observers
+                    );
+                }
+                Some(f) => {
+                    let _ = writeln!(
+                        out,
+                        "exemption {} {} observers {} {}",
+                        e.list,
+                        short(&e.key),
+                        e.observers,
+                        path(f)
+                    );
+                }
+            }
         }
         self.names_text(&mut out);
         self.agreement_text(&mut out);
@@ -1905,6 +2044,12 @@ impl Report {
             }
             for r in unused {
                 let _ = writeln!(out, "unused rule {r}");
+            }
+            for (&rule, &(references, observers)) in &self.surplus {
+                let _ = writeln!(
+                    out,
+                    "surplus rule {rule} references {references} observers {observers}"
+                );
             }
             let unverifiable = self.states[State::Unverifiable.index()];
             if unverifiable > 0 {
@@ -1988,6 +2133,15 @@ impl Report {
 fn refused_spellings(e: &str) -> String {
     let e = e.strip_prefix("spellings: ").unwrap_or(e);
     format!("the shard's spellings are refused: {e}")
+}
+
+/// One entry of the report's `exemptions` list (`changed`, `created`,
+/// `removed`, `kept`, `existing`, `existing_local`).
+struct ExemptionRow<'a> {
+    list: &'static str,
+    key: Digest,
+    file: Option<&'a [u8]>,
+    observers: u64,
 }
 
 /// A failed obligation as the report shows it (§10.5).
