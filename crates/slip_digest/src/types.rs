@@ -2507,7 +2507,12 @@ mod tests {
                     slip_kiln::snippet::parse(&snippet, |p| {
                         assert_eq!(p.errors, 0, "{}", p.diagnostics);
                         let path = |_| Vec::new();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &path,
+                            inclusions: Some(p.inclusions()),
+                        };
                         let rules = RuleTable::empty();
                         let options = Options {
                             rules: &rules,
@@ -2518,6 +2523,7 @@ mod tests {
                             existing: &[],
                             existing_local: &[],
                             owned_lists: false,
+                            reach_net: false,
                         };
                         let collect = |reverse: bool| {
                             let mut w = Walk::new(&input, &rules);
@@ -2596,7 +2602,7 @@ mod tests {
                     slip_kiln::snippet::parse(&snippet, |p| {
                         assert_eq!(p.errors, 0, "{}", p.diagnostics);
                         let path = |_| Vec::new();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
                         let rules = RuleTable::empty();
                         let mut w = Walk::new(&input, &rules);
                         // Find the `DependentDecltype` type of `x`.
@@ -2672,7 +2678,7 @@ mod tests {
                     slip_kiln::snippet::parse(&snippet, |p| {
                         assert_eq!(p.errors, 0, "{}", p.diagnostics);
                         let path = |_| Vec::new();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
                         let rules = RuleTable::empty();
                         let mut w = Walk::new(&input, &rules);
                         let find_ty = |name: &str| {
@@ -2805,7 +2811,7 @@ mod tests {
         let sm = SourceManager::new();
         let rules = RuleTable::empty();
         let path = |_| Vec::new();
-        let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+        let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
         let mut w = Walk::new(&input, &rules);
 
         let mut s_inv = Stream::new();
@@ -2896,7 +2902,7 @@ mod tests {
         let sm = SourceManager::new();
         let rules = RuleTable::empty();
         let path = |_| Vec::new();
-        let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+        let input = Input { ast: &ast, sm: &sm, subject_path: &path, inclusions: None };
         let mut w = Walk::new(&input, &rules);
 
         let placeholders = [
@@ -2945,7 +2951,7 @@ mod tests {
             let sm_u = SourceManager::new();
             let rules_u = RuleTable::empty();
             let path_u = |_| Vec::new();
-            let input_u = Input { ast: &ast_u, sm: &sm_u, subject_path: &path_u };
+            let input_u = Input { ast: &ast_u, sm: &sm_u, subject_path: &path_u, inclusions: None };
             let mut wu = Walk::new(&input_u, &rules_u);
             assert_eq!(
                 wu.type_digest(using_ty.into(), false).cause,
@@ -2972,7 +2978,12 @@ mod tests {
             slip_kiln::snippet::parse(&snippet, |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |_| Vec::new();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let rules = RuleTable::empty();
                 let mut w = Walk::new(&input, &rules);
 
@@ -3201,7 +3212,7 @@ mod tests {
                         assert_ne!(nns_written, nns_canon, "expected non-canonical Nns");
                         let rules = RuleTable::empty();
                         let path = |_| Vec::new();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
                         let mut w = Walk::new(&input, &rules);
                         let mut s1 = Stream::new();
                         w.write_canonical_args(&mut s1, l_written);
@@ -3240,7 +3251,7 @@ mod tests {
                         assert!(p.errors > 0, "expected undeclared_t error");
                         let rules = RuleTable::empty();
                         let path = |_| Vec::new();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
                         let mut w = Walk::new(&input, &rules);
                         let ptr_ty = p
                             .ast

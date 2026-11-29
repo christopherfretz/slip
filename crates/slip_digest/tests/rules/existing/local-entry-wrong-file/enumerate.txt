@@ -1,3 +1,3 @@
-differs: deliberately wrong existing.txt lists wrong.cpp for local acme::helper()
+differs: local-entry-wrong-file deliberately wrong existing.txt lists wrong.cpp for local acme::helper()
 +local acme::helper()
 -extra-local acme::helper() @ wrong.cpp

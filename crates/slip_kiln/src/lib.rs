@@ -4,8 +4,8 @@
 //! over a normalised compile command and turns what Kiln produced into
 //! Slip's own model types (`slip_model`).
 //!
-//! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`ranges`],
-//! [`sites`], [`snippet`] and [`written`].**
+//! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`inclusions`],
+//! [`ranges`], [`sites`], [`snippet`] and [`written`].**
 //! The public interface is:
 //!
 //! - the parse task (`spec/model.md` §8.4): [`parse_observer`] (an
@@ -44,6 +44,7 @@
 #![forbid(unsafe_code)]
 
 mod check;
+pub mod inclusions;
 mod lookups;
 mod parse;
 pub mod ranges;
@@ -92,7 +93,7 @@ pub fn kiln_pin() -> &'static str {
 }
 
 /// The identity of the Kiln front end this build of Slip links:
-/// `MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>` (e.g. `1.3.0+040bc36bf`).
+/// `MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>` (e.g. `1.3.0+fd3b10ed0`).
 ///
 /// Including the pinned commit ensures that moving the `kiln` submodule
 /// changes the plan's identity (`Plan.tool_kiln`) and lets Slip refuse plans

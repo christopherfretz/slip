@@ -70,13 +70,12 @@ struct SpaceAcc {
 
 /// Forms the per-file owned lists of `w`, counts unkeyed owned candidates,
 /// and collects any fail-closed causes raised during list formation
-/// (post-`Output` ownership/inclusion taints pushed to `w.taints`, unit
-/// causes, aborts, ownership cycles, or unkeyed candidates/openings).
+/// (post-`Output` ownership/inclusion taints pushed to `w.taints`, aborts,
+/// ownership cycles, or unkeyed candidates/openings).
 ///
 /// Only runs under the empty rule table (`Options::owned_lists` on). Restores
-/// `w.bytes`, `w.owned_state.query`, `w.owned_state.cycles`, `w.taints`,
-/// `w.unit.cause`, and `w.aborts` before returning so the walk's state is
-/// unchanged.
+/// `w.bytes`, `w.owned_state.query`, `w.owned_state.cycles`, `w.taints`, and
+/// `w.aborts` before returning so the walk's state is unchanged.
 pub(crate) fn lists(w: &mut Walk<'_>) -> (Vec<OwnedList>, u64, Vec<Cause>) {
     if !w.rules.is_empty() {
         return (Vec::new(), 0, Vec::new());
@@ -111,6 +110,11 @@ fn lists_with(
     // Drain any taint pushed during owned-list formation (e.g. WP-180 missing
     // inclusions or skipped-group taints) so no cause is silently dropped
     // after `Output` was built, and restore `w.taints` for inertness.
+    // The ownership side (WP-180 fix round 4, M2): inclusion taints pushed
+    // during the main walk, before `taints_before`, an `Unmatched` state,
+    // and the pending skipped-group causes, which the empty table never
+    // applies, each make the lists incomplete.
+    causes.extend(w.list_causes());
     for (_, cause) in w.taints.drain(taints_before..) {
         causes.push(cause);
     }
@@ -477,7 +481,7 @@ mod tests {
             include: &[""],
             std: "c++20",
         };
-        let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+        let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
         let got = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             let paths: Vec<Vec<u8>> = p
                 .sm
@@ -489,7 +493,12 @@ mod tests {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             w.read_only = ReadOnly::NO_FILE;
@@ -516,7 +525,7 @@ mod tests {
             include: &[""],
             std: "c++20",
         };
-        let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+        let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
         let got = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             let paths: Vec<Vec<u8>> = p
                 .sm
@@ -528,7 +537,12 @@ mod tests {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             w.read_only = ReadOnly::NO_FILE;
@@ -570,7 +584,7 @@ mod tests {
             include: &[""],
             std: "c++20",
         };
-        let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+        let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
         let got = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             let paths: Vec<Vec<u8>> = p
                 .sm
@@ -582,7 +596,12 @@ mod tests {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &path,
+                inclusions: Some(p.inclusions()),
+            };
             let rules = RuleTable::empty();
             let mut w = Walk::new(&input, &rules);
             w.read_only = ReadOnly::NO_FILE;
@@ -590,15 +609,19 @@ mod tests {
             // and must not leak into `owned_causes`.
             let pre_taint = crate::Cause::Unaccounted("pre/existing");
             w.taints.push((None, pre_taint));
+            // WP-180's real causes (fix round 4, M2): an inclusion taint
+            // and a skipped-group cause pushed during list formation.
+            let incomplete = crate::Cause::Unaccounted("owned/incomplete-inclusions");
+            let skipped = crate::Cause::Unsupported("ownership/skipped-group-in-tainted-file");
             let (_, unkeyed, causes) = super::lists_with(&mut w, |w| {
-                w.taints.push((None, crate::Cause::Unaccounted("owned/missing-inclusions")));
-                w.taints.push((None, crate::Cause::Unaccounted("owned/skipped-group")));
+                w.taints.push((None, incomplete));
+                w.taints.push((None, skipped));
                 w.aborts += 1;
                 w.owned_state.cycles += 1;
             });
             assert_eq!(unkeyed, 0);
-            assert!(causes.contains(&crate::Cause::Unaccounted("owned/missing-inclusions")));
-            assert!(causes.contains(&crate::Cause::Unaccounted("owned/skipped-group")));
+            assert!(causes.contains(&incomplete));
+            assert!(causes.contains(&skipped));
             assert!(causes.contains(&crate::Cause::Unaccounted("owned_lists/abort")));
             assert!(causes.contains(&crate::Cause::Unaccounted("owned_lists/ownership-cycle")));
             assert!(!causes.contains(&pre_taint), "pre-existing taint must not leak");
@@ -608,5 +631,100 @@ mod tests {
             assert_eq!(w.owned_state.cycles, 0);
         });
         got.unwrap();
+    }
+
+    /// The walks of `files` (main `main.cpp`) under the empty table with
+    /// the owned lists on, `dep/` read-only: with the unit's inclusions as
+    /// `inclusions` makes them from the parsed ones.
+    fn owned_walk(
+        files: &[(&str, &str)],
+        inclusions: impl Fn(
+            &slip_kiln::inclusions::Inclusions,
+        ) -> Option<slip_kiln::inclusions::Inclusions>,
+    ) -> crate::Output {
+        let snippet =
+            slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let made = inclusions(p.inclusions());
+            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+            let input =
+                Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: made.as_ref() };
+            let o = slip_model::transform::Ownership {
+                owned: vec![b"/t".to_vec()],
+                readonly: vec![b"/t/dep".to_vec()],
+                rebuilt: Vec::new(),
+            };
+            let subject = |f| {
+                let s = path(f);
+                if s.is_empty() { s } else { [b"/t/".as_slice(), &s].concat() }
+            };
+            let ro = crate::ReadOnlyFiles::new(Some(&o), input.sm, &subject);
+            let rules = RuleTable::empty();
+            crate::digest(
+                &input,
+                &crate::Options {
+                    rules: &rules,
+                    read_only: ReadOnly::files(&ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: crate::Detail::None,
+                    names: false,
+                    rule_use: false,
+                    reach_net: false,
+                    owned_lists: true,
+                },
+            )
+        })
+        .expect("the snippet parses")
+    }
+
+    const DEP: &str = "#ifdef Y_H\n#define DEP_SKIP 1\n#endif\n#ifndef DEP_SKIP\n\
+                       namespace depns { int off(); }\n#endif\nnamespace depns { void take(int); }\n";
+    const MAIN: &str = "#define Y_H 1\n#include \"dep/dep.h\"\nnamespace legacy { int f(); }\n";
+    const PLAIN: &str = "#include \"dep/dep.h\"\nnamespace legacy { int f(); }\n";
+
+    fn names(o: &crate::Output) -> Vec<String> {
+        o.owned_causes.iter().map(ToString::to_string).collect()
+    }
+
+    /// WP-180 fix round 4, M2 (WP-172 stage 2 review): what makes the
+    /// lists short on the ownership side is a cause, with WP-180's real
+    /// names, whenever it arose: no preprocessing record, an incomplete
+    /// one (both `Unmatched`, every file read-only), and a skipped-group
+    /// cause pending under the empty table.
+    #[test]
+    fn wp180_fr4_inclusion_state_and_pending_causes_mark_the_lists_incomplete() {
+        let files = [("dep/dep.h", DEP), ("main.cpp", PLAIN)];
+        let clean = owned_walk(&files, |i| Some(i.clone()));
+        assert!(!clean.owned_lists_incomplete(), "{:?}", clean.owned_causes);
+        assert!(!clean.owned_lists.is_empty());
+
+        let none = owned_walk(&files, |_| None);
+        assert!(
+            names(&none).contains(&"unaccounted owned/no-inclusions".to_owned()),
+            "{:?}",
+            names(&none)
+        );
+
+        let incomplete = owned_walk(&files, |i| {
+            let mut i = i.clone();
+            i.incomplete = true;
+            Some(i)
+        });
+        assert!(
+            names(&incomplete).contains(&"unaccounted owned/incomplete-inclusions".to_owned()),
+            "{:?}",
+            names(&incomplete)
+        );
+
+        let files = [("dep/dep.h", DEP), ("main.cpp", MAIN)];
+        let pending = owned_walk(&files, |i| Some(i.clone()));
+        assert!(
+            names(&pending)
+                .contains(&"unsupported ownership/skipped-group-reads-owned-macro".to_owned()),
+            "{:?}",
+            names(&pending)
+        );
     }
 }

@@ -750,7 +750,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let objects: Vec<DeclId> = p
                     .ast

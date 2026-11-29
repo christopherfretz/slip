@@ -278,15 +278,17 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`040bc36bf` (WP-173; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066) it
-still holds: what Kiln added since (the definition-context operator sets,
-the names of an overloaded member access, the shadows of a
-using-declaration, the owner of a closure, the checked mark of an
-attribute, `ColdDeclData::written_decl_type` for deduced placeholders) is
-recorded where the source is parsed, whatever the unit uses, and the
-written-reference, declaration-extent and static-initialization-fact
-tables exist only when a client turns them on, as does the preprocessing
-record, which is the preprocessor's and not the AST's.
+`fd3b10ed0` (WP-191; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
+`4a83f6e3c` from WP-066) it still holds: what Kiln added since (the
+definition-context operator sets, the names of an overloaded member access,
+the shadows of a using-declaration, the owner of a closure, the checked mark
+of an attribute, `ColdDeclData::written_decl_type` for deduced placeholders,
+`ColdDeclData::decl_qualifier`, `TemplateTables::explicit_inst_qualifiers`,
+`CallExpr` `ExprFlags::MEMBER_SYNTAX`, `DeclArena::decl_gen`) is recorded
+where the source is parsed, whatever the unit uses, and the written-reference,
+declaration-extent and static-initialization-fact tables exist only when a
+client turns them on, as does the preprocessing record, which is the
+preprocessor's and not the AST's.
 Every digested parse turns the written-reference table on (WP-156 fix
 round 3; §2.4 site 9): it is what the source wrote, the same whatever
 the unit uses.
@@ -458,12 +460,12 @@ a standard container (`spec/landed/digest/WP-153.md` §12). The design
 that removes the limit is `spec/landed/digest/WP-153.md`; what it needs
 of Kiln is `docs/requests/KR9-substitution-bindings.md`.
 
-**A limit: a friend definition not instantiated** (found by the review
-of WP-158, its finding F1). A friend function defined in a class
-template, and declared again by another declaration that an
-instantiation also makes, is called; Kiln does not instantiate its
-definition when the redeclaration instantiated *later* is the one the
-call names:
+**A former limit (closed at Kiln `fd3b10ed0` by WP-3686, WP-191): a friend
+definition not instantiated** (found by the review of WP-158, its finding F1).
+Before Kiln WP-3686, a friend function defined in a class template and declared
+again by another declaration that an instantiation also makes was not
+instantiated when the redeclaration instantiated *later* was the one the call
+named:
 
 ```cpp
 struct D;
@@ -493,12 +495,13 @@ declaration itself whenever it was instantiated from a pattern; the
 search for the redeclaration whose pattern has a body (`:2329`) is
 reached only for a declaration that was not, so the later friend's
 pattern, which has no body, is the one instantiated, and nothing is.
-The request to Kiln is in `docs/wp/WP-158.md` ("Fix round 1", "For
-Kiln"). Nothing guards it in Slip (Kiln is parked, and the guard the
-review sketched would read the same missing definition). The rules
-pairs `rules/wp158/friend-two-classes-rev` (equal today: the limit) and
-`friend-twice-one-class-rev` (the collision) and the pitfall row R26
-pin it; each changes when Kiln instantiates the definition.
+Kiln WP-3686 (PR #948 `60449e5d9`, pinned in WP-191) fixed this: in both
+two-class orders `fr(X, D *)::<definition>` is instantiated and differs
+(`rules/wp158/friend-two-classes-rev`, pitfall R26 `bad/`). The original
+request to Kiln is recorded in `docs/wp/WP-158.md` ("Fix round 1", "For
+Kiln"). The rules pairs `rules/wp158/friend-two-classes-rev` (now
+differing) and `friend-twice-one-class-rev` (failing closed via the
+collision) and the pitfall row R26 pin this behaviour.
 
 ### 2.4 Operand units
 
@@ -2311,7 +2314,16 @@ this spec says:
   symbol's visibility depends on where each use is
   (`visibility_by_use`, WP-113);
 - it holds a use of a default too large for the walk to follow
-  (`Unsupported("default/reach-limit")`, §9 "Defaults at a use").
+  (`Unsupported("default/reach-limit")`, §9 "Defaults at a use");
+- it holds an operator whose callee or associated set
+  `slip_kiln::written::operator_exprs` gives as `Unknown`
+  (`OperatorCallee::Unknown`, `AssocSetResult::Unknown`;
+  `spec/landed/edits/WP-176.md`, `spec/landed/digest-kinds/WP-191.md` §8),
+  for any consumer that reads those facts. An `Unknown` associated set is
+  never an empty one: a consumer that reads it as empty would claim that
+  no namespace or class can supply a candidate, which is what the set
+  could not establish. No consumer reads these facts at this pin; the
+  rule binds the first one (WP-191 fix round 2 N-1).
 
 **No unit vanishes.** An entity that §2.1 makes a unit and whose key
 cannot be formed (an unexpected parent or name, a cycle, a kind whose key
@@ -2522,6 +2534,23 @@ own-spelling list at the end of resolved and `default_argument` unit streams
 `Fact::Found`; `spec/landed/digest/WP-126.md`). **Ruled: `scheme` stays 3:**
 no baseline of scheme 3 has been recorded (`bench/baselines` dates from
 WP-050), so WP-126 shares `scheme = 3`.
+
+WP-191 (the Kiln pin `fd3b10ed0`) adds four rows: `ColdDeclData`
+`decl_qualifier` (`unsupported`, WP-156 / WP-126), `TemplateTables`
+`explicit_inst_qualifiers` (`unsupported`, WP-156 / WP-126), `DeclArena`
+`decl_gen` (`out`, monotonic declaration generation counter invalidating
+memoised substitution failures after new declarations, Kiln WP-3697), and
+`CallExpr` `bits-member-syntax` (`out`, `location`,
+`ExprFlags::MEMBER_SYNTAX`, read only by `Ast::begin_loc` /
+`WrittenExtents`). No stream reads any of the four;
+two Kiln fixes change outcomes on previously-defective cases — WP-3686
+instantiates the friend definition in `rules/wp158/friend-two-classes-rev`
+(closing the wrong-equal limit of §2.3) and WP-3697 clears
+`ClassPartialAmbiguity` on a later explicit specialisation (moving
+`subst-failed-class-partial-ambiguity-then-explicit-spec` from
+indeterminate to equal). No existing determinate non-defective unit's
+stream, key or tag changes (`spec/landed/digest-kinds/WP-191.md`);
+`scheme` stays 3 (to be confirmed by the supervisor at the merge).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -2802,7 +2831,6 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
-
 8. **Operand sites** (WP-156). The operand sites are a class of their
    own (`digest-kinds.md` §11.11), listed by name: what a written type
    holds as an expression. Each holder of §2.4 and each site is a
@@ -2822,6 +2850,36 @@ true by mechanism, not by review alone.
    (`operands::census::SLOTS`) gives every stored written type of
    Kiln's role tables and schema descriptors a row, and its test holds
    the two together.
+10. **Every dependent-lookup expression is reached or accounted for** (WP-122,
+    `reach.rs`, `spec/landed/digest/WP-122.md`). An opt-in reach record
+    (`ReachBits`, one bit per `Ast::exprs` node, `None` on the ordinary walk)
+    marks every expression node the walk writes (first writing and
+    back-reference) or reads via `own_spelling`, changing zero output bytes.
+    `reach::audit` checks every unreached node of the audited `ExprKind`s
+    (an exhaustive 98-variant ledger with no wildcard) against the accounted
+    verdict classes (*read elsewhere*, *not part of the program*,
+    *instantiation copy*), verifying exact AST `DeclId` ownership
+    (`ExprOwnerMap`) so instantiation copies at the same raw `Loc` cannot hide
+    live lookups; anything in no class lands in `unaccounted` and fails
+    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes
+    (save exactly the blessed Kiln K1 tripwire, which fails when it vanishes)
+    and checks the `(class, construct, count, example)` table against
+    `tests/reach/expected.txt`, and each node's class against
+    `tests/reach/nodes.txt`, over both sides of every pair directory.
+    Behind `Options::reach_net` (off by default; implies `parse.written = true`
+    in the worker so exact `decl_extents` are populated), `UnitLocator`
+    locates strictly by exact `Ast::decl_extents` (never a fallback span,
+    giving explicit instantiations their own written extents): any unit
+    (templated or non-templated) whose exact extent holds an unaccounted
+    unreached audited node becomes indeterminate with
+    `Cause::Unaccounted("spelling/unreached")`, and any unaccounted node with
+    no exact owner (`None`, including when the locator skipped a non-friend
+    `Derived` owner) fails closed across every unit of the TU (and is counted
+    by `digest.reach.unowned_unaccounted` and `digest.reach.tu_wide_triggers`
+    when `reach_net` is enabled). A locator that cannot be built (an extent it
+    cannot record, an inclusion chain it cannot follow) also fails closed
+    across the TU, under its own cause `Cause::Unaccounted("reach/locator-broken")`,
+    counted by `digest.reach.locator_broken`.
 
 ## 14. What the tests must show
 
@@ -2915,6 +2973,8 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
 - `crates/slip_digest/tests/runner.rs` — §14.1, the runners' reading of
   `expect.txt`, over the fixtures of `tests/runner/`.
 - `crates/slip_digest/tests/records.rs`, `trace.rs` — §4.4.
+- `crates/slip_digest/tests/reach.rs`, `tests/reach/expected.txt` — §13
+  item 10, the reach audit gate and reach net (WP-122).
 - `crates/slip_digest/tests/names.rs` and the `names-changed` lines of
   the pairs — §9 "The names digest" (WP-112).
 - `frames_fit_the_stack` in `crates/slip_digest/src/expr.rs` and the

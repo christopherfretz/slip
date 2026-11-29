@@ -31,6 +31,7 @@ fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
         detail,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     }
 }
@@ -51,7 +52,8 @@ fn with_snippet_parsed<R>(
     let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
     let run = |p: &slip_kiln::snippet::Parsed<'_>| {
         let path = |file| p.path(file).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let wr_on = p.ast.written_refs.is_on() && p.ast.written_refs.unrecorded().is_empty();
         f(&input, wr_on)
     };

@@ -1,0 +1,8 @@
+# WP-180 fix round 3 variant (WA-C2, a read-only #undef does not clear
+# cleared_by_owned): read-only dep_cfg.h defines DEP_WANT_Y, an owned
+# #undef ends it, read-only dep_off.h undefines it again; dep.h's
+# #ifdef DEP_WANT_Y is skipped reading the cleared name: refused, cause
+# ownership/skipped-group-reads-owned-macro.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

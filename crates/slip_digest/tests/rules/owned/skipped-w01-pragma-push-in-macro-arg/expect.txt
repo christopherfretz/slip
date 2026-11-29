@@ -1,0 +1,5 @@
+# WP-180 fix round 4, SF-D1 (review D's d07b): a _Pragma push_macro in a macro argument, under an
+# influenced #ifdef in the argument, placed at the invocation: the stream is unordered, refused.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

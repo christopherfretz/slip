@@ -1,0 +1,5 @@
+# WP-180 fix round 3 variant (an influenced pop_macro of a read-only push_macro): refused, cause
+# ownership/skipped-group-reads-owned-macro (spec/verify.md §2.1 rule (2)).
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

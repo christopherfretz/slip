@@ -1,0 +1,6 @@
+# WP-180 fix round 2 (WA2, q01): dispatch header with no declarations on a
+# read-only chain reads owned macro Y_H; <order> is indeterminate with
+# ownership/skipped-group-reads-owned-macro.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

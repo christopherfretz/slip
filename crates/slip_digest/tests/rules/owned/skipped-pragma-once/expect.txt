@@ -1,0 +1,12 @@
+# WP-180: own.h is entered directly first, then dep.h's #include of it is
+# skipped by #pragma once; OnceType is a dependency entity here.
+added acme
+added acme::OnceType
+added acme::OnceType::v
+added use(acme::OnceType *)
+removed legacy
+removed legacy::OnceType
+removed legacy::OnceType::v
+removed use(legacy::OnceType *)
+use 1 via 0 direct 0
+fixed M acme::OnceType

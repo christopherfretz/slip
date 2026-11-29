@@ -15,6 +15,11 @@
 # index expression, which is `in`, so no pair changes the copy alone (WP-163).
 # ColdDeclData/written_decl_type: unsupported for WP-156 (Kiln WP-3640); not read
 # here (WP-173).
+# ColdDeclData/decl_qualifier: unsupported for WP-126 / WP-156 (Kiln WP-3690,
+# WP-3721); not read here (WP-191).
+# TemplateTables/explicit_inst_qualifiers: unsupported for WP-156 (Kiln
+# WP-3721); not read here (WP-191).
+AddrSpace/0
 ArgView/Null
 ArgView/TemplateExpansion.num_expansions
 Ast/contract_sites
@@ -36,6 +41,7 @@ CaptureKind/VlaBound
 CastKind/ToUnion
 ColdDeclData/alignment
 ColdDeclData/conversion_spec_target
+ColdDeclData/decl_qualifier
 ColdDeclData/deprecation
 ColdDeclData/gnu_lib_twin
 ColdDeclData/written_decl_type
@@ -86,6 +92,27 @@ TemplateName/Overloaded.0
 TemplateName/Splice
 TemplateName/Splice.expr
 TemplateName/Splice.profile
+TemplateName/SpliceProfile
+TemplateName/SpliceProfile.0
+TemplateName/SubstTemplateTemplateParm
+TemplateName/SubstTemplateTemplateParm.associated
+TemplateName/SubstTemplateTemplateParm.index
+TemplateName/SubstTemplateTemplateParm.replacement
+TemplateName/SubstTemplateTemplateParmPack
+TemplateName/SubstTemplateTemplateParmPack.args
+TemplateName/SubstTemplateTemplateParmPack.associated
+TemplateName/SubstTemplateTemplateParmPack.index
+TemplateName/Template
+TemplateName/Template.0
+TemplateName/TemplateTemplateParm
+TemplateName/TemplateTemplateParm.decl
+TemplateName/TemplateTemplateParm.depth
+TemplateName/TemplateTemplateParm.index
+TemplateName/TemplateTemplateParm.pack
+TemplateName/Using
+TemplateName/Using.shadow
+TemplateName/Using.underlying
+TemplateTables/explicit_inst_qualifiers
 TemplateTables/pack_index_written
 Thunk/method
 Thunk/ret
