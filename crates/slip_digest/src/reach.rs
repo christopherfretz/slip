@@ -4829,6 +4829,31 @@ MultiOwn<> mo;
         });
     }
 
+    // FR3 (kills TIES-NET): the in-class `decltype(f(T()))` is the shared
+    // part of one member declaration of `g` and `h`, read only by Rule 13
+    // (the out-of-line definitions spell the type through `R<T>`). With
+    // Rule 13 off the node is unaccounted, and the net refuses both members,
+    // not only the one the locator picks.
+    #[test]
+    fn fr3_shared_part_node_refuses_every_entity() {
+        let src = "char f(int);\ntemplate <class T> using R = decltype(f(T()));\n\
+template <class T> struct C { decltype(f(T())) g(), h(); };\n\
+template <class T> R<T> C<T>::g() { return 0; }\ntemplate <class T> R<T> C<T>::h() { return 0; }\n\
+int u = sizeof(C<int>().g()) + sizeof(C<int>().h());\n";
+        parse_and_tables(src, |input| {
+            let rules = RuleTable::empty();
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let on = crate::digest(input, &opts(&rules, true));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+            let refused = refused_names(&on, SPELLING_UNREACHED);
+            for m in ["C::g()", "C::h()"] {
+                assert!(refused.iter().any(|n| n == m), "{m} must be refused: {refused:?}");
+            }
+            let on13 = crate::digest(input, &opts(&rules, true));
+            assert!(refused_names(&on13, SPELLING_UNREACHED).is_empty(), "Rule 13 on");
+        });
+    }
+
     #[test]
     fn fr3_mf3_split_extent_locates_per_inclusion() {
         let pre = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n";
