@@ -297,7 +297,7 @@ Everything else that is owned under the rule root moves.
 | | Stays | From |
 |---|---|---|
 | S1 | **A dependency entity in any observer.** The definition is `spec/verify.md` §2.1, used as it is: declared in a read-only file (per inclusion); named by a token spelled in a read-only macro body; an explicit or partial specialisation, or a deduction guide, of a dependency's template; an entity with C linkage declared in a rebuilt file. The fold of `fixed` makes it true in every observer once it is true in one. | ownership fact |
-| S2 | **A function or variable with external linkage that owned code declares and no observer defines**, and that is not a builtin, deleted, defaulted or pure virtual. Its definition is in a binary Slip does not see, or nowhere. Moving it would change a symbol nobody rebuilds. (O4.) | declared-only fact |
+| S2 | **A function or variable with external linkage that owned code declares and no observer defines**, and that is not a builtin, deleted, defaulted or pure virtual. Its definition is in a binary Slip does not see, or nowhere. Moving it would change a symbol nobody rebuilds. (O4.) **A class member** (WP-175 review, SF2) is not a unit: S2 on a member holds **its class's unit** (§2) iff the member is virtual (the class's vtable names it), or some observer **uses** it: a reference, a call, its address, or an implicit call (a copy, a conversion, a destructor). A non-virtual member that no observer uses is a symbol nobody needs, so it stays out of the stay set: the C++03 idiom `private: C(const C &);` does not pin `C`. A static data member follows the same rule. A unit whose use record is incomplete for that member counts as using it. | declared-only fact; for a member, the used-declared-only fact |
 | S3 | **The user's list.** | policy |
 | S4 | **An owned function that ADL would lose.** For an owned non-member function `f` in namespace `n` under the rule root, and a set `A` of classes and enumerations under the rule root, ADL finds `f` post-image through `A` iff some `a` in `A` has `home(a)` equal to `f`'s post-image namespace (**the namespace of an associated entity**, inline namespaces counted with their parent; "on the same side" is not enough: review 1, `s10`). `A` **holds** `f` iff moving `f` would leave no such `a` and staying leaves one. `f` **stays** iff one of: **(a) by signature:** `f` is an operator function or literal operator, or a function named in the policy's `adl-hook` list (default `begin`, `end`, `get`, `swap`, `hash_value`, `to_string`, `size`, `data`: names looked up with no written reference), and it is held by the `A` that ADL associates with its parameter types (the language's rule: the type itself; through pointers, references, arrays and function types; its template arguments; its bases and enclosing class; for a specialisation of a **dependency's template**, that template's namespace, which stays); **(b) by use** (WP-178 ruling 1): `f` has a recorded use found by `Adl` alone (per-specialisation rows of a dependency's templates included, R1) and is held by **that use's** associated classes and enumerations. The use's set and not the signature's, because ADL searches what the arguments associate ([basic.lookup.argdep]/3), and a parameter can name less: `template <class T> int hook(const T &)` has an empty signature set, and so has `f(int)` called with an enumeration. One holding use is enough. The other uses of an `f` that stays are then R6a's: qualified where they can be edited, refused where they cannot (R1). If both would find it, or neither (`operator<<(std::ostream &, int)`: ordinary lookup only), it moves, and a use it then loses is R6b's refusal. A **hidden friend** needs no rule: it stays or moves with its class. | signatures and adl-uses facts; iterated to a fixed point with the stay set |
 | S5 | **A mover that collides** with what the destination already declares in some observer (a dependency's entity, or a resident). **A function is matched by key against functions** (name and signature as 03 §2 keys them, the mover's key taken under the rule and the stay set: another overload of the same name is not a collision; review 1, MF4) **and by name against whatever is not a function** (an object, a type, a class template, an alias: `acme::f` the object and a moved `f()` are "redefinition as a different kind of symbol"); everything else by name; a namespace never collides (namespaces merge). **A unit collides by every name it declares in its namespace, the hidden friends of its classes included**: a friend function is a member of the namespace although lookup does not see it there. Reported as `collides`. WP-144 says a collision between an existing and a moved entity across observers is not verified, so the plan must not make one. **No policy entry overrides S5** (WP-178 ruling 4; `allow-overload` is withdrawn). The key is what the language lets coexist ([basic.scope.scope]/4): two function templates that differ in their head, a constraint or the return type have different keys and were never a collision, so the entry had nothing to allow there. What S5 does report is one entity declared twice: a redefinition where one translation unit sees both, a breach of the one-definition rule where two do, and in neither case something the trusted base verifies. The mover stays and its uses are requalified to `legacy`; the other repair is a rename by hand before the run. | root-entities and names facts |
@@ -1477,7 +1477,7 @@ path**; shared #3)
 
 ### 17.4 Wave 2
 
-**M4-S0. The survey** (M; **critical path**; **early value**; shared
+**M4-S0 (WP-192). The survey** (M; **critical path**; **early value**; shared
 #1)
 - Does: round 0 and §11.1: the remaining raw facts (signatures,
   adl-uses, names, root-entities, shadows, directives with the
@@ -1496,7 +1496,7 @@ path**; shared #3)
 - STOP: fact blobs over 2 MB in total for any rung 1 observer.
 - Cost: within 10% of the census parse; rung 3 survey under 28 min.
 
-**M4-M1a. Moving declarations: dispositions and renames** (M;
+**M4-M1a (WP-193). Moving declarations: dispositions and renames** (M;
 **critical path**)
 - Does: M1, M2, M5, M6; the block dispositions from the fold;
   `macro_body` and `crossing` for block names; pin sets.
@@ -1512,7 +1512,7 @@ path**; shared #3)
   same bytes.
 - Cost: map within 10% of rename's on `lib/Support`.
 
-**M4-M1b. Wraps: the shared wrap and header-copy routine** (M;
+**M4-M1b (WP-194). Wraps: the shared wrap and header-copy routine** (M;
 **critical path**; shared #9)
 - Does: M3, M4, runs, the wrap across openings, header copies,
   `#include` at member level, macro-invocation members, the refusals
@@ -1536,7 +1536,7 @@ path**; shared #3)
   root's opening.
 - STOP: as M1a.
 
-**M4-R1a. The rule engine: R1 to R4, R7, R12** (M; **critical path**;
+**M4-R1a (WP-195). The rule engine: R1 to R4, R7, R12** (M; **critical path**;
 shared #6)
 - Does: the engine's interface and §6 for names found by ordinary
   lookup: the scope exemption R2(0), R2(a) to (d), R3, R4 with its
@@ -1559,7 +1559,7 @@ shared #6)
 - STOP: a rule that would have to guess what lookup does.
 - Cost: under 1 s per unit for 300,000 references.
 
-**M4-R1b. Capture: R5, R10, R11** (M; **critical path**; shared #6)
+**M4-R1b (WP-196). Capture: R5, R10, R11** (M; **critical path**; shared #6)
 - Does: `capture(F)`, `opcapture(F)` and `opcapture_all(F)` (R6b's
   interims) in the fold from the names, root-entities and shadows
   facts; their use by R2 to R4; S5, hidden friends' names and the
@@ -1583,7 +1583,7 @@ shared #6)
   rule is then too coarse for a populated destination: return the
   list).
 
-**M4-V1. The declared writer** (M; **TB**; **critical path**; shared
+**M4-V1 (WP-197). The declared writer** (M; **TB**; **critical path**; shared
 #7)
 - Does: §12.1: `rules`, `files`, `kept`, `existing`, `existing_local`
   from the basis, as `slip declare` lines; an interface 08's
