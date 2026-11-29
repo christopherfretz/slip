@@ -1,0 +1,23 @@
+== cargo test -p slip_digest --test gpat -- s6_2_rewritten_flag_rejected
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.06s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_rewritten_flag_rejected ... FAILED
+
+failures:
+
+---- s6_2_rewritten_flag_rejected stdout ----
+
+thread 's6_2_rewritten_flag_rejected' (92846) panicked at crates/slip_digest/tests/gpat.rs:923:5:
+same entity with flipped REF_REVERSED must make eq Changed: [Finding { kind: Changed, key: Some(Digest(9d1749032c9cb61b440c0ccc879dc6870e074c4ff2239a399df41d87bff78daf)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(7c3dcee52def6e6e15e8c533a264b7cf9748c3d0bf9f05c0825843262b569f72)), post: Some(Digest(a2ae4f3fc2c97aa58111359bd6efe3d71118d2d465d05987dbe450be20c155da)), name: "", location: None }, Finding { kind: Changed, key: Some(Digest(b2a493ee8091dfa12f36e12f61509060cb7ebf5c68a5d0e87942be1c8c71a35f)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(8e0d9c8efd6f55a88fcfc93c051924fa856e1029b8a721e3035662d4388f85b7)), post: Some(Digest(0f794b3b9d4ca38af215a549124a59f0b36a9879e5e72fd08e90072b070bcc8a)), name: "", location: None }, Finding { kind: Removed, key: Some(Digest(04a819205b4d1b4e4efa29a8a7b03d60f5a79532e6c34cd8552da4a265b76cc6)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(3db7543da0aa22a13a36e629ea2b5b396c890413d5184c122e2a04a9b7a65b73)), post: None, name: "", location: None }, Finding { kind: Removed, key: Some(Digest(673d012ab7dc9560526c53906c531b713cd9ea5cbccdb2c5dab5c4e978f7ec5c)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(85b4716af530b8dd972ed7a76a62686648234ce10c35a7f375abdd7a3201b5ad)), post: None, name: "", location: None }, Finding { kind: Added, key: Some(Digest(01b51796a0b9ab60d7af5bcdd615a807ed867fff5316c3cee6d496ab19def96a)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: None, post: Some(Digest(3db7543da0aa22a13a36e629ea2b5b396c890413d5184c122e2a04a9b7a65b73)), name: "", location: None }, Finding { kind: Added, key: Some(Digest(58ca13552348d2802a7e8fa0f6d332f3457672bd8b13fee7120ac9dcea44d7df)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: None, post: Some(Digest(85b4716af530b8dd972ed7a76a62686648234ce10c35a7f375abdd7a3201b5ad)), name: "", location: None }, Finding { kind: DerivedChanged, key: Some(Digest(486e43063de43f4df02190b6a62f07cfdcb7500e2ef99e776813ca877e323360)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(159d07fc5c396b56ee34e91198884b195f71cba584ad3f470758e5f1dafeb037)), post: Some(Digest(f9653c58bd74e6b567963bfecacea24a400f7c36f1f8d718eb28b49db9b8d197)), name: "", location: None }, Finding { kind: DerivedChanged, key: Some(Digest(68f7cfd304c3b4d3d7a2d020cfebb54f3100877765ad3c8a3018be3974f295a7)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(c0f980b515a07387ae52b8f82023f977d3d9ff566c8340563b8c0f3448ba7404)), post: Some(Digest(210571cb170f0c9d870e09b41b4bfd827e50c48b176253eb9b34b81c7c2d354e)), name: "", location: None }, Finding { kind: DerivedChanged, key: Some(Digest(828cffb5984b5de9535dd4220e529d032b5d3fc7adf811e2f3c01b2a6a6f1c01)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(213d952e5053d401c207dffdf1f11c51121fcffd6d7029d0832c7ded3cc8242e)), post: Some(Digest(ad1201363a19625bac018a1b32aed1a86a77bbaf9ab36306b8ecdead87835f14)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_rewritten_flag_rejected
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

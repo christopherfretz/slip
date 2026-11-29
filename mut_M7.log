@@ -1,0 +1,23 @@
+== cargo test -p slip_digest --test gpat -- s6_2_s12_a_accepted_and_witnessed
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.53s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_s12_a_accepted_and_witnessed ... FAILED
+
+failures:
+
+---- s6_2_s12_a_accepted_and_witnessed stdout ----
+
+thread 's6_2_s12_a_accepted_and_witnessed' (37322) panicked at crates/slip_digest/tests/gpat.rs:543:5:
+findings: [Finding { kind: Changed, key: Some(Digest(867db8c8cde7cbaf17d7ac22f4432d87bc2e6f7c2b4cd516a88572d78d0f00f5)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(8cd24e77b9726bdc7c2bc2d0a8419b656176d33f9892461e9e470ffd6ea41528)), post: Some(Digest(695626265cb85251c4cf3c48c217d48a2dc62f05d8b60f3222cec4bec7be5b21)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_s12_a_accepted_and_witnessed
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

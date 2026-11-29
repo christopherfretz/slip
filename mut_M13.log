@@ -1,0 +1,24 @@
+== cargo test -p slip_digest --test gpat -- s6_2_global_hidden_by_destination_and_off_chain
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.34s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_global_hidden_by_destination_and_off_chain ... FAILED
+
+failures:
+
+---- s6_2_global_hidden_by_destination_and_off_chain stdout ----
+
+thread 's6_2_global_hidden_by_destination_and_off_chain' (45383) panicked at crates/slip_digest/tests/gpat.rs:1411:5:
+global hidden by destination must accept: [Finding { kind: Changed, key: Some(Digest(3287cdb32dc5153cc5e4bf9c538f80245425f774741a91c08ee9026e0073c941)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(2798527c202069e9feb31a2365261913a0a5080861c7283560531e25d0e480da)), post: Some(Digest(cead549f2ecf406ae7420fcdf542a5917f3836bf0814c4ab6fa9af6232fc1f78)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_global_hidden_by_destination_and_off_chain
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

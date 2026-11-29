@@ -1,0 +1,23 @@
+== cargo test -p slip_verify --test relaxed -- wp189_unwitnessed_site_produces_residue_and_requires_allow_residue
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 6.34s
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-189/debug/deps/relaxed-b2747b7677b16a92)
+
+running 1 test
+test wp189_unwitnessed_site_produces_residue_and_requires_allow_residue ... FAILED
+
+failures:
+
+---- wp189_unwitnessed_site_produces_residue_and_requires_allow_residue stdout ----
+
+thread 'wp189_unwitnessed_site_produces_residue_and_requires_allow_residue' (89815) panicked at crates/slip_verify/tests/relaxed.rs:1172:5:
+assertion failed: rep.has_unwitnessed_patterns()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp189_unwitnessed_site_produces_residue_and_requires_allow_residue
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_verify --test relaxed`

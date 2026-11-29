@@ -1,0 +1,24 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.98s
+     Running tests/zz_review189.rs (/build/slip-helper/target-rev-189/debug/deps/zz_review189-be21c216b20b984d)
+
+running 1 test
+test zz_kiln_member_adl2 ... === noexcept-spec member template, no args errors=0 
+  row: site line 4 adl_entry_flags=0x1 -> entity decl line Some(3) flags=0x0
+  ULE line 4 adl_bit=1
+  ULE line 4 adl_bit=0
+  ULE line 4 adl_bit=0
+=== explicit targs member call with arg errors=0 
+  row: site line 5 adl_entry_flags=0x1 -> entity decl line Some(4) flags=0x0
+  ULE line 5 adl_bit=1
+  ULE line 5 adl_bit=0
+  ULE line 5 adl_bit=0
+=== noexcept-spec member, with arg errors=0 
+  row: site line 5 adl_entry_flags=0x1 -> entity decl line Some(4) flags=0x0
+  ULE line 5 adl_bit=0
+  ULE line 5 adl_bit=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.03s
+
+EXIT 0

@@ -1,0 +1,44 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.10s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 35 tests
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test production_gpat_absent_tables_fail_closed ... ok
+test s11_5_work_root ... ok
+test s6_2_builtin_to_user_rejected ... ok
+test opt2_positive_non_overloadable_pairs_accepted ... ok
+test adversarial_nested_templates_partial_spec_and_abbrev ... ok
+test s6_2_call_set_grows_accepted ... ok
+test opt2_negative_non_overloadable_strict_and_cond12_enforced ... ok
+test s6_2_condition1_and_condition2_dummy_created_and_unrelated_rejected ... ok
+test s6_2_edited_include_shows_global_and_outer_rejected ... ok
+test s6_2_fact_list_empty_to_nonempty_accepted ... ok
+test s6_2_fold_operator_unary_and_binary_accepted ... ok
+test s6_2_generic_lambda_in_function_accepted ... ok
+test s6_2_s12_a_accepted_and_witnessed ... ok
+test s6_2_s12_b_body_post_does_not_parse ... ok
+test s6_2_closed_variable_other_byte_and_no_ns_rule_rejected ... ok
+test s6_2_global_hidden_by_destination_and_off_chain ... ok
+test s6_2_s12_b_requires_sel_differs_finding_changed ... ok
+test s6_2_rewritten_flag_rejected ... ok
+test condition2_census_covers_all_axes ... ok
+test s6_2_sel_multi_spec_and_spec_swap_rejected ... ok
+test s6_2_selection_changes_signature_and_body_rejected ... ok
+test s6_2_stayer_loses_mover_accepted ... ok
+test adversarial_hider_variants ... ok
+test s6_2_witness_never_instantiated_covered_and_middle_discarded ... ok
+test s6_2_s6_exclusions_lambda_requires_and_generic_lambda_unevaluated ... ok
+test stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule ... ok
+test opt_a_constraint_spine_positive_pairs_accepted_and_cond2_enforced ... ok
+test opt_a_constraint_spine_negative_pairs_strict ... ok
+test stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.50s
+
+EXIT 0

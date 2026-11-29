@@ -1,0 +1,26 @@
+== cargo test -p slip_digest --test gpat -- opt_a_constraint_spine_negative_pairs_strict
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 16.58s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test opt_a_constraint_spine_negative_pairs_strict ... FAILED
+
+failures:
+
+---- opt_a_constraint_spine_negative_pairs_strict stdout ----
+
+thread 'opt_a_constraint_spine_negative_pairs_strict' (71726) panicked at crates/slip_digest/tests/gpat.rs:3466:5:
+assertion `left == right` failed: parenthesized requires (flag1<T> && flag2<T>) MUST NOT be constraint_spine (ParenExpr clears spine)
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    opt_a_constraint_spine_negative_pairs_strict
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.37s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

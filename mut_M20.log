@@ -1,0 +1,23 @@
+== cargo test -p slip_verify --test relaxed -- step_2r_rejects_multiplicity_two
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 4.40s
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-189/debug/deps/relaxed-b2747b7677b16a92)
+
+running 1 test
+test step_2r_rejects_multiplicity_two ... FAILED
+
+failures:
+
+---- step_2r_rejects_multiplicity_two stdout ----
+
+thread 'step_2r_rejects_multiplicity_two' (48552) panicked at crates/slip_verify/tests/relaxed.rs:206:5:
+multiplicity 2 MUST NOT be accepted
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    step_2r_rejects_multiplicity_two
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_verify --test relaxed`

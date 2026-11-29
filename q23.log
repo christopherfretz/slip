@@ -1,0 +1,183 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.37s
+     Running tests/zz_review189.rs (/build/slip-helper/target-rev-189/debug/deps/zz_review189-be21c216b20b984d)
+
+running 2 tests
+test zz_q2 ... === O2a T* != T*
+  ns_used=true
+  pre unit template <class> bool legacy::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> bool acme::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2b T* + typedef-enum
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *, u::E) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *, u::E) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== O2c T* + decltype(enum value)
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== O2d T* + auto enum
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== O2e T* + class with conversion
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *, W) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *, W) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== O2f T* == nullptr
+  ns_used=true
+  pre unit template <class> bool legacy::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> bool acme::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2g array of class == T*
+  ns_used=true
+  pre unit template <class> bool legacy::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> bool acme::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2h T* ->* member ptr
+  ns_used=true
+  pre unit template <class> int legacy::h(type-parameter-0-0 *, int type-parameter-0-0::*) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> int acme::h(type-parameter-0-0 *, int type-parameter-0-0::*) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2i T*, T*
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2j T* && T*
+  ns_used=true
+  pre unit template <class> bool legacy::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> bool acme::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2k Ptr<T> alias
+  ns_used=true
+  pre unit template <class> bool legacy::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> bool acme::h(type-parameter-0-0 *, type-parameter-0-0 *) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2l Id<T> alias
+  ns_used=true
+  pre unit template <class> bool legacy::h(type-parameter-0-0, type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> bool acme::h(type-parameter-0-0, type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== O2m typename Wrap<EE>::type + T*
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== O2n unary * T*
+  ns_used=true
+  pre counters: 
+  post counters: 
+=== O2o -T* + int(paren)
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *, int) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  pre counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *, int) site 0: rows=1 hider=false nonov=true spine=false elems=[]
+  post counters: digest.relax.sites.non_overloadable=1 digest.relax.sites.sets=1
+=== O2p T* += enum
+  ns_used=true
+  pre unit template <class> type-parameter-0-0 * legacy::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> type-parameter-0-0 * acme::h(type-parameter-0-0 *) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+ok
+test zz_q3 ... === A-a head spine
+  ns_used=true
+  pre counters: 
+  post counters: 
+=== A-a2 head spine dependent bool values
+  ns_used=true
+  pre unit template <class> requires T::a && T::b int legacy::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  pre counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=1
+  post unit template <class> requires T::a && T::b int acme::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  post counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=1
+=== A-b paren spine
+  ns_used=true
+  pre unit template <class> requires (T::a && T::b) int legacy::h(type-parameter-0-0) site 0: rows=0 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> requires (T::a && T::b) int acme::h(type-parameter-0-0) site 0: rows=0 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== A-c not
+  ns_used=true
+  pre unit template <class> requires (!(T::a && T::b)) int legacy::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre unit template <class> requires (!(T::a && T::b)) int legacy::h(type-parameter-0-0) site 1: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=2
+  post unit template <class> requires (!(T::a && T::b)) int acme::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post unit template <class> requires (!(T::a && T::b)) int acme::h(type-parameter-0-0) site 1: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=2
+=== A-d fold
+  ns_used=true
+  pre unit template <class...> requires (T::a && ...) int legacy::h(type-parameter-0-0...) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class...> requires (T::a && ...) int acme::h(type-parameter-0-0...) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== A-e lambda requires
+  ns_used=true
+  pre counters: digest.relax.sites.not_admitted=2
+  post counters: digest.relax.sites.not_admitted=2
+=== A-f nested requirement
+  ns_used=true
+  pre unit template <class> requires requires { requires T::a && T::b; } int legacy::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> requires requires { requires T::a && T::b; } int acme::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== A-g requires requires && C
+  ns_used=true
+  pre unit template <class> requires requires (T t) { t; } && T::a int legacy::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  pre counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=1
+  post unit template <class> requires requires (T t) { t; } && T::a int acme::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  post counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=1
+=== A-h concept spine
+  ns_used=true
+  pre unit legacy::C3 site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  pre counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=1
+  post unit acme::C3 site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  post counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=1
+=== A-i trailing member
+  ns_used=true
+  pre unit legacy::K::m() requires T::a && T::b site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  pre unit legacy::K<Z>::m() requires T::a && T::b site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  pre counters: digest.relax.sites.constraint_spine=2 digest.relax.sites.sets=2
+  post unit acme::K::m() requires T::a && T::b site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  post unit acme::K<Z>::m() requires T::a && T::b site 0: rows=1 hider=false nonov=false spine=true elems=[]
+  post counters: digest.relax.sites.constraint_spine=2 digest.relax.sites.sets=2
+=== A-j static_assert
+  ns_used=true
+  pre unit template <class> int legacy::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== A-k variable template not concept
+  ns_used=true
+  pre unit legacy::v site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit acme::v site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+=== A-l if constexpr
+  ns_used=true
+  pre unit template <class> int legacy::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::h(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post counters: digest.relax.sites.sets=1
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.58s
+
+EXIT 0

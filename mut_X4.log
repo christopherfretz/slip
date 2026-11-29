@@ -1,0 +1,39 @@
+== cargo test -p slip_verify --test relaxed
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 4.47s
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-189/debug/deps/relaxed-b2747b7677b16a92)
+
+running 17 tests
+test step_2r_kills_m14_duplicate_find_relaxed ... ok
+test step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted ... ok
+test step_2r_hider_and_created_refusal ... ok
+test fold_checks_changed_set_sites_against_used_namespace_rule ... ok
+test fold_refuses_strings_without_namespace_rule_or_overlay_spans ... ok
+test step_2r_kills_m7_marks_mismatch_and_empty ... ok
+test step_2r_kills_m8_namespace_rule_not_used ... ok
+test step_2r_no_site_diff_and_keep_refusal ... ok
+test step_2r_kills_m6_class_mismatch ... ok
+test step_2r_populates_and_clips_accepted_name ... ok
+test step_2r_refuses_keyless_differing_element ... ok
+test step_2r_refuses_set_site_payload_mismatch ... ok
+test step_2r_rejects_multiplicity_two ... ok
+test wp189_unverifiable_shard_does_not_witness_pattern ... ok
+test wp189_unwitnessed_site_produces_residue_and_requires_allow_residue ... FAILED
+test wp189_witness_fold_per_changed_site_over_run_and_order_independent ... ok
+test zz_step_2r_with_alternate_for_key ... ok
+
+failures:
+
+---- wp189_unwitnessed_site_produces_residue_and_requires_allow_residue stdout ----
+
+thread 'wp189_unwitnessed_site_produces_residue_and_requires_allow_residue' (49064) panicked at crates/slip_verify/tests/relaxed.rs:1172:5:
+assertion failed: rep.has_unwitnessed_patterns()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp189_unwitnessed_site_produces_residue_and_requires_allow_residue
+
+test result: FAILED. 16 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p slip_verify --test relaxed`

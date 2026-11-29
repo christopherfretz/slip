@@ -1,0 +1,23 @@
+== cargo test -p slip_digest --test gpat -- s6_2_fact_list_empty_to_nonempty_accepted
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.55s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_fact_list_empty_to_nonempty_accepted ... FAILED
+
+failures:
+
+---- s6_2_fact_list_empty_to_nonempty_accepted stdout ----
+
+thread 's6_2_fact_list_empty_to_nonempty_accepted' (61991) panicked at crates/slip_digest/tests/gpat.rs:1076:5:
+findings: [Finding { kind: Changed, key: Some(Digest(67100b52ae26452d9c1e9e56d1f6acbbdf6e7bb9a05eaf465a0a224a3f9b06e5)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(23e2ce154eadcf8dc11978e367a68c1216ed893102a66564cfa477b49ed23865)), post: Some(Digest(733ac97ebfee01fd6b2c461063d11566eac07ae1b9a261298eb13b310291f9bb)), name: "", location: None }, Finding { kind: Changed, key: Some(Digest(6f641bcc5e82a864076f549a838333c496c752842a308056a90350e5e633bbc2)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(a35ca4623f082f74b86273e68d518350ac4abcb1f73540210d5877ff4b31f2a0)), post: Some(Digest(d835fe7e0bfcd9b286c1afb9a02cabebf5365fbe8d8336876aac9b9cf8f89f15)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_fact_list_empty_to_nonempty_accepted
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

@@ -1,0 +1,23 @@
+== cargo test -p slip_digest --test gpat -- s6_2_sel_multi_spec_and_spec_swap_rejected
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 14.59s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_sel_multi_spec_and_spec_swap_rejected ... FAILED
+
+failures:
+
+---- s6_2_sel_multi_spec_and_spec_swap_rejected stdout ----
+
+thread 's6_2_sel_multi_spec_and_spec_swap_rejected' (96394) panicked at crates/slip_digest/tests/gpat.rs:2940:5:
+swapped spec->entity in sel MUST make pat itself Changed (kills sel-without-spec): [Finding { kind: Changed, key: Some(Digest(9d1749032c9cb61b440c0ccc879dc6870e074c4ff2239a399df41d87bff78daf)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(fdf14eb44d8d68ba728e2151ca8a0f2d05de5a23b4925a96898526ebe4bc54ad)), post: Some(Digest(c64495209e7649598db93f34d65d0e0666aff4f7f44114659226ee7716afcbb8)), name: "", location: None }, Finding { kind: Changed, key: Some(Digest(b2a493ee8091dfa12f36e12f61509060cb7ebf5c68a5d0e87942be1c8c71a35f)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(6ce2b5ebabb066b9ec4ea9994d8ed4be71cee86c11794ac92515b1c2a3e76955)), post: Some(Digest(c79d3db3dedb5b3aa18abe50fb2a9c2f8cdffa394f74db2f07f6ba383f777fe1)), name: "", location: None }, Finding { kind: Removed, key: Some(Digest(08e4abae23c5fb801b16730c144bae6bb6509d98f2a1fcc89a6b898eda03744a)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(b64122f5c156297fc561bdeb6fff809d96067f90f849ee27732bf91e090de190)), post: None, name: "", location: None }, Finding { kind: Removed, key: Some(Digest(70a53015d62f5a0e107cb536b21341a9f76b145d19050711e5e3dc62328e55b5)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(c459860a38eab573ea2304d47343a0e5b7b0911d30378699ca3a952b13734565)), post: None, name: "", location: None }, Finding { kind: Added, key: Some(Digest(560e2869ea00502aa7b38167bd830dada8d2ba8f0066be8f3b9b7781588e2ec4)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: None, post: Some(Digest(c459860a38eab573ea2304d47343a0e5b7b0911d30378699ca3a952b13734565)), name: "", location: None }, Finding { kind: Added, key: Some(Digest(5f61427e650b9b04bad2c148540f21b37c0d1d457de9caf2ced2c6c822088bd8)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: None, post: Some(Digest(b64122f5c156297fc561bdeb6fff809d96067f90f849ee27732bf91e090de190)), name: "", location: None }, Finding { kind: DerivedChanged, key: Some(Digest(6820606e6963e9072691eaa78a1486eb5b1a45644c117204f4374294ca67c63b)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(5cd5b48eb05b4af02046b31e85be77b3930d97b1a4b98682096c119e8318d92c)), post: Some(Digest(7f0a6fc16ef84a6d4562871e583512a32992d0ac3fcaa8e9040c2738d5f882af)), name: "", location: None }, Finding { kind: DerivedChanged, key: Some(Digest(dd5c918762a1bb623a7c81363b1fe5ebf73e5d7fc14bdfdd55cc6d23fa829eb3)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(8e56203d90a30c83c4a93409e6eee72333b58e16ba309cc5a2018e025cf64b14)), post: Some(Digest(8587bce83d2f890cd8805957fd8fea8b62b4da736259736b803991bcc0e8249e)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_sel_multi_spec_and_spec_swap_rejected
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

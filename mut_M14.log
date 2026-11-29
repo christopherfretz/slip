@@ -1,0 +1,24 @@
+== cargo test -p slip_digest --test gpat -- s6_2_global_hidden_by_destination_and_off_chain
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 14.25s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_global_hidden_by_destination_and_off_chain ... FAILED
+
+failures:
+
+---- s6_2_global_hidden_by_destination_and_off_chain stdout ----
+
+thread 's6_2_global_hidden_by_destination_and_off_chain' (54330) panicked at crates/slip_digest/tests/gpat.rs:1418:5:
+pre.hider must be false
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_global_hidden_by_destination_and_off_chain
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

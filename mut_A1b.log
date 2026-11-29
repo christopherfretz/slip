@@ -1,0 +1,10 @@
+== cargo test -p slip_digest --test gpat -- opt_a_constraint_spine_negative_pairs_strict
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.61s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test opt_a_constraint_spine_negative_pairs_strict ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.77s
+

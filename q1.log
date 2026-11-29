@@ -1,0 +1,223 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 6.65s
+     Running tests/zz_review189.rs (/build/slip-helper/target-rev-189/debug/deps/zz_review189-be21c216b20b984d)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test zz_q1 ... === A1 int/long body, g(1) in run
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== A2 int/long body, only g(adl::S) in run
+  ns_used=true
+  ACCEPTED template <class> int legacy::g(type-parameter-0-0) changed=[(0, 1)]
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== A3 long only g(1L) in run
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== B1 dest beats ADL, g(D) in run
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  post counters: digest.relax.sites.sets=1
+=== B2 dest beats ADL, only g(B) in run
+  ns_used=true
+  ACCEPTED template <class> int legacy::g(type-parameter-0-0) changed=[(0, 1)]
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  post counters: digest.relax.sites.sets=1
+=== C2 using-directive in dep's legacy
+  ns_used=true
+  FINDING Changed 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1, 0]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== C3 using-declaration at definition (moves)
+  ns_used=true
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[0]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[0]
+  post counters: digest.relax.sites.sets=1
+=== D hidden friend witness
+  ns_used=true
+  ACCEPTED template <class> int legacy::g(type-parameter-0-0) changed=[(0, 1)]
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== F rewritten != in run
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> bool legacy::ne(type-parameter-0-0, type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[1, 2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> bool acme::ne(type-parameter-0-0, type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== F2 rewritten != only S in run
+  ns_used=true
+  ACCEPTED template <class> bool legacy::ne(type-parameter-0-0, type-parameter-0-0) changed=[(0, 1)]
+  pre unit template <class> bool legacy::ne(type-parameter-0-0, type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[1, 2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> bool acme::ne(type-parameter-0-0, type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== G1 begin dest template, array in run
+  ns_used=true
+  FINDING Changed 
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> type-parameter-0-0 * acme::begin(type-parameter-0-0 &) site 0: rows=0 hider=false nonov=false spine=false elems=[]
+  pre unit template <class> auto legacy::bg(type-parameter-0-0 &) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  pre counters: digest.relax.sites.sets=2
+  post unit template <class> type-parameter-0-0 * acme::begin(type-parameter-0-0 &) site 0: rows=1 hider=false nonov=false spine=false elems=[]
+  post unit template <class> auto acme::bg(type-parameter-0-0 &) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  post counters: digest.relax.sites.sets=2
+=== G2 begin, only adl::S in run
+  ns_used=true
+  ACCEPTED template <class> auto legacy::bg(type-parameter-0-0 &) changed=[(0, 1)]
+  pre unit template <class> type-parameter-0-0 * acme::begin(type-parameter-0-0 &) site 0: rows=0 hider=false nonov=false spine=false elems=[]
+  pre unit template <class> auto legacy::bg(type-parameter-0-0 &) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  pre counters: digest.relax.sites.sets=2
+  post unit template <class> type-parameter-0-0 * acme::begin(type-parameter-0-0 &) site 0: rows=0 hider=false nonov=false spine=false elems=[]
+  post unit template <class> auto acme::bg(type-parameter-0-0 &) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  post counters: digest.relax.sites.sets=2
+=== H lambda in body g(1)
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== H2 generic lambda evaluated, enclosing-dependent g(1)
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== I default argument g(1)
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0, int) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0, int) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== I2 default argument g(1) and g(S)
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0, int) site 0: rows=2 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0, int) site 0: rows=2 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== J requires-clause selects overload g(1)
+  ns_used=true
+  FINDING Changed 
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> requires (sizeof (f(T{})) == sizeof(int)) int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> requires (sizeof (f(T{})) == sizeof(int)) int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== J2 requires-clause both satisfied g(1)
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> requires requires (T x) { f(x); } int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> requires requires (T x) { f(x); } int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== J3 requires-clause, only S
+  ns_used=true
+  ACCEPTED template <class> requires requires (T x) { f(x); } int legacy::g(type-parameter-0-0) changed=[(0, 1)]
+  pre unit template <class> requires requires (T x) { f(x); } int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> requires requires (T x) { f(x); } int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== L noexcept
+  ns_used=true
+  FINDING Changed 
+  FINDING Changed 
+  FINDING DerivedChanged 
+  FINDING DerivedChanged 
+  FINDING DerivedChanged 
+  pre unit template <class> void legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> void acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== M decltype return
+  ns_used=true
+  FINDING Changed 
+  FINDING Changed 
+  FINDING DerivedChanged 
+  FINDING DerivedChanged 
+  FINDING DerivedChanged 
+  FINDING DerivedChanged 
+  pre unit template <class> decltype(f(t)) legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre unit template <class> decltype(f(t)) legacy::g(type-parameter-0-0) site 1: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=2
+  post unit template <class> decltype(f(t)) acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post unit template <class> decltype(f(t)) acme::g(type-parameter-0-0) site 1: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=2
+=== N if constexpr sizeof
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit template <class> int legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class> int acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== O variable template
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit legacy::v site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit acme::v site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== P class template member
+  ns_used=true
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit legacy::W::m(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit acme::W::m(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+=== Q default template argument
+  ns_used=true
+  FINDING Changed 
+  FINDING Changed 
+  pre unit template <class, class> type-parameter-0-1 legacy::g(type-parameter-0-0) site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  pre counters: digest.relax.sites.sets=1
+  post unit template <class, class> type-parameter-0-1 acme::g(type-parameter-0-0) site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  post counters: digest.relax.sites.sets=1
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+EXIT 0

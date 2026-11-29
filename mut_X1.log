@@ -1,0 +1,25 @@
+== cargo test -p slip_digest --lib -- gpat::tests
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 22.86s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-189/debug/deps/slip_digest-0cde339947ab3869)
+
+running 3 tests
+test gpat::tests::join_set_entries_rejects_mismatched_found_set ... ok
+test gpat::tests::encode_sel_row_distinguishes_kind_and_flags ... ok
+test gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying ... FAILED
+
+failures:
+
+---- gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying stdout ----
+
+thread 'gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying' (93605) panicked at crates/slip_digest/src/gpat.rs:1171:21:
+n_enum_unscoped (BinaryOperator): MUST NOT qualify as non_overloadable
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.08s
+
+error: test failed, to rerun pass `-p slip_digest --lib`

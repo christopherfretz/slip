@@ -1,0 +1,23 @@
+== cargo test -p slip_digest --test gpat -- opt_a_constraint_spine_negative_pairs_strict
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.57s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test opt_a_constraint_spine_negative_pairs_strict ... FAILED
+
+failures:
+
+---- opt_a_constraint_spine_negative_pairs_strict stdout ----
+
+thread 'opt_a_constraint_spine_negative_pairs_strict' (46139) panicked at crates/slip_digest/tests/gpat.rs:3431:5:
+!(T::v && T::w) and ((T::v && T::w) == true) MUST be Changed: [Finding { kind: DerivedChanged, key: Some(Digest(1e1d9a15f2b5b00e8bd6c3850a4630d99ad11d66e534ca381a7d5eaf67894d78)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(f462f2586ab47e792758f42dfbb23151d84696a9a6fc6dbcf11e8a54f76ce5ce)), post: Some(Digest(3cb2a5e592e94a3150e55d61901051c98c5c601131d0c69f5b80b655992c1c64)), name: "", location: None }, Finding { kind: DerivedChanged, key: Some(Digest(ad622ec43e1434067547991b92a6e7bd3072c830d98d8167e8b47770468f7a7b)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(f462f2586ab47e792758f42dfbb23151d84696a9a6fc6dbcf11e8a54f76ce5ce)), post: Some(Digest(3cb2a5e592e94a3150e55d61901051c98c5c601131d0c69f5b80b655992c1c64)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    opt_a_constraint_spine_negative_pairs_strict
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.24s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

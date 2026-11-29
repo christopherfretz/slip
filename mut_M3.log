@@ -1,0 +1,28 @@
+== cargo test -p slip_digest --lib -- gpat::tests::encode_sel_row_distinguishes_kind_and_flags
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 21.76s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-189/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+test gpat::tests::encode_sel_row_distinguishes_kind_and_flags ... FAILED
+
+failures:
+
+---- gpat::tests::encode_sel_row_distinguishes_kind_and_flags stdout ----
+
+thread 'gpat::tests::encode_sel_row_distinguishes_kind_and_flags' (90026) panicked at crates/slip_digest/src/gpat.rs:1288:13:
+assertion `left != right` failed: kind 2 and kind 3 MUST produce distinct sel bytes
+  left: [1, 205, 210, 155, 116, 178, 179, 114, 114, 53, 88, 123, 124, 7, 26, 252, 152, 12, 41, 22, 145, 226, 42, 104, 184, 45, 78, 10, 141, 42, 85, 93, 122, 0]
+ right: [1, 205, 210, 155, 116, 178, 179, 114, 114, 53, 88, 123, 124, 7, 26, 252, 152, 12, 41, 22, 145, 226, 42, 104, 184, 45, 78, 10, 141, 42, 85, 93, 122, 0]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'gpat::tests::encode_sel_row_distinguishes_kind_and_flags' (90026) panicked at crates/slip_digest/src/gpat.rs:1303:10:
+snippet parses: "the callback panicked: assertion `left != right` failed: kind 2 and kind 3 MUST produce distinct sel bytes\n  left: [1, 205, 210, 155, 116, 178, 179, 114, 114, 53, 88, 123, 124, 7, 26, 252, 152, 12, 41, 22, 145, 226, 42, 104, 184, 45, 78, 10, 141, 42, 85, 93, 122, 0]\n right: [1, 205, 210, 155, 116, 178, 179, 114, 114, 53, 88, 123, 124, 7, 26, 252, 152, 12, 41, 22, 145, 226, 42, 104, 184, 45, 78, 10, 141, 42, 85, 93, 122, 0]"
+
+
+failures:
+    gpat::tests::encode_sel_row_distinguishes_kind_and_flags
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 368 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p slip_digest --lib`

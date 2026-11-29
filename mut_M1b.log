@@ -1,0 +1,23 @@
+== cargo test -p slip_digest --test gpat -- s6_2_closed_variable_other_byte_and_no_ns_rule_rejected
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.60s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_closed_variable_other_byte_and_no_ns_rule_rejected ... FAILED
+
+failures:
+
+---- s6_2_closed_variable_other_byte_and_no_ns_rule_rejected stdout ----
+
+thread 's6_2_closed_variable_other_byte_and_no_ns_rule_rejected' (52323) panicked at crates/slip_digest/tests/gpat.rs:1498:5:
+assertion failed: res_closed.has_finding(FindingKind::Changed)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_closed_variable_other_byte_and_no_ns_rule_rejected
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

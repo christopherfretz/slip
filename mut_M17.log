@@ -1,0 +1,23 @@
+== cargo test -p slip_verify --test relaxed -- wp189_witness_fold_per_changed_site_over_run_and_order_independent
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 4.24s
+     Running tests/relaxed.rs (/build/slip-helper/target-rev-189/debug/deps/relaxed-b2747b7677b16a92)
+
+running 1 test
+test wp189_witness_fold_per_changed_site_over_run_and_order_independent ... FAILED
+
+failures:
+
+---- wp189_witness_fold_per_changed_site_over_run_and_order_independent stdout ----
+
+thread 'wp189_witness_fold_per_changed_site_over_run_and_order_independent' (98059) panicked at crates/slip_verify/tests/relaxed.rs:1104:9:
+both sites covered across the run: PatternsReport { accepted: 1, observers: 2, pairs: 2, sites: 4, unwitnessed: [UnwitnessedPattern { key: Digest(1010101010101010101010101010101010101010101010101010101010101010), file: [47, 115, 114, 99, 47, 104, 100, 114, 46, 104], name: "acme::pat", index: 0 }, UnwitnessedPattern { key: Digest(1010101010101010101010101010101010101010101010101010101010101010), file: [47, 115, 114, 99, 47, 104, 100, 114, 46, 104], name: "acme::pat", index: 1 }] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp189_witness_fold_per_changed_site_over_run_and_order_independent
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_verify --test relaxed`

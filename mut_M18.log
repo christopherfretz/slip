@@ -1,0 +1,26 @@
+== cargo test -p slip_digest --test gpat -- s6_2_witness_never_instantiated_covered_and_middle_discarded
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 14.71s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_witness_never_instantiated_covered_and_middle_discarded ... FAILED
+
+failures:
+
+---- s6_2_witness_never_instantiated_covered_and_middle_discarded stdout ----
+
+thread 's6_2_witness_never_instantiated_covered_and_middle_discarded' (32056) panicked at crates/slip_digest/tests/gpat.rs:1153:5:
+assertion `left == right` failed: pattern digest MUST match across observers regardless of instantiation rows
+  left: Digest(8935f5e7958d843cb2b8d076ec7dd6529ff32edef51052139b0736979b1e9140)
+ right: Digest(93f0e5b3a10750857fe31c2d522232c134bfb708dffd22426299ab1bc71a12cf)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_witness_never_instantiated_covered_and_middle_discarded
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.05s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

@@ -1,0 +1,24 @@
+== cargo test -p slip_digest --test gpat -- opt2_negative_non_overloadable_strict_and_cond12_enforced
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 16.87s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test opt2_negative_non_overloadable_strict_and_cond12_enforced ... FAILED
+
+failures:
+
+---- opt2_negative_non_overloadable_strict_and_cond12_enforced stdout ----
+
+thread 'opt2_negative_non_overloadable_strict_and_cond12_enforced' (46438) panicked at crates/slip_digest/tests/gpat.rs:1951:5:
+condition 2 MUST reject non_overloadable site when ::operator!= added without hider
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    opt2_negative_non_overloadable_strict_and_cond12_enforced
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.07s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`

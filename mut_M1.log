@@ -1,0 +1,10 @@
+== cargo test -p slip_digest --test gpat -- s6_2_closed_variable_other_byte_and_no_ns_rule_rejected
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.54s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_closed_variable_other_byte_and_no_ns_rule_rejected ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.09s
+

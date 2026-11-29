@@ -1,0 +1,23 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.98s
+     Running tests/zz_review189.rs (/build/slip-helper/target-rev-189/debug/deps/zz_review189-be21c216b20b984d)
+
+running 1 test
+test zz_q3_not_concept ... === Q3 concept with ! unparenthesised spine
+  ns_used=true
+  FINDING Changed 
+  FINDING Changed 
+  FINDING DerivedChanged 
+  pre unit legacy::C site 0: rows=1 hider=false nonov=false spine=false elems=[1]
+  pre unit legacy::C site 1: rows=1 hider=false nonov=false spine=false elems=[]
+  pre unit legacy::C site 2: rows=1 hider=false nonov=false spine=true elems=[1]
+  pre counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=3
+  post unit acme::C site 0: rows=1 hider=true nonov=false spine=false elems=[2]
+  post unit acme::C site 1: rows=1 hider=false nonov=false spine=false elems=[]
+  post unit acme::C site 2: rows=1 hider=true nonov=false spine=true elems=[2]
+  post counters: digest.relax.sites.constraint_spine=1 digest.relax.sites.sets=3
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.04s
+
+EXIT 0

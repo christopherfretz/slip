@@ -1,0 +1,24 @@
+== cargo test -p slip_digest --lib -- gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_verify)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 18.56s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-189/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+test gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying ... FAILED
+
+failures:
+
+---- gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying stdout ----
+
+thread 'gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying' (66184) panicked at crates/slip_digest/src/gpat.rs:1169:21:
+n_var_template_bool (BinaryOperator): MUST NOT qualify as non_overloadable
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    gpat::tests::opt2_predicate_qualifying_and_adversarial_non_qualifying
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 368 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_digest --lib`

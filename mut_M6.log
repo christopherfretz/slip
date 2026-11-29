@@ -1,0 +1,24 @@
+== cargo test -p slip_digest --test gpat -- s6_2_sel_multi_spec_and_spec_swap_rejected
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-189/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 12.35s
+     Running tests/gpat.rs (/build/slip-helper/target-rev-189/debug/deps/gpat-34085d33c4211a73)
+
+running 1 test
+test s6_2_sel_multi_spec_and_spec_swap_rejected ... FAILED
+
+failures:
+
+---- s6_2_sel_multi_spec_and_spec_swap_rejected stdout ----
+
+thread 's6_2_sel_multi_spec_and_spec_swap_rejected' (8707) panicked at crates/slip_digest/tests/gpat.rs:2755:5:
+second specialisation selection change must fail sel: [Finding { kind: DerivedChanged, key: Some(Digest(dd5c918762a1bb623a7c81363b1fe5ebf73e5d7fc14bdfdd55cc6d23fa829eb3)), file: [109, 97, 105, 110, 46, 99, 112, 112], pre: Some(Digest(f75eedc5b037c90a072354152088727bb18b24edbebb62328b5367fa9b9cb24c)), post: Some(Digest(97864020ff5075711c2e9995339afa780263f34f6ef3b0697adf6189a7fb77c7)), name: "", location: None }]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    s6_2_sel_multi_spec_and_spec_swap_rejected
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p slip_digest --test gpat`
