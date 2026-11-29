@@ -1471,3 +1471,785 @@ fn zzb_inner_copy_conjuncts() {
     check_exact(&post2, &b2);
     assert_eq!(post2.matches("INS").count(), 2, "second carried rep (B7): {post2:?}");
 }
+
+fn make_multi_set(
+    files: &[(&[u8], &[u8])],
+    mut edits: Vec<Edit>,
+    mut insertions: Vec<InsertEdit>,
+) -> (EditSet, Digest, Mem) {
+    edits.sort_by_key(|e| (e.file, e.lo, e.hi));
+    insertions.sort_by_key(|e| (e.file, e.at, e.side, e.rank));
+    let file_refs = files
+        .iter()
+        .map(|(path, bytes)| FileRef {
+            path: path.to_vec(),
+            size: bytes.len() as u64,
+            content: content_digest(bytes),
+        })
+        .collect();
+    let set = EditSet {
+        scheme: SCHEME,
+        plan: d(1),
+        round: 1,
+        transform: d(2),
+        basis: d(3),
+        state: SetState::Accepted,
+        files: file_refs,
+        subjects: vec![],
+        rules: vec![],
+        edits,
+        groups: vec![],
+        changed: vec![],
+        kept: vec![],
+        unresolved: vec![],
+        refusals: vec![],
+        reports: vec![],
+        failures: vec![],
+        unparsed: vec![],
+        counters: vec![],
+        instances: vec![],
+        unresolved_reasons: vec![],
+        insertions: SetInsertions {
+            edits: insertions,
+            groups: vec![],
+            kept: vec![],
+            unresolved: vec![],
+            refusals: vec![],
+        },
+    };
+    set.validate().unwrap_or_else(|e| panic!("invalid multi-file set: {e}"));
+    let id = formats::content_id(&set.to_bytes()).unwrap();
+    let mem = Mem(files.iter().map(|(p, b)| (p.to_vec(), b.to_vec())).collect());
+    (set, id, mem)
+}
+
+fn ins_in(
+    file: u64,
+    at: u64,
+    side: Side,
+    rank: u32,
+    tok: (u64, u64),
+    pieces: Vec<Piece>,
+) -> InsertEdit {
+    InsertEdit { file, ..ins(at, side, rank, tok, pieces) }
+}
+
+fn rep_in(file: u64, lo: u64, hi: u64, pieces: Vec<Piece>) -> Edit {
+    Edit { file, ..rep(lo, hi, pieces) }
+}
+
+/// Adversarial sweep (Axis 1 + Axis 5, MF1): dependent piece in one file with
+/// insertion in another file (both orders), cross-file copy carrying dependent
+/// piece, and same-file insertion before vs after dependent edit all fail
+/// closed with `LayoutError::DependentWithInsertions`.
+#[test]
+fn adv_cross_file_dependent_with_insertions() {
+    let pre_a = b"int a = foo(x);\n";
+    let pre_b = b"int b = 0;\nSLOT;\n";
+    let foo = 8u64;
+    let dep = vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }];
+
+    let assert_refused = |set: &EditSet, id: Digest, mem: &Mem, label: &str| {
+        assert_eq!(layout(set).unwrap_err(), LayoutError::DependentWithInsertions, "{label}");
+        assert_eq!(
+            dependent_landings(set).unwrap_err(),
+            LayoutError::DependentWithInsertions,
+            "{label}"
+        );
+        assert_eq!(landings(set).unwrap_err(), LayoutError::DependentWithInsertions, "{label}");
+        assert!(matches!(plan(set), Err(ApplyError::Invalid(_))), "{label}");
+        assert!(matches!(build(set, id, mem), Err(ApplyError::Invalid(_))), "{label}");
+    };
+
+    // 1a. Dependent in file 0, insertion in file 1.
+    let (s1, id1, m1) = make_multi_set(
+        &[(b"/src/a.h", pre_a), (b"/src/b.cc", pre_b)],
+        vec![rep_in(0, foo, foo + 3, dep.clone())],
+        vec![ins_in(1, 0, Side::Before, 0, (0, 3), lit("using n::y;"))],
+    );
+    assert_refused(&s1, id1, &m1, "dep in file 0, ins in file 1");
+
+    // 1b. Insertion in file 0, dependent in file 1 (reversed file order).
+    let (s2, id2, m2) = make_multi_set(
+        &[(b"/src/a.cc", pre_b), (b"/src/b.h", pre_a)],
+        vec![rep_in(1, foo, foo + 3, dep.clone())],
+        vec![ins_in(0, 0, Side::Before, 0, (0, 3), lit("using n::y;"))],
+    );
+    assert_refused(&s2, id2, &m2, "ins in file 0, dep in file 1");
+
+    // 1c. Cross-file copy carrying dependent edit from file 0 into file 1 + insertion in file 1.
+    let (s3, id3, m3) = make_multi_set(
+        &[(b"/src/a.h", pre_a), (b"/src/b.cc", pre_b)],
+        vec![
+            rep_in(0, foo, foo + 3, dep.clone()),
+            rep_in(1, 11, 15, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 15 })]),
+        ],
+        vec![ins_in(1, 0, Side::Before, 0, (0, 3), lit("using n::y;"))],
+    );
+    assert_refused(&s3, id3, &m3, "cross-file copy with dep + ins");
+
+    // 1d. Same file: insertion AFTER dependent edit (at > dep.hi) vs BEFORE (at < dep.lo).
+    let pre_both = b"int x = foo(y);\nint z;\n";
+    let z_lo = 16u64;
+    let (s4, id4, m4) = make_set(
+        b"/src/c.cc",
+        pre_both,
+        vec![rep(foo, foo + 3, dep)],
+        vec![ins(z_lo, Side::Before, 0, (z_lo, z_lo + 3), lit("using n::z;"))],
+    );
+    assert_refused(&s4, id4, &m4, "same file: ins after dep");
+}
+
+/// Adversarial sweep (Axis 1, SF1 + SF2 + SF3): cross-file copy with CRLF/LF
+/// splices, indentation restoration, spelling obligations, and `c2.file == c.file`
+/// inner-copy guard.
+#[test]
+fn adv_cross_file_copy_splice_indent_and_inner_copy() {
+    let k1 = d(0xb1);
+    let k2 = d(0xb2);
+
+    // 1. Cross-file copy of a token with a leading insertion from a CRLF spliced
+    //    header into an LF spliced & tab-indented source file.
+    let pre_a = b"x = \\\r\n  foo;\r\n";
+    let pre_b = b"y = \\\n\tSLOT;\n";
+    let (s1, id1, m1) = make_multi_set(
+        &[(b"/src/a.h", pre_a), (b"/src/b.cc", pre_b)],
+        vec![rep_in(
+            1,
+            7,
+            11,
+            vec![
+                Piece::Copy(Place { file: 0, lo: 9, hi: 12 }),
+                Piece::Literal(b" + ".to_vec()),
+                Piece::Spelled { key: k2, text: b"TAIL".to_vec() },
+            ],
+        )],
+        vec![ins_in(
+            0,
+            9,
+            Side::Before,
+            0,
+            (9, 12),
+            vec![Piece::Spelled { key: k1, text: b"G1;".to_vec() }],
+        )],
+    );
+    let b1 = build(&s1, id1, &m1).unwrap();
+    let post_a = String::from_utf8(b1.blobs[0].1.clone()).unwrap();
+    let post_b = String::from_utf8(b1.blobs[1].1.clone()).unwrap();
+    assert_eq!(post_a, "x = \\\r\n\r\n  G1;\r\n  foo;\r\n");
+    assert_eq!(post_b, "y = \\\n\r\n  G1;\r\n\tfoo + TAIL;\n");
+    // Obligations across BOTH files must match 1-to-1.
+    let mut got_a = Vec::new();
+    let mut got_b = Vec::new();
+    for ob in &b1.overlay.spellings {
+        if ob.file == 0 {
+            got_a.push((&post_a[ob.lo as usize..ob.hi as usize], ob.key));
+        } else {
+            assert_eq!(ob.file, 1);
+            got_b.push((&post_b[ob.lo as usize..ob.hi as usize], ob.key));
+        }
+    }
+    assert_eq!(got_a, vec![("G1;", k1)]);
+    assert_eq!(got_b, vec![("G1;", k1), ("TAIL", k2)]);
+
+    // 2. Cross-file inner-copy guard (`c2.file == c.file`): edit `m` in file 0
+    //    replaces `bb` (3..5) with a copy of `3..5` in FILE 1 (different file!).
+    //    An outer copy in file 1 of `file 0 [0..8)` MUST still carry `INS` (not
+    //    treat `m`'s copy of file 1 as handling file 0's token).
+    let fa = b"aa bb cc;\n";
+    let fb = b"aa bb cc;\nSLOT;\n";
+    let (s2, id2, m2) = make_multi_set(
+        &[(b"/src/a.h", fa), (b"/src/b.cc", fb)],
+        vec![
+            rep_in(0, 3, 5, vec![Piece::Copy(Place { file: 1, lo: 3, hi: 5 })]),
+            rep_in(1, 10, 14, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 8 })]),
+        ],
+        vec![ins_in(
+            0,
+            3,
+            Side::Before,
+            0,
+            (3, 5),
+            vec![Piece::Spelled { key: k1, text: b"INS".to_vec() }],
+        )],
+    );
+    let b2 = build(&s2, id2, &m2).unwrap();
+    let pa2 = String::from_utf8(b2.blobs[0].1.clone()).unwrap();
+    let pb2 = String::from_utf8(b2.blobs[1].1.clone()).unwrap();
+    assert_eq!(pa2.matches("INS").count(), 0, "root drops INS when carried by copy: {pa2:?}");
+    assert_eq!(pb2.matches("INS").count(), 1, "outer copy must carry INS: {pb2:?}");
+    assert_eq!(b2.overlay.spellings.len(), 1);
+    let ob = b2.overlay.spellings[0];
+    assert_eq!(ob.file, 1);
+    assert_eq!(&pb2[ob.lo as usize..ob.hi as usize], "INS");
+}
+
+/// Adversarial sweep (Axis 2, SF1): chained line splices (`\\\n\\\n`,
+/// `\\\r\n\\\r\n`), multiline `#define` splice boundaries, double backslash
+/// before newline (`\\\\\n` per C++ phase 2), replace-produced splice, and
+/// back-to-back batch insertions where the first ends with `\`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn adv_line_splice_chains_macros_and_double_backslash() {
+    let key = d(0xb3);
+    let sp = |s: &str| vec![Piece::Spelled { key, text: s.as_bytes().to_vec() }];
+
+    // 1. Double/chained LF line splice: root and copy match.
+    {
+        let pre_dbl_lf = "x = \\\n\\\nfoo;\n";
+        let foo_lf = pre_dbl_lf.find("foo").unwrap() as u64;
+        let (root_set, root_id, root_mem) = make_set(
+            b"/src/a.cc",
+            pre_dbl_lf.as_bytes(),
+            vec![],
+            vec![ins(foo_lf, Side::Before, 0, (foo_lf, foo_lf + 3), sp("g;"))],
+        );
+        let root_built = build(&root_set, root_id, &root_mem).unwrap();
+        let root_post = String::from_utf8(root_built.blobs[0].1.clone()).unwrap();
+        assert_eq!(root_post, "x = \\\n\\\n\ng;\nfoo;\n");
+        let ob = root_built.overlay.spellings[0];
+        assert_eq!(&root_post[ob.lo as usize..ob.hi as usize], "g;");
+
+        let (copy_set, copy_id, copy_mem) = make_set(
+            b"/src/a.cc",
+            pre_dbl_lf.as_bytes(),
+            vec![rep(
+                foo_lf,
+                foo_lf + 3,
+                vec![Piece::Copy(Place { file: 0, lo: foo_lf, hi: foo_lf + 3 })],
+            )],
+            vec![ins(foo_lf, Side::Before, 0, (foo_lf, foo_lf + 3), sp("g;"))],
+        );
+        let copy_built = build(&copy_set, copy_id, &copy_mem).unwrap();
+        assert_eq!(copy_built.blobs[0].1, root_built.blobs[0].1);
+        assert_eq!(copy_built.overlay.spellings, root_built.overlay.spellings);
+    }
+
+    // 2. Double/chained CRLF line splice with indent: root and copy match.
+    {
+        let pre_dbl_crlf = "x = \\\r\n\\\r\n  foo;\r\n";
+        let foo_crlf = pre_dbl_crlf.find("foo").unwrap() as u64;
+        let (root_set, root_id, root_mem) = make_set(
+            b"/src/a.cc",
+            pre_dbl_crlf.as_bytes(),
+            vec![],
+            vec![ins(foo_crlf, Side::Before, 0, (foo_crlf, foo_crlf + 3), lit("g;"))],
+        );
+        let root_post =
+            String::from_utf8(build(&root_set, root_id, &root_mem).unwrap().blobs[0].1.clone())
+                .unwrap();
+        assert_eq!(root_post, "x = \\\r\n\\\r\n\r\n  g;\r\n  foo;\r\n");
+
+        let (copy_set, copy_id, copy_mem) = make_set(
+            b"/src/a.cc",
+            pre_dbl_crlf.as_bytes(),
+            vec![rep(
+                foo_crlf,
+                foo_crlf + 3,
+                vec![Piece::Copy(Place { file: 0, lo: foo_crlf, hi: foo_crlf + 3 })],
+            )],
+            vec![ins(foo_crlf, Side::Before, 0, (foo_crlf, foo_crlf + 3), lit("g;"))],
+        );
+        let copy_post =
+            String::from_utf8(build(&copy_set, copy_id, &copy_mem).unwrap().blobs[0].1.clone())
+                .unwrap();
+        assert_eq!(copy_post, root_post);
+    }
+
+    // 3. Multiline `#define` with line splice: insertion inside continuation
+    //    line is refused; insertion after the directive succeeds on its own line.
+    {
+        let pre_mac = "#define M(x) \\\n    ((x) + 1)\nint a;\n";
+        let body_lo = pre_mac.find("((").unwrap() as u64;
+        let int_lo = pre_mac.find("int a").unwrap() as u64;
+        let (bad_set, bad_id, bad_mem) = make_set(
+            b"/src/m.cc",
+            pre_mac.as_bytes(),
+            vec![],
+            vec![ins(body_lo, Side::Before, 0, (body_lo, body_lo + 2), lit("// bad"))],
+        );
+        assert!(matches!(build(&bad_set, bad_id, &bad_mem), Err(ApplyError::Invalid(_))));
+        let (ok_set, ok_id, ok_mem) = make_set(
+            b"/src/m.cc",
+            pre_mac.as_bytes(),
+            vec![],
+            vec![ins(int_lo, Side::Before, 0, (int_lo, int_lo + 3), lit("// ok"))],
+        );
+        let post_mac =
+            String::from_utf8(build(&ok_set, ok_id, &ok_mem).unwrap().blobs[0].1.clone()).unwrap();
+        assert_eq!(post_mac, "#define M(x) \\\n    ((x) + 1)\n// ok\nint a;\n");
+    }
+
+    // 4. Double backslash before newline (`\\\\\n` and `\\\\\r\n`): in C++
+    //    [lex.phases] translation phase 2, `\` immediately before `\n` ALWAYS
+    //    splices the next line (even after another `\`), so both root and copy
+    //    paths must break the splice so `g;` is not swallowed into the comment.
+    {
+        let pre_bs2 = "// comment \\\\\nfoo;\n";
+        let foo_bs2 = pre_bs2.find("foo").unwrap() as u64;
+        let (root_set, root_id, root_mem) = make_set(
+            b"/src/bs2.cc",
+            pre_bs2.as_bytes(),
+            vec![],
+            vec![ins(foo_bs2, Side::Before, 0, (foo_bs2, foo_bs2 + 3), lit("g;"))],
+        );
+        let root_post =
+            String::from_utf8(build(&root_set, root_id, &root_mem).unwrap().blobs[0].1.clone())
+                .unwrap();
+        assert_eq!(root_post, "// comment \\\\\n\ng;\nfoo;\n");
+
+        let (copy_set, copy_id, copy_mem) = make_set(
+            b"/src/bs2.cc",
+            pre_bs2.as_bytes(),
+            vec![rep(
+                foo_bs2,
+                foo_bs2 + 3,
+                vec![Piece::Copy(Place { file: 0, lo: foo_bs2, hi: foo_bs2 + 3 })],
+            )],
+            vec![ins(foo_bs2, Side::Before, 0, (foo_bs2, foo_bs2 + 3), lit("g;"))],
+        );
+        let copy_post =
+            String::from_utf8(build(&copy_set, copy_id, &copy_mem).unwrap().blobs[0].1.clone())
+                .unwrap();
+        assert_eq!(copy_post, root_post);
+    }
+
+    // 5. Replace edit whose output ends with `\\\n` immediately before an
+    //    `After` insertion at `m.hi`, AND two insertions in the same batch
+    //    where the first ends with `\`: the following insertion must never join
+    //    a spliced line.
+    {
+        let pre_rep_sp = "old;foo;\n";
+        let (set, id, mem) = make_set(
+            b"/src/rs.cc",
+            pre_rep_sp.as_bytes(),
+            vec![rep(0, 4, lit("x = \\\n"))],
+            vec![
+                ins(4, Side::After, 0, (3, 4), lit("// ends with \\")),
+                ins(4, Side::Before, 0, (4, 7), sp("g;")),
+            ],
+        );
+        let built = build(&set, id, &mem).unwrap();
+        let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
+        assert!(
+            !post.contains("\\\n// ends"),
+            "first insertion must break replace splice: {post:?}"
+        );
+        assert!(
+            !post.contains("\\\ng;"),
+            "second insertion must break first insertion splice: {post:?}"
+        );
+        assert_eq!(post, "x = \\\n\n// ends with \\\n\ng;\nfoo;\n");
+        let ob = built.overlay.spellings[0];
+        assert_eq!(&post[ob.lo as usize..ob.hi as usize], "g;");
+    }
+}
+
+/// Adversarial sweep (Axis 3, SF1 + SF2 + SF3): depth-3 nested copies with
+/// indentation, CRLF line splice, `;` boundary (B8), and exact spelling
+/// obligations.
+#[test]
+fn adv_nested_copies_depth3_indent_splice_and_semicolon() {
+    let k1 = d(0xc1);
+    let k2 = d(0xc2);
+
+    // Depth-3 copy chain (copy of copy of copy) where each copy properly
+    // contains the inner edit (by including its trailing `;`), carrying the
+    // leading insertion batch and spelled tail across 3 levels of copies into
+    // indented, CRLF-spliced, and `;`-prefixed lines.
+    let pre = "  foo;\n    SLOT1;\n\tSLOT2;\nx = \\\r\n\t SLOT3;\r\n;SLOT4;\n";
+    let foo = pre.find("foo").unwrap() as u64;
+    let s1_lo = pre.find("SLOT1").unwrap() as u64;
+    let s2_lo = pre.find("SLOT2").unwrap() as u64;
+    let s3_lo = pre.find("SLOT3").unwrap() as u64;
+    let s4_lo = pre.find("SLOT4").unwrap() as u64;
+    let (set, id, mem) = make_set(
+        b"/src/d3.cc",
+        pre.as_bytes(),
+        vec![
+            rep(
+                foo,
+                foo + 3,
+                vec![
+                    Piece::Copy(Place { file: 0, lo: foo, hi: foo + 3 }),
+                    Piece::Literal(b" + ".to_vec()),
+                    Piece::Spelled { key: k2, text: b"T1".to_vec() },
+                ],
+            ),
+            // Depth 1: copies `foo;` (properly contains rep(foo, foo+3)).
+            rep(s1_lo, s1_lo + 6, vec![Piece::Copy(Place { file: 0, lo: foo, hi: foo + 4 })]),
+            // Depth 2: copies `SLOT1;\n`? Copy `SLOT1;` properly inside a 7-byte range?
+            // Replace `SLOT2` (5 bytes), copy `    SLOT1;`? Better: include the preceding space or trailing `;`.
+            // Actually `rep(s1_lo, s1_lo + 5)` replaces `SLOT1` and `s1_lo..s1_lo+6` includes `;`!
+            rep(
+                s2_lo,
+                s2_lo + 6,
+                vec![Piece::Copy(Place { file: 0, lo: s1_lo - 1, hi: s1_lo + 6 })],
+            ),
+            // Depth 3 into CRLF spliced + tab+space indented line.
+            rep(
+                s3_lo,
+                s3_lo + 6,
+                vec![Piece::Copy(Place { file: 0, lo: s2_lo - 1, hi: s2_lo + 6 })],
+            ),
+            // Depth 3 into `;`-prefixed line (B8).
+            rep(
+                s4_lo,
+                s4_lo + 6,
+                vec![Piece::Copy(Place { file: 0, lo: s2_lo - 1, hi: s2_lo + 6 })],
+            ),
+        ],
+        vec![
+            ins(
+                foo,
+                Side::Before,
+                0,
+                (foo, foo + 3),
+                vec![Piece::Spelled { key: k1, text: b"G1;".to_vec() }],
+            ),
+            ins(foo, Side::Before, 1, (foo, foo + 3), lit("G2;")),
+        ],
+    );
+    let built = build(&set, id, &mem).unwrap();
+    let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
+    let expected = concat!(
+        "  G1;\n  G2;\n  foo + T1;\n",
+        "  G1;\n  G2;\n    foo + T1;\n",
+        "  G1;\n  G2;\n\t foo + T1;\n",
+        "x = \\\r\n\n  G1;\n  G2;\n\t \t foo + T1;\r\n",
+        ";\n  G1;\n  G2;\n\t foo + T1;\n",
+    );
+    assert_eq!(post, expected);
+    let mut want: Vec<(u64, u64, Digest)> = post
+        .match_indices("G1;")
+        .map(|(i, s)| (i as u64, (i + s.len()) as u64, k1))
+        .chain(post.match_indices("T1").map(|(i, s)| (i as u64, (i + s.len()) as u64, k2)))
+        .collect();
+    want.sort_unstable();
+    let got: Vec<(u64, u64, Digest)> =
+        built.overlay.spellings.iter().map(|o| (o.lo, o.hi, o.key)).collect();
+    assert_eq!(got, want, "depth-3 obligations mismatch: {post:?}");
+}
+
+/// Adversarial sweep (Axis 3, SF2): consecutive leading insertions inside a
+/// single copy (when an inner replace deletes the token between them) and across
+/// two consecutive copies in one expansion must advance `leading_insert`'s
+/// split past ALL leading insertions so outer indentation lands after the
+/// entire leading insertion block, matching root.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn adv_consecutive_leading_insertions_in_copy_matches_root() {
+    let k1 = d(0xc1);
+    let k2 = d(0xc2);
+    let k3 = d(0xc3);
+
+    // 1. Consecutive leading insertions in a single copy when an inner replace
+    //    deletes the token between them: copy path MUST match root indent and
+    //    obligations (never splice outer indentation between G1 and G2!).
+    {
+        let pre_seq = "  aa;\n";
+        let ins_seq = vec![
+            ins(
+                2,
+                Side::Before,
+                0,
+                (2, 4),
+                vec![Piece::Spelled { key: k1, text: b"G1;".to_vec() }],
+            ),
+            ins(
+                4,
+                Side::Before,
+                0,
+                (4, 5),
+                vec![Piece::Spelled { key: k2, text: b"G2;".to_vec() }],
+            ),
+        ];
+        let (root_set, root_id, root_mem) =
+            make_set(b"/src/seq.cc", pre_seq.as_bytes(), vec![rep(2, 4, vec![])], ins_seq.clone());
+        let root_built = build(&root_set, root_id, &root_mem).unwrap();
+        let root_post = String::from_utf8(root_built.blobs[0].1.clone()).unwrap();
+        assert_eq!(root_post, "  G1;\n  G2;\n  ;\n");
+
+        let (copy_set, copy_id, copy_mem) = make_set(
+            b"/src/seq.cc",
+            pre_seq.as_bytes(),
+            vec![rep(2, 4, vec![]), rep(2, 5, vec![Piece::Copy(Place { file: 0, lo: 2, hi: 5 })])],
+            ins_seq,
+        );
+        let copy_built = build(&copy_set, copy_id, &copy_mem).unwrap();
+        let copy_post = String::from_utf8(copy_built.blobs[0].1.clone()).unwrap();
+        assert_eq!(copy_post, root_post, "consecutive leading insertions in copy must match root");
+        assert_eq!(copy_built.overlay.spellings, root_built.overlay.spellings);
+    }
+
+    // 2. Two consecutive copies in one expansion where the first copy emits a
+    //    leading insertion + empty body and the second copy emits another
+    //    leading insertion + code + spelled tail.
+    let pre_two = "  aa;\n  bb;\n    SLOT;\n";
+    let slot = pre_two.find("SLOT").unwrap() as u64;
+    let (s_two, id_two, m_two) = make_set(
+        b"/src/two.cc",
+        pre_two.as_bytes(),
+        vec![
+            rep(2, 4, vec![]),
+            rep(
+                slot,
+                slot + 4,
+                vec![
+                    Piece::Copy(Place { file: 0, lo: 1, hi: 4 }),
+                    Piece::Copy(Place { file: 0, lo: 8, hi: 10 }),
+                    Piece::Literal(b" + ".to_vec()),
+                    Piece::Spelled { key: k3, text: b"T2".to_vec() },
+                ],
+            ),
+        ],
+        vec![
+            ins(
+                2,
+                Side::Before,
+                0,
+                (2, 4),
+                vec![Piece::Spelled { key: k1, text: b"G1;".to_vec() }],
+            ),
+            ins(
+                8,
+                Side::Before,
+                0,
+                (8, 10),
+                vec![Piece::Spelled { key: k2, text: b"G2;".to_vec() }],
+            ),
+        ],
+    );
+    let b_two = build(&s_two, id_two, &m_two).unwrap();
+    let post_two = String::from_utf8(b_two.blobs[0].1.clone()).unwrap();
+    assert_eq!(
+        post_two, "  ;\n  G2;\n  bb;\n  G1;\n  G2;\n     bb + T2;\n",
+        "outer indent must move past BOTH leading copies: {post_two:?}"
+    );
+    let mut want_two: Vec<(u64, u64, Digest)> = post_two
+        .match_indices("G1;")
+        .map(|(i, s)| (i as u64, (i + s.len()) as u64, k1))
+        .chain(post_two.match_indices("G2;").map(|(i, s)| (i as u64, (i + s.len()) as u64, k2)))
+        .chain(post_two.match_indices("T2").map(|(i, s)| (i as u64, (i + s.len()) as u64, k3)))
+        .collect();
+    want_two.sort_unstable();
+    let got_two: Vec<(u64, u64, Digest)> =
+        b_two.overlay.spellings.iter().map(|o| (o.lo, o.hi, o.key)).collect();
+    assert_eq!(got_two, want_two);
+
+    // 3. Two carried replace edits (each with `leading_insert`) back-to-back
+    //    inside an outer copy (exercises `Expansion::append` extending
+    //    `self.leading_insert` when `prev_split == line_start`).
+    let pre_app = "  aa;\n  bb;\n  XXYY;\n    SLOT;\n";
+    let xx = pre_app.find("XX").unwrap() as u64;
+    let yy = pre_app.find("YY").unwrap() as u64;
+    let slot_app = pre_app.find("SLOT").unwrap() as u64;
+    let (s_app, id_app, m_app) = make_set(
+        b"/src/app.cc",
+        pre_app.as_bytes(),
+        vec![
+            rep(2, 4, vec![]),
+            rep(xx, xx + 2, vec![Piece::Copy(Place { file: 0, lo: 1, hi: 4 })]),
+            rep(
+                yy,
+                yy + 2,
+                vec![
+                    Piece::Copy(Place { file: 0, lo: 8, hi: 10 }),
+                    Piece::Literal(b" + ".to_vec()),
+                    Piece::Spelled { key: k3, text: b"T2".to_vec() },
+                ],
+            ),
+            rep(slot_app, slot_app + 4, vec![Piece::Copy(Place { file: 0, lo: xx, hi: yy + 3 })]),
+        ],
+        vec![
+            ins(
+                2,
+                Side::Before,
+                0,
+                (2, 4),
+                vec![Piece::Spelled { key: k1, text: b"G1;".to_vec() }],
+            ),
+            ins(
+                8,
+                Side::Before,
+                0,
+                (8, 10),
+                vec![Piece::Spelled { key: k2, text: b"G2;".to_vec() }],
+            ),
+        ],
+    );
+    let b_app = build(&s_app, id_app, &m_app).unwrap();
+    let post_app = String::from_utf8(b_app.blobs[0].1.clone()).unwrap();
+    assert_eq!(
+        post_app,
+        concat!(
+            "  ;\n",
+            "  G2;\n  bb;\n",
+            "  G1;\n  G2;\n   bb + T2;\n",
+            "  G1;\n  G2;\n     bb + T2;;\n",
+        ),
+        "Expansion::append must extend leading_insert across carried edits: {post_app:?}"
+    );
+    let mut want_app: Vec<(u64, u64, Digest)> = post_app
+        .match_indices("G1;")
+        .map(|(i, s)| (i as u64, (i + s.len()) as u64, k1))
+        .chain(post_app.match_indices("G2;").map(|(i, s)| (i as u64, (i + s.len()) as u64, k2)))
+        .chain(post_app.match_indices("T2").map(|(i, s)| (i as u64, (i + s.len()) as u64, k3)))
+        .collect();
+    want_app.sort_unstable();
+    let got_app: Vec<(u64, u64, Digest)> =
+        b_app.overlay.spellings.iter().map(|o| (o.lo, o.hi, o.key)).collect();
+    assert_eq!(got_app, want_app);
+}
+
+/// Adversarial sweep (Axis 4, SF1 + SF2): byte 0, EOF without trailing newline,
+/// tab+space indentation, mixed CRLF/LF, whitespace-only preceding line, and
+/// multi-insertion back-to-back batches at one landing point.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
+    let k1 = d(0xd1);
+    let k2 = d(0xd2);
+    let k3 = d(0xd3);
+    let k4 = d(0xd4);
+
+    // 1. Byte 0 + EOF without trailing newline.
+    {
+        let pre_eof = "int x;";
+        let (set, id, mem) = make_set(
+            b"/src/eof.cc",
+            pre_eof.as_bytes(),
+            vec![],
+            vec![
+                ins(
+                    0,
+                    Side::Before,
+                    0,
+                    (0, 3),
+                    vec![Piece::Spelled { key: k1, text: b"G0;".to_vec() }],
+                ),
+                ins(
+                    6,
+                    Side::After,
+                    0,
+                    (5, 6),
+                    vec![Piece::Spelled { key: k2, text: b"GEOF;".to_vec() }],
+                ),
+            ],
+        );
+        let built = build(&set, id, &mem).unwrap();
+        let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
+        assert_eq!(post, "G0;\nint x;\nGEOF;\n");
+        assert_eq!(
+            &post[built.overlay.spellings[0].lo as usize..built.overlay.spellings[0].hi as usize],
+            "G0;"
+        );
+        assert_eq!(
+            &post[built.overlay.spellings[1].lo as usize..built.overlay.spellings[1].hi as usize],
+            "GEOF;"
+        );
+    }
+
+    // 2. Tab+space indent at EOF without newline: root and copy paths match.
+    {
+        let tab_space_pre = "\t  int x;";
+        let (root_set, root_id, root_mem) = make_set(
+            b"/src/ts.cc",
+            tab_space_pre.as_bytes(),
+            vec![],
+            vec![ins(
+                3,
+                Side::Before,
+                0,
+                (3, 6),
+                vec![Piece::Spelled { key: k1, text: b"G;".to_vec() }],
+            )],
+        );
+        let root_built = build(&root_set, root_id, &root_mem).unwrap();
+        let root_post = String::from_utf8(root_built.blobs[0].1.clone()).unwrap();
+        assert_eq!(root_post, "\t  G;\n\t  int x;");
+
+        let (copy_set, copy_id, copy_mem) = make_set(
+            b"/src/ts.cc",
+            tab_space_pre.as_bytes(),
+            vec![rep(3, 6, vec![Piece::Copy(Place { file: 0, lo: 3, hi: 6 })])],
+            vec![ins(
+                3,
+                Side::Before,
+                0,
+                (3, 6),
+                vec![Piece::Spelled { key: k1, text: b"G;".to_vec() }],
+            )],
+        );
+        let copy_built = build(&copy_set, copy_id, &copy_mem).unwrap();
+        assert_eq!(copy_built.blobs[0].1, root_built.blobs[0].1);
+        assert_eq!(copy_built.overlay.spellings, root_built.overlay.spellings);
+    }
+
+    // 3. Mixed CRLF and LF lines with multi-insertion batch at the line boundary
+    //    (After rank 0, After rank 5, Before rank 0, Before rank 2).
+    {
+        let pre_mix = "  int a;\r\n\tint b;\n";
+        let b_off = pre_mix.find("\tint").unwrap() as u64; // 10, right after \r\n
+        let (set, id, mem) = make_set(
+            b"/src/mix.cc",
+            pre_mix.as_bytes(),
+            vec![],
+            vec![
+                ins(
+                    b_off,
+                    Side::After,
+                    5,
+                    (7, 8),
+                    vec![Piece::Spelled { key: k2, text: b"A5;".to_vec() }],
+                ),
+                ins(
+                    b_off,
+                    Side::After,
+                    0,
+                    (7, 8),
+                    vec![Piece::Spelled { key: k1, text: b"A0;".to_vec() }],
+                ),
+                ins(
+                    b_off,
+                    Side::Before,
+                    2,
+                    (b_off + 1, b_off + 4),
+                    vec![Piece::Spelled { key: k4, text: b"B2;".to_vec() }],
+                ),
+                ins(
+                    b_off,
+                    Side::Before,
+                    0,
+                    (b_off + 1, b_off + 4),
+                    vec![Piece::Spelled { key: k3, text: b"B0;".to_vec() }],
+                ),
+            ],
+        );
+        let built = build(&set, id, &mem).unwrap();
+        let post = String::from_utf8(built.blobs[0].1.clone()).unwrap();
+        assert_eq!(post, "  int a;\r\n  A0;\r\n  A5;\r\n\tB0;\n\tB2;\n\tint b;\n");
+        let got: Vec<(&str, Digest)> = built
+            .overlay
+            .spellings
+            .iter()
+            .map(|o| (&post[o.lo as usize..o.hi as usize], o.key))
+            .collect();
+        assert_eq!(got, vec![("A0;", k1), ("A5;", k2), ("B0;", k3), ("B2;", k4)]);
+    }
+
+    // 4. Whitespace-only line before bound token: insertion lands cleanly on its
+    //    own line without corrupting indentation.
+    {
+        let ws_line_pre = "   \t\n  int x;\n";
+        let x_lo = ws_line_pre.find("int").unwrap() as u64;
+        let (set, id, mem) = make_set(
+            b"/src/ws.cc",
+            ws_line_pre.as_bytes(),
+            vec![],
+            vec![ins(4, Side::Before, 0, (x_lo, x_lo + 3), lit("G;"))],
+        );
+        let post = String::from_utf8(build(&set, id, &mem).unwrap().blobs[0].1.clone()).unwrap();
+        assert_eq!(post, "  G;\n   \t\n  int x;\n");
+    }
+}

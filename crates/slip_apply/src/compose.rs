@@ -81,11 +81,19 @@ impl Expansion {
                 pending_ws = self.bytes.split_off(line_start);
                 split = other_split;
             }
-            if spliced || (!at_bol && !only_ws_no_spell) {
+            let started_after_code = !at_bol && !only_ws_no_spell;
+            if spliced || started_after_code {
                 self.push_bytes(eol, limit, path)?;
-            } else if in_expansion && line_start == 0 {
-                debug_assert!(self.bytes.is_empty());
-                self.leading_insert.get_or_insert((eol, other_split));
+            }
+            if in_expansion && !started_after_code {
+                if !spliced && line_start == 0 {
+                    debug_assert!(self.bytes.is_empty());
+                    self.leading_insert.get_or_insert((eol, other_split));
+                } else if let Some((prev_eol, prev_split)) = self.leading_insert
+                    && prev_split == line_start
+                {
+                    self.leading_insert = Some((prev_eol, self.bytes.len() + other_split));
+                }
             }
         }
         if (self.bytes.len() as u64)
@@ -391,7 +399,11 @@ impl<'a, 'b> Work<'a, 'b> {
         let started_after_code = !at_bol && !only_ws_no_spell;
         let need_leading_eol = spliced || started_after_code;
         let (_, first_eol) = indent_and_eol(file, lay.insert_edit(batch[0]).token.lo);
-        let record_leading = !need_leading_eol && in_expansion && line_start == 0;
+        let prev_leading_eol = out.leading_insert.map(|(e, _)| e);
+        let extend_leading = in_expansion
+            && !started_after_code
+            && ((!spliced && line_start == 0)
+                || out.leading_insert.is_some_and(|(_, s)| s == line_start));
         if need_leading_eol {
             out.push_bytes(first_eol, limit, path)?;
         }
@@ -399,6 +411,9 @@ impl<'a, 'b> Work<'a, 'b> {
         for (idx, &node) in batch.iter().enumerate() {
             let ie = lay.insert_edit(node);
             let (indent, eol) = indent_and_eol(file, ie.token.lo);
+            if idx > 0 && preceded_by_line_splice(&out.bytes, out.bytes.len()) {
+                out.push_bytes(eol, limit, path)?;
+            }
             out.push_bytes(indent, limit, path)?;
             let x = self.expansions[node]
                 .as_ref()
@@ -413,13 +428,14 @@ impl<'a, 'b> Work<'a, 'b> {
                 out.push_bytes(eol, limit, path)?;
             }
         }
-        if record_leading {
+        if extend_leading {
             // An expansion buffer starts empty, so `at_bol` inside it does not
             // know whether the outer post-image is at beginning of line.
-            // Remember the line ending and the end of this leading insertion
-            // batch so `Expansion::append` breaks the line after code/splice
-            // and restores any displaced leading indentation after the batch.
-            out.leading_insert = Some((first_eol, out.bytes.len()));
+            // Remember (or extend) the line ending and the end of the leading
+            // insertion prefix so `Expansion::append` breaks the line after
+            // code/splice and restores any displaced leading indentation after
+            // the entire leading insertion block.
+            out.leading_insert = Some((prev_leading_eol.unwrap_or(first_eol), out.bytes.len()));
         }
         if !pending_ws.is_empty() {
             out.push_bytes(&pending_ws, limit, path)?;

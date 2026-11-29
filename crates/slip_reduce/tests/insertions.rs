@@ -942,3 +942,179 @@ fn declared_refuses_dependent_piece_with_insertions() {
     let decl4 = slip_reduce::declared(&res4.edits, &req.ownership).unwrap().unwrap();
     assert!(decl4.tokens().is_empty());
 }
+
+/// Adversarial sweep (Axis 1 + Axis 5, MF1): cross-file dependent piece +
+/// insertion, shard fold order `[A, B]` vs `[B, A]`, insertion before vs after
+/// dependent edit in file order, and negative controls (refused set -> `None`,
+/// dependent + only `Keep`/`Unresolved` insertion sites -> succeeds with token).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let fa = file_ref(b"/src/a.h", 100);
+    let fb = file_ref(b"/src/b.h", 100);
+
+    let dep_claim = |file: u64, lo: u64, hi: u64| Claim {
+        file,
+        lo,
+        hi,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Dependent { text: b"bar".to_vec(), was: b"foo".to_vec() }],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    let ins_in = |file: u64, at: u64, tok: (u64, u64)| InsertClaim {
+        file,
+        ..insert_claim(at, Side::Before, 0, tok, b"using n::y;")
+    };
+
+    // 1. Cross-file across two shards: shard A has dependent in file A, shard B
+    //    has insertion in file B — fold in BOTH `[A, B]` and `[B, A]` orders.
+    let shard_a =
+        make_shard(d(1), req_id, vec![fa.clone()], vec![dep_claim(0, 10, 13)], vec![], vec![]);
+    let shard_b =
+        make_shard(d(2), req_id, vec![fb.clone()], vec![], vec![ins_in(0, 20, (20, 23))], vec![]);
+    let err_ab = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![shard_a.clone(), shard_b.clone()]),
+        &Options::new(scratch("adv_xf_ab")),
+    )
+    .unwrap_err()
+    .to_string();
+    let err_ba = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![shard_b, shard_a]),
+        &Options::new(scratch("adv_xf_ba")),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err_ab.contains("insertions") && err_ab.contains("dependent"), "{err_ab}");
+    assert_eq!(err_ab, err_ba, "fold order [A, B] vs [B, A] must fail identically");
+
+    // 2. Reversed cross-file order: insertion in file A, dependent in file B,
+    //    folded in BOTH `[A, B]` and `[B, A]` orders.
+    let shard_ins_a =
+        make_shard(d(3), req_id, vec![fa.clone()], vec![], vec![ins_in(0, 5, (5, 8))], vec![]);
+    let shard_dep_b =
+        make_shard(d(4), req_id, vec![fb.clone()], vec![dep_claim(0, 30, 33)], vec![], vec![]);
+    let err_rev_ab = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![shard_ins_a.clone(), shard_dep_b.clone()]),
+        &Options::new(scratch("adv_xf_rev_ab")),
+    )
+    .unwrap_err()
+    .to_string();
+    let err_rev_ba = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![shard_dep_b, shard_ins_a]),
+        &Options::new(scratch("adv_xf_rev_ba")),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(err_rev_ab.contains("insertions") && err_rev_ab.contains("dependent"), "{err_rev_ab}");
+    assert_eq!(err_rev_ab, err_rev_ba);
+
+    // 3. Same file, two shards: insertion AFTER dependent edit (`at = 50 > 13`)
+    //    folded in both `[A, B]` and `[B, A]` orders.
+    let s_dep =
+        make_shard(d(5), req_id, vec![fa.clone()], vec![dep_claim(0, 10, 13)], vec![], vec![]);
+    let s_ins_after =
+        make_shard(d(6), req_id, vec![fa.clone()], vec![], vec![ins_in(0, 50, (50, 53))], vec![]);
+    let err_after_ab = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![s_dep.clone(), s_ins_after.clone()]),
+        &Options::new(scratch("adv_sf_after_ab")),
+    )
+    .unwrap_err()
+    .to_string();
+    let err_after_ba = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![s_ins_after, s_dep]),
+        &Options::new(scratch("adv_sf_after_ba")),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err_after_ab.contains("insertions") && err_after_ab.contains("dependent"),
+        "{err_after_ab}"
+    );
+    assert_eq!(err_after_ab, err_after_ba);
+
+    // 4. Negative controls:
+    //    4a. Accepted set with a dependent replace and ONLY Keep/Unresolved
+    //        insertion sites (no live InsertEdit) succeeds and emits the token.
+    let s_keep_only = make_shard(
+        d(7),
+        req_id,
+        vec![fa.clone()],
+        vec![dep_claim(0, 10, 13)],
+        vec![keep_insert_claim(40, Side::Before, 0), unresolved_insert_claim(60, Side::After, 0)],
+        vec![],
+    );
+    let res_keep = reduce(
+        &req,
+        req_id,
+        d(9),
+        1,
+        &VecShards(vec![s_keep_only]),
+        &Options::new(scratch("adv_dep_keep_only")),
+    )
+    .unwrap();
+    assert_eq!(res_keep.edits.state, SetState::Accepted);
+    let decl_keep = slip_reduce::declared(&res_keep.edits, &req.ownership).unwrap().unwrap();
+    assert_eq!(decl_keep.tokens().len(), 1);
+    assert_eq!((decl_keep.tokens()[0].lo, decl_keep.tokens()[0].hi), (10, 13));
+
+    //    4b. Refused set (indivisible request with divergent insertion alongside
+    //        dependent replace) yields `declared == Ok(None)`.
+    let (indiv_req, indiv_id) = request(true, &[b"/src"], &[]);
+    let s_div1 = make_shard(
+        d(8),
+        indiv_id,
+        vec![fa.clone()],
+        vec![dep_claim(0, 10, 13)],
+        vec![insert_claim(50, Side::Before, 0, (50, 53), b"// one")],
+        vec![],
+    );
+    let s_div2 = make_shard(
+        d(9),
+        indiv_id,
+        vec![fa],
+        vec![dep_claim(0, 10, 13)],
+        vec![insert_claim(50, Side::Before, 0, (50, 53), b"// two")],
+        vec![],
+    );
+    let res_div = reduce(
+        &indiv_req,
+        indiv_id,
+        d(9),
+        1,
+        &VecShards(vec![s_div1, s_div2]),
+        &Options::new(scratch("adv_dep_refused")),
+    )
+    .unwrap();
+    assert_eq!(res_div.edits.state, SetState::Refused);
+    assert!(slip_reduce::declared(&res_div.edits, &indiv_req.ownership).unwrap().is_none());
+}
