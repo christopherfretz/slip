@@ -37,9 +37,11 @@ pub(crate) type Landing = (u64, u64, KeyId);
 /// round 3).
 ///
 /// Two runs with only `[ \t]` between them are made one run as soon as they
-/// meet ([`Expansion::merge_runs`]), with their insertions in the claims'
-/// `(at, side, rank)` order whatever placed them: the file's own text, a
-/// copy's edge, two neighbouring copies (fix round 4, MF-1).
+/// meet ([`Expansion::merge_runs`]), whatever placed them: the file's own
+/// text, a copy's edge, two neighbouring copies (fix round 4, MF-1). The
+/// insertions of one source gap are in the claims' `(at, side, rank)`
+/// order; the insertions of different gaps, which a copy layout brings
+/// together, keep the order the layout writes them in (fix round 5, MF-1).
 #[derive(Debug, Default)]
 pub(crate) struct Expansion {
     pub bytes: Vec<u8>,
@@ -54,22 +56,53 @@ enum Mark {
     Open,
     /// An insertion of the run starts (its indentation follows): its node,
     /// whose order is the claims' `(file, at, side, rank)` order, its file,
-    /// and the line ending of its bound token's line.
-    Item { node: usize, file: u64, eol: &'static [u8] },
+    /// its source gap ([`source_gap`]), where its bound token is
+    /// ([`Anchor`]) and the line ending of its bound token's line.
+    Item { node: usize, file: u64, gap: u64, anchor: Anchor, eol: &'static [u8] },
     /// That insertion ends.
     End,
     /// The run ends.
     Close,
 }
 
+/// Where an insertion's bound token is, for [`check_contexts`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Anchor {
+    /// A `before` insertion: its bound token follows the run, after the
+    /// gap's white space and whole comments.
+    Before,
+    /// An `after` insertion: its bound token ends `back` bytes before the
+    /// run, in the text without runs, and is `len` bytes long; `None` when
+    /// that is not known (a replace edit replaces the token, and the
+    /// token is not in the file's own text where the run is written: see
+    /// [`Own`]). A copy or other edit in the gap is measured by what it
+    /// writes.
+    After(Option<(u64, u64)>),
+}
+
+/// The source gap of an offset of `file`: the start of the `[ \t]*` around
+/// it. Two insertions of one file have one source gap when only spaces and
+/// tabs lie between their offsets: the root writes them as one run, in the
+/// claims' order.
+fn source_gap(file: &[u8], at: u64) -> u64 {
+    let mut s = (at as usize).min(file.len());
+    while s > 0 && matches!(file[s - 1], b' ' | b'\t') {
+        s -= 1;
+    }
+    s as u64
+}
+
 /// One insertion of a run, for [`Expansion::merge_runs`]: its marks
-/// `item..=end` and bytes `lo..hi`.
+/// `item..=end` and bytes `lo..hi`, and whether it came from the second
+/// run.
 #[derive(Clone, Copy, Debug)]
 struct Seg {
     marks: (usize, usize),
     bytes: (usize, usize),
     node: usize,
     file: u64,
+    gap: u64,
+    second: bool,
 }
 
 /// Only spaces and tabs.
@@ -128,7 +161,7 @@ impl Expansion {
         self.marks.extend(other.marks.iter().map(|&(at, m)| (at + shift, m)));
         self.bytes.extend_from_slice(&other.bytes);
         if let Some(a) = meet {
-            self.merge_runs(a, b, path)?;
+            self.merge_runs(a, b);
         }
         Ok(())
     }
@@ -163,6 +196,32 @@ impl Expansion {
             if blank(&self.bytes[..at]) && self.spells.first().is_none_or(|s| s.0 >= at as u64))
     }
 
+    /// The length of the bytes outside its runs of insertions (white space
+    /// that meeting runs move stays outside them).
+    fn skeleton_len(&self) -> u64 {
+        let mut depth = 0usize;
+        let mut open = 0;
+        let mut runs = 0;
+        for &(at, m) in &self.marks {
+            match m {
+                Mark::Open => {
+                    if depth == 0 {
+                        open = at;
+                    }
+                    depth += 1;
+                }
+                Mark::Close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        runs += at - open;
+                    }
+                }
+                Mark::Item { .. } | Mark::End => {}
+            }
+        }
+        (self.bytes.len() - runs) as u64
+    }
+
     /// The top-level insertions of the run opened at mark `open`, pushed to
     /// `items`; returns the index of its `Close`.
     fn run_items(&self, open: usize, items: &mut Vec<Seg>) -> usize {
@@ -178,10 +237,13 @@ impl Expansion {
                         return i;
                     }
                 }
-                Mark::Item { node, file, .. } if depth == 1 => start = Some((i, at, node, file)),
+                Mark::Item { node, file, gap, .. } if depth == 1 => {
+                    start = Some((i, at, node, file, gap));
+                }
                 Mark::End if depth == 1 => {
-                    let (item, lo, node, file) = start.take().expect("an insertion ends once");
-                    items.push(Seg { marks: (item, i), bytes: (lo, at), node, file });
+                    let (item, lo, node, file, gap) = start.take().expect("an insertion ends once");
+                    let second = false;
+                    items.push(Seg { marks: (item, i), bytes: (lo, at), node, file, gap, second });
                 }
                 Mark::Item { .. } | Mark::End => {}
             }
@@ -190,29 +252,41 @@ impl Expansion {
     }
 
     /// Makes the run opened at mark `a` and the next run, opened at mark
-    /// `b = a`'s `Close` + 1 with only `[ \t]` between them, one run: its
-    /// insertions in node order, which is the claims' `(at, side, rank)`
-    /// order (a stable sort: one insertion reached twice keeps its places),
-    /// each with its bytes, landings and inner marks, then the `[ \t]` that
-    /// was between them, which [`settle`] writes after the run as it does
-    /// the white space after any run. The insertions of two files have no
-    /// order between them: the set is refused.
-    fn merge_runs(&mut self, a: usize, b: usize, path: &[u8]) -> Result<(), ApplyError> {
+    /// `b = a`'s `Close` + 1 with only `[ \t]` between them, one run, then
+    /// the `[ \t]` that was between them, which [`settle`] writes after the
+    /// run as it does the white space after any run. Each insertion keeps
+    /// its bytes, landings and inner marks.
+    ///
+    /// The order (fix round 5, MF-1): the insertions of the two runs in the
+    /// order they were written, except that each stretch of insertions of
+    /// one source gap of one file ([`source_gap`]) is in node order, which
+    /// is the claims' `(at, side, rank)` order: copies split a gap, and the
+    /// root writes all of it in claim order. Insertions of different gaps
+    /// (and of different files, always different gaps) met because a copy
+    /// layout put them side by side, as in an exchange `[copy(b), copy(a)]`
+    /// or a duplicate `[copy(a), copy(a)]`; each copy writes its own as the
+    /// root does, so they keep the layout's order. The sort is stable: one
+    /// insertion reached twice keeps its places.
+    fn merge_runs(&mut self, a: usize, b: usize) {
         let mut items = Vec::new();
         let a_close = self.run_items(a, &mut items);
         debug_assert_eq!(a_close + 1, b, "the runs are next to each other");
+        let firsts = items.len();
         let b_close = self.run_items(b, &mut items);
-        if items.iter().any(|it| it.file != items[0].file) {
-            return Err(ApplyError::Invalid(format!(
-                "{}: insertions of two files meet at one place of the post-image, and no claim \
-                 orders them (spec/edits.md §7.1)",
-                String::from_utf8_lossy(path)
-            )));
+        for it in &mut items[firsts..] {
+            it.second = true;
         }
         let s = self.marks[a].0;
         let (gap_lo, gap_hi) = (self.marks[a_close].0, self.marks[b].0);
+        let moved = (gap_hi - gap_lo) as u64;
         let e = self.marks[b_close].0;
-        items.sort_by_key(|it| it.node);
+        let mut i = 0;
+        while i < items.len() {
+            let key = (items[i].file, items[i].gap);
+            let j = i + items[i..].iter().take_while(|it| (it.file, it.gap) == key).count();
+            items[i..j].sort_by_key(|it| it.node);
+            i = j;
+        }
         let sp_lo = self.spells.partition_point(|l| l.0 < s as u64);
         let sp_hi = self.spells.partition_point(|l| l.0 < e as u64);
         let mut bytes = Vec::with_capacity(e - s);
@@ -222,8 +296,17 @@ impl Expansion {
         for it in &items {
             let (lo, hi) = it.bytes;
             let at = s + bytes.len();
+            let first = marks.len();
             marks
                 .extend(self.marks[it.marks.0..=it.marks.1].iter().map(|&(p, m)| (p - lo + at, m)));
+            // The second run's insertions now sit `moved` bytes earlier, in
+            // the text without runs: an `after` insertion's bound token is
+            // that much nearer.
+            if it.second
+                && let (_, Mark::Item { anchor: Anchor::After(tok), .. }) = &mut marks[first]
+            {
+                *tok = tok.and_then(|(back, len)| Some((back.checked_sub(moved)?, len)));
+            }
             let l0 = self.spells.partition_point(|l| l.0 < lo as u64);
             let l1 = self.spells.partition_point(|l| l.0 < hi as u64);
             let shift = |x: u64| x - lo as u64 + at as u64;
@@ -237,7 +320,6 @@ impl Expansion {
         self.bytes[s..e].copy_from_slice(&bytes);
         self.marks.splice(a..=b_close, marks);
         self.spells.splice(sp_lo..sp_hi, spells);
-        Ok(())
     }
 
     /// Writes `eol` again while a line splice is open at the end, so what
@@ -417,6 +499,174 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Expansion, ApplyEr
     Ok(out)
 }
 
+/// The text of one level of a post-image without its runs of insertions,
+/// for [`check_contexts`]: the whole post-image, or one insertion's text.
+#[derive(Debug, Default)]
+struct Level {
+    /// The ranges of the raw bytes this level's text is made of, in order.
+    segs: Vec<(usize, usize)>,
+    /// The raw offset up to which this level's bytes are taken.
+    cur: usize,
+    /// The length of the text so far.
+    len: usize,
+    /// Each run of the level: its offset in the text, and its range of
+    /// `afters`.
+    runs: Vec<(usize, (usize, usize))>,
+    /// The bound tokens of the runs' `after` insertions, in the text
+    /// (`None`: not known).
+    afters: Vec<Option<(usize, usize)>>,
+}
+
+impl Level {
+    fn at(cur: usize) -> Level {
+        Level { cur, ..Level::default() }
+    }
+
+    fn take(&mut self, to: usize) {
+        if to > self.cur {
+            self.segs.push((self.cur, to));
+            self.len += to - self.cur;
+        }
+        self.cur = to;
+    }
+}
+
+/// `spec/edits.md` §7.1 (fix round 5, MF-2): a run of insertions never
+/// lands inside a directive, a comment, a literal or a token of the
+/// post-image. A copy can carry an insertion to a place a literal piece or
+/// another copy puts inside one (a `#define` line, a `//` comment, a string),
+/// where the line breaks [`settle`] writes would end it, or the text would
+/// be read as part of it.
+///
+/// Each level (the post-image, and each insertion's own text, which holds
+/// runs when a copy in it carries insertions) is lexed without its runs,
+/// under both trigraph readings ([`scan`]), and each run's offset `p` in it
+/// is looked at. The set is refused, as `Invalid`, when:
+///
+/// - a directive holds `p` after its first byte: `lo < p < hi`, the
+///   directive's continuation lines included;
+/// - a comment, a literal or a token holds `p` strictly inside, except at
+///   one of Kiln's `>` splits ([`kiln_split`]);
+/// - a comment, a literal or a directive ends at `p` (a line comment, an
+///   unterminated literal, a directive at its line's end; a block comment
+///   or a literal before its closer) and an `after` insertion's bound token
+///   ends inside it, or where that token is is not known. The token is
+///   then commented out, in a string or in a directive, and the text would
+///   not be.
+///
+/// An `after` insertion whose bound token is before such an element, with
+/// the element in its gap (`int a; // c` and the insertion after `;`), and
+/// a `before` insertion (its bound token follows the run and its gap's
+/// white space) are not refused for an element that ends at `p`.
+fn check_contexts(raw: &Expansion, path: &[u8]) -> Result<(), ApplyError> {
+    let mut levels = vec![Level::at(0)];
+    for &(at, mark) in &raw.marks {
+        match mark {
+            Mark::Open => {
+                let l = levels.last_mut().expect("a level is open");
+                l.take(at);
+                let n = l.afters.len();
+                l.runs.push((l.len, (n, n)));
+            }
+            Mark::Item { anchor, .. } => {
+                let l = levels.last_mut().expect("a level is open");
+                if let Anchor::After(tok) = anchor {
+                    let run = l.runs.last_mut().expect("an insertion is in a run");
+                    let p = run.0 as u64;
+                    let tok = tok.and_then(|(back, len)| {
+                        let hi = p.checked_sub(back)?;
+                        Some((hi.checked_sub(len)? as usize, hi as usize))
+                    });
+                    l.afters.push(tok);
+                    run.1.1 += 1;
+                }
+                levels.push(Level::at(at));
+            }
+            Mark::End => {
+                let mut l = levels.pop().expect("an insertion is a level");
+                l.take(at);
+                check_level(raw, &l, path)?;
+            }
+            Mark::Close => levels.last_mut().expect("a level is open").cur = at,
+        }
+    }
+    let mut top = levels.pop().expect("the post-image is a level");
+    debug_assert!(levels.is_empty(), "every insertion ends");
+    top.take(raw.bytes.len());
+    check_level(raw, &top, path)
+}
+
+/// [`check_contexts`] for one level.
+fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError> {
+    if l.runs.is_empty() {
+        return Ok(());
+    }
+    let mut text = Vec::with_capacity(l.len);
+    for &(lo, hi) in &l.segs {
+        text.extend_from_slice(&raw.bytes[lo..hi]);
+    }
+    let mut keep = Vec::with_capacity(l.runs.len() + l.afters.len());
+    for &(p, _) in &l.runs {
+        keep.push((p.saturating_sub(1) as u64, p as u64));
+    }
+    keep.extend(l.afters.iter().flatten().map(|&(lo, hi)| (lo as u64, hi as u64)));
+    let keep = merged(keep);
+    let refuse = |what: &str| {
+        Err(ApplyError::Invalid(format!(
+            "{}: a run of insertions would land {what} of the post-image, which its line \
+             breaks would end or where its text would not be code (spec/edits.md §7.1)",
+            String::from_utf8_lossy(path)
+        )))
+    };
+    for trigraphs in [false, true] {
+        let lexed = scan(&text, trigraphs, &keep);
+        for &(p, (a0, a1)) in &l.runs {
+            let p = p as u64;
+            // The bound token of an `after` insertion of the run ends inside
+            // `(lo, hi]` and is not the whole element, or is not known.
+            let token_in = |lo: u64, hi: u64| {
+                l.afters[a0..a1].iter().any(|t| {
+                    t.is_none_or(|(t_lo, t_hi)| {
+                        lo < t_hi as u64 && (t_lo as u64, t_hi as u64) != (lo, hi)
+                    })
+                })
+            };
+            let k = lexed.directives.partition_point(|d| d.1 < p);
+            if let Some(&(d_lo, d_hi)) = lexed.directives.get(k)
+                && d_lo < p
+                && (p < d_hi || token_in(d_lo, d_hi))
+            {
+                return refuse("inside a preprocessing directive");
+            }
+            let first = lexed.near.partition_point(|e| e.1 < p);
+            for &(lo, hi, kind) in lexed.near[first..].iter().take_while(|e| e.0 < p) {
+                let inside = if p < hi {
+                    kind != Lex::Token || !kiln_split(&text, lo, p, trigraphs)
+                } else {
+                    kind != Lex::Token && token_in(lo, hi)
+                };
+                if inside {
+                    return refuse("inside a comment, a literal or a token");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Closed intervals, sorted and with those that meet made one.
+fn merged(mut keep: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    keep.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(keep.len());
+    for (a, b) in keep {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
 /// The state kept across the post-images of one build: per-node marks,
 /// use counts and expansions, reset by epoch, so one post-image costs what
 /// its own edits cost.
@@ -533,6 +783,7 @@ impl<'a, 'b> Work<'a, 'b> {
             "every expansion was used"
         );
         if !post.marks.is_empty() {
+            check_contexts(&post, path)?;
             post = settle(&post, self.post_max, path)?;
         }
         Ok((post.bytes, post.spells))
@@ -603,6 +854,9 @@ impl<'a, 'b> Work<'a, 'b> {
         let lay = self.lay;
         let limit = self.post_max;
         let mut at = lo;
+        // Where the file's own text is in what this call writes, for the
+        // bound tokens of `after` insertions.
+        let mut own = Own::default();
         let mut ins_i = 0;
         let clamped = |node: usize| lay.insert_edit(node).at.clamp(lo, hi);
         for &m in carried {
@@ -610,17 +864,20 @@ impl<'a, 'b> Work<'a, 'b> {
             while ins_i < carried_ins.len() && clamped(carried_ins[ins_i]) <= edit.lo {
                 let pos = clamped(carried_ins[ins_i]);
                 out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
-                at = pos;
+                own.text(at, pos);
                 let end = ins_i
                     + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
-                self.emit_insertions(out, file, &carried_ins[ins_i..end], path)?;
+                self.emit_insertions(out, file, &carried_ins[ins_i..end], &own, path)?;
+                at = pos;
                 ins_i = end;
             }
             out.push_bytes(&file[at as usize..edit.lo as usize], limit, path)?;
+            own.text(at, edit.lo);
             let x = self.expansions[m]
                 .as_ref()
                 .unwrap_or_else(|| unreachable!("edit {m} is expanded before it is used"));
             out.append(x, limit, path)?;
+            own.skeleton += x.skeleton_len();
             self.uses[m] -= 1;
             if self.uses[m] == 0 {
                 self.expansions[m] = None;
@@ -630,10 +887,11 @@ impl<'a, 'b> Work<'a, 'b> {
         while ins_i < carried_ins.len() {
             let pos = clamped(carried_ins[ins_i]);
             out.push_bytes(&file[at as usize..pos as usize], limit, path)?;
-            at = pos;
+            own.text(at, pos);
             let end = ins_i
                 + carried_ins[ins_i..].iter().take_while(|&&node| clamped(node) == pos).count();
-            self.emit_insertions(out, file, &carried_ins[ins_i..end], path)?;
+            self.emit_insertions(out, file, &carried_ins[ins_i..end], &own, path)?;
+            at = pos;
             ins_i = end;
         }
         out.push_bytes(&file[at as usize..hi as usize], limit, path)
@@ -641,14 +899,16 @@ impl<'a, 'b> Work<'a, 'b> {
 
     /// Places a non-empty run of insertions at one offset, already sorted by
     /// `(at, side, rank)`: each is the indentation of its bound token's line
-    /// and its expansion, between marks that [`settle`] reads. A run that
-    /// `out` ends with, with only `[ \t]` after it, meets this one, and the
-    /// two become one.
+    /// and its expansion, between marks that [`settle`] reads. `own` says
+    /// where `file`'s own text is in what [`Self::text`] has written so far.
+    /// A run that `out` ends with, with only `[ \t]` after it, meets this
+    /// one, and the two become one.
     fn emit_insertions(
         &mut self,
         out: &mut Expansion,
         file: &[u8],
         batch: &[usize],
+        own: &Own,
         path: &[u8],
     ) -> Result<(), ApplyError> {
         let lay = self.lay;
@@ -659,7 +919,15 @@ impl<'a, 'b> Work<'a, 'b> {
         for &node in batch {
             let ie = lay.insert_edit(node);
             let (indent, eol) = indent_and_eol(file, ie.token.lo);
-            out.mark(Mark::Item { node, file: ie.file, eol });
+            let anchor = match ie.side {
+                Side::Before => Anchor::Before,
+                Side::After => Anchor::After(
+                    own.back(ie.token.lo, ie.token.hi)
+                        .map(|back| (back, ie.token.hi - ie.token.lo)),
+                ),
+            };
+            let gap = source_gap(file, ie.at);
+            out.mark(Mark::Item { node, file: ie.file, gap, anchor, eol });
             out.push_bytes(indent, limit, path)?;
             let x = self.expansions[node]
                 .as_ref()
@@ -673,9 +941,46 @@ impl<'a, 'b> Work<'a, 'b> {
         }
         out.mark(Mark::Close);
         if let Some(a) = meet {
-            out.merge_runs(a, b, path)?;
+            out.merge_runs(a, b);
         }
         Ok(())
+    }
+}
+
+/// Where one call of [`Work::text`] has written its file's own text, in the
+/// text it has written without runs of insertions (the text
+/// [`check_contexts`] lexes): each stretch `[src_lo, src_hi)` of the file
+/// and its offset there. An `after` insertion's bound token is known when
+/// it lies in one stretch: copies and other edits between it and the run
+/// are measured by what they write ([`Expansion::skeleton_len`]).
+#[derive(Debug, Default)]
+struct Own {
+    stretches: Vec<(u64, u64, u64)>,
+    /// The length written so far, without runs.
+    skeleton: u64,
+}
+
+impl Own {
+    /// The file's `[lo, hi)` was written as it is.
+    fn text(&mut self, lo: u64, hi: u64) {
+        if lo >= hi {
+            return;
+        }
+        match self.stretches.last_mut() {
+            Some(last) if last.1 == lo && last.2 + (last.1 - last.0) == self.skeleton => {
+                last.1 = hi
+            }
+            _ => self.stretches.push((lo, hi, self.skeleton)),
+        }
+        self.skeleton += hi - lo;
+    }
+
+    /// How far before the end of what is written the file's `[lo, hi)`
+    /// ends, in the text without runs, when it was written as it is.
+    fn back(&self, lo: u64, hi: u64) -> Option<u64> {
+        let k = self.stretches.partition_point(|s| s.1 < hi);
+        let &(s_lo, s_hi, at) = self.stretches.get(k)?;
+        (s_lo <= lo && hi <= s_hi).then(|| self.skeleton - (at + hi - s_lo))
     }
 }
 
@@ -747,21 +1052,22 @@ fn check_file_insertions(
             clamps.push((node - n, between));
         }
     }
-    // The lexical elements worth keeping: those that meet a gap (a clamp's
-    // bytes lie in its insertion's gap), with its ends.
-    let mut keep: Vec<(u64, u64)> = ins_ed[lo..hi].iter().map(gap).collect();
-    keep.sort_unstable();
-    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(keep.len());
-    for (a, b) in keep {
-        match merged.last_mut() {
-            Some(last) if a <= last.1 => last.1 = last.1.max(b),
-            _ => merged.push((a, b)),
-        }
-    }
+    // The lexical elements worth keeping: those that meet a gap or its
+    // bound token (a clamp's bytes lie in its insertion's gap), with their
+    // ends.
+    let keep = merged(
+        ins_ed[lo..hi]
+            .iter()
+            .map(|ie| {
+                let (g_lo, g_hi) = gap(ie);
+                (g_lo.min(ie.token.lo), g_hi.max(ie.token.hi))
+            })
+            .collect(),
+    );
     for trigraphs in [false, true] {
-        let lexed = scan(bytes, trigraphs, &merged);
+        let lexed = scan(bytes, trigraphs, &keep);
         check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
-        check_gaps(&lexed.near, lo, &ins_ed[lo..hi])?;
+        check_gaps(bytes, trigraphs, &lexed.near, lo, &ins_ed[lo..hi])?;
         check_clamps(bytes, &lexed.near, &clamps)?;
     }
     Ok(())
@@ -797,18 +1103,33 @@ fn check_directives(dirs: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Resul
 /// bound token are white space (spaces, tabs, form feeds, vertical tabs,
 /// line endings, line splices, whole comments). A token or literal there,
 /// or a comment, literal or token across either end of the gap (the
-/// offset inside one), refuses the set.
-fn check_gaps(near: &[(u64, u64, Lex)], lo: usize, ins: &[InsertEdit]) -> Result<(), ApplyError> {
+/// offset inside one) or across either end of the bound token (a
+/// multi-character punctuator, an identifier or a UCN cut: fix round 5,
+/// SF-1), refuses the set; a cut right after a leading `>` of a
+/// punctuator is one of Kiln's own splits ([`kiln_split`]) and is not.
+fn check_gaps(
+    bytes: &[u8],
+    trigraphs: bool,
+    near: &[(u64, u64, Lex)],
+    lo: usize,
+    ins: &[InsertEdit],
+) -> Result<(), ApplyError> {
     for (idx, ie) in ins.iter().enumerate() {
         let (g_lo, g_hi) = gap(ie);
-        let first = near.partition_point(|e| e.1 <= g_lo);
-        for &(e_lo, e_hi, kind) in near[first..].iter().take_while(|e| e.0 <= g_hi) {
-            let in_gap = e_lo < g_hi && e_hi > g_lo;
-            let across = |x: u64| e_lo < x && x < e_hi;
-            if across(g_lo) || across(g_hi) {
+        let (h_lo, h_hi) = (g_lo.min(ie.token.lo), g_hi.max(ie.token.hi));
+        let first = near.partition_point(|e| e.1 <= h_lo);
+        for &(e_lo, e_hi, kind) in near[first..].iter().take_while(|e| e.0 <= h_hi) {
+            // An empty gap is never in an element: one around it is across.
+            let in_gap = e_lo < g_hi && e_hi > g_lo && g_lo < g_hi;
+            let across = |x: u64| {
+                e_lo < x
+                    && x < e_hi
+                    && !(kind == Lex::Token && kiln_split(bytes, e_lo, x, trigraphs))
+            };
+            if across(g_lo) || across(g_hi) || across(ie.token.lo) || across(ie.token.hi) {
                 return Err(ApplyError::Invalid(format!(
-                    "sections.insertions.edits[{}]: the insertion offset or its bound token lies \
-                     inside a comment, a literal or a token (spec/edits.md §4.2)",
+                    "sections.insertions.edits[{}]: the insertion offset or an end of its bound \
+                     token lies inside a comment, a literal or a token (spec/edits.md §4.2)",
                     lo + idx
                 )));
             }
@@ -934,14 +1255,83 @@ fn ident_char(b: u8) -> bool {
     ident_start(b) || b.is_ascii_digit()
 }
 
-/// The identifier starting at `i` (an [`ident_start`] byte), read through
-/// splices: its end, and its first 8 logical bytes with its logical length.
+/// The logical character at `i`: [`logical`], with a trigraph (`??=` for
+/// `#`, `??/` for `\`, and the other seven) read as its character when
+/// `trigraphs` is on.
+fn pchar(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(u8, usize)> {
+    let i = skip_splices(bytes, i, trigraphs);
+    if trigraphs && bytes[i..].starts_with(b"??") {
+        let c = match bytes.get(i + 2) {
+            Some(b'=') => b'#',
+            Some(b'/') => b'\\',
+            Some(b'\'') => b'^',
+            Some(b'(') => b'[',
+            Some(b')') => b']',
+            Some(b'!') => b'|',
+            Some(b'<') => b'{',
+            Some(b'>') => b'}',
+            Some(b'-') => b'~',
+            _ => b'?',
+        };
+        if c != b'?' {
+            return Some((c, i + 3));
+        }
+    }
+    bytes.get(i).map(|&b| (b, i + 1))
+}
+
+/// The end of the universal character name at `i` (`\u` and 4 hex
+/// digits, `\U` and 8, `\u{…}` or `\N{…}`), read through splices,
+/// or `None`.
+fn ucn_end(bytes: &[u8], i: usize, trigraphs: bool) -> Option<usize> {
+    let (b'\\', j) = pchar(bytes, i, trigraphs)? else { return None };
+    let (k, mut j) = pchar(bytes, j, trigraphs)?;
+    let digits = match k {
+        b'u' => 4,
+        b'U' => 8,
+        b'N' => 0,
+        _ => return None,
+    };
+    if k != b'U'
+        && let Some((b'{', after)) = pchar(bytes, j, trigraphs)
+    {
+        j = after;
+        while let Some((c, next)) = pchar(bytes, j, trigraphs) {
+            j = next;
+            match c {
+                b'}' => return Some(j),
+                b'\n' | b'\r' => return None,
+                _ => {}
+            }
+        }
+        return None;
+    }
+    if digits == 0 {
+        return None;
+    }
+    for _ in 0..digits {
+        let (c, next) = pchar(bytes, j, trigraphs)?;
+        if !c.is_ascii_hexdigit() {
+            return None;
+        }
+        j = next;
+    }
+    Some(j)
+}
+
+/// The identifier starting at `i` (an [`ident_start`] byte or a UCN), read
+/// through splices: its end, and its first 8 logical bytes (a UCN is a 0)
+/// with its logical length.
 fn identifier(bytes: &[u8], i: usize, trigraphs: bool) -> (usize, [u8; 8], usize) {
     let (mut word, mut len, mut end) = ([0u8; 8], 0usize, i);
-    while let Some((c, next)) = logical(bytes, end, trigraphs) {
-        if !ident_char(c) {
-            break;
-        }
+    loop {
+        let (c, next) = match logical(bytes, end, trigraphs) {
+            Some((c, next)) if ident_char(c) => (c, next),
+            _ => match ucn_end(bytes, end, trigraphs) {
+                Some(next) => (0, next),
+                None => break,
+            },
+        };
         if len < word.len() {
             word[len] = c;
         }
@@ -949,6 +1339,66 @@ fn identifier(bytes: &[u8], i: usize, trigraphs: bool) -> (usize, [u8; 8], usize
         end = next;
     }
     (end, word, len)
+}
+
+/// The punctuators of [lex.operators] longer than one character, digraphs
+/// included (`%:%:` is `##`).
+const PUNCTUATORS: &[&[u8]] = &[
+    b"%:%:", b"...", b"<=>", b"->*", b"<<=", b">>=", b"::", b".*", b"->", b"++", b"--", b"<<",
+    b">>", b"<=", b">=", b"==", b"!=", b"&&", b"||", b"+=", b"-=", b"*=", b"/=", b"%=", b"^=",
+    b"&=", b"|=", b"##", b"<:", b":>", b"<%", b"%>", b"%:",
+];
+
+/// The end of the punctuator (or other single character) at `i`, read
+/// maximally through splices and, with `trigraphs`, trigraphs ([lex.pptoken]
+/// /3, with its `<::` rule: `<` alone when `<::` is followed by neither `:`
+/// nor `>`).
+fn punctuator_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
+    let mut chars = [(0u8, 0usize); 4];
+    let (mut n, mut j) = (0, i);
+    while n < chars.len()
+        && let Some(c) = pchar(bytes, j, trigraphs)
+    {
+        chars[n] = c;
+        j = c.1;
+        n += 1;
+    }
+    if n == 0 {
+        return i + 1;
+    }
+    let mut best = 1;
+    for p in PUNCTUATORS {
+        if p.len() > best
+            && p.len() <= n
+            && chars[..p.len()].iter().map(|c| c.0).eq(p.iter().copied())
+        {
+            best = p.len();
+        }
+    }
+    let lt_colons = n >= 3 && chars[0].0 == b'<' && chars[1].0 == b':' && chars[2].0 == b':';
+    if best == 2 && lt_colons && !(n == 4 && matches!(chars[3].0, b':' | b'>')) {
+        best = 1;
+    }
+    chars[best - 1].1
+}
+
+/// Whether `x`, inside the punctuator that starts at `lo`, is right after
+/// one of its leading `>`s (or in a splice there): where Kiln splits a
+/// `>>`, `>=` or `>>=` that closes a template into two tokens ([temp.names]
+/// /4; Kiln's `a_split_greater_greater_is_two_tokens`). Apply does not
+/// parse, so a cut there is taken for such a split.
+fn kiln_split(bytes: &[u8], lo: u64, x: u64, trigraphs: bool) -> bool {
+    let (x, mut i) = (x as usize, lo as usize);
+    while let Some((b'>', next)) = pchar(bytes, i, trigraphs) {
+        if next > x {
+            return false;
+        }
+        if x <= skip_splices(bytes, next, trigraphs) {
+            return true;
+        }
+        i = next;
+    }
+    false
 }
 
 /// The end of the comment starting at `i`, if one does (`//` or `/*`,
@@ -996,25 +1446,26 @@ fn comment_at(bytes: &[u8], i: usize, trigraphs: bool) -> Option<(usize, bool)> 
 }
 
 /// The end of the string or character literal whose quote is at `i`: its
-/// closing quote, or the line ending that ends it unclosed.
+/// closing quote, or the line ending that ends it unclosed. An escape
+/// (`\`, or `??/` with `trigraphs`) takes the next character.
 fn quoted_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
     let q = bytes[i];
     let mut j = i + 1;
-    while j < bytes.len() {
-        let sl = splice_len(bytes, j, trigraphs);
-        if sl > 0 {
-            j += sl;
-        } else if bytes[j] == b'\\' && j + 1 < bytes.len() {
-            j += 2;
-        } else if bytes[j] == q {
-            return j + 1;
-        } else if matches!(bytes[j], b'\n' | b'\r') {
-            return j;
-        } else {
-            j += 1;
-        }
+    loop {
+        let at = skip_splices(bytes, j, trigraphs);
+        let Some((c, next)) = pchar(bytes, at, trigraphs) else {
+            return at;
+        };
+        j = match c {
+            b'\\' => match pchar(bytes, next, trigraphs) {
+                Some((e, after)) if !matches!(e, b'\n' | b'\r') => after,
+                _ => next,
+            },
+            b'\n' | b'\r' => return at,
+            _ if c == q => return next,
+            _ => next,
+        };
     }
-    j
 }
 
 /// The end of the raw string literal whose `"` is at `q`
@@ -1199,7 +1650,7 @@ fn scan(bytes: &[u8], trigraphs: bool, keep: &[(u64, u64)]) -> Lexed {
             continue;
         }
         at_bol = false;
-        if ident_start(b) {
+        if ident_start(b) || ucn_end(bytes, i, trigraphs).is_some() {
             let (end, word, len) = identifier(bytes, i, trigraphs);
             let raw_prefix = matches!(&word[..len.min(8)], b"R" | b"uR" | b"UR" | b"LR" | b"u8R");
             if raw_prefix
@@ -1228,8 +1679,9 @@ fn scan(bytes: &[u8], trigraphs: bool, keep: &[(u64, u64)]) -> Lexed {
             i = end;
             continue;
         }
-        near.emit(Lex::Token, i, i + 1);
-        i += 1;
+        let end = punctuator_end(bytes, i, trigraphs);
+        near.emit(Lex::Token, i, end);
+        i = end;
     }
     Lexed { directives, near: near.out }
 }
