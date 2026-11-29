@@ -1,0 +1,4 @@
+observers: u0.cpp u1.cpp
+good: none the pair moves a hook declared by dep/; pre-2 keeps the hook with kept
+bad: ownership split legacy::hook(int)
+good-2: verified
