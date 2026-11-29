@@ -2771,6 +2771,25 @@ fn render_sfg2_completeness_fails_closed() {
     );
     assert!(e.starts_with("extract: ") && e.contains("unit_unknown: unit legacy::Y"), "{e}");
     assert!(e.contains("recorded as no member of any opening"), "{e}");
+    // N-H4 (FR8): a function and a variable in the same place fail in the extract, by its
+    // own message (the fold's mover check is only the second line).
+    for (n, y, name, uses) in [
+        ("function", "inline int yf() { return 1; }\n", "legacy::yf()", "legacy::yf()"),
+        ("variable", "inline int yv = 1;\n", "legacy::yv", "legacy::yv"),
+    ] {
+        let a = format!("#include \"dep/w.h\"\nint f() {{ return {uses}; }}\n");
+        let e = fold_error(
+            &format!("sfg2_owned_{n}_in_read_only_opening"),
+            &[("dep/w.h", "namespace legacy {\n#include \"y.h\"\n}\n"), ("y.h", y), ("a.cpp", &a)],
+            &one("a.cpp"),
+            "",
+        );
+        assert!(
+            e.starts_with(&format!("extract: unit_unknown: unit {name} under --from")),
+            "{n}: {e}"
+        );
+        assert!(e.contains("recorded as no member of any opening"), "{n}: {e}");
+    }
     let r = run(
         "sfg2_block_extern",
         &[
