@@ -1,28 +1,30 @@
 //! Existing-entity raw fact writer (`FACT_KIND_EXISTING`, WP-144 residents).
 //!
-//! Records entities already declared under `--to`, split into program-wide
-//! (keyed by `KeyId`) and file-local (keyed by `(KeyId, file)`) using
-//! `slip_digest::is_program_wide` (the exact WP-144 predicate).
+//! Records **owned** entities already declared under `--to` (`09` §2, MF3),
+//! split into program-wide (keyed by `KeyId`) and file-local (keyed by
+//! `(KeyId, file)`) using `Keys::is_program_wide` (evaluated on
+//! `Walk::representative(e)`, the exact WP-144 predicate).
 
 use std::collections::BTreeMap;
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
-use slip_kiln::kiln::source::FileId;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{ExistingEntry, ExistingFact, MigrateRule};
+use slip_model::transform::FileClass;
 
-use super::{enclosing_named_namespace_prefix, file_path_of_loc, is_synthetic_or_invalid};
+use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
 type EntryMap = BTreeMap<Digest, ExistingEntry>;
 
 pub(super) fn collect(
     unit: &Unit<'_>,
-    rule: &MigrateRule,
+    _rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, ExistingFact> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -39,26 +41,34 @@ pub(super) fn collect(
         if ast.decls.get(d).kind() == DeclKind::Namespace {
             continue;
         }
-        let ns_prefix = enclosing_named_namespace_prefix(ast, d);
-        if !ns_prefix.starts_with(&rule.to) {
+        if !ns_cache.under_to(ast, d) {
+            continue;
+        }
+        // MF3: residents must be owned (`09` §2) — reject declarations in read-only files
+        // and any entity `verify.md` §2.1 classifies as a dependency entity.
+        let Some((file, class)) = file_cache.loc_file(sm, ast.decls.get(d).loc()) else {
+            continue;
+        };
+        if class == FileClass::ReadOnly {
             continue;
         }
         let e = keys.entity(d);
+        if !keys.owned(e) {
+            continue;
+        }
         let Ok(key) = keys.key(e) else { continue };
         if key.kind == KeyKind::Namespace {
             continue;
         }
         let key_id = key.id();
-        let Some(file) = file_path_of_loc(sm, ast.decls.get(d).loc(), subject_path) else {
-            continue;
-        };
         let mut name = slip_digest::display_name(ast, e);
         if name.is_empty() {
             name = format!("{key_id}");
         }
         let entry = ExistingEntry { key: key_id, kind: key.kind, name };
         let buckets = by_file.entry(file).or_default();
-        if slip_digest::is_program_wide(ast, d, key.kind) {
+        // Evaluate `is_program_wide` on `Walk::representative(e)` via `Keys::is_program_wide`.
+        if keys.is_program_wide(e, key.kind) {
             buckets.0.entry(key_id).or_insert(entry);
         } else {
             buckets.1.entry(key_id).or_insert(entry);

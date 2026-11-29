@@ -12,16 +12,16 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
-use slip_kiln::kiln::source::FileId;
 use slip_model::migrate::{MigrateRule, PrimariesFact, PrimaryLink};
 
-use super::{enclosing_namespace_path, file_path_of_loc, is_synthetic_or_invalid};
+use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
 pub(super) fn collect(
     unit: &Unit<'_>,
-    rule: &MigrateRule,
+    _rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, PrimariesFact> {
     let ast = unit.ast();
     let sm = unit.sm();
@@ -70,18 +70,22 @@ pub(super) fn collect(
         }
 
         let dep_ent = keys.entity(d);
+        let dep_in_from = ns_cache.under_from(ast, dep_ent);
+        // Filter out unrelated system-header specialisations BEFORE computing any key (MF2).
+        let any_relevant =
+            dep_in_from || primaries.iter().any(|&p| ns_cache.under_from(ast, keys.entity(p)));
+        if !any_relevant {
+            continue;
+        }
+
         let Ok(dep_key) = keys.key_id(dep_ent) else { continue };
-        let Some(file) = file_path_of_loc(sm, ast.decls.get(d).loc(), subject_path) else {
+        let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(d).loc()) else {
             continue;
         };
 
         for prim_decl in primaries {
             let prim_ent = keys.entity(prim_decl);
-            let prim_in_from =
-                enclosing_namespace_path(ast, prim_ent).is_some_and(|p| p.starts_with(&rule.from));
-            let dep_in_from =
-                enclosing_namespace_path(ast, dep_ent).is_some_and(|p| p.starts_with(&rule.from));
-            if !prim_in_from && !dep_in_from {
+            if !dep_in_from && !ns_cache.under_from(ast, prim_ent) {
                 continue;
             }
             let Ok(prim_key) = keys.key_id(prim_ent) else { continue };

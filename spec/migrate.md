@@ -61,20 +61,21 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=5`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For unknown kinds `kind >= 6`, `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=6`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For unknown kinds `kind >= 7`, `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages (M4-F3, M4-F5, …) add
-new fact kinds (`kind >= 6`) in the same shard section and the same `FactBlob`
+new fact kinds (`kind >= 7`) in the same shard section and the same `FactBlob`
 format (`format = 1`) with no version change to existing blobs.
 
-### 2.2 Built-in fact kinds (`1..=5`)
+### 2.2 Built-in fact kinds (`1..=6`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
 Records program-wide entities under `from` observed in `file`, read from
 `slip_digest`'s `Output::made` and `Output::fixed` (`FixedAs::M`) lists
-(`spec/landed/verify/WP-146.md`):
+(`spec/landed/verify/WP-146.md`), together with explicit and partial template
+specialisations under `from` classified by `spec/verify.md` §2.1:
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   non-empty; strictly ascending by `key`
@@ -88,19 +89,30 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
 #### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
 
 Records functions and variables with external linkage under `from` (excluding
-builtins) that are defined versus declared without definition in `file` (S2).
-Deleted, defaulted and pure-virtual functions count as defined.
+builtins and template patterns) declared in owned (non-read-only) files (S2).
+Deleted, defaulted and pure-virtual functions count as defined. Class members
+are not units (`09` §4 S2): declared-only class members are recorded separately
+in `declared_only_members` with their enclosing namespace-scope class unit and
+whether they are virtual.
 
 ```
-DefinedFact := defined:       list<digest>   strictly ascending
-               declared_only: list<digest>   strictly ascending; disjoint from `defined`
+DefinedFact        := defined:               list<digest>              strictly ascending
+                      declared_only:         list<digest>              strictly ascending; disjoint from `defined`
+                      declared_only_members: list<DeclaredOnlyMember>  strictly ascending by `member`; disjoint from `defined` and `declared_only`
+
+DeclaredOnlyMember := member:     digest                               pre-image KeyId of the class member (`member != unit`)
+                      unit:       digest                               pre-image KeyId of its enclosing namespace-scope class unit
+                      is_virtual: bool                                 1 iff virtual (written or overriding)
 ```
 
-At least one of `defined` or `declared_only` must be non-empty.
+At least one of `defined`, `declared_only` or `declared_only_members` must be non-empty.
 
 #### Kind 3 — `members` (`FACT_KIND_MEMBERS`)
 
-Records every owned `namespace` opening under `from` in `file`:
+Records every owned `namespace` opening under `from` in `file`. Each
+`MemberUnit` is keyed by its enclosing **namespace-scope unit** (`09` §2), not
+by a nested class member (so out-of-line member definitions such as
+`void Dep::f() {}` and `int Dep::x = 0;` carry `Dep`'s key):
 
 ```
 MembersFact      := openings: list<NamespaceOpening>   non-empty; strictly ascending by `open_offset`
@@ -135,8 +147,10 @@ PrimaryLink   := dependent: digest
 
 #### Kind 5 — `existing` (`FACT_KIND_EXISTING`)
 
-Records entities already declared under `to` (residents), partitioned by
-`slip_digest::is_program_wide` (`spec/landed/digest/WP-144.md`):
+Records **owned** entities already declared under `to` (residents, `09` §2 —
+read-only dependency declarations under `to` are excluded), partitioned by
+`Keys::is_program_wide` (`spec/landed/digest/WP-144.md`, evaluated on the
+entity's representative declaration):
 
 ```
 ExistingFact  := program_wide: list<ExistingEntry>   strictly ascending by `key`
@@ -148,12 +162,26 @@ ExistingEntry := key:  digest
 
 At least one of `program_wide` or `local` must be non-empty.
 
+#### Kind 6 — `used_declared_only` (`FACT_KIND_USED_DECLARED_ONLY`)
+
+Records pre-image keys of declared-only class members used in `file` (explicit
+reference, call, address-of, or implicit call such as copy/move constructor,
+conversion operator, destructor, `new`/`delete`, or static data member use) and
+whether this file's use record is incomplete (`09` §4 S2):
+
+```
+UsedDeclaredOnlyFact := incomplete: bool          1 iff the use record is incomplete (counts as using every declared-only member)
+                        used:       list<digest>  strictly ascending member keys
+```
+
+At least one of `used` must be non-empty or `incomplete == true`.
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
-the sixth fact — the **observer fact** — together with the content digests of
-that observer's per-file `FactBlob`s. Section ids `35..=39` remain unassigned
-by this spec.
+the observer fact together with the content digests of that observer's per-file
+`FactBlob`s. Section id `35` is WP-150's `ownership`, `36`–`37` are WP-154's
+`token_use` and `watched_rows`, and `38`–`39` remain unassigned.
 
 ```
 Facts := rule:        MigrateRule
@@ -196,14 +224,17 @@ pluggable `FoldRule` implementations.
 
 ### 4.2 Policy resolution
 
-Policy entries (`§7`) are resolved against the entities observed across all
-blobs:
+Policy entries (`§7`) are resolved against an O(1)-indexed map of normalised
+entity names observed across all blobs (`normalise_signature` collapses
+whitespace around C++ punctuators so `const legacy::Mine&` equals
+`const legacy::Mine &`):
 
-- `stay <target>` and `moves <target>` match entities whose display name equals
-  `<target>`, or (when `<target>` contains no `(`) function signatures whose
-  qualified name before `(` equals `<target>`.
-- `stay-namespace <path>` matches every entity whose `namespace_path` has
-  `<path>` as a prefix.
+- `stay <target>` and `moves <target>` match entities whose normalised display
+  name equals `normalise_signature(<target>)`, or (when `<target>` contains no
+  `(`) function signatures whose normalised qualified name before `(` equals
+  `normalise_signature(<target>)`.
+- `stay-namespace <path>` (including the canonicalised `stay <path>::*` form)
+  matches every entity whose `namespace_path` has `<path>` as a prefix.
 - `allow-overload <target>` matches against observed entities under `from` or
   residents under `to`.
 - Any `stay`, `stay-namespace`, `moves` or `allow-overload` entry that matches
@@ -216,40 +247,59 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 
 1. **S1 (`S1Dependency`)**: every entity with `ever_dependency == true` in any
    ownership fact stays.
-2. **S2 (`S2DeclaredOnly`)**: every entity in `union(declared_only) \ union(defined)`
-   that is not matched by policy `moves` stays. (`moves` overrides S2 only;
-   never S1.)
+2. **S2 (`S2DeclaredOnly`)**:
+   - every namespace-scope entity in `union(declared_only) \ union(defined)`
+     not matched by policy `moves` stays (`moves` overrides S2 only; never S1);
+   - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
+     is not in `union(defined)`, its enclosing namespace-scope class `unit`
+     stays iff `is_virtual == true`, `member` is in `union(used_declared_only)`,
+     or any `UsedDeclaredOnlyFact` has `incomplete == true` (and neither
+     `member` nor `unit` is matched by policy `moves`). A class member itself
+     is never a unit in the stay set.
 3. **S3 (`S3Policy`)**: every entity matched by policy `stay` or `stay-namespace` stays.
 4. **S6 (`S6Pin`)**: every entity in `pins` stays.
-5. **Fixed-point loop**: repeatedly apply:
-   - **S7 (`S7Primary`)**: for every `PrimaryLink { dependent, primary }`, if
-     `primary` is in the stay set, add `(dependent, S7Primary)`.
+5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
+   (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
+   repeatedly apply:
+   - **S7 (`S7Primary`)**: via a frontier worklist so each staying primary's
+     outgoing `PrimaryLink`s are traversed at most once, add
+     `(dependent, S7Primary)`.
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
 
-The `kept` list in `StaySetPart` is the stay set minus entities that are
-dependency entities in *every* observer that declares them (`ever_dependency &&
-!ever_owned` with reason set `[S1Dependency]`).
+The `kept` list in `StaySetPart` is the stay set minus every entity that is a
+dependency entity in *every* observer that declares it (`ever_dependency &&
+!ever_owned`), regardless of any other stay reasons.
 
 ### 4.4 Block dispositions (M1–M3) and file-byte runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
-observers (union of `members`, union of `barriers`, OR of `has_skipped_group`):
+observers (union of `members`, union of `barriers`, OR of `has_skipped_group`),
+stayers, movers and skipped groups of nested openings in the same file are
+counted by offset containment (`parent.body_lo <= child.open_offset &&
+child.close_offset <= parent.body_hi`):
 
-- **M1 (`AllMovers`)**: no member is in the stay set (`runs` is empty).
-- **M2 (`AllStayers`)**: every member is in the stay set, at least one member
-  exists, and `has_skipped_group == false` (`runs` is empty).
+- **M1 (`AllMovers`)**: zero total stayers in this opening and its nested
+  openings (`runs` is empty).
+- **M2 (`AllStayers`)**: at least one total stayer, zero total movers, no
+  skipped group in this opening or any nested opening, and not enclosed by a
+  `Mixed` opening (`runs` is empty).
 - **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
-  and `has_skipped_group == true` (`09` §5.2).
+  and `has_skipped_group == true` (`09` §5.2), or when a nested opening holding
+  stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
+  the innermost level up to the root).
 
-For `Mixed` openings, stayers sorted by `(lo, hi, key)` are grouped into
-maximal `StayerRun`s. Two consecutive stayers merge into one run iff:
+Pre-image file bytes are read **only** for files containing at least one `Mixed`
+block, and are mandatory for every such file (missing file bytes fail closed
+with `FoldError::FileRead`). For each `Mixed` opening, its direct stayers
+sorted by `(lo, hi, key)` are grouped into maximal `StayerRun`s in
+`O((S + M + B) log(M + B))`. Two consecutive stayers merge into one run iff:
 
-1. No mover lies in `[cur_hi, next_lo)`,
-2. No barrier lies in `[cur_hi, next_lo)`, and
-3. When pre-image file bytes are available, the slice `bytes[cur_hi..next_lo]`
-   consists solely of ASCII whitespace and C++ comments (`//…` and `/*…*/`).
+1. No direct mover lies in `[cur_hi, next_lo)`,
+2. No barrier or nested opening span lies in `[cur_hi, next_lo)`, and
+3. The pre-image file slice `bytes[cur_hi..next_lo]` consists solely of ASCII
+   whitespace and C++ comments (`//…` and `/*…*/`).
 
 ### 4.5 Pluggable fold rules
 
@@ -263,6 +313,7 @@ pub trait FoldRule {
     fn ingest(&mut self, file: &[u8], kind: u64, payload: &[u8], multiplicity: u64) -> Result<(), String>;
     fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String>;
     fn finish_file(&mut self, file: &[u8], ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
+    fn finish_root(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<FactRow>, String> { Ok(Vec::new()) }
 }
 ```
 
@@ -278,13 +329,14 @@ non-empty entry.
 Container kind `BASI`, version `1`, one required section `1` (`basis`):
 
 ```
-BasisRoot        := rule:      MigrateRule
-                    policy:    list<PolicyEntry>         strictly ascending by (kind, target)
-                    observers: list<digest>              strictly ascending ObserverIds
-                    stay_set:  digest                    content digest of StaySetPart
-                    residents: digest                    content digest of ResidentsPart
-                    pins:      digest                    content digest of PinsPart
-                    files:     list<BasisFilePartRef>    strictly ascending by `file`
+BasisRoot        := rule:       MigrateRule
+                    policy:     list<PolicyEntry>         strictly ascending by (kind, target)
+                    observers:  list<digest>              strictly ascending ObserverIds
+                    stay_set:   digest                    content digest of StaySetPart
+                    residents:  digest                    content digest of ResidentsPart
+                    pins:       digest                    content digest of PinsPart
+                    files:      list<BasisFilePartRef>    strictly ascending by `file`
+                    extensions: list<FactRow>             strictly ascending by `kind` (>= 1)
 
 BasisFilePartRef := file: path                           canonical file path (is_file_path)
                     part: digest                         content digest of FileBasisPart
@@ -293,7 +345,7 @@ BasisFilePartRef := file: path                           canonical file path (is
 The basis root identity is the tagged digest (`spec/model.md` §3):
 
 ```
-BasisId = H("slip.migrate.basis.v1", encode(rule, policy, observers, stay_set, residents, pins, files))
+BasisId = H("slip.migrate.basis.v1", encode(rule, policy, observers, stay_set, residents, pins, files, extensions))
 ```
 
 ### 5.2 `StaySetPart` (blob, format 1)
@@ -356,8 +408,9 @@ StayerRun        := lo: uv, hi: uv, keys: list<digest>
 ### 6.1 `basis_stale`
 
 Before reducing edits of a round planned under `expected: BasisRoot`,
-`slip_reduce::fold::verify_basis` checks that the round's facts reproduce
-`expected` and yields **no edit set** (`BasisCheckOutcome::Stale`) when any of:
+`slip_reduce::fold::verify_basis` (and `verify_basis_with_prior`) opens each
+shard once, checks that the round's shards and facts reproduce `expected`, and
+yields **no edit set** (`BasisCheckOutcome::Stale`) when any of:
 
 1. **Observer mismatch**: an observer in `expected.observers` is missing or has
    no shard/facts (`basis_stale: observer <id> in basis is missing from round`),
@@ -365,7 +418,12 @@ Before reducing edits of a round planned under `expected: BasisRoot`,
    (`basis_stale: observer <id> in round is not in basis`).
 2. **Incomplete preprocessing**: any observer has `Facts.pp_complete == false`
    (`basis_stale: observer <id> did not complete preprocessing`).
-3. **Content difference**: `folded.root_digest != expected.root_digest()`
+3. **Section 41 (`consulted`) missing or stale**: any observer with
+   `pp_complete == true` lacks section 41 (`ConsultedMissing`, never skipped),
+   or carries a `consulted.basis != expected.root_digest()` that is not a
+   supplied prior basis whose changed entries are disjoint from `consulted.keys`
+   (`ConsultedBasisMismatch`).
+4. **Content difference**: `folded.root_digest != expected.root_digest()`
    (`basis_stale: <first differing entry>`).
 
 ### 6.2 Shard section 41 (`consulted`)
@@ -381,7 +439,7 @@ Consulted := basis: digest         BasisRoot::root_digest()
 
 Invariants: phase is `map`, status is `ok`, `keys` strictly ascending.
 
-Consulted entry digests use six registered tags (`spec/model.md` §3):
+Consulted entry digests use seven registered tags (`spec/model.md` §3):
 
 | Query | Digest |
 |---|---|
@@ -391,6 +449,7 @@ Consulted entry digests use six registered tags (`spec/model.md` §3):
 | pin (`key`) | `H("slip.migrate.consult.pin.v1", key)` |
 | block decision (`file`, `open_offset`) | `H("slip.migrate.consult.block.v1", bytes(file) ‖ uv(open_offset))` |
 | per-file extension (`file`, `kind`) | `H("slip.migrate.consult.file_ext.v1", bytes(file) ‖ uv(kind))` |
+| root-level extension (`kind`) | `H("slip.migrate.consult.root_ext.v1", uv(kind))` |
 
 Given two bases (`old_root`, `new_root`) and each observer's `Consulted`
 section, `slip_reduce::fold::observers_to_remap` computes the exact set of
@@ -405,8 +464,10 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - Comments begin with `#` and run to end of line; blank lines are ignored.
 - Each non-blank line has the form `<directive> <target>`, where `<directive>`
   is one of `stay`, `stay-namespace`, `moves`, `allow-overload`, `adl-hook`.
-- Leading `::` on `<target>` is stripped. For `stay-namespace`, `<target>` must
-  be a `::`-separated sequence of plain C++ identifiers.
+- Leading `::` on `<target>` is stripped. `stay <namespace>::*` (`09` §3.1) is
+  accepted and canonicalised to `stay-namespace <namespace>`; any other `*`
+  outside a function parameter list is a parse error. For `stay-namespace`,
+  `<target>` must be a `::`-separated sequence of plain C++ identifiers.
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line

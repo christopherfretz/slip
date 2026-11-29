@@ -3,13 +3,16 @@
 
 use crate::Digest;
 use crate::json::Value;
-use crate::migrate::{BasisFilePartRef, BasisRoot, MigrateRule, Policy, PolicyEntry, PolicyKind};
+use crate::migrate::{
+    BasisFilePartRef, BasisRoot, FactRow, MigrateRule, Policy, PolicyEntry, PolicyKind,
+};
 use crate::transform::is_file_path;
 use crate::wire::Encoder;
 
 use super::common::{
     Enumeration, JResult, Result, dec_enum, dec_list, enc_enum, json_bytes, json_digest, json_enum,
-    malformed, object, read_bytes, read_digest, read_enum, read_list, read_record, read_str,
+    json_uv, malformed, object, read_bytes, read_digest, read_enum, read_list, read_record,
+    read_str, read_uv,
 };
 use super::facts::{read_rule, render_rule, rule_violation};
 use super::{
@@ -39,6 +42,7 @@ enum Loc {
     PolicyEntry(usize),
     Observer(usize),
     File(usize),
+    Extension(usize),
 }
 
 impl Loc {
@@ -53,6 +57,7 @@ impl Loc {
             Loc::PolicyEntry(i) => format!("{S}.policy[{i}]"),
             Loc::Observer(i) => format!("{S}.observers[{i}]"),
             Loc::File(i) => format!("{S}.files[{i}]"),
+            Loc::Extension(i) => format!("{S}.extensions[{i}]"),
         }
     }
 }
@@ -72,6 +77,14 @@ fn violation(b: &BasisRoot) -> Option<(Loc, &'static str)> {
     }
     if let Some(i) = (1..b.files.len()).find(|&i| b.files[i - 1].file >= b.files[i].file) {
         return Some((Loc::File(i), "basis files are not strictly ascending by path"));
+    }
+    if let Some(i) = b.extensions.iter().position(|e| e.kind == 0) {
+        return Some((Loc::Extension(i), "basis extension kind 0 is reserved"));
+    }
+    if let Some(i) =
+        (1..b.extensions.len()).find(|&i| b.extensions[i - 1].kind >= b.extensions[i].kind)
+    {
+        return Some((Loc::Extension(i), "basis extensions are not strictly ascending by kind"));
     }
     None
 }
@@ -98,6 +111,10 @@ pub(super) fn encode(b: &BasisRoot, extras: &[Extra<'_>]) -> Vec<u8> {
     e.digest(&b.stay_set).digest(&b.residents).digest(&b.pins).count(b.files.len());
     for f in &b.files {
         e.bytes(&f.file).digest(&f.part);
+    }
+    e.count(b.extensions.len());
+    for ext in &b.extensions {
+        e.uv(ext.kind).bytes(&ext.payload);
     }
     seal(BasisRoot::KIND, BasisRoot::VERSION, &[(BASIS, e.as_bytes())], extras)
 }
@@ -126,6 +143,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(BasisRoot, Vec<Extra<'_>>, Digest)
     let files = dec_list(&mut d, Some(&mut file_offsets), |d| {
         Ok(BasisFilePartRef { file: d.bytes()?.to_vec(), part: d.digest()? })
     })?;
+    let mut ext_offsets = Vec::new();
+    let extensions = dec_list(&mut d, Some(&mut ext_offsets), |d| {
+        Ok(FactRow { kind: d.uv()?, payload: d.bytes()?.to_vec() })
+    })?;
     d.finish()?;
     let basis = BasisRoot {
         rule: MigrateRule { from, to },
@@ -135,6 +156,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(BasisRoot, Vec<Extra<'_>>, Digest)
         residents,
         pins,
         files,
+        extensions,
     };
     if let Some((l, what)) = violation(&basis) {
         let at = match l {
@@ -146,6 +168,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(BasisRoot, Vec<Extra<'_>>, Digest)
             Loc::PolicyEntry(i) => policy_offsets[i],
             Loc::Observer(i) => observer_offsets[i],
             Loc::File(i) => file_offsets[i],
+            Loc::Extension(i) => ext_offsets[i],
         };
         return Err(malformed(at, what));
     }
@@ -156,7 +179,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(BasisRoot, Vec<Extra<'_>>, Digest)
 // JSON
 
 const NAMES: [SectionName; 1] = [SectionName { id: BASIS, name: "basis", required: true }];
-const FIELDS: [&str; 7] = ["rule", "policy", "observers", "stay_set", "residents", "pins", "files"];
+const FIELDS: [&str; 8] =
+    ["rule", "policy", "observers", "stay_set", "residents", "pins", "files", "extensions"];
 
 pub(super) fn render(b: &BasisRoot, extras: &[Extra<'_>]) -> Value {
     let policy = b
@@ -173,6 +197,11 @@ pub(super) fn render(b: &BasisRoot, extras: &[Extra<'_>]) -> Value {
         .iter()
         .map(|f| object(vec![("file", json_bytes(&f.file)), ("part", json_digest(&f.part))]))
         .collect();
+    let extensions = b
+        .extensions
+        .iter()
+        .map(|ext| object(vec![("kind", json_uv(ext.kind)), ("payload", json_bytes(&ext.payload))]))
+        .collect();
     let basis = object(vec![
         ("rule", render_rule(&b.rule)),
         ("policy", Value::Array(policy)),
@@ -181,6 +210,7 @@ pub(super) fn render(b: &BasisRoot, extras: &[Extra<'_>]) -> Value {
         ("residents", json_digest(&b.residents)),
         ("pins", json_digest(&b.pins)),
         ("files", Value::Array(files)),
+        ("extensions", Value::Array(extensions)),
     ]);
     render_container(BasisRoot::KIND, BasisRoot::VERSION, vec![("basis", basis)], extras)
 }
@@ -193,7 +223,7 @@ pub(super) fn read(v: &Value) -> JResult<(BasisRoot, OwnedExtras)> {
     let root = At::Root;
     let sections = root.key("sections");
     let at = sections.key("basis");
-    let [rule, policy, observers, stay_set, residents, pins, files] =
+    let [rule, policy, observers, stay_set, residents, pins, files, extensions] =
         read_record(section, &at, FIELDS)?;
     let basis = BasisRoot {
         rule: read_rule(rule, &at.key("rule"))?,
@@ -215,6 +245,13 @@ pub(super) fn read(v: &Value) -> JResult<(BasisRoot, OwnedExtras)> {
             Ok(BasisFilePartRef {
                 file: read_bytes(file, &at.key("file"))?,
                 part: read_digest(part, &at.key("part"))?,
+            })
+        })?,
+        extensions: read_list(extensions, &at.key("extensions"), |v, at| {
+            let [kind, payload] = read_record(v, at, ["kind", "payload"])?;
+            Ok(FactRow {
+                kind: read_uv(kind, &at.key("kind"))?,
+                payload: read_bytes(payload, &at.key("payload"))?,
             })
         })?,
     };

@@ -1,49 +1,85 @@
 //! Namespace block members raw fact writer (`FACT_KIND_MEMBERS`, M1–M3).
 //!
 //! Records, per owned file, every namespace opening under `--from`: its byte
-//! bounds, its member units in source order with file byte ranges, directives
-//! and `#include`s at member level, and whether a skipped conditional group
-//! lies at member level (`WP-175` decision 3).
+//! bounds, its member units keyed by their enclosing namespace-scope unit
+//! (`09` §2, MF1) in source order with file byte ranges, directives and
+//! `#include`s at member level (bucketed by `FileId` in one O(N) pass, MF2),
+//! and whether a skipped conditional group lies at member level (`WP-175`
+//! decision 3).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource};
+use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_model::migrate::{
     BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
 };
-use slip_model::transform::{Ownership, is_file_path};
 
-use super::{enclosing_namespace_path, is_synthetic_or_invalid};
+use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit};
+
+/// One bucketed conditional directive record in a file.
+struct CondRecord {
+    lo: u64,
+    hi: u64,
+    is_skipped: bool,
+    skipped_span: Option<(u64, u64)>,
+}
+
+/// Pre-bucketed, offset-sorted preprocessor records for a single `FileId` (MF2).
+#[derive(Default)]
+struct FilePpRecords {
+    /// Conditional directives sorted by `(lo, hi)`.
+    conds: Vec<CondRecord>,
+    /// `(lo, hi)` of file `#include` directives sorted by `(lo, hi)`.
+    incs: Vec<(u64, u64)>,
+    /// `lo` offsets of file `#define` and `#undef` directives sorted ascending.
+    defs_undefs: Vec<u64>,
+}
+
+/// Candidate namespace opening discovered in Pass 1 before querying bucketed PP records.
+struct OpeningCandidate {
+    decl: DeclId,
+    file: FileId,
+    file_path: Vec<u8>,
+    ns_path: Vec<Vec<u8>>,
+    is_inline: bool,
+    open_offset: u64,
+    body_lo: u64,
+    body_hi: u64,
+    close_offset: u64,
+}
 
 #[allow(
     clippy::too_many_lines,
-    reason = "collects namespace openings, members and preprocessor barriers in one pass"
+    reason = "collects namespace openings, buckets PP records once per file, and builds MembersFact"
 )]
 pub(super) fn collect(
     unit: &Unit<'_>,
-    rule: &MigrateRule,
-    ownership: &Ownership,
+    _rule: &MigrateRule,
     keys: &mut Keys<'_>,
-    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, MembersFact> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut by_file: BTreeMap<Vec<u8>, BTreeMap<u64, NamespaceOpening>> = BTreeMap::new();
+
+    // Pass 1: find all owned namespace openings under `--from` and their `FileId`s.
+    let mut candidates: Vec<OpeningCandidate> = Vec::new();
+    let mut opening_files: HashSet<FileId> = HashSet::new();
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
         }
-        let Some(ns_path) = enclosing_namespace_path(ast, d) else { continue };
-        if !ns_path.starts_with(&rule.from) {
+        if !ns_cache.under_from(ast, d) {
             continue;
         }
+        let Some(ns_path) = ns_cache.canonical_path(ast, d) else { continue };
         let Some(ext) = ast.decl_extents.get(d) else { continue };
         let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
             continue;
@@ -54,10 +90,10 @@ pub(super) fn collect(
         if body_file != file || brace_hi <= brace_lo {
             continue;
         }
-        let file_path = subject_path(file);
-        if !is_file_path(&file_path) || !ownership.is_owned(&file_path) {
+        if !file_cache.is_owned(file) {
             continue;
         }
+        let Some(file_path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
 
         let text = sm.text(file).as_bytes();
         let body_lo = if (brace_lo as usize) < text.len() && text[brace_lo as usize] == b'{' {
@@ -76,10 +112,39 @@ pub(super) fn collect(
         if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
             continue;
         }
-
         let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+        opening_files.insert(file);
+        candidates.push(OpeningCandidate {
+            decl: d,
+            file,
+            file_path,
+            ns_path,
+            is_inline,
+            open_offset,
+            body_lo,
+            body_hi,
+            close_offset,
+        });
+    }
 
-        // Collect direct member units and macro/unrecognised barriers.
+    if candidates.is_empty() {
+        return BTreeMap::new();
+    }
+
+    // Pass 2 (MF2): bucket PpRecord entries by `FileId` in ONE O(N) pass, keeping ONLY
+    // files that actually contain owned namespace openings under `--from`.
+    let pp_by_file: HashMap<FileId, FilePpRecords> =
+        unit.pp_record().map(|pp| bucket_pp_records(sm, pp, &opening_files)).unwrap_or_default();
+
+    // Pass 3: collect direct member units and binary-search bucketed PP records per opening.
+    let mut by_file: BTreeMap<Vec<u8>, BTreeMap<u64, NamespaceOpening>> = BTreeMap::new();
+
+    for cand in candidates {
+        let d = cand.decl;
+        let file = cand.file;
+        let body_lo = cand.body_lo;
+        let body_hi = cand.body_hi;
+
         let mut members_set: BTreeSet<MemberUnit> = BTreeSet::new();
         let mut barriers_set: BTreeSet<MemberBarrier> = BTreeSet::new();
         let mut member_spans: Vec<(u64, u64)> = Vec::new();
@@ -90,7 +155,8 @@ pub(super) fn collect(
             }
             let mk = ast.decls.get(m).kind();
             if mk == DeclKind::Namespace {
-                // Nested namespace opening has its own NamespaceOpening record.
+                // Nested namespace opening has its own NamespaceOpening record in the same file
+                // (counted by offset containment during fold, B1).
                 if let Some(m_ext) = ast.decl_extents.get(m)
                     && let Some((mf, mlo, mhi)) = file_span_offsets(sm, m_ext.full)
                     && mf == file
@@ -109,8 +175,11 @@ pub(super) fn collect(
             }
             member_spans.push((mlo, mhi));
 
-            let e = keys.entity(m);
-            if let Ok(key) = keys.key_id(e) {
+            // MF1: key each member by its enclosing namespace-scope unit (`09` §2),
+            // NOT by the declared entity (e.g. `void Dep::f() {}` and `int Dep::x = 0;`
+            // belong to `Dep`'s unit).
+            let unit_ent = namespace_scope_unit(ast, keys, m);
+            if let Ok(key) = keys.key_id(unit_ent) {
                 members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
             } else {
                 let bkind =
@@ -119,30 +188,26 @@ pub(super) fn collect(
             }
         }
 
-        // Collect member-level preprocessor directives, includes and skipped groups.
-        let mut has_skipped_group = false;
-        if let Some(pp) = unit.pp_record() {
-            let strictly_inside_member =
-                |lo: u64, hi: u64| member_spans.iter().any(|&(mlo, mhi)| mlo < lo && hi < mhi);
+        // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
+        let merged_members = merge_non_contained_spans(member_spans);
 
-            for (idx, cond) in pp.conds().iter().enumerate() {
-                if let Some((cf, clo, chi)) = directive_offsets(sm, cond.hash, cond.end)
-                    && cf == file
-                    && body_lo <= clo
-                    && chi <= body_hi
-                    && !strictly_inside_member(clo, chi)
-                {
+        let mut has_skipped_group = false;
+        if let Some(file_pp) = pp_by_file.get(&file) {
+            // Conditionals inside `[body_lo, body_hi]` via binary search.
+            let c_start = file_pp.conds.partition_point(|c| c.lo < body_lo);
+            for c in &file_pp.conds[c_start..] {
+                if c.lo > body_hi {
+                    break;
+                }
+                if c.hi <= body_hi && !strictly_inside_sorted(&merged_members, c.lo, c.hi) {
                     barriers_set.insert(MemberBarrier {
-                        lo: clo,
-                        hi: chi,
+                        lo: c.lo,
+                        hi: c.hi,
                         kind: BarrierKind::Directive,
                     });
-                    if matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated) {
+                    if c.is_skipped {
                         has_skipped_group = true;
-                        if let Some(gspan) = pp.group(sm, CondIx::from_index(idx))
-                            && let Some((gf, glo, ghi)) = file_span_offsets_allow_empty(sm, gspan)
-                            && gf == file
-                        {
+                        if let Some((glo, ghi)) = c.skipped_span {
                             let lo = glo.max(body_lo).min(body_hi);
                             let hi = ghi.max(lo).min(body_hi);
                             barriers_set.insert(MemberBarrier {
@@ -155,16 +220,13 @@ pub(super) fn collect(
                 }
             }
 
-            for inc in pp.incs() {
-                if inc.source != DefSource::File {
-                    continue;
+            // `#include` directives inside `[body_lo, body_hi]` via binary search.
+            let i_start = file_pp.incs.partition_point(|&(lo, _)| lo < body_lo);
+            for &(ilo, ihi) in &file_pp.incs[i_start..] {
+                if ilo > body_hi {
+                    break;
                 }
-                if let Some((inf, ilo, ihi)) = directive_offsets(sm, inc.hash, inc.end)
-                    && inf == file
-                    && body_lo <= ilo
-                    && ihi <= body_hi
-                    && !strictly_inside_member(ilo, ihi)
-                {
+                if ihi <= body_hi && !strictly_inside_sorted(&merged_members, ilo, ihi) {
                     barriers_set.insert(MemberBarrier {
                         lo: ilo,
                         hi: ihi,
@@ -173,16 +235,13 @@ pub(super) fn collect(
                 }
             }
 
-            for def in pp.defs() {
-                if def.source != DefSource::File {
-                    continue;
+            // `#define` and `#undef` directives inside `[body_lo, body_hi)` via binary search.
+            let d_start = file_pp.defs_undefs.partition_point(|&lo| lo < body_lo);
+            for &dlo in &file_pp.defs_undefs[d_start..] {
+                if dlo >= body_hi {
+                    break;
                 }
-                if let Some((df, dlo)) = loc_offset(sm, def.hash)
-                    && df == file
-                    && body_lo <= dlo
-                    && dlo < body_hi
-                    && !strictly_inside_member(dlo, dlo)
-                {
+                if !strictly_inside_sorted(&merged_members, dlo, dlo) {
                     barriers_set.insert(MemberBarrier {
                         lo: dlo,
                         hi: dlo,
@@ -190,38 +249,20 @@ pub(super) fn collect(
                     });
                 }
             }
-
-            for undef in pp.undefs() {
-                if undef.source != DefSource::File {
-                    continue;
-                }
-                if let Some((uf, ulo)) = loc_offset(sm, undef.hash)
-                    && uf == file
-                    && body_lo <= ulo
-                    && ulo < body_hi
-                    && !strictly_inside_member(ulo, ulo)
-                {
-                    barriers_set.insert(MemberBarrier {
-                        lo: ulo,
-                        hi: ulo,
-                        kind: BarrierKind::Directive,
-                    });
-                }
-            }
         }
 
         let opening = NamespaceOpening {
-            namespace_path: ns_path,
-            is_inline,
-            open_offset,
+            namespace_path: cand.ns_path,
+            is_inline: cand.is_inline,
+            open_offset: cand.open_offset,
             body_lo,
             body_hi,
-            close_offset,
+            close_offset: cand.close_offset,
             members: members_set.into_iter().collect(),
             barriers: barriers_set.into_iter().collect(),
             has_skipped_group,
         };
-        by_file.entry(file_path).or_default().insert(open_offset, opening);
+        by_file.entry(cand.file_path).or_default().insert(cand.open_offset, opening);
     }
 
     let mut out = BTreeMap::new();
@@ -231,6 +272,104 @@ pub(super) fn collect(
         }
     }
     out
+}
+
+/// Buckets all preprocessor records in `pp` by `FileId` in one O(N) pass,
+/// retaining only files in `wanted_files`, then sorts each bucket by offset.
+fn bucket_pp_records(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    wanted_files: &HashSet<FileId>,
+) -> HashMap<FileId, FilePpRecords> {
+    let mut by_file: HashMap<FileId, FilePpRecords> = HashMap::with_capacity(wanted_files.len());
+
+    for (idx, cond) in pp.conds().iter().enumerate() {
+        if let Some((cf, clo, chi)) = directive_offsets(sm, cond.hash, cond.end)
+            && wanted_files.contains(&cf)
+        {
+            let is_skipped =
+                matches!(cond.outcome(), CondOutcome::NotTaken | CondOutcome::NotEvaluated);
+            let skipped_span = if is_skipped {
+                pp.group(sm, CondIx::from_index(idx)).and_then(|gspan| {
+                    file_span_offsets_allow_empty(sm, gspan)
+                        .and_then(|(gf, glo, ghi)| (gf == cf).then_some((glo, ghi)))
+                })
+            } else {
+                None
+            };
+            by_file.entry(cf).or_default().conds.push(CondRecord {
+                lo: clo,
+                hi: chi,
+                is_skipped,
+                skipped_span,
+            });
+        }
+    }
+
+    for inc in pp.incs() {
+        if inc.source != DefSource::File {
+            continue;
+        }
+        if let Some((inf, ilo, ihi)) = directive_offsets(sm, inc.hash, inc.end)
+            && wanted_files.contains(&inf)
+        {
+            by_file.entry(inf).or_default().incs.push((ilo, ihi));
+        }
+    }
+
+    for def in pp.defs() {
+        if def.source != DefSource::File {
+            continue;
+        }
+        if let Some((df, dlo)) = loc_offset(sm, def.hash)
+            && wanted_files.contains(&df)
+        {
+            by_file.entry(df).or_default().defs_undefs.push(dlo);
+        }
+    }
+
+    for undef in pp.undefs() {
+        if undef.source != DefSource::File {
+            continue;
+        }
+        if let Some((uf, ulo)) = loc_offset(sm, undef.hash)
+            && wanted_files.contains(&uf)
+        {
+            by_file.entry(uf).or_default().defs_undefs.push(ulo);
+        }
+    }
+
+    for bucket in by_file.values_mut() {
+        bucket.conds.sort_unstable_by_key(|c| (c.lo, c.hi));
+        bucket.incs.sort_unstable();
+        bucket.defs_undefs.sort_unstable();
+        bucket.defs_undefs.dedup();
+    }
+    by_file
+}
+
+/// Sorts spans by `(lo asc, hi desc)` and drops any span contained inside a
+/// previous span, so both `lo` and `hi` are strictly increasing.
+fn merge_non_contained_spans(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    spans.sort_unstable_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(spans.len());
+    for (lo, hi) in spans {
+        if let Some(&(_, last_hi)) = out.last()
+            && hi <= last_hi
+        {
+            continue;
+        }
+        out.push((lo, hi));
+    }
+    out
+}
+
+/// O(log M) test for whether `(lo, hi)` lies strictly inside some span
+/// `(mlo, mhi)` (`mlo < lo && hi < mhi`) in a list built by
+/// [`merge_non_contained_spans`].
+fn strictly_inside_sorted(spans: &[(u64, u64)], lo: u64, hi: u64) -> bool {
+    let idx = spans.partition_point(|&(mlo, _)| mlo < lo);
+    idx > 0 && hi < spans[idx - 1].1
 }
 
 fn member_extent(ast: &Ast, m: DeclId) -> Option<&slip_kiln::kiln::ast::decl_extents::DeclExtent> {

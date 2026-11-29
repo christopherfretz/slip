@@ -10,14 +10,15 @@ use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
-    BlockDecision, BlockDisposition, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_BLOB_FORMAT, FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FactBlob, FactRow, Facts, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
-    PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_stay_key,
+    BlockDecision, BlockDisposition, Consulted, DeclaredOnlyMember, DefinedFact, ExistingEntry,
+    ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    Facts, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    NamespaceOpening, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    normalise_signature,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -107,6 +108,41 @@ stay legacy::KeepMe
     let e = Policy::parse("stay legacy::A\nstay ::legacy::A\n").unwrap_err();
     assert_eq!(e.line, 2);
     assert!(e.message.contains("duplicate"), "{e}");
+
+    // SF6: `stay legacy::compat::*` canonicalises to `stay-namespace legacy::compat`.
+    let wild = Policy::parse("stay ::legacy::compat::*\n").unwrap();
+    let explicit = Policy::parse("stay-namespace legacy::compat\n").unwrap();
+    assert_eq!(wild, explicit);
+    // Duplicate between wildcard and stay-namespace is rejected.
+    let e = Policy::parse("stay legacy::compat::*\nstay-namespace legacy::compat\n").unwrap_err();
+    assert_eq!(e.line, 2);
+    assert!(e.message.contains("duplicate"), "{e}");
+    // Unsupported wildcards give a precise error; pointers inside signatures stay allowed.
+    let e = Policy::parse("stay legacy::Foo*\n").unwrap_err();
+    assert_eq!(e.line, 1);
+    assert!(e.message.contains("wildcard"), "{e}");
+    let e = Policy::parse("moves legacy::compat::*\n").unwrap_err();
+    assert_eq!(e.line, 1);
+    assert!(e.message.contains("wildcard"), "{e}");
+    assert!(Policy::parse("stay legacy::f(const legacy::Mine *)\n").is_ok());
+
+    // SF6: signature normalisation.
+    assert_eq!(
+        normalise_signature("legacy::hash_value(const legacy::Mine &)"),
+        normalise_signature("legacy::hash_value(const legacy::Mine&)")
+    );
+    assert_eq!(
+        normalise_signature("legacy::f( int , const  legacy::Mine * const )"),
+        normalise_signature("legacy::f(int, const legacy::Mine*const)")
+    );
+    assert_eq!(
+        normalise_signature("legacy::operator <<(Foo<Bar<int> > &)"),
+        normalise_signature("legacy::operator<<(Foo<Bar<int>>&)")
+    );
+    assert_eq!(
+        normalise_signature("legacy::operator  new(unsigned  long)"),
+        "legacy::operator new(unsigned long)"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +168,16 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             },
         ],
     };
-    let def = DefinedFact { defined: vec![d(1)], declared_only: vec![d(2)] };
+    let def = DefinedFact {
+        defined: vec![d(1)],
+        declared_only: vec![d(2)],
+        declared_only_members: vec![DeclaredOnlyMember {
+            member: d(6),
+            unit: d(1),
+            is_virtual: true,
+        }],
+    };
+    let used = UsedDeclaredOnlyFact { used: vec![d(6)], incomplete: false };
     let mem = MembersFact {
         openings: vec![NamespaceOpening {
             namespace_path: vec![b"legacy".to_vec()],
@@ -173,6 +218,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             mem.into_row(),
             pri.into_row(),
             ex.into_row(),
+            used.into_row(),
             future.clone(),
         ],
     );
@@ -186,6 +232,10 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     assert_eq!(MembersFact::from_bytes(back.row(FACT_KIND_MEMBERS).unwrap()).unwrap(), mem);
     assert_eq!(PrimariesFact::from_bytes(back.row(FACT_KIND_PRIMARIES).unwrap()).unwrap(), pri);
     assert_eq!(ExistingFact::from_bytes(back.row(FACT_KIND_EXISTING).unwrap()).unwrap(), ex);
+    assert_eq!(
+        UsedDeclaredOnlyFact::from_bytes(back.row(FACT_KIND_USED_DECLARED_ONLY).unwrap()).unwrap(),
+        used
+    );
     assert_eq!(back.row(7), Some(future.payload.as_slice()));
 }
 
@@ -227,13 +277,39 @@ fn fact_blob_and_payload_reader_guards() {
     e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(0).str("").count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
-    // DefinedFact: empty and overlapping defined/declared_only rejected.
+    // DefinedFact: empty, overlapping defined/declared_only, self-unit member rejected.
     let mut e = Encoder::new();
-    e.count(0).count(0);
+    e.count(0).count(0).count(0);
     assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.count(1).digest(&d(1)).count(1).digest(&d(1));
+    e.count(1).digest(&d(1)).count(1).digest(&d(1)).count(0);
     assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(0).count(0).count(1).digest(&d(1)).digest(&d(1)).u8(0);
+    assert_eq!(DefinedFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // UsedDeclaredOnlyFact: empty (incomplete=false), bad bool, unsorted rejected.
+    let mut e = Encoder::new();
+    e.u8(0).count(0);
+    assert_eq!(
+        UsedDeclaredOnlyFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+    let mut e = Encoder::new();
+    e.u8(2).count(0);
+    assert_eq!(
+        UsedDeclaredOnlyFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+    let mut e = Encoder::new();
+    e.u8(0).count(2).digest(&d(2)).digest(&d(1));
+    assert_eq!(
+        UsedDeclaredOnlyFact::from_bytes(e.as_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+    // Incomplete=true with empty `used` is valid!
+    let inc_only = UsedDeclaredOnlyFact { used: Vec::new(), incomplete: true };
+    assert_eq!(UsedDeclaredOnlyFact::from_bytes(&inc_only.to_bytes()).unwrap(), inc_only);
 
     // MembersFact: empty, out-of-order offsets, member outside body, unlisted BarrierKind.
     let mut e = Encoder::new();
@@ -347,6 +423,10 @@ fn shard_facts_and_consulted_round_trip_and_guards() {
 // BasisRoot (`BASI` v1) and all 4 basis parts (spec/migrate.md §5)
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "round-trip, root_digest sensitivity and reader guards for BasisRoot and parts"
+)]
 fn basis_root_and_parts_round_trip_and_guards() {
     let stay = StaySetPart {
         entries: vec![
@@ -398,6 +478,7 @@ fn basis_root_and_parts_round_trip_and_guards() {
         residents: res.content_id(),
         pins: pins.content_id(),
         files: vec![BasisFilePartRef { file: b"/src/a.h".to_vec(), part: fp.content_id() }],
+        extensions: vec![FactRow { kind: 7, payload: b"root-ext".to_vec() }],
     };
     let bytes = root.to_bytes();
     assert_eq!(BasisRoot::from_bytes(&bytes).unwrap(), root);
@@ -405,6 +486,33 @@ fn basis_root_and_parts_round_trip_and_guards() {
     let text = dump(&bytes).unwrap();
     assert_eq!(undump(&json::parse(text.as_bytes()).unwrap()).unwrap(), bytes);
     assert_eq!(content_id(&bytes).unwrap().as_bytes()[..], bytes[bytes.len() - TRAILER_LEN..]);
+
+    // SF4 + M12: changing ANY field of BasisRoot (including `extensions`) changes `root_digest()`.
+    let base_digest = root.root_digest();
+    let mut r_ext = root.clone();
+    r_ext.extensions[0].payload = b"changed".to_vec();
+    assert_ne!(r_ext.root_digest(), base_digest);
+    let mut r_no_ext = root.clone();
+    r_no_ext.extensions.clear();
+    assert_ne!(r_no_ext.root_digest(), base_digest);
+    let mut r_pins = root.clone();
+    r_pins.pins = d(0xFF);
+    assert_ne!(r_pins.root_digest(), base_digest);
+    let mut r_res = root.clone();
+    r_res.residents = d(0xFE);
+    assert_ne!(r_res.root_digest(), base_digest);
+    let mut r_stay = root.clone();
+    r_stay.stay_set = d(0xFD);
+    assert_ne!(r_stay.root_digest(), base_digest);
+    let mut r_obs = root.clone();
+    r_obs.observers.push(d(0x30));
+    assert_ne!(r_obs.root_digest(), base_digest);
+    let mut r_pol = root.clone();
+    r_pol.policy = Policy::empty();
+    assert_ne!(r_pol.root_digest(), base_digest);
+    let mut r_rule = root.clone();
+    r_rule.rule = MigrateRule::parse("legacy", "other").unwrap();
+    assert_ne!(r_rule.root_digest(), base_digest);
 
     // Reader guards on BasisRoot.
     let mut bad_obs = root.clone();
@@ -414,6 +522,17 @@ fn basis_root_and_parts_round_trip_and_guards() {
     let mut bad_files = root.clone();
     bad_files.files = vec![BasisFilePartRef { file: b"rel.h".to_vec(), part: d(1) }];
     assert!(bad_files.validate().unwrap_err().contains("sections.basis.files[0]"));
+
+    let mut bad_ext_zero = root.clone();
+    bad_ext_zero.extensions = vec![FactRow { kind: 0, payload: b"x".to_vec() }];
+    assert!(bad_ext_zero.validate().unwrap_err().contains("sections.basis.extensions[0]"));
+
+    let mut bad_ext_order = root.clone();
+    bad_ext_order.extensions = vec![
+        FactRow { kind: 8, payload: b"a".to_vec() },
+        FactRow { kind: 7, payload: b"b".to_vec() },
+    ];
+    assert!(bad_ext_order.validate().unwrap_err().contains("sections.basis.extensions[1]"));
 
     // Reader guards on StaySetPart (kept not in entries; empty reasons; unsupported format).
     let mut e = Encoder::new();
@@ -514,6 +633,7 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             BasisFilePartRef { file: b"/src/a.h".to_vec(), part: fp_a.content_id() },
             BasisFilePartRef { file: b"/src/b.h".to_vec(), part: fp_b.content_id() },
         ],
+        extensions: vec![FactRow { kind: 11, payload: b"root_ok".to_vec() }],
     };
 
     let loader = CountingLoader { parts: &parts, loaded: std::cell::RefCell::new(Vec::new()) };
@@ -532,6 +652,8 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
     assert!(lookup.block_decision(b"/src/a.h", 999).unwrap().is_none());
     assert_eq!(lookup.file_extension(b"/src/a.h", 7).unwrap().as_deref(), Some(b"ok".as_slice()));
     assert!(lookup.file_extension(b"/src/a.h", 8).unwrap().is_none());
+    assert_eq!(lookup.root_extension(11), Some(b"root_ok".as_slice()));
+    assert!(lookup.root_extension(12).is_none());
 
     // Only `/src/a.h` was loaded — `/src/b.h` was NEVER touched!
     assert_eq!(lookup.loaded_files(), vec![b"/src/a.h".as_slice()]);
@@ -552,6 +674,8 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
         consult_block_key(b"/src/a.h", 999),
         consult_file_ext_key(b"/src/a.h", 7),
         consult_file_ext_key(b"/src/a.h", 8),
+        consult_root_ext_key(11),
+        consult_root_ext_key(12),
     ] {
         assert!(
             consulted.keys.binary_search(&expected).is_ok(),

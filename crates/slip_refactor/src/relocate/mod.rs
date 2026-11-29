@@ -14,18 +14,19 @@ mod primaries;
 use std::collections::{BTreeMap, HashMap};
 
 use slip_digest::query::Keys;
+use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::{Conditional, IncOutcome};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
-use slip_model::keys::KeyKind;
+use slip_model::keys::RuleTable;
 use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule};
-use slip_model::transform::{Ownership, is_file_path};
+use slip_model::transform::{FileClass, Ownership, is_file_path};
 
 /// Sink for publishing content-addressed [`FactBlob`]s.
 ///
@@ -60,18 +61,35 @@ pub struct ObserverFacts {
     pub blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)>,
 }
 
-/// Extracts all six raw facts (`ownership`, `defined`, `members`, `primaries`,
-/// `existing`, and the observer fact) from one parsed translation unit.
+/// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
+/// ownership lists required by [`extract_facts_from_digest`].
+pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> Options<'a> {
+    Options {
+        rules,
+        read_only: ReadOnly::files(ro_files),
+        existing: &[],
+        existing_local: &[],
+        detail: Detail::None,
+        names: false,
+        rule_use: true,
+    }
+}
+
+/// Extracts all raw facts (`ownership`, `defined`, `used_declared_only`,
+/// `members`, `primaries`, `existing`, and the observer fact) from one parsed
+/// translation unit, **reusing** the `slip_digest::Output` already computed
+/// by the map job's digest walk (MF2: no second `slip_digest::digest` pass).
 ///
-/// Pure function of `(unit, rule, ownership)`: takes no stay set, policy,
-/// basis or other observer (`WP-175` decision 1).
+/// Pure function of `(unit, digest_out, rule, ownership)`: takes no stay set,
+/// policy, basis or other observer (`WP-175` decision 1).
 ///
 /// # Errors
 ///
 /// Returns `Err` if `rule` is invalid or if the unit was not parsed with
 /// declaration extents (`ParseOptions::written`).
-pub fn extract_facts(
+pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
+    digest_out: &slip_digest::Output,
     rule: &MigrateRule,
     ownership: &Ownership,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
@@ -81,17 +99,21 @@ pub fn extract_facts(
         return Err("extract_facts requires a unit parsed with ParseOptions::written".to_owned());
     }
 
+    let pp_complete = is_pp_complete(unit);
+    let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
     let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
-    let mut keys = Keys::new(&input);
+    let mut keys = Keys::with_read_only(&input, ReadOnly::files(&ro_files));
 
-    // Collect pre-image entity metadata (key -> (KeyKind, namespace_path)) once.
-    let entity_meta = collect_entity_meta(unit.ast(), &mut keys);
+    let mut ns_cache = NsCache::new(rule);
+    let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let own_rows = ownership::collect(unit, &input, rule, ownership, &entity_meta, subject_path)?;
-    let def_rows = defined::collect(unit, rule, &mut keys, subject_path);
-    let mem_rows = members::collect(unit, rule, ownership, &mut keys, subject_path);
-    let pri_rows = primaries::collect(unit, rule, &mut keys, subject_path);
-    let ex_rows = existing::collect(unit, rule, &mut keys, subject_path);
+    let own_rows =
+        ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let (def_rows, used_rows) =
+        defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
+    let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -110,6 +132,9 @@ pub fn extract_facts(
     for (file, fact) in ex_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
+    for (file, fact) in used_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
 
     let mut blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)> = BTreeMap::new();
     for (file, mut rows) in by_file {
@@ -124,8 +149,36 @@ pub fn extract_facts(
         blobs.insert(id, (blob, bytes));
     }
 
-    let pp_complete = is_pp_complete(unit);
     Ok(ObserverFacts { rule: rule.clone(), pp_complete, blobs })
+}
+
+/// Convenience wrapper over [`extract_facts_from_digest`] for callers that do
+/// not already hold the unit's [`slip_digest::Output`]: runs `slip_digest::digest`
+/// once under `rule` and `ownership`, then extracts all raw facts.
+///
+/// Map jobs that already run `slip_digest::digest` should call
+/// [`extract_facts_from_digest`] directly to avoid a second digest walk.
+///
+/// # Errors
+///
+/// Same as [`extract_facts_from_digest`], plus rule-table construction errors.
+pub fn extract_facts(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+) -> Result<ObserverFacts, String> {
+    rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
+    if !unit.ast().decl_extents.is_on() {
+        return Err("extract_facts requires a unit parsed with ParseOptions::written".to_owned());
+    }
+    let key_rule = rule.to_key_rule();
+    let rules = RuleTable::new(vec![key_rule]).map_err(|e| format!("rule table: {e}"))?;
+    let ro_files = ReadOnlyFiles::new(Some(ownership), unit.sm(), subject_path);
+    let input = slip_digest::Input { ast: unit.ast(), sm: unit.sm(), subject_path };
+    let options = digest_options(&rules, &ro_files);
+    let out = slip_digest::digest(&input, &options);
+    extract_facts_from_digest(unit, &out, rule, ownership, subject_path)
 }
 
 /// Publishes each distinct [`FactBlob`] of `facts` to `sink`, skipping any
@@ -144,7 +197,7 @@ pub fn publish_facts(facts: &ObserverFacts, sink: &mut dyn BlobSink) -> Result<F
 }
 
 /// Whether preprocessing of `unit` completed cleanly.
-fn is_pp_complete(unit: &Unit<'_>) -> bool {
+pub(super) fn is_pp_complete(unit: &Unit<'_>) -> bool {
     if unit.errors() > 0 {
         return false;
     }
@@ -165,103 +218,219 @@ fn is_pp_complete(unit: &Unit<'_>) -> bool {
 }
 
 // ---------------------------------------------------------------------------
+// Per-TU caches (MF2: O(1) namespace-path & file-ownership lookups)
+
+/// Cached classification of one `Namespace` declaration.
+pub(super) struct NsInfo {
+    /// Full canonical path if no enclosing namespace is anonymous; `None` if anonymous.
+    pub canonical_path: Option<Vec<Vec<u8>>>,
+    /// `true` iff `canonical_path` starts with `rule.from`.
+    pub under_from: bool,
+    /// `true` iff the named-namespace prefix (ignoring anonymous namespaces) starts with `rule.to`.
+    pub under_to: bool,
+}
+
+/// Memoises namespace-path classification per `DeclKind::Namespace` `DeclId`
+/// so declarations in system headers (`std`, `__gnu_cxx`, …) are rejected in
+/// O(1) with zero string/vector allocations.
+pub(super) struct NsCache<'a> {
+    rule: &'a MigrateRule,
+    by_ns: HashMap<DeclId, NsInfo>,
+}
+
+impl<'a> NsCache<'a> {
+    pub(super) fn new(rule: &'a MigrateRule) -> Self {
+        NsCache { rule, by_ns: HashMap::new() }
+    }
+
+    /// Finds the innermost `DeclKind::Namespace` at or enclosing `d`, if any.
+    fn nearest_ns(ast: &Ast, d: DeclId) -> Option<DeclId> {
+        let mut cur = Some(d);
+        for _ in 0..256 {
+            let x = cur?;
+            let node = ast.decls.get(x);
+            match node.kind() {
+                DeclKind::Namespace => return Some(x),
+                DeclKind::TranslationUnit => return None,
+                _ => cur = node.ctx(),
+            }
+        }
+        None
+    }
+
+    fn info_of_ns(&mut self, ast: &Ast, ns: DeclId) -> &NsInfo {
+        if !self.by_ns.contains_key(&ns) {
+            let mut canonical_parts: Vec<Vec<u8>> = Vec::new();
+            let mut named_parts: Vec<Vec<u8>> = Vec::new();
+            let mut has_anon = false;
+            let mut cur = Some(ns);
+            for _ in 0..256 {
+                let Some(x) = cur else { break };
+                let node = ast.decls.get(x);
+                match node.kind() {
+                    DeclKind::TranslationUnit => break,
+                    DeclKind::Namespace => {
+                        let is_anon = ast
+                            .decls
+                            .namespace(x)
+                            .is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0);
+                        if is_anon || node.name().is_empty() {
+                            has_anon = true;
+                        } else {
+                            let mut s = String::new();
+                            ast.write_decl_name(x, false, &mut s);
+                            if s.is_empty() {
+                                has_anon = true;
+                            } else {
+                                let b = s.into_bytes();
+                                if !has_anon {
+                                    canonical_parts.push(b.clone());
+                                }
+                                named_parts.push(b);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                cur = node.ctx();
+            }
+            canonical_parts.reverse();
+            named_parts.reverse();
+            let canonical_path = (!has_anon).then_some(canonical_parts);
+            let under_from =
+                canonical_path.as_ref().is_some_and(|p| p.starts_with(&self.rule.from));
+            let under_to = named_parts.starts_with(&self.rule.to);
+            self.by_ns.insert(ns, NsInfo { canonical_path, under_from, under_to });
+        }
+        self.by_ns.get(&ns).expect("just inserted")
+    }
+
+    /// O(1) amortised check: whether `d` lies in a named namespace under `rule.from`.
+    pub(super) fn under_from(&mut self, ast: &Ast, d: DeclId) -> bool {
+        let Some(ns) = Self::nearest_ns(ast, d) else { return false };
+        self.info_of_ns(ast, ns).under_from
+    }
+
+    /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
+    /// an anonymous namespace beneath `rule.to`, for local residents).
+    pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
+        let Some(ns) = Self::nearest_ns(ast, d) else { return false };
+        self.info_of_ns(ast, ns).under_to
+    }
+
+    /// Returns the canonical namespace path enclosing `d` (outermost first), or
+    /// `None` if `d` is inside an anonymous namespace.
+    pub(super) fn canonical_path(&mut self, ast: &Ast, d: DeclId) -> Option<Vec<Vec<u8>>> {
+        let Some(ns) = Self::nearest_ns(ast, d) else { return Some(Vec::new()) };
+        self.info_of_ns(ast, ns).canonical_path.clone()
+    }
+}
+
+/// Memoises subject path and [`FileClass`] per [`FileId`] (MF2).
+pub(super) struct FileCache<'a> {
+    ownership: &'a Ownership,
+    subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
+    entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
+}
+
+impl<'a> FileCache<'a> {
+    pub(super) fn new(
+        ownership: &'a Ownership,
+        subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
+    ) -> Self {
+        FileCache { ownership, subject_path, entries: HashMap::new() }
+    }
+
+    fn get(&mut self, file: FileId) -> &(Option<Vec<u8>>, FileClass) {
+        self.entries.entry(file).or_insert_with(|| {
+            let path = (self.subject_path)(file);
+            if is_file_path(&path) {
+                let class = self.ownership.class(&path);
+                (Some(path), class)
+            } else {
+                (None, FileClass::ReadOnly)
+            }
+        })
+    }
+
+    /// Canonical file path of `file`, or `None` if not a file path.
+    pub(super) fn path(&mut self, file: FileId) -> Option<&[u8]> {
+        self.get(file).0.as_deref()
+    }
+
+    /// Ownership [`FileClass`] of `file`.
+    pub(super) fn class(&mut self, file: FileId) -> FileClass {
+        self.get(file).1
+    }
+
+    /// Whether `file` is owned (`FileClass::Owned`).
+    pub(super) fn is_owned(&mut self, file: FileId) -> bool {
+        self.class(file) == FileClass::Owned
+    }
+
+    /// Canonical file path and [`FileClass`] of `loc` (expansion location).
+    pub(super) fn loc_file(
+        &mut self,
+        sm: &SourceManager,
+        loc: Loc,
+    ) -> Option<(Vec<u8>, FileClass)> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let (file, _) = sm.offset_of(exp)?;
+        let (path_opt, class) = self.get(file);
+        Some((path_opt.clone()?, *class))
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Shared AST helpers
 
-pub(super) struct EntityMeta {
-    pub kind: KeyKind,
-    pub namespace_path: Vec<Vec<u8>>,
-}
-
-fn collect_entity_meta(ast: &Ast, keys: &mut Keys<'_>) -> HashMap<Digest, EntityMeta> {
-    let mut out = HashMap::new();
-    for d in ast.decls.ids() {
-        let e = keys.entity(d);
-        if let Ok(key) = keys.key(e) {
-            let id = key.id();
-            out.entry(id).or_insert_with(|| {
-                let ns = enclosing_namespace_path(ast, e).unwrap_or_default();
-                EntityMeta { kind: key.kind, namespace_path: ns }
-            });
-        }
-    }
-    out
-}
-
-/// Returns the canonical namespace path enclosing `d` (outermost first), or
-/// `None` if `d` is inside an anonymous namespace. For a `Namespace` decl
-/// itself, returns its own full namespace path (including its name).
-pub(super) fn enclosing_namespace_path(ast: &Ast, d: DeclId) -> Option<Vec<Vec<u8>>> {
-    let mut parts: Vec<Vec<u8>> = Vec::new();
-    let mut cur = Some(d);
+/// Returns the enclosing namespace-scope unit entity (`09` §2) for declaration
+/// `d`: walks up the semantic parent chain (`Decl::ctx()`) through enclosing
+/// classes, enums and nested scopes until the semantic parent is a `Namespace`
+/// or `TranslationUnit` (treating transparent `LinkageSpec` / `Export` wrappers
+/// at namespace scope as transparent).
+///
+/// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
+pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
+    let mut cur = keys.entity(d);
     for _ in 0..256 {
-        let Some(x) = cur else { break };
-        let node = ast.decls.get(x);
-        match node.kind() {
-            DeclKind::TranslationUnit => break,
-            DeclKind::Namespace => {
-                if ast.decls.namespace(x).is_some_and(|ns| ns.flags & 2 != 0) {
-                    return None;
-                }
-                let name = node.name();
-                if name.is_empty() {
-                    return None;
-                }
-                let mut s = String::new();
-                ast.write_decl_name(x, false, &mut s);
-                if s.is_empty() {
-                    return None;
-                }
-                parts.push(s.into_bytes());
-            }
-            _ => {}
-        }
-        cur = node.ctx();
-    }
-    parts.reverse();
-    Some(parts)
-}
-
-/// Returns the enclosing namespace path of `d` even when `d` is inside an
-/// anonymous namespace (used for `existing` local entities under `--to`).
-pub(super) fn enclosing_named_namespace_prefix(ast: &Ast, d: DeclId) -> Vec<Vec<u8>> {
-    let mut parts: Vec<Vec<u8>> = Vec::new();
-    let mut cur = Some(d);
-    for _ in 0..256 {
-        let Some(x) = cur else { break };
-        let node = ast.decls.get(x);
-        match node.kind() {
-            DeclKind::TranslationUnit => break,
-            DeclKind::Namespace => {
-                let is_anon = ast.decls.namespace(x).is_some_and(|ns| ns.flags & 2 != 0);
-                if !is_anon && !node.name().is_empty() {
-                    let mut s = String::new();
-                    ast.write_decl_name(x, false, &mut s);
-                    if !s.is_empty() {
-                        parts.push(s.into_bytes());
+        let Some(parent) = ast.decls.get(cur).ctx() else {
+            return cur;
+        };
+        let parent_ent = keys.entity(parent);
+        match ast.decls.get(parent_ent).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => return cur,
+            DeclKind::LinkageSpec | DeclKind::Export => {
+                // Transparent iff the linkage spec itself sits at namespace/TU scope.
+                let mut check = ast.decls.get(parent_ent).ctx();
+                let mut at_ns_scope = false;
+                for _ in 0..64 {
+                    let Some(p) = check else { break };
+                    match ast.decls.get(p).kind() {
+                        DeclKind::Namespace | DeclKind::TranslationUnit => {
+                            at_ns_scope = true;
+                            break;
+                        }
+                        DeclKind::LinkageSpec | DeclKind::Export => {
+                            check = ast.decls.get(p).ctx();
+                        }
+                        _ => break,
                     }
                 }
+                if at_ns_scope {
+                    return cur;
+                }
+                cur = parent_ent;
             }
-            _ => {}
+            _ => {
+                cur = parent_ent;
+            }
         }
-        cur = node.ctx();
     }
-    parts.reverse();
-    parts
-}
-
-/// Canonical file path of `loc` (expansion location), or `None` if not a file.
-pub(super) fn file_path_of_loc(
-    sm: &SourceManager,
-    loc: Loc,
-    subject_path: &dyn Fn(FileId) -> Vec<u8>,
-) -> Option<Vec<u8>> {
-    if !loc.is_valid() {
-        return None;
-    }
-    let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-    let (file, _) = sm.offset_of(exp)?;
-    let path = subject_path(file);
-    is_file_path(&path).then_some(path)
+    cur
 }
 
 /// True if `d` is an implicit or invalid declaration that should be skipped.

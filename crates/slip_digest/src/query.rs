@@ -123,6 +123,15 @@ impl<'a> Keys<'a> {
         Keys::with_rules(input, &NO_RULES, crate::ReadOnly::EVERY_FILE, &[], &[])
     }
 
+    /// The keys of `input` in the pre-image's key space (no rules), with
+    /// `read_only` files supplied so [`Keys::owned`] can answer `spec/verify.md`
+    /// §2.1 ownership queries directly. Runs nothing.
+    pub fn with_read_only(input: &'a Input<'a>, read_only: crate::ReadOnly<'a>) -> Keys<'a> {
+        let mut keys = Keys::with_rules(input, &NO_RULES, read_only, &[], &[]);
+        keys.w.owned_state.query = true;
+        keys
+    }
+
     /// The same over a post-image, with the Slip run's rules: the keys
     /// are then mapped, in the pre-image's key space (`spec/verify.md`
     /// §2.1). Runs nothing.
@@ -167,6 +176,21 @@ impl<'a> Keys<'a> {
     /// template the template.
     pub fn entity(&self, d: DeclId) -> DeclId {
         self.w.entity(d)
+    }
+
+    /// Whether `d`'s entity is owned under `read_only` (`spec/verify.md` §2.1,
+    /// `Walk::owned`). Only valid on a `Keys` built with [`Keys::with_read_only`]
+    /// or non-empty rules.
+    pub fn owned(&mut self, d: DeclId) -> bool {
+        self.w.owned(d)
+    }
+
+    /// Whether non-namespace entity `e` of key kind `kind` is program-wide
+    /// (`spec/verify.md` §2.1, WP-144), evaluated on `Walk::representative(e)`
+    /// exactly as the digest walk does.
+    pub fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
+        let e = self.w.entity(e);
+        self.w.is_program_wide(e, kind)
     }
 
     /// The entity that is the digest unit holding the declaration `d`

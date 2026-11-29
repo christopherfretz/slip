@@ -32,6 +32,8 @@ pub const CONSULT_PIN_TAG: &str = "slip.migrate.consult.pin.v1";
 pub const CONSULT_BLOCK_TAG: &str = "slip.migrate.consult.block.v1";
 /// Tag of a consulted per-file extension entry digest.
 pub const CONSULT_FILE_EXT_TAG: &str = "slip.migrate.consult.file_ext.v1";
+/// Tag of a consulted root-level extension entry digest.
+pub const CONSULT_ROOT_EXT_TAG: &str = "slip.migrate.consult.root_ext.v1";
 
 // ---------------------------------------------------------------------------
 // Fact blob format and built-in fact kinds (spec/migrate.md §2)
@@ -51,6 +53,8 @@ pub const FACT_KIND_MEMBERS: u64 = 3;
 pub const FACT_KIND_PRIMARIES: u64 = 4;
 /// Built-in fact kind 5: entities already declared under `--to` (residents).
 pub const FACT_KIND_EXISTING: u64 = 5;
+/// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
+pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -331,17 +335,33 @@ impl Policy {
                     message: "policy target contains a control character".to_owned(),
                 });
             }
-            let canonical_target = if kind == PolicyKind::StayNamespace {
-                let path = parse_namespace_path(target)
-                    .map_err(|e| PolicyParseError { line: line_no, message: e })?;
-                MigrateRule::format_path(&path)
-            } else {
-                target.to_owned()
-            };
+            let (kind, canonical_target) =
+                if kind == PolicyKind::Stay && !target.contains('(') && target.ends_with("::*") {
+                    let ns_part = &target[..target.len() - 3];
+                    let path = parse_namespace_path(ns_part)
+                        .map_err(|e| PolicyParseError { line: line_no, message: e })?;
+                    (PolicyKind::StayNamespace, MigrateRule::format_path(&path))
+                } else if !target.contains('(') && target.contains('*') {
+                    return Err(PolicyParseError {
+                        line: line_no,
+                        message: "wildcard `*` is only supported as `stay <namespace>::*`"
+                            .to_owned(),
+                    });
+                } else if kind == PolicyKind::StayNamespace {
+                    let path = parse_namespace_path(target)
+                        .map_err(|e| PolicyParseError { line: line_no, message: e })?;
+                    (kind, MigrateRule::format_path(&path))
+                } else {
+                    (kind, target.to_owned())
+                };
             if !seen.insert((kind, canonical_target.clone())) {
                 return Err(PolicyParseError {
                     line: line_no,
-                    message: format!("duplicate policy entry `{directive} {canonical_target}`"),
+                    message: format!(
+                        "duplicate policy entry `{} {}`",
+                        kind.directive(),
+                        canonical_target
+                    ),
                 });
             }
             entries.push(PolicyEntry { kind, target: canonical_target });
@@ -394,6 +414,78 @@ impl Policy {
         }
         Ok(Policy { entries })
     }
+}
+
+/// Normalises whitespace in a C++ entity name or function signature so
+/// equivalent spellings compare equal (e.g. `const legacy::Mine &` and
+/// `const legacy::Mine&`, `Foo<Bar<int> >` and `Foo<Bar<int>>`,
+/// `operator <<(int)` and `operator<<(int)`).
+pub fn normalise_signature(text: &str) -> String {
+    let trimmed = text.trim();
+    let stripped = trimmed.strip_prefix("::").unwrap_or(trimmed);
+    let bytes = stripped.as_bytes();
+    let mut out = String::with_capacity(bytes.len());
+    let mut i = 0usize;
+    let mut prev_word = false;
+
+    while i < bytes.len() {
+        if bytes[i].is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        let is_word = bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_';
+        if is_word {
+            if prev_word {
+                out.push(' ');
+            }
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.push_str(&stripped[start..i]);
+            prev_word = true;
+            continue;
+        }
+        // Multi-character C++ punctuators/operators so adjacent punctuation stays intact.
+        let step = if bytes[i..].starts_with(b"<=>")
+            || bytes[i..].starts_with(b"->*")
+            || bytes[i..].starts_with(b"<<=")
+            || bytes[i..].starts_with(b">>=")
+            || bytes[i..].starts_with(b"...")
+        {
+            3
+        } else if bytes[i..].starts_with(b"::")
+            || bytes[i..].starts_with(b"&&")
+            || bytes[i..].starts_with(b"||")
+            || bytes[i..].starts_with(b"==")
+            || bytes[i..].starts_with(b"!=")
+            || bytes[i..].starts_with(b"<=")
+            || bytes[i..].starts_with(b">=")
+            || bytes[i..].starts_with(b"<<")
+            || bytes[i..].starts_with(b">>")
+            || bytes[i..].starts_with(b"->")
+            || bytes[i..].starts_with(b".*")
+            || bytes[i..].starts_with(b"++")
+            || bytes[i..].starts_with(b"--")
+            || bytes[i..].starts_with(b"+=")
+            || bytes[i..].starts_with(b"-=")
+            || bytes[i..].starts_with(b"*=")
+            || bytes[i..].starts_with(b"/=")
+            || bytes[i..].starts_with(b"%=")
+            || bytes[i..].starts_with(b"&=")
+            || bytes[i..].starts_with(b"|=")
+            || bytes[i..].starts_with(b"^=")
+        {
+            2
+        } else {
+            // Advance by one UTF-8 scalar value.
+            stripped[i..].chars().next().map_or(1, char::len_utf8)
+        };
+        out.push_str(&stripped[i..i + step]);
+        i += step;
+        prev_word = false;
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -550,7 +642,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_EXISTING => {
             ExistingFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`kind >= 6`) are admitted without error
+        FACT_KIND_USED_DECLARED_ONLY => {
+            UsedDeclaredOnlyFact::from_bytes(payload)?;
+        }
+        // Unknown future fact kinds (`kind >= 7`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -676,21 +771,42 @@ impl OwnershipFact {
 // ---------------------------------------------------------------------------
 // Fact kind 2: DefinedFact
 
+/// One declared-only class member observed in an owned file (`09` §4 S2).
+///
+/// A class member is not a unit: S2 on `member` holds its enclosing
+/// namespace-scope class `unit` iff `is_virtual` is true or some observer
+/// uses `member` (or has an incomplete use record).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DeclaredOnlyMember {
+    /// Pre-image `KeyId` of the class member (method, ctor, dtor, conversion or static var).
+    pub member: Digest,
+    /// Pre-image `KeyId` of its enclosing namespace-scope class unit (`09` §2).
+    pub unit: Digest,
+    /// `true` iff the member is virtual (explicitly or overriding a base virtual).
+    pub is_virtual: bool,
+}
+
 /// Built-in fact kind 2 (`FACT_KIND_DEFINED`): definitions and non-defining
-/// declarations observed in a file (S2).
+/// declarations observed in an owned file (S2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DefinedFact {
-    /// Strictly ascending keys defined in this file.
+    /// Strictly ascending keys defined in this file (namespace-scope entities and class members).
     pub defined: Vec<Digest>,
-    /// Strictly ascending keys declared without definition in this file;
+    /// Strictly ascending namespace-scope keys declared without definition in this file;
     /// disjoint from `defined`.
     pub declared_only: Vec<Digest>,
+    /// Strictly ascending by `member` declared-only class members in this file;
+    /// `member` disjoint from `defined` and `declared_only`, and `member != unit`.
+    pub declared_only_members: Vec<DeclaredOnlyMember>,
 }
 
 impl DefinedFact {
     /// Checks invariants.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.defined.is_empty() && self.declared_only.is_empty() {
+        if self.defined.is_empty()
+            && self.declared_only.is_empty()
+            && self.declared_only_members.is_empty()
+        {
             return Err("DefinedFact is empty");
         }
         if self.defined.windows(2).any(|w| w[0] >= w[1]) {
@@ -701,6 +817,21 @@ impl DefinedFact {
         }
         if self.declared_only.iter().any(|k| self.defined.binary_search(k).is_ok()) {
             return Err("DefinedFact defined and declared_only are not disjoint");
+        }
+        for (i, m) in self.declared_only_members.iter().enumerate() {
+            if m.member == m.unit {
+                return Err("DeclaredOnlyMember member equals unit");
+            }
+            if i > 0 && self.declared_only_members[i - 1].member >= m.member {
+                return Err(
+                    "DefinedFact declared_only_members is not strictly ascending by member",
+                );
+            }
+            if self.defined.binary_search(&m.member).is_ok()
+                || self.declared_only.binary_search(&m.member).is_ok()
+            {
+                return Err("DefinedFact declared_only_members overlaps defined or declared_only");
+            }
         }
         Ok(())
     }
@@ -716,6 +847,10 @@ impl DefinedFact {
         e.count(self.declared_only.len());
         for k in &self.declared_only {
             e.digest(k);
+        }
+        e.count(self.declared_only_members.len());
+        for m in &self.declared_only_members {
+            e.digest(&m.member).digest(&m.unit).u8(u8::from(m.is_virtual));
         }
         e.into_bytes()
     }
@@ -749,11 +884,42 @@ impl DefinedFact {
             }
             declared_only.push(k);
         }
+        let dm = d.count()?;
+        let mut declared_only_members: Vec<DeclaredOnlyMember> = Vec::with_capacity(dm.min(1024));
+        for i in 0..dm {
+            let at = d.offset();
+            let member = d.digest()?;
+            let unit = d.digest()?;
+            let virt_at = d.offset();
+            let is_virtual = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(malformed(virt_at, "boolean byte is not 0 or 1")),
+            };
+            if member == unit {
+                return Err(malformed(at, "DeclaredOnlyMember member equals unit"));
+            }
+            if i > 0 && declared_only_members[i - 1].member >= member {
+                return Err(malformed(
+                    at,
+                    "DefinedFact declared_only_members is not strictly ascending by member",
+                ));
+            }
+            if defined.binary_search(&member).is_ok()
+                || declared_only.binary_search(&member).is_ok()
+            {
+                return Err(malformed(
+                    at,
+                    "DefinedFact declared_only_members overlaps defined or declared_only",
+                ));
+            }
+            declared_only_members.push(DeclaredOnlyMember { member, unit, is_virtual });
+        }
         d.finish()?;
-        if defined.is_empty() && declared_only.is_empty() {
+        if defined.is_empty() && declared_only.is_empty() && declared_only_members.is_empty() {
             return Err(malformed(0, "DefinedFact is empty"));
         }
-        Ok(DefinedFact { defined, declared_only })
+        Ok(DefinedFact { defined, declared_only, declared_only_members })
     }
 
     /// Wraps as a [`FactRow`].
@@ -1244,6 +1410,75 @@ impl ExistingFact {
 }
 
 // ---------------------------------------------------------------------------
+// Fact kind 6: UsedDeclaredOnlyFact (`09` §4 S2, SF2)
+
+/// Built-in fact kind 6 (`FACT_KIND_USED_DECLARED_ONLY`): declared-only class
+/// members used (or whose use record is incomplete) in a file/TU (`09` §4 S2).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct UsedDeclaredOnlyFact {
+    /// Strictly ascending pre-image `KeyId`s of declared-only class members used.
+    pub used: Vec<Digest>,
+    /// `true` iff this file's use record is incomplete (counts as using every
+    /// declared-only member).
+    pub incomplete: bool,
+}
+
+impl UsedDeclaredOnlyFact {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.used.is_empty() && !self.incomplete {
+            return Err("UsedDeclaredOnlyFact is empty");
+        }
+        if self.used.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("UsedDeclaredOnlyFact used is not strictly ascending");
+        }
+        Ok(())
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.u8(u8::from(self.incomplete)).count(self.used.len());
+        for k in &self.used {
+            e.digest(k);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<UsedDeclaredOnlyFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let inc_at = d.offset();
+        let incomplete = match d.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(malformed(inc_at, "boolean byte is not 0 or 1")),
+        };
+        let n = d.count()?;
+        let mut used = Vec::with_capacity(n.min(1024));
+        for i in 0..n {
+            let at = d.offset();
+            let k = d.digest()?;
+            if i > 0 && used[i - 1] >= k {
+                return Err(malformed(at, "UsedDeclaredOnlyFact used is not strictly ascending"));
+            }
+            used.push(k);
+        }
+        d.finish()?;
+        if used.is_empty() && !incomplete {
+            return Err(malformed(0, "UsedDeclaredOnlyFact is empty"));
+        }
+        Ok(UsedDeclaredOnlyFact { used, incomplete })
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_USED_DECLARED_ONLY, payload: self.to_bytes() }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Shard section 40 (`facts`) and section 41 (`consulted`)
 
 /// Section 40 (`facts`) of a map shard (`spec/migrate.md` §3, `spec/model.md` §8):
@@ -1299,10 +1534,13 @@ pub struct BasisRoot {
     /// One entry per owned file with a non-empty [`FileBasisPart`],
     /// strictly ascending by `file`.
     pub files: Vec<BasisFilePartRef>,
+    /// Root-level extension rows from pluggable fold rules, strictly ascending by
+    /// `kind` (`>= 1`), covered by [`BasisRoot::root_digest`].
+    pub extensions: Vec<FactRow>,
 }
 
 impl BasisRoot {
-    /// `H("slip.migrate.basis.v1", encode(rule, policy, observers, parts))`.
+    /// `H("slip.migrate.basis.v1", encode(rule, policy, observers, parts, extensions))`.
     pub fn root_digest(&self) -> Digest {
         let mut e = Encoder::new();
         self.rule.encode(&mut e);
@@ -1315,6 +1553,10 @@ impl BasisRoot {
         for f in &self.files {
             e.bytes(&f.file).digest(&f.part);
         }
+        e.count(self.extensions.len());
+        for ext in &self.extensions {
+            e.uv(ext.kind).bytes(&ext.payload);
+        }
         tagged_digest(MIGRATE_BASIS_TAG, e.as_bytes())
     }
 
@@ -1324,6 +1566,14 @@ impl BasisRoot {
             .binary_search_by(|r| r.file.as_slice().cmp(file))
             .ok()
             .map(|i| self.files[i].part)
+    }
+
+    /// Looks up a root-level extension row by `kind`, if any.
+    pub fn extension(&self, kind: u64) -> Option<&[u8]> {
+        self.extensions
+            .binary_search_by_key(&kind, |r| r.kind)
+            .ok()
+            .map(|i| self.extensions[i].payload.as_slice())
     }
 }
 
@@ -1949,6 +2199,13 @@ pub fn consult_file_ext_key(file: &[u8], kind: u64) -> Digest {
     tagged_digest(CONSULT_FILE_EXT_TAG, e.as_bytes())
 }
 
+/// Consulted-entry digest for a root-level extension lookup of `kind`.
+pub fn consult_root_ext_key(kind: u64) -> Digest {
+    let mut e = Encoder::new();
+    e.uv(kind);
+    tagged_digest(CONSULT_ROOT_EXT_TAG, e.as_bytes())
+}
+
 /// Loader of content-addressed basis part blobs.
 pub trait BasisPartLoader {
     /// Returns the raw bytes of the basis part named by `digest`, verifying
@@ -2116,6 +2373,12 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
     pub fn file_extension(&mut self, file: &[u8], kind: u64) -> Result<Option<Vec<u8>>, String> {
         self.consulted.insert(consult_file_ext_key(file, kind));
         Ok(self.file_part(file)?.and_then(|p| p.extension(kind).map(<[u8]>::to_vec)))
+    }
+
+    /// Queries root-level extension row `kind` of the basis; records negative lookups too.
+    pub fn root_extension(&mut self, kind: u64) -> Option<&'a [u8]> {
+        self.consulted.insert(consult_root_ext_key(kind));
+        self.root.extension(kind)
     }
 
     /// Returns the paths of files whose `FileBasisPart` was actually loaded.

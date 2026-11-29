@@ -16,7 +16,10 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
 use slip_reduce::Shards;
 use slip_reduce::fold::{FoldError, FoldOptions, FoldOutput, fold};
-use slip_refactor::relocate::{BlobSink, ObserverFacts, extract_facts, publish_facts};
+use slip_refactor::relocate::{
+    BlobSink, ObserverFacts, digest_options, extract_facts, extract_facts_from_digest,
+    publish_facts,
+};
 
 fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
@@ -573,4 +576,482 @@ fn facts_blob_written_once() {
     // Fold reads the shared blob once across all 3 observers.
     let out = fx.fold_default();
     assert!(out.total_blob_refs > out.distinct_blobs);
+}
+
+// ---------------------------------------------------------------------------
+// FR1 B1: `fold-members-nested-stayer`
+
+#[test]
+fn fold_members_nested_stayer() {
+    let h_src = "\
+namespace legacy {
+  namespace a {
+    struct Dep;
+  }
+  struct Mine {};
+}
+";
+    let fx = Fixture::build(
+        "fold_mem_nested_stayer",
+        &[
+            ("dep/dep.h", "namespace legacy { namespace a { struct Dep {}; } }\n"),
+            ("h.h", h_src),
+            ("a.cpp", "#include \"dep.h\"\n#include \"h.h\"\n"),
+            ("b.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let dep_key = fx.key_named("legacy::a::Dep");
+    let mine_key = fx.key_named("legacy::Mine");
+    assert!(out.stay_set.contains(&dep_key));
+    assert!(!out.stay_set.contains(&mine_key));
+
+    let part = out.file_parts.get(&fx.path("h.h")).expect("file basis part for h.h");
+    assert_eq!(part.blocks.len(), 2, "expected outer `legacy` and inner `a` openings");
+    // Outer opening (`namespace legacy`) contains nested stayer `Dep` + mover `Mine` -> Mixed!
+    // (Must NOT fold to AllMovers, which would move Dep into `acme::a`!)
+    assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(
+        part.blocks[0].runs.is_empty(),
+        "outer opening has no direct stayers; runs belong at innermost level"
+    );
+    // Inner opening (`namespace a`) sits inside a Mixed outer opening and holds `Dep` -> Mixed,
+    // with the stayer run written at the innermost level!
+    assert_eq!(part.blocks[1].disposition, BlockDisposition::Mixed);
+    assert_eq!(part.blocks[1].runs.len(), 1);
+    assert_eq!(part.blocks[1].runs[0].keys, vec![dep_key]);
+    let run_slice = &h_src[part.blocks[1].runs[0].lo as usize..part.blocks[1].runs[0].hi as usize];
+    assert_eq!(run_slice, "struct Dep;");
+
+    // Also verify all-stayers nested openings (no movers, no skipped group) stay AllStayers.
+    let fx_all = Fixture::build(
+        "fold_mem_nested_all_stayers",
+        &[
+            ("dep/dep.h", "namespace legacy { namespace a { struct Dep {}; } }\n"),
+            ("h.h", "namespace legacy { namespace a { struct Dep; } }\n"),
+            ("a.cpp", "#include \"dep.h\"\n#include \"h.h\"\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_all = fx_all.fold_default();
+    let part_all = out_all.file_parts.get(&fx_all.path("h.h")).expect("part");
+    assert_eq!(part_all.blocks.len(), 2);
+    assert_eq!(part_all.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert_eq!(part_all.blocks[1].disposition, BlockDisposition::AllStayers);
+    assert!(part_all.blocks[0].runs.is_empty());
+    assert!(part_all.blocks[1].runs.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// FR1 MF1: out-of-line member definitions keyed by enclosing namespace-scope unit
+
+#[test]
+fn fold_members_out_of_line_dependency_member() {
+    let h_src = "\
+namespace legacy {
+void Dep::f() {}
+int Dep::x = 0;
+struct Mine {};
+}
+";
+    let fx = Fixture::build(
+        "fold_mem_ool_dep",
+        &[
+            ("dep/dep.h", "namespace legacy { struct Dep { void f(); static int x; }; }\n"),
+            ("impl.cpp", &format!("#include \"dep.h\"\n{h_src}")),
+        ],
+        &[("impl.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let dep_key = fx.key_named("legacy::Dep");
+    let mine_key = fx.key_named("legacy::Mine");
+    assert!(out.stay_set.contains(&dep_key));
+    assert!(!out.stay_set.contains(&mine_key));
+
+    let part = out.file_parts.get(&fx.path("impl.cpp")).expect("file basis part for impl.cpp");
+    assert_eq!(part.blocks.len(), 1);
+    assert_eq!(
+        part.blocks[0].disposition,
+        BlockDisposition::Mixed,
+        "out-of-line definitions of Dep::f and Dep::x must stay with Dep (block must be Mixed)"
+    );
+    assert_eq!(part.blocks[0].runs.len(), 1);
+    assert_eq!(part.blocks[0].runs[0].keys, vec![dep_key]);
+    let full_src = format!("#include \"dep.h\"\n{h_src}");
+    let run_txt = &full_src[part.blocks[0].runs[0].lo as usize..part.blocks[0].runs[0].hi as usize];
+    assert!(
+        run_txt.contains("void Dep::f() {}") && run_txt.contains("int Dep::x = 0;"),
+        "expected stayer run to cover both out-of-line definitions, got {run_txt:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// FR1 MF3: residents must be owned (`dep/acme.h` must not produce residents)
+
+#[test]
+fn fold_existing_excludes_readonly_dep_entities() {
+    let fx = Fixture::build(
+        "fold_existing_owned_only",
+        &[
+            ("dep/acme.h", "namespace acme { struct DepThing {}; static int dep_loc = 1; }\n"),
+            ("own_acme.h", "namespace acme { struct OwnedRes {}; }\n"),
+            ("a.cpp", "#include \"dep/acme.h\"\nnamespace legacy { struct M {}; }\n"),
+            ("b.cpp", "#include \"dep/acme.h\"\n#include \"own_acme.h\"\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    // Only `acme::OwnedRes` (in owned `own_acme.h`) counts as a resident; `dep/acme.h`'s
+    // `DepThing` and `dep_loc` are read-only dependency entities and MUST be excluded!
+    assert_eq!(out.residents.existing.len(), 1);
+    assert!(out.residents.existing_local.is_empty());
+
+    // When ONLY `dep/acme.h` declares under `acme`, residents must be completely empty.
+    let fx_dep_only = Fixture::build(
+        "fold_existing_dep_only",
+        &[
+            ("dep/acme.h", "namespace acme { struct DepThing {}; }\n"),
+            ("a.cpp", "#include \"dep/acme.h\"\nnamespace legacy { struct M {}; }\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_dep_only = fx_dep_only.fold_default();
+    assert!(
+        out_dep_only.residents.existing.is_empty(),
+        "dep/acme.h must not produce owned residents"
+    );
+    assert!(out_dep_only.residents.existing_local.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// FR1 SF1: owned `template<> struct Tr<Mine>` of dependency template is S1, not in `kept`;
+// `defined.rs` records only owned files.
+
+#[test]
+fn fold_kept_excludes_spec_of_dependency_template_and_readonly_decls() {
+    let fx = Fixture::build(
+        "fold_sf1_kept_spec",
+        &[
+            (
+                "dep/dep.h",
+                "namespace legacy {\n\
+                 template <typename T> struct Tr { static constexpr int v = 0; };\n\
+                 void dep_extern_fn();\n\
+                 }\n",
+            ),
+            (
+                "own.h",
+                "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 struct Mine {};\n\
+                 template <> struct Tr<Mine> { static constexpr int v = 1; };\n\
+                 }\n",
+            ),
+            ("a.cpp", "#include \"own.h\"\nint x = legacy::Tr<legacy::Mine>::v;\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let tr_key = fx.key_named("legacy::Tr");
+    let tr_mine_key = fx.key_named("legacy::Tr<legacy::Mine>");
+    let dep_fn_key = fx.key_named("legacy::dep_extern_fn");
+    let mine_key = fx.key_named("legacy::Mine");
+
+    assert!(!out.stay_set.contains(&mine_key));
+    assert!(out.stay_set.contains(&tr_key));
+    assert!(
+        out.stay_set.get(&tr_mine_key).is_some_and(|rs| rs.contains(&StayReason::S1Dependency)),
+        "owned specialisation of dependency template must be S1; got {:?}",
+        out.stay_set.get(&tr_mine_key)
+    );
+    assert!(
+        out.stay_set.kept.binary_search(&tr_mine_key).is_err(),
+        "specialisation of dependency template must NOT appear in kept"
+    );
+    // `dep_extern_fn` is declared ONLY in read-only `dep/dep.h`, so `defined.rs` must not emit S2
+    // for it and it must not appear in `kept`.
+    assert_eq!(out.stay_set.get(&dep_fn_key), Some(&[StayReason::S1Dependency][..]));
+    assert!(out.stay_set.kept.binary_search(&dep_fn_key).is_err());
+}
+
+// ---------------------------------------------------------------------------
+// FR1 SF2 (`7b130c29`, `09` §4 S2): class members hold their class iff virtual or used
+
+#[test]
+fn fold_s2_class_members_cxx_rules() {
+    let fx = Fixture::build(
+        "fold_sf2_class_members",
+        &[
+            (
+                "types.h",
+                "namespace legacy {\n\
+                 struct NonCopyable {\n\
+                   NonCopyable() = default;\n\
+                 private:\n\
+                   NonCopyable(const NonCopyable &);\n\
+                 };\n\
+                 struct UnusedStatic { static int u; };\n\
+                 struct HasVirtual { virtual void v(); };\n\
+                 struct CalledMethod { void m(); };\n\
+                 struct AddrTaken { static void s(); };\n\
+                 struct UsedStatic { static int x; };\n\
+                 struct ImplicitCopy { ImplicitCopy() = default; ImplicitCopy(const ImplicitCopy &); };\n\
+                 struct ImplicitConv { operator int() const; };\n\
+                 struct ImplicitDtor { ImplicitDtor() = default; ~ImplicitDtor(); };\n\
+                 struct DefinedElsewhere { void f(); };\n\
+                 }\n",
+            ),
+            (
+                "use.cpp",
+                "#include \"types.h\"\n\
+                 void use_all(legacy::CalledMethod &cm, legacy::ImplicitCopy &ic, legacy::ImplicitConv &cv, legacy::DefinedElsewhere &de) {\n\
+                   legacy::NonCopyable nc;\n\
+                   (void)nc;\n\
+                   cm.m();\n\
+                   auto p = &legacy::AddrTaken::s;\n\
+                   (void)p;\n\
+                   int v = legacy::UsedStatic::x;\n\
+                   (void)v;\n\
+                   legacy::ImplicitCopy copy_it = ic;\n\
+                   (void)copy_it;\n\
+                   int converted = cv;\n\
+                   (void)converted;\n\
+                   legacy::ImplicitDtor d;\n\
+                   (void)d;\n\
+                   de.f();\n\
+                 }\n",
+            ),
+            (
+                "def.cpp",
+                "#include \"types.h\"\n\
+                 namespace legacy { void DefinedElsewhere::f() {} }\n",
+            ),
+        ],
+        &[("use.cpp", &[]), ("def.cpp", &[])],
+    );
+    let out = fx.fold_default();
+
+    // Unused non-virtual members MUST NOT pin their class!
+    let k_noncopy = fx.key_named("legacy::NonCopyable");
+    let k_unused_static = fx.key_named("legacy::UnusedStatic");
+    let k_defined = fx.key_named("legacy::DefinedElsewhere");
+    assert!(
+        !out.stay_set.contains(&k_noncopy),
+        "C++03 private unused copy ctor must NOT pin NonCopyable"
+    );
+    assert!(
+        !out.stay_set.contains(&k_unused_static),
+        "unused static data member must NOT pin UnusedStatic"
+    );
+    assert!(
+        !out.stay_set.contains(&k_defined),
+        "member defined in def.cpp must NOT pin DefinedElsewhere"
+    );
+
+    // Virtual or used declared-only members MUST pin their class unit via S2DeclaredOnly!
+    for name in [
+        "legacy::HasVirtual",
+        "legacy::CalledMethod",
+        "legacy::AddrTaken",
+        "legacy::UsedStatic",
+        "legacy::ImplicitCopy",
+        "legacy::ImplicitConv",
+        "legacy::ImplicitDtor",
+    ] {
+        let k = fx.key_named(name);
+        assert_eq!(
+            out.stay_set.get(&k),
+            Some(&[StayReason::S2DeclaredOnly][..]),
+            "expected {name} to stay via S2DeclaredOnly"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FR1 SF6: `stay legacy::compat::*` and normalised signature matching in real C++
+
+#[test]
+fn fold_policy_wildcard_and_normalised_signature_cxx() {
+    let fx = Fixture::build(
+        "fold_sf6_policy_cxx",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 struct Mine {};\n\
+                 void hash_value(const Mine &) {}\n\
+                 namespace compat { struct Old {}; }\n\
+                 }\n",
+            ),
+            ("a.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse(
+        "stay legacy::hash_value(const legacy::Mine&)\n\
+         stay legacy::compat::*\n",
+    )
+    .unwrap();
+    let out = fx.fold_with(&mut opts).unwrap();
+
+    let k_hash = fx.key_named("legacy::hash_value");
+    let k_old = fx.key_named("legacy::compat::Old");
+    let k_mine = fx.key_named("legacy::Mine");
+    assert_eq!(out.stay_set.get(&k_hash), Some(&[StayReason::S3Policy][..]));
+    assert_eq!(out.stay_set.get(&k_old), Some(&[StayReason::S3Policy][..]));
+    assert!(!out.stay_set.contains(&k_mine));
+}
+
+// ---------------------------------------------------------------------------
+// FR1 M12: `AllStayers` block disposition end-to-end in C++
+
+#[test]
+fn fold_members_disposition_all_stayers() {
+    let fx = Fixture::build(
+        "fold_mem_all_stayers",
+        &[
+            ("dep/dep.h", "namespace legacy { struct Dep {}; }\n"),
+            ("h.h", "namespace legacy { struct Dep; }\n"),
+            ("a.cpp", "#include \"dep.h\"\n#include \"h.h\"\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let part = out.file_parts.get(&fx.path("h.h")).expect("part for h.h");
+    assert_eq!(part.blocks.len(), 1);
+    assert_eq!(part.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert!(part.blocks[0].runs.is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// FR1 MF2: Real heavy-unit benchmark (`bits/stdc++.h` + 8 std headers +
+// 10 / 400 / 1,600 openings scaling). Run in `--release` with `--ignored --nocapture`.
+
+#[test]
+#[ignore = "MF2 performance benchmark; run in --release with --ignored --nocapture"]
+#[allow(clippy::too_many_lines, reason = "self-contained release benchmark harness for MF2")]
+fn mf2_perf_benchmark_std_headers_and_openings() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    let sys_includes: Vec<String> = [
+        "/usr/include/c++/14",
+        "/usr/include/aarch64-linux-gnu/c++/14",
+        "/usr/include/c++/14/backward",
+        "/usr/lib/llvm-19/lib/clang/19/include",
+        "/usr/local/include",
+        "/usr/include/aarch64-linux-gnu",
+        "/usr/include",
+    ]
+    .iter()
+    .filter(|p| std::path::Path::new(p).exists())
+    .flat_map(|p| ["-isystem".to_owned(), (*p).to_owned()])
+    .collect();
+
+    let run_case = |label: &str, header_prefix: &str, num_openings: usize| {
+        let mut src = String::from(header_prefix);
+        src.push_str("\nnamespace acme { struct ExistingRes {}; }\n");
+        for i in 0..num_openings {
+            let _ = writeln!(
+                src,
+                "namespace legacy {{\nstruct S_{i} {{ int v = {i}; }};\nvoid fn_{i}(const S_{i} &) {{}}\n}}"
+            );
+        }
+        let tree = Tree::new(&common::work_root(), label, &[("unit.cpp", src.as_bytes())]).unwrap();
+        let root_str = tree.root().to_string_lossy().into_owned();
+        let ownership = Ownership {
+            owned: vec![root_str.as_bytes().to_vec()],
+            readonly: vec![b"/usr".to_vec()],
+            rebuilt: Vec::new(),
+        };
+        let mut extra: Vec<&str> = sys_includes.iter().map(String::as_str).collect();
+        if label.starts_with("bits_") {
+            extra.push("-include");
+            extra.push("bits/stdc++.h");
+        }
+        let obs = tree.observer("unit.cpp", "c++20", &extra);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let r = rule();
+        let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
+
+        let t_total = Instant::now();
+        let (_, metrics) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut parse_done = Instant::now();
+                slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
+                    parse_done = Instant::now();
+                    let subject_path = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    let pp_total = unit.pp_record().map_or(0usize, |pp| {
+                        pp.conds().len() + pp.incs().len() + pp.defs().len() + pp.undefs().len()
+                    });
+                    let decls = unit.ast().decls.len();
+
+                    let t_dig = Instant::now();
+                    let ro_files =
+                        slip_digest::ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subject_path);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &subject_path,
+                    };
+                    let d_opts = digest_options(&key_rules, &ro_files);
+                    let digest_out = slip_digest::digest(&input, &d_opts);
+                    let digest_dt = t_dig.elapsed();
+
+                    let t_ext = Instant::now();
+                    let facts =
+                        extract_facts_from_digest(unit, &digest_out, &r, &ownership, &subject_path)
+                            .expect("extract_facts_from_digest");
+                    let extract_dt = t_ext.elapsed();
+
+                    (
+                        parse_done.duration_since(t_total),
+                        digest_dt,
+                        extract_dt,
+                        pp_total,
+                        decls,
+                        facts.blobs.len(),
+                        unit.errors(),
+                    )
+                })
+                .expect("parse_observer_with")
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        let (parse_dt, digest_dt, extract_dt, pp_total, decls, blobs, errors) =
+            metrics.expect("unit produced");
+        let parse_ms = parse_dt.as_secs_f64() * 1000.0;
+        let digest_ms = digest_dt.as_secs_f64() * 1000.0;
+        let extract_ms = extract_dt.as_secs_f64() * 1000.0;
+        let pct_parse = extract_ms / parse_ms * 100.0;
+        let pct_both = extract_ms / (parse_ms + digest_ms) * 100.0;
+        eprintln!(
+            "MF2 [{label}] openings={num_openings} decls={decls} pp_records={pp_total} errors={errors} blobs={blobs}: \
+             parse={parse_ms:.1}ms, digest={digest_ms:.1}ms, extract_facts_from_digest={extract_ms:.2}ms \
+             ({pct_parse:.2}% of parse, {pct_both:.2}% of parse+digest)"
+        );
+    };
+
+    let eight_std = "\
+#include <algorithm>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+";
+    run_case("std8_10", eight_std, 10);
+    run_case("std8_400", eight_std, 400);
+    run_case("std8_1600", eight_std, 1600);
+    run_case("bits_stdcpp_10", "", 10);
 }

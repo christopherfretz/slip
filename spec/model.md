@@ -125,13 +125,14 @@ Two ways of using it:
 | `slip.rules.v1` | `list<Rule>` | `verify.md` §2 |
 | `slip.basis.v1` | `list<Basis>`: the shards an edit set was reduced from | `edits.md` §6 |
 | `slip.transform.v0` | a transform's identity: API level, command line, target, files read | `api.md` §2.2 |
-| `slip.migrate.basis.v1` | migration basis root: `(rule, policy, observers, stay_set, residents, pins, files)` | `migrate.md` §5.1 |
+| `slip.migrate.basis.v1` | migration basis root: `(rule, policy, observers, stay_set, residents, pins, files, extensions)` | `migrate.md` §5.1 |
 | `slip.migrate.consult.stay.v1` | consulted stay-set key | `migrate.md` §6.2 |
 | `slip.migrate.consult.resident.v1` | consulted program-wide resident key | `migrate.md` §6.2 |
 | `slip.migrate.consult.resident_local.v1` | consulted file-local resident `(key, file)` | `migrate.md` §6.2 |
 | `slip.migrate.consult.pin.v1` | consulted pin key | `migrate.md` §6.2 |
 | `slip.migrate.consult.block.v1` | consulted block decision `(file, open_offset)` | `migrate.md` §6.2 |
 | `slip.migrate.consult.file_ext.v1` | consulted per-file extension `(file, kind)` | `migrate.md` §6.2 |
+| `slip.migrate.consult.root_ext.v1` | consulted root-level extension `kind` | `migrate.md` §6.2 |
 
 `slip_model` implements BLAKE3 itself, in safe Rust, with an incremental
 interface (`new`, `update(&[u8])`, `finalize() -> Digest`) and a one-shot
