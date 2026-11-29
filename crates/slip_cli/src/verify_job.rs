@@ -25,27 +25,30 @@ use std::path::{Path, PathBuf};
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{Spelling, check_spellings};
 use slip_digest::{
-    Detail, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, digest, digest_kept,
+    Detail, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxTables, digest,
+    digest_kept, digest_relaxed,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
-use slip_kiln::Lookups;
-use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus};
+use slip_kiln::{Lookups, ParseOptions};
+use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::Declared;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
-use slip_model::keys::RuleTable;
+use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
+use slip_model::relaxed::{Accepted, RelaxedUnit};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
-    AtSums, CompareError, Comparison, Exemptions, at_sums, comparable,
-    compare_groups_with_alternates, names_changed, unverifiable, verdict, verified,
+    AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, at_sums,
+    comparable, compare_groups_full, compare_groups_with_alternates, names_changed, unverifiable,
+    verdict, verified,
 };
 use slip_verify::guards::{OverlayGuard, overlay_inputs};
 
@@ -236,7 +239,10 @@ pub fn verify_caching<S: BuildHasher>(
     post.differing = g.len() as u64;
 
     // Step 4: the pre-image, and R1, G2, R2.
-    let parsed = pre_image(observer, params, &pre, &g, &post.digests)?;
+    let ns_used =
+        post.rule_use.as_ref().is_some_and(|ru| namespace_rule_used(&params.declared, &ru.uses));
+    let parsed =
+        pre_image(observer, params, &pre, &g, &post.digests, &post.relaxed_units, ns_used)?;
     post.reparsed += 1;
     let (comparison, pre_side) = match parsed {
         Ok(parsed) => parsed,
@@ -246,9 +252,12 @@ pub fn verify_caching<S: BuildHasher>(
     // Step 5: the verdict from the comparison.
     let mut comparison = compared(comparison, observer)?;
     comparison.notes = notes;
+    post.relaxed = std::mem::take(&mut comparison.accepted);
+    post.relaxed_stats = comparison.relaxed_stats;
     for f in &comparison.findings {
         post.by_kind[kind_index(f.kind)] += 1;
     }
+    post.operands_one_sided = comparison.operands_one_sided;
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
 
     // Step 6: names, from a second parse of the post-image; G3.
@@ -273,11 +282,57 @@ pub fn verify_caching<S: BuildHasher>(
             }
             _ => {
                 post.by_kind = [0; 8];
+                post.operands_one_sided = 0;
                 v = unverifiable("post-image: changed during the job", pre.id, rules_id);
             }
         }
     }
     Ok(post.finish(&mut shard, v))
+}
+
+/// Whether `declared` contains at least one namespace rule (`m4-trusted-base-gaps.md` §5.1).
+pub(crate) fn has_namespace_rule(declared: &Declared) -> bool {
+    declared.rules().rules().iter().any(|r| r.kind == KeyKind::Namespace)
+}
+
+/// Whether relaxed-pair recording and walking are active for `declared`:
+/// requires BOTH a relaxed site kind enabled in production
+/// ([`Relax::any_site_enabled`]) AND at least one namespace rule in `declared`.
+fn relaxed_active(declared: &Declared) -> bool {
+    Relax::any_site_enabled() && has_namespace_rule(declared)
+}
+
+/// Parse options for step 4 (`spec/verify.md` §5.2; `m4-trusted-base-gaps.md` §1.1 S7;
+/// WP-187 deliverable 4): written references (with pattern nodes and specialisation
+/// rows) and the preprocessing record are enabled whenever a relaxed site kind is
+/// on and `declared` has a namespace rule, and off otherwise.
+pub fn step4_parse_options(declared: &Declared) -> ParseOptions<'static> {
+    step4_parse_options_for(declared, Relax::any_site_enabled())
+}
+
+/// [`step4_parse_options`] with `sites_enabled` supplied explicitly (used by
+/// tests to verify the enabled path while no site kind is switched on in
+/// production).
+pub fn step4_parse_options_for(declared: &Declared, sites_enabled: bool) -> ParseOptions<'static> {
+    let mut opts = ParseOptions::default();
+    if sites_enabled && has_namespace_rule(declared) {
+        opts.written = true;
+        opts.pp_record = true;
+    }
+    opts
+}
+
+/// Whether `uses` records at least one namespace rule with a non-zero count
+/// (`m4-trusted-base-gaps.md` §3.3).
+fn namespace_rule_used(declared: &Declared, uses: &[Use]) -> bool {
+    let rules = declared.rules().rules();
+    uses.iter().any(|u| {
+        usize::try_from(u.rule)
+            .ok()
+            .and_then(|i| rules.get(i))
+            .is_some_and(|r| r.kind == KeyKind::Namespace)
+            && (u.via > 0 || u.direct > 0 || u.kept_via > 0)
+    })
 }
 
 /// Step 1 (§5.2): the post-image parsed and walked under the declared
@@ -299,29 +354,76 @@ fn post_walk(
     let kept = params.declared.kept();
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
-    params
-        .image
-        .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
-            let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
-            let options = Options {
-                rules,
-                read_only: ReadOnly::files(&read_only),
-                existing,
-                existing_local,
-                detail,
-                names: false,
-                rule_use: !rules.is_empty(),
-            };
-            // `Declared.kept` decides a namespace rule's `direct` and
-            // `kept_via` (§9.2, WP-111).
-            digest_kept(input, &options, kept)
-        })
-        .map(|(mut shard, output)| {
-            if shard.outcome.status != Status::Failed {
-                shard.binding = Some(binding(params));
-            }
-            (shard, output)
-        })
+    let relax_on = relaxed_active(&params.declared);
+    if !relax_on {
+        return params
+            .image
+            .parse_looking(observer, Side::Post, Phase::Verify, round, |input| {
+                let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                let options = Options {
+                    rules,
+                    read_only: ReadOnly::files(&read_only),
+                    existing,
+                    existing_local,
+                    detail,
+                    names: false,
+                    rule_use: !rules.is_empty(),
+                };
+                // `Declared.kept` decides a namespace rule's `direct` and
+                // `kept_via` (§9.2, WP-111).
+                digest_kept(input, &options, kept)
+            })
+            .map(|(mut shard, output)| {
+                if shard.outcome.status != Status::Failed {
+                    shard.binding = Some(binding(params));
+                }
+                (shard, output)
+            });
+    }
+    let mut parse_opts = ParseOptions::default();
+    parse_opts.lookups = true;
+    parse_opts.written = true;
+    parse_opts.pp_record = true;
+    let (mut shard, walked) = params.image.parse_unit(
+        observer,
+        Side::Post,
+        Phase::Verify,
+        round,
+        parse_opts,
+        |unit, subject| {
+            (unit.errors() == 0).then(|| {
+                let tables = RelaxTables::from_unit(unit);
+                let out = with_input(unit, subject, |input| {
+                    let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
+                    let options = Options {
+                        rules,
+                        read_only: ReadOnly::files(&read_only),
+                        existing,
+                        existing_local,
+                        detail,
+                        names: false,
+                        rule_use: !rules.is_empty(),
+                    };
+                    digest_relaxed(input, &options, kept, Relax::production(tables))
+                });
+                (out, unit.lookups().cloned())
+            })
+        },
+    )?;
+    if shard.outcome.status != Status::Failed {
+        shard.binding = Some(binding(params));
+    }
+    let value = match walked.flatten() {
+        Some((Ok(output), Some(lookups))) if shard.outcome.status == Status::Ok => {
+            Some((output, lookups))
+        }
+        Some((Ok(_), None)) if shard.outcome.status == Status::Ok => {
+            return Err("the front end recorded no lookup log".to_owned());
+        }
+        Some((Err(e), _)) => return Err(e),
+        _ => None,
+    };
+    Ok((shard, value))
 }
 
 /// The `binding` of the job's shards (`spec/verify.md` §9.1), from its
@@ -418,6 +520,7 @@ fn overlay_walk<'o>(
     let existing = params.declared.existing();
     let existing_local = params.declared.existing_local();
     let limit = params.image.loading_limit();
+    let relax_on = relaxed_active(&params.declared);
     let mut parses = 0usize;
     loop {
         parses += 1;
@@ -425,6 +528,8 @@ fn overlay_walk<'o>(
         let l = &loaded;
         let mut options = l.parse_options();
         options.lookups = true;
+        options.written |= relax_on;
+        options.pp_record |= relax_on;
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -437,6 +542,7 @@ fn overlay_walk<'o>(
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (read, missing, None);
                 }
+                let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 let walked = with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
                     let options = Options {
@@ -448,22 +554,23 @@ fn overlay_walk<'o>(
                         names: false,
                         rule_use: !rules.is_empty(),
                     };
-                    let output = digest_kept(input, &options, kept);
+                    let output = match tables {
+                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        None => digest_kept(input, &options, kept),
+                    };
                     let checked = (!l.overlay().spellings.is_empty()).then(|| {
                         let (obligations, indices) = l.obligations(unit.inputs())?;
                         let ro = ReadOnly::files(&read_only);
-                        Ok((
-                            check_spellings(
-                                unit,
-                                input,
-                                rules,
-                                ro,
-                                existing,
-                                existing_local,
-                                &obligations,
-                            ),
-                            indices,
-                        ))
+                        let res = check_spellings(
+                            unit,
+                            input,
+                            rules,
+                            ro,
+                            existing,
+                            existing_local,
+                            &obligations,
+                        );
+                        Ok((res, indices))
                     });
                     (output, checked)
                 });
@@ -493,13 +600,12 @@ fn overlay_walk<'o>(
         let Some(lookups) = lookups else {
             return Err("the front end recorded no lookup log".to_owned());
         };
-        let spellings = match checked {
-            None => None,
-            Some(checked) => {
-                let (results, indices) = checked?;
-                Some(spellings_section(&results, &indices)?)
-            }
-        };
+        let spellings = checked
+            .map(|c| {
+                let (results, indices) = c?;
+                spellings_section(&results, &indices)
+            })
+            .transpose()?;
         let through = Through { loaded, read, spellings };
         return Ok((shard, Some((output, lookups)), Some(through)));
     }
@@ -619,12 +725,18 @@ fn spellings_section(
 /// order. `Ok(Err(reason))` is the first guard that fails; `Err` a failure
 /// of the job (the parse failed, or the walk did not run after a parse
 /// without error).
+#[allow(
+    clippy::too_many_lines,
+    reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
+)]
 fn pre_image(
     observer: &Observer,
     params: &Params,
     pre: &Pre,
     g: &[(GroupClass, Vec<u8>)],
     post_digests: &Digests,
+    post_relaxed: &[RelaxedUnit],
+    namespace_rule_used: bool,
 ) -> Result<Result<Compared, String>, String> {
     let in_g = |grp: &&Group| {
         g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
@@ -642,7 +754,60 @@ fn pre_image(
         names: false,
         rule_use: false,
     };
-    let (pre_shard, parsed): (Shard, Option<PreParse>) =
+    let relax_on = relaxed_active(&params.declared);
+    let (pre_shard, parsed): (Shard, Option<PreParse>) = if relax_on {
+        let parse_opts = step4_parse_options(&params.declared);
+        let (shard, ran) = params.image.parse_unit(
+            observer,
+            Side::Pre,
+            Phase::Map,
+            params.pre,
+            parse_opts,
+            |unit, subject| {
+                (unit.errors() == 0).then(|| {
+                    let tables = RelaxTables::from_unit(unit);
+                    with_input(unit, subject, |input| {
+                        let out = digest_relaxed(input, &options, &[], Relax::production(tables));
+                        let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
+                        let claim_holds = |_: u64| false;
+                        let rcx = RelaxedContext {
+                            pre: &out.relaxed,
+                            post: post_relaxed,
+                            has_namespace_rule: true,
+                            namespace_rule_used,
+                            claim_holds: &claim_holds,
+                        };
+                        let post_alts =
+                            post_digests.alt.as_ref().map_or(&[][..], |a| a.alternates.as_slice());
+                        let comparison = compare_groups_full(
+                            &pre_g,
+                            &post_g,
+                            post_alts,
+                            &exemptions,
+                            Some(&rcx),
+                        );
+                        let side = match &comparison {
+                            Ok(c) if !c.findings.is_empty() && locate_n > 0 => {
+                                let keys = locate::wanted(
+                                    &c.findings[..c.findings.len().min(limit)],
+                                    locate_n,
+                                );
+                                Some(locate::take(input, &no_rules, None, &[], &[], &keys))
+                            }
+                            _ => None,
+                        };
+                        (out.digests, comparison, side)
+                    })
+                })
+            },
+        )?;
+        let value = match ran.flatten() {
+            Some(Ok(v)) if shard.outcome.status == Status::Ok => Some(v),
+            Some(Err(e)) => return Err(e),
+            _ => None,
+        };
+        (shard, value)
+    } else {
         params.image.parse(observer, Side::Pre, Phase::Map, params.pre, |input| {
             let out = digest(input, &options);
             let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
@@ -657,7 +822,8 @@ fn pre_image(
                 _ => None,
             };
             (out.digests, comparison, side)
-        })?;
+        })?
+    };
     // R1.
     if pre_shard.outcome.status != Status::Ok {
         return Ok(Err(format!(
@@ -698,6 +864,9 @@ struct Post {
     reparsed: u64,
     /// The findings of each kind, by [`kind_index`].
     by_kind: [u64; 8],
+    /// `verify.derived.operands_one_sided` (§4 step 3, WP-156 fix round
+    /// 5), present only when not 0.
+    operands_one_sided: u64,
     /// Step 1's names digests, and from step 2 the notes (§4.4, WP-112).
     names: Names,
     /// Step 1's names digests with each key's file and name, by key.
@@ -723,6 +892,12 @@ struct Post {
     /// their five `verify.ownership.*` counters, when the rule table is not
     /// empty.
     ownership: Option<(Vec<Digest>, Vec<Counter>)>,
+    /// Post-image relaxed units from step 1 (`spec/digest.md` §8, WP-187).
+    relaxed_units: Vec<RelaxedUnit>,
+    /// Section 42 (WP-187): accepted relaxed-pair differences from step 2r.
+    relaxed: Vec<Accepted>,
+    /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
+    relaxed_stats: RelaxedStats,
 }
 
 impl Post {
@@ -747,6 +922,7 @@ impl Post {
             differing: 0,
             reparsed: 0,
             by_kind: [0; 8],
+            operands_one_sided: 0,
             names: Names {
                 units: output
                     .name_strings
@@ -764,6 +940,9 @@ impl Post {
             surplus,
             existing_use,
             ownership: None,
+            relaxed_units: output.relaxed,
+            relaxed: Vec::new(),
+            relaxed_stats: RelaxedStats::default(),
         }
     }
 
@@ -792,6 +971,7 @@ impl Post {
             differing,
             reparsed,
             by_kind,
+            operands_one_sided,
             mut names,
             name_strings: _,
             unstable,
@@ -802,6 +982,9 @@ impl Post {
             surplus,
             existing_use,
             ownership,
+            relaxed_units: _,
+            relaxed,
+            relaxed_stats,
         } = self;
         let by_name = [
             ("verify.groups.differing", differing),
@@ -816,9 +999,14 @@ impl Post {
         ];
         counters.extend(by_name.iter().map(|&(n, value)| Counter { name: n.to_owned(), value }));
         for (name, value) in [
+            ("verify.derived.operands_one_sided", operands_one_sided),
             ("verify.traces.unstable", unstable),
             ("verify.traces.panicked", panicked),
             ("verify.invalid.unmarked.pre", pre_unmarked),
+            ("verify.relaxed.accepted", relaxed_stats.accepted),
+            ("verify.relaxed.patterns", relaxed_stats.patterns),
+            ("verify.relaxed.strings", relaxed_stats.strings),
+            ("verify.relaxed.refused", relaxed_stats.refused),
         ] {
             if value > 0 {
                 counters.push(Counter { name: name.to_owned(), value });
@@ -845,8 +1033,9 @@ impl Post {
         let mut out = shard.clone();
         out.counters = counters;
         out.digests = Some(digests);
+        let compared = matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch);
         // Notes only beside a comparison (`spec/model.md` §8.7).
-        if !matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch) {
+        if !compared {
             names.notes.clear();
         }
         out.names = Some(names);
@@ -857,6 +1046,7 @@ impl Post {
         out.surplus = surplus;
         out.existing_use = existing_use;
         out.ownership = ownership;
+        out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
         out
     }
 }
@@ -899,6 +1089,7 @@ fn publish_ownership_lists<S: BuildHasher>(
             as_: match f.as_ {
                 slip_digest::FixedAs::T => FixedAs::T,
                 slip_digest::FixedAs::M => FixedAs::M,
+                slip_digest::FixedAs::Unkeyable => FixedAs::Unkeyable,
             },
             line: f.line,
             column: f.column,
@@ -913,6 +1104,7 @@ fn publish_ownership_lists<S: BuildHasher>(
     let mut ids: Vec<Digest> = Vec::with_capacity(groups.len());
     let mut made_total: u64 = 0;
     let mut fixed_total: u64 = 0;
+    let mut unkeyable_total: u64 = 0;
     let mut bytes_total: u64 = 0;
     let mut clipped_total: u64 = 0;
     for ((file, through), OwnershipGroup { made: mut made_entries, fixed: mut fixed_entries }) in
@@ -944,6 +1136,8 @@ fn publish_ownership_lists<S: BuildHasher>(
         }
         made_total += list.made.len() as u64;
         fixed_total += list.fixed.len() as u64;
+        unkeyable_total += list.made.iter().filter(|m| m.post.is_none()).count() as u64
+            + list.fixed.iter().filter(|f| f.as_ == FixedAs::Unkeyable).count() as u64;
         bytes_total += bytes.len() as u64;
         ids.push(id);
     }
@@ -955,6 +1149,7 @@ fn publish_ownership_lists<S: BuildHasher>(
         ("verify.ownership.fixed", fixed_total),
         ("verify.ownership.lists", ids.len() as u64),
         ("verify.ownership.made", made_total),
+        ("verify.ownership.unkeyable", unkeyable_total),
     ]
     .iter()
     .map(|&(name, value)| Counter { name: name.to_owned(), value })
@@ -1699,6 +1894,7 @@ mod tests {
             fixed_entry(slip_digest::FixedAs::T, 10, "old::f(int)"),
             fixed_entry(slip_digest::FixedAs::T, 11, "dup"),
             fixed_entry(slip_digest::FixedAs::M, 12, "old::f(int)"),
+            fixed_entry(slip_digest::FixedAs::Unkeyable, 13, "old::f(int)"),
         ];
 
         let (ids, counters) =
@@ -1711,14 +1907,20 @@ mod tests {
             list.made.iter().map(|m| m.post).collect::<Vec<_>>(),
             vec![None, Some(Digest([0x10; 32])), Some(Digest([0x20; 32]))]
         );
-        assert_eq!(list.fixed.len(), 2, "both T and M fixed entries for the same key kept");
+        assert_eq!(
+            list.fixed.len(),
+            3,
+            "T, M, and Unkeyable fixed entries for the same key are all kept"
+        );
         assert_eq!(list.fixed[0].as_, FixedAs::T);
         assert_eq!(list.fixed[1].as_, FixedAs::M);
+        assert_eq!(list.fixed[2].as_, FixedAs::Unkeyable);
         assert_eq!(counter_of(&counters, "verify.ownership.made"), Some(3));
-        assert_eq!(counter_of(&counters, "verify.ownership.fixed"), Some(2));
+        assert_eq!(counter_of(&counters, "verify.ownership.fixed"), Some(3));
         assert_eq!(counter_of(&counters, "verify.ownership.lists"), Some(1));
         assert_eq!(counter_of(&counters, "verify.ownership.bytes"), Some(bytes.len() as u64));
         assert_eq!(counter_of(&counters, "verify.ownership.clipped"), Some(0));
+        assert_eq!(counter_of(&counters, "verify.ownership.unkeyable"), Some(2));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3,7 +3,12 @@
 # `route()` must call `entity_view_res(x)` and merge `x`'s probe cause into `route_cause`,
 # making `o`'s key indeterminate (pinned by `key_agreement`'s counterfactual oracle;
 # `acme`, `Dep`, `k`, `g`, `u` stay clean).
+# WP-156 (the merge, fix round 5): `x`'s and `o`'s operand units are indeterminate with their parents' causes (an operand unit inherits its parent's).
 indeterminate template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) acme::x(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::x(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(acme::x(t)) o(type-parameter-0-0)
+indeterminate template <class> decltype(acme::x(t)) o(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(legacy::x(t)) o(type-parameter-0-0)
+indeterminate template <class> decltype(legacy::x(t)) o(type-parameter-0-0)::<operands>

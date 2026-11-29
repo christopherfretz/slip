@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+created acme::<using legacy::operator+>
+created acme::<shadow template <class> int legacy::operator+(type-parameter-0-0, type-parameter-0-0)>

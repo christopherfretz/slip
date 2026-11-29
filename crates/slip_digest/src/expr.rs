@@ -93,6 +93,9 @@ pub(crate) enum Item {
     BasePath(Option<ListId>),
     Value(ConstValueId),
     String(StringLitId),
+    /// Finishes the `(L)` relaxed candidate (`spec/digest.md` §9, WP-187)
+    /// right after `StringLiteral`'s `(ty, StringKind, string)` payload.
+    EndStringCandidate(ExprId, bool, usize),
     Args(ArgListId),
     /// `decl` (§2.4).
     Decl(DeclId),
@@ -327,6 +330,10 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
             Item::BasePath(l) => base_path(w, s, l),
             Item::Value(v) => crate::value::value(w, s, v),
             Item::String(l) => crate::value::string(w, s, l),
+            Item::EndStringCandidate(e, decayed, start) => {
+                let end = s.as_bytes().len();
+                w.relax_string_candidate(s, e, decayed, start, end);
+            }
             Item::Args(l) => w.write_args(s, l),
             Item::Decl(d) => crate::local::write_decl(w, s, d),
             Item::Cause(c) => {
@@ -418,12 +425,17 @@ fn write_node(
         return;
     };
     s.mark(NodeRef::Expr(e));
+    // A name expression this stream keeps (`operands::mark`, the ledger's
+    // L3), a back-reference to one too.
+    crate::operands::mark(w, e);
     let ast = w.ast;
     let words = ast.exprs.get(e);
     if let Some(count) = written_before(w, s, e, words.kind()) {
         s.uv(u64::from(walk_row::BACKREF)).uv(count);
         return;
     }
+    // The holders of a written type (`operands.rs`).
+    crate::operands::expr_node(w, e);
     let n = node(w, e);
     let row = expr_kind::row(&n.kind);
     s.tag(row);
@@ -442,12 +454,16 @@ fn write_node(
     if dependent {
         w.unit.expr.dependent += 1;
     }
+    let string_start = (n.kind == ExprKind::StringLiteral).then(|| s.as_bytes().len());
     if n.kind == ExprKind::PredefinedExpr {
         crate::expr_misc::name_type(w, s, &n, decayed);
     } else {
         w.write_type(s, n.ty);
     }
     let tail = dispatch(w, s, e, &n, out);
+    if let Some(start) = string_start {
+        out.push(Item::EndStringCandidate(e, decayed, start));
+    }
     cold(w, e, &n, tail, out);
     out.push(Item::Exec(crate::templ::expr_maps, e));
     #[cfg(test)]
@@ -958,7 +974,8 @@ mod tests {
             include: &[""],
             std: "c++20",
         };
-        slip_kiln::snippet::parse(&snippet, f).expect("parses")
+        slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), f)
+            .expect("parses")
     }
 
     /// `lib.rs` "What bounds the stack": measures the bytes one level of
@@ -1106,21 +1123,25 @@ mod tests {
             include: &[""],
             std: &std,
         };
-        let out = slip_kiln::snippet::parse(&snippet, |p| {
-            let opts = slip_kiln::kiln::ast::dump::DumpOptions {
-                ids: true,
-                canonical_types: true,
-                implicit: false,
-                sources: Some(p.sm),
-                main_file: Some(p.main_file),
-                ..Default::default()
-            };
-            format!(
-                "{}\n{}",
-                p.diagnostics,
-                slip_kiln::kiln::ast::dump::dump_to_string(p.ast, &opts)
-            )
-        })
+        let out = slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let opts = slip_kiln::kiln::ast::dump::DumpOptions {
+                    ids: true,
+                    canonical_types: true,
+                    implicit: false,
+                    sources: Some(p.sm),
+                    main_file: Some(p.main_file),
+                    ..Default::default()
+                };
+                format!(
+                    "{}\n{}",
+                    p.diagnostics,
+                    slip_kiln::kiln::ast::dump::dump_to_string(p.ast, &opts)
+                )
+            },
+        )
         .expect("parses");
         println!("{out}");
     }

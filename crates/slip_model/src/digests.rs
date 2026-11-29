@@ -49,8 +49,14 @@ impl Unit {
     /// (`spec/digest.md` §11, `spec/verify.md` §4 step 3; WP-155). Part
     /// of no unit's digest; part of its group's.
     pub const EMITTED: u64 = 2;
+    /// The flag of an operand unit (`spec/digest.md` §2.4, WP-156 fix
+    /// round 5): a unit whose key is of kind `operands`. A function of the
+    /// key, so it adds nothing to what compares equal; it tells
+    /// `spec/verify.md` §4 step 3 which one-sided derived keys are operand
+    /// units, whose parent it then looks for.
+    pub const OPERAND: u64 = 4;
     /// Every flag bit a unit may carry.
-    pub const FLAGS: u64 = Unit::INDETERMINATE | Unit::EMITTED;
+    pub const FLAGS: u64 = Unit::INDETERMINATE | Unit::EMITTED | Unit::OPERAND;
 
     pub fn is_indeterminate(&self) -> bool {
         self.flags & Unit::INDETERMINATE != 0
@@ -59,6 +65,11 @@ impl Unit {
     /// Whether the unit carries [`Unit::EMITTED`].
     pub fn is_emitted(&self) -> bool {
         self.flags & Unit::EMITTED != 0
+    }
+
+    /// Whether the unit carries [`Unit::OPERAND`].
+    pub fn is_operand(&self) -> bool {
+        self.flags & Unit::OPERAND != 0
     }
 }
 
