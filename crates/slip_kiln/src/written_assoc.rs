@@ -119,7 +119,7 @@ impl AssocSet {
     }
 }
 
-/// Why [`associated_set`] failed closed with [`AssocSetResult::Unknown`].
+/// Why an associated set is [`AssocSetResult::Unknown`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AssocUnknown {
     /// An operand type, base class, or template argument is dependent,
@@ -231,11 +231,19 @@ struct CachedAssoc {
 ///
 /// Fails closed with [`AssocSetResult::Unknown`] if any type cannot be
 /// expanded.
+///
+/// Test and diagnostic use only (WP-191 fix round 3 N-a): this is the
+/// walk's set alone, never cross-checked against Kiln's. Production code
+/// uses [`OperatorExpr::assoc`](crate::written::OperatorExpr::assoc), which
+/// goes through `cross_check_assoc`.
+#[doc(hidden)]
 pub fn associated_set(unit: &Unit<'_>, types: &[QualType]) -> AssocSetResult {
     associated_set_of_types(unit.ast(), types)
 }
 
-/// [`associated_set`] directly over an [`Ast`].
+/// [`associated_set`] directly over an [`Ast`]. Test and diagnostic use
+/// only, as [`associated_set`].
+#[doc(hidden)]
 pub fn associated_set_of_types(ast: &Ast, types: &[QualType]) -> AssocSetResult {
     let mut cache = AssocCache::default();
     associated_set_of_types_cached(ast, types, &mut cache)
