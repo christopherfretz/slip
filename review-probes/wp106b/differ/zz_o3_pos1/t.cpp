@@ -1,0 +1,8 @@
+#include "side.h"
+#ifdef B
+template <class T> auto g1(T t) -> decltype(static_cast<__typeof_unqual__(T)>(t));
+#else
+template <class T> auto g1(T t) -> decltype(static_cast<T>(t));
+#endif
+template <class T> auto g2(T t) -> decltype(static_cast<T>(t));
+template <class T> auto g3(T t) -> decltype(static_cast<T>(t));

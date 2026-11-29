@@ -1,0 +1,1 @@
+Probes of the second WP-106 review (findings relayed by the coordinator). Each directory is a pair in the slip_digest `differ`/`equal` format: `t.cpp` with `#ifdef B` for side B, and `expect.txt`. The zz_ prefix is the reviewer's; rename on adoption. Not for merging.
