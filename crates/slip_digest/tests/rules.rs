@@ -2169,11 +2169,15 @@ fn wp144_probe_abort_deep_namespace_listed() {
         "1: unrelated units must stay clean: {indet_1:?}"
     );
 
-    // (2) C-linkage decl inside 201-deep `target` sets `holds1_cause` via `n_cause`.
+    // (2) C-linkage decl inside 201-deep `target` sets `holds1_cause` via `n_cause`
+    // (`ns_refs.rs:758`, killing fr2's K). A prior global `extern "C" void cf();`
+    // ensures `representative(cf)` is outside the unnamed namespaces so
+    // `in_c_linkage(cf)` is genuinely `true` and Pass 2 takes the C-linkage arm.
     let table_one = RuleTable::new(vec![rule_acme]).unwrap();
     let dep_2 = "namespace acme { struct Dep {}; }\n".to_owned();
     let src_2 = format!(
         "#include \"dep.h\"\n\
+         extern \"C\" void cf();\n\
          namespace acme {{\n\
            int x() {{ return 1; }}\n\
            {}\n\
