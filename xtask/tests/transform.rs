@@ -39,8 +39,8 @@ use xtask::transform::run::{
 };
 use xtask::transform::tree;
 use xtask::transform::{
-    Allow, Capability, Expected, Note, Oracle, Outcome, Report, Symlink, Test, discover,
-    find_clang, parse_args, parse_test, run_one, run_test,
+    Allow, Capability, Expected, Note, Oracle, Outcome, Report, Symlink, Test, clang_lint_one,
+    discover, find_clang, parse_args, parse_test, run_one, run_test,
 };
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-slip");
@@ -3559,4 +3559,510 @@ fn s6_2_require_case_insensitive() {
         );
         assert!(out.contains("transform: 0 passed, 0 failed, 1 error\n"), "{out}");
     }
+}
+
+// §6.2 & §6.3 (WP-177): area `migrate`, `why.md` required, `policy:` directive
+// (validated and forwarded as `--policy`), and `INDEX.md` allowed in an area.
+#[test]
+fn s6_2_migrate_area_why_and_policy() {
+    let f = Fixture::empty("transform-migrate-parse");
+    let root = f.root().canonicalize().unwrap();
+    let dir = root.join("tests/transform/migrate/sample");
+    let write = |rel: &str, text: &str| {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    let base = "spec: namespace-migration §4\nrun: migrate --from legacy --to acme\n\
+                state: verified\n";
+    write("test.txt", base);
+    write("pre/a.cpp", "namespace legacy { int f() { return 1; } }\n");
+    write("post/a.cpp", "namespace acme { int f() { return 1; } }\n");
+    write("expect.txt", "state verified\n");
+
+    // Missing `why.md` is rejected in `migrate`.
+    assert_eq!(parse_test(&dir).unwrap_err(), "no why.md (required in area `migrate`)");
+    // Empty `why.md` is rejected.
+    write("why.md", "   \n");
+    assert_eq!(parse_test(&dir).unwrap_err(), "why.md is empty");
+    // Valid `why.md` passes.
+    write("why.md", "09 §5.1 M1: moves block.\n");
+    let t = parse_test(&dir).unwrap();
+    assert_eq!(t.area, "migrate");
+    assert_eq!(t.policy, None);
+
+    // `why.md` is still rejected in `rename` (existing area behaviour unchanged).
+    let rdir = root.join("tests/transform/rename/no-why");
+    std::fs::create_dir_all(rdir.join("pre")).unwrap();
+    std::fs::write(
+        rdir.join("test.txt"),
+        "spec: edits §9.1\nrun: rename --from a::f --to g\nstate: refused\n",
+    )
+    .unwrap();
+    std::fs::write(rdir.join("pre/a.cpp"), "int x;\n").unwrap();
+    std::fs::write(rdir.join("why.md"), "not allowed in rename\n").unwrap();
+    assert!(parse_test(&rdir).unwrap_err().starts_with("`why.md` is not an entry of a test"));
+    std::fs::remove_dir_all(&rdir).unwrap();
+
+    // `policy:` directive: file must exist, name must be plain & non-reserved,
+    // `--policy` is forbidden in `run:`, and undeclared `policy.txt` is rejected.
+    write("policy.txt", "stay legacy::f()\n");
+    assert!(parse_test(&dir).unwrap_err().starts_with("`policy.txt` is not an entry of a test"));
+    write("test.txt", &format!("{base}policy: policy.txt\n"));
+    let t = parse_test(&dir).unwrap();
+    assert_eq!(t.policy.as_deref(), Some("policy.txt"));
+
+    std::fs::remove_file(dir.join("policy.txt")).unwrap();
+    for (bad, expect) in [
+        ("policy: missing.txt\n", "policy: `missing.txt` does not exist"),
+        ("policy: sub/p.txt\n", "is not a plain file name"),
+        ("policy: test.txt\n", "is not a plain file name"),
+        ("policy: why.md\n", "is not a plain file name"),
+    ] {
+        write("test.txt", &format!("{base}{bad}"));
+        let err = parse_test(&dir).unwrap_err();
+        assert!(err.contains(expect), "for `{bad}`, got `{err}`");
+    }
+    write("policy.txt", "stay legacy::f()\n");
+    write("test.txt", &format!("{base}policy: policy.txt\npolicy: policy.txt\n"));
+    assert!(parse_test(&dir).unwrap_err().contains("`policy` given twice"));
+    write(
+        "test.txt",
+        "spec: namespace-migration §4\nrun: migrate --from legacy --to acme --policy p\n\
+         state: verified\npolicy: policy.txt\n",
+    );
+    assert!(parse_test(&dir).unwrap_err().contains("`--policy` is an option the runner gives"));
+
+    // `INDEX.md` inside an area directory is skipped by `discover`, while a
+    // symlink `INDEX.md` or a top-level `INDEX.md` is still an error.
+    let area_index = root.join("tests/transform/migrate/INDEX.md");
+    std::fs::write(&area_index, "# Index\n").unwrap();
+    assert_eq!(discover(&root), Ok(vec![dir.clone()]));
+    std::fs::remove_file(&area_index).unwrap();
+    std::os::unix::fs::symlink(dir.join("why.md"), &area_index).unwrap();
+    assert!(discover(&root).unwrap_err().contains("a symbolic link"));
+    std::fs::remove_file(&area_index).unwrap();
+    let top_index = root.join("tests/transform/INDEX.md");
+    std::fs::write(&top_index, "# Index\n").unwrap();
+    assert!(discover(&root).unwrap_err().contains("not a directory"));
+    std::fs::remove_file(&top_index).unwrap();
+
+    // `cmdline::transform` passes `--policy <absolute path>` when set.
+    write("test.txt", &format!("{base}policy: policy.txt\nxfail: needs M4-C1\n"));
+    write("pre/fake.txt", "== migrate *\nerr slip: unknown command `migrate`\nexit 2\n");
+    let t = parse_test(&dir).unwrap();
+    let work = root.join("target/transform/migrate/sample");
+    assert_eq!(run_one(&t, Path::new(FAKE), &work, None, false), Outcome::XFail);
+    let logged = std::fs::read_to_string(work.join("store/fake-slip.log")).unwrap();
+    let want_flag = format!("--policy {}", dir.join("policy.txt").display());
+    assert!(logged.contains(&want_flag), "expected `{want_flag}` in `{logged}`");
+}
+
+// §6.3 (WP-177): a missing subcommand (`slip: unknown command \`migrate\``,
+// exit 2) is `XFAIL` under `xfail:` (never `ERROR`, and never a false pass on
+// `state: usage`); without `xfail:` it is `FAIL`; an unexpected pass is `XPASS`
+// and fails the gate.
+#[test]
+fn s6_3_missing_command_xfail() {
+    let f = Fixture::empty("transform-missing-cmd");
+    let root = f.root().canonicalize().unwrap();
+    let make = |name: &str, state: &str, xfail: Option<&str>, post: bool, fake_script: &str| {
+        let dir = root.join("tests/transform/migrate").join(name);
+        std::fs::create_dir_all(dir.join("pre")).unwrap();
+        let mut txt = format!(
+            "spec: namespace-migration §4\nrun: migrate --from legacy --to acme\nstate: {state}\n"
+        );
+        if let Some(x) = xfail {
+            txt.push_str(&format!("xfail: {x}\n"));
+        }
+        std::fs::write(dir.join("test.txt"), txt).unwrap();
+        std::fs::write(dir.join("why.md"), "09 §4: test missing command.\n").unwrap();
+        std::fs::write(dir.join("pre/a.cpp"), "namespace legacy { int f() { return 1; } }\n")
+            .unwrap();
+        std::fs::write(dir.join("pre/fake.txt"), fake_script).unwrap();
+        if post {
+            std::fs::create_dir_all(dir.join("post")).unwrap();
+            std::fs::write(dir.join("post/a.cpp"), "namespace acme { int f() { return 1; } }\n")
+                .unwrap();
+            std::fs::write(dir.join("expect.txt"), "state verified\n").unwrap();
+        } else {
+            std::fs::write(dir.join("expect.txt"), "").unwrap();
+        }
+        dir
+    };
+    let missing = "== migrate *\nerr slip: unknown command `migrate`\nexit 2\n";
+    let d_ver = make("ver-xfail", "verified", Some("needs M4-C1"), true, missing);
+    let d_ref = make("ref-xfail", "refused", Some("needs M4-M1b"), false, missing);
+    let d_usg = make("usg-xfail", "usage", Some("needs M4-S0"), false, missing);
+    let d_usg_no_xf = make("usg-no-xfail", "usage", None, false, missing);
+    let d_usg_xpass = make(
+        "usg-xpass",
+        "usage",
+        Some("needs M4-S0"),
+        false,
+        "== migrate *\nerr slip: policy: legacy::nope names no entity\nexit 2\n",
+    );
+
+    let run = |d: &Path| {
+        let t = parse_test(d).unwrap();
+        let work = root.join("target/transform/migrate").join(&t.name);
+        run_one(&t, Path::new(FAKE), &work, None, false)
+    };
+    assert_eq!(run(&d_ver), Outcome::XFail);
+    assert_eq!(run(&d_ref), Outcome::XFail);
+    assert_eq!(run(&d_usg), Outcome::XFail, "unknown command must not falsely XPass on usage");
+    assert!(
+        matches!(run(&d_usg_no_xf), Outcome::Fail(m) if m.contains("does not exist yet")),
+        "unknown command without xfail must fail even on state: usage"
+    );
+    assert_eq!(run(&d_usg_xpass), Outcome::XPass, "unexpected pass under xfail must be XPass");
+    assert!(Outcome::XPass.fails_gate());
+}
+
+// §6.4 (WP-177): `--clang-lint` checks `pre/` and expected `post/` under clang
+// without running `slip`, catches errors in either image and uncompiled `post/`
+// files, fails when the default selection is empty, and rejects invalid CLI flag
+// combinations. `judge` also checks `migrate` fixtures with clang (catching bad
+// `post/` and bad `pre/` on refused cases) and records `clang_skipped` when
+// clang is absent.
+#[test]
+fn s6_4_clang_lint() {
+    assert!(parse_args(&["--clang-lint".into()]).unwrap().clang_lint);
+    for bad in [
+        &["--clang-lint", "--bless"][..],
+        &["--clang-lint", "--no-clang"][..],
+        &["--clang-lint", "--slip", FAKE][..],
+    ] {
+        let a: Vec<String> = bad.iter().map(|s| (*s).to_owned()).collect();
+        assert!(parse_args(&a).is_err(), "{bad:?} must be rejected");
+    }
+
+    let clang = find_clang(&|n| std::env::var_os(n))
+        .expect("clang++ is required for s6_4_clang_lint ($SLIP_CLANG, clang++-19, or clang++)");
+    let clang_env = [("SLIP_CLANG", clang.to_str().unwrap())];
+
+    // SF-1: empty default `--clang-lint` selection must fail (not pass 0/0).
+    let empty_f = Fixture::empty("transform-clang-lint-empty");
+    let empty_root = empty_f.root().canonicalize().unwrap();
+    let (code, out, _) = xtask_env(&empty_root, &["--clang-lint"], &clang_env);
+    assert_eq!(code, Some(1), "empty default --clang-lint must fail: out={out}");
+    assert!(out.contains("clang-lint: no migrate tests found"), "{out}");
+
+    let f = Fixture::empty("transform-clang-lint");
+    let root = f.root().canonicalize().unwrap();
+    let make = |name: &str, txt: &str, pre: &[(&str, &str)], post: &[(&str, &str)]| {
+        let dir = root.join("tests/transform/migrate").join(name);
+        std::fs::create_dir_all(dir.join("pre")).unwrap();
+        std::fs::write(dir.join("test.txt"), txt).unwrap();
+        std::fs::write(dir.join("why.md"), "09 §5.1: clang lint test.\n").unwrap();
+        std::fs::write(dir.join("expect.txt"), "state verified\n").unwrap();
+        std::fs::write(
+            dir.join("pre/fake.txt"),
+            "== migrate *\nerr slip: unknown command `migrate`\nexit 2\n",
+        )
+        .unwrap();
+        for (p, c) in pre {
+            let dst = dir.join("pre").join(p);
+            std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            std::fs::write(dst, c).unwrap();
+        }
+        if !post.is_empty() {
+            for (p, c) in post {
+                let dst = dir.join("post").join(p);
+                std::fs::create_dir_all(dst.parent().unwrap()).unwrap();
+                std::fs::write(dst, c).unwrap();
+            }
+        }
+        dir
+    };
+    let ver = "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+               state: verified\nxfail: needs M4-M1a\n";
+    let refu = "spec: namespace-migration §5.3\nrun: migrate --from legacy --to acme\n\
+                state: refused\nxfail: needs M4-M1b\n";
+    let none = "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+                state: verified\npost: none\nxfail: needs M4-M1a\n";
+
+    let ok_dir = make(
+        "ok",
+        ver,
+        &[(
+            "a.cpp",
+            "namespace legacy { constexpr int f() { return 1; } }\nstatic_assert(legacy::f() == 1);\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace acme { constexpr int f() { return 1; } }\nstatic_assert(acme::f() == 1);\n",
+        )],
+    );
+    let ref_dir =
+        make("ref-ok", refu, &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")], &[]);
+    let ref_bad_pre =
+        make("ref-bad-pre", refu, &[("a.cpp", "namespace legacy { int f( = 1; }\n")], &[]);
+    let none_dir =
+        make("none-ok", none, &[("a.cpp", "namespace legacy { int f() { return 1; } }\n")], &[]);
+    let bad_pre = make(
+        "bad-pre",
+        ver,
+        &[("a.cpp", "namespace legacy { int f( = 1; }\n")],
+        &[("a.cpp", "namespace acme { int f() { return 1; } }\n")],
+    );
+    let bad_post = make(
+        "bad-post",
+        ver,
+        &[(
+            "a.cpp",
+            "namespace legacy { constexpr int f() { return 1; } }\nstatic_assert(legacy::f() == 1);\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace acme { constexpr int f() { return 2; } }\nstatic_assert(acme::f() == 1);\n",
+        )],
+    );
+    let uncompiled_post = make(
+        "uncompiled-post",
+        ver,
+        &[
+            ("a.cpp", "namespace legacy { int f() { return 1; } }\n"),
+            ("unused.h", "namespace legacy { int u() { return 1; } }\n"),
+        ],
+        &[("unused.h", "namespace acme { int u() { return 1; } }\n")],
+    );
+
+    let lint = |d: &Path| {
+        let t = parse_test(d).unwrap();
+        let work = root.join("target/transform/migrate").join(&t.name);
+        clang_lint_one(&t, &work, &clang)
+    };
+    assert_eq!(lint(&ok_dir), Outcome::Pass);
+    assert_eq!(lint(&ref_dir), Outcome::Pass);
+    assert_eq!(lint(&none_dir), Outcome::Pass);
+    assert!(matches!(lint(&bad_pre), Outcome::Fail(m) if m.starts_with("pre/:")));
+    assert!(matches!(lint(&bad_post), Outcome::Fail(m) if m.starts_with("post/:")));
+    assert!(
+        matches!(lint(&uncompiled_post), Outcome::Fail(m) if m.contains("not compiled: unused.h"))
+    );
+
+    // SF-1: `judge` (via `run_test`) with real clang catches bad expected `post/`
+    // (Mutant B) and bad `pre/` on a refused case (Mutant D) as `ERROR` (never
+    // masked by `xfail`).
+    let judge = |d: &Path, c: Option<&Path>| {
+        let t = parse_test(d).unwrap();
+        let work = root.join("target/transform/migrate").join(&t.name);
+        run_test(&t, Path::new(FAKE), &work, c, false)
+    };
+    assert_eq!(judge(&ok_dir, Some(&clang)).outcome, Outcome::XFail);
+    assert!(!judge(&ok_dir, Some(&clang)).clang_skipped);
+    assert!(
+        matches!(
+            judge(&bad_post, Some(&clang)).outcome,
+            Outcome::Error(m) if m.contains("the expected post-image is not accepted by clang")
+        ),
+        "judge with clang must report bad expected post/ as ERROR"
+    );
+    assert!(
+        matches!(
+            judge(&uncompiled_post, Some(&clang)).outcome,
+            Outcome::Error(m) if m.contains("post-image not compiled: unused.h")
+        ),
+        "judge with clang must report uncompiled expected post/ as ERROR"
+    );
+    assert!(
+        matches!(
+            judge(&ref_bad_pre, Some(&clang)).outcome,
+            Outcome::Error(m) if m.contains("the pre-image is not accepted by clang")
+        ),
+        "judge with clang must report refused case with bad pre/ as ERROR"
+    );
+
+    // MF-2: when clang is absent, `judge` sets `clang_skipped` for `migrate`
+    // cases so the gate fails unless `--no-clang` was given.
+    let no_clang_rep = judge(&ok_dir, None);
+    assert_eq!(no_clang_rep.outcome, Outcome::XFail);
+    assert!(no_clang_rep.clang_skipped, "migrate case without clang must set clang_skipped");
+    let (code, out, _) = xtask_env(
+        &root,
+        &["--slip", FAKE, "--only", "migrate/ok"],
+        &[("SLIP_CLANG", ""), ("PATH", "")],
+    );
+    assert_eq!(code, Some(1), "missing clang without --no-clang must fail gate: out={out}");
+    assert!(out.contains("clang oracle skipped: 1 (no compiler:"), "{out}");
+    let (code, out, _) = xtask_env(
+        &root,
+        &["--slip", FAKE, "--only", "migrate/ok", "--no-clang"],
+        &[("SLIP_CLANG", ""), ("PATH", "")],
+    );
+    assert_eq!(code, Some(0), "missing clang with --no-clang passes: out={out}");
+    assert!(out.contains("clang oracle skipped: 1 (--no-clang)"), "{out}");
+
+    // End-to-end CLI invocation of `cargo xtask transform --clang-lint --only migrate/ok`.
+    let (code, out, err) = xtask_env(&root, &["--clang-lint", "--only", "migrate/ok"], &clang_env);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "out={out}");
+    assert_eq!(out, "clang-lint: 1 passed, 0 failed\n");
+    let (code, out, _) =
+        xtask_env(&root, &["--clang-lint", "--only", "migrate/bad-post"], &clang_env);
+    assert_eq!(code, Some(1), "out={out}");
+    assert!(out.contains("FAIL migrate/bad-post: post/:"), "{out}");
+    assert!(out.contains("clang-lint: 0 passed, 1 failed\n"), "{out}");
+}
+
+// WP-177 FR1 (MF-1, SF-2, SF-3): migrate `expect.txt` set-matching and
+// normative-line validation, `--bless` refusal for `migrate`, `oracle: no-clang`
+// forbidden in `migrate`, and `stderr:` required-line directive.
+#[test]
+fn wp177_fr1_migrate_expect_bless_no_clang_and_stderr() {
+    let f = Fixture::empty("transform-wp177-fr1");
+    let root = f.root().canonicalize().unwrap();
+    let dir = root.join("tests/transform/migrate/sample");
+    let write = |rel: &str, text: &str| {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    let base = "spec: namespace-migration §5.1\nrun: migrate --from legacy --to acme\n\
+                state: refused\n";
+    write("test.txt", base);
+    write("why.md", "09 §5.3: refusal test.\n");
+    write("pre/a.cpp", "namespace legacy { int f() { return 1; } }\n");
+    write("expect.txt", "refuse(macro_body) a.cpp:1:1 pin legacy::f\n");
+
+    // SF-2: `oracle: no-clang` is forbidden in area `migrate`.
+    write("test.txt", &format!("{base}oracle: no-clang skipped\n"));
+    let err = parse_test(&dir).unwrap_err();
+    assert!(
+        err.contains("oracle: `no-clang` is forbidden in area `migrate`"),
+        "unexpected error: {err}"
+    );
+    write("test.txt", base);
+    assert!(parse_test(&dir).is_ok());
+
+    // MF-1: normative `expect.txt` validation in area `migrate`.
+    for bad in [
+        "plan <id>\n",
+        "state bogus\n",
+        "refused(macro_body) a.cpp:1:1 pin legacy::f\n",
+        "refuse(macro_body) a.cpp:0:1 pin legacy::f\n",
+        "refuse(macro_body) a.cpp:1:1\n",
+    ] {
+        write("expect.txt", bad);
+        assert!(parse_test(&dir).is_err(), "non-normative expect `{bad:?}` must be rejected");
+    }
+    for good in [
+        "state verified\n",
+        "state verified_with_residue\n",
+        "refuse(macro_body) a.cpp:1:1 pin legacy::f()\n",
+        "refuse(operator_unknown) a.cpp:14:65 pin none\n",
+        "refuse(contested) a.cpp:7:10 pin none\n",
+        "refuse(conditional_split) a.cpp:4:1 pin legacy::m1(), legacy::m2(int, int)\n",
+        "",
+    ] {
+        write("expect.txt", good);
+        assert!(parse_test(&dir).is_ok(), "normative expect `{good:?}` must be accepted");
+    }
+
+    // MF-1: `--bless` is refused for area `migrate` with an `ERROR` naming the
+    // case (even under `xfail`), without modifying `expect.txt`.
+    let oracle_text = "refuse(macro_body) a.cpp:1:1 pin legacy::f\n";
+    write("expect.txt", oracle_text);
+    write("test.txt", &format!("{base}xfail: needs M4-M1a\n"));
+    let t = parse_test(&dir).unwrap();
+    let work = root.join("target/transform/migrate/sample");
+    let outcome = run_one(&t, Path::new(FAKE), &work, None, true);
+    assert!(
+        matches!(
+            &outcome,
+            Outcome::Error(m) if m.contains("--bless") && m.contains("migrate/sample")
+        ),
+        "expected Error naming migrate/sample, got {outcome:?}"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("expect.txt")).unwrap(), oracle_text);
+
+    // MF-1: set-matching in area `migrate`: extra stdout lines (`plan`, `edits`,
+    // `result`, etc.) are allowed as long as every line of `expect.txt` appears;
+    // a missing line fails.
+    let mut set = empty_set();
+    refuse(&mut set);
+    let set_bytes = set.to_bytes();
+    let set_id = formats::content_id(&set_bytes).unwrap();
+    let r = result_of(State::Refused, set_id, d(0), d(0), 0);
+    let r_bytes = r.to_bytes();
+    let r_id = formats::content_id(&r_bytes).unwrap();
+    let obj_dir = root.join("objects");
+    std::fs::create_dir_all(&obj_dir).unwrap();
+    std::fs::write(obj_dir.join("s.edts"), &set_bytes).unwrap();
+    std::fs::write(obj_dir.join("s.rslt"), &r_bytes).unwrap();
+
+    let script_with = |extra_out: &str| {
+        format!(
+            "== migrate *\n\
+             publish edits {}\n\
+             publish result {}\n\
+             out plan {}\n\
+             out transform {}\n\
+             out round 1\n\
+             out edits {set_id}\n\
+             out state refused\n\
+             {extra_out}\
+             out result {r_id}\n\
+             out state refused\n\
+             exit 1\n",
+            obj_dir.join("s.edts").display(),
+            obj_dir.join("s.rslt").display(),
+            hex(0x11),
+            hex(0x22),
+        )
+    };
+    write("test.txt", &format!("{base}oracle: no-determinism test\n"));
+    write("expect.txt", "refuse(macro_body) a.cpp:1:1 pin legacy::f\nstate refused\n");
+    write("pre/fake.txt", &script_with("out refuse(macro_body) a.cpp:1:1 pin legacy::f\n"));
+    let t = parse_test(&dir).unwrap();
+    assert_eq!(run_one(&t, Path::new(FAKE), &work, None, false), Outcome::Pass);
+
+    // Missing expected line in stdout fails.
+    write("pre/fake.txt", &script_with("out refuse(macro_body) a.cpp:9:1 pin legacy::f\n"));
+    assert!(
+        matches!(
+            run_one(&t, Path::new(FAKE), &work, None, false),
+            Outcome::Fail(m) if m.contains("not found in stdout")
+        ),
+        "missing normative line must fail"
+    );
+
+    // SF-3 / M-1: `stderr:` directive matches verbatim or after `slip: `, fails
+    // when absent, including on `state: input` (exit 3) and `state: usage`.
+    let udir = root.join("tests/transform/migrate/usage-stderr");
+    let uwrite = |rel: &str, text: &str| {
+        let p = udir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    let utxt = "spec: namespace-migration §3.1\n\
+                run: migrate --from legacy --to acme\n\
+                state: input\n\
+                stderr: slip: policy: stay legacy::missing names no entity\n\
+                oracle: no-determinism test\n";
+    uwrite("test.txt", utxt);
+    uwrite("why.md", "09 §3.1: policy names nothing.\n");
+    uwrite("pre/a.cpp", "namespace legacy { int f() { return 1; } }\n");
+    uwrite("expect.txt", "");
+    let uwork = root.join("target/transform/migrate/usage-stderr");
+
+    // Matches verbatim with `slip: ` prefix (status 3).
+    uwrite(
+        "pre/fake.txt",
+        "== migrate *\nerr slip: policy: stay legacy::missing names no entity\nexit 3\n",
+    );
+    let ut = parse_test(&udir).unwrap();
+    assert_eq!(ut.exit, 3);
+    assert_eq!(ut.stderr, ["slip: policy: stay legacy::missing names no entity"]);
+    assert_eq!(run_one(&ut, Path::new(FAKE), &uwork, None, false), Outcome::Pass);
+
+    // Fails when stderr does not contain the required line.
+    uwrite("pre/fake.txt", "== migrate *\nerr slip: some other input error\nexit 3\n");
+    assert!(
+        matches!(
+            run_one(&ut, Path::new(FAKE), &uwork, None, false),
+            Outcome::Fail(m) if m.contains("stderr: expected line `slip: policy: stay legacy::missing names no entity` not found in stderr")
+        ),
+        "missing stderr line must fail"
+    );
 }

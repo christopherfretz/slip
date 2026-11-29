@@ -1,0 +1,6 @@
+spec: namespace-migration §3.1
+run: migrate --from legacy --to acme
+state: input
+policy: policy.txt
+stderr: slip: policy: stay legacy::does_not_exist() names no entity
+xfail: needs M4-C1
