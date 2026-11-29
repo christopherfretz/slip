@@ -344,3 +344,36 @@ fn s9_6_set_ownership_without_rules_panics() {
     let mut r = run.report();
     r.set_ownership(OwnershipFoldResult::default());
 }
+
+// §9.6: `set_ownership_counters` panics in a run without rules.
+#[test]
+#[should_panic(expected = "Report::set_ownership_counters in a run without rules")]
+fn s9_6_set_ownership_counters_without_rules_panics() {
+    let run = Run::new(vec![], None);
+    let mut r = run.report();
+    r.set_ownership_counters([("verify.ownership.peak.part_bytes", 1)]);
+}
+
+// §9.6: `set_ownership_counters` emits `ownership.counters` in JSON without
+// affecting the verdict, and omits `counters` when empty.
+#[test]
+fn s9_6_ownership_counters_in_json() {
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut r = run.report();
+    let s0 = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[], &[]);
+    r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+    r.set_ownership(OwnershipFoldResult { folded_observers: 1, ..OwnershipFoldResult::default() });
+    assert!(r.to_json().get("ownership").and_then(|o| o.get("counters")).is_none());
+
+    r.set_ownership_counters([
+        ("verify.ownership.peak.meta_bytes", 128),
+        ("verify.ownership.peak.part_bytes", 512),
+    ]);
+    assert_eq!(r.ownership_counters().get("verify.ownership.peak.meta_bytes"), Some(&128));
+    assert_eq!(r.ownership_counters().get("verify.ownership.peak.part_bytes"), Some(&512));
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    let j = r.to_json();
+    let c = j.get("ownership").and_then(|o| o.get("counters")).expect("ownership.counters");
+    assert_eq!(c.get("verify.ownership.peak.meta_bytes").and_then(json::Value::as_u64), Some(128));
+    assert_eq!(c.get("verify.ownership.peak.part_bytes").and_then(json::Value::as_u64), Some(512));
+}
