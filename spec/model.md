@@ -126,6 +126,7 @@ Two ways of using it:
 | `slip.basis.v1` | `list<Basis>`: the shards an edit set was reduced from | `edits.md` §6 |
 | `slip.transform.v0` | a transform's identity: API level, command line, target, files read | `api.md` §2.2 |
 | `slip.migrate.basis.v1` | migration basis root: `(rule, policy, observers, stay_set, residents, pins, files, extensions)` | `migrate.md` §5.1 |
+| `slip.migrate.local_unit.v1` | file-scoped TU-local unit key `(key, file)` | `migrate.md` §2.2 |
 | `slip.migrate.consult.stay.v1` | consulted stay-set key | `migrate.md` §6.2 |
 | `slip.migrate.consult.resident.v1` | consulted program-wide resident key | `migrate.md` §6.2 |
 | `slip.migrate.consult.resident_local.v1` | consulted file-local resident `(key, file)` | `migrate.md` §6.2 |

@@ -18,7 +18,8 @@ use slip_model::migrate::{
     OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
     ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UsedDeclaredOnlyFact,
     consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, normalise_signature,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -92,19 +93,19 @@ stay legacy::KeepMe
 ";
     assert_eq!(Policy::parse(reordered).unwrap(), p);
 
-    // S2 (`09` §3.1, WP-178 ruling 4): withdrawn `stay-namespace`, `allow-overload`, and any
-    // other unknown directive are rejected verbatim as `policy: <line>: unknown entry`.
-    let e = Policy::parse("\nbogus legacy::X\n").unwrap_err();
+    // S2 & MF-C (`09` §3.1, WP-178 ruling 4): withdrawn `stay-namespace`, `allow-overload`, and
+    // any other unknown directive are rejected as `policy: <trimmed-line>: unknown entry`.
+    let e = Policy::parse("\n  bogus legacy::X  # trailing comment\n").unwrap_err();
     assert_eq!(e.line, 2);
-    assert_eq!(e.to_string(), "policy: 2: unknown entry");
+    assert_eq!(e.to_string(), "policy: bogus legacy::X: unknown entry");
 
     let e = Policy::parse("stay-namespace legacy::internal\n").unwrap_err();
     assert_eq!(e.line, 1);
-    assert_eq!(e.to_string(), "policy: 1: unknown entry");
+    assert_eq!(e.to_string(), "policy: stay-namespace legacy::internal: unknown entry");
 
-    let e = Policy::parse("# header\n\nallow-overload legacy::Over\n").unwrap_err();
+    let e = Policy::parse("# header\n\nallow-overload legacy::swap\n").unwrap_err();
     assert_eq!(e.line, 3);
-    assert_eq!(e.to_string(), "policy: 3: unknown entry");
+    assert_eq!(e.to_string(), "policy: allow-overload legacy::swap: unknown entry");
 
     let e = Policy::parse("stay\n").unwrap_err();
     assert_eq!(e.line, 1);
@@ -175,6 +176,13 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
                 namespace_path: vec![b"legacy".to_vec()],
             },
         ],
+        local: vec![OwnershipEntry {
+            key: d(7),
+            kind: KeyKind::Function,
+            dependency: false,
+            name: "legacy::local_helper()".to_owned(),
+            namespace_path: vec![b"legacy".to_vec()],
+        }],
     };
     let def = DefinedFact {
         defined: vec![d(1)],
@@ -275,15 +283,29 @@ fn fact_blob_and_payload_reader_guards() {
     e.uv(1).bytes(b"/src/a.h").count(2).uv(8).bytes(b"a").uv(7).bytes(b"b");
     assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
-    // OwnershipFact: empty, unsorted, invalid bool, empty name.
+    // OwnershipFact: empty, unsorted, invalid bool, empty name, overlapping entities & local.
     let mut e = Encoder::new();
-    e.count(0);
+    e.count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(2).str("a").count(0);
+    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(2).str("a").count(0).count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(0).str("").count(0);
+    e.count(1).digest(&d(1)).uv(KeyKind::Class.code()).u8(0).str("").count(0).count(0);
+    assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.count(1)
+        .digest(&d(1))
+        .uv(KeyKind::Class.code())
+        .u8(0)
+        .str("legacy::X")
+        .count(0)
+        .count(1)
+        .digest(&d(1))
+        .uv(KeyKind::Class.code())
+        .u8(0)
+        .str("legacy::X")
+        .count(0);
     assert_eq!(OwnershipFact::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
     // DefinedFact: empty, overlapping defined/declared_only, self-unit member rejected.
@@ -437,14 +459,21 @@ fn shard_facts_and_consulted_round_trip_and_guards() {
     reason = "round-trip, root_digest sensitivity and reader guards for BasisRoot and parts"
 )]
 fn basis_root_and_parts_round_trip_and_guards() {
+    let local_k = local_unit_key(&d(7), b"/src/a.h");
+    let mut stay_entries = vec![
+        StayEntry { key: d(1), reasons: vec![StayReason::S1Dependency] },
+        StayEntry { key: d(2), reasons: vec![StayReason::S3Policy, StayReason::S7Primary] },
+        StayEntry { key: local_k, reasons: vec![StayReason::S3Policy] },
+    ];
+    stay_entries.sort_by_key(|e| e.key);
     let stay = StaySetPart {
-        entries: vec![
-            StayEntry { key: d(1), reasons: vec![StayReason::S1Dependency] },
-            StayEntry { key: d(2), reasons: vec![StayReason::S3Policy, StayReason::S7Primary] },
-        ],
+        entries: stay_entries,
         kept: vec![d(2)],
+        local_kept: vec![LocalResident { key: d(7), file: b"/src/a.h".to_vec() }],
     };
     assert_eq!(StaySetPart::from_bytes(&stay.to_bytes()).unwrap(), stay);
+    assert!(stay.contains_local(&d(7), b"/src/a.h"));
+    assert!(!stay.contains_local(&d(7), b"/src/b.h"));
 
     let res = ResidentsPart {
         existing: vec![d(10), d(11)],
@@ -550,12 +579,15 @@ fn basis_root_and_parts_round_trip_and_guards() {
     ];
     assert!(bad_ext_order.validate().unwrap_err().contains("sections.basis.extensions[1]"));
 
-    // Reader guards on StaySetPart (kept not in entries; empty reasons; unsupported format).
+    // Reader guards on StaySetPart (kept / local_kept not in entries; empty reasons; unsupported format).
     let mut e = Encoder::new();
-    e.uv(BASIS_PART_FORMAT).count(0).count(1).digest(&d(9));
+    e.uv(BASIS_PART_FORMAT).count(0).count(1).digest(&d(9)).count(0);
     assert_eq!(StaySetPart::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
     let mut e = Encoder::new();
-    e.uv(99).count(0).count(0);
+    e.uv(BASIS_PART_FORMAT).count(0).count(0).count(1).digest(&d(9)).bytes(b"/src/a.h");
+    assert_eq!(StaySetPart::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    let mut e = Encoder::new();
+    e.uv(99).count(0).count(0).count(0);
     assert_eq!(
         StaySetPart::from_bytes(e.as_bytes()).unwrap_err().kind,
         ErrorKind::UnsupportedVersion
@@ -603,6 +635,7 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
     let stay = StaySetPart {
         entries: vec![StayEntry { key: d(1), reasons: vec![StayReason::S1Dependency] }],
         kept: Vec::new(),
+        local_kept: Vec::new(),
     };
     let res = ResidentsPart {
         existing: vec![d(10)],

@@ -20,6 +20,8 @@ use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 
 /// Tag of a migration basis root digest: `H("slip.migrate.basis.v1", …)`.
 pub const MIGRATE_BASIS_TAG: &str = "slip.migrate.basis.v1";
+/// Tag of a file-scoped TU-local unit key: `H("slip.migrate.local_unit.v1", key ‖ bytes(file))`.
+pub const LOCAL_UNIT_TAG: &str = "slip.migrate.local_unit.v1";
 /// Tag of a consulted stay-set entry digest.
 pub const CONSULT_STAY_TAG: &str = "slip.migrate.consult.stay.v1";
 /// Tag of a consulted program-wide resident entry digest.
@@ -255,12 +257,19 @@ pub struct Policy {
 pub struct PolicyParseError {
     /// 1-based line number.
     pub line: usize,
+    /// Trimmed line text (without `#` comment) when the diagnostic names the
+    /// written entry (`policy: <line>: unknown entry`, `09` §3.1), or `None`
+    /// when it names the 1-based line number.
+    pub text: Option<String>,
     pub message: String,
 }
 
 impl fmt::Display for PolicyParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "policy: {}: {}", self.line, self.message)
+        match &self.text {
+            Some(t) => write!(f, "policy: {t}: {}", self.message),
+            None => write!(f, "policy: {}: {}", self.line, self.message),
+        }
     }
 }
 
@@ -277,7 +286,7 @@ impl Policy {
     ///
     /// Comments start with `#` and run to end of line; blank lines are ignored.
     /// Only `stay` (including `stay <namespace>::*`), `moves` and `adl-hook`
-    /// are accepted; any other directive fails with `policy: <line>: unknown entry`.
+    /// are accepted; any other directive fails with `policy: <trimmed-line>: unknown entry`.
     /// Entries are sorted canonically so file line order does not affect the
     /// basis digest.
     pub fn parse(text: &str) -> Result<Policy, PolicyParseError> {
@@ -304,6 +313,7 @@ impl Policy {
                 _ => {
                     return Err(PolicyParseError {
                         line: line_no,
+                        text: Some(trimmed.to_owned()),
                         message: "unknown entry".to_owned(),
                     });
                 }
@@ -311,6 +321,7 @@ impl Policy {
             if rest.is_empty() {
                 return Err(PolicyParseError {
                     line: line_no,
+                    text: None,
                     message: format!("directive `{directive}` is missing a target"),
                 });
             }
@@ -318,12 +329,14 @@ impl Policy {
             if target.is_empty() {
                 return Err(PolicyParseError {
                     line: line_no,
+                    text: None,
                     message: format!("directive `{directive}` has an empty target"),
                 });
             }
             if target.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
                 return Err(PolicyParseError {
                     line: line_no,
+                    text: None,
                     message: "policy target contains a control character".to_owned(),
                 });
             }
@@ -331,12 +344,16 @@ impl Policy {
                 && !target.contains('(')
                 && let Some(ns_part) = target.strip_suffix("::*")
             {
-                let path = parse_namespace_path(ns_part)
-                    .map_err(|e| PolicyParseError { line: line_no, message: e })?;
+                let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
+                    line: line_no,
+                    text: None,
+                    message: e,
+                })?;
                 format!("{}::*", MigrateRule::format_path(&path))
             } else if !target.contains('(') && target.contains('*') {
                 return Err(PolicyParseError {
                     line: line_no,
+                    text: None,
                     message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
                 });
             } else {
@@ -345,6 +362,7 @@ impl Policy {
             if !seen.insert((kind, canonical_target.clone())) {
                 return Err(PolicyParseError {
                     line: line_no,
+                    text: None,
                     message: format!(
                         "duplicate policy entry `{} {}`",
                         kind.directive(),
@@ -666,28 +684,107 @@ pub struct OwnershipEntry {
     pub namespace_path: Vec<Vec<u8>>,
 }
 
-/// Built-in fact kind 1 (`FACT_KIND_OWNERSHIP`): ownership of entities under `--from`.
+/// Built-in fact kind 1 (`FACT_KIND_OWNERSHIP`): ownership of entities under `--from`,
+/// split into program-wide entities (keyed by `KeyId`) and TU-local / internal-linkage
+/// entities (keyed by `(KeyId, declaring_file)` as `ExistingFact::local` is; MF-B).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnershipFact {
-    /// Non-empty, strictly ascending by `key`.
+    /// Program-wide entities, strictly ascending by `key`.
     pub entities: Vec<OwnershipEntry>,
+    /// Internal-linkage / unnamed-namespace entities declared in this blob's file,
+    /// strictly ascending by `key`, disjoint from `entities`.
+    pub local: Vec<OwnershipEntry>,
+}
+
+fn validate_ownership_list(
+    list: &[OwnershipEntry],
+    not_sorted_msg: &'static str,
+) -> Result<(), &'static str> {
+    for (i, e) in list.iter().enumerate() {
+        if e.name.is_empty() {
+            return Err("OwnershipEntry has an empty name");
+        }
+        if e.namespace_path.iter().any(|c| c.is_empty() || c.contains(&0)) {
+            return Err("OwnershipEntry has an invalid namespace_path component");
+        }
+        if i > 0 && list[i - 1].key >= e.key {
+            return Err(not_sorted_msg);
+        }
+    }
+    Ok(())
+}
+
+fn encode_ownership_list(e: &mut Encoder, list: &[OwnershipEntry]) {
+    e.count(list.len());
+    for ent in list {
+        e.digest(&ent.key);
+        ent.kind.encode(e);
+        e.u8(u8::from(ent.dependency)).str(&ent.name).count(ent.namespace_path.len());
+        for comp in &ent.namespace_path {
+            e.bytes(comp);
+        }
+    }
+}
+
+fn decode_ownership_list(
+    d: &mut Decoder<'_>,
+    not_sorted_msg: &'static str,
+) -> Result<Vec<OwnershipEntry>, Error> {
+    let n = d.count()?;
+    let mut list: Vec<OwnershipEntry> = Vec::with_capacity(n.min(1024));
+    for i in 0..n {
+        let entry_at = d.offset();
+        let key = d.digest()?;
+        let kind = KeyKind::decode(d)?;
+        let dep_at = d.offset();
+        let dependency = match d.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(malformed(dep_at, "boolean byte is not 0 or 1")),
+        };
+        let name_at = d.offset();
+        let name = d.str()?.to_owned();
+        if name.is_empty() {
+            return Err(malformed(name_at, "OwnershipEntry has an empty name"));
+        }
+        let path_n = d.count()?;
+        let mut namespace_path = Vec::with_capacity(path_n.min(32));
+        for _ in 0..path_n {
+            let comp_at = d.offset();
+            let comp = d.bytes()?.to_vec();
+            if comp.is_empty() || comp.contains(&0) {
+                return Err(malformed(
+                    comp_at,
+                    "OwnershipEntry has an invalid namespace_path component",
+                ));
+            }
+            namespace_path.push(comp);
+        }
+        if i > 0 && list[i - 1].key >= key {
+            return Err(malformed(entry_at, not_sorted_msg));
+        }
+        list.push(OwnershipEntry { key, kind, dependency, name, namespace_path });
+    }
+    Ok(list)
 }
 
 impl OwnershipFact {
     /// Checks invariants.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.entities.is_empty() {
+        if self.entities.is_empty() && self.local.is_empty() {
             return Err("OwnershipFact has no entities");
         }
-        for (i, e) in self.entities.iter().enumerate() {
-            if e.name.is_empty() {
-                return Err("OwnershipEntry has an empty name");
-            }
-            if e.namespace_path.iter().any(|c| c.is_empty() || c.contains(&0)) {
-                return Err("OwnershipEntry has an invalid namespace_path component");
-            }
-            if i > 0 && self.entities[i - 1].key >= e.key {
-                return Err("OwnershipFact entities are not strictly ascending by key");
+        validate_ownership_list(
+            &self.entities,
+            "OwnershipFact entities are not strictly ascending by key",
+        )?;
+        validate_ownership_list(
+            &self.local,
+            "OwnershipFact local entries are not strictly ascending by key",
+        )?;
+        for e in &self.local {
+            if self.entities.binary_search_by_key(&e.key, |x| x.key).is_ok() {
+                return Err("OwnershipFact entities and local are not disjoint");
             }
         }
         Ok(())
@@ -697,65 +794,36 @@ impl OwnershipFact {
     pub fn to_bytes(&self) -> Vec<u8> {
         debug_assert!(self.validate().is_ok());
         let mut e = Encoder::new();
-        e.count(self.entities.len());
-        for ent in &self.entities {
-            e.digest(&ent.key);
-            ent.kind.encode(&mut e);
-            e.u8(u8::from(ent.dependency)).str(&ent.name).count(ent.namespace_path.len());
-            for comp in &ent.namespace_path {
-                e.bytes(comp);
-            }
-        }
+        encode_ownership_list(&mut e, &self.entities);
+        encode_ownership_list(&mut e, &self.local);
         e.into_bytes()
     }
 
     /// Decodes and validates from bytes.
     pub fn from_bytes(bytes: &[u8]) -> Result<OwnershipFact, Error> {
         let mut d = Decoder::new(bytes);
-        let list_at = d.offset();
-        let n = d.count()?;
-        if n == 0 {
-            return Err(malformed(list_at, "OwnershipFact has no entities"));
+        let entities = decode_ownership_list(
+            &mut d,
+            "OwnershipFact entities are not strictly ascending by key",
+        )?;
+        let local_at = d.offset();
+        let local = decode_ownership_list(
+            &mut d,
+            "OwnershipFact local entries are not strictly ascending by key",
+        )?;
+        d.finish()?;
+        if entities.is_empty() && local.is_empty() {
+            return Err(malformed(0, "OwnershipFact has no entities"));
         }
-        let mut entities: Vec<OwnershipEntry> = Vec::with_capacity(n.min(1024));
-        for i in 0..n {
-            let entry_at = d.offset();
-            let key = d.digest()?;
-            let kind = KeyKind::decode(&mut d)?;
-            let dep_at = d.offset();
-            let dependency = match d.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(malformed(dep_at, "boolean byte is not 0 or 1")),
-            };
-            let name_at = d.offset();
-            let name = d.str()?.to_owned();
-            if name.is_empty() {
-                return Err(malformed(name_at, "OwnershipEntry has an empty name"));
-            }
-            let path_n = d.count()?;
-            let mut namespace_path = Vec::with_capacity(path_n.min(32));
-            for _ in 0..path_n {
-                let comp_at = d.offset();
-                let comp = d.bytes()?.to_vec();
-                if comp.is_empty() || comp.contains(&0) {
-                    return Err(malformed(
-                        comp_at,
-                        "OwnershipEntry has an invalid namespace_path component",
-                    ));
-                }
-                namespace_path.push(comp);
-            }
-            if i > 0 && entities[i - 1].key >= key {
+        for e in &local {
+            if entities.binary_search_by_key(&e.key, |x| x.key).is_ok() {
                 return Err(malformed(
-                    entry_at,
-                    "OwnershipFact entities are not strictly ascending by key",
+                    local_at,
+                    "OwnershipFact entities and local are not disjoint",
                 ));
             }
-            entities.push(OwnershipEntry { key, kind, dependency, name, namespace_path });
         }
-        d.finish()?;
-        Ok(OwnershipFact { entities })
+        Ok(OwnershipFact { entities, local })
     }
 
     /// Wraps as a [`FactRow`].
@@ -1626,11 +1694,17 @@ pub struct StayEntry {
 /// The stay-set part of a basis (`spec/migrate.md` §5.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct StaySetPart {
-    /// Strictly ascending by `key`.
+    /// Strictly ascending by `key` (program-wide pre-image `KeyId`s and
+    /// file-scoped [`local_unit_key`]s for TU-local units).
     pub entries: Vec<StayEntry>,
-    /// Strictly ascending subset of `entries`: the `kept` list for verification
-    /// (`09` §4: stay set minus entities that are dependency in every observer).
+    /// Strictly ascending program-wide `kept` list for verification
+    /// (`09` §4: program-wide stay set minus all-observer dependencies);
+    /// every key is present in `entries`.
     pub kept: Vec<Digest>,
+    /// Strictly ascending TU-local `kept` list `(raw_key, declaring_file)`
+    /// for owned internal-linkage stayers; each [`local_unit_key`] is present
+    /// in `entries`.
+    pub local_kept: Vec<LocalResident>,
 }
 
 impl StaySetPart {
@@ -1645,6 +1719,11 @@ impl StaySetPart {
     /// Returns `true` iff `key` is in the stay set.
     pub fn contains(&self, key: &Digest) -> bool {
         self.get(key).is_some()
+    }
+
+    /// Returns `true` iff TU-local entity `(key, file)` is in the stay set.
+    pub fn contains_local(&self, key: &Digest, file: &[u8]) -> bool {
+        self.contains(&local_unit_key(key, file))
     }
 
     /// Checks invariants.
@@ -1668,6 +1747,17 @@ impl StaySetPart {
                 return Err("StaySetPart kept names a key not in entries");
             }
         }
+        for (i, l) in self.local_kept.iter().enumerate() {
+            if !is_file_path(&l.file) {
+                return Err("StaySetPart local_kept file is not a canonical file path");
+            }
+            if i > 0 && self.local_kept[i - 1] >= *l {
+                return Err("StaySetPart local_kept is not strictly ascending");
+            }
+            if !self.contains(&local_unit_key(&l.key, &l.file)) {
+                return Err("StaySetPart local_kept names a key not in entries");
+            }
+        }
         Ok(())
     }
 
@@ -1685,6 +1775,10 @@ impl StaySetPart {
         e.count(self.kept.len());
         for k in &self.kept {
             e.digest(k);
+        }
+        e.count(self.local_kept.len());
+        for l in &self.local_kept {
+            e.digest(&l.key).bytes(&l.file);
         }
         e.into_bytes()
     }
@@ -1738,8 +1832,31 @@ impl StaySetPart {
             }
             kept.push(k);
         }
+        let lkn = d.count()?;
+        let mut local_kept = Vec::with_capacity(lkn.min(1024));
+        for i in 0..lkn {
+            let at = d.offset();
+            let key = d.digest()?;
+            let f_at = d.offset();
+            let file = d.bytes()?.to_vec();
+            if !is_file_path(&file) {
+                return Err(malformed(
+                    f_at,
+                    "StaySetPart local_kept file is not a canonical file path",
+                ));
+            }
+            let lr = LocalResident { key, file };
+            if i > 0 && local_kept[i - 1] >= lr {
+                return Err(malformed(at, "StaySetPart local_kept is not strictly ascending"));
+            }
+            let scoped = local_unit_key(&lr.key, &lr.file);
+            if entries.binary_search_by_key(&scoped, |e| e.key).is_err() {
+                return Err(malformed(at, "StaySetPart local_kept names a key not in entries"));
+            }
+            local_kept.push(lr);
+        }
         d.finish()?;
-        Ok(StaySetPart { entries, kept })
+        Ok(StaySetPart { entries, kept, local_kept })
     }
 
     /// Content digest of the encoded part.
@@ -2280,7 +2397,15 @@ impl FileBasisPart {
 }
 
 // ---------------------------------------------------------------------------
-// Consulted entry key digests and lazy BasisLookup (spec/migrate.md §6)
+// File-scoped local unit keys, consulted digests and lazy BasisLookup (spec/migrate.md §2.2, §6)
+
+/// Computes the file-scoped unit key `H("slip.migrate.local_unit.v1", key ‖ bytes(file))`
+/// for a TU-local (internal-linkage or unnamed-namespace) entity declared in `file` (MF-B).
+pub fn local_unit_key(key: &Digest, file: &[u8]) -> Digest {
+    let mut e = Encoder::new();
+    e.digest(key).bytes(file);
+    tagged_digest(LOCAL_UNIT_TAG, e.as_bytes())
+}
 
 /// Consulted-entry digest for a stay-set lookup of `key`.
 pub fn consult_stay_key(key: &Digest) -> Digest {

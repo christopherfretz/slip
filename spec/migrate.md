@@ -80,11 +80,15 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
   `spec/verify.md` §2.1 (`Keys::owned`),
 - written deduction guides under `from`, classified by `Keys::owned` of the
   template they guide (`09` §4 S1), and
-- internal-linkage entities under `from` declared in read-only files (which are
-  not in `made`/`fixed`, yet stay by S1; `09` §8).
+- internal-linkage / unnamed-namespace units under `from` (which are omitted
+  from `made`/`fixed`), stored separately in `local` under the entity's first
+  declaring file so unrelated translation units defining the same local name
+  stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
+  key ‖ bytes(file))`; `09` §8).
 
 ```
-OwnershipFact  := entities: list<OwnershipEntry>   non-empty; strictly ascending by `key`
+OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
+                  local:    list<OwnershipEntry>   TU-local declared in this file; strictly ascending by `key`; disjoint from `entities`
 OwnershipEntry := key:            digest           pre-image KeyId under `from`
                   kind:           KeyKind          spec/digest-kinds.md §3.1
                   dependency:     bool             0 = owned/rebuilt, 1 = dependency (S1)
@@ -92,16 +96,20 @@ OwnershipEntry := key:            digest           pre-image KeyId under `from`
                   namespace_path: list<bytes>      enclosing namespace path (components non-empty, no NUL)
 ```
 
+At least one of `entities` or `local` must be non-empty.
+
 #### Kind 2 — `defined` (`FACT_KIND_DEFINED`)
 
 Records functions and variables with external linkage under `from` (excluding
 builtins and template patterns) declared in owned (non-read-only) files (S2).
-Deleted, defaulted and pure-virtual functions count as defined. Class members
-are not units (`09` §4 S2): declared-only class members are recorded separately
-in `declared_only_members` with their enclosing namespace-scope class unit (for
-a member of an implicit or explicit class-template instantiation, the primary
-template's unit; explicit and partial specialisations remain their own units)
-and whether they are virtual.
+Deleted, defaulted and pure-virtual functions count as defined; `extern template`
+explicit instantiation declarations do not. Class members, implicit/explicit
+instantiations of class, function and variable templates, and declared-only
+hidden friends (`FriendKind::Undeclared` on every redeclaration, with a class
+lexical context; `09` §4 S4) are not units (`09` §4 S2): they are recorded
+separately in `declared_only_members` with their enclosing namespace-scope
+class or primary template unit (explicit and partial specialisations remain
+their own units) and whether they are virtual.
 
 ```
 DefinedFact        := defined:               list<digest>              strictly ascending
@@ -119,12 +127,19 @@ At least one of `defined`, `declared_only` or `declared_only_members` must be no
 
 Records every owned `namespace` opening under `from` in `file` (including
 nested unnamed namespaces, with an anonymous path marker). Each `MemberUnit` is
-keyed by its enclosing **namespace-scope unit** (`09` §2), not by a nested
-class member or class-template instantiation (so out-of-line member definitions
-such as `void Dep::f() {}`, `int Dep::x = 0;`, `template<> void OT<int>::f() {}`
-and `template<> int OT<long>::s = 1;` carry their enclosing class or primary
+keyed by its enclosing **namespace-scope unit** (`09` §2) — using raw `KeyId`
+for program-wide units and `local_unit_key(key, declaring_file)` for TU-local
+(internal-linkage / unnamed-namespace) units — not by a nested class member or
+a class-, function-, or variable-template instantiation (so out-of-line member
+definitions and explicit instantiations such as `void Dep::f() {}`,
+`int Dep::x = 0;`, `template void S<long>::m();`, `template int S<long>::sm;`,
+`template struct S<long>::Inner;`, `template int vv<int>;` and
+`extern template void ft<int>(int);` carry their enclosing class or primary
 template's key, while explicit and partial specialisations remain their own
-units). Units declared through a member-level `#include` (nested openings
+units). Member-level explicit instantiation rows in `decl_extents` that are not
+direct `ast.decls.members(ns)` entries are attributed by file-range containment
+to their innermost opening (and into member-level `#include` directives when
+included). Units declared through a member-level `#include` (nested openings
 included) are recorded at the `#include` directive's file range; a nested
 opening written wholly by one macro invocation has its units recorded at the
 invocation's file range with a `macro_expansion` barrier:
@@ -281,21 +296,30 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
    repeatedly apply:
-   - **S7 (`S7Primary`)**: via a frontier worklist so each staying primary's
-     outgoing `PrimaryLink`s are traversed at most once, add
-     `(dependent, S7Primary)`.
+   - **S7 (`S7Primary`)**: via a frontier worklist so each staying node's
+     incident `PrimaryLink`s are traversed at most once, propagate
+     bidirectionally (`09` §4 S7 "iff"): when a primary stays, every dependent
+     stays (`S7Primary`); when a dependent (explicit specialisation, partial
+     specialisation, or deduction guide) stays under S2–S6, its primary stays
+     (`S7Primary`) and all sibling dependents follow.
    - **Pluggable `FoldRule::step_stay`**: each registered rule inspects the
      current stay set and returns `(key, reason)` pairs to add.
    Stop when a full iteration adds no `(key, reason)` pair.
 
-The `kept` list in `StaySetPart` is the stay set minus every entity that is a
-dependency entity in *every* observer that declares it (`ever_dependency &&
-!ever_owned`), regardless of any other stay reasons.
+The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
+in `StaySetPart` are the stay set minus every entity that is a dependency
+entity in *every* observer that declares it (`ever_dependency && !ever_owned`),
+regardless of any other stay reasons. Every owned stay-set key (i.e. every key
+not excluded as an all-observer dependency) MUST appear as a `MemberUnit` in at
+least one `MembersFact`; otherwise the fold fails closed with
+`FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
+entity.
 
-### 4.4 Block dispositions (M1–M3) and file-byte runs
+### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
-observers (union of `members`, union of `barriers`, OR of `has_skipped_group`),
+observers (union of `members`, union of `barriers`, OR of `has_skipped_group`,
+and the set of distinct `(namespace_path, in_included_root)` views),
 stayers, movers and skipped groups of nested openings in the same file are
 counted by offset containment (`parent.body_lo <= child.open_offset &&
 child.close_offset <= parent.body_hi`):
@@ -309,6 +333,19 @@ child.close_offset <= parent.body_hi`):
   and `has_skipped_group == true` (`09` §5.2), or when a nested opening holding
   stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
   the innermost level up to the root).
+
+Block and member-level refusals (`BlockRefusal`):
+
+- Mixed member-level `#include` -> `include_split` pinning its movers.
+- Mixed member-level macro expansion -> `macro_body` pinning its movers.
+- Owned included file with `in_included_root == true` and `Mixed` disposition,
+  OR any non-`AllStayers` block whose observers disagree on
+  `(namespace_path, in_included_root)` -> `include_split` pinning the block's
+  subtree movers across every view.
+- Macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
+  on a `Mixed` block or a root `AllMovers` block -> `macro_body` recorded on
+  the block's **root opening**, pinning the root opening's subtree movers and
+  suppressing partial wraps along the ancestor chain (`09` §5.3).
 
 Pre-image file bytes are read **only** for files containing at least one `Mixed`
 block, and are mandatory for every such file (missing file bytes fail closed
@@ -371,9 +408,10 @@ BasisId = H("slip.migrate.basis.v1", encode(rule, policy, observers, stay_set, r
 ### 5.2 `StaySetPart` (blob, format 1)
 
 ```
-StaySetPart := format:  uv               must be 1 (BASIS_PART_FORMAT)
-               entries: list<StayEntry>  strictly ascending by `key`
-               kept:    list<digest>     strictly ascending; every key present in `entries`
+StaySetPart := format:     uv                  must be 1 (BASIS_PART_FORMAT)
+               entries:    list<StayEntry>     strictly ascending by `key`
+               kept:       list<digest>        strictly ascending; every key present in `entries`
+               local_kept: list<LocalResident> strictly ascending by (key, file); each local_unit_key(key, file) present in `entries`
 
 StayEntry   := key:     digest
                reasons: list<StayReason> non-empty; strictly ascending
@@ -490,7 +528,8 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - Each non-blank line has the form `<directive> <target>`, where `<directive>`
   is one of `stay`, `moves`, `adl-hook` (`09` §3.1, WP-178 ruling 4). Any other
   directive (including the withdrawn `stay-namespace` and `allow-overload`) is
-  a parse error: `policy: <line>: unknown entry`.
+  a parse error: `policy: <trimmed-line>: unknown entry`, where `<trimmed-line>`
+  is the trimmed line text with any `#` comment stripped.
 - Leading `::` on `<target>` is stripped. `stay <namespace>::*` (`09` §3.1) is
   accepted and canonicalised with plain C++ identifier validation on
   `<namespace>`; any other `*` outside a function parameter list is a parse

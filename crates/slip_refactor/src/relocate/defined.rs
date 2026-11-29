@@ -16,11 +16,14 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::QualType;
-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, TemplLinkKind, VarStorage};
+use slip_kiln::kiln::ast::decl::{
+    DeclFlags, DeclKind, Defaulted, FriendKind, TemplLinkKind, VarStorage,
+};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId, ListId};
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
 use slip_model::Digest;
 use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, MigrateRule, UsedDeclaredOnlyFact};
@@ -97,7 +100,7 @@ pub(super) fn collect(
                 | DeclKind::CXXDestructor
                 | DeclKind::CXXConversion
         );
-        let is_var = kind == DeclKind::Var;
+        let is_var = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
         if !is_func && !is_var {
             continue;
         }
@@ -130,8 +133,16 @@ pub(super) fn collect(
             continue;
         }
 
-        // SF2: distinguish namespace-scope units from class members (`09` §2 & §4 S2).
-        let unit_decl = namespace_scope_unit(ast, keys, d);
+        // SF2 & WA5: distinguish namespace-scope units from class members, template
+        // instantiations (WA3), and declared-only hidden friends (`09` §2 & §4 S2/S4, WA5).
+        // A hidden friend (declared only inside a class with `FriendKind::Undeclared` on
+        // every redeclaration) belongs to its lexical class's namespace-scope unit.
+        let unit_decl = if is_func && is_hidden_friend(ast, d, e) {
+            let lex = ast.decls.lexical_ctx(d).expect("hidden friend has lexical record");
+            namespace_scope_unit(ast, keys, lex)
+        } else {
+            namespace_scope_unit(ast, keys, d)
+        };
         if unit_decl == e {
             entry.declared_only.insert(key_id);
         } else if let Ok(unit_key) = keys.key_id(unit_decl)
@@ -450,8 +461,29 @@ fn is_func_defined_here(ast: &Ast, d: DeclId, e: DeclId) -> bool {
         || f.spec.is_pure()
 }
 
-/// Mirrors `slip_digest/src/units.rs` `is_var_definition` ([basic.def]/2).
+/// True iff `d` is a hidden friend function declared only inside a class
+/// (`FriendKind::Undeclared` on `d` and every redeclaration of `e`, with a
+/// class lexical context; `09` §4 S4, WA5).
+fn is_hidden_friend(ast: &Ast, d: DeclId, e: DeclId) -> bool {
+    if ast.decls.get(d).misc().friend() != FriendKind::Undeclared {
+        return false;
+    }
+    let Some(lex) = ast.decls.lexical_ctx(d) else {
+        return false;
+    };
+    if ast.decls.record(lex).is_none() {
+        return false;
+    }
+    ast.redecls_of(e).all(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)
+}
+
+/// Mirrors `slip_digest/src/units.rs` `is_var_definition` ([basic.def]/2),
+/// also treating `extern template` explicit instantiation declarations as
+/// non-defining declarations (WA3).
 fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
+    if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
+        return false;
+    }
     let Some(v) = ast.decls.var(d) else { return false };
     let in_class = ast.decls.lexical_ctx(d).is_some_and(|c| ast.decls.record(c).is_some());
     if in_class {

@@ -19,6 +19,7 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
@@ -27,7 +28,7 @@ use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
-use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule};
+use slip_model::migrate::{FactBlob, FactRow, Facts, MigrateRule, local_unit_key};
 use slip_model::transform::{FileClass, Ownership, is_file_path};
 
 /// Sink for publishing content-addressed [`FactBlob`]s.
@@ -401,17 +402,47 @@ impl<'a> FileCache<'a> {
 // ---------------------------------------------------------------------------
 // Shared AST helpers
 
-/// Maps a class-template instantiation (implicit, explicit, or undeclared —
-/// everything except an explicit specialisation or partial specialisation) to
-/// its primary class template entity (`09` §2 & §4 S2, W4).
+/// Maps a class-, function-, or variable-template instantiation (implicit,
+/// explicit, or undeclared — everything except an explicit specialisation or
+/// partial specialisation) to its primary template entity (`09` §2 & §4 S2,
+/// W4 & WA3).
 fn canonical_unit_entity(ast: &Ast, keys: &Keys<'_>, cur: DeclId) -> DeclId {
     if let Some((_, si)) = ast.spec_info(cur)
         && si.kind != SpecKind::ExplicitSpecialization
-        && ast.decls.get(si.template).kind() == DeclKind::ClassTemplate
+        && matches!(
+            ast.decls.get(si.template).kind(),
+            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
+        )
     {
         return keys.entity(si.template);
     }
     cur
+}
+
+/// True iff `e` is a TU-local entity (internal linkage or inside an unnamed
+/// namespace) whose identity must be scoped by `(key, declaring_file)` (MF-B).
+pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
+    ast.in_anonymous_namespace(e) || ast.linkage(e) == Linkage::Internal
+}
+
+/// Returns the fold unit key for namespace-scope entity `unit_ent`: its raw
+/// pre-image `KeyId` for program-wide entities, or `local_unit_key(raw, decl_file)`
+/// scoped by the first declaration's file for internal-linkage / unnamed-namespace
+/// entities (MF-B).
+pub(super) fn unit_key(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    unit_ent: DeclId,
+) -> Option<Digest> {
+    let raw = keys.key_id(unit_ent).ok()?;
+    if is_internal_linkage(ast, unit_ent) {
+        let (decl_file, _) = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc())?;
+        Some(local_unit_key(&raw, &decl_file))
+    } else {
+        Some(raw)
+    }
 }
 
 /// Returns the enclosing namespace-scope unit entity (`09` §2) for declaration

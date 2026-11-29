@@ -12,7 +12,10 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::migrate::{MigrateRule, PrimariesFact, PrimaryLink};
 
-use super::{FileCache, NsCache, deduction_guide_template, is_synthetic_or_invalid};
+use super::{
+    FileCache, NsCache, deduction_guide_template, is_synthetic_or_invalid, namespace_scope_unit,
+    unit_key,
+};
 
 pub(super) fn collect(
     unit: &Unit<'_>,
@@ -57,26 +60,31 @@ pub(super) fn collect(
             continue;
         }
 
-        let dep_ent = keys.entity(d);
+        // WA3 / WA4: map both endpoints to their enclosing namespace-scope units so
+        // only real units (never non-unit instantiations or member templates) enter
+        // `PrimariesFact`, and scope TU-local templates by declaring file (MF-B).
+        let dep_ent = namespace_scope_unit(ast, keys, d);
         let dep_in_from = ns_cache.under_from(ast, dep_ent);
         // Filter out unrelated system-header specialisations BEFORE computing any key (MF2).
-        let any_relevant =
-            dep_in_from || primaries.iter().any(|&p| ns_cache.under_from(ast, keys.entity(p)));
+        let any_relevant = dep_in_from
+            || primaries
+                .iter()
+                .any(|&p| ns_cache.under_from(ast, namespace_scope_unit(ast, keys, p)));
         if !any_relevant {
             continue;
         }
 
-        let Ok(dep_key) = keys.key_id(dep_ent) else { continue };
+        let Some(dep_key) = unit_key(ast, sm, keys, file_cache, dep_ent) else { continue };
         let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(d).loc()) else {
             continue;
         };
 
         for prim_decl in primaries {
-            let prim_ent = keys.entity(prim_decl);
+            let prim_ent = namespace_scope_unit(ast, keys, prim_decl);
             if !dep_in_from && !ns_cache.under_from(ast, prim_ent) {
                 continue;
             }
-            let Ok(prim_key) = keys.key_id(prim_ent) else { continue };
+            let Some(prim_key) = unit_key(ast, sm, keys, file_cache, prim_ent) else { continue };
             if dep_key != prim_key {
                 by_file
                     .entry(file.clone())

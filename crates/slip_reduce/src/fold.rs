@@ -22,7 +22,7 @@ use slip_model::migrate::{
     Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
     StaySetPart, StayerRun, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
     consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
-    consult_stay_key, normalise_signature, parse_namespace_path,
+    consult_stay_key, local_unit_key, normalise_signature, parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -94,6 +94,7 @@ pub struct FoldContext<'a> {
     pub policy: &'a Policy,
     pub stay_set: &'a BTreeMap<Digest, BTreeSet<StayReason>>,
     pub entities: &'a BTreeMap<Digest, EntityInfo>,
+    pub local_entities: &'a BTreeMap<(Digest, Vec<u8>), EntityInfo>,
     pub residents: &'a BTreeMap<Digest, ExistingEntry>,
     pub local_residents: &'a BTreeMap<(Digest, Vec<u8>), ExistingEntry>,
 }
@@ -218,6 +219,8 @@ pub enum FoldError {
     RuleError { rule: &'static str, detail: String },
     /// The stay-set fixed-point loop exceeded `FoldOptions::max_fixed_point_steps`.
     FixedPointLimit { limit: u64 },
+    /// An owned stay-set key was not recorded as a unit in any `MembersFact` (`spec/migrate.md` §4.3, WA3).
+    UnitUnknown { key: Digest, name: Option<String> },
     /// A file read from [`FileSource`] failed or was absent for a mixed block.
     FileRead { file: Vec<u8>, detail: String },
 }
@@ -258,6 +261,16 @@ impl fmt::Display for FoldError {
             FoldError::FixedPointLimit { limit } => {
                 write!(f, "fold: stay-set fixed-point loop exceeded {limit} iterations")
             }
+            FoldError::UnitUnknown { key, name } => match name {
+                Some(n) => write!(
+                    f,
+                    "fold: unit_unknown: owned stay-set unit {n} ({key}) is not in any members fact"
+                ),
+                None => write!(
+                    f,
+                    "fold: unit_unknown: owned stay-set unit {key} is not in any members fact"
+                ),
+            },
             FoldError::FileRead { file, detail } => {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
             }
@@ -300,7 +313,8 @@ struct BlockAcc {
     members: BTreeSet<MemberUnit>,
     barriers: BTreeSet<MemberBarrier>,
     has_skipped_group: bool,
-    in_included_root: bool,
+    /// Distinct `(namespace_path, in_included_root)` views observed across all blobs (WA2).
+    views: BTreeSet<(Vec<Vec<u8>>, bool)>,
 }
 
 // ---------------------------------------------------------------------------
@@ -317,14 +331,38 @@ struct Pass1Summary {
     total_blob_refs: u64,
 }
 
-/// Extracts the observer file name for `ObserverErrors` (`09` §3.1): prefers
-/// `Shards::observer_file`, then a `<file>:<line>:<col>:` prefix from the first
-/// error diagnostic, then a sole shard input path, falling back to the digest.
+/// True if `path` ends with a C/C++/ObjC/CUDA translation-unit source extension.
+fn is_tu_source_path(path: &[u8]) -> bool {
+    let Some(dot) = path.iter().rposition(|&b| b == b'.') else {
+        return false;
+    };
+    matches!(
+        &path[dot + 1..],
+        b"cpp" | b"cc" | b"cxx" | b"c++" | b"C" | b"c" | b"m" | b"mm" | b"cu"
+    )
+}
+
+/// Extracts the observer file name for `ObserverErrors` (`09` §3.1, SF-A): prefers
+/// `Shards::observer_file`, then the shard's main input path from `shard.inputs`
+/// (preferring a unique source file over included headers, else `inputs[0]`), then
+/// a `<file>:<line>:<col>:` prefix from the first error diagnostic, falling back to
+/// the observer digest.
 fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Digest) -> String {
     if let Some(f) = shards.observer_file(index)
         && !f.is_empty()
     {
         return f;
+    }
+    if let Some(inputs) = &shard.inputs
+        && !inputs.is_empty()
+    {
+        let mut sources = inputs.iter().filter(|inp| is_tu_source_path(&inp.path));
+        if let Some(first_src) = sources.next()
+            && sources.next().is_none()
+        {
+            return String::from_utf8_lossy(&first_src.path).into_owned();
+        }
+        return String::from_utf8_lossy(&inputs[0].path).into_owned();
     }
     let msg = shard.outcome.message.as_str();
     if let Some(colon_space) = msg.find(": ") {
@@ -339,11 +377,6 @@ fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Di
         {
             return file.to_owned();
         }
-    }
-    if let Some(inputs) = &shard.inputs
-        && inputs.len() == 1
-    {
-        return String::from_utf8_lossy(&inputs[0].path).into_owned();
     }
     obs.to_string()
 }
@@ -491,17 +524,25 @@ fn fold_from_summary(
 
     // Pass 2: read each distinct blob once in ascending content-digest order.
     let mut entities: BTreeMap<Digest, EntityInfo> = BTreeMap::new();
+    // MF-B: TU-local (internal-linkage / unnamed-namespace) entities keyed by `(raw_key, decl_file)`.
+    let mut local_entities: BTreeMap<(Digest, Vec<u8>), EntityInfo> = BTreeMap::new();
+    // Maps file-scoped `local_unit_key(raw_key, decl_file)` back to `(raw_key, decl_file)`.
+    let mut scoped_to_local: BTreeMap<Digest, (Digest, Vec<u8>)> = BTreeMap::new();
     let mut all_defined: BTreeSet<Digest> = BTreeSet::new();
     let mut all_declared_only: BTreeSet<Digest> = BTreeSet::new();
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
+    // WA3: every unit key recorded in at least one `MembersFact`.
+    let mut all_member_units: HashSet<Digest> = HashSet::new();
     // SF2': per-blob declared-only members and incomplete flags so `incomplete` applies
     // ONLY per observer to the declared-only members that observer saw.
     let mut blob_doms: HashMap<u32, Vec<Digest>> = HashMap::new();
     let mut incomplete_blob_ids: HashSet<u32> = HashSet::new();
     let mut blocks_by_file: BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>> = BTreeMap::new();
     let mut primary_to_dependents: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
+    // WA4: reverse map for S7 "iff" propagation (dependent -> primary).
+    let mut dependent_to_primaries: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -535,6 +576,32 @@ fn fold_from_summary(
                     for ent in fact.entities {
                         entities
                             .entry(ent.key)
+                            .and_modify(|cur| {
+                                cur.ever_dependency |= ent.dependency;
+                                cur.ever_owned |= !ent.dependency;
+                                if ent.name < cur.name {
+                                    cur.name.clone_from(&ent.name);
+                                }
+                                if ent.namespace_path < cur.namespace_path {
+                                    cur.namespace_path.clone_from(&ent.namespace_path);
+                                }
+                            })
+                            .or_insert_with(|| EntityInfo {
+                                key: ent.key,
+                                kind: ent.kind,
+                                name: ent.name,
+                                namespace_path: ent.namespace_path,
+                                ever_dependency: ent.dependency,
+                                ever_owned: !ent.dependency,
+                            });
+                    }
+                    // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
+                    for ent in fact.local {
+                        let scoped = local_unit_key(&ent.key, &blob.file);
+                        let local_key = (ent.key, blob.file.clone());
+                        scoped_to_local.entry(scoped).or_insert_with(|| local_key.clone());
+                        local_entities
+                            .entry(local_key)
                             .and_modify(|cur| {
                                 cur.ever_dependency |= ent.dependency;
                                 cur.ever_owned |= !ent.dependency;
@@ -603,7 +670,7 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             has_skipped_group: false,
-                            in_included_root: false,
+                            views: BTreeSet::new(),
                         });
                         if acc.body_lo != op.body_lo
                             || acc.body_hi != op.body_hi
@@ -618,10 +685,14 @@ fn fold_from_summary(
                                 ),
                             });
                         }
+                        for m in &op.members {
+                            all_member_units.insert(m.key);
+                        }
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.has_skipped_group |= op.has_skipped_group;
-                        acc.in_included_root |= op.in_included_root;
+                        // WA2: retain `(namespace_path, in_included_root)` per view.
+                        acc.views.insert((op.namespace_path, op.in_included_root));
                     }
                 }
                 FACT_KIND_PRIMARIES => {
@@ -633,6 +704,10 @@ fn fold_from_summary(
                             .entry(link.primary)
                             .or_default()
                             .insert(link.dependent);
+                        dependent_to_primaries
+                            .entry(link.dependent)
+                            .or_default()
+                            .insert(link.primary);
                     }
                 }
                 FACT_KIND_EXISTING => {
@@ -690,16 +765,24 @@ fn fold_from_summary(
     drop(blob_doms);
     drop(incomplete_blob_ids);
 
-    // Pass 3: resolve policy entries against observed entities (indexed by normalised name).
-    let (policy_stay, policy_moves) = resolve_policy(&options.policy, &entities)?;
+    // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
+    let (policy_stay, policy_moves) = resolve_policy(&options.policy, &entities, &local_entities)?;
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
 
-    // S1: dependency entity in any observer.
+    // S1: dependency entity in any observer (program-wide and file-scoped TU-local; MF-B).
     for (key, info) in &entities {
         if info.ever_dependency {
             stay_set.entry(*key).or_default().insert(StayReason::S1Dependency);
+        }
+    }
+    for ((raw_key, file), info) in &local_entities {
+        if info.ever_dependency {
+            stay_set
+                .entry(local_unit_key(raw_key, file))
+                .or_default()
+                .insert(StayReason::S1Dependency);
         }
     }
     // S2 (namespace-scope): declared in owned code and defined in no observer (unless policy `moves`).
@@ -708,11 +791,12 @@ fn fold_from_summary(
             stay_set.entry(*key).or_default().insert(StayReason::S2DeclaredOnly);
         }
     }
-    // S2 (class members, `09` §4 S2): a class member is not a unit; holds its class's (or primary
-    // template's) unit iff virtual, used in some observer, or seen by an observer with an incomplete
-    // use record (already expanded into `all_used_declared_only` per observer above).
+    // S2 (class members, hidden friends, template instantiations, `09` §4 S2, WA3 & WA5):
+    // holds its enclosing class or primary template unit iff virtual, used in some observer,
+    // or seen by an observer with an incomplete use record. Skipped if defined in any observer
+    // or declared at namespace scope in any observer (not a hidden friend).
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
-        if all_defined.contains(member) {
+        if all_defined.contains(member) || all_declared_only.contains(member) {
             continue;
         }
         if (is_virtual || all_used_declared_only.contains(member))
@@ -734,7 +818,7 @@ fn fold_from_summary(
         stay_set.entry(*key).or_default().insert(StayReason::S6Pin);
     }
 
-    // Fixed-point loop: S7 (worklist, each staying primary scanned once) + pluggable rules,
+    // Fixed-point loop: bidirectional S7 (worklist, O(V + E) total, WA4) + pluggable rules,
     // with an explicit iteration cap that fails closed.
     let mut s7_frontier: Vec<Digest> = stay_set.keys().copied().collect();
     let mut s7_propagated: BTreeSet<Digest> = s7_frontier.iter().copied().collect();
@@ -746,12 +830,20 @@ fn fold_from_summary(
         }
         let mut additions: Vec<(Digest, StayReason)> = Vec::new();
 
-        // S7: propagate from primaries newly added to `stay_set` (O(V + E) total, never rescanning).
-        for primary in std::mem::take(&mut s7_frontier) {
-            if let Some(dependents) = primary_to_dependents.get(&primary) {
+        // S7 (`09` §4 S7): bidirectional "iff" propagation between a primary template and its
+        // specialisations, partial specialisations, deduction guides and explicit instantiations.
+        for node in std::mem::take(&mut s7_frontier) {
+            if let Some(dependents) = primary_to_dependents.get(&node) {
                 for &dep in dependents {
                     if !stay_set.get(&dep).is_some_and(|rs| rs.contains(&StayReason::S7Primary)) {
                         additions.push((dep, StayReason::S7Primary));
+                    }
+                }
+            }
+            if let Some(primaries) = dependent_to_primaries.get(&node) {
+                for &prim in primaries {
+                    if !stay_set.contains_key(&prim) {
+                        additions.push((prim, StayReason::S7Primary));
                     }
                 }
             }
@@ -764,6 +856,7 @@ fn fold_from_summary(
                 policy: &options.policy,
                 stay_set: &stay_set,
                 entities: &entities,
+                local_entities: &local_entities,
                 residents: &residents,
                 local_residents: &local_residents,
             };
@@ -792,18 +885,38 @@ fn fold_from_summary(
     // Pass 5: build canonical parts and root.
     let mut entries_vec: Vec<StayEntry> = Vec::with_capacity(stay_set.len());
     let mut kept_vec: Vec<Digest> = Vec::new();
+    let mut local_kept_set: BTreeSet<LocalResident> = BTreeSet::new();
     for (key, reasons) in &stay_set {
         let reasons_list: Vec<StayReason> = reasons.iter().copied().collect();
-        // `09` §4 (SF1): `kept` is the stay set minus entities that are dependency in every
+        // `09` §4 (SF1): `kept` / `local_kept` exclude entities that are dependency in every
         // observer that declares them, regardless of any other stay reasons.
+        let local_pair = scoped_to_local.get(key);
+        let entity_info =
+            entities.get(key).or_else(|| local_pair.and_then(|lp| local_entities.get(lp)));
         let dep_in_every_observer =
-            entities.get(key).is_some_and(|info| info.ever_dependency && !info.ever_owned);
+            entity_info.is_some_and(|info| info.ever_dependency && !info.ever_owned);
         if !dep_in_every_observer {
-            kept_vec.push(*key);
+            // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
+            // fail-closed error (`unit_unknown`), never a silent move.
+            if !all_member_units.contains(key) {
+                return Err(FoldError::UnitUnknown {
+                    key: *key,
+                    name: entity_info.map(|info| info.name.clone()),
+                });
+            }
+            if let Some((raw_key, file)) = local_pair {
+                local_kept_set.insert(LocalResident { key: *raw_key, file: file.clone() });
+            } else {
+                kept_vec.push(*key);
+            }
         }
         entries_vec.push(StayEntry { key: *key, reasons: reasons_list });
     }
-    let stay_part = StaySetPart { entries: entries_vec, kept: kept_vec };
+    let stay_part = StaySetPart {
+        entries: entries_vec,
+        kept: kept_vec,
+        local_kept: local_kept_set.into_iter().collect(),
+    };
 
     let residents_part = ResidentsPart {
         existing: residents.keys().copied().collect(),
@@ -837,6 +950,7 @@ fn fold_from_summary(
         policy: &options.policy,
         stay_set: &stay_set,
         entities: &entities,
+        local_entities: &local_entities,
         residents: &residents,
         local_residents: &local_residents,
     };
@@ -935,14 +1049,30 @@ fn fold_from_summary(
                 None
             };
 
+            // MF-A: find each opening's root opening in this file.
+            let root_of: Vec<usize> = (0..n)
+                .map(|i| {
+                    let mut r = i;
+                    while let Some(p) = enclosing[r] {
+                        r = p;
+                    }
+                    r
+                })
+                .collect();
+
+            // W1 / W2 / N2 / N3 / WA2 / MF-A: compute block-level and member-level refusals
+            // across all openings in this file first so a nested block's `macro_body` refusal
+            // attaches to its root opening with the root's subtree movers and suppresses wraps
+            // along the ancestor chain.
+            let mut refusal_maps: Vec<BTreeMap<(u64, u64, BlockRefusalKind), BTreeSet<Digest>>> =
+                vec![BTreeMap::new(); n];
+            let mut refused_spans_all: Vec<BTreeSet<(u64, u64)>> = vec![BTreeSet::new(); n];
+            let mut include_spans_all: Vec<BTreeSet<(u64, u64)>> = Vec::with_capacity(n);
+            let mut block_refused: Vec<bool> = vec![false; n];
+
             for i in 0..n {
                 let (open_offset, acc) = ordered[i];
                 let disposition = dispositions[i];
-
-                // W1 / W2 / N2 / N3: compute block-level and member-level refusals.
-                let mut refusal_map: BTreeMap<(u64, u64, BlockRefusalKind), BTreeSet<Digest>> =
-                    BTreeMap::new();
-                let mut refused_spans: BTreeSet<(u64, u64)> = BTreeSet::new();
 
                 let include_spans: BTreeSet<(u64, u64)> = acc
                     .barriers
@@ -972,11 +1102,11 @@ fn fold_from_summary(
                         if stayer_spans.contains(&(lo, hi))
                             && let Some(mvs) = movers_by_span.get(&(lo, hi))
                         {
-                            refusal_map
+                            refusal_maps[i]
                                 .entry((lo, hi, BlockRefusalKind::IncludeSplit))
                                 .or_default()
                                 .extend(mvs.iter().copied());
-                            refused_spans.insert((lo, hi));
+                            refused_spans_all[i].insert((lo, hi));
                         }
                     }
                     // W2: mixed macro invocation at member level -> `refuse(macro_body)`.
@@ -984,39 +1114,59 @@ fn fold_from_summary(
                         if stayer_spans.contains(&(lo, hi))
                             && let Some(mvs) = movers_by_span.get(&(lo, hi))
                         {
-                            refusal_map
+                            refusal_maps[i]
                                 .entry((lo, hi, BlockRefusalKind::MacroBody))
                                 .or_default()
                                 .extend(mvs.iter().copied());
-                            refused_spans.insert((lo, hi));
+                            refused_spans_all[i].insert((lo, hi));
                         }
                     }
                 }
 
-                let mut block_refused = false;
-                // N2: an owned included file's Mixed block whose root opening is in the
-                // includer must refuse `include_split`.
-                if acc.in_included_root && disposition == BlockDisposition::Mixed {
-                    refusal_map
+                // N2 & WA2: an owned included file's Mixed block whose root opening is in the
+                // includer, OR any non-AllStayers block whose observers disagree on
+                // `(namespace_path, in_included_root)`, must refuse `include_split`, pinning
+                // the block's subtree movers across every view.
+                let any_included_root = acc.views.iter().any(|(_, inc)| *inc);
+                let views_disagree = acc.views.len() > 1;
+                if (any_included_root && disposition == BlockDisposition::Mixed)
+                    || (views_disagree && disposition != BlockDisposition::AllStayers)
+                {
+                    refusal_maps[i]
                         .entry((open_offset, acc.close_offset, BlockRefusalKind::IncludeSplit))
                         .or_default()
                         .extend(subtree_movers[i].iter().copied());
-                    block_refused = true;
+                    block_refused[i] = true;
                 }
-                // N3: macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
-                // on a Mixed block or a root AllMovers block must refuse `macro_body`.
+
+                // N3 & MF-A: macro-written braces (`body_lo == open_offset` or
+                // `body_hi == close_offset`) on a Mixed block or a root AllMovers block must
+                // refuse `macro_body`, recorded on the root opening and pinning the root's
+                // subtree movers so the whole block stays intact (`09` §5.3).
                 if (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
                     && (disposition == BlockDisposition::Mixed
                         || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
                 {
-                    refusal_map
-                        .entry((open_offset, acc.close_offset, BlockRefusalKind::MacroBody))
+                    let root = root_of[i];
+                    let (root_open, root_acc) = ordered[root];
+                    refusal_maps[root]
+                        .entry((root_open, root_acc.close_offset, BlockRefusalKind::MacroBody))
                         .or_default()
-                        .extend(subtree_movers[i].iter().copied());
-                    block_refused = true;
+                        .extend(subtree_movers[root].iter().copied());
+                    let mut cur = Some(i);
+                    while let Some(idx) = cur {
+                        block_refused[idx] = true;
+                        cur = enclosing[idx];
+                    }
                 }
 
-                let refusals: Vec<BlockRefusal> = refusal_map
+                include_spans_all.push(include_spans);
+            }
+
+            for i in 0..n {
+                let (open_offset, acc) = ordered[i];
+                let disposition = dispositions[i];
+                let refusals: Vec<BlockRefusal> = std::mem::take(&mut refusal_maps[i])
                     .into_iter()
                     .map(|((lo, hi, kind), pins)| BlockRefusal {
                         lo,
@@ -1026,7 +1176,8 @@ fn fold_from_summary(
                     })
                     .collect();
 
-                let runs = if disposition == BlockDisposition::Mixed && !block_refused {
+                let runs = if disposition == BlockDisposition::Mixed && !block_refused[i] {
+                    let refused_spans = &refused_spans_all[i];
                     let wrappable_stayers: Vec<&MemberUnit> = if refused_spans.is_empty() {
                         direct_stayers[i].clone()
                     } else {
@@ -1040,7 +1191,7 @@ fn fold_from_summary(
                         &wrappable_stayers,
                         &direct_movers[i],
                         &acc.barriers,
-                        &include_spans,
+                        &include_spans_all[i],
                         &nested_spans[i],
                         file_bytes.as_deref().expect("loaded for mixed block"),
                     )
@@ -1149,6 +1300,7 @@ fn fold_from_summary(
 fn resolve_policy(
     policy: &Policy,
     entities: &BTreeMap<Digest, EntityInfo>,
+    local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
 ) -> Result<(BTreeSet<Digest>, BTreeSet<Digest>), FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
@@ -1161,11 +1313,12 @@ fn resolve_policy(
     });
 
     // Index observed entities once by normalised full name and (for functions) base name before `(`.
-    let mut by_full: HashMap<String, Vec<Digest>> = HashMap::with_capacity(entities.len());
+    let mut by_full: HashMap<String, Vec<Digest>> =
+        HashMap::with_capacity(entities.len() + local_entities.len());
     let mut by_base: HashMap<String, Vec<Digest>> = HashMap::new();
     let mut by_ns: HashMap<Vec<Vec<u8>>, Vec<Digest>> = HashMap::new();
 
-    for (&key, info) in entities {
+    let mut index_one = |key: Digest, info: &EntityInfo| {
         let norm = normalise_signature(&info.name);
         if let Some(paren) = norm.find('(') {
             by_base.entry(norm[..paren].to_owned()).or_default().push(key);
@@ -1176,6 +1329,13 @@ fn resolve_policy(
                 by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);
             }
         }
+    };
+
+    for (&key, info) in entities {
+        index_one(key, info);
+    }
+    for ((raw_key, file), info) in local_entities {
+        index_one(local_unit_key(raw_key, file), info);
     }
 
     for entry in &policy.entries {
@@ -1689,6 +1849,9 @@ fn first_basis_diff(
             if os.kept != ns.kept {
                 return "stay_set kept list differs".to_owned();
             }
+            if os.local_kept != ns.local_kept {
+                return "stay_set local_kept list differs".to_owned();
+            }
         }
         return "stay_set part differs".to_owned();
     }
@@ -1753,6 +1916,10 @@ fn first_basis_diff(
 
 /// Computes the set of consulted-entry digests whose value changed between
 /// `old_root` and `new_root`.
+#[allow(
+    clippy::too_many_lines,
+    reason = "diffs stay-set, residents, pins, file blocks, and extensions across two bases"
+)]
 pub fn changed_basis_entries(
     old_root: &BasisRoot,
     old_loader: &dyn BasisPartLoader,
@@ -1769,6 +1936,15 @@ pub fn changed_basis_entries(
         for k in all_keys {
             if old_s.get(&k) != new_s.get(&k) {
                 changed.insert(consult_stay_key(&k));
+            }
+        }
+        let all_lk: BTreeSet<LocalResident> =
+            old_s.local_kept.iter().chain(new_s.local_kept.iter()).cloned().collect();
+        for lr in all_lk {
+            if (old_s.local_kept.binary_search(&lr).is_ok())
+                != (new_s.local_kept.binary_search(&lr).is_ok())
+            {
+                changed.insert(consult_stay_key(&local_unit_key(&lr.key, &lr.file)));
             }
         }
     }
