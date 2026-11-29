@@ -2966,3 +2966,91 @@ fn fr3_layout_landings_refuse_insertions() {
     lay.for_each_spelled(|_| n += 1).unwrap();
     assert_eq!(n, 1);
 }
+
+/// FR3 (the mutation sweep's C6'): white space that ends spelled text is
+/// the spelled text, not white space that ends the line: it stays where it
+/// is, before the run of insertions that follows it, and its obligation
+/// covers exactly its bytes, at the root and in a copy.
+#[test]
+fn fr3_spelled_white_space_before_a_run_stays() {
+    let pre = "int y = f(v);\n";
+    let v = fr3_find(pre, "v)");
+    let replace = rep(v, v + 1, fr3_sp(0x31, "w  "));
+    let insertion = ins(v + 1, Side::Before, 0, (v + 1, v + 2), lit("/* I */"));
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let want = "int y = f(w  \n/* I */\n);\n";
+    for (w, mut edits) in [vec![], fr3_nest(0, &[(0, v + 2)])].into_iter().enumerate() {
+        edits.push(replace.clone());
+        edits.sort_by_key(|e| (e.lo, std::cmp::Reverse(e.hi)));
+        let (post, spells) = fr3_image(files, edits, vec![insertion.clone()], 0)
+            .unwrap_or_else(|e| panic!("wrap {w}: {e:?}"));
+        assert_eq!(String::from_utf8_lossy(&post), want, "wrap {w}");
+        assert_eq!(spells.len(), 1, "wrap {w}");
+        let (lo, hi, _) = spells[0];
+        assert_eq!(&post[lo as usize..hi as usize], b"w  ", "wrap {w}");
+    }
+}
+
+/// FR3 (the mutation sweep's R1): two runs that meet at one offset are one
+/// run. Two copies meet right after code and right before a line ending;
+/// the first carries an `after` insertion, the second a `before` one. As
+/// at the root, the run ends the line, with no empty line after it.
+#[test]
+fn fr3_runs_meeting_before_a_line_ending_are_one_run() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a = 1;{eol}int b = 2;{eol}");
+        let semi = fr3_find(&pre, ";");
+        let at = semi + 1;
+        let m = fr3_find(&pre, "int b");
+        let end = pre.len() as u64;
+        let inss = vec![
+            ins(at, Side::After, 0, (semi, at), fr3_sp(0x41, "int s1 = a;")),
+            ins(at, Side::Before, 0, (m, m + 3), fr3_sp(0x42, "int s2 = 3;")),
+        ];
+        let split = vec![rep(
+            0,
+            end,
+            vec![
+                Piece::Copy(Place { file: 0, lo: 0, hi: at }),
+                Piece::Copy(Place { file: 0, lo: at, hi: end }),
+            ],
+        )];
+        let name = format!("meet-eol-{}", eol.len());
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[split, fr3_nest(0, &[(0, at), (at, end)]), fr3_nest(0, &[(0, end), (0, at)])],
+        );
+        let want = format!("int a = 1;{eol}int s1 = a;{eol}int s2 = 3;{eol}int b = 2;{eol}");
+        assert_eq!(String::from_utf8_lossy(&root), want, "{name}");
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 (the mutation sweep's R2): a run at the very end of an insertion's
+/// own text (a copy inside the insertion carries an `after` insertion to the
+/// copy's end) follows code, and the insertion that holds it ends the line:
+/// the run writes no line ending of its own, so no empty line follows.
+#[test]
+fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a;{eol}int b;{eol}");
+        let semi = fr3_find(&pre, ";");
+        let b = fr3_find(&pre, "int b");
+        let inss = vec![
+            ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("int j;")),
+            ins(
+                b,
+                Side::Before,
+                0,
+                (b, b + 3),
+                vec![Piece::Copy(Place { file: 0, lo: 0, hi: semi + 1 })],
+            ),
+        ];
+        let (post, _) = fr3_image(&[(b"/src/a.cc", pre.as_bytes())], vec![], inss, 0)
+            .unwrap_or_else(|e| panic!("eol {}: {e:?}", eol.len()));
+        let want = format!("int a;{eol}int j;{eol}int a;{eol}int j;{eol}int b;{eol}");
+        assert_eq!(String::from_utf8_lossy(&post), want, "eol {}", eol.len());
+    }
+}

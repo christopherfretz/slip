@@ -1422,7 +1422,13 @@ refused one has none.
   `dependent_landings`) and `slip_reduce::declared` fail closed
   (`LayoutError::DependentWithInsertions`) whenever an edit set has both
   any insertion and any `dependent` piece (whether in a replace edit or
-  inside an insertion).
+  inside an insertion). The calculations that give post-image offsets
+  of spelled text from the edit set alone (`slip_model::landings::landings`,
+  `Layout::landings` and `Layout::for_each_spelled`) refuse any edit set
+  with an insertion, dependent pieces or not: `LayoutError::Invalid`, or
+  `LayoutError::DependentWithInsertions` when the set also has a
+  `dependent` piece. With insertions, only apply's composition knows
+  where text lands (§7.1).
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
@@ -1501,19 +1507,65 @@ own place: it appears wherever a copy carries it.
 **Insertions** (WP-174). Before composing a file with insertions, apply
 checks that no preprocessing directive lies between any insertion's offset
 and its bound token (nor strictly contains the offset), refusing the set
-as `Invalid` if one does. An insertion travels with every copy whose range
+as `Invalid` if one does. The check reads a line splice as `\` or `??/`,
+then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
+a line ending. Apply does not know whether trigraphs are on, so it scans
+the file twice, once reading `??/` as a splice and once not; a directive
+found by either scan counts. An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
 contains the whole bound token); if a root replace edit covers its bound
 token and a copy carries the insertion, it is emitted only in the copy
-and does not remain at the old offset. At one offset, insertions are
-written in `(side, rank)` order — `after` before `before`, ascending
-`rank` — each on a line of its own with the leading `[ \t]*` indentation
-and line ending of the line of its bound token (breaking the line after
-code or a preceding backslash-newline line splice, and moving leading
-`[ \t]*` indentation after the insertion identically on root and copy
-paths). Every `spelled` piece (or keyed `identifier` piece) inside an
+and does not remain at the old offset.
+
+*Order.* At one offset, insertions are written in `(side, rank)` order:
+`after` before `before`, then ascending `rank`. A copy writes the
+insertions it carries in the same `(at, side, rank)` order as the root.
+An insertion whose offset lies outside the copied range is written at
+the nearer end of the range. Insertions whose offsets clamp to the same
+end form one run, still in `(at, side, rank)` order.
+
+*Lines.* Each insertion is written as three parts: the leading `[ \t]*`
+of its bound token's line (lines end at `\n`), its text, and that line's
+line ending (`\r\n` when the line ends in one, else `\n`). Apply decides
+the line structure around each run of insertions once, over the
+file's whole post-image, after every copy is expanded. So a run is
+written the same way whether the file's own text reaches it or a copy
+does, at any depth and cut anywhere. For each run, in order:
+
+- The `[ \t]*` that ends the post-image line before the run moves after
+  the run, unless spelled text lies in it. This happens after code too.
+  If code is left on that line, the first insertion's line ending is
+  written before the run.
+- A line splice is open when the bytes written so far, after at most one
+  line ending (`\n`, `\r`, `\r\n` or `\n\r`), end in `\` or `??/`
+  followed by `[ \t\f\v]*`. Clang and Kiln read the spaced form as a
+  splice, and `??/` counts whether or not trigraphs are on. A splice
+  can be open before the run, or after an insertion's line ending,
+  including one the insertion's own text opens. Then the line ending is
+  written again, at most twice, so the next insertion, or the text after
+  the run, starts a logical line of its own.
+- The last insertion's line ending is left out in one case. The run
+  follows code on its line, the next post-image byte is a line ending
+  (or the end of an insertion that contains the run), and no splice is
+  open. In every other case it is written, so the text after the run
+  starts a line of its own. This includes the text after a lone
+  insertion, or after a run's last insertion, whose text ends in a
+  splice: an extra line ending closes the splice, and the set is not
+  refused.
+- Two runs with no byte between them, such as two copies meeting at one
+  offset, are one run.
+
+The root path and every copy path write byte-identical lines around an
+insertion except in one shape, which is not refused. A copy carries an
+insertion whose offset lies outside the copied range, and the bytes
+between the offset and the range's end are not all `[ \t]`: they hold a
+line ending, a comment, a `\r` or other bytes. The run is written at the
+range's end and laid out there. It can differ from the root's layout in
+line breaks and in where white space falls, but never in tokens or in
+the order of insertions. No shape is refused for its line structure.
+Every `spelled` piece (or keyed `identifier` piece) inside an
 insertion produces an `Obligation` in `Overlay.spellings` at its exact
 post-image byte range, identical to one in a replacement (`verify.md` §10).
 

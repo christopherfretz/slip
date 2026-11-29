@@ -953,5 +953,12 @@ mod tests {
         // Limit below formatted size (40 indent + 2 + 1 + 40 + 7 = 90) fails immediately.
         let mut work = Work::with_max(&lay, 60);
         assert!(matches!(work.post_image(0, &files), Err(ApplyError::TooLarge(_))));
+        // The bytes before line structure are 89; the line ending `settle`
+        // writes after the insertion makes 90, and counts (FR3: the
+        // mutation sweep's N2).
+        let mut work = Work::with_max(&lay, 89);
+        assert!(matches!(work.post_image(0, &files), Err(ApplyError::TooLarge(_))));
+        let mut work = Work::with_max(&lay, 90);
+        assert_eq!(work.post_image(0, &files).unwrap().0.len(), 90);
     }
 }
