@@ -247,6 +247,41 @@ impl Walk<'_> {
     /// rules along the chain if `view` is `Some(true)`, none if
     /// `Some(false)`. `None` is the entity's own key, mapped if it is
     /// owned (rule 1).
+    /// Looks up a memoised key (or `depth_aborted_ns` fast path) for entity `e`.
+    /// Returns `(Some(hit), _)` on a height-valid hit or namespace `TOO_DEEP`
+    /// short-circuit; otherwise `(None, already_memoised)`.
+    fn lookup_key_memo(
+        &mut self,
+        e: DeclId,
+        view: Option<bool>,
+        is_ns: bool,
+    ) -> (Option<KeyRes>, bool) {
+        if is_ns && self.depth_aborted_ns.contains(&e) {
+            self.aborts += 1;
+            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+            return (Some(KeyRes::None(Some(TOO_DEEP))), false);
+        }
+        let memo = match view {
+            None => self.keys.get(&e).copied(),
+            Some(b) => self.owned_state.views.get(&(e, b)).copied(),
+        };
+        if let Some((k, height)) = memo {
+            if self.fits_depth(height) {
+                return (Some(k), true);
+            }
+            // A namespace key has no discriminator — only its parent chain.
+            // If its intrinsic height exceeds the remaining depth budget, a
+            // cold re-walk is guaranteed to hit `TOO_DEEP` with no other
+            // observable effect; short-circuit in O(1) time and stack.
+            if is_ns {
+                self.aborts += 1;
+                self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+                return (Some(KeyRes::None(Some(TOO_DEEP))), true);
+            }
+        }
+        (None, memo.is_some())
+    }
+
     fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
         // Numbering an owner reads no key (`local.rs`).
         if crate::local::numbering_mode(self) {
@@ -259,30 +294,10 @@ impl Walk<'_> {
         if self.probe > 0 && view.is_none() && is_ns {
             return self.key_in(e, Some(false));
         }
-        if is_ns && self.depth_aborted_ns.contains(&e) {
-            self.aborts += 1;
-            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
-            return KeyRes::None(Some(TOO_DEEP));
+        let (hit, already_memoised) = self.lookup_key_memo(e, view, is_ns);
+        if let Some(k) = hit {
+            return k;
         }
-        let memo = match view {
-            None => self.keys.get(&e).copied(),
-            Some(b) => self.owned_state.views.get(&(e, b)).copied(),
-        };
-        if let Some((k, height)) = memo {
-            if self.fits_depth(height) {
-                return k;
-            }
-            // A namespace key has no discriminator — only its parent chain.
-            // If its intrinsic height exceeds the remaining depth budget, a
-            // cold re-walk is guaranteed to hit `TOO_DEEP` with no other
-            // observable effect; short-circuit in O(1) time and stack.
-            if is_ns {
-                self.aborts += 1;
-                self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
-                return KeyRes::None(Some(TOO_DEEP));
-            }
-        }
-        let already_memoised = memo.is_some();
         if self.keys_in_progress.contains(&e) {
             // What is computed above this point depends on the path that
             // reached the cycle: not memoised, as for a depth abort.
