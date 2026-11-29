@@ -4527,6 +4527,24 @@ fn fr3_sf1_inline_namespace_overload_is_ambiguous() {
         fr2_outcomes(s, &fr2_roots(&["a::on"]), vec![fr2_root_claim(s, "a::on(7)", 0, "a::on")])
             .remove(0);
     assert!(fr2_is_ambiguous(&out), "{out:?}");
+    // The same with the second overload in an unnamed namespace of `a`
+    // (an implicit using-directive, [namespace.unnamed]/1): `a::on` still
+    // names two functions.
+    let s = "namespace a { namespace { bool on(long); } bool on(int); }\n\
+             int f() { if (a::on(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["a::on"]), vec![fr2_root_claim(s, "a::on(7)", 0, "a::on")])
+            .remove(0);
+    assert!(fr2_is_ambiguous(&out), "unnamed: {out:?}");
+    // A using-declaration in the unnamed namespace: only the scope set's
+    // unnamed child finds it (Kiln's table for `a` does not hold it, and
+    // its spelled name is `b::on`); clang calls `a::on(int)`.
+    let s = "namespace b { bool on(long); }\nnamespace a { namespace { using b::on; } bool on(int); }\n\
+             int f() { if (a::on(7)) return 1; return 2; }\n";
+    let out =
+        fr2_outcomes(s, &fr2_roots(&["a::on"]), vec![fr2_root_claim(s, "a::on(7)", 0, "a::on")])
+            .remove(0);
+    assert!(fr2_is_ambiguous(&out), "using in unnamed: {out:?}");
 }
 
 #[test]

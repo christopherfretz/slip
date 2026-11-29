@@ -4242,6 +4242,41 @@ claim `NotProved(NotEvaluable)` and is never a finding.
   overloaded `CXXOperatorCallExpr`), `==`, `!=`, integer/enum comparisons, unary
   `+`/`-`/`~`, parens, safe casts, literals, enumerators, and constant
   variables, and returns `NotEvaluable` everywhere else without guessing.
+- **Layout and target properties (FR3 WA1).** Kiln's fold runs with a
+  read-only bridge that supplies only the layouts Sema cached
+  (`ast.layouts`), and today answers `sizeof` 0 and `alignof` 1 where it
+  has none instead of declining (K-new1). So a `sizeof`, `alignof`,
+  `__alignof`, `__datasizeof`, `__builtin_offsetof`, `__builtin_bit_cast` or
+  layout-reading type trait (`__has_unique_object_representations`,
+  `__is_layout_compatible`, `__is_pointer_interconvertible_base_of`,
+  `__builtin_is_implicit_lifetime`, `__is_trivially_equality_comparable`,
+  `__is_bitwise_cloneable`, `__can_pass_in_regs`) is evaluated only if every
+  type it reads, references stripped, is on this **positive list**:
+  - a builtin scalar other than `_BitInt` (target size nonzero);
+  - a pointer or a pointer to member;
+  - an enumeration without attributes whose underlying type is admitted;
+  - a constant-bound array of an admitted type;
+  - a record whose definition's layout is in `ast.layouts`.
+
+  Everything else is `NotEvaluable`, naming the type and the reason:
+  - a record without a cached layout, or an incomplete one;
+  - `_BitInt(N)` of any width, a vector type;
+  - an array of any of these.
+
+  The list is applied before `Oven::try_fold`, in the mode scan of the
+  callee bodies Kiln would execute, and in the structural evaluator. It is
+  stricter than the type alone where Kiln reads more than the type:
+  - `alignof`/`__alignof` of an expression naming a variable or member (its
+    declared alignment) is refused;
+  - so is a typedef with a layout attribute;
+  - `__alignof` of a record needs its preferred alignment to equal its ABI
+    alignment;
+  - a representation read (`__builtin_bit_cast`, the traits) admits a record
+    only without virtual bases, vptr or bit-fields, not a union, with every
+    base and member admitted.
+
+  This rule can be relaxed to the type alone once Kiln's fold declines
+  (returns `None`) where its bridge has no layout (K-new1).
 - **Conservative side-effect check (`08` §7.2 rule 4):** walks Kiln's full AST
   including implicit nodes. Any call (constructor, conversion function,
   overloaded operator, user-defined literal), non-trivial temporary
@@ -4277,7 +4312,9 @@ Otherwise the claim is `NotProved(DisallowedShape)`.
   concept definitions and deduction guides.
 - An expression Kiln built but attached to no tree at the same place
   (for example the second lvalue-to-rvalue conversion Kiln makes on the
-  left operand of a binary operator) makes the place uncheckable too.
+  left operand of a binary operator) makes the place uncheckable too. Its
+  detail names it as a parentless duplicate (K-new2), not as template code
+  (FR3 SF-2).
 - Explicit specialisations count as templated.
 
 The same rule decides which calls can be root sites (§11.3). `NotEvaluable`, side effects, disallowed shapes, GNU
@@ -4299,6 +4336,30 @@ operators, internal errors, and macros in dropped extents are ALWAYS
   enclosing `switch`, not descending into lambdas/local class methods) and NO
   `co_await`, `co_yield`, or `co_return`. `ProvedClaim.kept` is the taken
   branch's `BytePlace` (or `None` when the whole loop/branch is dropped).
+- **The kept operand (FR3 WA2; `neutral` and `decided` on a `?:`):** the
+  written kept operand (without the implicit conversions, temporaries and
+  copies the context put round it) must have the replaced expression's
+  canonical type, value category and bit-field-ness as the place sees them.
+  Otherwise the claim is `NotProved(KeptTypeDiffers)`. Exactly `08` §9.2
+  rule 5's absorption applies, for scalar types with one cv-unqualified type
+  only, and no other conversion is absorbed:
+  - the replaced glvalue is directly under an lvalue-to-rvalue conversion; or
+  - the replaced expression is a prvalue, the kept one a glvalue, and the
+    place takes a prvalue. That place is an operand of a built-in binary
+    operator other than `,` and `.*`/`->*`, or of unary `+`, `-`, `~`, `!`.
+    It is also a `?:` or `if`/`while`/`do`/`for`/`switch` condition, an
+    initialiser of a variable of a declared non-reference type with no
+    placeholder, or a `return` from the function whose body holds it, with
+    such a return type. The place may also be reached through value
+    conversions between arithmetic types or to `bool`.
+
+  So `int` kept for a `bool` `&&`, a `?:` branch before the usual
+  arithmetic conversions, a decayed array, a class lvalue for a class
+  prvalue, and an operand reaching its type through a user-defined
+  conversion are refused. A kept (possibly parenthesized) id-expression
+  that would be the operand of a `return`, `co_return` or `throw` is
+  refused too, because it may be implicitly moved ([class.copy.elision]/3).
+  The exception is a scalar returned by value.
 - **`constant(e)`:** `e` evaluates to the claimed `AssumedValue` with no side
   effect; evaluating to a different value is a `Finding`.
 - **`same_value(e, landed)`:** the written pre-image expression `e` and written
