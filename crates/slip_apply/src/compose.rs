@@ -413,6 +413,7 @@ struct Run {
 /// Returns the settled text and the [`Region`]s it rewrote: outside them,
 /// each byte of `raw` is written as it was, shifted.
 fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyError> {
+    let readings = Reading::of(&raw.bytes);
     let mut out = Expansion {
         bytes: Vec::with_capacity(raw.bytes.len() + 2 * raw.marks.len()),
         spells: Vec::with_capacity(raw.spells.len()),
@@ -494,7 +495,7 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
                     && !run.was_bol
                     && !ends_line
                     && p < next_at
-                    && starts_directive(&raw.bytes, p)
+                    && starts_directive(&raw.bytes, p, readings)
                 {
                     return Err(ApplyError::Invalid(format!(
                         "{}: an insertion would start a line with text that then begins a \
@@ -1269,8 +1270,8 @@ fn gap(ie: &InsertEdit) -> (u64, u64) {
 ///
 /// - WP-174 decision 4: no preprocessing directive lies between the offset
 ///   and the bound token, nor strictly contains the offset
-///   ([`check_directives`]; under the narrow readings only, as before fix
-///   round 9);
+///   ([`check_directives`]; fix round 9 part b: under every reading, so
+///   a directive only clang sees is found too);
 /// - the bytes between the offset and the bound token are white space:
 ///   no token or literal, and no comment or literal across either end
 ///   ([`check_gaps`]);
@@ -1320,9 +1321,7 @@ fn check_file_insertions(
     );
     for &rd in Reading::of(bytes) {
         let lexed = scan(bytes, rd, &keep);
-        if !rd.wide {
-            check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
-        }
+        check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
         check_gaps(bytes, rd, &lexed.near, lo, &ins_ed[lo..hi])?;
         check_clamps(bytes, &lexed.near, &clamps)?;
     }
@@ -1475,15 +1474,16 @@ struct Reading {
 }
 
 impl Reading {
-    /// The narrow readings, trigraphs off and on: directive finding
-    /// ([`check_directives`], [`starts_directive`]), which keeps the
-    /// narrow splice (a `\r` it reads as a line ending may start one).
+    /// The narrow readings, trigraphs off and on: those made of bytes
+    /// with no `\n\r` ([`Reading::of`]).
     const NARROW: [Reading; 2] =
         [Reading { trigraphs: false, wide: false }, Reading { trigraphs: true, wide: false }];
-    /// Every reading: the gap and clamp checks of the source
-    /// ([`check_file_insertions`]) and the post-image check
-    /// ([`check_level`]), where a set is refused when any reading refuses
-    /// it.
+    /// Every reading: the source checks ([`check_file_insertions`]), the
+    /// post-image check ([`check_level`]) and [`starts_directive`], where
+    /// a set is refused when any reading refuses it. The narrow readings
+    /// (Kiln's) find a directive after a `\r` that ends a splice's line;
+    /// the wide ones (clang's) one that a narrow comment hides (`*\\`,
+    /// `\n\r`, `/` closes a comment for clang only).
     const ALL: [Reading; 4] = [
         Reading { trigraphs: false, wide: false },
         Reading { trigraphs: true, wide: false },
@@ -1875,12 +1875,13 @@ fn introduces_directive(bytes: &[u8], i: usize, rd: Reading) -> bool {
 }
 
 /// Whether text that starts a line at `i` would begin a directive under
-/// either trigraph reading, with the narrow splice (WP-174 fix round 4,
-/// N-2).
-fn starts_directive(bytes: &[u8], i: usize) -> bool {
-    Reading::NARROW
-        .into_iter()
-        .any(|rd| next_token(bytes, i, rd).is_some_and(|j| introduces_directive(bytes, j, rd)))
+/// either trigraph reading (WP-174 fix round 4, N-2) and either splice
+/// reading of `readings` ([`Reading::of`] the whole text: fix round 9
+/// part b, a directive clang sees after `\\`, `\n\r`).
+fn starts_directive(bytes: &[u8], i: usize, readings: &[Reading]) -> bool {
+    readings
+        .iter()
+        .any(|&rd| next_token(bytes, i, rd).is_some_and(|j| introduces_directive(bytes, j, rd)))
 }
 
 /// The end of the directive starting at `i`: its line ending, `\n` or

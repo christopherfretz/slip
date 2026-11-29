@@ -639,9 +639,12 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
   Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
   line ending of its own; that narrow reading is checked too, and a
-  failure under either reading refuses the set, except that the rule on
-  directives is checked under the narrow reading only (fix round 9 of
-  `spec/landed/edits/WP-174.md`).
+  failure under either reading refuses the set. That holds for the rule
+  on directives too: a directive either reading finds in the gap, or
+  around `at`, refuses the set. Clang can see a directive the narrow
+  reading does not (`*\`, `\n\r`, `/` closes a comment for clang only),
+  and the narrow reading, Kiln's, one clang does not (after a `\r` that
+  ends a splice's line) (fix round 9 of `spec/landed/edits/WP-174.md`).
   One cut inside a punctuator is allowed here: right
   after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
   that closes a template argument list into two tokens (apply does not
@@ -1548,8 +1551,7 @@ also with `\n\r` as the splice's line ending, as clang reads it (the
 wide reading; §4.2). Apply does not know whether trigraphs are on, so it
 lexes the file under each splice reading twice, once reading `??/` and
 `??=` as trigraphs and once not; a failure under any reading refuses the
-set; §4.2's rule on directives is checked under the narrow readings
-only. An insertion travels with every copy whose range
+set, §4.2's rule on directives included. An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that

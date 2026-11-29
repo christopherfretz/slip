@@ -5563,3 +5563,60 @@ fn fr9_insertion_text_is_checked() {
         fr3_image(f, vec![], vec![i1], 0).unwrap_or_else(|e| panic!("I1 alone: {e:?}"));
     }
 }
+
+/// Fix round 9 part b: a directive that clang sees and the narrow reading
+/// does not. In `int a = 1 /* x *\⏎␍/⏎#define X 1⏎/* */;` clang closes the
+/// first comment at `*\⏎␍/`, so `#define X 1` is a directive between `1`
+/// and `;`. The narrow reading (Kiln's) sees one comment there. An
+/// insertion bound after `1` and placed before `;`, or bound to `;` and
+/// placed after `1`, has that directive in its gap (§4.2, decision 4):
+/// refused, for each text. Controls: the CRLF form, where both readings
+/// close the comment, stays refused; a gap of two plain comments stays
+/// accepted, and clang compiles its images.
+///
+/// And text after a run that clang reads as a directive: `int a = 1;\⏎␍`
+/// then `#define X 1`. Clang joins the two lines, so `#define` is not a
+/// directive there; a run after `;` puts it at a line start, behind the
+/// splice, where clang reads one. Refused (`starts_directive` under the
+/// wide reading); the CRLF form, a directive start for both readings,
+/// stays refused.
+#[test]
+fn fr9b_directive_only_clang_sees_refused() {
+    const DIR: &str = "a preprocessing directive lies between the insertion offset";
+    let path: &[u8] = b"/src/a.cc";
+    let gap_cases = |pre: &str, text: &str| {
+        let one = fr3_find(pre, "1 /*");
+        let semi = fr3_find(pre, ";");
+        [
+            ("after-one", ins(semi, Side::After, 0, (one, one + 1), lit(text))),
+            ("before-semi", ins(one + 1, Side::Before, 0, (semi, semi + 1), lit(text))),
+        ]
+    };
+    for text in ["* 3", "/*INS*/", "+ X"] {
+        for eol in ["\n\r", "\r\n"] {
+            let pre = format!("int a = 1 /* x *\\{eol}/\n#define X 1\n/* */;\n");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            for (shape, ie) in gap_cases(&pre, text) {
+                fr4_refused(&format!("gap-{eol:?}-{shape}-{text}"), f, vec![], vec![ie], 0, DIR);
+            }
+        }
+        let pre = "int a = 1 /* x */ /* */;\n";
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        for (shape, ie) in gap_cases(pre, text) {
+            let (img, _) = fr3_image(f, vec![], vec![ie], 0)
+                .unwrap_or_else(|e| panic!("control-{shape}-{text}: {e:?}"));
+            if text != "+ X" {
+                fr3_clang(&format!("fr9b-control-{shape}"), &[("a.cc", &img)], &["-std=c++20"]);
+            }
+        }
+    }
+    for eol in ["\n\r", "\r\n"] {
+        let pre = format!("int a = 1;\\{eol}#define X 1\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let semi = fr3_find(&pre, ";");
+        for text in FR8_TEXTS {
+            let ie = ins(semi + 1, Side::After, 0, (semi, semi + 1), lit(text));
+            fr4_refused(&format!("line-{eol:?}-{text}"), f, vec![], vec![ie], 0, FR4_LINE);
+        }
+    }
+}
