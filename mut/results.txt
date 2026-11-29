@@ -1,0 +1,41 @@
+N1 callee omitted: KILLED by holed_digest_container_shallow_kept
+N2 hole repeated per element: KILLED by node_digest_local_by_place, holed_digest_hole_count_irrelevant, sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements, spine_reaches_copy_sources_inside_site, spine_subset_equals_direct, spine_fan_out_bounded
+N3 spine hole_digest not node_hole_marker: KILLED by site_claim_names_larger_node_gets_smaller_hole, sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements, sf3_spine_places_bound_by_key_and_ignored_by_verify, spine_subset_equals_direct
+N4a check t skipped: KILLED by spine_altered_rejected, spine_of_another_entity_rejected, spine_copy_source_altered_rejected, wa7_deep_400k_spine_normal_thread_no_overflow
+N4b check a skipped: KILLED by indeterminate_tree_refused_by_all_apis, r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected, spine_altered_rejected, spine_extent_altered_rejected, spine_copy_source_altered_rejected, sl2_copy_source_run_forgery_rejected, sl2_pruned_siblings_malleable_forgery_rejected, wa1_adversarial_variants_rejected
+N5 locate spine.places[0]: KILLED by sf3_spine_places_bound_by_key_and_ignored_by_verify, site_claim_names_larger_node_gets_smaller_hole, spine_stops_above_the_edit_rejected, spine_subset_equals_direct, sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements
+N6 extent out of a(n): KILLED by spine_extent_altered_rejected
+N7 pruned ignored in spine locate: KILLED by r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected
+N8 insertion at first byte inside: KILLED by node_digest_local_by_place, holed_digest_hole_count_irrelevant, site_insertion_at_first_byte_is_a_gap, sl2_pruned_siblings_malleable_forgery_rejected
+N9 shared node memoised by identity: KILLED by spine_hashed_by_position_shared_node
+N10 inner equal-extent chosen: KILLED by site_equal_extent_outermost_written_node, site_one_macro_extent_outermost_written_node, spine_subset_equals_direct, sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements
+R1 a_merkle drops bounds: KILLED by r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected
+R2 a_merkle drops counts: KILLED (lib) by tree::merkle::tests::auth_merkle_commits_t_bounds_unknown_and_counts
+R3 a_merkle drops any_unknown: KILLED by r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected
+R4 a(n) drops expr_info: KILLED by r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected
+R5 a(n) drops flags: KILLED by indeterminate_tree_refused_by_all_apis, spine_altered_rejected
+R6 L2R absorption off: KILLED by sf4_l2r_absorbed_through_transparent_paren_chain, holed_digest_expression_hole_type
+R7 rule C: two covering children keep first: KILLED by site_range_spelling_two_nodes_unaligned, spine_hashed_by_position_shared_node, spine_subset_equals_direct
+R8 SL2 decode accepts invalid: KILLED (lib) by tree::sl2::tests::sl2_group_laws_and_non_commutativity
+R9 expr hole ignores value category: KILLED by r9_expr_hole_distinguishes_value_category
+R10 rule A: implicit node returned: KILLED by r10_rule_a_implicit_node_never_returned_as_hole
+M-WA1 a_leaf/a_merkle omit t: KILLED (lib) by tree::merkle::tests::auth_merkle_commits_t_bounds_unknown_and_counts
+M-WA2 lambda call_op skipped: SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.43s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.66s
+M-WA3 concept constraint omitted: KILLED by wa3_concept_constraint_in_tree_digest
+M-WA4 local class scope not pushed: KILLED by wa4_local_class_names_in_predefined_and_source_loc
+M-WA5 block-scope param own_attrs skipped: KILLED by wa5_block_scope_param_attr_and_default
+M-WA6 node_covers extent only: KILLED by wa6_rewritten_operator_k1_k8_never_enlarges_hole, spine_subset_equals_direct
+M-WA7 decode depth check skipped: KILLED by wa7_deep_400k_spine_normal_thread_no_overflow
+O1 a_leaf drops bounds: SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.98s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.15s
+O2 a_leaf drops any_unknown: SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.85s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.91s
+O3 holed_at_places ignores cause: SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.76s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.90s
+O4 MAX_DECODE_DEPTH off by one: SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.41s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.50s
+O5 stop_places not tracked: KILLED by sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements
+O6 full-tree child count unbounded: SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.26s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.47s
+O7 locate ignores pruned any_unknown: KILLED by r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected
+O8 check skips INDETERMINATE: KILLED by indeterminate_tree_refused_by_all_apis
+DONE
+M-WA2b lambda call_op skipped (loop and post-loop): SURVIVED test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.27s | lib test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.00s | corpus test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.80s
+DONE
+M-WA2c call_op dropped from member loop and post-loop: KILLED by wa2_lambda_bodies_and_captures_in_tree_digest
+DONE

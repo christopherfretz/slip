@@ -1,0 +1,19 @@
+levels 10000 stack 2048 KiB step decode rc 0: STEP decode levels 10000 stack 2048 KiB: Ok((Ok(()), 173.536583ms)) 
+levels 10000 stack 2048 KiB step spine_drop rc 0: STEP spine_drop levels 10000 stack 2048 KiB: Ok(1.635916ms) 
+levels 10000 stack 2048 KiB step check rc 0: STEP levels 10000 stack 2048 KiB: Ok(("Ok(())", 179.137875ms)) 
+levels 10000 stack 2048 KiB step locate rc 0: STEP levels 10000 stack 2048 KiB: Ok(("Ok(9999)", 605.75µs)) 
+levels 10000 stack 2048 KiB step holed rc 134: thread '<unknown>' (53260) has overflowed its stack 
+levels 10000 stack 2048 KiB step copy rc 0: STEP levels 10000 stack 2048 KiB: Ok(("Ok(())", 173.580291ms)) 
+levels 65000 stack 8192 KiB step decode rc 0: STEP decode levels 65000 stack 8192 KiB: Ok((Ok(()), 1.154887751s)) 
+levels 65000 stack 8192 KiB step spine_drop rc 0: STEP spine_drop levels 65000 stack 8192 KiB: Ok(7.547375ms) 
+levels 65000 stack 8192 KiB step check rc 0: STEP levels 65000 stack 8192 KiB: Ok(("Ok(())", 1.143302959s)) 
+levels 65000 stack 8192 KiB step locate rc 0: STEP levels 65000 stack 8192 KiB: Ok(("Ok(64999)", 3.37675ms)) 
+levels 65000 stack 8192 KiB step holed rc 134: thread '<unknown>' (64929) has overflowed its stack 
+levels 65000 stack 8192 KiB step copy rc 0: STEP levels 65000 stack 8192 KiB: Ok(("Ok(())", 1.149445126s)) 
+levels 65000 stack 65536 KiB step decode rc 0: STEP decode levels 65000 stack 65536 KiB: Ok((Ok(()), 1.185733959s)) 
+levels 65000 stack 65536 KiB step spine_drop rc 0: STEP spine_drop levels 65000 stack 65536 KiB: Ok(7.2345ms) 
+levels 65000 stack 65536 KiB step check rc 0: STEP levels 65000 stack 65536 KiB: Ok(("Ok(())", 1.130695626s)) 
+levels 65000 stack 65536 KiB step locate rc 0: STEP levels 65000 stack 65536 KiB: Ok(("Ok(64999)", 3.36475ms)) 
+levels 65000 stack 65536 KiB step holed rc 0: STEP levels 65000 stack 65536 KiB: Ok(("Ok(())", 1.531570084s)) 
+levels 65000 stack 65536 KiB step copy rc 0: STEP levels 65000 stack 65536 KiB: Ok(("Ok(())", 1.121832626s)) 
+DONE

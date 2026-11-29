@@ -1,0 +1,24 @@
+    Finished `test` profile [unoptimized] target(s) in 0.14s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+test zz_b_wa7_long_sibling_list has been running for over 60 seconds
+FullTree list of 1999999: 79983489 bytes, decode 88.449848082s, check Ok(()) 88.026303041s, holed Err(Unaligned) 88.32501629s; HWM 83428 -> 975484 kB
+test zz_b_wa7_long_sibling_list ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 265.15s
+
+EXIT zz_b_wa7_long_sibling_list 0
+    Finished `test` profile [unoptimized] target(s) in 0.69s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+
+thread '<unknown>' (61944) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+/Volumes/AgentWork/slip-helper/scripts/capped-run.sh: line 97: 61938 Aborted                 "$@" 0<&0
+error: test failed, to rerun pass `-p slip_digest --test zz_review185b`
+
+Caused by:
+  process didn't exit successfully: `/Volumes/AgentWork/slip-helper/scripts/capped-run.sh /build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5 --exact zz_b_wa7_deep_honest_fulltree_on_small_stacks --nocapture` (exit status: 134)
+EXIT zz_b_wa7_deep_honest_fulltree_on_small_stacks 134

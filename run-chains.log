@@ -1,0 +1,17 @@
+    Finished `test` profile [unoptimized] target(s) in 0.21s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+chain 5000: Kiln written_extent over 19999 exprs (19999 some) 147.823792ms; entity_tree 656.265334ms; full tree 617828 B; [innermost: pruned 577837 B, rule ok true, spine 216.221708ms, decode+holed Ok(true) in 1.000053876s] [middle: pruned 290652 B, rule ok true, spine 102.279708ms, decode+holed Ok(true) in 302.791334ms] [outermost: pruned 435 B, rule ok true, spine 617.292µs, decode+holed Ok(true) in 209.625µs]
+chain 10000: Kiln written_extent over 39999 exprs (39999 some) 576.597959ms; entity_tree 1.648959251s; full tree 1247828 B; [innermost: pruned 1167837 B, rule ok true, spine 424.399083ms, decode+holed Ok(true) in 3.61737321s] [middle: pruned 590435 B, rule ok true, spine 207.7895ms, decode+holed Ok(true) in 980.201459ms] [outermost: pruned 435 B, rule ok true, spine 1.211125ms, decode+holed Ok(true) in 219.708µs]
+chain 20000: Kiln written_extent over 79999 exprs (79999 some) 2.320918043s; entity_tree 4.718643169s; full tree 2507828 B; [innermost: pruned 2347837 B, rule ok true, spine 874.891084ms, decode+holed Ok(true) in 13.332155881s] [middle: pruned 1180435 B, rule ok true, spine 397.439708ms, decode+holed Ok(true) in 3.349075418s] [outermost: pruned 435 B, rule ok true, spine 1.936708ms, decode+holed Ok(true) in 263.291µs]
+test zz_b_sf6_sf7_chains has been running for over 60 seconds
+
+thread '<unknown>' (70241) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+/Volumes/AgentWork/slip-helper/scripts/capped-run.sh: line 97: 48007 Aborted                 "$@" 0<&0
+error: test failed, to rerun pass `-p slip_digest --test zz_review185b`
+
+Caused by:
+  process didn't exit successfully: `/Volumes/AgentWork/slip-helper/scripts/capped-run.sh /build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5 --exact zz_b_sf6_sf7_chains --nocapture` (exit status: 134)
+EXIT 134

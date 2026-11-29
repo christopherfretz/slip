@@ -1,0 +1,202 @@
+    Finished `test` profile [unoptimized] target(s) in 0.41s
+     Running tests/zz_review185.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185-862d3681e3175d53)
+
+running 20 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test zz_attribution_differ_corpus ... attribution: compared 10350 keys; 0 with differing unit digests but equal t
+ok
+test zz_bounds_measure ... 10k block: parse+tree 2.378991085s, spine 1790 B (full tree 1653602 B) in 761.827084ms, decode+verify 436.291µs, pairs 13
+5000 +: parse+tree 486.551417ms, spine 412070 B full=true in 207.544584ms, decode+verify 605.849334ms
+5000 + outermost site: chosen full=false encoded 392 B, full tree 412072 B
+nested blocks 150: cause None, spine 6443 B full=true ok=true
+nested parens 150: cause None, spine 6482 B full=true ok=true
+nested blocks 190: cause None, spine 8043 B full=true ok=true
+nested parens 190: cause None, spine 8162 B full=true ok=true
+nested blocks 199: cause None, spine 8403 B full=true ok=true
+nested parens 199: cause None, spine 8540 B full=true ok=true
+nested blocks 250: cause None, spine 10443 B full=true ok=true
+nested parens 250: cause None, spine 10682 B full=true ok=true
+ok
+test zz_deep_spine_decode_drop ...   400000: decoded false
+  400000: checked Err(Malformed("spine exceeds max depth"))
+deep chain 400000: decoded false check Err(Malformed("spine exceeds max depth")) in 10.706083ms (survived drop)
+ok
+test zz_dump_children ... == struct R { int* begin(); int* end(); }; | void g(int); | void f(R v) { for (int e : v) g(e); } |  node ext=Some((9, 30)) bounds=Some((9, 30))
+  [0] ext=Some((22, 23)) bounds=Some((22, 23)) written=false synth? text=`v`
+  [1] ext=Some((20, 21)) bounds=Some((20, 21)) written=false synth? text=`:`
+  [2] ext=Some((20, 21)) bounds=Some((20, 21)) written=false synth? text=`:`
+  [3] ext=None bounds=None written=false synth? text=``
+  [4] ext=None bounds=None written=false synth? text=``
+  [5] ext=Some((18, 19)) bounds=Some((18, 19)) written=true synth? text=`e`
+  [6] ext=Some((25, 30)) bounds=Some((25, 30)) written=true synth? text=`g(e);`
+== void g(int); | void f(int k) { if (int q = k) g(q); } |  node ext=Some((11, 31)) bounds=Some((11, 31))
+  [0] ext=Some((19, 24)) bounds=Some((19, 24)) written=true synth? text=`q = k`
+  [1] ext=Some((19, 20)) bounds=Some((19, 20)) written=false synth? text=`q`
+  [2] ext=Some((26, 31)) bounds=Some((26, 31)) written=true synth? text=`g(q);`
+== int g(int); | void f(int x) { g(1); g(2); g(3); g(4); g(5); } |  node ext=Some((0, 42)) bounds=Some((0, 42))
+  [0] ext=Some((1, 8)) bounds=Some((1, 8)) written=true synth? text=`(int x)`
+  [1] ext=Some((9, 42)) bounds=Some((9, 42)) written=true synth? text=`{ g(1); g(2); g(3); g(4); g(5); }`
+== int g(int); | void f() { g(1); } |  node ext=Some((0, 13)) bounds=Some((0, 13))
+  [0] ext=Some((1, 3)) bounds=Some((1, 3)) written=true synth? text=`()`
+  [1] ext=Some((4, 13)) bounds=Some((4, 13)) written=true synth? text=`{ g(1); }`
+ok
+test zz_empty_param_list_root_hole ... int g(int); | void f() { g(1); } | : hole ListRun [0..0) in `()` path=[0] ; holed equal false (spine Ok(()), equals false)
+int g(int); | struct S { void f() const { g(1); } }; | : hole ListRun [0..0) in `()` path=[0] ; holed equal false (spine Ok(()), equals false)
+ok
+test zz_insertion_spine_too_shallow ... ok
+test zz_locate_cases ... == void g(int); | void f(int x) { g(x); } | 
+   `x` ByteRange { offset: 13, len: 1 } -> Node `x` written=true path=[1, 0, 0, 1, 0, 0]
+   `g(x)` ByteRange { offset: 11, len: 4 } -> Node `g(x)` written=true path=[1, 0, 0]
+== struct Foo { Foo(int); }; | Foo f(int x) { return Foo(x); } | 
+   `Foo(x)` ByteRange { offset: 18, len: 6 } -> Node `Foo(x)` written=true path=[1, 0, 0]
+   `x` ByteRange { offset: 22, len: 1 } -> Node `x` written=true path=[1, 0, 0, 0, 0, 0]
+== #define ID(v) v | int f(int a, int b) { return ID(a + b); } | 
+   `ID(a + b)` ByteRange { offset: 25, len: 9 } -> Node `ID(a + b)` written=true path=[1, 0, 0]
+   `a + b` ByteRange { offset: 28, len: 5 } -> Err(Unaligned)
+   `a` ByteRange { offset: 28, len: 1 } -> Node `a` written=true path=[1, 0, 0, 0, 0]
+== #define TWICE(v) ((v) + (v)) | int f(int a) { return TWICE(a); } | 
+   `TWICE(a)` ByteRange { offset: 18, len: 8 } -> Node `TWICE(a)` written=true path=[1, 0, 0]
+   `a` ByteRange { offset: 24, len: 1 } -> Err(Unaligned)
+== #define CALLG(v) g(v) | int g(int); | int f(int a) { return CALLG(a); } | 
+   `a` ByteRange { offset: 24, len: 1 } -> Err(Unaligned)
+   `CALLG(a)` ByteRange { offset: 18, len: 8 } -> Node `CALLG(a)` written=true path=[1, 0, 0]
+== void g(int, int); | void f(int a, int b) { g(a, b); } | 
+   `a, b` ByteRange { offset: 20, len: 4 } -> ListRun [0..2) in `(a, b)` path=[1, 0, 0, 1]
+   `` ByteRange { offset: 20, len: 0 } -> ListRun [0..0) in `(a, b)` path=[1, 0, 0, 1]
+   `` ByteRange { offset: 24, len: 0 } -> ListRun [2..2) in `(a, b)` path=[1, 0, 0, 1]
+   `` ByteRange { offset: 21, len: 0 } -> ListRun [1..1) in `(a, b)` path=[1, 0, 0, 1]
+   `` ByteRange { offset: 19, len: 0 } -> Node `g(a, b)` written=true path=[1, 0, 0]
+   `` ByteRange { offset: 25, len: 0 } -> Node `g(a, b);` written=true path=[1, 0]
+== void g(int, int); | void f(int a, int b) { g(a /* c */, b); } | 
+   `c` ByteRange { offset: 25, len: 1 } -> ListRun [1..1) in `(a /* c */, b)` path=[1, 0, 0, 1]
+   ` c ` ByteRange { offset: 24, len: 3 } -> ListRun [1..1) in `(a /* c */, b)` path=[1, 0, 0, 1]
+== void g(int); | void f(int a, int b) { g(a); g(b); } | 
+   `; g(` ByteRange { offset: 22, len: 4 } -> ListRun [0..2) in `{ g(a); g(b); }` path=[1]
+   ` ` ByteRange { offset: 23, len: 1 } -> ListRun [1..1) in `{ g(a); g(b); }` path=[1]
+== void f(int a) { |   int y = a; |   y = y + 1; | } | 
+   `y + 1` ByteRange { offset: 32, len: 5 } -> Node `y + 1` written=true path=[1, 1, 0, 1]
+   `y = y + 1;` ByteRange { offset: 28, len: 10 } -> Node `y = y + 1;` written=true path=[1, 1]
+   `a` ByteRange { offset: 22, len: 1 } -> Node `a` written=true path=[1, 0, 0, 0, 0]
+== template <class T> struct A { A(int); }; | A<A<int>> f(int x) { return static_cast<A<A<int>>>(x); } | 
+   `static_cast<A<A<int>>>(x)` ByteRange { offset: 18, len: 25 } -> Node `static_cast<A<A<int>>>(x)` written=true path=[1, 0, 0]
+   `x` ByteRange { offset: 41, len: 1 } -> Node `x` written=true path=[1, 0, 0, 0, 0, 0]
+   `>` ByteRange { offset: 37, len: 1 } -> Node `static_cast<A<A<int>>>(x)` written=true path=[1, 0, 0]
+   `` ByteRange { offset: 38, len: 0 } -> Node `static_cast<A<A<int>>>(x)` written=true path=[1, 0, 0]
+== void g(const char*); | void f() { g("hello"); } | 
+   `ell` ByteRange { offset: 10, len: 3 } -> Node `"hello"` written=true path=[1, 0, 0, 1, 0, 0]
+   `"hello"` ByteRange { offset: 8, len: 7 } -> Node `"hello"` written=true path=[1, 0, 0, 1, 0, 0]
+== void g(int); | void f(int x) { g((x)); } | 
+   `(x)` ByteRange { offset: 13, len: 3 } -> Node `(x)` written=true path=[1, 0, 0, 1, 0, 0]
+   `x` ByteRange { offset: 14, len: 1 } -> Node `x` written=true path=[1, 0, 0, 1, 0, 0, 0]
+== int f(int x) { int y = (x) + 1; return y; } | 
+   `x` ByteRange { offset: 20, len: 1 } -> Node `x` written=true path=[1, 0, 0, 0, 0, 0, 0]
+== struct R { int* begin(); int* end(); }; | void g(int); | void f(R v) { for (int e : v) g(e); } | 
+   `v` ByteRange { offset: 22, len: 1 } -> Node `v` written=true path=[1, 0, 0, 0]
+   `int e` ByteRange { offset: 14, len: 5 } -> Err(Unaligned)
+   `g(e)` ByteRange { offset: 25, len: 4 } -> Node `g(e)` written=true path=[1, 0, 6, 0]
+   `e` ByteRange { offset: 27, len: 1 } -> Node `e` written=true path=[1, 0, 6, 0, 1, 0, 0]
+== struct R { int* begin(); int* end(); }; | R mk(int); | void g(int); | void f(int k) { for (int e : mk(k)) g(e); } | 
+   `mk(k)` ByteRange { offset: 24, len: 5 } -> Node `mk(k)` written=true path=[1, 0, 0, 0, 0, 0]
+   `k` ByteRange { offset: 25, len: 1 } -> Node `mk` written=true path=[1, 0, 0, 0, 0, 0, 0, 0]
+== void g(int); | void f(int k) { switch (int q = k) { case 1: g(q); } } | 
+   `k` ByteRange { offset: 27, len: 1 } -> Node `k` written=true path=[1, 0, 0, 0, 0]
+   `int q = k` ByteRange { offset: 19, len: 9 } -> Err(Unaligned)
+== void g(int); | void f(int k) { if (int q = k) g(q); } | 
+   `k` ByteRange { offset: 23, len: 1 } -> Node `k` written=true path=[1, 0, 0, 0, 0]
+   `int q = k` ByteRange { offset: 15, len: 9 } -> Err(Unaligned)
+== struct S { int m; S(int v) : m(v + 1) {} }; | 
+   `v + 1` ByteRange { offset: 13, len: 5 } -> Node `v + 1` written=true path=[2, 0, 0]
+   `m(v + 1)` ByteRange { offset: 11, len: 8 } -> Node `m(v + 1)` written=true path=[2, 0]
+== struct S { int bf : 3; }; | void f(S s) { s.bf = 1; } | 
+   `s.bf` ByteRange { offset: 9, len: 4 } -> Node `s.bf` written=true path=[1, 0, 0, 0]
+== void g(int); | void f(int a, int b) { int x = a, y = b; g(x + y); } | 
+   `b` ByteRange { offset: 33, len: 1 } -> Node `b` written=true path=[1, 0, 1, 0, 0]
+   `y = b` ByteRange { offset: 29, len: 5 } -> Node `y = b` written=true path=[1, 0, 1]
+   `a` ByteRange { offset: 26, len: 1 } -> Node `a` written=true path=[1, 0, 0, 0, 0]
+== void f() { [](int v) { return v + 1; }(2); } | 
+   `v + 1` ByteRange { offset: 25, len: 5 } -> Node `v + 1` written=true path=[1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0]
+   `2` ByteRange { offset: 34, len: 1 } -> Node `2` written=true path=[1, 0, 0, 0, 2, 0]
+== void g(int); | void f(int x) { if (x) g(1); else g(2); } | 
+   `g(2)` ByteRange { offset: 29, len: 4 } -> Node `g(2)` written=true path=[1, 0, 2, 0]
+   `else` ByteRange { offset: 24, len: 4 } -> Node `if (x) g(1); else g(2);` written=true path=[1, 0]
+ok
+test zz_locate_corpus_smallest_node ... locate corpus: entities 25882, nodes 33149, exact 27876, LARGER 0, run 0, unaligned 5273, oob 0, other 0
+ok
+test zz_malicious_spines ... spine 1081 bytes, full=false
+other entity: Err(TreeRootMismatch)
+accepted truncations 0, accepted flips 14 of 8648
+padded: Err(Malformed("trailing bytes after spine"))
+stops above: Err(SpineTooShallow)
+full tree substituted: check Ok(()), holed equal true
+in-memory FullTree with forged t cache: check Err(Malformed("TreeNode cached summary disagrees with children")), holed equal false
+places altered: check Ok(())
+ok
+test zz_property_random_entities ... property: 60 entities, 11091 comparisons, 0 mismatches, 0 ok/err disagreements {}
+ok
+test zz_rewritten_operator_hole ... pre site `b` -> Node `b` written=true path=[1, 0, 0, 0, 1, 2, 0, 0]
+post site `a` -> Node `a` written=true path=[1, 0, 0, 0, 1, 2, 0, 0]
+rewritten: holed equal false (Ok(()) / Ok(()))
+[1, 0, 0] ext=Some((26, 31)) bounds=Some((26, 31)) written=true `a < b`
+  [1, 0, 0, 0] ext=Some((26, 29)) bounds=Some((26, 31)) written=true `a <`
+    [1, 0, 0, 0, 0] ext=None bounds=None written=false ``
+      [1, 0, 0, 0, 0, 0] ext=None bounds=None written=true ``
+    [1, 0, 0, 0, 1] ext=Some((26, 31)) bounds=Some((26, 31)) written=true `a < b`
+      [1, 0, 0, 0, 1, 0] ext=None bounds=None written=false ``
+        [1, 0, 0, 0, 1, 0, 0] ext=None bounds=None written=true ``
+      [1, 0, 0, 0, 1, 1] ext=Some((26, 27)) bounds=Some((26, 27)) written=false `a`
+        [1, 0, 0, 0, 1, 1, 0] ext=Some((26, 27)) bounds=Some((26, 27)) written=false `a`
+          [1, 0, 0, 0, 1, 1, 0, 0] ext=Some((26, 27)) bounds=Some((26, 27)) written=true `a`
+      [1, 0, 0, 0, 1, 2] ext=Some((30, 31)) bounds=Some((30, 31)) written=false `b`
+        [1, 0, 0, 0, 1, 2, 0] ext=Some((30, 31)) bounds=Some((30, 31)) written=false `b`
+          [1, 0, 0, 0, 1, 2, 0, 0] ext=Some((30, 31)) bounds=Some((30, 31)) written=true `b`
+    [1, 0, 0, 0, 2] ext=Some((28, 29)) bounds=Some((28, 29)) written=true `<`
+ok
+test zz_sl2_copy_source_run_forgery ... copy source from forged spine: Err(AuthRootMismatch)
+honest: Digest(260bc9ac445c502e80c27f6e3e3ca50d52b207f1b695b84829a9cb0a8ce3512c)
+
+thread '<unnamed>' (53940) panicked at crates/slip_digest/tests/zz_review185.rs:315:23:
+called `Result::unwrap()` on an `Err` value: AuthRootMismatch
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'zz_sl2_copy_source_run_forgery' (53939) panicked at crates/slip_digest/tests/zz_review185.rs:35:14:
+thread panicked: Any { .. }
+FAILED
+test zz_sl2_pruned_siblings_malleable_forgery ... pre hole: ListRun { path: NodePath([1]), start: 1, end: 3 }
+post hole: ListRun { path: NodePath([1]), start: 1, end: 1 }
+blocks of the list: [(0, 1, true), (1, 2, true), (2, 3, true), (3, 5, true), (5, 11, true), (11, 22, true), (22, 44, true)] (run 1..3)
+check(forged) = Err(AuthRootMismatch)
+holed_from_spine(forged) == honest_post: false
+holed_from_spine(forged) == honest_pre: false
+
+thread '<unnamed>' (53955) panicked at crates/slip_digest/tests/zz_review185.rs:262:9:
+assertion `left == right` failed: check accepts the forged spine
+  left: Err(AuthRootMismatch)
+ right: Ok(())
+
+thread 'zz_sl2_pruned_siblings_malleable_forgery' (53954) panicked at crates/slip_digest/tests/zz_review185.rs:35:14:
+thread panicked: Any { .. }
+FAILED
+test zz_wrong_answers ... lambda body (Function): t equal false a equal false holed equal Some(false) cause A None cause B None
+lambda body no capture (Function): t equal false a equal false holed equal Some(false) cause A None cause B None
+generic lambda body (Function): t equal false a equal false holed equal Some(false) cause A None cause B None
+lambda capture (Function): t equal false a equal false holed equal Some(false) cause A None cause B None
+concept constraint (Concept): t equal false a equal false holed equal None cause A None cause B None
+local class name read by __func__ (Function): t equal false a equal false holed equal Some(false) cause A None cause B None
+block-scope param attribute (Function): t equal false a equal false holed equal Some(false) cause A None cause B None
+ok
+
+failures:
+
+failures:
+    zz_sl2_copy_source_run_forgery
+    zz_sl2_pruned_siblings_malleable_forgery
+
+test result: FAILED. 18 passed; 2 failed; 0 ignored; 0 measured; 2 filtered out; finished in 86.71s
+
+error: test failed, to rerun pass `-p slip_digest --test zz_review185`
+EXIT 101

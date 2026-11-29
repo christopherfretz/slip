@@ -1,0 +1,39 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 4.62s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+  no places: depth 0 node with whole-children Pruned count 2 bounds Some((6, 19)) unk false
+no places: forged 1 blocks -> check Ok(())
+    holed_from_spine(forged, `12`) == holed(other entity, root hole): true
+    `12`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+    `g(12)`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+    `g`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+    `{ g(12); }`: honest Err(SpineTooShallow) forged Ok(Node { path: NodePath([]) })
+  whole body: depth 1 node with whole-children Pruned count 1 bounds Some((11, 17)) unk false
+whole body: forged 1 blocks -> check Ok(())
+    holed_from_spine(forged, `12`) == holed(other entity, root hole): false
+    `12`: honest Err(SpineTooShallow) forged Ok(ListRun { path: NodePath([1]), start: 1, end: 1 })
+    `g(12)`: honest Err(SpineTooShallow) forged Ok(ListRun { path: NodePath([1]), start: 1, end: 1 })
+    `g`: honest Err(SpineTooShallow) forged Ok(ListRun { path: NodePath([1]), start: 1, end: 1 })
+    `{ g(12); }`: honest Ok(Node { path: NodePath([1]) }) forged Ok(Node { path: NodePath([1]) })
+test zz_b_wa1_root_and_single_child_forgery ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 0.04s
+
+EXIT zz_b_wa1_root_and_single_child_forgery 0
+    Finished `test` profile [unoptimized] target(s) in 0.10s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+10k block, 100 places: spine 95793 B full=false built 2.491194084s; holed_from_spine 55.355042ms ok=true ; direct 105.855209ms
+10k block, 1000 places: spine 605999 B full=false built 4.253281794s; holed_from_spine 1.780470126s ok=true ; direct 327.883ms
+10k block, 5000 places: spine 1769509 B full=false built 12.149933755s; holed_from_spine 26.914230554s ok=true ; direct 1.395264876s
+holed with 200k node holes (dup) over 10k statements: Ok(()) in 831.983042ms
+holed with nested node holes + gap runs at every statement: Ok(()) in 43.651708ms
+holed with 200k overlapping runs: Ok(()) in 31.310375ms
+test zz_b_wa7_wide_trie_and_deep_pruned ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 54.81s
+
+EXIT zz_b_wa7_wide_trie_and_deep_pruned 0

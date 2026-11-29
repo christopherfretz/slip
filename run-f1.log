@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized] target(s) in 0.23s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+honest spine for `g(12)`, site `12`: Err(SpineTooShallow)
+  call children: one Pruned block, count 2, bounds Some((11, 16))
+forged (bounds None): check Ok(()); locate(`12`) Ok(Node { path: NodePath([1, 0, 0]) }); honest tree locate Ok(Node { path: NodePath([1, 0, 0, 1, 0]) })
+  holed_from_spine(forged, `12`) == holed_at_places(tree, `g(12)`): true
+  arg list children: one Pruned block, count 1, bounds (14, 16)
+variadic: honest direct == post false; honest via spine Err(SpineTooShallow) == post false; forged check Ok(()), locate Ok(ListRun { path: NodePath([1, 0, 0, 1]), start: 0, end: 1 }), holed == post true
+test zz_b_wa1_whole_merkle_bounds_forgery ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.04s
+
+EXIT 0

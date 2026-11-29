@@ -1,0 +1,1 @@
+lambda in block-scope fn default arg

@@ -1,0 +1,16 @@
+    Finished `test` profile [unoptimized] target(s) in 0.21s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+10k block, 100 places: spine 95793 B full=false built 2.495057542s; holed_from_spine 50.923583ms ok=true ; direct 95.034792ms
+10k block, 1000 places: spine 605999 B full=false built 4.187377293s; holed_from_spine 1.739474542s ok=true ; direct 326.014708ms
+10k block, 5000 places: spine 1769509 B full=false built 12.068404798s; holed_from_spine 26.000352721s ok=true ; direct 1.318816959s
+
+thread '<unknown>' (43357) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+/Volumes/AgentWork/slip-helper/scripts/capped-run.sh: line 97: 43352 Aborted                 "$@" 0<&0
+error: test failed, to rerun pass `-p slip_digest --test zz_review185b`
+
+Caused by:
+  process didn't exit successfully: `/Volumes/AgentWork/slip-helper/scripts/capped-run.sh /build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5 --exact zz_b_wa7_wide_trie_and_deep_pruned --nocapture` (exit status: 134)
+EXIT 134

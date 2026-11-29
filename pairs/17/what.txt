@@ -1,0 +1,1 @@
+nested lambda in default argument

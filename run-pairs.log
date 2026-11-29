@@ -1,0 +1,76 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.29s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+[00] noexcept(expr): f (Function) flat_eq true t_eq true holed_eq true def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[01] explicit(expr): ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[02] explicit(expr) value: ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[03] noexcept(expr) value: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[04] noexcept(expr) dependent: f (FunctionTemplate) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[05] explicit(expr) dependent: ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause Some("unsupported kiln/pattern-mem-initializers")/Some("unsupported kiln/pattern-mem-initializers") holed Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers")))/Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) -> ok
+[06] local class DMI: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[07] structured binding by ref: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[08] structured binding names: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[09] static_assert message: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[10] static_assert message (local class): f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[11] asm label (block-scope extern): f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[12] asm label (block-scope function): f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[13] asm goto labels: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[14] asm operand: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[15] [[assume]]: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[16] coroutine promise type: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[17] nested lambda in default argument: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[18] lambda in block-scope fn default arg: f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause Some("undeclared_local")/Some("undeclared_local") holed Err(Indeterminate(UndeclaredLocal))/Err(Indeterminate(UndeclaredLocal)) -> ok
+[19] requires nested requirement (fn): f (FunctionTemplate) key only on side A
+[20] requires nested requirement (concept): C (Concept) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Err(OutOfBounds)/Err(OutOfBounds) -> ok
+[21] requires simple requirement (concept): C (Concept) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Err(OutOfBounds)/Err(OutOfBounds) -> ok
+[22] requires compound requirement noexcept: C (Concept) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Err(OutOfBounds)/Err(OutOfBounds) -> ok
+[23] decltype(auto) return: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[24] decltype(auto) local: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[25] decltype((x)) vs decltype(x): f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[26] lambda template param default: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[27] lambda template requires: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[28] lambda template param kind: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[29] capture init: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[30] capture init by ref: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[31] capture default: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[32] local class method body: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[33] local class method default arg: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[34] local enum value: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[35] local using alias: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[36] lambda default param: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[37] lambda trailing return: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[38] lambda noexcept: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[39] lambda mutable: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[40] lambda attribute: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[41] alignas local: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[42] local class base: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[43] block-scope fn noexcept: f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[44] block-scope fn return type: f (Function) flat_eq true t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[45] goto target: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[46] static local init: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[47] thread_local: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[48] local class member type: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[49] local class bitfield width: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[50] local class access: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[51] local class final: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[52] local class virtual: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[53] local class implicit ctor (DMI vs none): f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[54] generic lambda auto param: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[55] new placement: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[56] if constexpr discarded: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[57] consteval if: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[58] unused label name: f (Function) flat_eq true t_eq true holed_eq true def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[59] case range: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[60] try catch type: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[61] function-try ctor: ctor (CXXConstructor) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[62] vla bound: f (Function) flat_eq true t_eq true holed_eq false def_t_eq true cause Some("unsupported TypeView/VariableArray")/Some("unsupported TypeView/VariableArray") holed Err(Indeterminate(Unsupported("TypeView/VariableArray")))/Err(Indeterminate(Unsupported("TypeView/VariableArray"))) -> ok
+[63] function-try free fn: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+[64] typeid: f (Function) flat_eq false t_eq false holed_eq false def_t_eq true cause None/None holed Ok(())/Ok(()) -> ok
+attribution pair misses: []
+test zz_b_attribution_pairs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 1.36s
+
+EXIT 0

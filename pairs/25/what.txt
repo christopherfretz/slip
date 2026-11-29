@@ -1,0 +1,1 @@
+decltype((x)) vs decltype(x)

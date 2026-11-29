@@ -1,0 +1,54 @@
+== n 50000 step tree rc 0
+STEP tree n 50000: parsing
+STEP tree n 50000: parsed
+STEP tree n 50000: entity_tree 22.293200719s, cause None
+STEP tree n 50000: approx depth 50003
+STEP tree n 50000: dropping tree
+STEP tree n 50000: done
+== n 50000 step clone rc 134
+STEP clone n 50000: parsing
+STEP clone n 50000: parsed
+STEP clone n 50000: entity_tree 21.892896385s, cause None
+STEP clone n 50000: approx depth 50003
+thread '<unknown>' (66622) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+error: test failed, to rerun pass `-p slip_digest --test zz_review185b`
+== n 50000 step spine_outer rc 0
+STEP spine_outer n 50000: parsing
+STEP spine_outer n 50000: parsed
+STEP spine_outer n 50000: entity_tree 21.958376176s, cause None
+STEP spine_outer n 50000: approx depth 50003
+STEP spine_outer: spine Ok(false) in 8.822708ms
+STEP spine_outer: encoded 435 B
+STEP spine_outer: decode Ok(()) in 12.875µs
+STEP spine_outer: locate Ok(()) in 4.75µs
+STEP spine_outer: holed Ok(()) in 230.75µs
+STEP spine_outer n 50000: dropping tree
+STEP spine_outer n 50000: done
+== n 50000 step spine_inner rc 134
+STEP spine_inner n 50000: parsing
+STEP spine_inner n 50000: parsed
+STEP spine_inner n 50000: entity_tree 21.76804476s, cause None
+STEP spine_inner n 50000: approx depth 50003
+thread '<unknown>' (95511) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+error: test failed, to rerun pass `-p slip_digest --test zz_review185b`
+== n 50000 step holed_direct rc 0
+STEP holed_direct n 50000: parsing
+STEP holed_direct n 50000: parsed
+STEP holed_direct n 50000: entity_tree 22.151715719s, cause None
+STEP holed_direct n 50000: approx depth 50003
+STEP holed_direct Ok(()) in 640.608458ms
+STEP holed_direct n 50000: dropping tree
+STEP holed_direct n 50000: done
+== n 30000 step spine_inner rc 0
+STEP spine_inner n 30000: parsing
+STEP spine_inner n 30000: parsed
+STEP spine_inner n 30000: entity_tree 8.969454046s, cause None
+STEP spine_inner n 30000: approx depth 30003
+STEP spine_inner: spine Ok(false) in 1.273647876s
+STEP spine_inner: encoded 3527837 B
+STEP spine_inner: decode Err(Malformed("spine exceeds max depth")) in 10.612084ms
+STEP spine_inner n 30000: dropping tree
+STEP spine_inner n 30000: done
+DONE

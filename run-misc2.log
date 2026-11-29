@@ -1,0 +1,82 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-185/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 4.35s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+cause unsupported TypeView/VariableArray: locate Err(Indeterminate(Unsupported("TypeView/VariableArray"))) holed Err(Indeterminate(Unsupported("TypeView/VariableArray"))) at_places Err(Indeterminate(Unsupported("TypeView/VariableArray"))) spine Err(Indeterminate(Unsupported("TypeView/VariableArray"))) copy Err(Indeterminate(Unsupported("TypeView/VariableArray"))) | FullTree check Err(Indeterminate(Unaccounted("tree/indeterminate"))) holed_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) copy_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) locate_in_spine Ok(()) | flag stripped: check Err(AuthRootMismatch)
+cause undeclared_local: locate Err(Indeterminate(UndeclaredLocal)) holed Err(Indeterminate(UndeclaredLocal)) at_places Err(Indeterminate(UndeclaredLocal)) spine Err(Indeterminate(UndeclaredLocal)) copy Err(Indeterminate(UndeclaredLocal)) | FullTree check Err(Indeterminate(Unaccounted("tree/indeterminate"))) holed_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) copy_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) locate_in_spine Ok(()) | flag stripped: check Err(AuthRootMismatch)
+cause unsupported kiln/pattern-mem-initializers: locate Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) holed Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) at_places Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) spine Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) copy Err(Indeterminate(Unsupported("kiln/pattern-mem-initializers"))) | FullTree check Err(Indeterminate(Unaccounted("tree/indeterminate"))) holed_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) copy_from_spine Err(Indeterminate(Unaccounted("tree/indeterminate"))) locate_in_spine Ok(()) | flag stripped: check Err(AuthRootMismatch)
+no cause: int f() { g(1); return ({ 1; }); }
+test zz_b_indeterminate_paths ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.21s
+
+EXIT zz_b_indeterminate_paths 0
+    Finished `test` profile [unoptimized] target(s) in 0.38s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+SF1 path [] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0, 0] t: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0, 0] a: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0, 0] bounds: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0, 0] bounds_none: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+SF1 path [1, 0, 0] any_unknown: check Err(Malformed("TreeNode cached summary disagrees with children")); holed Err(Malformed("TreeNode cached summary disagrees with children"))
+test zz_b_sf1_fulltree_caches ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.24s
+
+EXIT zz_b_sf1_fulltree_caches 0
+    Finished `test` profile [unoptimized] target(s) in 0.41s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+include entity: cause None, root any_unknown true
+  stmt 0: ext Some((17, 22)) bounds Some((17, 22)) written true any_unknown false
+  stmt 1: ext None bounds None written true any_unknown true
+  stmt 2: ext None bounds None written true any_unknown true
+  stmt 3: ext Some((45, 50)) bounds Some((45, 50)) written true any_unknown false
+  stmt 4: ext Some((53, 62)) bounds Some((53, 62)) written true any_unknown false
+  range ByteRange { offset: 23, len: 19 } `#include "body.inc"`: tree Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); spine Ok(Ok(()))
+  range ByteRange { offset: 23, len: 0 } ``: tree Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); spine Ok(Ok(()))
+  range ByteRange { offset: 42, len: 0 } ``: tree Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); spine Ok(Ok(()))
+  range ByteRange { offset: 45, len: 4 } `g(2)`: tree Ok(Node { path: NodePath([1, 3, 0]) }); spine Ok(Ok(()))
+  range ByteRange { offset: 19, len: 1 } `1`: tree Ok(Node { path: NodePath([1, 0, 0, 1, 0]) }); spine Ok(Ok(()))
+  spine for `1`: pruned blocks with any_unknown 2
+    locate_in_spine(spine for `1`, ByteRange { offset: 23, len: 19 }) = Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); holed_from_spine Ok(())
+    locate_in_spine(spine for `1`, ByteRange { offset: 23, len: 0 }) = Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); holed_from_spine Ok(())
+    locate_in_spine(spine for `1`, ByteRange { offset: 42, len: 0 }) = Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); holed_from_spine Ok(())
+    locate_in_spine(spine for `1`, ByteRange { offset: 26, len: 2 }) = Ok(ListRun { path: NodePath([1]), start: 3, end: 3 }); holed_from_spine Ok(())
+test zz_b_sf2_any_unknown ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.20s
+
+EXIT zz_b_sf2_any_unknown 0
+    Finished `test` profile [unoptimized] target(s) in 0.40s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+SF3 places []: check Ok(()); key changes true
+SF3 places [ByteRange { offset: 0, len: 1 }]: check Ok(()); key changes true
+SF3 places [ByteRange { offset: 25, len: 4 }]: check Ok(()); key changes true
+SF3 places [ByteRange { offset: 0, len: 0 }, ByteRange { offset: 9999, len: 3 }]: check Ok(()); key changes true
+SF3: 0 differing locate/holed/copy results over 64 ranges x 4 place sets
+test zz_b_sf3_places_flip ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.32s
+
+EXIT zz_b_sf3_places_flip 0

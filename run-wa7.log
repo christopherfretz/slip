@@ -1,0 +1,25 @@
+    Finished `test` profile [unoptimized] target(s) in 0.17s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+10M-level spine: 360000003 bytes made in 496.758375ms; decode Err(Malformed("spine exceeds max depth")) in 15.631ms; HWM 356112 -> 362420 kB
+32000-level spine: decode Ok(()) in 18.036334ms; check Ok(Err(TreeRootMismatch)); locate Ok(Err(OutOfBounds)) in 575.472917ms
+32768-level spine: decode Ok(()) in 13.852917ms; check Ok(Err(TreeRootMismatch)); locate Ok(Err(OutOfBounds)) in 587.854834ms
+32769-level spine: decode Ok(()) in 14.11475ms; check Ok(Err(TreeRootMismatch)); locate Ok(Err(OutOfBounds)) in 592.82875ms
+test zz_b_wa7_ten_million_levels ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 2.33s
+
+EXIT zz_b_wa7_ten_million_levels 0
+    Finished `test` profile [unoptimized] target(s) in 0.23s
+     Running tests/zz_review185b.rs (/build/slip-helper/target-rev-185/debug/deps/zz_review185b-6bc62684f7ac92b5)
+
+running 1 test
+FullTree child-count bomb k=1: 41 input bytes -> Err(Malformed("node shallow")) in 73.156084ms; RSS before 4616 kB, HWM 4984 -> 176992 kB
+FullTree child-count bomb k=2: 78 input bytes -> Err(Malformed("node shallow")) in 163.068ms; RSS before 5748 kB, HWM 176992 -> 349468 kB
+FullTree child-count bomb k=4: 152 input bytes -> Err(Malformed("node shallow")) in 320.312667ms; RSS before 5876 kB, HWM 349468 -> 692832 kB
+test zz_b_wa7_child_count_bomb ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 0.57s
+
+EXIT zz_b_wa7_child_count_bomb 0
