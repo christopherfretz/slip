@@ -1,0 +1,13 @@
+file /case/main.cpp
+  space ns opened
+    local ns::<shadow other::u> 11:14
+    local ns::<static_assert> 13:1
+    local ns::<using other::u> 11:14
+    local ns::<using_directive other> 12:1
+    local ns::k 10:11
+    local ns::sf() 5:13
+  space ns::(anonymous) opened
+    local ns::(anonymous namespace)::anon_f() 8:6
+    local ns::(anonymous namespace)::anon_x 7:5
+  space other opened
+    wide other::u 2:5

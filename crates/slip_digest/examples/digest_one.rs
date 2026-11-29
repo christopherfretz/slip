@@ -66,6 +66,7 @@ fn main() -> ExitCode {
         detail: Detail::All,
         names: true,
         rule_use: false,
+        owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();
     let mut parse = ParseOptions::default();

@@ -17,7 +17,7 @@ use std::time::Duration;
 use slip_cdb::plan::{self as cdb_plan, PlanError, Source, Tool};
 use slip_exec::admission::{self, Config};
 use slip_exec::jobserver::Pool;
-use slip_exec::pool::{self, Options, PoolError, Summary, WorkerCommand};
+use slip_exec::pool::{self, JobExtra, Options, PoolError, Summary, WorkerCommand};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store, StoreError};
@@ -177,6 +177,7 @@ fn plan(a: &PlanArgs, out: &mut dyn Write, _err: &mut dyn Write) -> Result<u8> {
 // ----- parse (§8.2) -----------------------------------------------------------
 
 fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
+    let files = ownership(&a.owned, &a.readonly, &a.rebuilt)?;
     let store = open_store(&a.run.store, Access::Exclusive)?;
     // From here an interruption kills the workers, returns the tokens,
     // publishes the run record, removes the workers' `tmp/` entries and
@@ -197,15 +198,43 @@ fn parse(a: &ParseArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> 
     let options = pool_options(&a.run, tokens.jobs(), err);
     let worker = worker_command(&a.run)?;
 
-    let run =
-        pool::run(&store, &id, &selected, Phase::Map, 0, &worker, &options, &tokens, &ProcSampler);
+    let run = match files {
+        None => pool::run(
+            &store,
+            &id,
+            &selected,
+            Phase::Map,
+            0,
+            &worker,
+            &options,
+            &tokens,
+            &ProcSampler,
+        ),
+        Some(o) => {
+            let files_id =
+                store.publish_blob(&o.to_bytes()).map_err(|e| store_failure(store.root(), &e))?;
+            let extra = JobExtra { transform: None, post: None, files: Some(files_id) };
+            pool::run_with(
+                &store,
+                &id,
+                &selected,
+                Phase::Map,
+                0,
+                &extra,
+                &worker,
+                &options,
+                &tokens,
+                &ProcSampler,
+            )
+        }
+    };
     let summary = match run {
         Ok(summary) => summary,
         Err(PoolError::Cancelled) => return Err(Failure::Interrupted),
         Err(PoolError::Store(e)) => return Err(store_failure(store.root(), &e)),
         Err(PoolError::Io(e)) => return Err(Failure::Input(format!("parse: {e}"))),
         Err(PoolError::Refused(what)) => {
-            unreachable!("parse runs the map phase with neither field of protocol 2: {what}")
+            unreachable!("parse runs the map phase with only optional files: {what}")
         }
     };
 

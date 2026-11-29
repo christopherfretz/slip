@@ -1,5 +1,4 @@
 spec: namespace-migration §5.3
-spec: namespace-migration §19
 run: migrate --from legacy --to acme
 state: refused
 xfail: needs M4-M1b

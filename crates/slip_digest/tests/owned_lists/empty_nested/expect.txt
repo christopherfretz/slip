@@ -1,0 +1,3 @@
+file /case/main.cpp
+  space a opened
+  space a::b opened

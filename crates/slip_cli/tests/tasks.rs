@@ -189,6 +189,7 @@ impl Tree {
             observer: o.clone(),
             transform,
             post,
+            files: None,
         }
     }
 
