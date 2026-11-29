@@ -3040,8 +3040,9 @@ onto that node's own shallow stream.
 | **Implicit conversions** (`ImplicitCastExpr`) | `CastKind`, target `QualType`, `ValueCategory`, `BasePath` steps, `own_spelling`; `L2R_SCALAR` flag set when `CastKind::LValueToRValue` on scalar type | `ImplicitCastExpr` node (implicit, `WRITTEN == 0`); child: operand `Expr` |
 | **Types & Qualifiers** (`types.rs`) | Canonical/sugar type stream written into the owning node's shallow stream (`write_type`), with any `own_spelling` facts drained into the same node | Owning `Decl`, `Stmt`, or `Expr` node |
 | **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
+| **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node. The fact is held while the node's eager children (`ParamList`, `CtorInitList`) are finished and drained into the declaration's own list just before its shallow digest |
 
-**Context facts and how verify covers them.** Four cross-declaration context
+**Context facts and how verify covers them.** Five cross-declaration context
 facts are also checked by the flat entity digest and attributed onto the
 owning root/parameter node in `t(n)` so `differ` corpus attribution holds
 with zero misses:
@@ -3068,6 +3069,13 @@ with zero misses:
   declared function entity records the enclosing function in its root
   `lexical_ctx`; verify checks both the caller's holed tree digest and the
   callee's full digest.
+- **Redeclarations' spellings (rule 13):** a forward or in-class
+  declaration of a templated entity whose found sets or
+  instantiation-dependent spellings differ from the read declaration's is
+  the `Redecl` entry of that declaration's node (table above), computed by
+  the flat walk's own `own_spelling::redecl_spellings` with the same
+  `(d, e)` and guards; a redeclaration that agrees writes nothing, so the
+  node's digest is what it was without it (WP-185 fix round 3).
 
 **`noexcept(expr)` and `explicit(expr)`.** As in the flat digest, a
 computed exception specification is **value-based**: `noexcept(e)` writes
