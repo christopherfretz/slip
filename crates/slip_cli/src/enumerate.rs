@@ -98,9 +98,36 @@ impl EnumeratedRun {
                 ReviewLine::Given { .. } => {
                     let _ = writeln!(out, "given {k16} {name}");
                 }
+                ReviewLine::Members { entries, .. } => {
+                    let _ = writeln!(out, "members {k16} {name} {entries}");
+                }
             }
         }
         out
+    }
+
+    /// `members <key, 16 hex> <name> <entries>` for each produced space an
+    /// explicit `members` line overrode, sorted by `(name, key)`: the same
+    /// lines `--existing-list` writes, for standard output.
+    pub(crate) fn produced_members_lines(&self) -> Vec<String> {
+        let mut lines: Vec<&ReviewLine> = self
+            .result
+            .review
+            .iter()
+            .filter(|r| matches!(r, ReviewLine::Members { .. }))
+            .collect();
+        lines.sort_by(|a, b| a.cmp_review(b));
+        lines
+            .into_iter()
+            .map(|r| {
+                let full = r.key().to_string();
+                let entries = match r {
+                    ReviewLine::Members { entries, .. } => *entries,
+                    _ => unreachable!("filtered to `members` lines"),
+                };
+                format!("members {} {} {entries}", &full[..16], escape(r.name().as_bytes()))
+            })
+            .collect()
     }
 }
 
@@ -283,6 +310,7 @@ pub(crate) fn run(
     given_local: &[ExistingLocal],
     members: &[Digest],
     unlisted: &[Digest],
+    unlisted_parents: &[Digest],
     members_only: bool,
     jobs: Option<usize>,
 ) -> commands::Result<EnumeratedRun> {
@@ -398,7 +426,7 @@ pub(crate) fn run(
         }
     }
 
-    let amend = Amend { given, given_local, members, unlisted, members_only };
+    let amend = Amend { given, given_local, members, unlisted, unlisted_parents, members_only };
     let decided = match spaces.decide(rules, &amend) {
         Ok(d) => d,
         Err(e) => {
