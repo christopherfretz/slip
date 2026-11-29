@@ -111,6 +111,7 @@ fn ok_shard(job: &Job) -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

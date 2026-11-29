@@ -123,6 +123,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

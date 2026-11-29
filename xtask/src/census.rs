@@ -926,6 +926,7 @@ mod tests {
             watched_rows: None,
             facts: None,
             consulted: None,
+            relaxed: None,
         };
         Loaded {
             path: RunPath {

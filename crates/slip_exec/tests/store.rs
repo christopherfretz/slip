@@ -107,6 +107,7 @@ fn shard(observer: Digest, phase: Phase, round: u64) -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

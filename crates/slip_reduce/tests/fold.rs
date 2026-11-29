@@ -82,6 +82,7 @@ fn make_shard_full(
         watched_rows: None,
         facts,
         consulted,
+        relaxed: None,
     };
     shard.to_bytes()
 }

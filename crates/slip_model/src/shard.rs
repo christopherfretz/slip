@@ -8,6 +8,7 @@ use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
+use crate::relaxed::Accepted;
 use crate::spellings::Spellings;
 use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
@@ -129,6 +130,10 @@ pub struct Shard {
     /// migration basis (`spec/migrate.md` §6, work package WP-175); only
     /// for phase `Map` and status `Ok`.
     pub consulted: Option<Consulted>,
+    /// Section 42: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
+    /// `Verified` or `Mismatch`, and non-empty.
+    pub relaxed: Option<Vec<Accepted>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

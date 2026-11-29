@@ -133,6 +133,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

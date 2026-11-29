@@ -15,7 +15,7 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, consulted, digests, edits,
     existing_use, facts, found, names, negatives, open, ownership, read_container, rebuilt_use,
-    render_container, seal, spellings, token_use, verdict, watched,
+    relaxed, render_container, seal, spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -39,6 +39,7 @@ const TOKEN_USE: u64 = token_use::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const FACTS: u64 = facts::ID;
 const CONSULTED: u64 = consulted::ID;
+const RELAXED: u64 = relaxed::ID;
 
 use super::MESSAGE_MAX;
 
@@ -69,6 +70,7 @@ enum Loc {
     WatchedRows(watched::Loc),
     Facts(facts::Loc),
     Consulted(consulted::Loc),
+    Relaxed(relaxed::Loc),
 }
 
 impl Loc {
@@ -95,6 +97,7 @@ impl Loc {
             Loc::WatchedRows(l) => l.path(),
             Loc::Facts(l) => l.path(),
             Loc::Consulted(l) => l.path(),
+            Loc::Relaxed(l) => l.path(),
         }
     }
 }
@@ -246,6 +249,14 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
+    // `relaxed`, id 42 (WP-187): last.
+    if let Some(r) = &s.relaxed {
+        let cx =
+            relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
+        if let Some((l, what)) = relaxed::violation(r, cx) {
+            return Some((Loc::Relaxed(l), what));
+        }
+    }
     None
 }
 
@@ -313,6 +324,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
         (FACTS, section(s.facts.as_ref(), facts::encode)),
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -360,6 +372,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             WATCHED_ROWS,
             FACTS,
             CONSULTED,
+            RELAXED,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -388,6 +401,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         watched_rows,
         facts,
         consulted,
+        relaxed,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -559,6 +573,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (relaxed, relaxed_at) = match relaxed {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = relaxed::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -584,6 +606,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         watched_rows,
         facts,
         consulted,
+        relaxed,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -655,6 +678,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a consulted violation without consulted"),
                 |o| o.of(l),
             ),
+            Loc::Relaxed(l) => relaxed_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a relaxed violation without relaxed"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -664,7 +690,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 21] = [
+const SECTION_NAMES: [SectionName; 22] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -686,6 +712,7 @@ const SECTION_NAMES: [SectionName; 21] = [
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
     SectionName { id: FACTS, name: "facts", required: false },
     SectionName { id: CONSULTED, name: "consulted", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -768,6 +795,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.consulted {
         sections.push(("consulted", consulted::render(x)));
     }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
@@ -800,6 +830,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         watched_rows,
         facts,
         consulted,
+        relaxed,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -861,6 +892,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let facts = facts.map(|v| facts::read(v, &sections.key("facts"))).transpose()?;
     let consulted =
         consulted.map(|v| consulted::read(v, &sections.key("consulted"))).transpose()?;
+    let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -886,6 +918,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         watched_rows,
         facts,
         consulted,
+        relaxed,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

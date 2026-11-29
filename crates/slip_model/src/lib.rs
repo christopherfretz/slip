@@ -26,6 +26,7 @@ pub mod names;
 pub mod overlay;
 pub mod ownership;
 mod plan;
+pub mod relaxed;
 pub mod result;
 mod run;
 mod shard;

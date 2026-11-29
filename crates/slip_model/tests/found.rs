@@ -40,6 +40,7 @@ fn map_shard(found: Option<Found>) -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

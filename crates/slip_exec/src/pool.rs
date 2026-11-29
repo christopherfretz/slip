@@ -1165,6 +1165,7 @@ impl Coordinator<'_> {
             watched_rows: None,
             facts: None,
             consulted: None,
+            relaxed: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

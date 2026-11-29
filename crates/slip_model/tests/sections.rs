@@ -475,6 +475,7 @@ fn map_shard() -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 
@@ -589,6 +590,7 @@ fn verify_shard() -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 
@@ -845,6 +847,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

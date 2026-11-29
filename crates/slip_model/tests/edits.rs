@@ -593,6 +593,7 @@ fn map_shard(edits: Edits) -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 
@@ -661,6 +662,7 @@ fn small() -> Shard {
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     }
 }
 

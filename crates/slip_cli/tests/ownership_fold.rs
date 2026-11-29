@@ -835,6 +835,7 @@ fn synthetic_shard_with(
         watched_rows: None,
         facts: None,
         consulted: None,
+        relaxed: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");
