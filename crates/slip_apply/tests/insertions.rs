@@ -4726,6 +4726,10 @@ fn fr7_split_written_through_identity_copies() {
     }
 }
 
+/// A `fr7_split_must_be_the_sources` case: (name, source, the run's cut,
+/// the insertion's side, the edits, whether the root builds).
+type Fr7SourceCase = (&'static str, String, u64, Side, Vec<Edit>, bool);
+
 /// FR7 R2 (the re-check's WA-g2 and SF-g1): an edit that cuts a
 /// punctuator, or the token before it, so that the post-image reads a
 /// `>>` the source does not have, is refused, at the root and through a
@@ -4745,7 +4749,7 @@ fn fr7_split_must_be_the_sources() {
     };
     // (name, source, the run's cut, the insertion's side, the edits,
     // whether the root builds)
-    let mut cases: Vec<(&str, String, u64, Side, Vec<Edit>, bool)> = Vec::new();
+    let mut cases: Vec<Fr7SourceCase> = Vec::new();
     let pre = "struct S { int* operator->(); bool operator>>(int); };\n\
                template <auto F> struct X {};\nX<&S::operator->> x;\n"
         .to_string();
@@ -5101,11 +5105,11 @@ const FR8_TEXTS: [&str; 2] = ["0", "/*INS*/"];
 /// - h7: insertions only, a wrap that shadows `c`.
 #[test]
 fn fr8_context_changed_elsewhere_refused() {
-    let a: &[u8] = b"/src/a.cc";
+    let file: &[u8] = b"/src/a.cc";
     for text in FR8_TEXTS {
         let pre = "template <int N> constexpr int c = N;\ntemplate <int N> struct B {};\n\
                    constexpr int n = 4;\nint a = 1;\nB<c<n>> y;\n";
-        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let f: &[(&[u8], &[u8])] = &[(file, pre.as_bytes())];
         let g = fr3_find(pre, ">> y");
         let b = fr3_find(pre, "B<c<n");
         let one = || rep(g + 2, g + 4, lit(" 1"));
@@ -5125,10 +5129,10 @@ fn fr8_context_changed_elsewhere_refused() {
         // h4.
         let pre = "template <int N> struct B { B(int) {} };\nconstexpr int n = 4;\n\
                    int y = 1, m = 2;\nint f(bool);\nauto k = static_cast<B<n>>(y);\n";
-        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let f: &[(&[u8], &[u8])] = &[(file, pre.as_bytes())];
         let g = fr3_find(pre, ">>(y)");
-        let s = fr3_find(pre, "static_cast<B<");
-        let edits = vec![rep(s, s + 14, lit("f(m<")), rep(g + 4, g + 5, lit("))"))];
+        let cast = fr3_find(pre, "static_cast<B<");
+        let edits = vec![rep(cast, cast + 14, lit("f(m<")), rep(g + 4, g + 5, lit("))"))];
         fr3_image(f, edits.clone(), vec![], 0).unwrap();
         for (side, tok) in fr7_sides(g) {
             let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
@@ -5138,7 +5142,7 @@ fn fr8_context_changed_elsewhere_refused() {
         // h5 and h7.
         let pre =
             "template <int N> constexpr int c = N;\nconstexpr int n = 4;\nbool z = c<n>> 1;\n";
-        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let f: &[(&[u8], &[u8])] = &[(file, pre.as_bytes())];
         let g = fr3_find(pre, ">> 1");
         let l1 = fr3_find(pre, "constexpr int n");
         let remote = vec![rep(0, l1 - 1, lit("constexpr int c = 0;"))];
@@ -5165,13 +5169,13 @@ fn fr8_context_changed_elsewhere_refused() {
         let files: &[(&[u8], &[u8])] =
             &[(b"/src/h.h", hdr.as_bytes()), (b"/src/main.cc", main.as_bytes())];
         let g = fr3_find(main, ">> 1");
-        let e = vec![rep_in(0, 0, hdr.len() as u64 - 1, lit("constexpr int c = 0;"))];
-        fr3_image(&files[..1], e.clone(), vec![], 0).unwrap();
+        let hdr_edit = vec![rep_in(0, 0, hdr.len() as u64 - 1, lit("constexpr int c = 0;"))];
+        fr3_image(&files[..1], hdr_edit.clone(), vec![], 0).unwrap();
         for (side, tok) in fr7_sides(g) {
             let inss = vec![ins_in(1, g + 1, side, 0, tok, lit(text))];
             for of in [0, 1] {
                 let name = format!("h6-{of}-{text}-{side:?}");
-                fr4_refused(&name, files, e.clone(), inss.clone(), of, FR8_SPLIT);
+                fr4_refused(&name, files, hdr_edit.clone(), inss.clone(), of, FR8_SPLIT);
             }
         }
     }
@@ -5231,6 +5235,20 @@ enum Fr8Want {
     Refuse(&'static str),
 }
 
+/// A `fr8_split_variants` case: (name, source, needle, its offset in the
+/// needle to `at`, side, the bound token's offsets from the needle's start,
+/// an edit replacing needle-relative bytes, what it gives).
+type Fr8Variant = (
+    &'static str,
+    &'static str,
+    &'static str,
+    u64,
+    Side,
+    (u64, u64),
+    Option<(u64, u64, &'static str)>,
+    Fr8Want,
+);
+
 /// Fix round 8's variants: insertions bound at a `>` split and around
 /// one, in LF and CRLF, `after` and `before`, with the operand `0` and
 /// with a comment. Every run strictly inside a post-image `>>`, `>=` or
@@ -5245,6 +5263,7 @@ enum Fr8Want {
 /// and a run at a source split that an edit undoes (the second `>`
 /// rewritten ` >`, so the post-image has no `>>` there).
 #[test]
+#[allow(clippy::too_many_lines)]
 fn fr8_split_variants() {
     use Fr8Want::{Accept, Refuse};
     let a: &[u8] = b"/src/a.cc";
@@ -5261,10 +5280,8 @@ fn fr8_split_variants() {
     // (name, source, needle, its offset in the needle to `at`, side, the
     // bound token's offsets from the needle's start, an edit replacing
     // needle-relative bytes, what it gives)
-    type V<'s> =
-        (&'s str, &'s str, &'s str, u64, Side, (u64, u64), Option<(u64, u64, &'s str)>, Fr8Want);
     let split = Refuse(FR8_SPLIT);
-    let cases: Vec<V> = vec![
+    let cases: Vec<Fr8Variant> = vec![
         ("gg-after", gg, ">> x", 1, Side::After, (0, 1), None, split),
         ("gg-before", gg, ">> x", 1, Side::Before, (1, 2), None, split),
         ("ge-after", ge, ">=1", 1, Side::After, (0, 1), None, split),
