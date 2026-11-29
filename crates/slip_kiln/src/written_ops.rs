@@ -3856,6 +3856,95 @@ n::S inst_add = tmpl_add(n::S{1}, n::S{2});
             assert_eq!(spec_op.assoc, AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement));
         });
     }
+    #[test]
+    fn wp191_fr2_sf4_two_call_rows_in_window_fail_closed_o1() {
+        // WP-191 fix round 2 SF-4 (kills O1): a rebuilt call whose `loc` is
+        // `begin_loc(callee)` is matched to its `(` row only when exactly one
+        // row naming the callee sits in the window. A second same-entity row
+        // in the window (injected) must leave the call unmatched, so the
+        // Phase 2 entry and the Phase 2 duplicate check both fail closed
+        // rather than take the first row.
+        let src = r"
+namespace std { template <class T = void> struct less { template <class U> bool operator()(U a, U b) const { return a < b; } }; }
+namespace m { struct F { int operator()(int x) const { return x; } }; }
+template <class G> int ap(G g, int x) { return g(x); }
+int r = ap(m::F{}, 1);
+template <class T> struct SV { bool r(const void* v, const void* f) const { std::less<> LessThan; return LessThan(v, f); } };
+bool b = SV<int>{}.r(nullptr, nullptr);
+";
+        with_unit("wp191_fr2_sf4_two_call_rows_in_window_fail_closed_o1", src, |u| {
+            let normal = operator_exprs(u);
+            let calls = |out: &[OperatorExpr], spec: bool| -> Vec<OperatorExpr> {
+                out.iter()
+                    .filter(|o| o.kind == OperatorKind::Call && o.spec.is_some() == spec)
+                    .cloned()
+                    .collect()
+            };
+            // Normal: `g(x)` in `ap<m::F>` is Kiln-backed; `LessThan(v, f)`
+            // has its Phase 1 entry only (the rebuilt copy is a duplicate).
+            let p2 = calls(&normal, true);
+            assert_eq!(p2.len(), 1, "{normal:#?}");
+            assert!(matches!(p2[0].callee, OperatorCallee::Function { .. }), "{p2:#?}");
+            let p1 = calls(&normal, false);
+            assert_eq!(p1.len(), 2, "`g(x)` (Dependent) and `LessThan(v, f)`: {normal:#?}");
+            assert!(matches!(p1[1].callee, OperatorCallee::Function { .. }), "{p1:#?}");
+            assert!(normal.iter().all(|o| !matches!(o.callee, OperatorCallee::Unknown(_))));
+
+            let mut w = OpWalker::new(u);
+            w.check_kiln_rows = false;
+            for rows in w.kiln_spec_call_rows.values_mut() {
+                let dup: Vec<KilnOpRow> = rows.clone();
+                rows.extend(dup);
+            }
+            let dup: Vec<KilnOpRow> = w.kiln_call_rows.clone();
+            w.kiln_call_rows.extend(dup);
+            w.walk_tu();
+            let (walked, reported): (Vec<_>, Vec<_>) =
+                calls(&w.out, true).into_iter().partition(|o| o.expr.is_some());
+            // `g(x)` fails closed; the rebuilt `LessThan(v, f)` is no longer
+            // a recognised duplicate and fails closed too; and `g(x)`'s row,
+            // now unmatched, is reported.
+            assert_eq!(walked.len(), 2, "{:#?}", w.out);
+            for o in &walked {
+                assert_eq!(o.callee, OperatorCallee::Unknown(CAUSE_NO_KILN_ROW), "{o:#?}");
+            }
+            assert_eq!(reported.len(), 1, "{reported:#?}");
+            assert_eq!(reported[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_SPEC_ROW));
+        });
+    }
+
+    #[test]
+    fn wp191_fr2_sf4_class_operand_subscript_without_row_fails_closed_o2() {
+        // WP-191 fix round 2 SF-4 (kills O2): `c[0]` on a class operand that
+        // converts to a pointer is a built-in `[]` after overload resolution,
+        // so Kiln gives it a `REF_BUILTIN` row; it is not a §18.13.1 no-row
+        // form. With that row removed, the entry must be
+        // `Unknown(no-kiln-row)`, never `Builtin` (`p[0]` and `0[p]` on a
+        // pointer run no overload resolution and give no entry).
+        let src = r"
+namespace n { struct CP { operator const int*() const { return nullptr; } }; }
+int g(n::CP c, const int* p) { return c[0] + p[0] + 0[p]; }
+";
+        with_unit("wp191_fr2_sf4_class_operand_subscript_without_row_fails_closed_o2", src, |u| {
+            let subs = |out: &[OperatorExpr]| -> Vec<OperatorExpr> {
+                out.iter().filter(|o| o.kind == OperatorKind::Subscript).cloned().collect()
+            };
+            let normal = subs(&operator_exprs(u));
+            assert_eq!(normal.len(), 1, "{normal:#?}");
+            assert_eq!(normal[0].callee, OperatorCallee::Builtin, "{normal:#?}");
+            let c_sub = normal[0].op_range.lo;
+
+            let mut w = OpWalker::new(u);
+            w.check_kiln_rows = false;
+            assert!(w.kiln_builtin_ops.remove(&c_sub).is_some(), "c[0] has a REF_BUILTIN row");
+            w.walk_tu();
+            let got = subs(&w.out);
+            assert_eq!(got.len(), 1, "{got:#?}");
+            assert_eq!(got[0].op_range.lo, c_sub);
+            assert_eq!(got[0].callee, OperatorCallee::Unknown(CAUSE_NO_KILN_ROW), "{got:#?}");
+            assert_eq!(got[0].assoc, AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement));
+        });
+    }
 
     #[test]
     fn wp191_unqueued_spec_fails_closed_sf4() {
