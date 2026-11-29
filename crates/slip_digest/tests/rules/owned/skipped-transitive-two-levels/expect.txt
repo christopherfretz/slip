@@ -1,0 +1,12 @@
+# WP-180 FR1 S4 (zz_p03): l3.h is two hops past the skipped seed l1.h
+# (l1.h -> l2.h -> l3.h), so Deep3 must be read-only (fixed M).
+added acme
+added acme::Deep3
+added acme::Deep3::v
+added u(acme::Deep3 *)
+removed legacy
+removed legacy::Deep3
+removed legacy::Deep3::v
+removed u(legacy::Deep3 *)
+use 1 via 0 direct 0
+fixed M acme::Deep3

@@ -151,6 +151,7 @@ fn make_shard(
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())

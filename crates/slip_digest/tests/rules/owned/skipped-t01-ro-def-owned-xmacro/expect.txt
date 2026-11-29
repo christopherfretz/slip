@@ -1,0 +1,9 @@
+# WP-180 fix round 3 (review C t01, SF-C5): owned code defines HANDLE(n)
+# and includes read-only dep.def, whose #ifndef HANDLE default group is
+# skipped reading the owned definition (LLVM's Instruction.def idiom used
+# as a dependency). A named interim over-refusal (spec/verify.md §9.2):
+# the group holds no inclusion, but at the Kiln pin the record does not
+# say so; Kiln WP-3728's narrowing removes it at a later pin move.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

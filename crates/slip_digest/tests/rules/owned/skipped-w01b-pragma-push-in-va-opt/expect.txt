@@ -1,0 +1,4 @@
+# WP-180 fix round 4, SF-D1 variant: as w01, the argument expanded through __VA_OPT__: refused.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

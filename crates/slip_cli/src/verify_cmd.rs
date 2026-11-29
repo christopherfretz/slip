@@ -464,6 +464,7 @@ mod tests {
             watched_rows: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
         }
         .to_bytes()
     }

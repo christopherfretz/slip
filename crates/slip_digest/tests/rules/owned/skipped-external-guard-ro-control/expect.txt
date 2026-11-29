@@ -1,0 +1,11 @@
+# WP-180 fix round 2 (q01c control): plain #include in read-only dep.h.
+added acme
+added acme::CondY
+added acme::CondY::v
+added u(acme::CondY *)
+removed legacy
+removed legacy::CondY
+removed legacy::CondY::v
+removed u(legacy::CondY *)
+use 1 via 0 direct 0
+fixed M acme::CondY

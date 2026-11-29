@@ -1,0 +1,6 @@
+#ifndef HANDLE
+#define HANDLE(n)
+#endif
+HANDLE(1)
+HANDLE(2)
+#undef HANDLE

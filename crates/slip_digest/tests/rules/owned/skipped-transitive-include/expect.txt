@@ -1,0 +1,18 @@
+# WP-180 Decision 2: dep.h skips x.h; x.h entered y.h and skipped z.h.
+# Both y.h and z.h are read-only by transitive closure over entered and
+# skipped inclusions.
+added acme
+added acme::TransitiveY
+added acme::TransitiveY::v
+added acme::ChainedZ
+added acme::ChainedZ::v
+added use(acme::TransitiveY *, acme::ChainedZ *)
+removed legacy
+removed legacy::TransitiveY
+removed legacy::TransitiveY::v
+removed legacy::ChainedZ
+removed legacy::ChainedZ::v
+removed use(legacy::TransitiveY *, legacy::ChainedZ *)
+use 1 via 0 direct 0
+fixed M acme::TransitiveY
+fixed M acme::ChainedZ

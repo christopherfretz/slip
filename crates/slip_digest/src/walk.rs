@@ -9,7 +9,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::source::SourceManager;
 use slip_model::Digest;
 use slip_model::hash::tagged_digest;
-use slip_model::keys::RuleTable;
+use slip_model::keys::{Key, RuleTable};
 use slip_model::wire::Encoder;
 
 use crate::keys::KeyRes;
@@ -216,6 +216,8 @@ pub(crate) struct Walk<'a> {
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
     pub subject_path: &'a dyn Fn(slip_kiln::kiln::source::FileId) -> Vec<u8>,
+    /// Inclusion rows of the translation unit (`spec/verify.md` §2.1, WP-180).
+    pub inclusions: Option<&'a slip_kiln::inclusions::Inclusions>,
     pub rules: &'a RuleTable,
     /// Which files are read-only, read under a non-empty table only
     /// (`owned.rs`, WP-110).
@@ -264,6 +266,21 @@ pub(crate) struct Walk<'a> {
     /// Declarations of a kind with no key kind, with the entity around
     /// them (`None`: the top level) and their cause (`units::apply_taints`).
     pub taints: Vec<(Option<DeclId>, Cause)>,
+    /// Some rule matched a key of this translation unit (`spec/digest.md`
+    /// §3.4): set by [`Walk::map_rule`], [`Walk::map_rule_traced`] and
+    /// [`Walk::note_key`], the only routes by which the walk asks the
+    /// table. The pending ownership taints (`OwnedState::pending`) apply
+    /// only when it is set.
+    pub rule_matched: std::cell::Cell<bool>,
+    /// Set once the walk has decided the pending taints (`run_decided`):
+    /// a first match after it would be a cause decided before every match
+    /// was known, and stops the walk in every build (`walk/late-first-match`,
+    /// [`Walk::note_match`]; WP-180 fix round 4, SF-D2).
+    pub rule_decided: std::cell::Cell<bool>,
+    /// The test-only state of `late_tests`, per walk (WP-180 fix round 4,
+    /// N-D4: a thread-local leaked into nested walks).
+    #[cfg(test)]
+    pub(crate) late_test: late_tests::State,
     /// Entities queued as units.
     pub queued: HashSet<DeclId>,
     /// The worklist, in the order units are written.
@@ -489,6 +506,7 @@ impl<'a> Walk<'a> {
             ast: input.ast,
             sm: input.sm,
             subject_path: input.subject_path,
+            inclusions: input.inclusions,
             rules,
             read_only: crate::ReadOnly::EVERY_FILE,
             existing: &[],
@@ -509,6 +527,10 @@ impl<'a> Walk<'a> {
             ordinal_scopes: HashSet::new(),
             ordinal_of: HashMap::new(),
             taints: Vec::new(),
+            rule_matched: std::cell::Cell::new(false),
+            rule_decided: std::cell::Cell::new(false),
+            #[cfg(test)]
+            late_test: late_tests::State::default(),
             queued: HashSet::new(),
             queue: Vec::new(),
             unit: UnitState::default(),
@@ -900,6 +922,10 @@ impl<'a> Walk<'a> {
 }
 
 #[cfg(test)]
+#[path = "late_tests.rs"]
+mod late_tests;
+
+#[cfg(test)]
 #[path = "backref_tests.rs"]
 mod backref_tests;
 
@@ -956,7 +982,7 @@ pub(crate) fn run_with<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, &[], None, false, f)
+    run_decided(input, options, &[], None, false, false, f)
 }
 
 /// The walk with the reach record enabled (`reach.rs`, WP-122).
@@ -965,7 +991,7 @@ pub(crate) fn run_with_reach<R>(
     options: &Options<'_>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, &[], None, true, f)
+    run_decided(input, options, &[], None, true, false, f)
 }
 
 /// The cause of `<order>` when Kiln instantiated something no unit holds
@@ -979,6 +1005,51 @@ pub(crate) enum Hold {
     Type(DeclId),
 }
 
+impl Walk<'_> {
+    /// [`RuleTable::map`], noting a match (`Walk::rule_matched`).
+    pub(crate) fn map_rule(&self, key: Key) -> Key {
+        self.map_rule_traced(key).0
+    }
+
+    /// [`RuleTable::map_traced`], noting a match (`Walk::rule_matched`).
+    pub(crate) fn map_rule_traced(&self, key: Key) -> (Key, Option<usize>) {
+        let r = self.rules.map_traced(key);
+        if r.1.is_some() {
+            self.note_match();
+        }
+        r
+    }
+
+    /// Notes a match of `key`, which the walk does not map (a dependency
+    /// entity's key, a namespace's in a dependency view): a rule matching
+    /// it matches a key of the translation unit all the same (§3.4).
+    pub(crate) fn note_key(&self, key: &Key) {
+        if self.rules.matching(key).is_some() {
+            self.note_match();
+        }
+    }
+
+    /// A first match after the decision (`Walk::rule_decided`) stops the
+    /// walk in release builds as in debug ones (WP-180 fix round 4, SF-D2):
+    /// the pending causes were decided without it, and the only code left
+    /// to run is the caller's closure of [`run_decided`], whose result is
+    /// of any type (no cause can be put into it) and which runs once (the
+    /// walk cannot run again with the causes forced). No source of the
+    /// suites reaches it (`spec/landed/verify/WP-180.md` §9, "Deferral").
+    fn note_match(&self) {
+        #[cfg(test)]
+        if late_tests::hide(self) {
+            return;
+        }
+        assert!(
+            self.rule_matched.get() || !self.rule_decided.get(),
+            "walk/late-first-match: a rule matched a key of the translation unit after the walk \
+             decided its pending ownership causes"
+        );
+        self.rule_matched.set(true);
+    }
+}
+
 /// [`run_with`], counting rule use with `Declared.kept` (`kept`,
 /// ascending; `spec/verify.md` §9.2).
 pub(crate) fn run_kept<R>(
@@ -987,7 +1058,7 @@ pub(crate) fn run_kept<R>(
     kept: &[Digest],
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, kept, None, false, f)
+    run_decided(input, options, kept, None, false, false, f)
 }
 
 /// [`run_kept`], optionally with [`crate::Relax`] (`spec/digest.md` §8;
@@ -999,16 +1070,29 @@ pub(crate) fn run_relaxed<R>(
     relax: Option<crate::relax::Relax<'_>>,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
-    run_kept_inner(input, options, kept, relax, false, f)
+    run_decided(input, options, kept, relax, false, false, f)
 }
 
+/// The walk, deciding the pending skipped-group causes of `<order>`
+/// (`OwnedState::pending`; `spec/digest.md` §3.4, `spec/verify.md` §2.1
+/// rule (2), WP-180 fix round 3). They depend on whether a rule matched a
+/// key of the translation unit, which is known only once the last key is
+/// formed. At `units::apply_taints` they are applied if a rule has matched
+/// already (or `force`); at the end, after the last route that maps a key,
+/// the walk decides: no match, and they are dropped (the walk under a
+/// table that matches nothing is the walk under none); a match only after
+/// `apply_taints` (a view unit, an alternate, the own lists), and the
+/// whole walk runs again with `force`, so they have the effect they have
+/// when a rule matched early. Never a determinate unit from a cause
+/// decided before every match was known.
 #[allow(clippy::too_many_lines, reason = "top-level walk driver sequencing all phases")]
-fn run_kept_inner<R>(
+fn run_decided<R>(
     input: &Input<'_>,
     options: &Options<'_>,
     kept: &[Digest],
     relax: Option<crate::relax::Relax<'_>>,
     record_reach: bool,
+    force: bool,
     f: impl FnOnce(&mut Walk<'_>, &[Written], Output) -> R,
 ) -> R {
     let mut w = Walk::new(input, options.rules);
@@ -1024,6 +1108,9 @@ fn run_kept_inner<R>(
     if options.rule_use && !options.rules.is_empty() {
         w.rule_use = Some(crate::rule_use::Counting::new(kept));
         w.owned_state.record_parents = true;
+    }
+    if !options.rules.is_empty() {
+        w.init_inclusions();
     }
     crate::units::collect(&mut w);
     crate::local::number_all(&mut w);
@@ -1047,7 +1134,15 @@ fn run_kept_inner<R>(
     }
     written.push(order);
     written.extend(order_operands);
+    if !w.rules.is_empty() {
+        w.init_inclusions();
+    }
+    if force || w.rule_matched.get() {
+        w.apply_pending_taints();
+    }
     crate::units::apply_taints(&w, &mut written);
+    #[cfg(test)]
+    late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
@@ -1094,7 +1189,20 @@ fn run_kept_inner<R>(
     let rebuilt =
         crate::rule_use::rebuilt(counting.as_ref(), &w.owned_state.cutters, w.subject_path);
     let existing_use = existing_use(&w, options);
-    let (rule_use, kept) = crate::rule_use::finish(counting);
+    let (rule_use, kept_use) = crate::rule_use::finish(counting);
+    // The decision: no route below maps a key (`Walk::note_match` asserts it).
+    w.rule_decided.set(true);
+    if w.rule_matched.get() && !w.owned_state.pending_applied && !w.owned_state.pending.is_empty() {
+        debug_assert!(!force, "a forced walk applies its pending causes at apply_taints");
+        #[cfg(test)]
+        late_tests::rerun();
+        drop(w);
+        return run_decided(input, options, kept, relax, record_reach, true, f);
+    }
+    let kept = kept_use;
+    // The causes the decision dropped (no rule matched a key of the unit):
+    // outside the digests, for the run (WP-180 fix round 4, MF-D1).
+    let ownership_pending = w.dropped_pending();
     let mut output = Output {
         digests,
         counters,
@@ -1110,11 +1218,13 @@ fn run_kept_inner<R>(
         fixed,
         rebuilt,
         existing_use,
+        skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed,
         relax_missing,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
+        ownership_pending,
     };
     // Structural inertness: `output` is already built before forming the owned
     // lists, so nothing here can feed into any other field of `Output`, while

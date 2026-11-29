@@ -1,0 +1,5 @@
+# WP-180 fix round 3 (review C probe r07b; spec/verify.md §2.1 rule (2)):
+# refused, cause ownership/skipped-group-reads-owned-macro.
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

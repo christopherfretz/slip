@@ -1716,7 +1716,12 @@ mod tests {
                                 return None;
                             }
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -2138,7 +2143,12 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,
@@ -2229,7 +2239,12 @@ mod tests {
                         |p| {
                             assert_eq!(p.errors, 0, "{}", p.diagnostics);
                             let path = |_| Vec::new();
-                            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                            let input = Input {
+                                ast: p.ast,
+                                sm: p.sm,
+                                subject_path: &path,
+                                inclusions: Some(p.inclusions()),
+                            };
                             let rules = RuleTable::empty();
                             let options = Options {
                                 rules: &rules,

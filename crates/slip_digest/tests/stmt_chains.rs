@@ -63,7 +63,7 @@ fn digest(src: &str) -> (Output, Duration, u64) {
         let (ast, sm) = (p.ast, p.sm);
         common::on_walk_stack(|| {
             let path = |_| Vec::new();
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             let rules = RuleTable::empty();
             let options = Options {
                 rules: &rules,
