@@ -2260,6 +2260,7 @@ mod tests {
                             rule_use: false,
                             existing: &[],
                             existing_local: &[],
+                            owned_lists: false,
                         };
                         let collect = |reverse: bool| {
                             let mut w = Walk::new(&input, &rules);

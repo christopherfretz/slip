@@ -1,0 +1,10 @@
+file /case/main.cpp
+  space ns opened
+    wide ns::Al 5:7
+    wide ns::C 9:28
+    wide ns::S 3:8
+    wide ns::Td 4:13
+    wide ns::Tpl 7:27
+    wide ns::fn(int) 2:6
+    wide ns::var 6:5
+    wide template <class> void ns::f_tpl(type-parameter-0-0) 8:25

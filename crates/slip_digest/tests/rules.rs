@@ -602,6 +602,7 @@ fn digest_with(
             detail: Detail::All,
             names: true,
             rule_use,
+            owned_lists: false,
         },
         kept,
     )
@@ -1480,6 +1481,7 @@ fn fixed_through_entries(
                         detail: Detail::All,
                         names: false,
                         rule_use: true,
+                        owned_lists: false,
                     };
                     slip_digest::digest(&input, &options)
                 })
