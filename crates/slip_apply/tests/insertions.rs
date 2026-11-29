@@ -4256,6 +4256,11 @@ fn fr6_sp(k: u8, s: &str) -> Piece {
     Piece::Spelled { key: d(k), text: s.as_bytes().to_vec() }
 }
 
+/// A punctuator formed by an edit: its name, the source ranges of its
+/// left and right halves (apart), and where the source has the whole
+/// punctuator: its start and the cut.
+type Fr6Shape<'s> = (&'s str, (u64, u64), (u64, u64), (u64, u64));
+
 /// FR6 WA-1 (the re-check's WA-1, and the variants): Kiln splits a `>>`,
 /// `>=` or `>>=` it reads in a source text, so a run is allowed after a
 /// punctuator's leading `>` only when the punctuator's bytes were written
@@ -4267,15 +4272,14 @@ fn fr6_sp(k: u8, s: &str) -> Piece {
 /// and `after` wherever a run can land at the cut.
 #[test]
 fn fr6_greater_formed_by_the_edit_refused() {
-    let a: &[u8] = b"/src/a.cc";
+    let path: &[u8] = b"/src/a.cc";
     let pre = "bool c = 3 > 2;\nbool d = 4 > 1;\nint e = 5;\nbool f = 6 >= 2;\n\
                int s = 8 >> 1;\nint t = 9;\nvoid g() { t >>= 1; }\nint v = 8 Q 1;\n";
-    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
     let at = |n: &str| fr3_find(pre, n);
     let (gt1, gt2, eq, ge) = (at("> 2"), at("> 1;"), at("= 5"), at(">= 2"));
     let (shr, sha, q) = (at(">> 1"), at(">>= 1"), at("Q"));
-    // (punctuator, L's bytes, R's bytes, the punctuator in the source)
-    let shapes: &[(&str, (u64, u64), (u64, u64), (u64, u64))] = &[
+    let shapes: &[Fr6Shape] = &[
         (">>", (gt1, gt1 + 1), (gt2, gt2 + 1), (shr, shr + 1)),
         (">=", (gt1, gt1 + 1), (eq, eq + 1), (ge, ge + 1)),
         (">>= at 1", (gt1, gt1 + 1), (ge, ge + 2), (sha, sha + 1)),
@@ -4319,7 +4323,7 @@ fn fr6_greater_formed_by_the_edit_refused() {
     assert_eq!(refused, 40);
     // The re-check's repro, by its bytes.
     let pre = "bool c = 3 > 2;\nint v = 8 Q 1;\n";
-    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
     let (gt, q) = (fr3_find(pre, ">"), fr3_find(pre, "Q"));
     let gg = vec![rep(q, q + 1, vec![fr5_lit(">"), fr5_cp(0, gt, gt + 1)])];
     let b4 = vec![ins(gt, Side::Before, 0, (gt, gt + 1), lit("/*INS*/"))];
@@ -4331,7 +4335,7 @@ fn fr6_greater_formed_by_the_edit_refused() {
     // of the file's own text, with the run at the join, at the root and
     // through an identity copy of the line.
     for (name, pre) in [("del-gg", "int v = 8 > X > 1;\n"), ("del-ge", "bool v = 8 > X = 1;\n")] {
-        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let g = fr3_find(pre, "> X");
         let h = fr3_find(pre, "X ") + 2;
         let del = rep(g + 1, h, vec![]);
@@ -4522,6 +4526,11 @@ fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
     }
 }
 
+/// A line-end shape: its name, the source with `\n`, the text at the
+/// offset, the side, the bound token's text and length, and whether it
+/// is accepted.
+type Fr6LineEnd<'s> = (&'s str, &'s str, &'s str, Side, (&'s str, usize), bool);
+
 /// FR6 SF-2 (the bug class: a line-end reading that treats `\r\n`
 /// differently from `\n`). Every shape is built with LF and with CRLF:
 /// `before` and `after`, at a code line's end, at a directive's end (with
@@ -4535,9 +4544,8 @@ fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
 /// insertion there is accepted (the re-check's `dle-crlf-before-at-eol`).
 #[test]
 fn fr6_crlf_line_ends_read_as_lf() {
-    let a: &[u8] = b"/src/a.cc";
-    // (name, pre with `\n`, offset, side, bound token, accepted)
-    let cases: &[(&str, &str, &str, Side, (&str, usize), bool)] = &[
+    let path: &[u8] = b"/src/a.cc";
+    let cases: &[Fr6LineEnd] = &[
         (
             "code-eol-before",
             "int a = 1;\nint b = 2;\n",
@@ -4612,7 +4620,7 @@ fn fr6_crlf_line_ends_read_as_lf() {
         let mut images = Vec::new();
         for eol in ["\n", "\r\n"] {
             let pre = lf.replace('\n', eol);
-            let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
             let at = fr3_find(&pre, &at.replace('\n', eol));
             let t = fr3_find(&pre, &tok.replace('\n', eol));
             // Mid-expression at a splice: text that is code there.
