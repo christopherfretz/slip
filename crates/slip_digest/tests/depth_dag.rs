@@ -725,3 +725,126 @@ fn variant_7_mixed_types_and_values_dag() {
     let (deep, _) = digest_timed("variant7_mixed_dag_70", &dag, false, Duration::from_secs(10));
     assert!(deep > 0);
 }
+
+/// The units of `files` by name (`<order>` left out), with their digest
+/// and cause, under `std`.
+fn units_by_name(files: Vec<(String, String)>, std: &'static str, names: bool) -> NamedUnits {
+    common::on_walk_stack(move || {
+        let refs: Vec<(&str, &str)> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let snippet =
+            slip_kiln::snippet::Snippet { files: &refs, main: "main.cpp", include: &[""], std };
+        let rules = RuleTable::empty();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let opts = Options {
+                    rules: &rules,
+                    read_only: ReadOnly::NO_FILE,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names,
+                    rule_use: false,
+                    owned_lists: false,
+                    reach_net: false,
+                };
+                let out = slip_digest::digest(&input, &opts);
+                let causes: BTreeMap<Digest, Cause> = out.causes.iter().copied().collect();
+                let name_map: BTreeMap<Digest, &str> =
+                    out.names.iter().map(|(k, n)| (*k, n.as_str())).collect();
+                let mut by_name: NamedUnits = BTreeMap::new();
+                for g in &out.digests.groups {
+                    for u in g.units.iter().flatten() {
+                        let nm = name_map.get(&u.key).copied().unwrap_or("?");
+                        // Without names, the units of the files (whose
+                        // keys follow the order of inclusion) are left out.
+                        if nm.starts_with("<order>")
+                            || (nm == "?" && g.class == slip_model::digests::GroupClass::Tu)
+                        {
+                            continue;
+                        }
+                        by_name.entry(nm.to_owned()).or_default().push((
+                            u.key,
+                            u.digest,
+                            causes.get(&u.key).copied(),
+                        ));
+                    }
+                }
+                for v in by_name.values_mut() {
+                    v.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+                }
+                by_name
+            },
+        )
+        .expect("parses")
+    })
+}
+
+/// WP-208 fix round 2, MF-A (the re-check's WA1): a constant `p1` whose
+/// child `p0` has a deep stream (a 150-deep class) and whose own stream is
+/// shallow, used once inside `m` wrappers and once directly, in both
+/// `#include` orders. The computing-mode lookup of `p0`'s pure depth abort
+/// at its parent's depth missed, so `deep_use` was `value/order` in one
+/// order and `walk/depth` in the other for every `m` from 14 to 20.
+#[test]
+fn fr2_constant_child_deep_include_order() {
+    let mut classes = String::new();
+    for i in 1..=150 {
+        writeln!(classes, "struct D{i} {{").unwrap();
+    }
+    for _ in 1..=150 {
+        classes.push_str("};\n");
+    }
+    let path: Vec<String> = (1..=150).map(|i| format!("D{i}")).collect();
+    let prefix = format!(
+        "namespace std::meta {{ using info = decltype(^^int); template <class T> consteval T extract(info r);\n\
+         template <class R> consteval info __kiln_reflect_constant_array(R&& r); }}\n\
+         template <auto V> struct A {{}};\n\
+         template <class T> struct W {{}};\n\
+         {classes}using DT = {};\n\
+         constexpr DT* a0[] = {{nullptr, nullptr}};\n\
+         constexpr DT* const* p0 = std::meta::extract<DT* const*>(std::meta::__kiln_reflect_constant_array(a0));\n\
+         constexpr const void* a1[] = {{p0, p0}};\n\
+         constexpr const void* const* p1 = std::meta::extract<const void* const*>(std::meta::__kiln_reflect_constant_array(a1));\n",
+        path.join("::")
+    );
+    for m in 14..=20 {
+        let deep = format!("{}A<p1>{}* deep_use;\n", "W<".repeat(m), ">".repeat(m));
+        let shallow = "A<p1>* shallow_use;\n".to_owned();
+        for names in [false, true] {
+            let mut runs = Vec::new();
+            for order in [[0usize, 1], [1, 0]] {
+                let blocks = [deep.clone(), shallow.clone()];
+                let mut main = String::from("#include \"prefix.h\"\n");
+                for i in order {
+                    writeln!(main, "#include \"b{i}.h\"").unwrap();
+                }
+                let files = vec![
+                    ("prefix.h".to_owned(), prefix.clone()),
+                    ("b0.h".to_owned(), blocks[0].clone()),
+                    ("b1.h".to_owned(), blocks[1].clone()),
+                    ("main.cpp".to_owned(), main),
+                ];
+                runs.push(units_by_name(files, "c++26", names));
+            }
+            assert_eq!(runs[0], runs[1], "m={m} names={names}: the two include orders differ");
+            if names {
+                let deep_use = &runs[0]["deep_use"];
+                assert!(
+                    deep_use.iter().all(|u| u.2 == Some(Cause::Unaccounted("walk/depth"))),
+                    "m={m}: deep_use {deep_use:?}"
+                );
+                assert!(runs[0]["shallow_use"].iter().all(|u| u.2.is_none()));
+            }
+        }
+    }
+}
