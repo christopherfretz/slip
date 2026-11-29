@@ -3089,7 +3089,12 @@ empty message.
   It does **not** show that a program which reads the string's text at run time
   (a test matching a failure message, a registry keyed by `#x`) behaves as
   before. Every such unit is reported as a `strings_changed` note (and becomes
-  a finding under `--strict-strings`).
+  a finding under `--strict-strings`). Known fail-closed coverage limits
+  (reported as `changed`, never falsely verified): nested macro arguments such
+  as `ASSERT(F(legacy::f)())`, a line splice directly before a token such as
+  `acme::T \\\nacme::C` (without indentation after the splice), a span on
+  `legacy::g` inside `::legacy::g`, a span over a full template-id
+  `legacy::f<int>`, and a requalified macro body forwarded through `XSTR`.
 - **One front end.** Both images are resolved by Kiln. An error Kiln makes
   the same way twice is invisible here; tiers T2 to T4 of
   [03](../docs/design/03-equivalence.md) §8 exist for that.
