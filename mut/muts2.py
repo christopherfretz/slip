@@ -1,0 +1,23 @@
+C='crates/slip_digest/src/claims/'
+M = [
+ ("M2 manifest fold", C+'mod.rs', [('self.oven.try_fold(&mut bridge, expr)', 'self.oven.fold_manifest(&mut bridge, expr)')]),
+ ("R1 root arity ignored", C+'roots.rs', [('if a.shape.args.len() != evaluated_args.len() {', 'if false && a.shape.args.len() != evaluated_args.len() {')]),
+ ("R2 root arg values ignored", C+'roots.rs', [('.all(|(ev, av)| matches_assumed_value(ev, av))', '.all(|(_ev, _av)| true)')]),
+ ("R3 root callee unqualified", C+'roots.rs', [('.filter(|(_, a)| a.shape.callee == callee_name)', '.filter(|(_, a)| a.shape.callee.rsplit("::").next() == callee_name.rsplit("::").next())')]),
+ ("K1 fold preconditions dropped", C+'mod.rs', [('    let rnode = ast.exprs.get(root);\n    if rnode\n', '    if true { return true; }\n    let rnode = ast.exprs.get(root);\n    if rnode\n')]),
+ ("E1 temp dtor ignored", C+'effects.rs', [('if !has_trivial_destructor(ast, ty) {\n                return Some("non-trivial temporary destructor"', 'if false && !has_trivial_destructor(ast, ty) {\n                return Some("non-trivial temporary destructor"')]),
+ ("nW1 claim-place template check off", C+'check.rs', [('    if checker.is_place_in_template(&claim.place) {', '    if false && checker.is_place_in_template(&claim.place) {')]),
+ ("nW3 ambiguity finding off", C+'check.rs', [('            if count > 1 {\n                return ClaimOutcome::Finding {\n                    reason: FindingReason::AmbiguousRootCallee', '            if false && count > 1 {\n                return ClaimOutcome::Finding {\n                    reason: FindingReason::AmbiguousRootCallee')]),
+ ("nW3v virtual dispatch accepted", C+'roots.rs', [('        if is_virtual_dispatch(ast, e, callee_decl) {\n            continue;', '        if false && is_virtual_dispatch(ast, e, callee_decl) {\n            continue;')]),
+ ("nW4 fp_env_unsafe off", C+'eval.rs', [('pub(crate) fn fp_env_unsafe(opts: FpOptions, flt_eval_method: i32) -> Option<&\'static str> {\n', 'pub(crate) fn fp_env_unsafe(opts: FpOptions, flt_eval_method: i32) -> Option<&\'static str> {\n    if true { let _ = (opts, flt_eval_method); return None; }\n')]),
+ ("nW5 stmt-expr refusal in effects off", C+'effects.rs', [('    if expr_contains_stmt_expr(checker.unit.ast, expr) {\n        return Some("GNU statement expression"', '    if false && expr_contains_stmt_expr(checker.unit.ast, expr) {\n        return Some("GNU statement expression"')]),
+ ("nM1 catch_unwind removed", C+'mod.rs', [('let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {', 'let res: Result<Option<ConstValueId>, Box<dyn std::any::Any + Send>> = Ok((|| {'), ('            self.oven.try_fold(&mut bridge, expr)\n        }));', '            self.oven.try_fold(&mut bridge, expr)\n        })());')]),
+ ("O1 enumerator coercion removed", C+'eval.rs', [('v = EvalValue::Int { signed: dst_s, width: dst_w, bits: coerced };', 'let _ = (dst_s, dst_w, coerced);')]),
+ ("O2 unsigned root max check off", C+'repr.rs', [('if unsigned_val > max_u {\n                            return Err(format!(\n                                "value {n} exceeds', 'if false && unsigned_val > max_u {\n                            return Err(format!(\n                                "value {n} exceeds')]),
+ ("O3 anon-namespace callee accepted", C+'roots.rs', [('if is_in_anonymous_namespace(ast, first_callee) {', 'if false && is_in_anonymous_namespace(ast, first_callee) {')]),
+ ("O4 fp pragma text fallback off", C+'mod.rs', [('if self.unit_has_fp_pragma_in_source() {', 'if false && self.unit_has_fp_pragma_in_source() {')]),
+ ("O5 landed-place template check off", C+'check.rs', [('&& p.is_place_in_template(landed)', '&& false && p.is_place_in_template(landed)')]),
+ ("O6 assumed-site template check off", C+'check.rs', [('if checker.is_place_in_template(&site.place) {', 'if false && checker.is_place_in_template(&site.place) {')]),
+ ("O7 template check by templated_exprs only", C+'mod.rs', [('        cands.iter().any(|&e| {\n            self.templated_exprs.contains(&e)\n                || ast', '        cands.iter().any(|&e| {\n            self.templated_exprs.contains(&e)\n                || false && ast')]),
+ ("O8 template check by deps only", C+'mod.rs', [('        cands.iter().any(|&e| {\n            self.templated_exprs.contains(&e)\n', '        cands.iter().any(|&e| {\n            false\n')]),
+]

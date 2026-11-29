@@ -1,0 +1,21 @@
+M2 manifest fold: KILLED by records::tests::counterfactual_oracle_toggles_beyond_16
+R1 root arity ignored: KILLED by fr1_w3_s4_negative_root_matching_kills_r1_r2_r3
+R2 root arg values ignored: KILLED by fr1_w3_s4_negative_root_matching_kills_r1_r2_r3
+R3 root callee unqualified: KILLED by fr1_w3_s4_negative_root_matching_kills_r1_r2_r3
+K1 fold preconditions dropped: KILLED by fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic, fr1_s5_side_effects_both_positions_kill_e1_e3_e4_e5
+E1 temp dtor ignored: KILLED by fr1_s5_side_effects_both_positions_kill_e1_e3_e4_e5
+nW1 claim-place template check off: KILLED by fr1_w1_adversarial_template_variants, fr1_w1_p18a_p18b_p18c_templates_not_proved
+nW3 ambiguity finding off: KILLED by fr1_w3_adversarial_variants, fr1_w3_p02_p18d_ambiguous_callees_and_virtual_dispatch
+nW3v virtual dispatch accepted: KILLED by fr1_w3_p02_p18d_ambiguous_callees_and_virtual_dispatch, fr1_w3_adversarial_variants
+nW4 fp_env_unsafe off: KILLED by fr1_w4_adversarial_fp_variants, fr1_w4_p08_fenv_rounding_strict_fp_and_flt_eval_method
+nW5 stmt-expr refusal in effects off: SURVIVED
+nM1 catch_unwind removed: KILLED by fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic
+O1 enumerator coercion removed: SURVIVED
+O2 unsigned root max check off: KILLED by fr1_w2_s2_root_value_range_and_kind_validation
+O3 anon-namespace callee accepted: KILLED by fr1_w3_adversarial_variants
+O4 fp pragma text fallback off: KILLED by fr1_w4_adversarial_fp_variants
+O5 landed-place template check off: SURVIVED
+O6 assumed-site template check off: SURVIVED
+O7 template check by templated_exprs only: SURVIVED
+O8 template check by deps only: KILLED by fr1_w1_adversarial_template_variants
+ALLDONE

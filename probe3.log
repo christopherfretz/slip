@@ -1,0 +1,87 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.04s
+     Running tests/zz_probe2.rs (/build/slip-helper/target-rev-186/debug/deps/zz_probe2-660113bfd831bedb)
+
+running 3 tests
+test q02_w2 ... === q02a enum root=1: roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(true)@46..59 -> PROVED
+  claim Decided(true)@97..104 -> PROVED
+
+=== q02a2 enum root=5 (outside enum value range): roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(false)@46..59 -> PROVED
+
+=== q02a3 enum root=-1: roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(false)@46..59 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E", detail: "negative value -1 is out of range for unsigned type `enum E`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 46, hi: 53 } }
+
+=== q02a4 scoped enum uchar 300: roots=[(76, 81, 11)]
+  claim Decided(true)@76..90 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "ec", args: [Signed(1)] }, callee_type: "enum Ec", detail: "value 300 exceeds maximum 255 for unsigned type `enum Ec`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 76, hi: 81 } }
+
+=== q02a5 scoped enum uchar 200: roots=[(76, 81, 11)]
+  claim Decided(true)@76..90 -> PROVED
+
+=== q02a6 enum:bool root Bool(true): roots=[(51, 56, 5)]
+  claim Decided(true)@51..61 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "eb", args: [Signed(1)] }, callee_type: "enum Eb", detail: "value kind mismatch: expected integer for `enum Eb`, got Bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 51, hi: 56
+
+=== q02a7 enum:bool root Signed(1): roots=[(51, 56, 5)]
+  claim Decided(true)@51..61 -> PROVED
+
+=== q02b reference root: roots=[(35, 41, 5), (84, 90, 16), (151, 156, 25)]
+  claim Decided(true)@35..46 -> PROVED
+  claim Decided(true)@84..90 -> PROVED
+  claim Decided(true)@151..161 -> NotProved { reason: SideEffect { detail: "volatile read" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 151, hi: 161 } }
+
+=== q02c bool arithmetic: roots=[(30, 37, 5), (85, 92, 17), (131, 138, 27), (182, 189, 39)]
+  claim Decided(true)@30..46 -> NotProved { reason: NotEvaluable { detail: "binary operator `+` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 30, hi: 46 } }
+  claim Decided(true)@84..92 -> PROVED
+  claim Decided(true)@130..144 -> PROVED
+  claim Decided(true)@182..194 -> PROVED
+
+=== q02d class conv op root: roots=[(85, 92, 8)]
+  claim Decided(true)@85..92 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "getw", args: [Signed(1)] }, callee_type: "W", detail: "type `W` is not a supported scalar non-pointer type for a root assumption" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 85, hi: 
+
+=== q02d2 conv operator itself as root: roots=[]
+  claim Decided(true)@85..92 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "W::operator bool", args: [] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 85, hi: 92 } }
+
+=== q02e root as arg: roots=[(73, 80, 9), (120, 127, 19)]
+  claim Decided(true)@70..81 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 70, hi: 81 } }
+  claim Decided(true)@119..136 -> PROVED
+
+ok
+test q08_who_folds ... === q08 who folds:
+  "static_cast<Eb>(2) == T" BinaryOperator kiln=Some(Bool(true)) structural=Ok(Bool(true)) full=Ok(Bool(true))
+  "static_cast<E0>(5) == 5" BinaryOperator kiln=Some(Bool(true)) structural=Ok(Bool(true)) full=Ok(Bool(true))
+  "static_cast<E0>(5)" CXXStaticCastExpr kiln=Some(Int { signed: false, width: 32, bits: 5 }) structural=Ok(Int { signed: false, width: 32, bits: 5 }) full=Ok(Int { signed: false, width: 32, bits: 5 })
+  "static_cast<E0>(5)" ImplicitCastExpr kiln=Some(Int { signed: true, width: 32, bits: 5 }) structural=Ok(Int { signed: true, width: 32, bits: 5 }) full=Ok(Int { signed: true, width: 32, bits: 5 })
+  "(unsigned _BitInt(200))-1 == (unsigned _BitInt(200))(unsigned __int128)-1" BinaryOperator kiln=None structural=Ok(Bool(true)) full=Ok(Bool(true))
+  "(unsigned _BitInt(200))-1" CStyleCastExpr kiln=None structural=Ok(Int { signed: false, width: 200, bits: 340282366920938463463374607431768211455 }) full=Ok(Int { signed: false, width: 200, bits: 340282366920938463463374607431768211455 })
+
+ok
+test q09_w1_uncovered_contexts ... === q09a alias template: roots=[]
+  claim Neutral(And)@290..291 -> PROVED
+
+=== q09b default template arg: roots=[]
+  claim Neutral(And)@284..285 -> PROVED
+
+=== q09c fn template return type: roots=[]
+  claim Neutral(And)@292..293 -> NotProved { reason: DisallowedShape { detail: "parent is an overloaded operator, not built-in `&&` or `||`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 292, hi: 293 } }
+
+=== q09d noexcept spec: roots=[]
+  claim Neutral(And)@293..294 -> PROVED
+
+=== q09e base specifier: roots=[]
+  claim Neutral(And)@289..290 -> PROVED
+
+=== q09f array bound: roots=[]
+  claim Neutral(And)@294..295 -> PROVED
+  claim Decided(true)@281..296 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 281, hi: 296 } }
+
+=== q09g template arg inside fn template body (control): roots=[]
+  claim Neutral(And)@296..297 -> PROVED
+
+=== q09h non-template control: roots=[]
+  claim Neutral(And)@325..326 -> NotProved { reason: DisallowedShape { detail: "parent is an overloaded operator, not built-in `&&` or `||`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 325, hi: 326 } }
+
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.11s
+

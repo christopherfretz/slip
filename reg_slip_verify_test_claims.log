@@ -1,0 +1,10 @@
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_verify)
+    Finished `test` profile [unoptimized] target(s) in 4.29s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186/debug/deps/claims-cc35ca70587197de)
+
+running 2 tests
+test validate_claim_rejects_undeclared_and_mismatched_assumptions ... ok
+test match_assumed_sites_rejects_non_root_site ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

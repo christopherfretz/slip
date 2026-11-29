@@ -1,0 +1,264 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.09s
+     Running tests/zz_probe2.rs (/build/slip-helper/target-rev-186/debug/deps/zz_probe2-660113bfd831bedb)
+
+running 7 tests
+test q01_w1 ... === q01a nontemplate calls template: roots=[]
+  claim Decided(true)@259..266 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 259, hi: 266 } }
+
+=== q01b class tmpl member: roots=[]
+  claim Decided(true)@229..237 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 229, hi: 237 } }
+  claim Decided(true)@275..276 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 275, hi: 276 } }
+  claim Neutral(And)@317..318 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 317, hi: 318 } }
+
+=== q01c lambda in tmpl: roots=[]
+  claim Decided(true)@232..240 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 232, hi: 240 } }
+  claim Decided(false)@232..240 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 232, hi: 240 } }
+
+=== q01d var tmpl: roots=[]
+  claim Constant(Bool(true))@224..232 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 224, hi: 232 } }
+  claim Decided(true)@248..253 -> PROVED
+  claim Decided(false)@272..278 -> PROVED
+
+=== q01e if constexpr: roots=[]
+  claim Decided(true)@263..273 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 263, hi: 273 } }
+  claim Decided(false)@391..401 -> PROVED
+
+=== q01f alias tmpl: roots=[]
+  claim Neutral(And)@299..300 -> PROVED
+  claim Constant(Bool(true))@287..300 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 287, hi: 300 } }
+
+=== q01g friend in class tmpl: roots=[]
+  claim Decided(true)@238..252 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 238, hi: 252 } }
+  claim Decided(true)@268..269 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 268, hi: 269 } }
+
+=== q01h local class in tmpl: roots=[]
+  claim Decided(true)@246..254 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 246, hi: 254 } }
+
+=== q01i default arg / nsdmi in tmpl: roots=[]
+  claim Constant(Bool(true))@219..227 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 219, hi: 227 } }
+  claim Constant(Bool(true))@282..290 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 282, hi: 290 } }
+
+=== q01j abbreviated tmpl: roots=[]
+  claim Decided(true)@205..219 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 219 } }
+  claim Decided(true)@235..236 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 235, hi: 236 } }
+
+=== q01k root outside tmpl: roots=[(78, 85, 10)]
+  claim Decided(true)@78..85 -> PROVED
+
+ok
+test q02_w2 ... === q02a enum root=1: roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(true)@46..59 -> PROVED
+  claim Decided(true)@97..104 -> PROVED
+
+=== q02a2 enum root=5 (outside enum value range): roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(false)@46..59 -> PROVED
+
+=== q02a3 enum root=-1: roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(false)@46..59 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E", detail: "negative value -1 is out of range for unsigned type `enum E`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 46, hi: 53 } }
+
+=== q02a4 scoped enum uchar 300: roots=[(76, 81, 11)]
+  claim Decided(true)@76..90 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "ec", args: [Signed(1)] }, callee_type: "enum Ec", detail: "value 300 exceeds maximum 255 for unsigned type `enum Ec`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 76, hi: 81 } }
+
+=== q02a5 scoped enum uchar 200: roots=[(76, 81, 11)]
+  claim Decided(true)@76..90 -> PROVED
+
+=== q02a6 enum:bool root Bool(true): roots=[(51, 56, 5)]
+  claim Decided(true)@51..61 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "eb", args: [Signed(1)] }, callee_type: "enum Eb", detail: "value kind mismatch: expected integer for `enum Eb`, got Bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 51, hi: 56
+
+=== q02a7 enum:bool root Signed(1): roots=[(51, 56, 5)]
+  claim Decided(true)@51..61 -> PROVED
+
+
+thread 'q02_w2' (2058) panicked at crates/slip_digest/tests/zz_probe2.rs:17:63:
+occ 0 of " vl(1)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+test q03_w3 ... === q03a using-decl overload: roots=[(134, 143, 12)]
+  claim Decided(true)@88..96 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "b::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 88, hi: 96 } }
+  claim Decided(true)@134..143 -> PROVED
+
+=== q03b fn + fn template: roots=[]
+  claim Decided(true)@59..64 -> Finding { reason: AmbiguousRootCallee { callee: "on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 64 } }
+
+=== q03c extern C two ns: roots=[(98, 107, 4), (145, 154, 10)]
+  claim Decided(true)@98..107 -> PROVED
+  claim Decided(false)@145..154 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "b::con", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 154 } }
+  claim Decided(false)@145..154 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 154 } }
+
+=== q03c2 extern C global + ns: roots=[(80, 85, 5), (123, 131, 11)]
+  claim Decided(true)@80..85 -> PROVED
+  claim Decided(false)@123..131 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "n::cg", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 123, hi: 131 } }
+
+=== q03d friend in-class: roots=[(80, 85, 6)]
+  claim Decided(true)@80..85 -> PROVED
+
+=== q03d2 friend in-class then ns decl: roots=[]
+  claim Decided(true)@93..108 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "fr2", args: [Signed(7), NullPtr] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 93, hi: 108 } }
+
+=== q03e default arg block redecl: roots=[]
+  claim Decided(true)@60..65 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7), Signed(0)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 60, hi: 65 } }
+  claim Decided(true)@103..108 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7), Signed(0)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 103, hi: 108 } }
+
+=== q03f static fn root: roots=[(36, 42, 5)]
+  claim Decided(true)@36..42 -> PROVED
+
+=== q03g virtual variants: roots=[(223, 231, 28)]
+  claim Decided(true)@58..64 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "Base::von", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 58, hi: 64 } }
+  claim Decided(true)@140..150 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "Base::von", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 140, hi: 150 } }
+  claim Decided(true)@166..177 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "Base::von", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 166, hi: 177 } }
+  claim Decided(true)@223..231 -> PROVED
+
+=== q03h virtual via casts: roots=[(60, 88, 5)]
+  claim Decided(true)@60..88 -> PROVED
+  claim Decided(true)@146..163 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "Base::von", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 146, hi: 163 } }
+
+ok
+test q04_w4 ... === q04a pragma after place (file scope): roots=[]
+  claim Constant(Bool(true))@25..56 -> PROVED
+
+=== q04b float_control(except,on): roots=[]
+  claim Constant(Bool(true))@59..90 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under non-ignore FP exception behavior" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 90 } }
+
+=== q04c float_control(precise,off): roots=[]
+  claim Constant(Bool(true))@61..92 -> PROVED
+
+=== q04d block float_control(except,on): roots=[]
+  claim Constant(Bool(true))@60..91 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under non-ignore FP exception behavior" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 60, hi: 91 } }
+
+=== q04e clang fp exceptions(maytrap): roots=[]
+  claim Constant(Bool(true))@62..93 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under non-ignore FP exception behavior" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 62, hi: 93 } }
+
+=== q04f FENV_ROUND FE_DYNAMIC: roots=[]
+  claim Constant(Bool(true))@60..91 -> PROVED
+
+=== q04g header callee + header pragma: roots=[]
+  claim Constant(Bool(true))@41..70 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 41, hi: 70 } }
+
+=== q04h header callee ON then OFF: roots=[]
+  claim Constant(Bool(true))@41..70 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 41, hi: 70 } }
+
+=== q04i flag -ffp-model=strict: roots=[]
+  claim Constant(Bool(true))@25..56 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under -frounding-math" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 25, hi: 56 } }
+
+=== q04i flag -ffp-exception-behavior=maytrap: roots=[]
+  claim Constant(Bool(true))@25..56 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under non-ignore FP exception behavior" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 25, hi: 56 } }
+
+=== q04i flag -frounding-math: roots=[]
+  claim Constant(Bool(true))@25..56 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under -frounding-math" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 25, hi: 56 } }
+
+=== q04i flag -ffast-math: roots=[]
+  claim Constant(Bool(true))@25..56 -> PROVED
+
+=== q04i flag -ffp-eval-method=extended: roots=[]
+  claim Constant(Bool(true))@25..56 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused when FLT_EVAL_METHOD != 0" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 25, hi: 56 } }
+
+=== q04i flag -mfpmath=387: ERR/PANIC: argument `-mfpmath=387`: Kiln's driver reports Unknown("-mfpmath=387")
+=== q04j fp in root arg under FENV ON: roots=[]
+  claim Decided(true)@69..106 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "isOn", args: [Signed(1)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 69, hi: 106 } }
+
+ok
+test q05_w5 ... === q05a stmt-expr in lambda body inside do: roots=[]
+  claim Decided(false)@114..119 -> PROVED
+
+=== q05b stmt-expr in default arg: PARSE ERRORS: t.cpp:1:18: error: default argument may not use a GNU statement expression
+    1 | int pick(int x = ({ 1; })) { return x; }
+      |                  ^
+t.cpp:2:18: error: no matching function for call to 'pick'
+    2 | int f() { return pick(); }
+      |                  ^~~~
+t.cpp:1:5: note: candidate function not viable: requires single argument 'x', but no arguments were provided
+    1 | int pick(int x = ({ 1; })) { return x; }
+      |     ^
+
+=== q05c stmt-expr in template arg: roots=[]
+  claim Decided(false)@150..155 -> PROVED
+
+=== q05d stmt-expr in NSDMI used in do: PARSE ERRORS: t.cpp:1:20: error: statement expression not allowed at file scope
+    1 | struct D { int v = ({ 2; }); };
+      |                    ^
+t.cpp:1:8: error: default member initializer for 'v' needed within definition of enclosing class 'D' outside of member functions
+    1 | struct D { int v = ({ 2; }); };
+      |        ^
+t.cpp:2:67: note: in evaluation of exception specification for 'D::D' needed here
+    2 | int f(int x) { int r = 0; for (int i = 0; i < 3; ++i) { do { r += D().v; } while (false); } return r; }
+      |                                                                   ^
+t.cpp:1:16: note: default member initializer declared here
+    1 | struct D { int v = ({ 2; }); };
+      |                ^
+
+=== q05e stmt-expr dropped || operand: roots=[]
+  claim Neutral(Or)@50..65 -> NotProved { reason: NotEvaluable { detail: "GNU statement expression cannot be proved mode-independent" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 50, hi: 65 } }
+
+ok
+test q06_bitint_wide ... === q06 bitint>128: roots=[]
+  claim Decided(true)@15..88 -> PROVED
+  claim Decided(false)@15..88 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  claim Decided(true)@127..166 -> PROVED
+  claim Decided(false)@127..166 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  claim Decided(true)@205..278 -> PROVED
+  claim Decided(true)@317..390 -> PROVED
+  claim Decided(true)@429..468 -> PROVED
+  claim Decided(false)@429..468 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 429, hi: 468 } }
+  claim Constant(Bool(true))@511..584 -> PROVED
+  claim Constant(Bool(false))@511..584 -> Finding { reason: ValueMismatch { expected: "Bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 511, hi: 584 } }
+
+=== q06b bitint>128 under override: roots=[(30, 37, 5)]
+  claim Decided(true)@30..114 -> PROVED
+
+=== q06c root returning ubi200: roots=[(46, 52, 6)]
+  claim Decided(false)@46..100 -> PROVED
+
+ok
+test q07_enum ... === q07 enums: roots=[]
+  claim Decided(true)@242..249 -> PROVED
+  claim Decided(false)@242..249 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 242, hi: 249 } }
+  claim Decided(true)@288..294 -> PROVED
+  claim Decided(false)@288..294 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 288, hi: 294 } }
+  claim Decided(true)@333..341 -> PROVED
+  claim Decided(false)@333..341 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 333, hi: 341 } }
+  claim Decided(true)@380..395 -> PROVED
+  claim Decided(false)@380..395 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 380, hi: 395 } }
+  claim Decided(true)@434..441 -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 434, hi: 441 } }
+  claim Decided(false)@434..441 -> PROVED
+  claim Decided(true)@480..486 -> PROVED
+  claim Decided(false)@480..486 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 480, hi: 486 } }
+  claim Decided(true)@525..535 -> PROVED
+  claim Decided(false)@525..535 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 525, hi: 535 } }
+  claim Decided(true)@574..584 -> PROVED
+  claim Decided(false)@574..584 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 574, hi: 584 } }
+  claim Decided(true)@623..646 -> PROVED
+  claim Decided(false)@623..646 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 623, hi: 646 } }
+  claim Decided(true)@686..709 -> PROVED
+  claim Decided(false)@686..709 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 686, hi: 709 } }
+  claim Decided(true)@749..768 -> PROVED
+  claim Decided(false)@749..768 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 749, hi: 768 } }
+  claim Decided(true)@808..818 -> PROVED
+  claim Decided(false)@808..818 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 808, hi: 818 } }
+  claim Decided(true)@858..875 -> PROVED
+  claim Decided(false)@858..875 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 858, hi: 875 } }
+
+=== q07b enums under override: roots=[(134, 141, 12), (191, 198, 25), (247, 254, 38), (304, 311, 51), (377, 384, 65), (450, 457, 78)]
+  claim Decided(true)@134..152 -> PROVED
+  claim Decided(false)@134..152 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 134, hi: 152 } }
+  claim Decided(true)@191..208 -> PROVED
+  claim Decided(false)@191..208 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 191, hi: 208 } }
+  claim Decided(true)@247..265 -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 247, hi: 265 } }
+  claim Decided(false)@247..265 -> PROVED
+  claim Decided(true)@304..338 -> PROVED
+  claim Decided(false)@304..338 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 304, hi: 338 } }
+  claim Decided(true)@377..411 -> PROVED
+  claim Decided(false)@377..411 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 377, hi: 411 } }
+  claim Decided(true)@450..469 -> PROVED
+  claim Decided(false)@450..469 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 450, hi: 469 } }
+
+ok
+
+failures:
+
+failures:
+    q02_w2
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+error: test failed, to rerun pass `-p slip_digest --test zz_probe2`

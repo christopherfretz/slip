@@ -1,0 +1,9 @@
+probe4 EXIT 0
+slip_digest --lib EXIT 0 test result: ok. 361 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 91.76s
+slip_digest --test claims EXIT 0 test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+slip_digest --test fold_differential EXIT 0 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 80.97s
+slip_model --test claims EXIT 0 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+slip_model --test declared EXIT 0 test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+slip_model --test formats EXIT 0 test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+slip_verify --test claims EXIT 0 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+REGDONE

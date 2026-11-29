@@ -1,0 +1,178 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.86s
+     Running tests/zz_diff.rs (/build/slip-helper/target-rev-186/debug/deps/zz_diff-068c0722cca4ff9e)
+
+running 8 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+
+thread 'zz_classify_parse_err_never_swallows_panics' (20915) panicked at crates/slip_digest/tests/zz_diff.rs:142:9:
+intentional adversarial callback panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zz_classify_parse_err_never_swallows_panics ... ok
+ZZ CHECKER_ONLY equal/_/operands-iife-bitint (A) ExprId(10) ImplicitCastExpr ty=BitInt { signed: true, width: 8 } cv=Int { signed: true, width: 8, bits: 0 } :: main.cpp@255..256 `0`
+ZZ STRUCT_ONLY equal/_/operands-iife-bitint (A) ExprId(10) ImplicitCastExpr sv=Int { signed: true, width: 8, bits: 0 } :: main.cpp@255..256 `0`
+ZZ CHECKER_ONLY equal/_/operands-iife-bitint (B) ExprId(10) ImplicitCastExpr ty=BitInt { signed: true, width: 8 } cv=Int { signed: true, width: 8, bits: 0 } :: main.cpp@253..254 `0`
+ZZ STRUCT_ONLY equal/_/operands-iife-bitint (B) ExprId(10) ImplicitCastExpr sv=Int { signed: true, width: 8, bits: 0 } :: main.cpp@253..254 `0`
+ZZ CHECKER_ONLY differ/ColdExprData/default_arg_rewritten (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@321..322 `1`
+ZZ STRUCT_ONLY differ/ColdExprData/default_arg_rewritten (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@321..322 `1`
+ZZ CHECKER_ONLY differ/ColdExprData/default_arg_rewritten (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@321..322 `1`
+ZZ CHECKER_ONLY differ/ColdExprData/default_arg_rewritten (A) ExprId(8) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@321..322 `1`
+ZZ STRUCT_ONLY differ/ColdExprData/default_arg_rewritten (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@321..322 `1`
+ZZ STRUCT_ONLY differ/ColdExprData/default_arg_rewritten (A) ExprId(8) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@321..322 `1`
+ZZ CHECKER_ONLY differ/DeclKind/LifetimeExtendedTemporary (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@176..177 `1`
+ZZ CHECKER_ONLY differ/DeclKind/LifetimeExtendedTemporary (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@152..153 `2`
+ZZ STRUCT_ONLY differ/DeclKind/LifetimeExtendedTemporary (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@176..177 `1`
+ZZ STRUCT_ONLY differ/DeclKind/LifetimeExtendedTemporary (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@152..153 `2`
+ZZ CHECKER_ONLY differ/ExprKind/MaterializeTemporaryExpr (A) ExprId(9) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@281..282 `1`
+ZZ STRUCT_ONLY differ/ExprKind/MaterializeTemporaryExpr (A) ExprId(9) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@281..282 `1`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.a-wide (A) ExprId(2) IntegerLiteral ty=BitInt { signed: false, width: 65 } cv=Int { signed: false, width: 65, bits: 18446744073709551616 } :: main.cpp@150..174 `0x10000000000000000__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.a-wide (B) ExprId(2) IntegerLiteral ty=BitInt { signed: false, width: 66 } cv=Int { signed: false, width: 66, bits: 36893488147419103232 } :: main.cpp@93..117 `0x20000000000000000__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.a-wide (A) ExprId(2) IntegerLiteral sv=Int { signed: false, width: 65, bits: 18446744073709551616 } :: main.cpp@150..174 `0x10000000000000000__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.a-wide (B) ExprId(2) IntegerLiteral sv=Int { signed: false, width: 66, bits: 36893488147419103232 } :: main.cpp@93..117 `0x20000000000000000__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.a-wide (A) ExprId(3) ImplicitCastExpr ty=BitInt { signed: false, width: 80 } cv=Int { signed: false, width: 80, bits: 18446744073709551616 } :: main.cpp@150..174 `0x10000000000000000__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.a-wide (B) ExprId(3) ImplicitCastExpr ty=BitInt { signed: false, width: 80 } cv=Int { signed: false, width: 80, bits: 36893488147419103232 } :: main.cpp@93..117 `0x20000000000000000__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.a-wide (A) ExprId(3) ImplicitCastExpr sv=Int { signed: false, width: 80, bits: 18446744073709551616 } :: main.cpp@150..174 `0x10000000000000000__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.a-wide (B) ExprId(3) ImplicitCastExpr sv=Int { signed: false, width: 80, bits: 36893488147419103232 } :: main.cpp@93..117 `0x20000000000000000__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.bits-wide (B) ExprId(2) IntegerLiteral ty=BitInt { signed: false, width: 1 } cv=Int { signed: false, width: 1, bits: 1 } :: main.cpp@96..104 `0x1__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.bits-wide (A) ExprId(2) IntegerLiteral ty=BitInt { signed: false, width: 65 } cv=Int { signed: false, width: 65, bits: 18446744073709551616 } :: main.cpp@137..161 `0x10000000000000000__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.bits-wide (B) ExprId(2) IntegerLiteral sv=Int { signed: false, width: 1, bits: 1 } :: main.cpp@96..104 `0x1__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.bits-wide (A) ExprId(2) IntegerLiteral sv=Int { signed: false, width: 65, bits: 18446744073709551616 } :: main.cpp@137..161 `0x10000000000000000__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.bits-wide (B) ExprId(3) ImplicitCastExpr ty=BitInt { signed: false, width: 80 } cv=Int { signed: false, width: 80, bits: 1 } :: main.cpp@96..104 `0x1__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.bits-wide (B) ExprId(3) ImplicitCastExpr sv=Int { signed: false, width: 80, bits: 1 } :: main.cpp@96..104 `0x1__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/IntegerLiteral.bits-wide (A) ExprId(3) ImplicitCastExpr ty=BitInt { signed: false, width: 80 } cv=Int { signed: false, width: 80, bits: 18446744073709551616 } :: main.cpp@137..161 `0x10000000000000000__uwb`
+ZZ STRUCT_ONLY differ/ExprNode/IntegerLiteral.bits-wide (A) ExprId(3) ImplicitCastExpr sv=Int { signed: false, width: 80, bits: 18446744073709551616 } :: main.cpp@137..161 `0x10000000000000000__uwb`
+ZZ CHECKER_ONLY differ/ExprNode/MaterializeTemporaryExpr.a (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@88..89 `2`
+ZZ CHECKER_ONLY differ/ExprNode/MaterializeTemporaryExpr.a (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@112..113 `1`
+ZZ STRUCT_ONLY differ/ExprNode/MaterializeTemporaryExpr.a (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@88..89 `2`
+ZZ STRUCT_ONLY differ/ExprNode/MaterializeTemporaryExpr.a (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@112..113 `1`
+ZZ CHECKER_ONLY differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@126..127 `1`
+ZZ STRUCT_ONLY differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@126..127 `1`
+ZZ CHECKER_ONLY differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (B) ExprId(3) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@102..103 `1`
+ZZ STRUCT_ONLY differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (B) ExprId(3) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@102..103 `1`
+ZZ CHECKER_ONLY differ/ExprNode/MaterializeTemporaryExpr.aux-storage (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@261..262 `1`
+ZZ STRUCT_ONLY differ/ExprNode/MaterializeTemporaryExpr.aux-storage (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@261..262 `1`
+ZZ CHECKER_ONLY differ/ExprNode/MaterializeTemporaryExpr.b (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@251..252 `1`
+ZZ STRUCT_ONLY differ/ExprNode/MaterializeTemporaryExpr.b (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@251..252 `1`
+ZZ CHECKER_ONLY differ/LetData/extending (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@96..97 `2`
+ZZ STRUCT_ONLY differ/LetData/extending (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@96..97 `2`
+ZZ CHECKER_ONLY differ/LetData/extending (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@72..73 `1`
+ZZ STRUCT_ONLY differ/LetData/extending (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@72..73 `1`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@142..143 `1`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@142..143 `1`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@142..143 `1`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@142..143 `1`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary (B) ExprId(8) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@171..172 `2`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary (A) ExprId(8) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@171..172 `2`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary (B) ExprId(8) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@171..172 `2`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary (A) ExprId(8) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@171..172 `2`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary.0 (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@122..123 `1`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary.0 (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@122..123 `1`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary.0 (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@122..123 `1`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary.0 (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@122..123 `1`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary.0 (A) ExprId(8) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@151..152 `2`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary.0 (A) ExprId(8) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@151..152 `2`
+ZZ CHECKER_ONLY differ/PtrBase/Temporary.0 (B) ExprId(8) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@151..152 `2`
+ZZ STRUCT_ONLY differ/PtrBase/Temporary.0 (B) ExprId(8) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@151..152 `2`
+ZZ CHECKER_ONLY differ/StorageDuration/Automatic (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@185..186 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/Automatic (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@185..186 `1`
+ZZ CHECKER_ONLY differ/StorageDuration/Automatic (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@139..140 `1`
+ZZ CHECKER_ONLY differ/StorageDuration/FullExpression (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@227..228 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/Automatic (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@139..140 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/FullExpression (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@227..228 `1`
+ZZ CHECKER_ONLY differ/StorageDuration/Static (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@114..115 `1`
+ZZ CHECKER_ONLY differ/StorageDuration/Static (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@90..91 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/Static (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@114..115 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/Static (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@90..91 `1`
+ZZ CHECKER_ONLY differ/StorageDuration/Thread (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@114..115 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/Thread (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@114..115 `1`
+ZZ CHECKER_ONLY differ/StorageDuration/Thread (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@77..78 `1`
+ZZ STRUCT_ONLY differ/StorageDuration/Thread (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@77..78 `1`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (B) ExprId(17) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@702..703 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (B) ExprId(17) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@702..703 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (A) ExprId(17) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@702..703 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (B) ExprId(31) ImplicitCastExpr ty=BitInt { signed: false, width: 32 } cv=Int { signed: false, width: 32, bits: 0 } :: main.cpp@748..749 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (B) ExprId(31) ImplicitCastExpr sv=Int { signed: false, width: 32, bits: 0 } :: main.cpp@748..749 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (A) ExprId(17) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@702..703 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (A) ExprId(31) ImplicitCastExpr ty=BitInt { signed: false, width: 32 } cv=Int { signed: false, width: 32, bits: 0 } :: main.cpp@748..749 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (B) ExprId(45) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@814..815 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (A) ExprId(31) ImplicitCastExpr sv=Int { signed: false, width: 32, bits: 0 } :: main.cpp@748..749 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (B) ExprId(45) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@814..815 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (A) ExprId(45) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@814..815 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (B) ExprId(48) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@837..838 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (B) ExprId(48) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@837..838 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (A) ExprId(45) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@814..815 `0`
+ZZ CHECKER_ONLY differ/_/operands-bit-int (A) ExprId(48) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@837..838 `0`
+ZZ STRUCT_ONLY differ/_/operands-bit-int (A) ExprId(48) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@837..838 `0`
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(19) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(19) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(19) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(19) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(20) CStyleCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(20) CStyleCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(20) CStyleCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(21) ParenExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(20) CStyleCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: <noplace>
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(21) ParenExpr sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(21) ParenExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(22) ImplicitCastExpr ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(21) ParenExpr sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(22) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(22) ImplicitCastExpr ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(22) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@533..561 `CAST(sizeof(make(x)) * 8, 1)`
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(23) CStyleCastExpr ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@528..561 `(int)CAST(sizeof(make(x)) * 8, 1)`
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (A) ExprId(23) CStyleCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@528..561 `(int)CAST(sizeof(make(x)) * 8, 1)`
+ZZ CHECKER_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(23) CStyleCastExpr ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@528..561 `(int)CAST(sizeof(make(x)) * 8, 1)`
+ZZ STRUCT_ONLY differ/_/operands-unread-a3-c37 (B) ExprId(23) CStyleCastExpr sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@528..561 `(int)CAST(sizeof(make(x)) * 8, 1)`
+ZZ CHECKER_ONLY differ/_/operands-unread-group (A) ExprId(6) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@410..411 `0`
+ZZ STRUCT_ONLY differ/_/operands-unread-group (A) ExprId(6) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@410..411 `0`
+ZZ CHECKER_ONLY differ/_/operands-unread-group (B) ExprId(6) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@410..411 `0`
+ZZ CHECKER_ONLY differ/_/operands-unread-group (A) ExprId(8) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@418..419 `0`
+ZZ STRUCT_ONLY differ/_/operands-unread-group (B) ExprId(6) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@410..411 `0`
+ZZ STRUCT_ONLY differ/_/operands-unread-group (A) ExprId(8) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@418..419 `0`
+ZZ CHECKER_ONLY differ/_/operands-unread-group (B) ExprId(8) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@418..419 `0`
+ZZ STRUCT_ONLY differ/_/operands-unread-group (B) ExprId(8) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@418..419 `0`
+ZZ CHECKER_ONLY differ/_/operands-unread-t3 (A) ExprId(6) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@364..365 `0`
+ZZ STRUCT_ONLY differ/_/operands-unread-t3 (A) ExprId(6) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@364..365 `0`
+ZZ CHECKER_ONLY differ/_/operands-unread-t3 (B) ExprId(6) ImplicitCastExpr ty=BitInt { signed: true, width: 32 } cv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@364..365 `0`
+ZZ STRUCT_ONLY differ/_/operands-unread-t3 (B) ExprId(6) ImplicitCastExpr sv=Int { signed: true, width: 32, bits: 0 } :: main.cpp@364..365 `0`
+ZZ CHECKER_ONLY differ/_/resolved-value-temporary (B) ExprId(9) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 3 } :: main.cpp@226..231 `k + 1`
+ZZ CHECKER_ONLY differ/_/resolved-value-temporary (A) ExprId(9) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 2 } :: main.cpp@226..231 `k + 1`
+ZZ KILN_ONLY differ/_/spelling-fp-round (B) ExprId(3) BinaryOperator kv=Float { format: Double, bits: 4599676419421066582 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@275..284 `1.0 / 3.0`
+ZZ KILN_ONLY differ/_/spelling-fp-round (A) ExprId(3) BinaryOperator kv=Float { format: Double, bits: 4599676419421066581 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@275..284 `1.0 / 3.0`
+ZZ KILN_ONLY differ/_/spelling-fp-round (A) ExprId(4) ParenExpr kv=Float { format: Double, bits: 4599676419421066581 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@274..285 `(1.0 / 3.0)`
+ZZ KILN_ONLY differ/_/spelling-fp-round (B) ExprId(4) ParenExpr kv=Float { format: Double, bits: 4599676419421066582 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@274..285 `(1.0 / 3.0)`
+ZZ KILN_ONLY differ/_/spelling-fp-round (A) ExprId(10) BinaryOperator kv=Float { format: Double, bits: 4599676419421066581 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@333..342 `1.0 / 3.0`
+ZZ KILN_ONLY differ/_/spelling-fp-round (A) ExprId(11) ParenExpr kv=Float { format: Double, bits: 4599676419421066581 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@332..343 `(1.0 / 3.0)`
+ZZ KILN_ONLY differ/_/spelling-fp-round (B) ExprId(10) BinaryOperator kv=Float { format: Double, bits: 4599676419421066582 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@333..342 `1.0 / 3.0`
+ZZ KILN_ONLY differ/_/spelling-fp-round (B) ExprId(11) ParenExpr kv=Float { format: Double, bits: 4599676419421066582 } why=Some("floating-point operation refused under FENV_ACCESS ON") :: main.cpp@332..343 `(1.0 / 3.0)`
+ZZ CHECKER_ONLY differ/_/value-bitint (A) ExprId(3) ImplicitCastExpr ty=BitInt { signed: false, width: 200 } cv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@225..226 `1`
+ZZ CHECKER_ONLY differ/_/value-bitint (B) ExprId(3) ImplicitCastExpr ty=BitInt { signed: false, width: 200 } cv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@180..181 `1`
+ZZ STRUCT_ONLY differ/_/value-bitint (A) ExprId(3) ImplicitCastExpr sv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@225..226 `1`
+ZZ STRUCT_ONLY differ/_/value-bitint (B) ExprId(3) ImplicitCastExpr sv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@180..181 `1`
+ZZ CHECKER_ONLY differ/_/value-bitint (A) ExprId(4) CStyleCastExpr ty=BitInt { signed: false, width: 200 } cv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@202..226 `(unsigned _BitInt(200))1`
+ZZ CHECKER_ONLY differ/_/value-bitint (B) ExprId(4) CStyleCastExpr ty=BitInt { signed: false, width: 200 } cv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@157..181 `(unsigned _BitInt(200))1`
+ZZ STRUCT_ONLY differ/_/value-bitint (A) ExprId(4) CStyleCastExpr sv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@202..226 `(unsigned _BitInt(200))1`
+ZZ STRUCT_ONLY differ/_/value-bitint (B) ExprId(4) CStyleCastExpr sv=Int { signed: false, width: 200, bits: 1 } :: main.cpp@157..181 `(unsigned _BitInt(200))1`
+ZZ CHECKER_ONLY resolved/value/temporary-with-value (A) ExprId(6) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 3 } :: main.cpp@149..154 `1 + 2`
+ZZ CHECKER_ONLY resolved/value/temporary-with-value (B) ExprId(6) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 3 } :: main.cpp@149..154 `1 + 2`
+ZZ CHECKER_ONLY resolved/value/temporary-without-value (A) ExprId(6) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 3 } :: main.cpp@174..179 `1 + 2`
+ZZ CHECKER_ONLY resolved/value/temporary-without-value (B) ExprId(6) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 3 } :: main.cpp@174..179 `1 + 2`
+ZZ CHECKER_ONLY demand/LetData/value (A) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@163..164 `1`
+ZZ CHECKER_ONLY demand/LetData/value (B) ExprId(4) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@86..87 `1`
+ZZ STRUCT_ONLY demand/LetData/value (A) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@163..164 `1`
+ZZ STRUCT_ONLY demand/LetData/value (B) ExprId(4) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@86..87 `1`
+test zz_fold_differential has been running for over 60 seconds
+ZZ CHECKER_ONLY emitted/_/plain-boundary (A) ExprId(28) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@320..321 `1`
+ZZ CHECKER_ONLY emitted/_/plain-boundary (B) ExprId(28) ExprWithCleanups ty=Builtin(Int) cv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@320..321 `1`
+ZZ STRUCT_ONLY emitted/_/plain-boundary (A) ExprId(28) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@320..321 `1`
+ZZ STRUCT_ONLY emitted/_/plain-boundary (B) ExprId(28) ExprWithCleanups sv=Int { signed: true, width: 32, bits: 1 } :: main.cpp@320..321 `1`
+fold_differential summary: sides=8160 clean=8145 skip_modules=15 skip_missing_include=0 skip_expected_errors=0 skip_other=0 panics=0 internal_errors=0 exprs=93883 mode_indep=88064 both_agree=33810 both_none=54169 kiln_only=8 checker_only=77 disagreements=0 | structural_agree=31233 structural_disagreements=0 kiln_only_vs_structural=2585 structural_only=71 both_none_vs_structural=54175
+test zz_fold_differential ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.19s
+

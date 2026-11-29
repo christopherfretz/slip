@@ -1,0 +1,41 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 3.65s
+     Running tests/declared.rs (/build/slip-helper/target-rev-186/debug/deps/declared-168c5fd15f1141f8)
+
+running 33 tests
+test a_key_in_several_lists ... ok
+test declared_v4_reader_version_and_rules ... ok
+test declared_v5_rejects_each_token_check ... ok
+test declared_v5_tokens_round_trip_and_version_rule ... ok
+test declared_v3_round_trip ... ok
+test encodings_before_order ... ok
+test declared_v4_round_trip ... ok
+test declared_v4_reader_order_and_paths ... ok
+test declared_v3_rejects_each_bad_rebuilt ... ok
+test every_key_kind_round_trips_in_a_container ... ok
+test ignorable_section_kept_by_dump ... ok
+test golden_declared_binary_and_json ... ok
+test new_rejects_each_list_unsorted_or_duplicated ... ok
+test golden_declared_v4_binary_and_json ... ok
+test golden_declared_v5_binary_and_json ... ok
+test none_is_empty_lists_and_no_files ... ok
+test rejects_bad_names_in_a_file ... ok
+test rejects_each_list_unsorted_or_duplicated ... ok
+test rejects_each_bad_ownership ... ok
+test rejects_files_absent_with_rules_and_present_without ... ok
+test rejects_kept_unsorted_or_duplicated ... ok
+test rejects_missing_section ... ok
+test rejects_other_json_forms ... ok
+test rejects_rules_unsorted ... ok
+test rejects_two_rules_with_one_match ... ok
+test rejects_unknown_section ... ok
+test rejects_version_1_with_a_rule ... ok
+test rejects_wrong_kind ... ok
+test rejects_wrong_version ... ok
+test rules_id_covers_files ... ok
+test rules_id_v3 ... ok
+test rules_id_v4 ... ok
+test version_1_without_a_rule_is_read ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+

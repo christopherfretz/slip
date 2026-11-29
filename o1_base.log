@@ -1,0 +1,94 @@
+    Finished `test` profile [unoptimized] target(s) in 2.07s
+     Running tests/zz_probe2.rs (/build/slip-helper/target-rev-186/debug/deps/zz_probe2-660113bfd831bedb)
+
+running 2 tests
+test q02_w2 ... === q02a enum root=1: roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(true)@46..59 -> PROVED
+  claim Decided(true)@97..104 -> PROVED
+
+=== q02a2 enum root=5 (outside enum value range): roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(false)@46..59 -> PROVED
+
+=== q02a3 enum root=-1: roots=[(46, 53, 5), (97, 104, 16)]
+  claim Decided(false)@46..59 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E", detail: "negative value -1 is out of range for unsigned type `enum E`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 46, hi: 53 } }
+
+=== q02a4 scoped enum uchar 300: roots=[(76, 81, 11)]
+  claim Decided(true)@76..90 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "ec", args: [Signed(1)] }, callee_type: "enum Ec", detail: "value 300 exceeds maximum 255 for unsigned type `enum Ec`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 76, hi: 81 } }
+
+=== q02a5 scoped enum uchar 200: roots=[(76, 81, 11)]
+  claim Decided(true)@76..90 -> PROVED
+
+=== q02a6 enum:bool root Bool(true): roots=[(51, 56, 5)]
+  claim Decided(true)@51..61 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "eb", args: [Signed(1)] }, callee_type: "enum Eb", detail: "value kind mismatch: expected integer for `enum Eb`, got Bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 51, hi: 56
+
+=== q02a7 enum:bool root Signed(1): roots=[(51, 56, 5)]
+  claim Decided(true)@51..61 -> PROVED
+
+=== q02b reference root: roots=[(35, 41, 5), (84, 90, 16), (151, 156, 25)]
+  claim Decided(true)@35..46 -> PROVED
+  claim Decided(true)@84..90 -> PROVED
+  claim Decided(true)@151..161 -> NotProved { reason: SideEffect { detail: "volatile read" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 151, hi: 161 } }
+
+=== q02c bool arithmetic: roots=[(30, 37, 5), (85, 92, 17), (131, 138, 27), (182, 189, 39)]
+  claim Decided(true)@30..46 -> NotProved { reason: NotEvaluable { detail: "binary operator `+` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 30, hi: 46 } }
+  claim Decided(true)@84..92 -> PROVED
+  claim Decided(true)@130..144 -> PROVED
+  claim Decided(true)@182..194 -> PROVED
+
+=== q02d class conv op root: roots=[(85, 92, 8)]
+  claim Decided(true)@85..92 -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "getw", args: [Signed(1)] }, callee_type: "W", detail: "type `W` is not a supported scalar non-pointer type for a root assumption" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 85, hi: 
+
+=== q02d2 conv operator itself as root: roots=[]
+  claim Decided(true)@85..92 -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "W::operator bool", args: [] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 85, hi: 92 } }
+
+=== q02e root as arg: roots=[(73, 80, 9), (120, 127, 19)]
+  claim Decided(true)@70..81 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 70, hi: 81 } }
+  claim Decided(true)@119..136 -> PROVED
+
+ok
+test q07_enum ... === q07 enums: roots=[]
+  claim Decided(true)@242..249 -> PROVED
+  claim Decided(false)@242..249 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 242, hi: 249 } }
+  claim Decided(true)@288..294 -> PROVED
+  claim Decided(false)@288..294 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 288, hi: 294 } }
+  claim Decided(true)@333..341 -> PROVED
+  claim Decided(false)@333..341 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 333, hi: 341 } }
+  claim Decided(true)@380..395 -> PROVED
+  claim Decided(false)@380..395 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 380, hi: 395 } }
+  claim Decided(true)@434..441 -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 434, hi: 441 } }
+  claim Decided(false)@434..441 -> PROVED
+  claim Decided(true)@480..486 -> PROVED
+  claim Decided(false)@480..486 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 480, hi: 486 } }
+  claim Decided(true)@525..535 -> PROVED
+  claim Decided(false)@525..535 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 525, hi: 535 } }
+  claim Decided(true)@574..584 -> PROVED
+  claim Decided(false)@574..584 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 574, hi: 584 } }
+  claim Decided(true)@623..646 -> PROVED
+  claim Decided(false)@623..646 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 623, hi: 646 } }
+  claim Decided(true)@686..709 -> PROVED
+  claim Decided(false)@686..709 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 686, hi: 709 } }
+  claim Decided(true)@749..768 -> PROVED
+  claim Decided(false)@749..768 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 749, hi: 768 } }
+  claim Decided(true)@808..818 -> PROVED
+  claim Decided(false)@808..818 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 808, hi: 818 } }
+  claim Decided(true)@858..875 -> PROVED
+  claim Decided(false)@858..875 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 858, hi: 875 } }
+
+=== q07b enums under override: roots=[(134, 141, 12), (191, 198, 25), (247, 254, 38), (304, 311, 51), (377, 384, 65), (450, 457, 78)]
+  claim Decided(true)@134..152 -> PROVED
+  claim Decided(false)@134..152 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 134, hi: 152 } }
+  claim Decided(true)@191..208 -> PROVED
+  claim Decided(false)@191..208 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 191, hi: 208 } }
+  claim Decided(true)@247..265 -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 247, hi: 265 } }
+  claim Decided(false)@247..265 -> PROVED
+  claim Decided(true)@304..338 -> PROVED
+  claim Decided(false)@304..338 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 304, hi: 338 } }
+  claim Decided(true)@377..411 -> PROVED
+  claim Decided(false)@377..411 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 377, hi: 411 } }
+  claim Decided(true)@450..469 -> PROVED
+  claim Decided(false)@450..469 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 450, hi: 469 } }
+
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.27s
+

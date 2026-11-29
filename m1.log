@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized] target(s) in 0.60s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186/debug/deps/claims-bffd7807e4728bc0)
+
+running 1 test
+
+thread 'kiln' (52484) panicked at kiln/crates/kiln_oven/src/compile.rs:4608:18:
+internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXTemporaryObjectExpr: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'kiln' (52496) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+test fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 0.25s
+

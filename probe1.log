@@ -1,0 +1,259 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 6.42s
+     Running tests/zz_probe.rs (/build/slip-helper/target-rev-186/debug/deps/zz_probe-8f93f2d768947227)
+
+running 20 tests
+test p01_bool_truncation ... === p01 if(level(1)) root=2: roots=[(32, 40), (83, 91)]
+  claim Decided(false)@32..40 -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 32, hi: 40 } }
+  claim Decided(true)@32..40 -> Proved(ProvedClaim { kept: Some(BytePlace { file: [116, 46, 99, 112, 112], lo: 42, hi: 50 }), used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 32, hi: 40 }, expr_id: 5, shape: RootShape { callee: "level", args: [Signed(1)] }, value: Signed(2), dropped_calls: [] }], config_deps: [] })
+  claim Decided(true)@31..41 -> NotProved { reason: NodeNotFound { detail: "claimed byte place matches no expression in pre-image AST" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 31, hi: 41 } }
+
+ok
+test p02_overloads_and_names ... src offsets: isOn(7)=311 isOn(7L)=322 short=334 tOn<A>=352 tOn<Bb>=365 Sw<int>=379 Sw<long>=397 other=416 von=434
+=== p02 roots: errors=0 t.cpp:3:18: warning: function '(anonymous namespace)::isOn' has internal linkage but is not defined [-Wundefined-internal]
+    3 | namespace { bool isOn(short); }
+      |                  ^
+t.cpp:11:33: note: used here
+   11 |   return isOn(7) && isOn(7L) && isOn((short)7) && tOn<A>(7) && tOn<Bb>(7) && Sw<int>::on(7) && Sw<long>::on(7) && other::nsOn(7) && b.von(7);
+      |                                 ^
+
+  416..430 ns::nsOn
+ok
+test p03_layout_panic_in_callee ... === p03 layout in callee: roots=[]
+  claim Constant(Bool(true))@99..109 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 99, hi: 109 } }
+
+ok
+test p04_rv_panic ... === p04a comma S(): roots=[]
+  claim Constant(Signed(1))@48..56 -> NotProved { reason: SideEffect { detail: "constructor call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 48, hi: 56 } }
+  claim Constant(Signed(2))@77..91 -> Proved(ProvedClaim { kept: None, used_roots: [], config_deps: [] })
+  claim Constant(Signed(3))@112..120 -> Proved(ProvedClaim { kept: None, used_roots: [], config_deps: [] })
+
+=== p04b comma T() ctor: roots=[]
+  claim Constant(Signed(1))@72..80 -> NotProved { reason: SideEffect { detail: "constructor call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 72, hi: 80 } }
+  claim Constant(Signed(2))@101..115 -> NotProved { reason: SideEffect { detail: "constructor call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 101, hi: 115 } }
+
+ok
+test p05_nonconst_reads ... === p05 non-const reads: roots=[(124, 130), (216, 222)]
+  claim Constant(Bool(true))@65..71 -> NotProved { reason: NotEvaluable { detail: "variable `g` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 65, hi: 71 } }
+  claim Constant(Bool(true))@94..101 -> NotProved { reason: NotEvaluable { detail: "variable `ci` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 94, hi: 101 } }
+  claim Constant(Bool(true))@124..141 -> NotProved { reason: NotEvaluable { detail: "variable `ci` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 124, hi: 141 } }
+  claim Constant(Bool(true))@187..193 -> NotProved { reason: NotEvaluable { detail: "variable `f4::s` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 187, hi: 193 } }
+  claim Constant(Bool(true))@216..232 -> NotProved { reason: NotEvaluable { detail: "variable `g` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 216, hi: 232 } }
+
+ok
+test p06_do_break_stmt_expr ... === p06 do-while break in stmt-expr: roots=[]
+  claim Decided(false)@75..80 -> NotProved { reason: DisallowedShape { detail: "`do`/`while` body contains `statement expression` bound to the loop" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 75, hi: 80 } }
+
+ok
+test p07_side_effects ... === p07 temp dtor: roots=[]
+  claim Neutral(And)@104..116 -> NotProved { reason: SideEffect { detail: "non-trivial temporary destructor" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 104, hi: 116 } }
+  claim Neutral(And)@150..163 -> NotProved { reason: SideEffect { detail: "non-trivial temporary destructor" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 150, hi: 163 } }
+  claim Neutral(And)@197..210 -> NotProved { reason: NotEvaluable { detail: "call to `E::<dtor>` may depend on constant-evaluation mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 197, hi: 210 } }
+
+ok
+test p08_float_env ... === p08 fenv access: roots=[]
+  claim Constant(Bool(true))@46..77 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under FENV_ACCESS ON" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 46, hi: 77 } }
+
+=== p08b fenv round upward: roots=[]
+  claim Constant(Bool(true))@54..85 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under non-default FP rounding mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 54, hi: 85 } }
+  claim Constant(Bool(false))@54..85 -> NotProved { reason: NotEvaluable { detail: "floating-point operation refused under non-default FP rounding mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 54, hi: 85 } }
+
+=== p08c float/string: roots=[]
+  claim Constant(Bool(false))@18..34 -> Proved(ProvedClaim { kept: None, used_roots: [], config_deps: [] })
+  claim Constant(Bool(true))@56..70 -> NotProved { reason: NotEvaluable { detail: "cannot compare values structurally with `==`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 56, hi: 70 } }
+  claim Constant(Bool(false))@56..70 -> NotProved { reason: NotEvaluable { detail: "cannot compare values structurally with `==`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 56, hi: 70 } }
+
+ok
+test p09_mode_paths ... === p09 mode: roots=[]
+  claim Constant(Signed(2))@509..514 -> NotProved { reason: NotEvaluable { detail: "call to `M::<ctor>` may depend on constant-evaluation mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 509, hi: 514 } }
+  claim Constant(Signed(2))@536..541 -> NotProved { reason: NotEvaluable { detail: "call to `N::<ctor>` may depend on constant-evaluation mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 536, hi: 541 } }
+  claim Constant(Signed(2))@563..569 -> NotProved { reason: NotEvaluable { detail: "call to `std::is_constant_evaluated` depends on constant-evaluation mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 563, hi: 569 } }
+  claim Constant(Signed(2))@591..602 -> NotProved { reason: NotEvaluable { detail: "call to `std::is_constant_evaluated` depends on constant-evaluation mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 591, hi: 602 } }
+  claim Constant(Signed(1))@624..628 -> NotProved { reason: NotEvaluable { detail: "call to `ce` may depend on constant-evaluation mode" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 624, hi: 628 } }
+  claim Constant(Signed(1))@702..703 -> Proved(ProvedClaim { kept: None, used_roots: [], config_deps: [] })
+
+ok
+test p10_enum_fixed_and_structural ... === p10 enums/structural: roots=[(123, 129), (168, 174), (222, 228), (279, 283), (312, 318)]
+  claim Constant(Bool(true))@122..144 -> Proved(ProvedClaim { kept: None, used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 123, hi: 129 }, expr_id: 17, shape: RootShape { callee: "flag", args: [] }, value: Bool(true), dropped_calls: [] }], config_deps: [] })
+  claim Constant(Bool(true))@167..198 -> Proved(ProvedClaim { kept: None, used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 168, hi: 174 }, expr_id: 29, shape: RootShape { callee: "flag", args: [] }, value: Bool(true), dropped_calls: [] }], config_deps: [] })
+  claim Constant(Bool(true))@221..246 -> Proved(ProvedClaim { kept: None, used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 222, hi: 228 }, expr_id: 39, shape: RootShape { callee: "flag", args: [] }, value: Bool(true), dropped_calls: [] }], config_deps: [] })
+  claim Constant(Bool(false))@279..288 -> Proved(ProvedClaim { kept: None, used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 279, hi: 283 }, expr_id: 49, shape: RootShape { callee: "lv", args: [] }, value: Signed(-1), dropped_calls: [] }], config_deps: [] })
+  claim Constant(Bool(true))@311..324 -> Proved(ProvedClaim { kept: None, used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 312, hi: 318 }, expr_id: 56, shape: RootShape { callee: "flag", args: [] }, value: Bool(true), dropped_calls: [] }], config_deps: [] })
+
+ok
+test p11_labels_goto ... === p11 goto into dropped: roots=[]
+  claim Decided(false)@38..43 -> NotProved { reason: LabelInUntakenBranch { label: "f::L" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 38, hi: 43 } }
+  claim Decided(false)@100..105 -> NotProved { reason: LabelInUntakenBranch { label: "h::case_lbl" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 100, hi: 105 } }
+
+ok
+test p12_same_value ... === p12a nan payload: Finding { reason: ValueMismatch { expected: "float(double:0x7ff8000000000001)", actual: "float(double:0x7ff8000000000002)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 62, hi: 64 } }
+=== p12b char vs schar: Finding { reason: TypeMismatch { pre_type: "char", landed_type: "signed char" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 18, hi: 21 } }
+=== p12c bool vs int: Finding { reason: TypeMismatch { pre_type: "bool", landed_type: "int" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 17, hi: 21 } }
+=== p12d enum vs int: Finding { reason: TypeMismatch { pre_type: "int", landed_type: "enum Co" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 36, hi: 37 } }
+=== p12e const volatile landed: NotProved { reason: DisallowedShape { detail: "landed variable is volatile" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 44, hi: 46 } }
+=== p12f local const int landed: Proved(ProvedClaim { kept: None, used_roots: [], config_deps: [] })
+ok
+test p13_const_vars ... === p13 const vars: roots=[(207, 213), (246, 252)]
+  claim Constant(Bool(true))@144..153 -> NotProved { reason: NotEvaluable { detail: "variable `kDyn` has no constant value" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 144, hi: 153 } }
+  claim Constant(Bool(true))@176..184 -> NotProved { reason: SideEffect { detail: "volatile read" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 176, hi: 184 } }
+  claim Constant(Bool(true))@207..223 -> Proved(ProvedClaim { kept: None, used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 207, hi: 213 }, expr_id: 21, shape: RootShape { callee: "flag", args: [] }, value: Bool(true), dropped_calls: [] }], config_deps: [] })
+  claim Constant(Bool(true))@246..264 -> NotProved { reason: SideEffect { detail: "volatile read" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 246, hi: 264 } }
+
+ok
+test p14_hunt ... === hunt local struct: 11 exprs ok
+
+=== hunt template spec: 11 exprs ok
+
+=== hunt derived base: 20 exprs ok
+
+=== hunt lambda: 23 exprs ok
+
+=== hunt union: 11 exprs ok
+
+=== hunt discarded ctor in body: 24 exprs ok
+
+=== hunt paren list init root: 24 exprs ok
+
+=== hunt bitfield array: 26 exprs ok
+
+=== hunt member call: 16 exprs ok
+
+=== hunt typeid/init list: PARSE ERRORS: t.cpp:1:10: fatal error: 'initializer_list' file not found
+    1 | #include <initializer_list>
+      |          ^
+
+ok
+test p15_rawhunt ... 
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:4608:18:
+internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXConstructExpr: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:4608:18:
+internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXConstructExpr: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:4608:18:
+internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXTemporaryObjectExpr: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1786) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+=== rawhunt ctor roots:   RAW PANIC expr ExprId(5) kind CXXConstructExpr text None: internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXConstructExpr: a glvalue takes
+  RAW PANIC expr ExprId(6) kind CXXConstructExpr text None: internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXConstructExpr: a glvalue takes
+  RAW PANIC expr ExprId(7) kind CXXTemporaryObjectExpr text Some("T()"): internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXTemporaryObjectExpr: a glvalue
+  RAW PANIC expr ExprId(11) kind MemberExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(13) kind ImplicitCastExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(15) kind ImplicitCastExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(16) kind BinaryOperator text Some("s.a + t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(18) kind MemberExpr text Some("u.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(19) kind ImplicitCastExpr text Some("u.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(20) kind ImplicitCastExpr text Some("u.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(21) kind BinaryOperator text Some("s.a + t.x + u.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(30) kind BinaryOperator text Some("s.a + t.x + u.x + S(3, 4).a"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(31) kind ExprWithCleanups text Some("s.a + t.x + u.x + S(3, 4).a"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+
+ok
+test p16_reach ... === hunt ctor-T in callee: 11 exprs ok
+
+=== p16 constant(f() == 1): roots=[]
+  claim Constant(Bool(true))@102..110 -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 102, hi: 110 } }
+
+=== p16b root arg + unrelated claim: roots=[(131, 137), (141, 150), (172, 178)]
+  claim Neutral(And)@172..178 -> Proved(ProvedClaim { kept: Some(BytePlace { file: [116, 46, 99, 112, 112], lo: 182, hi: 186 }), used_roots: [RootSiteReport { place: BytePlace { file: [116, 46, 99, 112, 112], lo: 172, hi: 178 }, expr_id: 22, shape: RootShape { callee: "flag", args: [] }, value: Bool(true), dropped_calls: [] }], config_deps: [] })
+
+=== hunt constexpr T var: 8 exprs ok
+
+=== rawhunt constexpr T var raw: 
+ok
+test p17_reach_tmpl ... === hunt tmpl callee: 15 exprs ok
+
+=== hunt tmpl record: 13 exprs ok
+
+=== hunt lambda callee: 13 exprs ok
+
+=== hunt member fn: 18 exprs ok
+
+=== hunt ctor tmpl rec: 11 exprs ok
+
+ok
+test p18_templates ... === p18a template pattern place: roots=[]
+  claim Neutral(And)@145..153 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 153 } }
+  claim Decided(true)@195..203 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 195, hi: 203 } }
+  claim Decided(false)@195..203 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 195, hi: 203 } }
+  claim Constant(Bool(true))@145..153 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 153 } }
+  claim Constant(Bool(false))@145..153 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 153 } }
+
+=== p18b reversed: roots=[]
+  claim Neutral(And)@145..153 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 153 } }
+  claim Constant(Bool(true))@145..153 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 153 } }
+  claim Constant(Bool(false))@145..153 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 153 } }
+
+=== p18c root in template: roots=[]
+  claim Decided(true)@136..147 -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 136, hi: 147 } }
+
+=== p18d overload end-to-end: roots=[]
+  claim Decided(true)@47..55 -> Finding { reason: AmbiguousRootCallee { callee: "isOn", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 47, hi: 55 } }
+
+ok
+test p19_mode_gap ... === p19 mode gap:   M().v: mode_independent=false kiln=None checker=Err("call to `M::<ctor>` may depend on constant-evaluation mode")
+  N().v: mode_independent=false kiln=None checker=Err("call to `N::<ctor>` may depend on constant-evaluation mode")
+  pick(): mode_independent=false kiln=None checker=Err("call to `std::is_constant_evaluated` depends on constant-evaluation mode")
+  viaDtor(): mode_independent=false kiln=Some(Int { signed: true, width: 32, bits: 0 }) checker=Err("call to `viaDtor` may depend on constant-evaluation mode")
+
+ok
+test p20_min_repros ... 
+thread 'kiln' (1849) panicked at kiln/crates/kiln_oven/src/compile.rs:4608:18:
+internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXConstructExpr: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)
+
+thread 'kiln' (1849) panicked at kiln/crates/kiln_oven/src/compile.rs:4608:18:
+internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXTemporaryObjectExpr: a glvalue takes the arm above, a call and an opaque value their own arms, a class, array or vector prvalue is initialized in memory (`init_inner`), no expression of kind UserDefinedLiteral or EmbedExpr is built (a call; the literals), and the pack, splice and other dependent forms are built value-dependent only (`AstBuilder::size_of_pack`, `fold_expr`, `splice_expr`, ...), never evaluated (`value::eval_at`)
+=== rawhunt min 4608:   RAW PANIC expr ExprId(1) kind CXXConstructExpr text None: internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXConstructExpr: a glvalue takes
+  RAW PANIC expr ExprId(2) kind CXXTemporaryObjectExpr text Some("T()"): internal error: entered unreachable code: `rv_inner` evaluates a scalar prvalue, not a CXXTemporaryObjectExpr: a glvalue
+
+
+thread 'kiln' (1855) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1855) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+=== rawhunt min 6601:   RAW PANIC expr ExprId(2) kind MemberExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(3) kind ImplicitCastExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+
+
+thread 'kiln' (1858) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+
+thread 'kiln' (1858) panicked at kiln/crates/kiln_oven/src/compile.rs:6601:13:
+internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerator (their own arms), or a field of the class of its object expression (sema converts the object to the member's class, and reaches an anonymous member's field through the anonymous member)
+=== rawhunt min 6601 b:   RAW PANIC expr ExprId(2) kind MemberExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+  RAW PANIC expr ExprId(3) kind ImplicitCastExpr text Some("t.x"): internal error: entered unreachable code: a class member access names a static member (above), a function or an enumerat
+
+ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+

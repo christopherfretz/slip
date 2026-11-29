@@ -1,0 +1,14 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 5.14s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186/debug/deps/claims-840fa40eeab88a3a)
+
+running 6 tests
+test typed_claims_reject_unsorted_and_duplicate_assumed_sites ... ok
+test declared_assumptions_rejects_unsorted_duplicate_empty_and_non_canonical_float ... ok
+test declared_without_assumptions_omits_section_3 ... ok
+test declared_assumptions_rejects_empty_section_3 ... ok
+test typed_claims_binary_and_json_round_trip ... ok
+test declared_assumptions_binary_and_json_round_trip ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
