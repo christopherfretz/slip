@@ -12,10 +12,10 @@ use slip_kiln::kiln::ast::names::OverloadedOperator as OO;
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_SPEC_ROW,
-    DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
-    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
-    operator_exprs, written_refs,
+    AssocSet, AssocSetResult, AssocUnknown, CAUSE_NO_KILN_ROW, CAUSE_UNWALKED_DEPENDENT_ROW,
+    CAUSE_UNWALKED_SPEC_ROW, DetailedRef, FoundScope, LocalScope, Lookup, OperatorCallee,
+    OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances, all_written_refs,
+    associated_set, associated_set_of_types, operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -4669,5 +4669,60 @@ template<class... T> bool fe(T... t) { (... , t); return (t && ...) || (... || t
         let late: Vec<_> =
             all.iter().filter(|e| e.spec.is_some() && off(u, e.op_range.lo) >= tail).collect();
         assert!(late.is_empty(), "no reports for visited non-overloadable rows: {late:#?}");
+    });
+}
+
+/// WP-191 fix round 2 SF-5: Phase 1 walks `alignas`, `explicit(bool)`, an
+/// alias-declaration in a class template and constructor initialisers
+/// (a class-template constructor and a constructor template), giving each
+/// dependent operator a `Dependent` entry at Kiln's token; the walk
+/// visits a dependent `p->~T()`'s `->`; and a main-table DEPENDENT row the walk never
+/// reaches (an operator in a call's explicit template argument) is
+/// reported as `Unknown(operator/unwalked-dependent-row)`, never dropped.
+#[test]
+fn wp191_fr2_sf5_dependent_rows_walked_or_reported() {
+    let src = r"
+template <class T> struct K {
+  alignas(T::a * 2) int al;
+  explicit(T::b + 1 > 2) K(int) {}
+  using U = decltype(T() - T());
+  T m;
+  K(T a, T b) : m(a / b) {}
+  template <class V> K(V v) : m(v % 3) {}
+  void d(T* p) { p->~T(); }
+};
+template <int N> int gi(int x) { return x + N; }
+template <class T> int ex(int x) { return gi<(T::v ^ 1)>(x); }
+";
+    with_unit("wp191_fr2_sf5_dependent_rows_walked_or_reported", src, |u| {
+        let all = operator_exprs(u);
+        let main: Vec<&OperatorExpr> = all.iter().filter(|e| e.spec.is_none()).collect();
+        let at =
+            |needle: &str, op: &str| src.find(needle).expect("needle") + needle.find(op).unwrap();
+        let entries = |o: usize| -> Vec<&&OperatorExpr> {
+            main.iter().filter(|e| off(u, e.op_range.lo) == o).collect()
+        };
+        for (needle, op) in [
+            ("T::a * 2", "*"),
+            ("T::b + 1", "+"),
+            ("T() - T()", "-"),
+            ("a / b", "/"),
+            ("v % 3", "%"),
+        ] {
+            let es = entries(at(needle, op));
+            assert_eq!(es.len(), 1, "{needle}: one Phase 1 entry: {main:#?}");
+            assert_eq!(es[0].callee, OperatorCallee::Dependent, "{needle}: {es:#?}");
+        }
+        // `p` is a `T*`: the `->` cannot be overloaded, so no entry, and
+        // its DEPENDENT row is visited (not reported).
+        assert!(entries(at("p->~T()", "->")).is_empty(), "{main:#?}");
+        let ex = entries(at("T::v ^ 1", "^"));
+        assert_eq!(ex.len(), 1, "the unwalked row is reported: {main:#?}");
+        assert_eq!(ex[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW));
+        let reported: Vec<_> = main
+            .iter()
+            .filter(|e| e.callee == OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW))
+            .collect();
+        assert_eq!(reported.len(), 1, "only that row is reported: {reported:#?}");
     });
 }

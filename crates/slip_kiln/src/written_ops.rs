@@ -65,7 +65,7 @@ use crate::kiln::ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, GenericCon
 use crate::kiln::ast::ids::{AttrId, DeclId, ExprId, QualType, RawId, StmtId};
 use crate::kiln::ast::names::OverloadedOperator as OO;
 use crate::kiln::ast::stmt::StmtKind;
-use crate::kiln::ast::templates::{Requirement, SpecKind};
+use crate::kiln::ast::templates::{PatternMemInitArgs, Requirement, SpecKind};
 use crate::kiln::ast::types::{ArgView, TypeFlags, TypeKind};
 use crate::kiln::ast::written_refs::{
     PatternNode, REF_BUILTIN, REF_DEPENDENT, REF_GROUP, REF_MEMBER, REF_REVERSED, REF_REWRITTEN,
@@ -119,6 +119,13 @@ pub const CAUSE_UNRESOLVED_CALLEE: &str = "operator/unresolved-callee";
 /// instantiation kind, a fold's `+` token whose inner combinations are at
 /// `...`, or a constraint/requires satisfaction check; WP-191 SF4 fail-closed).
 pub const CAUSE_UNWALKED_SPEC_ROW: &str = "operator/unwalked-spec-row";
+
+/// Cause reported on [`OperatorCallee::Unknown`] when Kiln recorded a
+/// main-table `REF_DEPENDENT` `Role::Operator` entry (a dependent operator
+/// in a template pattern, §18.13.6) at a token Phase 1 never visited, so
+/// the unit has an operator the walk cannot account for (WP-191 fix round
+/// 2 SF-5, fail-closed).
+pub const CAUSE_UNWALKED_DEPENDENT_ROW: &str = "operator/unwalked-dependent-row";
 
 /// All `WrittenRef::flags` bits mapped by Slip at this Kiln pin.
 const KNOWN_REF_FLAGS: u8 = REF_DEPENDENT
@@ -417,6 +424,10 @@ struct OpWalker<'a, 'u> {
     /// `PatternNode::Oper` entries) and its written operands' extents
     /// (WP-191 fix round 2 MF-C).
     fold_info: HashMap<Loc, FoldInfo>,
+    /// Operator tokens Phase 1 visited (an entry, a non-overloadable
+    /// operator, a fold's tokens, a dependent `->`): the main-table
+    /// `REF_DEPENDENT` rows they account for (WP-191 fix round 2 SF-5).
+    main_visited: HashSet<Loc>,
     /// The `...` of each Phase 1 unary fold, to its fold's `(`: where the
     /// expansion of an empty pack synthesizes `true`, `false` or `void()`
     /// (Kiln §21.2; WP-191 fix round 2 MF-C).
@@ -671,6 +682,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             matched_spec_unplaceable: HashSet::new(),
             spec_nonoverloadable: HashSet::new(),
             fold_info: HashMap::new(),
+            main_visited: HashSet::new(),
             fold_ellipses: HashMap::new(),
             arrow_tokens: HashMap::new(),
             pattern_kinds: HashMap::new(),
@@ -721,6 +733,50 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         // `+` token whose inner combinations sit at `...`, or a constraint /
         // `requires`-clause check).
         self.emit_unmatched_spec_rows();
+        self.emit_unmatched_dependent_rows();
+    }
+
+    /// WP-191 fix round 2 SF-5: fail closed on any main-table
+    /// `REF_DEPENDENT` operator entry whose token Phase 1 did not visit
+    /// (an operator in a position the walk does not reach).
+    fn emit_unmatched_dependent_rows(&mut self) {
+        let ast = self.ast;
+        let table = &ast.written_refs;
+        // Dependent `new`/`delete` rows name allocation functions, which
+        // the operator entries never cover (as `emit_unmatched_spec_rows`
+        // skips allocation rows).
+        let alloc: HashSet<WrittenRefId> = table
+            .pattern_nodes()
+            .filter_map(|(n, id)| match n {
+                PatternNode::Oper(x, _)
+                    if matches!(
+                        ast.exprs.get(x).kind(),
+                        ExprKind::CXXNewExpr | ExprKind::CXXDeleteExpr
+                    ) =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect();
+        for (id, entry) in table.iter() {
+            if entry.role != RefRole::Operator
+                || entry.flags & REF_DEPENDENT == 0
+                || self.main_visited.contains(&entry.range.lo)
+                || alloc.contains(&id)
+            {
+                continue;
+            }
+            self.out.push(OperatorExpr {
+                expr: None,
+                spec: None,
+                kind: OperatorKind::Unknown,
+                expr_range: entry.range,
+                op_range: entry.range,
+                callee: OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW),
+                assoc: AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+            });
+        }
     }
 
     fn emit_unmatched_spec_rows(&mut self) {
@@ -858,6 +914,11 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         // `decltype`, `noexcept`, template arguments, etc.).
         self.type_exprs.clear();
         ast.decl_written_exprs(d, &mut self.type_exprs);
+        // WP-191 fix round 2 SF-5: the aliased type of a typedef or
+        // alias-declaration (`using U = decltype(t[0])`).
+        if let Some(td) = ast.decls.typedef(d) {
+            ast.types.written_exprs(td.underlying, &mut self.type_exprs);
+        }
         for &e in &self.type_exprs {
             self.work.push(WorkItem::Expr(e));
         }
@@ -865,14 +926,27 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let kind = ast.decls.get(d).kind();
         self.push_decl_kind_children(d, kind);
 
-        // Attributes with expression arguments (`[[assume(e)]]`, loop hints).
+        // Attributes with expression arguments (`[[assume(e)]]`, loop hints,
+        // and, WP-191 fix round 2 SF-5, `alignas(e)` / `alignas(type-id)`).
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
             let n = ast.attrs.get(a);
-            if n.flags & 1 == 0
-                && matches!(n.kind, AttrKind::ASSUME | AttrKind::LOOP_HINT)
+            if n.flags & 1 != 0 {
+                continue;
+            }
+            if matches!(n.kind, AttrKind::ASSUME | AttrKind::LOOP_HINT)
                 && let Some(e) = ExprId::from_raw(n.a)
             {
                 self.work.push(WorkItem::Expr(e));
+            } else if n.kind == AttrKind::ALIGNED {
+                if let Some(e) = ExprId::from_raw(n.a) {
+                    self.work.push(WorkItem::Expr(e));
+                } else if let Some(t) = QualType::from_raw(n.b) {
+                    self.type_exprs.clear();
+                    ast.types.written_exprs(t, &mut self.type_exprs);
+                    for &e in &self.type_exprs {
+                        self.work.push(WorkItem::Expr(e));
+                    }
+                }
             }
         }
         for a in ast.lists.iter::<crate::kiln::ast::ids::AnnId>(ast.annots.of_decl(d)) {
@@ -910,6 +984,29 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 }
                 for ci in ast.ctor_inits(d) {
                     self.work.push(WorkItem::Expr(ci.init));
+                }
+                // WP-191 fix round 2 SF-5: `explicit(bool)` and the
+                // mem-initializers of a constructor in a template pattern
+                // (kept apart from `ctor_inits`, Kiln `PatternMemInits`).
+                // Phase 1 only: an instantiated constructor's
+                // `explicit(bool)` row is keyed on its class spec, not on the
+                // constructor, so Phase 2 leaves it to the unmatched pass.
+                if self.row_spec.is_none()
+                    && let Some(&x) = ast.decls.cold.explicit_expr.get(d)
+                {
+                    self.work.push(WorkItem::Expr(x));
+                }
+                if let Some(pm) = ast.pattern_mem_inits(d) {
+                    for i in pm.inits.iter() {
+                        match &i.init {
+                            PatternMemInitArgs::Paren { args, .. } => {
+                                for &a in args.iter() {
+                                    self.work.push(WorkItem::Expr(a));
+                                }
+                            }
+                            PatternMemInitArgs::List(l) => self.work.push(WorkItem::Expr(*l)),
+                        }
+                    }
                 }
                 if let Some(b) = f.body {
                     self.work.push(WorkItem::Stmt(b));
@@ -1302,6 +1399,10 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 self.handle_dependent_member(e);
                 self.push_expr_children(e);
             }
+            ExprKind::CXXPseudoDestructorExpr => {
+                self.handle_pseudo_destructor(e);
+                self.push_expr_children(e);
+            }
             ExprKind::CXXFoldExpr => {
                 self.handle_fold(e);
                 self.push_expr_children(e);
@@ -1448,7 +1549,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 self.work.push(WorkItem::Expr(te));
             }
         } else if matches!(kind, ExprKind::UnaryExprOrTypeTraitExpr | ExprKind::CXXTypeidExpr)
-            && n.has(crate::kiln::ast::expr::ExprFlags::ARG_IS_TYPE)
+            && n.has(ExprFlags::ARG_IS_TYPE)
             && let Some(t) = QualType::from_raw(n.a())
         {
             self.type_exprs.clear();
@@ -1487,6 +1588,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     fn push_out(&mut self, op: OperatorExpr) {
         if op.spec.is_none() {
             self.pattern_kinds.entry(op.op_range.lo).or_insert(op.kind);
+            self.main_visited.insert(op.op_range.lo);
         }
         self.out.push(op);
     }
@@ -1936,6 +2038,10 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             );
             return;
         }
+        if self.row_spec.is_none() && n.is_type_dependent() && !names_function(ast, callee_expr) {
+            // WP-191 fix round 2 SF-5: Kiln's dependent `(` (§18.13.6).
+            self.main_visited.insert(n.loc());
+        }
         // WP-191 fix round 2 MF-C: a rebuilt call through a non-class
         // callee (`fn_ptr(x)`, a function reference) is Kiln's `SPEC_BUILTIN`
         // row at the `(` after the callee.
@@ -1986,10 +2092,41 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             && let Some(a) = arrow
         {
             self.arrow_tokens.insert(n.loc(), a);
+            self.main_visited.insert(a);
         }
         if is_overloadable_expr(ast, base) {
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(arrow.unwrap_or(n.loc()));
+            self.push_out(OperatorExpr {
+                expr: Some(e),
+                spec: self.current_spec,
+                kind: OperatorKind::Arrow,
+                expr_range,
+                op_range,
+                callee: OperatorCallee::Dependent,
+                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
+            });
+        }
+    }
+
+    /// A dependent `p->~T()` (WP-191 fix round 2 SF-5): Kiln gives its
+    /// `->` a DEPENDENT row (`PatternNode::Oper(e, 0)`) when the object is
+    /// dependent; the entry is `Dependent` like a dependent member `->`.
+    fn handle_pseudo_destructor(&mut self, e: ExprId) {
+        let ast = self.ast;
+        let (base, arrow_flag, _) = ast.exprs.pseudo_destructor(e);
+        if !arrow_flag {
+            return;
+        }
+        let Some(arrow) = self.oper_entry_loc(e, 0) else { return };
+        if self.row_spec.is_some() {
+            return;
+        }
+        self.main_visited.insert(arrow);
+        let base = unpeel_implicit(ast, base);
+        if is_overloadable_expr(ast, base) {
+            let expr_range = self.expr_span(e);
+            let op_range = self.token_span(arrow);
             self.push_out(OperatorExpr {
                 expr: Some(e),
                 spec: self.current_spec,
@@ -2015,6 +2152,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 .flatten()
                 .map(|o| self.expr_span(o))
                 .collect();
+            self.main_visited.extend(tokens.iter().copied());
             if let Some(&op_tok) = tokens.first() {
                 // A unary fold's `...` follows the `(` of a left fold
                 // `(... op e)` and the operator of a right fold `(e op ...)`.
@@ -2438,8 +2576,13 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     /// WP-191 fix round 2 MF-C: Phase 2 visited an operator at `op_loc`
     /// and found it non-overloadable.
     fn note_nonoverloadable(&mut self, op_loc: Loc) {
-        if let Some(spec) = self.row_spec {
-            self.spec_nonoverloadable.insert((spec, op_loc));
+        match self.row_spec {
+            Some(spec) => {
+                self.spec_nonoverloadable.insert((spec, op_loc));
+            }
+            None => {
+                self.main_visited.insert(op_loc);
+            }
         }
     }
 
