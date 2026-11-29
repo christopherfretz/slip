@@ -1792,6 +1792,7 @@ pub(crate) mod record_data {
         ("members-virtual", Decision::In),
         ("members-other", Decision::In),
         ("bases", Decision::In),
+        ("members-virtual-overrides", Decision::In),
         ("defn", Decision::In),
         ("templ", Decision::In),
         ("lambda", Decision::In),

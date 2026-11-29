@@ -2701,6 +2701,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `members-virtual` | entity | in | key* | the virtual member functions, in declaration order |
 | `members-other` | entity | in | key*sorted | every other member that is a declared unit; of a class made by instantiation (not local), also each member template that is a derived unit (a class, function, variable or alias template: digest §2.4, WP-156 B3) |
 | `bases` | type | in | record BaseSpec* | in declaration order |
+| `members-virtual-overrides` | entity | in | key*sorted | the virtual member functions and the functions each directly overrides (rule below, WP-207) |
 | `defn` | flag | in | record DefinitionBits |  |
 | `templ` | entity | in | record TemplLink |  |
 | `lambda` | entity | in | record LambdaData? | a closure type (§10.4) |
@@ -2712,21 +2713,22 @@ depend on which implicit members and instantiations the translation unit
 asked for. A local class (§2.4) writes its members in place instead, in
 the same three groups, each member as `decl`.
 
-Directly after `bases` (and before `defn`), a class writes its **virtual
-overrides** list (WP-207): `count`, then one entry per virtual member
-function the class declares — whether declared `virtual`, made virtual by
-overriding a base virtual function, an implicit virtual special member
-(such as an implicit virtual destructor or assignment operator), or an
-instantiated member (excluding failed substitutions) — sorted by the
-entry's encoded bytes (which begin with the member's mapped `KeyId`, so
-entries are in mapped key order). Each entry is `key` (the member's
-mapped `KeyId`) followed by `key*sorted` (the mapped `KeyId`s of the
-functions it directly overrides, from `Ast::overridden_methods`, sorted
-by encoded bytes and deduplicated). Writing a key here does not demand
-the member or its overridden functions as derived units (digest §2.2).
-For a class in the definition class (§11.9), the own unit writes an empty
-list (`count 0`) and the resolved unit `definition` writes the list. If a
-complete, valid, non-dependent class has a direct base whose destructor
+Directly after `bases` (and before `defn`), `members-virtual-overrides`
+writes a class's **virtual overrides** list (WP-207): `count`, then one
+entry per virtual member function the class declares — whether declared
+`virtual`, made virtual by overriding a base virtual function, an
+implicit virtual special member (such as an implicit virtual destructor
+or assignment operator), or an instantiated member (excluding failed
+substitutions) — sorted by the entry's encoded bytes (which begin with
+the member's mapped `KeyId`, so entries are in mapped key order). Each
+entry is `key` (the member's mapped `KeyId`) followed by `key*sorted`
+(the mapped `KeyId`s of the functions it directly overrides, from
+`Ast::overridden_methods`, sorted by encoded bytes and deduplicated).
+Writing a key here does not demand the member or its overridden functions
+as derived units (digest §2.2). For a class in the definition class
+(§11.9), the own unit writes an empty list (`count 0`) and the resolved
+unit `definition` writes the list. If a complete, valid, non-dependent
+class has a complete, valid, non-dependent direct base whose destructor
 is virtual and Kiln holds no virtual destructor or no override entry for
 it, the stream is indeterminate
 (`Unsupported("kiln/missing-implicit-virtual-dtor")` or
@@ -7119,7 +7121,7 @@ in the resolved unit `definition` (§11.1):
 | every entity with a `SpecInfo` | `SpecInfo` `from`, `from_args` |
 | a function | its parameters (`FunctionData` `params`), as the own unit writes them, so that the body's local entities are numbered in this stream; `FunctionData` `body`; `ColdDeclData` `ctor_inits`; one flag word: `FnSpec` `0-implicit-inline` (clear if any declaration is `inline`), `0-has-contracts`, `0-is-coroutine`, `0-escalated`; `ColdDeclData` `contracts` of the defining declaration (a count, then each as `child`); the attributes of kinds `WEAK` and `PRAGMA_CLANG_SECTION` on the declarations made by instantiation: per declaration, first to last in chain order, a list of its nodes of those kinds in stored order, not inherited; the non-empty lists, preceded by their count, each a count then its nodes as the own unit writes them (§10.1); and, when the pattern's declared return type holds a placeholder, `DeclNode` `ty-type` and one flag word: `FnSpec` `0-return-deduced` |
 | a variable | `VarData` `init` and `VarSpec` `0-init-style` when the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
-| a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, the virtual overrides list (§5.5, WP-207), `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
+| a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, `members-virtual-overrides` (§5.5, WP-207), `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
 | an enumeration | `EnumData` `members`, `int_type`, `promotion_type`; one flag word: `flags-fixed`, `flags-complete` |
 
 Each row is written as the own unit would write it for an entity not of

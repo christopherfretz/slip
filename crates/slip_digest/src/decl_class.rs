@@ -238,10 +238,9 @@ pub(crate) fn record_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     };
     if crate::demand::definition_class(w, d) {
         // §11.9: `members-fields`, `members-virtual`, `members-other`,
-        // `bases`, virtual overrides (WP-207) and `defn` are in the
-        // resolved unit `definition` (`record_definition`); here their
-        // empty forms (four empty lists, no base, a flag word with no bit
-        // set).
+        // `bases`, `members-virtual-overrides` (WP-207) and `defn` are in
+        // the resolved unit `definition` (`record_definition`); here their
+        // empty forms (five empty lists, a flag word with no bit set).
         s.count(0).count(0).count(0).count(0).count(0);
         s.flags(FlagWord::new());
     } else {
@@ -262,9 +261,9 @@ pub(crate) fn record_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 
 /// The rows of a class's resolved unit `definition` (§11.9), read from
 /// its definition `def`: `RecordData` `members-fields`,
-/// `members-virtual`, `members-other`, `bases`, `defn`, then
-/// `ColdDeclData` `friends` and `record_pack`
-/// (`decl_scope::class_definition`).
+/// `members-virtual`, `members-other`, `bases`,
+/// `members-virtual-overrides`, `defn`, then `ColdDeclData` `friends`
+/// and `record_pack` (`decl_scope::class_definition`).
 pub(crate) fn record_definition(w: &mut Walk<'_>, s: &mut Stream, def: DeclId) {
     let Some(&RecordData { defn, tag, .. }) = w.ast.decls.record(def) else {
         s.uv(0).indeterminate(Cause::Unaccounted("RecordData/missing"));
@@ -613,10 +612,35 @@ const MISSING_IMPLICIT_VIRTUAL_DTOR: Cause =
 const MISSING_VIRTUAL_DTOR_OVERRIDE: Cause =
     Cause::Unsupported("kiln/missing-virtual-dtor-override");
 
+/// Observed destructor state of a complete, valid, non-dependent class whose
+/// complete, valid, non-dependent direct base has a virtual destructor (WP-207).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VirtualDtorState {
+    /// Kiln holds no destructor on the class.
+    Missing,
+    /// Kiln holds an invalid destructor (invalidity is already reported).
+    Invalid,
+    /// Kiln holds a valid destructor with `(is_virtual, has_overrides)`.
+    Valid { is_virtual: bool, has_overrides: bool },
+}
+
+/// Pure fail-closed decision for a class whose direct base has a virtual
+/// destructor (WP-207). Defensive against a Kiln regression (Kiln currently
+/// declares implicit virtual destructors eagerly at `}`), extracted so the
+/// decision is unit-tested directly.
+fn missing_virtual_dtor_cause(state: VirtualDtorState) -> Option<Cause> {
+    match state {
+        VirtualDtorState::Missing => Some(MISSING_IMPLICIT_VIRTUAL_DTOR),
+        VirtualDtorState::Invalid
+        | VirtualDtorState::Valid { is_virtual: true, has_overrides: true } => None,
+        VirtualDtorState::Valid { .. } => Some(MISSING_VIRTUAL_DTOR_OVERRIDE),
+    }
+}
+
 /// The virtual member functions of class `d` and what each directly
-/// overrides (`spec/digest-kinds.md` §5.5, WP-207): written after `bases`
-/// and before `defn`, for both non-template classes and instantiated
-/// specialisations.
+/// overrides (`spec/digest-kinds.md` §5.5 `members-virtual-overrides`,
+/// WP-207): written after `bases` and before `defn`, for both non-template
+/// classes and instantiated specialisations.
 ///
 /// One entry per virtual member function `d` declares — including those
 /// declared `virtual`, those made virtual by overriding, implicit virtual
@@ -673,25 +697,27 @@ fn virtual_overrides(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, defn: Definiti
         entries.push(entry.as_bytes().to_vec());
     }
     // Fail closed if Kiln did not record an implicit virtual destructor or
-    // its override on a complete, valid, non-dependent class whose direct
-    // base has a virtual destructor.
+    // its override on a complete, valid, non-dependent class whose complete,
+    // valid, non-dependent direct base has a virtual destructor.
     let node = ast.decls.get(d);
     if defn.contains(DefinitionBits::COMPLETE)
         && !node.has(DeclFlags::DEPENDENT_CTX)
         && !node.has(DeclFlags::INVALID)
         && base_has_virtual_dtor(w, d)
     {
-        match ast.destructor(d) {
-            None => {
-                s.indeterminate(MISSING_IMPLICIT_VIRTUAL_DTOR);
-            }
-            Some(dtor) if !ast.decls.get(dtor).has(DeclFlags::INVALID) => {
+        let state = match ast.destructor(d) {
+            None => VirtualDtorState::Missing,
+            Some(dtor) if ast.decls.get(dtor).has(DeclFlags::INVALID) => VirtualDtorState::Invalid,
+            Some(dtor) => {
                 let e = w.entity(dtor);
-                if !is_virtual(w, e) || ast.overridden_methods(ast.first(e)).len() == 0 {
-                    s.indeterminate(MISSING_VIRTUAL_DTOR_OVERRIDE);
+                VirtualDtorState::Valid {
+                    is_virtual: is_virtual(w, e),
+                    has_overrides: ast.overridden_methods(ast.first(e)).len() > 0,
                 }
             }
-            Some(_) => {}
+        };
+        if let Some(cause) = missing_virtual_dtor_cause(state) {
+            s.indeterminate(cause);
         }
     }
     entries.sort();
@@ -1070,6 +1096,7 @@ mod tests {
             ("differ/RecordData/members-virtual", class, "C", true),
             ("differ/RecordData/members-other", class, "C", true),
             ("differ/RecordData/bases", class, "C", true),
+            ("differ/RecordData/members-virtual-overrides", class, "C", true),
             ("differ/RecordData/defn", class, "C", true),
             ("differ/RecordData/tag", class, "C", true),
             ("differ/TagKind/Struct", class, "C", true),
@@ -1491,6 +1518,7 @@ mod tests {
                 "members-virtual",
                 "members-other",
                 "bases",
+                "members-virtual-overrides",
                 "defn",
                 "templ",
                 "lambda",
@@ -1681,5 +1709,44 @@ mod tests {
                 "inner override keys are sorted identically regardless of base-class order"
             );
         });
+    }
+
+    // WP-207 (SF2 / kills K3): direct unit test of the pure fail-closed
+    // decision for missing implicit virtual destructor / missing override.
+    #[test]
+    fn missing_virtual_dtor_cause_fails_closed() {
+        assert_eq!(
+            missing_virtual_dtor_cause(VirtualDtorState::Missing),
+            Some(MISSING_IMPLICIT_VIRTUAL_DTOR)
+        );
+        assert_eq!(missing_virtual_dtor_cause(VirtualDtorState::Invalid), None);
+        assert_eq!(
+            missing_virtual_dtor_cause(VirtualDtorState::Valid {
+                is_virtual: false,
+                has_overrides: true,
+            }),
+            Some(MISSING_VIRTUAL_DTOR_OVERRIDE)
+        );
+        assert_eq!(
+            missing_virtual_dtor_cause(VirtualDtorState::Valid {
+                is_virtual: true,
+                has_overrides: false,
+            }),
+            Some(MISSING_VIRTUAL_DTOR_OVERRIDE)
+        );
+        assert_eq!(
+            missing_virtual_dtor_cause(VirtualDtorState::Valid {
+                is_virtual: false,
+                has_overrides: false,
+            }),
+            Some(MISSING_VIRTUAL_DTOR_OVERRIDE)
+        );
+        assert_eq!(
+            missing_virtual_dtor_cause(VirtualDtorState::Valid {
+                is_virtual: true,
+                has_overrides: true,
+            }),
+            None
+        );
     }
 }
