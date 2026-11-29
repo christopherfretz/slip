@@ -297,7 +297,7 @@ Everything else that is owned under the rule root moves.
 | | Stays | From |
 |---|---|---|
 | S1 | **A dependency entity in any observer.** The definition is `spec/verify.md` §2.1, used as it is: declared in a read-only file (per inclusion); named by a token spelled in a read-only macro body; an explicit or partial specialisation, or a deduction guide, of a dependency's template; an entity with C linkage declared in a rebuilt file. The fold of `fixed` makes it true in every observer once it is true in one. | ownership fact |
-| S2 | **A function or variable with external linkage that owned code declares and no observer defines**, and that is not a builtin, deleted, defaulted or pure virtual. Its definition is in a binary Slip does not see, or nowhere. Moving it would change a symbol nobody rebuilds. (O4.) | declared-only fact |
+| S2 | **A function or variable with external linkage that owned code declares and no observer defines**, and that is not a builtin, deleted, defaulted or pure virtual. Its definition is in a binary Slip does not see, or nowhere. Moving it would change a symbol nobody rebuilds. (O4.) **A class member** (WP-175 review, SF2) is not a unit: S2 on a member holds **its class's unit** (§2) iff the member is virtual (the class's vtable names it), or some observer **uses** it: a reference, a call, its address, or an implicit call (a copy, a conversion, a destructor). A non-virtual member that no observer uses is a symbol nobody needs, so it stays out of the stay set: the C++03 idiom `private: C(const C &);` does not pin `C`. A static data member follows the same rule. A unit whose use record is incomplete for that member counts as using it. | declared-only fact; for a member, the used-declared-only fact |
 | S3 | **The user's list.** | policy |
 | S4 | **An owned function that ADL would lose.** For an owned non-member function `f` in namespace `n` under the rule root, and a set `A` of classes and enumerations under the rule root, ADL finds `f` post-image through `A` iff some `a` in `A` has `home(a)` equal to `f`'s post-image namespace (**the namespace of an associated entity**, inline namespaces counted with their parent; "on the same side" is not enough: review 1, `s10`). `A` **holds** `f` iff moving `f` would leave no such `a` and staying leaves one. `f` **stays** iff one of: **(a) by signature:** `f` is an operator function or literal operator, or a function named in the policy's `adl-hook` list (default `begin`, `end`, `get`, `swap`, `hash_value`, `to_string`, `size`, `data`: names looked up with no written reference), and it is held by the `A` that ADL associates with its parameter types (the language's rule: the type itself; through pointers, references, arrays and function types; its template arguments; its bases and enclosing class; for a specialisation of a **dependency's template**, that template's namespace, which stays); **(b) by use** (WP-178 ruling 1): `f` has a recorded use found by `Adl` alone (per-specialisation rows of a dependency's templates included, R1) and is held by **that use's** associated classes and enumerations. The use's set and not the signature's, because ADL searches what the arguments associate ([basic.lookup.argdep]/3), and a parameter can name less: `template <class T> int hook(const T &)` has an empty signature set, and so has `f(int)` called with an enumeration. One holding use is enough. The other uses of an `f` that stays are then R6a's: qualified where they can be edited, refused where they cannot (R1). If both would find it, or neither (`operator<<(std::ostream &, int)`: ordinary lookup only), it moves, and a use it then loses is R6b's refusal. A **hidden friend** needs no rule: it stays or moves with its class. | signatures and adl-uses facts; iterated to a fixed point with the stay set |
 | S5 | **A mover that collides** with what the destination already declares in some observer (a dependency's entity, or a resident). **A function is matched by key against functions** (name and signature as 03 §2 keys them, the mover's key taken under the rule and the stay set: another overload of the same name is not a collision; review 1, MF4) **and by name against whatever is not a function** (an object, a type, a class template, an alias: `acme::f` the object and a moved `f()` are "redefinition as a different kind of symbol"); everything else by name; a namespace never collides (namespaces merge). **A unit collides by every name it declares in its namespace, the hidden friends of its classes included**: a friend function is a member of the namespace although lookup does not see it there. Reported as `collides`. WP-144 says a collision between an existing and a moved entity across observers is not verified, so the plan must not make one. **No policy entry overrides S5** (WP-178 ruling 4; `allow-overload` is withdrawn). The key is what the language lets coexist ([basic.scope.scope]/4): two function templates that differ in their head, a constraint or the return type have different keys and were never a collision, so the entry had nothing to allow there. What S5 does report is one entity declared twice: a redefinition where one translation unit sees both, a breach of the one-definition rule where two do, and in neither case something the trusted base verifies. The mover stays and its uses are requalified to `legacy`; the other repair is a rename by hand before the run. | root-entities and names facts |
@@ -1546,7 +1546,8 @@ shared #6)
 - Needs: M4-F2, M4-R3a.
 - Tests (H1b): `…-r2-local-scope-kept` (`s11`, both halves),
   `…-r2a-kept`, `…-r2b-both-move`, `…-r2c-directive`, `…-r3-two-views`,
-  `…-r3-leading-colons-kept`, `…-r3-alias-component`,
+  `…-r3-leading-colons-kept` (R3's alias component is tested by
+  M4-R4's `alias-mixed-uses-respelled`),
   `…-r4-target-stays`, `…-r4-context-stays`, `…-r4-template-id-cxx17`,
   `…-r4-unnamed-namespace-omitted`, `…-r4-inline-namespace-omitted`,
   `…-r1-readonly-user-refused`, `…-r12-crossing`, `…-keep-vote-written`,
@@ -1650,7 +1651,8 @@ shared #6)
   `operator-builtin-greedy-refused` (`r6b_builtin_enum`),
   `operator-arrival-nontemplate-kept-and-verified`,
   `operator-unknown-operand-refused`, `operator-rewritten-comparison`,
-  `udl-through-directive`, `range-for-adl-begin-split-refused`,
+  `udl-through-directive` (also needs M4-R4: U1 retargets the
+  directive), `range-for-adl-begin-split-refused`,
   `range-for-member-kept`, `rangefor_begin` (the hook stays),
   `binding-get-split-refused`, `implicit-conversion-kept`,
   `s4-assoc-namespace-not-side` (`s10`), `s4-pointer-parameter`,
@@ -1660,8 +1662,9 @@ shared #6)
   `requalify-r1-readonly-template-adl-split-refused` (the callee
   stays), `readonly-template-adl-split-refused` (an owned function
   template held by one use and parted from another),
-  `operator-dependent-uninstantiated-not-refused`,
-  `operator-udir-unknown-refused` (until the pin has Kiln WP-3722).
+  `operator-dependent-uninstantiated-not-refused` (also needs M4-V2a:
+  the residue is G-pat's), `operator-udir-unknown-refused` (verified
+  once the pin has Kiln WP-3722, which WP-191 brings).
 - Mutations: "same side" used for "namespace of an associated entity";
   an ADL call left unqualified when a non-function of its name is on
   the new chain; a built-in operator expression not examined; a
@@ -1681,7 +1684,8 @@ shared #6)
   review 2's `udir_qualified` and `udir_in_namespace` (both
   `unpaired`), `using-decl-respelled`, `using-decl-split`,
   `using-decl-captured-refused` (`s03`), `using-decl-class-scope`,
-  `alias-retargeted`, `alias-kept`, `alias-mixed-uses-respelled`,
+  `alias-retargeted`, `alias-kept`, `alias-mixed-uses-respelled` (also
+  R3's alias component),
   `alias-in-moved-block-respelled-from-root` (`s04`),
   `friend-qualified`, `friend-unqualified-redeclares`,
   `friend-hidden-moves-with-class`.
@@ -1718,7 +1722,8 @@ shared #6)
   `dependent-split-refused`, `dependent-split-context-moves-refused`,
   `dependent-adl-at-instantiation-refused`,
   `dependent-uninstantiated-witness`, `dependent-no-edit-empty-set-kept`
-  (`s08`), `dependent-operator-pattern-accepted` (`s12` (a)).
+  (`s08`), `dependent-operator-pattern-accepted` (`s12` (a); also needs
+  M4-V2a).
 - Mutations: a dependent call qualified though an instantiation found
   its callee by ADL alone; a kept dependent name refused for an empty
   found set.
