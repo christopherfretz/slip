@@ -5340,8 +5340,7 @@ fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
     }
 }
 
-/// WP-189 FR2 N-a end-to-end (pins re-check b's Y3: `verify_job` passing
-/// the declared read-only files to the pre-image digest). A read-only
+/// WP-189 FR2 N-a end-to-end (re-check b's Y2 shape through `verify_job`). A read-only
 /// `legacy::f(int)` in `dep.h` is held by the pre-image set of a moved
 /// template; the edit drops that include and declares an owned `acme::f(int)`
 /// (the same mapped key, so in `moved_keys`) after the template. The member
@@ -5390,6 +5389,57 @@ fn wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e() {
         !v.relaxed.as_ref().is_some_and(|r| r.iter().any(|a| a.name.contains("g("))),
         "the template is not accepted: {:?}",
         v.relaxed
+    );
+}
+
+/// WP-189 FR2: the pre-image ownership `verify_job` passes to G-pat (kills
+/// re-check b's Y3, `ReadOnlyFiles` not passed to the pre-image digest). The
+/// template moves in an owned header and an edit declares the owned mover
+/// `f(int)` after it instead of before (`.build/impl-189-fr2/cxx/reorder_mover.cpp`:
+/// out of the run `g(1)` binds `f(int)` 1 before and `::f(long)` 2 after).
+/// The lost mover is `scoped` 2 only because the pre-image knows `own.h` is
+/// owned (and its key moved); without that it would be `scoped` 3 and
+/// refused in a header. Accepted with an exposed note: `spec/verify.md` §8's
+/// `pattern_accepted` limit for a moved context.
+#[test]
+fn wp189_fr2_lost_mover_at_moved_context_needs_pre_ownership_e2e() {
+    let w = "inline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let own_pre = "#include \"w.h\"\n\
+                   namespace legacy { inline int f(int) { return 1; } }\n\
+                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let own_post = "#include \"w.h\"\n\
+                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                    namespace acme { inline int f(int) { return 1; } }\n";
+    let main_pre = "#include \"own.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+    let main_post = "#include \"own.h\"\nint u() { return acme::g(adl::S{}); }\n";
+    let tree = Tree::new(
+        "wp189_fr2_lost_mover",
+        &[("w.h", w), ("own.h", own_pre), ("main.cpp", main_pre)],
+    );
+    write(&tree.post.join("own.h"), own_post);
+    write(&tree.post.join("main.cpp"), main_post);
+    let obs = tree.observer_of("main.cpp", &[]);
+    let _ = tree.map(&obs);
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: vec![path("own.h"), path("main.cpp")],
+        readonly: vec![path("w.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    let v = tree.verify_with(&obs, &params).unwrap();
+    v.validate().unwrap();
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Verified, "the section 8 limit: {findings:?}");
+    let r = v.relaxed.as_ref().expect("the relaxed section");
+    assert!(
+        r.iter().any(|a| a.name.contains("g(")
+            && a.changed.iter().all(|c| c.flags == slip_model::relaxed::CHANGED_EXPOSED)),
+        "accepted with an exposure, not by the main-file exemption: {r:?}"
     );
 }
 
