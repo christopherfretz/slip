@@ -1,0 +1,2 @@
+# WP-207 adversarial variant: across-header template instantiation override flip.
+derived-changed VS<n::S>::<definition>

@@ -435,7 +435,9 @@ says so in its note.
 ## 3. Keys
 
 These are Slip's own enumerations; the tables in this section are not
-parsed against Kiln. Which key kind each `DeclKind` has is in §5.2.
+parsed against Kiln. A row whose name cell is `reserved` holds a number
+that a later package names: nothing is written with it until then, and
+no other row takes it. Which key kind each `DeclKind` has is in §5.2.
 
 ### 3.1 KeyKind
 
@@ -474,6 +476,8 @@ parsed against Kiln. Which key kind each `DeclKind` has is in §5.2.
 | 31 | `template_param_object` | a class-type constant used as a template argument; keyed by content |
 | 32 | `using_shadow` | one name a using-declaration brings into a scope |
 | 33 | `unresolved_if_exists` | the placeholder of a `using_if_exists` declaration whose name does not exist |
+| 34 | reserved | the substitution unit of `spec/landed/digest/WP-153.md` §3.1 (not written yet) |
+| 35 | `operands` | the operand unit (digest §2.4, §11.11): the operands written in a unit's holders of a written type; its parent is that unit |
 
 ### 3.2 Name
 
@@ -494,6 +498,8 @@ parsed against Kiln. Which key kind each `DeclKind` has is in §5.2.
 | 13 | `property` | `uv`: a resolved property (§11.1) |
 | 14 | `order` | |
 | 15 | `parameter` | `uv`: the parameter's index (a default argument unit) |
+| 16 | reserved | `substitution(kind)` of `spec/landed/digest/WP-153.md` §3.1 (not written yet) |
+| 17 | `operands` | nothing (an operand unit, §11.11) |
 
 A class's constructors and destructor are named `constructor` and
 `destructor`, never by the class name: renaming the class changes their
@@ -1445,7 +1451,10 @@ The rest of profile mode:
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
      profile's first spelling found none writes its list too (the mark
-     alone would have hidden it, a wrong `equal`).
+     alone would have hidden it, a wrong `equal`). Under `Relax`
+     (`digest.md` §8.1), `list'` is written when the strict list is due or a
+     `Found`/`Oper` entry is a site, with a candidate byte (`0` strict, `1`
+     set site) before each `Found` or `Oper` payload.
   7. *Instantiation-dependent values.* An expression a written type holds
      where the canonical type holds only its value (a constant array's
      `size_expr`, an argument of a `TemplateSpecialization` with
@@ -2690,7 +2699,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `redecl` | bookkeeping | out | - |  |
 | `members-fields` | entity | in | key* | the non-static data members (`Field`, `IndirectField`), in declaration order |
 | `members-virtual` | entity | in | key* | the virtual member functions, in declaration order |
-| `members-other` | entity | in | key*sorted | every other member that is a declared unit |
+| `members-other` | entity | in | key*sorted | every other member that is a declared unit; of a class made by instantiation (not local), also each member template that is a derived unit (a class, function, variable or alias template: digest §2.4, WP-156 B3) |
 | `bases` | type | in | record BaseSpec* | in declaration order |
 | `defn` | flag | in | record DefinitionBits |  |
 | `templ` | entity | in | record TemplLink |  |
@@ -2702,6 +2711,26 @@ A member is in exactly one of the three lists. Members that are not units
 depend on which implicit members and instantiations the translation unit
 asked for. A local class (§2.4) writes its members in place instead, in
 the same three groups, each member as `decl`.
+
+Directly after `bases` (and before `defn`), a class writes its **virtual
+overrides** list (WP-207): `count`, then one entry per virtual member
+function the class declares — whether declared `virtual`, made virtual by
+overriding a base virtual function, an implicit virtual special member
+(such as an implicit virtual destructor or assignment operator), or an
+instantiated member (excluding failed substitutions) — sorted by the
+entry's encoded bytes (which begin with the member's mapped `KeyId`, so
+entries are in mapped key order). Each entry is `key` (the member's
+mapped `KeyId`) followed by `key*sorted` (the mapped `KeyId`s of the
+functions it directly overrides, from `Ast::overridden_methods`, sorted
+by encoded bytes and deduplicated). Writing a key here does not demand
+the member or its overridden functions as derived units (digest §2.2).
+For a class in the definition class (§11.9), the own unit writes an empty
+list (`count 0`) and the resolved unit `definition` writes the list. If a
+complete, valid, non-dependent class has a direct base whose destructor
+is virtual and Kiln holds no virtual destructor or no override entry for
+it, the stream is indeterminate
+(`Unsupported("kiln/missing-implicit-virtual-dtor")` or
+`Unsupported("kiln/missing-virtual-dtor-override")`).
 
 ### `kiln_ast::decl::TagKind`
 
@@ -3776,7 +3805,7 @@ Rules the rows refer to:
 | `CharacterLiteral.aux` | flag | in | enum CharKind |  |
 | `CharacterLiteral.a` | value | in | uv | the code unit's value |
 | `StringLiteral.aux` | flag | in | enum StringKind |  |
-| `StringLiteral.a` | value | in | string |  |
+| `StringLiteral.a` | value | in | string | `(L)` candidate with `StringLiteral`'s `ty` and `aux` under `Relax` (`digest.md` §8.1, §9) |
 | `CXXBoolLiteralExpr.a` | value | in | bool |  |
 | `ImaginaryLiteral.a` | child | in | child |  |
 | `DeclRefExpr.bits-names-closure-copy` | flag | in | bit | bit 4 |
@@ -3799,7 +3828,7 @@ Rules the rows refer to:
 | `SourceLocExpr.a` | entity | symbolic | - | the declaration the builtin is evaluated in, which follows from where the expression is |
 | `UnresolvedLookupExpr.aux` | flag | in | bool | the name is subject to argument-dependent lookup at instantiation (digest §8) |
 | `UnresolvedLookupExpr.a` | name | in | name | a raw `DeclName` |
-| `UnresolvedLookupExpr.b` | entity | in | ref*sorted | the declarations found at the definition |
+| `UnresolvedLookupExpr.b` | entity | in | ref*sorted | the declarations found at the definition (`(S)` candidate under `Relax`, `digest.md` §8.1) |
 | `DependentScopeDeclRefExpr.a` | name | in | enum Nns | a raw `NnsId` |
 | `DependentScopeDeclRefExpr.b` | name | in | name | a raw `DeclName` |
 | `CXXDependentScopeMemberExpr.aux-arrow` | flag | in | bit | bit 0 |
@@ -5431,7 +5460,7 @@ and `DeclRefExtra` `found_decl`, which is `out`.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above) |
+| `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above; payload after `opt` is an `(S)` candidate under `Relax`, `digest.md` §8.1) |
 | `sets` | bookkeeping | out | - | interning: equal sets are stored once |
 | `cands` | bookkeeping | out | - | interning |
 | `index` | bookkeeping | out | - | interning; not stored (`snap(skip)`) |
@@ -7090,7 +7119,7 @@ in the resolved unit `definition` (§11.1):
 | every entity with a `SpecInfo` | `SpecInfo` `from`, `from_args` |
 | a function | its parameters (`FunctionData` `params`), as the own unit writes them, so that the body's local entities are numbered in this stream; `FunctionData` `body`; `ColdDeclData` `ctor_inits`; one flag word: `FnSpec` `0-implicit-inline` (clear if any declaration is `inline`), `0-has-contracts`, `0-is-coroutine`, `0-escalated`; `ColdDeclData` `contracts` of the defining declaration (a count, then each as `child`); the attributes of kinds `WEAK` and `PRAGMA_CLANG_SECTION` on the declarations made by instantiation: per declaration, first to last in chain order, a list of its nodes of those kinds in stored order, not inherited; the non-empty lists, preceded by their count, each a count then its nodes as the own unit writes them (§10.1); and, when the pattern's declared return type holds a placeholder, `DeclNode` `ty-type` and one flag word: `FnSpec` `0-return-deduced` |
 | a variable | `VarData` `init` and `VarSpec` `0-init-style` when the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
-| a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
+| a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, the virtual overrides list (§5.5, WP-207), `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
 | an enumeration | `EnumData` `members`, `int_type`, `promotion_type`; one flag word: `flags-fixed`, `flags-complete` |
 
 Each row is written as the own unit would write it for an entity not of
@@ -7319,6 +7348,61 @@ whether a field was instantiated from a pattern (§11.4). Whether a
 context is an implicit instantiation, for the declarations instantiated
 outside their class (digest §2.2), is the effective kind of the nearest
 context that has one (`units::in_implicit_instantiation`).
+
+### 11.11 Operand units
+
+The operand unit of a unit (digest §2.4, WP-156) holds the expressions
+inside its written types that the type's canonical form or a constant's
+value leaves out. Its key: `KeyKind` `operands` (§3.1), `Name`
+`operands` (§3.2), parent the unit's key, no discriminator; it is a
+derived unit, in the derived group of its parent's file. Its stream:
+
+```text
+operands = group* own-spelling-list
+group    = count entry+            ; per declaration with written operands
+entry    = uv site expr            ; sites 1, 2, 4, 6
+         | uv site count argument* ; site 8: the canonical arguments
+         | uv 0                    ; indeterminate for a named cause
+names    = count (uv 9 ref)+       ; after the groups: site 9, in table order
+```
+
+The `names` group (WP-156 fix round 3, digest §2.4 site 9) is written
+when the unit has written names no stream walked: each is `uv 9` and
+the reference to the entry's entity (§4.1), in the parent's state; no
+role, spelling or location. `<order>`'s operand unit holds the entries
+the translation unit holds (trigger T1), and those of a declaration no
+unit holds (a parameter of a function type).
+
+| Site | Holder in a written type | Written when |
+|---|---|---|
+| 1 | `Decltype` (`decltype(e)`) | its walk writes a reference, or is indeterminate |
+| 2 | `TypeOfExpr` (`typeof(e)`) | as 1 |
+| 3 | reserved: `ArrayDep`/`ConstantArray` bound | never (the limit of digest §2.3; a name in a bound's expression is site 9) |
+| 4 | an `Expr` template argument (`ArgView::Expr`) as written | as 1 |
+| 5 | reserved: `PackIndexing` index | never (digest §2.3) |
+| 6 | `NoexceptExpr` of a `FunctionProto` | as 1; of a specialisation whose specification is deferred (§11.2), only in its `exception_spec` unit's operand unit |
+| 7 | reserved: `explicit(e)` | never (the unit's own stream walks it) |
+| 8 | a `TemplateSpecialization` of an alias template, as written | always, unless instantiation-dependent |
+| 9 | an entry of Kiln's written-reference table (`spec/ast.md` §18) that takes part, of a role L3 joins (`Expr`, `Member`, `Operator`, `UdSuffix`) and met by no stream of its unit, or of another role in the range of one of L4's triggers (digest §2.4) | always |
+
+An operand that is instantiation-dependent is not written as one
+(§4.4); the holders inside it whose own operands are not
+instantiation-dependent are, each an entry of its own (digest §2.4,
+WP-156 fix round 2). The walk of a written type stops at a
+`Typedef`/`Using` type's underlying type, a `Record`/`Enum` type's
+declaration, a `SubstTemplateTypeParm` type's replacement, a
+`SubstNonTypeTemplateParmExpr`'s replacement, and the argument list of a
+specialisation's own type (an `InjectedClassName`); it never reads an
+expression's type or a deduced type (`Auto`, `DeducedTemplateSpecialization`).
+An expression met in an entry is walked as §4.3 and §4.4 walk any
+expression, in the parent's numbering (digest §4.3); a holder inside it
+is an entry of its own after it.
+
+**Member templates of an instantiated class (B3).** The `members-other`
+list (§5.5) of a class made by instantiation holds the keys of its member
+templates that are derived units, sorted with the others: a name moved
+in a member template's partly substituted signature changes its key,
+and so the class.
 
 ## 12. Unsupported
 

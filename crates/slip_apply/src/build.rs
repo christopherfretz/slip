@@ -18,6 +18,7 @@ fn map_layout_error(e: LayoutError) -> ApplyError {
         LayoutError::NotAccepted => ApplyError::NotAccepted,
         LayoutError::Invalid(s) => ApplyError::Invalid(s),
         LayoutError::TooLarge(p) => ApplyError::TooLarge(p),
+        LayoutError::DependentWithInsertions => ApplyError::Invalid(e.to_string()),
     }
 }
 
@@ -27,7 +28,8 @@ pub(crate) fn layout(set: &EditSet) -> Result<Layout<'_>, ApplyError> {
 
 /// §7.1 steps 2 and 3 without the files' bytes.
 pub fn plan(set: &EditSet) -> Result<Vec<u64>, ApplyError> {
-    Ok(layout(set)?.lengths)
+    let lay = layout(set)?;
+    Ok(lay.lengths[..lay.edits()].to_vec())
 }
 
 /// An overlay names a file once (`spec/edits.md` §7.1; WP-074's second
@@ -92,11 +94,19 @@ pub fn build_into(
     one_name_per_file(set, files)?;
     let mut work = Work::new(&lay);
     let mut out_files = Vec::new();
+    let has_inserts = !set.insertions.edits.is_empty();
     let mut overlay_index = vec![None; set.files.len()];
+    let mut spellings = Vec::new();
     for (f, slot) in overlay_index.iter_mut().enumerate() {
-        let Some(size) = lay.post_sizes[f] else { continue };
-        let post = work.post_image(f, files)?;
-        assert_eq!(post.len() as u64, size, "a post-image has the length plan computed");
+        let Some(planned_size) = lay.post_sizes[f] else { continue };
+        let (post, spells) = work.post_image(f, files)?;
+        let size = post.len() as u64;
+        if size > POST_MAX {
+            return Err(ApplyError::TooLarge(set.files[f].path.clone()));
+        }
+        if !has_inserts {
+            assert_eq!(size, planned_size, "a post-image has the length plan computed");
+        }
         let file = &set.files[f];
         let entry = OverlayFile {
             path: file.path.clone(),
@@ -104,19 +114,29 @@ pub fn build_into(
             post: Content { size, content: content_digest(&post) },
         };
         sink(&entry, &post).map_err(|e| ApplyError::Io(file.path.clone(), e.to_string()))?;
-        *slot = Some(out_files.len() as u64);
+        let ofile = out_files.len() as u64;
+        *slot = Some(ofile);
         out_files.push(entry);
+        if has_inserts {
+            spellings.extend(spells.into_iter().map(|(lo, hi, key)| Obligation {
+                file: ofile,
+                lo,
+                hi,
+                key,
+            }));
+        }
     }
     drop(work);
-    let mut spellings = Vec::new();
-    lay.for_each_spelled(|s| {
-        spellings.push(Obligation {
-            file: overlay_index[s.file].expect("every landing is in an edited file"),
-            lo: s.lo,
-            hi: s.hi,
-            key: s.key,
+    if !has_inserts {
+        lay.for_each_spelled(|s| {
+            spellings.push(Obligation {
+                file: overlay_index[s.file].expect("every landing is in an edited file"),
+                lo: s.lo,
+                hi: s.hi,
+                key: s.key,
+            });
         });
-    });
+    }
     spellings.sort_unstable();
     assert!(
         spellings.windows(2).all(|w| w[0] < w[1]),

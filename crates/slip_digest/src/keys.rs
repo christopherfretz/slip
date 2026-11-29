@@ -760,6 +760,28 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether every declaration in `e`'s chain was made by instantiation
+    /// (`templ::made_by_instantiation`): e.g. an instantiated hidden friend of
+    /// a class template that has no declaration written outside an
+    /// instantiation.
+    pub(crate) fn all_instantiated(&self, e: DeclId) -> bool {
+        let chain = self.chain(e);
+        !chain.is_empty() && chain.iter().all(|&d| crate::templ::made_by_instantiation(self, d))
+    }
+
+    /// The namespace entity `e` is keyed directly under as an individual
+    /// `existing` / owned-list candidate (WP-144, WP-172):
+    /// [`Self::key_namespace`], excluding entities whose declarations are all
+    /// made by instantiation (such as instantiated hidden friends of class
+    /// templates, which no declaration in source names).
+    pub(crate) fn candidate_namespace(&self, e: DeclId) -> Option<DeclId> {
+        let ns = self.key_namespace(e)?;
+        if self.all_instantiated(e) {
+            return None;
+        }
+        Some(ns)
+    }
+
     /// What `parent_in` keys entity `e` under, before any key is
     /// computed: the climb of the contexts around it.
     fn parent_scope(&self, e: DeclId) -> Scope {
@@ -1479,7 +1501,8 @@ impl Walk<'_> {
             | KeyKind::Order
             | KeyKind::DefaultArgument
             | KeyKind::TemplateParamObject
-            | KeyKind::UnresolvedIfExists => return None,
+            | KeyKind::UnresolvedIfExists
+            | KeyKind::Operands => return None,
         }
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
@@ -1714,7 +1737,8 @@ fn follows_pattern(name: &Name) -> bool {
         | Name::Content
         | Name::Property(_)
         | Name::Order
-        | Name::Parameter(_) => false,
+        | Name::Parameter(_)
+        | Name::Operands => false,
     }
 }
 
@@ -1768,26 +1792,31 @@ mod tests {
             std: "c++20",
         };
         let rules = RuleTable::empty();
-        let seen = slip_kiln::snippet::parse(&snippet, |p| {
-            assert_eq!(p.errors, 0, "{}", p.diagnostics);
-            let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-            let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
-            let mut w = Walk::new(&input, &rules);
-            let (mut seen, mut names) = (BTreeSet::new(), BTreeSet::new());
-            for d in p.ast.decls.ids() {
-                let DeclNameView::Operator(op) = p.ast.names.view(p.ast.decls.get(d).name()) else {
-                    continue;
-                };
-                let want = Name::Operator(u64::from(overloaded_operator::row(&op).tag));
-                let (key, cause) = w.compute_key(d).expect("an operator has a key");
-                assert_eq!(cause, None, "{op:?}");
-                assert_eq!(key.kind, KeyKind::Function, "{op:?}");
-                assert_eq!(key.name, want, "{op:?}");
-                assert!(seen.insert(op as u8), "{op:?} declared once");
-                assert!(names.insert(key.name), "{op:?}: its key name is another operator's");
-            }
-            seen
-        })
+        let seen = slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let mut w = Walk::new(&input, &rules);
+                let (mut seen, mut names) = (BTreeSet::new(), BTreeSet::new());
+                for d in p.ast.decls.ids() {
+                    let DeclNameView::Operator(op) = p.ast.names.view(p.ast.decls.get(d).name())
+                    else {
+                        continue;
+                    };
+                    let want = Name::Operator(u64::from(overloaded_operator::row(&op).tag));
+                    let (key, cause) = w.compute_key(d).expect("an operator has a key");
+                    assert_eq!(cause, None, "{op:?}");
+                    assert_eq!(key.kind, KeyKind::Function, "{op:?}");
+                    assert_eq!(key.name, want, "{op:?}");
+                    assert!(seen.insert(op as u8), "{op:?} declared once");
+                    assert!(names.insert(key.name), "{op:?}: its key name is another operator's");
+                }
+                seen
+            },
+        )
         .expect("the snippet parses");
         let every: BTreeSet<u8> =
             (1..=u8::MAX).filter_map(OverloadedOperator::from_u8).map(|op| op as u8).collect();

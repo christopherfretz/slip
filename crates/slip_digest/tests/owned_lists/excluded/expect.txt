@@ -1,0 +1,4 @@
+file /case/main.cpp
+  space ns opened
+    wide ns::C 5:8
+    wide ns::Tpl 14:27

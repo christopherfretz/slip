@@ -112,6 +112,7 @@ impl Tree {
             observer: observer.clone(),
             transform: None,
             post: None,
+            files: None,
         }
     }
 
@@ -3126,6 +3127,7 @@ fn run_report(
     params: &Params,
     shards: &[(Observer, Shard)],
 ) -> slip_verify::run::Report {
+    use slip_cli::ownership_fold::OwnershipFolder;
     use slip_verify::run::{Header, Report};
     let header = Header {
         plan: Digest([7; 32]),
@@ -3139,10 +3141,22 @@ fn run_report(
         run: b"runs/0001.run".to_vec(),
     };
     let mut r = Report::new(header, &params.declared);
-    for (o, v) in shards {
+    let mut folder = r.has_rules().then(|| OwnershipFolder::new(&tree.store));
+    for (pos, (o, v)) in shards.iter().enumerate() {
         let (map, id) = tree.stored_map(o);
         let map = slip_verify::run::MapShard::Read { status: map.outcome.status, id };
-        r.add(&o.id, &o.main.path, Some(v), Some(map));
+        if let Some(f) = folder.as_mut() {
+            f.add_observer(&mut r, pos as u64, &o.id, &o.main.path, Some(v), Some(map))
+                .expect("ownership fold add_observer");
+        } else {
+            r.add_at(pos as u64, &o.id, &o.main.path, Some(v), Some(map));
+        }
+    }
+    if let Some(f) = folder {
+        f.finish(&mut r, params.limit, &|pos| {
+            shards.get(pos as usize).map_or_else(Vec::new, |(o, _)| o.main.path.clone())
+        })
+        .expect("ownership fold finish");
     }
     r
 }
@@ -3336,7 +3350,6 @@ fn wp140_untouched_observers_that_open_the_dependency_namespace() {
 // not be verified. Rules cases `views/hook-definer-without-dependency`
 // and `hook-user-with-dependency` hold each observer's answer.
 #[test]
-#[ignore = "pending: WP-146 (ownership differs between observers, a wrong verified)"]
 fn wp146_ownership_differs_between_observers_is_not_verified() {
     use slip_verify::run::RunVerdict;
     let u0 = "#include \"dep/d.h\"\nnamespace old { inline int f0() { return 0; } }\nint u0() { return old::f0() + old::hook(1); }\n";
@@ -3364,6 +3377,10 @@ fn wp146_ownership_differs_between_observers_is_not_verified() {
     }
     let r = run_report(&tree, &params, &shards);
     assert_eq!(r.verdict(), RunVerdict::NotVerified, "{}", r.error_lines());
+    let own = r.ownership().expect("ownership fold result");
+    assert_eq!(own.total_conflicts, 1, "{}", r.to_text());
+    assert_eq!(own.conflicts[0].kind, slip_verify::ownership::ConflictKind::Split);
+    assert_eq!(own.conflicts[0].name, "old::hook(int)");
 }
 
 // WP-111 review, mutant R5: the job walks with `Declared.kept` (§9.2). An
@@ -4943,5 +4960,67 @@ fn wp136_pre_image_unmarked_invalid_reaches_report() {
             && j.contains("\"observers\": 1")
             && j.contains("\"declarations\": 2"),
         "expected unmarked_invalid in JSON report:\n{j}"
+    );
+}
+
+// WP-187 (and FR1 SF5): step-4 recording options are gated on both a relaxed
+// site kind being enabled (`Relax::any_site_enabled()`) and a namespace rule
+// being present in `Declared`. In production WP-187 (no site kind enabled),
+// `step4_parse_options` leaves `written` and `pp_record` off so zero recording
+// overhead is paid; when `sites_enabled == true`, a namespace rule enables both.
+#[test]
+fn wp187_step4_parse_options_and_production_invariance() {
+    let empty = Declared::none();
+    let ns_decl = Declared::new(vec![rename_ns("fresh", "old")], vec![], vec![], vec![]).unwrap();
+    let cls_rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Class,
+        name: Name::Identifier(b"B".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"A".to_vec()),
+    };
+    let cls_decl = Declared::new(vec![cls_rule], vec![], vec![], vec![]).unwrap();
+
+    // Production WP-187 (`Relax::any_site_enabled() == false`): all off (SF5).
+    assert!(!slip_digest::Relax::any_site_enabled());
+    for decl in [&empty, &ns_decl, &cls_decl] {
+        let p = slip_cli::verify_job::step4_parse_options(decl);
+        assert!(!p.written && !p.pp_record, "production with no site kind on leaves recording off");
+    }
+
+    // With a site kind enabled (`sites_enabled == true`): on iff namespace rule present.
+    let e_none = slip_cli::verify_job::step4_parse_options_for(&empty, true);
+    assert!(!e_none.written && !e_none.pp_record);
+    let e_ns = slip_cli::verify_job::step4_parse_options_for(&ns_decl, true);
+    assert!(e_ns.written && e_ns.pp_record);
+    let e_cls = slip_cli::verify_job::step4_parse_options_for(&cls_decl, true);
+    assert!(!e_cls.written && !e_cls.pp_record);
+
+    // End-to-end verify job with a namespace rule and a genuine mismatch
+    // (entering step 4): production Relax admits no sites, writes no
+    // section 42, emits no relax/relaxed counters, and keeps the verdict.
+    let pre = "namespace old { void f(int); }\n\
+               template <class T> void pat(T x) { old::f(x); }\n\
+               void g() { pat(1); }\n";
+    let post = "namespace fresh { void f(int); void f(double); }\n\
+                template <class T> void pat(T x) { fresh::f(x); }\n\
+                void g() { pat(1); }\n";
+    let tree = Tree::new("wp187_prod", &[("a.cpp", pre)]);
+    write(&tree.post.join("a.cpp"), post);
+    let o = tree.observer();
+    tree.map(&o);
+    let declared = declared_of(&tree, rename_ns("fresh", "old"), &[]);
+    let params = tree.params(declared);
+    let v = tree.verify_with(&o, &params).unwrap();
+    v.validate().unwrap();
+    assert_eq!(kind(&v), VerdictKind::Mismatch);
+    assert!(v.relaxed.is_none(), "production Relax must not write section 42");
+    assert!(
+        v.counters
+            .iter()
+            .all(|c| !c.name.starts_with("digest.relax.") && !c.name.starts_with("verify.relaxed.")),
+        "production Relax must not emit relax counters: {:?}",
+        v.counters
     );
 }

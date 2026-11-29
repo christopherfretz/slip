@@ -39,18 +39,19 @@ pub fn shown_path<'p>(path: &'p [u8], relative_to: Option<&[u8]>) -> &'p [u8] {
     }
 }
 
-/// The counts of the `edit` line, from the set's edits (§10.5, the
-/// meanings of `spec/edits.md` §6.3): edits, files with one, edits made by
+/// The counts of the `edit` line, from the set's edits and insertions (§10.5,
+/// the meanings of `spec/edits.md` §6.3): edits, files with one, edits made by
 /// more than one observer, the largest `observers`, and edits that are not
 /// outermost (inside another edit of their file).
 fn edit_counts(set: &EditSet) -> (usize, usize, usize, u64, usize) {
-    let mut files = 0;
+    let mut file_ids = std::collections::BTreeSet::new();
     let mut shared = 0;
     let mut most = 0;
     let mut nested = 0;
     let mut i = 0;
     while i < set.edits.len() {
         let file = set.edits[i].file;
+        file_ids.insert(file);
         let mut ranges: Vec<(u64, u64)> = Vec::new();
         while i < set.edits.len() && set.edits[i].file == file {
             let e = &set.edits[i];
@@ -61,7 +62,6 @@ fn edit_counts(set: &EditSet) -> (usize, usize, usize, u64, usize) {
             most = most.max(e.observers);
             i += 1;
         }
-        files += 1;
         // Outer before inner: by `lo`, then the larger range first. No two
         // edits have one range (§6), so an edit is inside an earlier one
         // exactly when an earlier one reaches as far.
@@ -74,7 +74,14 @@ fn edit_counts(set: &EditSet) -> (usize, usize, usize, u64, usize) {
             reach = Some(reach.map_or(hi, |r| r.max(hi)));
         }
     }
-    (set.edits.len(), files, shared, most, nested)
+    for e in &set.insertions.edits {
+        file_ids.insert(e.file);
+        if e.observers > 1 {
+            shared += 1;
+        }
+        most = most.max(e.observers);
+    }
+    (set.edits.len() + set.insertions.edits.len(), file_ids.len(), shared, most, nested)
 }
 
 fn counter(set: &EditSet, name: &str) -> u64 {
@@ -106,14 +113,20 @@ pub fn edit_set_summary(
             counter(set, "reduce.groups.rejected")
         );
     }
-    let _ = writeln!(out, "kept {}; unresolved {}", set.kept.len(), set.unresolved.len());
+    let _ = writeln!(
+        out,
+        "kept {}; unresolved {}",
+        set.kept.len() + set.insertions.kept.len(),
+        set.unresolved.len() + set.insertions.unresolved.len()
+    );
     let by = |s: Severity| set.reports.iter().filter(|r| r.report.severity == s).count();
     let (note, review, error) = (by(Severity::Note), by(Severity::Review), by(Severity::Error));
     if note + review + error > 0 {
         let _ = writeln!(out, "reports: note {note}, review {review}, error {error}");
     }
     for cause in Cause::ALL {
-        let n = set.refusals.iter().filter(|r| r.cause == cause).count();
+        let n = set.refusals.iter().filter(|r| r.cause == cause).count()
+            + set.insertions.refusals.iter().filter(|r| r.cause == cause).count();
         if n > 0 {
             let _ = writeln!(out, "refused {} {n}", cause.name());
         }
@@ -127,7 +140,7 @@ pub fn edit_set_summary(
             d.changed().len()
         );
     }
-    debug_assert!(set.state == SetState::Accepted || set.edits.is_empty());
+    debug_assert!(set.state == SetState::Accepted || !set.has_edits());
 }
 
 /// At most this many `rebuilt <path>:` lines (WP-118 R7.2).
@@ -282,39 +295,67 @@ pub fn edit_set_head_details(
         set.subjects.iter().map(|s| (s.id, s.display.as_str())).collect();
     let mut places = Places { files, refs: &set.files, relative_to, newlines: HashMap::new() };
 
-    let refusals = set.refusals.iter().map(|r| {
+    let mut refusal_lines: Vec<Vec<u8>> = set
+        .refusals
+        .iter()
+        .map(|r| {
+            let mut line = format!("refusal {}", r.cause.name()).into_bytes();
+            if r.reason != Reason::None {
+                line.extend_from_slice(format!(" {}", r.reason.name()).as_bytes());
+            }
+            line.push(b':');
+            let display = r.subject.map(|s| {
+                r.display
+                    .as_deref()
+                    .or_else(|| displays.get(&s).copied())
+                    .map_or_else(|| s.to_string(), |d| printable(d.as_bytes()))
+            });
+            if let Some(file) = r.file {
+                line.push(b' ');
+                line.extend_from_slice(&places.place(file, r.lo));
+                if let Some(d) = &display {
+                    line.extend_from_slice(b": ");
+                    line.extend_from_slice(d.as_bytes());
+                }
+                if let Some(m) = &r.macro_site {
+                    line.extend_from_slice(format!(" in macro {}", printable(&m.name)).as_bytes());
+                }
+            } else if let Some(d) = &display {
+                line.push(b' ');
+                line.extend_from_slice(d.as_bytes());
+            } else {
+                // Neither a site nor a subject (`no_edit`): the cause alone.
+                line.pop();
+            }
+            line.extend_from_slice(&observers_part(r.observers, &r.first, &mains, relative_to));
+            line
+        })
+        .collect();
+    for r in &set.insertions.refusals {
         let mut line = format!("refusal {}", r.cause.name()).into_bytes();
         if r.reason != Reason::None {
             line.extend_from_slice(format!(" {}", r.reason.name()).as_bytes());
         }
-        line.push(b':');
+        line.extend_from_slice(b": ");
+        line.extend_from_slice(&places.place(r.file, r.at));
+        line.extend_from_slice(format!(" (insert {} #{})", r.side.name(), r.rank).as_bytes());
         let display = r.subject.map(|s| {
             r.display
                 .as_deref()
                 .or_else(|| displays.get(&s).copied())
                 .map_or_else(|| s.to_string(), |d| printable(d.as_bytes()))
         });
-        if let Some(file) = r.file {
-            line.push(b' ');
-            line.extend_from_slice(&places.place(file, r.lo));
-            if let Some(d) = &display {
-                line.extend_from_slice(b": ");
-                line.extend_from_slice(d.as_bytes());
-            }
-            if let Some(m) = &r.macro_site {
-                line.extend_from_slice(format!(" in macro {}", printable(&m.name)).as_bytes());
-            }
-        } else if let Some(d) = &display {
-            line.push(b' ');
+        if let Some(d) = &display {
+            line.extend_from_slice(b": ");
             line.extend_from_slice(d.as_bytes());
-        } else {
-            // Neither a site nor a subject (`no_edit`): the cause alone.
-            line.pop();
+        }
+        if let Some(m) = &r.macro_site {
+            line.extend_from_slice(format!(" in macro {}", printable(&m.name)).as_bytes());
         }
         line.extend_from_slice(&observers_part(r.observers, &r.first, &mains, relative_to));
-        line
-    });
-    write_capped("refusal", refusals, record, out);
+        refusal_lines.push(line);
+    }
+    write_capped("refusal", refusal_lines.into_iter(), record, out);
 
     let reports = set.reports.iter().map(|r| {
         let mut line = format!("report {}: ", r.report.severity.name()).into_bytes();

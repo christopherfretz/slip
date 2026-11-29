@@ -314,17 +314,8 @@ fn coverage(pre: &Digests, post: &Digests, full: &Comparison, cov: &mut Coverage
     }));
 }
 
-/// The property of §4.1 for one pair; `Err` says what failed.
-fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> Result<(), String> {
-    comparable(pre, post)?;
-    let all_pre: Vec<&Group> = pre.groups.iter().collect();
-    let all_post: Vec<&Group> = post.groups.iter().collect();
-    let full = compare_groups(&all_pre, &all_post, ex).map_err(|e| e.to_string())?;
-    for f in &full.findings {
-        cov.findings[kind_index(f.kind)] += 1;
-    }
-    // §6: the verdict of every comparison is valid under slip_model's rules.
-    let shard = Shard {
+fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
+    Shard {
         observer: dg(1),
         phase: Phase::Verify,
         round: 1,
@@ -346,8 +337,22 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
         ownership: None,
         token_use: None,
         watched_rows: None,
-    };
-    shard.validate()?;
+        relaxed: None,
+        owned_lists: None,
+    }
+}
+
+/// The property of §4.1 for one pair; `Err` says what failed.
+fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> Result<(), String> {
+    comparable(pre, post)?;
+    let all_pre: Vec<&Group> = pre.groups.iter().collect();
+    let all_post: Vec<&Group> = post.groups.iter().collect();
+    let full = compare_groups(&all_pre, &all_post, ex).map_err(|e| e.to_string())?;
+    for f in &full.findings {
+        cov.findings[kind_index(f.kind)] += 1;
+    }
+    // §6: the verdict of every comparison is valid under slip_model's rules.
+    verify_shard(post, &full).validate()?;
     cov.used += u64::from(!full.used.is_empty());
     cov.only_pre += u64::from(full.only_pre > 0);
     cov.only_post += u64::from(full.only_post > 0);
@@ -385,7 +390,10 @@ fn check(pre: &Digests, post: &Digests, ex: &Exemptions, cov: &mut Coverage) -> 
                     only_pre: 0,
                     only_post: 0,
                     used: vec![],
+                    operands_one_sided: 0,
                     notes: vec![],
+                    accepted: vec![],
+                    relaxed_stats: slip_verify::RelaxedStats::default(),
                 })
             {
                 return Err(format!("at_sums: Equal, but the full comparison is {full:?}"));
@@ -571,7 +579,10 @@ fn s4_4_through_groups() {
             only_pre: 0,
             only_post: 0,
             used: vec![],
+            operands_one_sided: 0,
             notes: vec![],
+            accepted: vec![],
+            relaxed_stats: slip_verify::RelaxedStats::default(),
         };
         assert_eq!(cmp, found);
         assert_eq!(through_groups(pre, post, &not_changed).0, found);

@@ -26,6 +26,7 @@ use slip_verify::run::{Header, MapShard, Report};
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
+use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 
 /// `slip verify` (§8.7).
@@ -96,6 +97,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     let extra = JobExtra {
         transform: None,
         post: Some(Post { pre: 0, declared: declared_id, image: image.to_post() }),
+        files: None,
     };
 
     let run = pool::run_with(
@@ -140,6 +142,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
     let last = last_shards(&summary.run);
+    let mut ownership_fold = OwnershipFolder::new(&store);
     for o in &selected {
         let verify = this_runs_shard(&store, &plan_id, a.round, o, &last)?;
         let map = match verify.as_ref().map(|s| s.outcome.status) {
@@ -153,9 +156,16 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
             Some(Status::Failed) | None => None,
         };
         let position = positions[&o.id];
-        report.add_at(position, &o.id, &o.main.path, verify.as_ref(), map);
+        ownership_fold
+            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
+            .map_err(input)?;
         report.directory_at(position, &o.command.directory);
     }
+    ownership_fold
+        .finish(&mut report, a.findings as usize, &|pos| {
+            plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
+        })
+        .map_err(input)?;
 
     if let Some(path) = &a.report {
         write_report(path, &report.to_json())?;
@@ -412,6 +422,8 @@ mod tests {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            relaxed: None,
+            owned_lists: None,
         }
         .to_bytes()
     }

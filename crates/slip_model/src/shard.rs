@@ -7,6 +7,8 @@ use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
 use crate::names::Names;
+use crate::owned_lists::OwnedLists;
+use crate::relaxed::Accepted;
 use crate::spellings::Spellings;
 use crate::token_use::TokenUse;
 use crate::verdict::Verdict;
@@ -120,6 +122,16 @@ pub struct Shard {
     /// Section 37: what the map walk saw of watched dependent entries
     /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,
+    /// Section 42: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
+    /// `Verified` or `Mismatch`, and non-empty.
+    pub relaxed: Option<Vec<Accepted>>,
+    /// Section 43: the content id of the run's `Ownership` blob and the
+    /// content ids of the observer's `OwnedList` blobs, strictly ascending
+    /// (`spec/model.md` §8.12, work package WP-172); only for phase `Map` and
+    /// status `Ok`, present iff the map job carried the run's files (empty
+    /// `lists` is valid).
+    pub owned_lists: Option<OwnedLists>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

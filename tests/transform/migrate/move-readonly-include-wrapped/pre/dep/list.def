@@ -1,0 +1,2 @@
+constexpr int dep_a = 1;
+constexpr int dep_b = 2;

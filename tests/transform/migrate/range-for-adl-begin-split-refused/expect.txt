@@ -1,0 +1,1 @@
+refuse(implicit_split) a.cpp:10:3 pin legacy::Range

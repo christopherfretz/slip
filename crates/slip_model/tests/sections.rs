@@ -473,6 +473,8 @@ fn map_shard() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -585,6 +587,8 @@ fn verify_shard() -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -839,6 +843,8 @@ fn sample_map_shard(digests: Digests) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 
@@ -1187,15 +1193,16 @@ fn digests_6_units_length_is_count() {
 // (indeterminate) and 1 (emitted unreferenced, WP-155).
 #[test]
 fn digests_6_unit_flags() {
-    for flags in [4, 5, 6, 7, u64::MAX] {
+    for flags in [8, 9, 12, 15, u64::MAX] {
         let mut s = map_shard();
         units(&mut s, 0)[1].flags = flags;
         resum(&mut s);
         assert_eq!(rejected(&s, "sections.digests.groups[0].units[1].flags"), 281);
     }
-    // Bit 1 is accepted, with bit 0 and without it (on a unit whose
-    // group then counts no indeterminate unit).
-    for (unit, flags) in [(1, 3), (0, 2)] {
+    // Bits 1 and 2 (the operand unit, WP-156) are accepted, with bit 0
+    // and without it (on a unit whose group then counts no
+    // indeterminate unit).
+    for (unit, flags) in [(1, 3), (0, 2), (1, 5), (1, 7), (0, 4), (0, 6)] {
         let mut s = map_shard();
         units(&mut s, 0)[unit].flags = flags;
         resum(&mut s);
@@ -1224,7 +1231,7 @@ fn digests_6d_indeterminate_is_the_number_flagged() {
     round_trip(&s);
     // Checked after 6c (flags) and before 6e (digest).
     let mut s = map_shard();
-    units(&mut s, 0)[1].flags = 4;
+    units(&mut s, 0)[1].flags = 8;
     resum(&mut s);
     rejected(&s, "sections.digests.groups[0].units[1].flags");
     let mut s = map_shard();
@@ -1895,6 +1902,8 @@ fn known_sections_of_m2() {
         changed: Vec::new(),
         renamed: Vec::new(),
         instances: Vec::new(),
+        insertions: Vec::new(),
+        insert_groups: Vec::new(),
     });
     round_trip(&s);
 }

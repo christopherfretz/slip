@@ -131,6 +131,8 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 

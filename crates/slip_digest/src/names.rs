@@ -79,7 +79,10 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
         .map(|u| {
             let name = match u.entity {
                 Some(e) => {
-                    let mut name = n.unit(u.read.unwrap_or(e), e, u.kind);
+                    // An operand unit is named as its parent, by the
+                    // parent's kind.
+                    let kind = u.operands.unwrap_or(u.kind);
+                    let mut name = n.unit(u.read.unwrap_or(e), e, kind);
                     if let Some(i) = u.default_argument {
                         name.push_str("::<default_argument ");
                         name.push_str(&i.to_string());
@@ -111,8 +114,13 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                         }
                         name.push('>');
                     }
+                    if u.operands.is_some() {
+                        name.push_str("::<operands>");
+                    }
                     name
                 }
+                // `<order>`'s operand unit (WP-156 fix round 3, L0, L5, L6).
+                None if u.operands.is_some() => "<order>::<operands>".to_owned(),
                 None => "<order>".to_owned(),
             };
             (u.key, name)
@@ -168,7 +176,7 @@ pub(crate) fn entity_name(ast: &Ast, e: DeclId, kind: KeyKind) -> String {
 
 /// What naming needs besides the AST: the walk (how unnamed classes and
 /// friends are keyed) and the holding variables of tuple-like bindings.
-struct Names<'n, 'w> {
+pub(crate) struct Names<'n, 'w> {
     w: &'n Walk<'w>,
     ast: &'n Ast,
     kiln: AstNames<'n>,
@@ -177,14 +185,14 @@ struct Names<'n, 'w> {
 }
 
 impl<'n, 'w> Names<'n, 'w> {
-    fn new(w: &'n Walk<'w>) -> Self {
+    pub(crate) fn new(w: &'n Walk<'w>) -> Self {
         let ast = w.ast;
         let holding = ast.decls.cold.binding_var.iter().map(|(b, &h)| (h, b)).collect();
         Names { w, ast, kiln: scoped_names(ast), holding }
     }
 
     /// The name of the unit of entity `e`, read from declaration `d`.
-    fn unit(&self, d: DeclId, e: DeclId, kind: KeyKind) -> String {
+    pub(crate) fn unit(&self, d: DeclId, e: DeclId, kind: KeyKind) -> String {
         let ast = self.ast;
         let mut out = String::new();
         let n = ast.decls.get(d);

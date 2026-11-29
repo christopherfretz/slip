@@ -376,24 +376,7 @@ impl RunOutput {
         // before `Edits::normalise` sorts all claims and remaps group indices.
         for e in &self.edits {
             let file = intern(&e.place.file);
-            let pieces = e
-                .pieces
-                .iter()
-                .map(|p| match p {
-                    Piece::Literal(b) => model_edits::Piece::Literal(b.clone()),
-                    Piece::Copy(c) => model_edits::Piece::Copy(model_edits::Place {
-                        file: intern(&c.file),
-                        lo: u64::from(c.lo),
-                        hi: u64::from(c.hi),
-                    }),
-                    Piece::Spelled { key, text } => {
-                        model_edits::Piece::Spelled { key: *key, text: text.clone() }
-                    }
-                    Piece::Identifier { text, key } => {
-                        model_edits::Piece::Identifier { text: text.clone(), key: *key }
-                    }
-                })
-                .collect();
+            let pieces = e.pieces.iter().map(|p| piece_to_model(p, &mut intern)).collect();
             claims.push(model_edits::Claim {
                 file,
                 lo: u64::from(e.place.lo),
@@ -460,6 +443,8 @@ impl RunOutput {
             changed,
             renamed: self.renamed.clone(),
             instances: Vec::new(),
+            insertions: Vec::new(),
+            insert_groups: Vec::new(),
         };
         edits.normalise();
         edits
@@ -714,6 +699,7 @@ impl fmt::Display for Rendered<'_> {
                 Name::Property(k) => write!(f, "property({k})"),
                 Name::Order => f.write_str("order"),
                 Name::Parameter(k) => write!(f, "parameter({k})"),
+                Name::Operands => f.write_str("operands"),
             },
         }
     }
@@ -744,6 +730,23 @@ fn canonical_stances(mut stances: Vec<Stance>) -> Vec<Stance> {
 }
 
 /// Converts one [`Stance`] to its `slip_model::edits::Claim` (`spec/edits.md` §4.8).
+fn piece_to_model(p: &Piece, intern: &mut impl FnMut(&FileRef) -> u64) -> model_edits::Piece {
+    match p {
+        Piece::Literal(b) => model_edits::Piece::Literal(b.clone()),
+        Piece::Copy(c) => model_edits::Piece::Copy(model_edits::Place {
+            file: intern(&c.file),
+            lo: u64::from(c.lo),
+            hi: u64::from(c.hi),
+        }),
+        Piece::Spelled { key, text } => {
+            model_edits::Piece::Spelled { key: *key, text: text.clone() }
+        }
+        Piece::Identifier { text, key } => {
+            model_edits::Piece::Identifier { text: text.clone(), key: *key }
+        }
+    }
+}
+
 fn stance_to_claim(s: &Stance, file: u64) -> model_edits::Claim {
     let (stance, reason) = match s.kind {
         StanceKind::Keep => (model_edits::Stance::Keep, model_edits::Reason::None),

@@ -9,7 +9,9 @@
 //! order the edit set lists them.
 
 use slip_model::Digest;
-use slip_model::edits::{FailureKind, MacroSite, Reason, Severity, Stance};
+use slip_model::edits::{
+    FailureKind, InsertStance, MacroSite, Reason, Severity, Side, Stance, TokenRange,
+};
 use slip_model::editset::FIRST_MAX;
 use slip_model::wire::{Decoder, Encoder};
 
@@ -22,6 +24,15 @@ pub(crate) struct Site {
     pub path: Vec<u8>,
     pub lo: u64,
     pub hi: u64,
+}
+
+/// An insertion site `(path, at, side, rank)`, the file by path (WP-174).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ISite {
+    pub path: Vec<u8>,
+    pub at: u64,
+    pub side: Side,
+    pub rank: u32,
 }
 
 /// A piece with its copy's file by path (§5.3: "a copy piece compared by
@@ -46,6 +57,16 @@ pub(crate) enum Entry {
     Observed(Vec<Digest>),
 }
 
+/// One record of an insertion site (WP-174).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum IEntry {
+    /// The claims of one stance, bound token and pieces (§5.3).
+    Claim { stance: InsertStance, token: Option<TokenRange>, pieces: Vec<KPiece> },
+    /// The [`insert_variant`]s of the claims one observer made at the site,
+    /// when it made two or more.
+    Observed(Vec<Digest>),
+}
+
 /// What a record is about; two records with one key are joined.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Key {
@@ -60,6 +81,9 @@ pub(crate) enum Key {
     /// A claim (§5.3), or what one observer claimed at a site where it made
     /// more than one claim: by site, so that a site's records are adjacent.
     Claim { site: Site, entry: Entry },
+    /// An insertion claim (§5.3, WP-174), or what one observer claimed at
+    /// an insertion site where it made more than one claim: by site.
+    InsertClaim { site: ISite, entry: IEntry },
     /// A report, by its whole record (§5.3); ordered as §4.5 orders reports.
     Report { place: Option<Site>, severity: Severity, message: Vec<u8>, attached: bool },
     /// A `changed` entry, by its whole record.
@@ -233,6 +257,42 @@ fn site(e: &mut Encoder, s: &Site) {
     e.bytes(&s.path).uv(s.lo).uv(s.hi);
 }
 
+fn isite(e: &mut Encoder, s: &ISite) {
+    e.bytes(&s.path).uv(s.at).u8(s.side as u8).uv(u64::from(s.rank));
+}
+
+fn enc_kpieces(e: &mut Encoder, pieces: &[KPiece]) {
+    e.count(pieces.len());
+    for p in pieces {
+        match p {
+            KPiece::Literal(b) => {
+                e.u8(0).bytes(b);
+            }
+            KPiece::Copy(s) => {
+                e.u8(1);
+                site(e, s);
+            }
+            KPiece::Spelled { key, text } => {
+                e.u8(2).digest(key).bytes(text);
+            }
+            KPiece::Identifier { text, key } => {
+                e.u8(3).bytes(text);
+                match key {
+                    None => {
+                        e.u8(0);
+                    }
+                    Some(k) => {
+                        e.u8(1).digest(k);
+                    }
+                }
+            }
+            KPiece::Dependent { text, was } => {
+                e.u8(4).bytes(text).bytes(was);
+            }
+        }
+    }
+}
+
 fn opt_site(e: &mut Encoder, s: Option<&Site>) {
     match s {
         None => e.u8(0),
@@ -277,26 +337,26 @@ pub(crate) fn encode(key: &Key, val: &Val) -> Vec<u8> {
         Key::Claim { site: s, entry: Entry::Claim { stance, pieces } } => {
             e.u8(1);
             site(&mut e, s);
-            e.u8(0).uv(stance_code(*stance)).count(pieces.len());
-            for p in pieces {
-                match p {
-                    KPiece::Literal(b) => e.u8(0).bytes(b),
-                    KPiece::Copy(s) => {
-                        e.u8(1);
-                        site(&mut e, s);
-                        &mut e
-                    }
-                    KPiece::Spelled { key, text } => e.u8(2).digest(key).bytes(text),
-                    KPiece::Identifier { text, key } => {
-                        e.u8(3).bytes(text);
-                        match key {
-                            None => e.u8(0),
-                            Some(k) => e.u8(1).digest(k),
-                        }
-                    }
-                    KPiece::Dependent { text, was } => e.u8(4).bytes(text).bytes(was),
-                };
+            e.u8(0).uv(stance_code(*stance));
+            enc_kpieces(&mut e, pieces);
+        }
+        Key::InsertClaim { site: s, entry: IEntry::Observed(variants) } => {
+            e.u8(7);
+            isite(&mut e, s);
+            e.u8(1).count(variants.len());
+            for v in variants {
+                e.digest(v);
             }
+        }
+        Key::InsertClaim { site: s, entry: IEntry::Claim { stance, token, pieces } } => {
+            e.u8(7);
+            isite(&mut e, s);
+            e.u8(0).uv(*stance as u64);
+            match token {
+                None => e.u8(0),
+                Some(t) => e.u8(1).uv(t.lo).uv(t.hi),
+            };
+            enc_kpieces(&mut e, pieces);
         }
         Key::Report { place, severity, message, attached } => {
             e.u8(2);
@@ -377,6 +437,47 @@ fn w<T>(r: Result<T, slip_model::wire::Error>) -> R<T> {
 
 fn dsite(d: &mut Decoder<'_>) -> R<Site> {
     Ok(Site { path: w(d.bytes())?.to_vec(), lo: w(d.uv())?, hi: w(d.uv())? })
+}
+
+fn disite(d: &mut Decoder<'_>) -> R<ISite> {
+    let path = w(d.bytes())?.to_vec();
+    let at = w(d.uv())?;
+    let side = match w(d.u8())? {
+        0 => Side::After,
+        1 => Side::Before,
+        _ => return Err(bad("a side")),
+    };
+    let rank = u32::try_from(w(d.uv())?).map_err(|_| bad("a rank"))?;
+    Ok(ISite { path, at, side, rank })
+}
+
+fn dec_kpieces(d: &mut Decoder<'_>) -> R<Vec<KPiece>> {
+    let n = w(d.count())?;
+    let mut pieces = Vec::with_capacity(n);
+    for _ in 0..n {
+        pieces.push(match w(d.u8())? {
+            0 => KPiece::Literal(w(d.bytes())?.to_vec()),
+            1 => KPiece::Copy(dsite(d)?),
+            2 => KPiece::Spelled { key: w(d.digest())?, text: w(d.bytes())?.to_vec() },
+            3 => KPiece::Identifier {
+                text: w(d.bytes())?.to_vec(),
+                key: match w(d.u8())? {
+                    0 => None,
+                    1 => Some(w(d.digest())?),
+                    _ => return Err(bad("an option tag")),
+                },
+            },
+            4 => KPiece::Dependent { text: w(d.bytes())?.to_vec(), was: w(d.bytes())?.to_vec() },
+            _ => return Err(bad("a piece tag")),
+        });
+    }
+    Ok(pieces)
+}
+
+fn insert_stance_of(v: u64) -> Option<InsertStance> {
+    [InsertStance::Insert, InsertStance::Keep, InsertStance::Refuse, InsertStance::Unresolved]
+        .get(v as usize)
+        .copied()
 }
 
 fn dopt_site(d: &mut Decoder<'_>) -> R<Option<Site>> {
@@ -468,29 +569,29 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                 return Ok((Key::Claim { site: s, entry: Entry::Observed(variants) }, val));
             }
             let stance = stance_of(w(d.uv())?).ok_or_else(|| bad("a stance"))?;
-            let n = w(d.count())?;
-            let mut pieces = Vec::with_capacity(n);
-            for _ in 0..n {
-                pieces.push(match w(d.u8())? {
-                    0 => KPiece::Literal(w(d.bytes())?.to_vec()),
-                    1 => KPiece::Copy(dsite(&mut d)?),
-                    2 => KPiece::Spelled { key: w(d.digest())?, text: w(d.bytes())?.to_vec() },
-                    3 => KPiece::Identifier {
-                        text: w(d.bytes())?.to_vec(),
-                        key: match w(d.u8())? {
-                            0 => None,
-                            1 => Some(w(d.digest())?),
-                            _ => return Err(bad("an option tag")),
-                        },
-                    },
-                    4 => KPiece::Dependent {
-                        text: w(d.bytes())?.to_vec(),
-                        was: w(d.bytes())?.to_vec(),
-                    },
-                    _ => return Err(bad("a piece tag")),
-                });
-            }
+            let pieces = dec_kpieces(&mut d)?;
             Key::Claim { site: s, entry: Entry::Claim { stance, pieces } }
+        }
+        7 => {
+            let s = disite(&mut d)?;
+            if w(d.u8())? == 1 {
+                let n = w(d.count())?;
+                let mut variants = Vec::with_capacity(n);
+                for _ in 0..n {
+                    variants.push(w(d.digest())?);
+                }
+                let val = Val::Sample(dsample(&mut d)?);
+                w(d.finish())?;
+                return Ok((Key::InsertClaim { site: s, entry: IEntry::Observed(variants) }, val));
+            }
+            let stance = insert_stance_of(w(d.uv())?).ok_or_else(|| bad("an insert stance"))?;
+            let token = match w(d.u8())? {
+                0 => None,
+                1 => Some(TokenRange { lo: w(d.uv())?, hi: w(d.uv())? }),
+                _ => return Err(bad("an option tag")),
+            };
+            let pieces = dec_kpieces(&mut d)?;
+            Key::InsertClaim { site: s, entry: IEntry::Claim { stance, token, pieces } }
         }
         2 => Key::Report {
             place: dopt_site(&mut d)?,
@@ -532,7 +633,7 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
     };
     let val = match tag {
         0 => Val::File,
-        1 => {
+        1 | 7 => {
             let n = w(d.count())?;
             let mut subjects = Vec::with_capacity(n);
             for _ in 0..n {
@@ -601,4 +702,27 @@ pub(crate) fn variant(site: &Site, stance: Stance, pieces: &[KPiece]) -> Digest 
     let entry = Entry::Claim { stance, pieces: pieces.to_vec() };
     let bytes = encode(&Key::Claim { site: site.clone(), entry }, &Val::File);
     slip_model::hash::tagged_digest("slip.reduce.claim.v1", &bytes)
+}
+
+/// The identity of an insertion across shards (§4.2, WP-174): `(file path,
+/// at, side, rank, token, pieces)`, a copy's file by path, as a digest.
+/// Uses its own domain tag so `replace` edit identities never change.
+pub(crate) fn insert_identity(site: &ISite, token: TokenRange, pieces: &[KPiece]) -> Digest {
+    let entry =
+        IEntry::Claim { stance: InsertStance::Insert, token: Some(token), pieces: pieces.to_vec() };
+    let bytes = encode(&Key::InsertClaim { site: site.clone(), entry }, &Val::File);
+    slip_model::hash::tagged_digest("slip.reduce.insert.v1", &bytes)
+}
+
+/// An insertion claim's stance, token and pieces at an insertion site, as a
+/// digest: what [`IEntry::Observed`] lists.
+pub(crate) fn insert_variant(
+    site: &ISite,
+    stance: InsertStance,
+    token: Option<TokenRange>,
+    pieces: &[KPiece],
+) -> Digest {
+    let entry = IEntry::Claim { stance, token, pieces: pieces.to_vec() };
+    let bytes = encode(&Key::InsertClaim { site: site.clone(), entry }, &Val::File);
+    slip_model::hash::tagged_digest("slip.reduce.insert_claim.v1", &bytes)
 }

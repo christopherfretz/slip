@@ -305,6 +305,7 @@ fn job(dir: &Dir, observer: &Observer) -> Job {
         observer: observer.clone(),
         transform: None,
         post: None,
+        files: None,
     }
 }
 
