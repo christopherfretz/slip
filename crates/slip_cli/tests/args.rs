@@ -203,6 +203,8 @@ fn s8_4_worker_options() {
             worker_stack: 16 << 20,
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
+            survey_from: None,
+            survey_to: None,
         }))
     );
     assert_eq!(
@@ -212,6 +214,8 @@ fn s8_4_worker_options() {
             worker_stack: DEFAULT_WORKER_STACK,
             findings: DEFAULT_FINDINGS,
             locate: DEFAULT_LOCATE,
+            survey_from: None,
+            survey_to: None,
         }))
     );
     assert_eq!(
@@ -221,6 +225,8 @@ fn s8_4_worker_options() {
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 3,
             locate: 0,
+            survey_from: None,
+            survey_to: None,
         }))
     );
     assert_eq!(
@@ -230,6 +236,8 @@ fn s8_4_worker_options() {
             worker_stack: DEFAULT_WORKER_STACK,
             findings: 0,
             locate: 100,
+            survey_from: None,
+            survey_to: None,
         }))
     );
     for words in [
@@ -877,4 +885,65 @@ fn s10_1_dependent_on_map_and_rename() {
             "{words:?}: {line}"
         );
     }
+}
+
+#[test]
+fn wp192_migrate_survey_options() {
+    use slip_cli::args::SurveyFormat;
+
+    let ok = parse(&[
+        "migrate",
+        "survey",
+        "--db",
+        "a=c1.json",
+        "--db",
+        "b=c2.json",
+        "--owned",
+        "src",
+        "--readonly",
+        "dep",
+        "--rebuilt",
+        "gen",
+        "--from",
+        "legacy",
+        "--to",
+        "acme",
+        "--policy",
+        "p.txt",
+        "--format",
+        "json",
+        "--store",
+        "st",
+        "-j",
+        "2",
+    ]);
+    match ok {
+        Ok(Invocation::MigrateSurvey(a)) => {
+            assert_eq!(a.from, "legacy");
+            assert_eq!(a.to, "acme");
+            assert_eq!(a.owned.len(), 1);
+            assert_eq!(a.readonly.len(), 1);
+            assert_eq!(a.rebuilt.len(), 1);
+            assert_eq!(a.format, SurveyFormat::Json);
+            assert_eq!(a.run.jobs, Some(2));
+        }
+        other => panic!("unexpected parse result: {other:?}"),
+    }
+
+    // Non-survey `slip migrate` remains unknown until M4-C1.
+    let err = usage_error(&["migrate", "--from", "legacy", "--to", "acme"]);
+    assert!(err.contains("unknown command `migrate`"), "{err}");
+
+    // Bad `--format` or missing required options.
+    assert!(
+        usage_error(&[
+            "migrate", "survey", "--db", "c.json", "--owned", "src", "--from", "legacy", "--to",
+            "acme", "--format", "yaml"
+        ])
+        .contains("is not `text` or `json`")
+    );
+    assert!(
+        usage_error(&["migrate", "survey", "--db", "c.json", "--from", "legacy", "--to", "acme"])
+            .contains("--owned")
+    );
 }

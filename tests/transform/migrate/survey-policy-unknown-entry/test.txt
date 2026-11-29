@@ -1,0 +1,6 @@
+spec: migrate §8
+spec: namespace-migration §3.1
+run: migrate survey --from legacy --to acme
+state: input
+policy: policy.txt
+stderr: slip: policy: stay-namespace legacy::sub: unknown entry

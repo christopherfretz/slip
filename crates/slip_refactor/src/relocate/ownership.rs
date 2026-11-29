@@ -22,7 +22,7 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
-use slip_model::transform::is_file_path;
+use slip_model::transform::{FileClass, is_file_path};
 
 use super::{
     FileCache, NsCache, deduction_guide_template, is_internal_linkage, is_synthetic_or_invalid,
@@ -36,6 +36,34 @@ struct EntityMeta {
     pre_key: Digest,
     kind: KeyKind,
     namespace_path: Vec<Vec<u8>>,
+    /// `true` iff this declaration's lexical chain has an enclosing `--from`
+    /// namespace opening in a `FileClass::Owned` file (e.g. a rebuilt fragment
+    /// `#include`d inside an owned namespace block).
+    in_owned_opening: bool,
+}
+
+fn in_owned_from_opening(
+    ast: &slip_kiln::kiln::ast::Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    d: DeclId,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> bool {
+    let mut cur = ast.decls.lexical_ctx(d);
+    for _ in 0..64 {
+        let Some(p) = cur else { break };
+        if ast.decls.get(p).kind() == DeclKind::Namespace && ns_cache.under_from(ast, p) {
+            let loc = ast.decls.get(p).loc();
+            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+            if let Some((_, class)) = file_cache.loc_file(sm, exp)
+                && class == FileClass::Owned
+            {
+                return true;
+            }
+        }
+        cur = ast.decls.lexical_ctx(p);
+    }
+    false
 }
 
 #[derive(Default)]
@@ -130,13 +158,21 @@ pub(super) fn collect(
             continue;
         };
         if needed_keys.contains(&id) {
-            meta.entry(id).or_insert_with(|| {
-                let ns = ns_cache
-                    .canonical_path(ast, e)
-                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
-                let ns = if ns.is_empty() { rule.from.clone() } else { ns };
-                EntityMeta { pre_key: id, kind: key_kind, namespace_path: ns }
-            });
+            let owned_opening = in_owned_from_opening(ast, sm, d, ns_cache, file_cache);
+            meta.entry(id).and_modify(|em| em.in_owned_opening |= owned_opening).or_insert_with(
+                || {
+                    let ns = ns_cache
+                        .canonical_path(ast, e)
+                        .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+                    let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                    EntityMeta {
+                        pre_key: id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        in_owned_opening: owned_opening,
+                    }
+                },
+            );
         } else if !is_internal_unit && meta.len() < needed_keys.len() {
             under_from_decls.push((d, e, id, key_kind));
         }
@@ -244,9 +280,15 @@ pub(super) fn collect(
                     .canonical_path(ast, e)
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+                let owned_opening = in_owned_from_opening(ast, sm, d, ns_cache, file_cache);
                 meta.insert(
                     list_key,
-                    EntityMeta { pre_key: pre_id, kind: key_kind, namespace_path: ns },
+                    EntityMeta {
+                        pre_key: pre_id,
+                        kind: key_kind,
+                        namespace_path: ns,
+                        in_owned_opening: owned_opening,
+                    },
                 );
             }
         }
@@ -266,15 +308,21 @@ pub(super) fn collect(
         } else {
             continue;
         };
-        let (pre_key, kind, namespace_path) = meta.get(&list_key).map_or_else(
-            || (list_key, KeyKind::Class, rule.from.clone()),
-            |em| (em.pre_key, em.kind, em.namespace_path.clone()),
+        let (pre_key, kind, namespace_path, in_owned_opening) = meta.get(&list_key).map_or_else(
+            || (list_key, KeyKind::Class, rule.from.clone(), false),
+            |em| (em.pre_key, em.kind, em.namespace_path.clone(), em.in_owned_opening),
         );
+        // A rebuilt file that opens `--from` itself (`opens_root`, `09` §10)
+        // cannot be edited by Slip and has no owned `MembersFact` opening;
+        // mark its entities non-owned (`dependency: true`) unless they sit
+        // inside an owned namespace opening (a `fragment` rebuilt file).
+        let rebuilt_outside_owned =
+            file_cache.ownership.class(&file) == FileClass::Rebuilt && !in_owned_opening;
         let name = if m.name.is_empty() { format!("{pre_key}") } else { m.name.clone() };
         by_file.entry(file).or_default().entities.entry(pre_key).or_insert(OwnershipEntry {
             key: pre_key,
             kind,
-            dependency: false,
+            dependency: rebuilt_outside_owned,
             name,
             namespace_path,
         });

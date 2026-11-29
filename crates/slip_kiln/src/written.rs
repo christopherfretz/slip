@@ -496,16 +496,32 @@ fn refs_of(table: &WrittenRefs, shadow: impl Fn(DeclId) -> bool) -> Vec<WrittenR
 /// (`docs/wp/WP-176.md` decisions 1 and 2), deduplicated, in unit order.
 /// Empty when the unit was parsed without `written`.
 pub fn all_written_refs(unit: &Unit<'_>) -> Vec<DetailedRef> {
-    all_written_refs_in(unit, ORDER)
+    all_written_refs_where(unit, |_, _| true)
 }
 
-fn all_written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<DetailedRef> {
+/// Like [`all_written_refs`], but tests `keep(id, entry)` before deduplicating
+/// or computing qualifier chains, found-in scopes, and associated sets.
+pub fn all_written_refs_where(
+    unit: &Unit<'_>,
+    keep: impl FnMut(WrittenRefId, &Entry) -> bool,
+) -> Vec<DetailedRef> {
+    all_written_refs_in(unit, ORDER, keep)
+}
+
+fn all_written_refs_in(
+    unit: &Unit<'_>,
+    order: Order,
+    mut keep: impl FnMut(WrittenRefId, &Entry) -> bool,
+) -> Vec<DetailedRef> {
     let ast = unit.ast();
     let table = &ast.written_refs;
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (id, e) in table.iter() {
         let Some(referent) = e.entity else { continue };
+        if !keep(id, e) {
+            continue;
+        }
         if !seen.insert((e.role, span_key(e.range), referent)) {
             continue;
         }
