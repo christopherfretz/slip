@@ -3168,3 +3168,58 @@ fn kept_only_by_inclusion_variants() {
         out.stay_set.local_kept
     );
 }
+
+// ---------------------------------------------------------------------------
+// WP-197 gap 2: the declared writer refuses a local stayer beside a mover of
+// the same key (`spec/verify.md` §9.2, "A stated limit: TU-local entities of
+// one name"), on WP-175's case 5 of `fold_fr3_wa2_mfb_sfa_multi_observer_shapes`
+// (`opts_pin_a`): `a.cpp`'s `static int helper()` pinned, `b.cpp`'s moving.
+
+#[test]
+fn writer_refuses_local_kept_beside_mover_case5() {
+    use slip_reduce::declare_writer::{Basis, Collisions, WriteError, entity_names, write};
+    let fx = Fixture::build(
+        "wp197_case5_local_kept_beside_mover",
+        &[
+            ("a.cpp", "namespace legacy {\nstatic int helper() { return 1; }\nstruct A {};\n}\n"),
+            ("b.cpp", "namespace legacy {\nstatic int helper() { return 2; }\nstruct B {};\n}\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let (raw_a, scoped_a) = fx.local_key_in("legacy::helper", "a.cpp");
+    let mut opts_pin_a = FoldOptions::new(rule());
+    opts_pin_a.pins = vec![scoped_a];
+    let out = fx.fold_with(&mut opts_pin_a).unwrap();
+    assert_eq!(out.stay_set.local_kept, vec![LocalResident { key: raw_a, file: fx.path("a.cpp") }]);
+    let names = entity_names(&fx.shards, &fx.store.blobs).unwrap();
+    let files = Ownership {
+        owned: vec![fx.tree.root().to_string_lossy().as_bytes().to_vec()],
+        readonly: vec![fx.path("dep")],
+        rebuilt: Vec::new(),
+    };
+    let err = write(Basis::of(&out), &names, &files, Collisions::NotChecked).unwrap_err();
+    assert_eq!(
+        err,
+        WriteError::KeptBesideMover {
+            key: raw_a,
+            kept_file: Some(fx.path("a.cpp")),
+            mover_file: Some(fx.path("b.cpp")),
+        }
+    );
+    assert!(err.to_string().contains("kept_beside_mover"), "{err}");
+    assert!(err.to_string().contains("spec/verify.md §9.2"), "{err}");
+
+    // Both pinned: one `kept` line for the raw key, accepted.
+    let (_, scoped_b) = fx.local_key_in("legacy::helper", "b.cpp");
+    let mut opts_both = FoldOptions::new(rule());
+    opts_both.pins = vec![scoped_a, scoped_b];
+    opts_both.pins.sort();
+    let out = fx.fold_with(&mut opts_both).unwrap();
+    let lines = write(Basis::of(&out), &names, &files, Collisions::NotChecked).unwrap();
+    assert_eq!(lines.declared.kept(), &[raw_a]);
+    assert!(
+        lines.text.ends_with("relocate legacy => :: acme\nkept legacy::helper()\n"),
+        "{}",
+        lines.text
+    );
+}

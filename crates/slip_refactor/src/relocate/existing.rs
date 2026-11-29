@@ -9,15 +9,30 @@ use std::collections::BTreeMap;
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, TemplLinkKind};
+use slip_kiln::kiln::ast::ids::DeclId;
 use slip_model::Digest;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{Key, KeyKind, Parent};
 use slip_model::migrate::{ExistingEntry, ExistingFact, MigrateRule};
 use slip_model::transform::FileClass;
 
 use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
 type EntryMap = BTreeMap<Digest, ExistingEntry>;
+
+/// Whether `key` (the key of entity `e`) has for parent the key of the
+/// namespace that is `e`'s semantic parent (`Keys::key`: a key's `parent` is
+/// the key of the enclosing entity).
+fn keyed_in_namespace(ast: &Ast, keys: &mut Keys<'_>, e: DeclId, key: &Key) -> bool {
+    let Parent::Unit(pid) = key.parent else { return false };
+    let Some(p) = ast.semantic_parent(e) else { return false };
+    if ast.decls.get(p).kind() != DeclKind::Namespace {
+        return false;
+    }
+    let ns = keys.entity(p);
+    keys.key(ns).is_ok_and(|k| k.kind == KeyKind::Namespace && k.id() == pid)
+}
 
 pub(super) fn collect(
     unit: &Unit<'_>,
@@ -58,6 +73,14 @@ pub(super) fn collect(
         }
         let Ok(key) = keys.key(e) else { continue };
         if key.kind == KeyKind::Namespace {
+            continue;
+        }
+        // WP-197: a resident is what `Declared.existing` lists and `slip
+        // declare`'s `existing` line accepts (`spec/verify.md` §2.3): an entity
+        // keyed directly under a namespace. A class member (it follows its
+        // class), a specialisation (keyed under its template), a friend keyed
+        // in its class and a C-linkage entity are not.
+        if !keyed_in_namespace(ast, keys, e, &key) {
             continue;
         }
         let key_id = key.id();
