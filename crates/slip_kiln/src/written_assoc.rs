@@ -143,6 +143,12 @@ pub enum AssocUnknown {
     /// Kiln's KM1 operator ADL row and Slip's associated-set walk disagreed
     /// (release fail-closed cross-check, WP-191 item 3; e.g. Kiln WP-3730).
     KilnWalkDisagreement,
+    /// Non-member operator lookup ran argument-dependent lookup
+    /// (`[over.match.oper]/3.2`), but Kiln's operator row carries no
+    /// associated set (a member operator row, a `co_await` with no entry or
+    /// a `SPEC_BUILTIN` row with none, Kiln `spec/ast.md` §18.13.6–§18.13.7),
+    /// so the set would rest on Slip's walk alone (WP-191 fix round 2 MF-A).
+    NoKilnSet,
 }
 
 impl AssocUnknown {
@@ -157,6 +163,7 @@ impl AssocUnknown {
             Self::MissingNamespace => "assoc/missing-namespace",
             Self::DepthLimit => "assoc/depth-limit",
             Self::KilnWalkDisagreement => "assoc/kiln-walk-disagreement",
+            Self::NoKilnSet => "assoc/no-kiln-set",
         }
     }
 }

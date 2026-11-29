@@ -297,9 +297,21 @@ fn is_alloc_operator(ast: &Ast, decl: DeclId) -> bool {
 ///   `Unknown`), fails closed with
 ///   [`AssocSetResult::Unknown`]`(`[`AssocUnknown::KilnWalkDisagreement`]`)`.
 ///
-/// When Kiln supplies no ADL set (member operators, member-only `[]`, built-in
-/// `=` / `co_await`), Slip's walk result is returned.
-fn cross_check_assoc(kiln_adl: Option<&AssocSet>, walk_assoc: AssocSetResult) -> AssocSetResult {
+/// When Kiln supplies no ADL set (WP-191 fix round 2 MF-A):
+/// - for a member-only operator (`=`, `[]`, `()`, `->`, a surrogate call),
+///   whose non-member candidate set is empty (`[over.match.oper]/3.2`,
+///   `[over.call.object]`), so that no argument-dependent lookup ever runs,
+///   Slip's walk result (on the unconverted operands) is returned: the set
+///   cannot change which function the operator selects;
+/// - for every other operator (a member `operator==` / `+` / `<=>`, a
+///   built-in `co_await`, …) non-member ADL did run, and a set resting on the
+///   walk alone is not trusted:
+///   [`AssocSetResult::Unknown`]`(`[`AssocUnknown::NoKilnSet`]`)`.
+fn cross_check_assoc(
+    kiln_adl: Option<&AssocSet>,
+    walk_assoc: AssocSetResult,
+    member_only: bool,
+) -> AssocSetResult {
     match kiln_adl {
         Some(kiln_set) => match walk_assoc {
             AssocSetResult::Known(ref walk_set) if kiln_set.same_elements(walk_set) => {
@@ -307,7 +319,30 @@ fn cross_check_assoc(kiln_adl: Option<&AssocSet>, walk_assoc: AssocSetResult) ->
             }
             _ => AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
         },
-        None => walk_assoc,
+        None if member_only => walk_assoc,
+        None => AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
+    }
+}
+
+/// True when the operator expression `e` of form `kind` is member-only: `=`,
+/// `[]`, `->` (`[over.match.oper]/3.2`: "the set of non-member candidates is
+/// empty") or a function call / surrogate call on a class object
+/// (`[over.call.object]`: member `operator()` and conversion functions only).
+/// No argument-dependent lookup runs for these.
+fn is_member_only_operator(ast: &Ast, e: ExprId, kind: OperatorKind) -> bool {
+    let ex = &ast.exprs;
+    match kind {
+        OperatorKind::Subscript | OperatorKind::Call | OperatorKind::Arrow => true,
+        OperatorKind::Binary => match ex.get(e).kind() {
+            ExprKind::CXXOperatorCallExpr => ex.operator_call_op(e) == OO::Equal,
+            ExprKind::BinaryOperator => ex.binary_op(e) == BinaryOp::Assign,
+            _ => false,
+        },
+        OperatorKind::Unary
+        | OperatorKind::RewrittenComparison
+        | OperatorKind::Fold
+        | OperatorKind::Coawait
+        | OperatorKind::Unknown => false,
     }
 }
 
@@ -1389,10 +1424,11 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             );
         }
         if is_type_dependent {
+            // WP-191 fix round 2 MF-A: no Kiln row backs a set here.
             let assoc = if self.current_spec.is_some() {
                 AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement)
             } else {
-                associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache)
+                AssocSetResult::Unknown(AssocUnknown::DependentOrError)
             };
             self.push_out(OperatorExpr {
                 expr: Some(e),
@@ -1414,10 +1450,11 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             );
         }
         let Some(ast_callee) = ast_callee else {
+            // WP-191 fix round 2 MF-A: no Kiln row backs a set here.
             let assoc = if self.current_spec.is_some() {
                 AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement)
             } else {
-                associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache)
+                AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
             };
             self.push_out(OperatorExpr {
                 expr: Some(e),
@@ -1534,10 +1571,11 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             );
         }
         let Some(decl) = decl else {
+            // WP-191 fix round 2 MF-A: no Kiln row backs a set here.
             let assoc = if self.current_spec.is_some() {
                 AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement)
             } else {
-                associated_set_of_exprs_cached(self.ast, operands, &mut self.assoc_cache)
+                AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
             };
             self.push_out(OperatorExpr {
                 expr: Some(expr),
@@ -1659,7 +1697,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                         AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
                     )
                 } else {
-                    let assoc = cross_check_assoc(r.adl.as_ref(), walk_assoc);
+                    let member_only = is_member_only_operator(self.ast, expr, kind);
+                    let assoc = cross_check_assoc(r.adl.as_ref(), walk_assoc, member_only);
                     (r.range, r.to_callee(), assoc)
                 }
             }
@@ -1799,13 +1838,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             && !names_function(ast, callee_expr)
             && is_overloadable_expr(ast, unpeel_implicit(ast, callee_expr))
         {
-            let mut operands = vec![unpeel_implicit(ast, callee_expr)];
-            for a in ast.lists.iter::<ExprId>(ex.call_args(e)) {
-                operands.push(unpeel_implicit(ast, a));
-            }
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(n.loc());
-            let assoc = associated_set_of_exprs_cached(ast, &operands, &mut self.assoc_cache);
             self.push_out(OperatorExpr {
                 expr: Some(e),
                 spec: self.current_spec,
@@ -1813,7 +1847,9 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 expr_range,
                 op_range,
                 callee: OperatorCallee::Dependent,
-                assoc,
+                // WP-191 fix round 2 MF-A: a dependent operator has no
+                // associated set until it is instantiated.
+                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
             });
         }
     }
@@ -1831,7 +1867,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         if is_overloadable_expr(ast, base) {
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(n.loc());
-            let assoc = associated_set_of_exprs_cached(ast, &[base], &mut self.assoc_cache);
             self.push_out(OperatorExpr {
                 expr: Some(e),
                 spec: self.current_spec,
@@ -1839,7 +1874,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 expr_range,
                 op_range,
                 callee: OperatorCallee::Dependent,
-                assoc,
+                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
             });
         }
     }
@@ -1855,7 +1890,6 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         if ops.iter().any(|&o| is_overloadable_expr(ast, o)) {
             let expr_range = self.expr_span(e);
             let op_range = self.token_span(n.loc());
-            let assoc = associated_set_of_exprs_cached(ast, &ops, &mut self.assoc_cache);
             self.push_out(OperatorExpr {
                 expr: Some(e),
                 spec: self.current_spec,
@@ -1863,7 +1897,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 expr_range,
                 op_range,
                 callee: OperatorCallee::Dependent,
-                assoc,
+                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
             });
         }
     }
@@ -1873,8 +1907,14 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         let ex = &ast.exprs;
         let n = *ex.get(e);
         let expr_range = self.expr_span(e);
-        let operand = unpeel_implicit(ast, ex.coawait_operand(e, &ast.lists));
+        // WP-191 fix round 2 MF-B: the awaitable `operator co_await` lookup
+        // ran on is the promise's `await_transform` result where there is
+        // one ([expr.await]/3.2), not the written operand. With no
+        // `operator co_await`, Kiln's awaiter (`parts.common`) is that
+        // awaitable itself (materialized when a prvalue).
+        let mut awaitable = unpeel_implicit(ast, ex.coawait_operand(e, &ast.lists));
         if let Some(parts) = ex.coawait_parts(e, &ast.lists) {
+            awaitable = unpeel_implicit(ast, parts.common);
             let common = peel_wrappers(ast, parts.common);
             if ex.get(common).kind() == ExprKind::CXXOperatorCallExpr
                 && ex.operator_call_op(common) == OO::Coawait
@@ -1900,8 +1940,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             }
         }
         // No `operator co_await` selected (the awaitable is its own awaiter).
-        if is_overloadable_expr(ast, operand) {
-            let walk_assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
+        if is_overloadable_expr(ast, awaitable) {
             let (op_range, callee, assoc) = if self.check_unplaceable(n.loc()) {
                 (
                     self.token_span(n.loc()),
@@ -1922,7 +1961,12 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                     AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
                 )
             } else if let Some(bi) = self.find_kiln_builtin(n.loc()) {
-                (bi.range, OperatorCallee::Builtin, cross_check_assoc(bi.adl.as_ref(), walk_assoc))
+                // A `SPEC_BUILTIN` row with no ADL set (Kiln K2): non-member
+                // `operator co_await` lookup ran, so `Unknown(NoKilnSet)`.
+                let walk_assoc =
+                    associated_set_of_exprs_cached(ast, &[awaitable], &mut self.assoc_cache);
+                let assoc = cross_check_assoc(bi.adl.as_ref(), walk_assoc, false);
+                (bi.range, OperatorCallee::Builtin, assoc)
             } else if self.current_spec.is_some() {
                 if self.kiln_builtin_ops.contains_key(&n.loc()) {
                     return;
@@ -1937,8 +1981,16 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 )
             } else {
                 // Phase 1: Kiln §18.13.6 intentionally records no entry for a
-                // non-dependent `co_await` whose awaitable is its own awaiter.
-                (self.token_span(n.loc()), OperatorCallee::Builtin, walk_assoc)
+                // non-dependent `co_await` whose awaitable is its own awaiter
+                // (the AST confirms no `operator co_await` call). Non-member
+                // `operator co_await` lookup still ran ADL on the awaitable,
+                // and Kiln gives no set: the walk's alone is not trusted
+                // (WP-191 fix round 2 MF-A, W3).
+                (
+                    self.token_span(n.loc()),
+                    OperatorCallee::Builtin,
+                    AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
+                )
             };
             self.push_out(OperatorExpr {
                 expr: Some(e),
@@ -1955,10 +2007,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     fn handle_dependent_coawait(&mut self, e: ExprId) {
         let ast = self.ast;
         let n = *ast.exprs.get(e);
-        let operand = unpeel_implicit(ast, ast.exprs.coawait_operand(e, &ast.lists));
         let expr_range = self.expr_span(e);
         let op_range = self.token_span(n.loc());
-        let assoc = associated_set_of_exprs_cached(ast, &[operand], &mut self.assoc_cache);
         self.push_out(OperatorExpr {
             expr: Some(e),
             spec: self.current_spec,
@@ -1966,7 +2016,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             expr_range,
             op_range,
             callee: OperatorCallee::Dependent,
-            assoc,
+            assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
         });
     }
 
@@ -2027,7 +2077,9 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
             )
         } else if let Some(bi) = self.find_kiln_builtin(op_loc) {
-            (bi.range, OperatorCallee::Builtin, cross_check_assoc(bi.adl.as_ref(), walk_assoc))
+            let member_only = is_member_only_operator(ast, e, kind);
+            let assoc = cross_check_assoc(bi.adl.as_ref(), walk_assoc, member_only);
+            (bi.range, OperatorCallee::Builtin, assoc)
         } else if self.current_spec.is_some() {
             if self.kiln_builtin_ops.contains_key(&op_loc) {
                 // Non-dependent built-in copied during substitution; already
@@ -2381,8 +2433,19 @@ fn peel_wrappers(ast: &Ast, mut e: ExprId) -> ExprId {
 
 /// Unpeels implicit conversions, temporary bindings, and parentheses around
 /// an operator operand to recover the written operand before overload
-/// resolution's conversions (including `UserDefinedConversion` and
-/// `ConstructorConversion`, never explicit casts).
+/// resolution's conversions, as Kiln re-runs ADL "on the unconverted
+/// operands" (`spec/ast.md` §18.13.7). It peels, repeatedly:
+/// - every `ImplicitCastExpr` (derived-to-base, no-op, lvalue-to-rvalue,
+///   qualification, …), a `UserDefinedConversion` to the converted object
+///   and a `ConstructorConversion` to the constructor's single argument;
+/// - `MaterializeTemporaryExpr`, `CXXBindTemporaryExpr`, `ExprWithCleanups`,
+///   `ConstantExpr` and `ParenExpr`;
+/// - (WP-191 fix round 2 MF-B) the implicit `CXXConstructExpr` that
+///   copy-initializes a by-value parameter (the copy or move constructor
+///   of a `B` parameter from a `D : B` operand, a converting constructor
+///   `B(D)` reached without a `ConstructorConversion` cast), to its single
+///   non-default argument. Never a written construction: a
+///   `CXXTemporaryObjectExpr`, a list-initialization, or an explicit cast.
 fn unpeel_implicit(ast: &Ast, mut e: ExprId) -> ExprId {
     let ex = &ast.exprs;
     for _ in 0..64 {
@@ -2409,10 +2472,29 @@ fn unpeel_implicit(ast: &Ast, mut e: ExprId) -> ExprId {
             | ExprKind::ExprWithCleanups
             | ExprKind::ConstantExpr
             | ExprKind::ParenExpr => e = ex.operand(e),
+            ExprKind::CXXConstructExpr => match implicit_copy_source(ast, e) {
+                Some(arg) => e = arg,
+                None => return e,
+            },
             _ => return e,
         }
     }
     e
+}
+
+/// The single non-default argument of an implicit (not list-initialization)
+/// `CXXConstructExpr` `e`: the copy-initialization of a by-value parameter.
+fn implicit_copy_source(ast: &Ast, e: ExprId) -> Option<ExprId> {
+    let ex = &ast.exprs;
+    if ex.get(e).kind() != ExprKind::CXXConstructExpr || ex.construct_info(e).list {
+        return None;
+    }
+    let mut args = ast
+        .lists
+        .iter::<ExprId>(ex.construct_args(e))
+        .filter(|&a| ex.get(a).kind() != ExprKind::CXXDefaultArgExpr);
+    let first = args.next()?;
+    args.next().is_none().then_some(first)
 }
 
 /// The object expression converted by an implicit `UserDefinedConversion`
@@ -3014,7 +3096,8 @@ bool run(m::S a, m::S b) {
             assert_eq!(w1.out.len(), 1, "type-dependent CXXOperatorCallExpr must not be dropped");
             assert_eq!(w1.out[0].kind, OperatorKind::Binary);
             assert_eq!(w1.out[0].callee, OperatorCallee::Unknown(CAUSE_DEPENDENT_OPERATOR_CALL));
-            assert!(w1.out[0].assoc.as_known().is_some_and(|s| !s.namespaces.is_empty()));
+            // WP-191 fix round 2 MF-A: no Kiln row backs a set on these paths.
+            assert_eq!(w1.out[0].assoc, AssocSetResult::Unknown(AssocUnknown::DependentOrError));
 
             // 2. CXXOperatorCallExpr with callee_decl == None (release mode: emits Unknown).
             let mut w2 = OpWalker::new(u);
@@ -3023,7 +3106,7 @@ bool run(m::S a, m::S b) {
             assert_eq!(w2.out.len(), 1, "CXXOperatorCallExpr with no callee must not be dropped");
             assert_eq!(w2.out[0].kind, OperatorKind::Binary);
             assert_eq!(w2.out[0].callee, OperatorCallee::Unknown(CAUSE_UNRESOLVED_CALLEE));
-            assert!(w2.out[0].assoc.as_known().is_some_and(|s| !s.namespaces.is_empty()));
+            assert_eq!(w2.out[0].assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
 
             // 3. CXXRewrittenBinaryOperator with missing callee decl (release mode: emits Unknown).
             let mut w3 = OpWalker::new(u);
@@ -3043,7 +3126,7 @@ bool run(m::S a, m::S b) {
             );
             assert_eq!(w3.out[0].kind, OperatorKind::RewrittenComparison);
             assert_eq!(w3.out[0].callee, OperatorCallee::Unknown(CAUSE_UNRESOLVED_CALLEE));
-            assert!(w3.out[0].assoc.as_known().is_some_and(|s| !s.namespaces.is_empty()));
+            assert_eq!(w3.out[0].assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
 
             // Debug builds must also trip the `debug_assert!` when `check_kiln_rows` is true.
             #[cfg(debug_assertions)]

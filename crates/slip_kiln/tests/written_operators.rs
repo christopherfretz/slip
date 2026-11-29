@@ -414,9 +414,6 @@ int f(n::S a, n::S b) {
 }
 ";
     with_unit("op_binary_member", src, |u| {
-        let ns_n = find_ns(u, "n");
-        let rec_s = find_decl(u, DeclKind::CXXRecord, "S");
-
         // Existing `written_refs` still leaves out `Role::Operator`.
         assert!(!written_refs(u).iter().any(|r| r.role == Role::Operator));
 
@@ -448,9 +445,10 @@ int f(n::S a, n::S b) {
                 reversed: false,
             }
         );
-        let assoc = op.assoc.as_known().expect("known assoc set");
-        assert!(assoc.namespaces.contains(&ns_n));
-        assert!(assoc.classes.contains(&rec_s));
+        // WP-191 fix round 2 MF-A: a member `operator+` row carries no ADL
+        // set (Kiln §18.13.7) although non-member ADL ran ([over.match.oper]
+        // /3.2), so the walk's set alone is not trusted.
+        assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
 }
@@ -539,7 +537,14 @@ int f(n::S s) {
         assert_eq!(walked.len(), 3);
         for op in &walked {
             assert_eq!(op.kind, OperatorKind::Unary);
-            assert!(op.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_n)));
+            // WP-191 fix round 2 MF-A: member rows (`-`, `++`) carry no ADL
+            // set; the non-member `~` has Kiln's.
+            match op.callee {
+                OperatorCallee::Function { how: Lookup::Member, .. } => {
+                    assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+                }
+                _ => assert!(op.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_n))),
+            }
         }
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -863,7 +868,10 @@ cor::Task f(cor::Awaitable a, cor::Awaiter direct) {
 
         assert_eq!(walked[1].kind, OperatorKind::Coawait);
         assert_eq!(walked[1].callee, OperatorCallee::Builtin);
-        assert!(walked[1].assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns_cor)));
+        // WP-191 fix round 2 MF-A: Kiln records no entry for a `co_await`
+        // with no `operator co_await` (§18.13.6), although non-member lookup
+        // ran ADL on the awaitable: no Kiln set, so `Unknown(NoKilnSet)`.
+        assert_eq!(walked[1].assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
 
         assert!(check_walk_agrees_with_kiln(u).is_empty());
     });
@@ -3157,30 +3165,52 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
 
     // 4. `<` and `>` rewritten via `<=>` returning `OrdRes` each produce 2 entries
     //    per expression (primary `<=>` + secondary `<`/`>` on `OrdRes` vs `0`).
+    //    WP-191 fix round 2 MF-A: the primary is the MEMBER `Outer::operator<=>`
+    //    (Kiln's member rows carry no ADL set, §18.13.7, although non-member ADL
+    //    ran), so its set is `Unknown(NoKilnSet)` in both orders; the
+    //    non-reversed secondary is the member `OrdRes::operator<` (also
+    //    `Unknown(NoKilnSet)`), the reversed one `0 < r` the non-member
+    //    `ord_ns::operator<(int, OrdRes)`, `Known` with `ord_ns` from Kiln's row.
     for tok in ["<", ">"] {
         let ops = walked_with_text(u, src, tok);
         assert_eq!(ops.len(), 4, "expected 2x2 entries (primary + secondary) for `{tok}`");
+        let is_spaceship =
+            |d: DeclId| u.ast().decls.get(d).name().as_operator() == Some(OO::Spaceship);
         let count_primary = |want_rev: bool| {
             ops.iter()
                 .filter(|o| {
                     matches!(
                         o.callee,
-                        OperatorCallee::Function { rewritten: true, reversed, .. }
-                            if reversed == want_rev
-                    ) && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&first_base_ns))
+                        OperatorCallee::Function { decl, rewritten: true, reversed, how: Lookup::Member, .. }
+                            if reversed == want_rev && is_spaceship(decl)
+                    ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
                 })
                 .count()
         };
-        let secondary = ops
+        let secondary_known = ops
             .iter()
-            .filter(|o| o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns)))
+            .filter(|o| {
+                matches!(o.callee, OperatorCallee::Function { decl, how, .. } if how != Lookup::Member && !is_spaceship(decl))
+                    && o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ord_ns))
+            })
+            .count();
+        let secondary_member = ops
+            .iter()
+            .filter(|o| {
+                matches!(
+                    o.callee,
+                    OperatorCallee::Function { decl, how: Lookup::Member, .. } if !is_spaceship(decl)
+                ) && o.assoc == AssocSetResult::Unknown(AssocUnknown::NoKilnSet)
+            })
             .count();
         assert_eq!(count_primary(false), 1, "expected 1 non-reversed primary `<=>` for `{tok}`");
         assert_eq!(count_primary(true), 1, "expected 1 reversed primary `<=>` for `{tok}`");
-        assert_eq!(secondary, 2, "expected 2 secondary `OrdRes` comparisons for `{tok}`");
+        assert_eq!(secondary_known, 1, "expected 1 non-member secondary for `{tok}`: {ops:#?}");
+        assert_eq!(secondary_member, 1, "expected 1 member secondary for `{tok}`: {ops:#?}");
     }
 
-    // 5. `o != 5` (non-reversed) vs `5 != o` (reversed): identical assoc sets.
+    // 5. `o != 5` (non-reversed) vs `5 != o` (reversed): both select the member
+    //    `Outer::operator==` rewritten, so both sets are `Unknown(NoKilnSet)`.
     let neqs = walked_with_text(u, src, "!=");
     assert_eq!(neqs.len(), 2);
     assert!(matches!(
@@ -3191,10 +3221,9 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
         neqs[1].callee,
         OperatorCallee::Function { rewritten: true, reversed: true, .. }
     ));
-    assert_eq!(
-        sorted_assoc(neqs[0].assoc.as_known().unwrap()),
-        sorted_assoc(neqs[1].assoc.as_known().unwrap())
-    );
+    for n in &neqs {
+        assert_eq!(n.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+    }
 }
 
 #[test]
@@ -4159,4 +4188,241 @@ CI<lib::A> ci1{lib::A{}};
             "all 12 reviewer shapes must agree with Kiln (including SpecRefs), got: {mismatches:#?}"
         );
     });
+}
+
+// ===========================================================================
+// WP-191 fix round 2 (MF-A, MF-B): no walk-only `Known` set where non-member
+// ADL ran; the walk computes sets on the unconverted operands. Every source is
+// checked with `clang++-19 -std=c++20 -fsyntax-only` (its `static_assert`s
+// pass in Kiln too) and with an added namespace-scope operator that changes
+// the result type (`.build/impl-191-fr2/clang/`).
+// ===========================================================================
+
+/// Walked entries whose operator token text is `tok`, in Phase 1 (`spec ==
+/// None`) or Phase 2.
+fn walked_phase(u: &Unit<'_>, src: &str, tok: &str, phase2: bool) -> Vec<OperatorExpr> {
+    walked_with_text(u, src, tok).into_iter().filter(|o| o.spec.is_some() == phase2).collect()
+}
+
+fn known_has(o: &OperatorExpr, ns: DeclId, cls: DeclId) -> bool {
+    o.assoc.as_known().is_some_and(|a| a.namespaces.contains(&ns) && a.classes.contains(&cls))
+}
+
+const FR2_SAME: &str = "template <class T, class U> constexpr bool same = false;\n\
+                        template <class T> constexpr bool same<T, T> = true;\n";
+
+/// W1 and its variants: a non-member `operator==` whose parameters are a base
+/// `B` by value (V1), `const B` by value (V2), `B&&` (V3), and a converting
+/// constructor `B(n1::D1)` that is not a base conversion (V4). Clang: adding
+/// `n1::operator==(const D1&, const D1&)` changes the result to `int`, so `n1`
+/// and `D1` are associated in every case and phase.
+#[test]
+fn wp191_fr2_mfb_by_value_operands_unconverted_w1() {
+    let body = r"
+struct B { int v; };
+namespace n1 { struct D1 : B {}; }
+#if V == 1
+bool operator==(B, B) { return true; }
+#elif V == 2
+bool operator==(const B, const B) { return true; }
+#elif V == 3
+bool operator==(B&&, B&&) { return true; }
+#endif
+#if V == 3
+template <class T> auto pe(T) { return T{} == T{}; }
+auto r2 = n1::D1{} == n1::D1{};
+#else
+template <class T> auto pe(T x) { return x == x; }
+n1::D1 d;
+auto r2 = d == d;
+#endif
+auto r1 = pe(n1::D1{});
+static_assert(same<decltype(r1), bool> && same<decltype(r2), bool>);
+";
+    let conv = r"
+namespace n1 { struct D1 {}; }
+struct B { B(n1::D1) {} };
+bool operator==(B, B) { return true; }
+template <class T> auto pe(T x) { return x == x; }
+auto r1 = pe(n1::D1{});
+n1::D1 d;
+auto r2 = d == d;
+static_assert(same<decltype(r1), bool> && same<decltype(r2), bool>);
+";
+    for (v, text) in [(1, body), (2, body), (3, body), (4, conv)] {
+        let src = format!("#define V {v}\n{FR2_SAME}{text}");
+        with_unit(&format!("wp191_fr2_mfb_w1_v{v}"), &src, |u| {
+            let n1 = find_ns(u, "n1");
+            let d1 = find_decl(u, DeclKind::CXXRecord, "D1");
+            // Phase 1: Kiln's main row is computed on the unconverted
+            // operands; with MF-B the walk is too, so they agree on a set
+            // holding `n1` and `D1`.
+            let p1 = walked_phase(u, &src, "==", false);
+            let p1: Vec<_> =
+                p1.iter().filter(|o| matches!(o.callee, OperatorCallee::Function { .. })).collect();
+            assert_eq!(p1.len(), 1, "V{v}: one resolved Phase 1 `==`: {p1:#?}");
+            assert!(known_has(p1[0], n1, d1), "V{v} Phase 1: {:#?}", p1[0]);
+            // Phase 2 (`pe<n1::D1>`): Kiln K1 computes the SpecRef set on the
+            // converted (copied) operands for V1, V2 and V4 (`{::}`, `{B}`),
+            // which now disagrees with the walk: fail closed. V3 (`B&&`, no
+            // copy) agrees on the right set. When K1 is fixed, V1, V2 and V4
+            // become `Known` with `n1` and `D1`.
+            let p2 = walked_phase(u, &src, "==", true);
+            assert_eq!(p2.len(), 1, "V{v}: one Phase 2 `==`: {p2:#?}");
+            assert!(matches!(p2[0].callee, OperatorCallee::Function { .. }));
+            if v == 3 {
+                assert!(known_has(&p2[0], n1, d1), "V3 Phase 2: {:#?}", p2[0]);
+            } else {
+                assert_eq!(
+                    p2[0].assoc,
+                    AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
+                    "V{v} Phase 2 must fail closed against Kiln K1"
+                );
+            }
+        });
+    }
+}
+
+/// W2 and its variants: member operators taking a base `B` by value, with
+/// `==`, `<`, `+`, `<=>` and a rewritten `>` through the member `<=>`. Clang:
+/// adding `n1::operator@(const B&, const n1::D1&)` changes every result type,
+/// so non-member ADL ran; Kiln's member rows carry no set (§18.13.7), so every
+/// member entry is `Unknown(NoKilnSet)` in both phases.
+#[test]
+fn wp191_fr2_mfa_member_operators_by_value_w2() {
+    let src = format!(
+        "{FR2_SAME}{}",
+        r"
+namespace o { struct Ord { int c; }; bool operator>(Ord, int) { return true; } }
+struct B { int v;
+  bool operator==(B) const { return true; }
+  bool operator<(B) const { return true; }
+  B operator+(B) const { return *this; }
+  o::Ord operator<=>(B) const { return {0}; } };
+namespace n1 { struct D1 : B {}; }
+B b; n1::D1 d;
+auto e1 = b == d; auto l1 = b < d; auto p1 = b + d; auto s1 = b <=> d; auto g1 = b > d;
+template <class T> auto pe(B x, T y) { return x == y; }
+template <class T> auto pl(B x, T y) { return x < y; }
+template <class T> auto pp(B x, T y) { return x + y; }
+template <class T> auto ps(B x, T y) { return x <=> y; }
+template <class T> auto pg(B x, T y) { return x > y; }
+auto e2 = pe(b, d); auto l2 = pl(b, d); auto p2 = pp(b, d); auto s2 = ps(b, d); auto g2 = pg(b, d);
+static_assert(same<decltype(e1), bool> && same<decltype(e2), bool>);
+static_assert(same<decltype(s1), o::Ord> && same<decltype(g2), bool>);
+"
+    );
+    with_unit("wp191_fr2_mfa_member_operators_by_value_w2", &src, |u| {
+        let o_ns = find_ns(u, "o");
+        for phase2 in [false, true] {
+            for tok in ["==", "<", "+", "<=>", ">"] {
+                let ops: Vec<_> = walked_phase(u, &src, tok, phase2)
+                    .into_iter()
+                    .filter(|o| !matches!(o.callee, OperatorCallee::Dependent))
+                    .collect();
+                assert!(!ops.is_empty(), "`{tok}` phase2={phase2}");
+                for op in &ops {
+                    match op.callee {
+                        OperatorCallee::Function { how: Lookup::Member, .. } => assert_eq!(
+                            op.assoc,
+                            AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
+                            "member `{tok}` phase2={phase2}: {op:#?}"
+                        ),
+                        // `b > d`'s secondary `o::operator>(Ord, int)`: Kiln's
+                        // non-member row carries the set.
+                        OperatorCallee::Function { .. } => {
+                            assert!(
+                                op.assoc.as_known().is_some_and(|a| a.namespaces.contains(&o_ns))
+                            );
+                        }
+                        ref other => panic!("`{tok}` phase2={phase2}: {other:?}"),
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// W3 and its variants: `co_await` through the promise's `await_transform`
+/// (`d::Aw` -> `x::X`). V1: `x::X` is its own awaiter; V2: a non-member
+/// `x::operator co_await(X)`; V3: a member `X::operator co_await()`. Clang:
+/// adding `x::operator co_await(X&&)` changes V1's result and makes V2 and V3
+/// ambiguous, while `d::operator co_await(Aw)` changes nothing: `{x, X}` is
+/// associated, `d` is not.
+#[test]
+fn wp191_fr2_mfab_coawait_await_transform_w3() {
+    let body = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle {
+  static coroutine_handle from_address(void*) noexcept { return {}; }
+  void* address() const noexcept { return nullptr; }
+};
+}
+struct sa { bool await_ready() noexcept { return true; } template <class H> void await_suspend(H) noexcept {} void await_resume() noexcept {} };
+struct Mid { bool await_ready() { return true; } template <class H> void await_suspend(H) {} short await_resume() { return 1; } };
+namespace x { struct X { bool await_ready() { return true; } template <class H> void await_suspend(H) {} int await_resume() { return 1; }
+#if V == 3
+  Mid operator co_await() { return {}; }
+#endif
+}; }
+#if V == 2
+namespace x { Mid operator co_await(X) { return {}; } }
+#endif
+namespace d { struct Aw {}; }
+struct task { struct promise_type { task get_return_object() { return {}; } sa initial_suspend() noexcept { return {}; } sa final_suspend() noexcept { return {}; } void return_void() {} void unhandled_exception() {}
+  x::X await_transform(d::Aw) { return {}; } }; };
+#if V == 1
+#define WANT int
+#else
+#define WANT short
+#endif
+task co() { auto r = co_await d::Aw{}; static_assert(same<decltype(r), WANT>); (void)r; }
+template <class T> task cot(T t) { auto r = co_await t; static_assert(same<decltype(r), WANT>); (void)r; }
+task x2 = cot(d::Aw{});
+";
+    for v in 1..=3 {
+        let src = format!("#define V {v}\n{FR2_SAME}{body}");
+        with_unit(&format!("wp191_fr2_mfab_coawait_v{v}"), &src, |u| {
+            let x_ns = find_ns(u, "x");
+            let x_rec = find_decl(u, DeclKind::CXXRecord, "X");
+            for phase2 in [false, true] {
+                let ops: Vec<_> = walked_phase(u, &src, "co_await", phase2)
+                    .into_iter()
+                    .filter(|o| !matches!(o.callee, OperatorCallee::Dependent))
+                    .collect();
+                assert_eq!(ops.len(), 1, "V{v} phase2={phase2}: {ops:#?}");
+                let op = &ops[0];
+                match v {
+                    // No `operator co_await`: Phase 1 has no Kiln entry
+                    // (§18.13.6), Phase 2 a `SPEC_BUILTIN` row with no set
+                    // (Kiln K2); non-member lookup ran ADL, so no set.
+                    1 => {
+                        assert_eq!(op.callee, OperatorCallee::Builtin, "V1 phase2={phase2}");
+                        assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+                    }
+                    // Non-member `x::operator co_await`: Kiln's row holds the
+                    // set of the `await_transform` result, and the walk (MF-B)
+                    // agrees: `{x}`, `{X}`, not `d`.
+                    2 => {
+                        assert!(matches!(
+                            op.callee,
+                            OperatorCallee::Function { how: Lookup::Adl, .. }
+                        ));
+                        assert!(known_has(op, x_ns, x_rec), "V2 phase2={phase2}: {op:#?}");
+                        let d_ns = find_ns(u, "d");
+                        assert!(!op.assoc.as_known().unwrap().namespaces.contains(&d_ns));
+                    }
+                    // Member `X::operator co_await`: no Kiln set, ADL ran.
+                    _ => {
+                        assert!(matches!(
+                            op.callee,
+                            OperatorCallee::Function { how: Lookup::Member, .. }
+                        ));
+                        assert_eq!(op.assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+                    }
+                }
+            }
+        });
+    }
 }
