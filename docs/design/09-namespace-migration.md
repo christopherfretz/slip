@@ -1546,7 +1546,8 @@ shared #6)
 - Needs: M4-F2, M4-R3a.
 - Tests (H1b): `…-r2-local-scope-kept` (`s11`, both halves),
   `…-r2a-kept`, `…-r2b-both-move`, `…-r2c-directive`, `…-r3-two-views`,
-  `…-r3-leading-colons-kept`, `…-r3-alias-component`,
+  `…-r3-leading-colons-kept` (R3's alias component is tested by
+  M4-R4's `alias-mixed-uses-respelled`),
   `…-r4-target-stays`, `…-r4-context-stays`, `…-r4-template-id-cxx17`,
   `…-r4-unnamed-namespace-omitted`, `…-r4-inline-namespace-omitted`,
   `…-r1-readonly-user-refused`, `…-r12-crossing`, `…-keep-vote-written`,
@@ -1650,7 +1651,8 @@ shared #6)
   `operator-builtin-greedy-refused` (`r6b_builtin_enum`),
   `operator-arrival-nontemplate-kept-and-verified`,
   `operator-unknown-operand-refused`, `operator-rewritten-comparison`,
-  `udl-through-directive`, `range-for-adl-begin-split-refused`,
+  `udl-through-directive` (also needs M4-R4: U1 retargets the
+  directive), `range-for-adl-begin-split-refused`,
   `range-for-member-kept`, `rangefor_begin` (the hook stays),
   `binding-get-split-refused`, `implicit-conversion-kept`,
   `s4-assoc-namespace-not-side` (`s10`), `s4-pointer-parameter`,
@@ -1660,8 +1662,9 @@ shared #6)
   `requalify-r1-readonly-template-adl-split-refused` (the callee
   stays), `readonly-template-adl-split-refused` (an owned function
   template held by one use and parted from another),
-  `operator-dependent-uninstantiated-not-refused`,
-  `operator-udir-unknown-refused` (until the pin has Kiln WP-3722).
+  `operator-dependent-uninstantiated-not-refused` (also needs M4-V2a:
+  the residue is G-pat's), `operator-udir-unknown-refused` (verified
+  once the pin has Kiln WP-3722, which WP-191 brings).
 - Mutations: "same side" used for "namespace of an associated entity";
   an ADL call left unqualified when a non-function of its name is on
   the new chain; a built-in operator expression not examined; a
@@ -1681,7 +1684,8 @@ shared #6)
   review 2's `udir_qualified` and `udir_in_namespace` (both
   `unpaired`), `using-decl-respelled`, `using-decl-split`,
   `using-decl-captured-refused` (`s03`), `using-decl-class-scope`,
-  `alias-retargeted`, `alias-kept`, `alias-mixed-uses-respelled`,
+  `alias-retargeted`, `alias-kept`, `alias-mixed-uses-respelled` (also
+  R3's alias component),
   `alias-in-moved-block-respelled-from-root` (`s04`),
   `friend-qualified`, `friend-unqualified-redeclares`,
   `friend-hidden-moves-with-class`.
@@ -1718,7 +1722,8 @@ shared #6)
   `dependent-split-refused`, `dependent-split-context-moves-refused`,
   `dependent-adl-at-instantiation-refused`,
   `dependent-uninstantiated-witness`, `dependent-no-edit-empty-set-kept`
-  (`s08`), `dependent-operator-pattern-accepted` (`s12` (a)).
+  (`s08`), `dependent-operator-pattern-accepted` (`s12` (a); also needs
+  M4-V2a).
 - Mutations: a dependent call qualified though an instantiation found
   its callee by ADL alone; a kept dependent name refused for an empty
   found set.
