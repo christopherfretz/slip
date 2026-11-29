@@ -629,8 +629,16 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   (`[at, token.lo)` for `before`, `[token.hi, at)` for `after`) is white
   space only: spaces, tabs, form feeds, vertical tabs, line endings, line
   splices and whole comments. No token or literal lies in it; neither
-  end of it lies inside a comment, a literal or a token; and no
-  preprocessing directive lies in it or strictly contains `at`. A
+  end of it, and neither end of the bound token, lies inside a comment,
+  a literal or a token; and no preprocessing directive lies in it or
+  strictly contains `at`. Tokens are read as the lexer reads them:
+  punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
+  as `<` then `::` unless `:` or `>` follows), identifiers with their
+  universal character names, all through line splices and under both
+  trigraph readings. One cut inside a punctuator is allowed: right
+  after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
+  that closes a template argument list into two tokens (apply does not
+  parse, so it takes such a cut for that split). A
   directive is a logical line whose first token is `#`, `%:` or `??=`
   (trigraphs on), or an `import`, `export import`, `module` or
   `export module` line ([cpp.pre]). Pure `replace` groups
@@ -1541,10 +1549,43 @@ literal, a line ending or a splice lies there) the set is refused as
 a line or into a comment or literal. Runs that meet, with only spaces
 and tabs and no spelled text between them, are one run, whatever wrote
 them: the file's own text, one copy, two adjacent copies, a copy and
-the text around it, at any depth. Its insertions are written in their
-claims' `(at, side, rank)` order, and the spaces and tabs between the
-runs move after it. Runs of insertions of two files that meet are
-refused: no claim orders them.
+the text around it, at any depth. The spaces and tabs between the runs
+move after it. Its insertions keep the order they were written in,
+except within one **source gap**: insertions of one file whose offsets
+have only spaces and tabs between them in that file (the root writes
+them as one run). Each stretch of insertions of one source gap is
+written in the claims' `(at, side, rank)` order, since copies can split
+a gap and the root writes all of it in that order. Insertions of
+different gaps (insertions of two files are always of different gaps)
+meet only because the copies' layout puts them side by side, as in an
+exchange `[copy(b), copy(a)]` or a duplicate `[copy(a), copy(a)]`; each
+copy writes its own as the root of the rearranged file would, so they
+keep the copies' order. One insertion reached twice (a duplicate)
+keeps both places.
+
+*Context.* A run of insertions is written as code, on lines of its own.
+Apply lexes the post-image (and each insertion's own text, when a copy
+in it carries insertions) without its runs, under both trigraph
+readings, and refuses the set as `Invalid` when a run would land:
+
+- inside a preprocessing directive after its first byte, its
+  continuation lines included;
+- strictly inside a comment, a literal (raw string literals and
+  prefixed literals included) or a token, except right after one of a
+  punctuator's leading `>`s (Kiln's split, §4.2);
+- at the end of a comment, a literal or a directive that holds the
+  bound token of one of its `after` insertions (a `//` comment, an
+  unterminated literal, a directive at its line's end; a block comment
+  or a literal before its closer), or where that token is cannot be
+  told. The token would be commented out, quoted or in the directive,
+  and the insertion's text would not be.
+
+An `after` insertion whose bound token is before such an element, with
+the element in its gap (`int a; // c` and the insertion after the
+comment, bound to `;`), and a `before` insertion are not refused for an
+element that ends where the run lands. The bound token's place is
+known when it is in the file's own text where the run is written;
+copies and other edits between them are measured by what they write.
 
 *Lines.* Each insertion is written as three parts: the leading `[ \t]*`
 of its bound token's line (lines end at `\n`), its text, and that line's
@@ -1583,9 +1624,16 @@ does, at any depth and cut anywhere. For each run, in order:
   and may begin one.)
 
 The root path and every copy path write byte-identical post-images
-around every insertion; no shape is an exception. A shape where a copy
-could not write the root's bytes is refused (the clamp rule above).
-Apart from the directive rule above, no shape is refused for its line
+around every insertion; no shape is an exception. A copy of exactly
+the bytes it replaces (an identity copy, at any depth, cut anywhere)
+writes the same bytes as the root, or the set is refused at the root
+too, or the copy's range or offset clamps an insertion across more than
+spaces and tabs (the clamp rule above). A copy that rearranges the file
+writes what the root writes on the file rearranged: each carried
+insertion moved with its bound token, clamped to the copy's edges, in
+the order above. A shape where a copy could not write those bytes is
+refused (the clamp rule and the context rule above). Apart from the
+directive and context rules above, no shape is refused for its line
 structure.
 Every `spelled` piece (or keyed `identifier` piece) inside an
 insertion produces an `Obligation` in `Overlay.spellings` at its exact

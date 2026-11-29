@@ -3578,6 +3578,10 @@ fn fr5_tokens(s: &str) -> String {
     s.split_whitespace().collect()
 }
 
+/// An insertion of the rearranged root: `(at', side, token', pieces,
+/// order within one offset and side)`.
+type Moved = (u64, Side, (u64, u64), Vec<Piece>, (usize, u64, u32));
+
 /// The rearranged-root oracle. Replacing `[lo, hi)` of file `of` with
 /// `pieces` (literals and copies) lands as the root does on the file
 /// rewritten with the pieces' bytes, each copy's carried insertions (bound
@@ -3595,8 +3599,7 @@ fn fr5_oracle(
 ) -> Vec<u8> {
     let pre = files[of].1;
     let mut new = pre[..lo as usize].to_vec();
-    // (at', side, token', pieces, order within one offset and side)
-    let mut moved: Vec<(u64, Side, (u64, u64), Vec<Piece>, (usize, u64, u32))> = Vec::new();
+    let mut moved: Vec<Moved> = Vec::new();
     for (k, p) in pieces.iter().enumerate() {
         let o = new.len() as u64;
         match p {
@@ -3799,7 +3802,7 @@ fn fr5_rearrangement_variants() {
     // A duplicate of a range holding rank 0 and 1 `before` insertions: the
     // `#undef` (rank 0) before the `#define` (rank 1) in each copy.
     let pre = "int x = G 0;\nint y = Z 0;\n";
-    let z = fr3_find(pre, "Z");
+    let zed = fr3_find(pre, "Z");
     let inss = vec![
         ins(8, Side::Before, 0, (8, 9), lit("#undef G")),
         ins(8, Side::Before, 1, (8, 9), lit("#define G 1 +")),
@@ -3807,10 +3810,10 @@ fn fr5_rearrangement_variants() {
     ];
     let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
     let pieces = vec![fr5_cp(0, 8, 9), fr5_lit(" "), fr5_cp(0, 8, 9)];
-    let img = fr5_oracle("dup-ranks", f, 0, (z, z + 1), pieces, &inss);
+    let img = fr5_oracle("dup-ranks", f, 0, (zed, zed + 1), pieces, &inss);
     fr5_clang_e("dup-ranks", &img, &["-std=c++20"], "int y = 1 + 1 + 0 ;");
     let pieces = vec![fr5_cp(0, 8, 9), fr5_cp(0, 8, 9)];
-    fr4_refused("dup-ranks-adjacent", f, vec![rep(z, z + 1, pieces)], inss, 0, FR5_CODE);
+    fr4_refused("dup-ranks-adjacent", f, vec![rep(zed, zed + 1, pieces)], inss, 0, FR5_CODE);
     // Copies out of order with a splice between: in a literal, and in the
     // source.
     let pre = "int v = A B 0;\n";
@@ -4118,7 +4121,7 @@ fn fr5_comment_before_a_hash_and_line_start_shapes() {
             &[ie],
             &[fr3_nest(0, &[(0, pre.len() as u64 - 1)]), fr3_nest(0, &[(0, 7)])],
         );
-        assert_eq!(String::from_utf8_lossy(&root), pre.replacen("#", "int s = 0;\n#", 1));
+        assert_eq!(String::from_utf8_lossy(&root), pre.replacen('#', "int s = 0;\n#", 1));
         fr3_clang(name, &[("a.cc", &root), ("h.h", b"#define G 1\n")], &["-std=c++20"]);
     }
 }

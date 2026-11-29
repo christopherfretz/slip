@@ -280,12 +280,12 @@ impl Expansion {
         let (gap_lo, gap_hi) = (self.marks[a_close].0, self.marks[b].0);
         let moved = (gap_hi - gap_lo) as u64;
         let e = self.marks[b_close].0;
-        let mut i = 0;
-        while i < items.len() {
-            let key = (items[i].file, items[i].gap);
-            let j = i + items[i..].iter().take_while(|it| (it.file, it.gap) == key).count();
-            items[i..j].sort_by_key(|it| it.node);
-            i = j;
+        let mut from = 0;
+        while from < items.len() {
+            let key = (items[from].file, items[from].gap);
+            let to = from + items[from..].iter().take_while(|it| (it.file, it.gap) == key).count();
+            items[from..to].sort_by_key(|it| it.node);
+            from = to;
         }
         let sp_lo = self.spells.partition_point(|l| l.0 < s as u64);
         let sp_hi = self.spells.partition_point(|l| l.0 < e as u64);
@@ -968,7 +968,7 @@ impl Own {
         }
         match self.stretches.last_mut() {
             Some(last) if last.1 == lo && last.2 + (last.1 - last.0) == self.skeleton => {
-                last.1 = hi
+                last.1 = hi;
             }
             _ => self.stretches.push((lo, hi, self.skeleton)),
         }
@@ -1458,7 +1458,7 @@ fn quoted_end(bytes: &[u8], i: usize, trigraphs: bool) -> usize {
         };
         j = match c {
             b'\\' => match pchar(bytes, next, trigraphs) {
-                Some((e, after)) if !matches!(e, b'\n' | b'\r') => after,
+                Some((escaped, after)) if !matches!(escaped, b'\n' | b'\r') => after,
                 _ => next,
             },
             b'\n' | b'\r' => return at,
