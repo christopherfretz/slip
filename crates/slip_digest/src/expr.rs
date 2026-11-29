@@ -425,6 +425,7 @@ fn write_node(
         return;
     };
     s.mark(NodeRef::Expr(e));
+    w.record_reach(e);
     // A name expression this stream keeps (`operands::mark`, the ledger's
     // L3), a back-reference to one too.
     crate::operands::mark(w, e);
@@ -1028,6 +1029,7 @@ mod tests {
                 detail: Detail::All,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             STACK_LOW.with(|l| l.set(usize::MAX));

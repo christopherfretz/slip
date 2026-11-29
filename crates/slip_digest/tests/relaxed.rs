@@ -31,6 +31,7 @@ fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
         detail,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     }
 }

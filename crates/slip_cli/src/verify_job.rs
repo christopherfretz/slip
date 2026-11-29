@@ -440,6 +440,7 @@ fn post_walk(
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                         owned_lists: false,
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
@@ -598,6 +599,7 @@ fn overlay_walk<'o>(
                         detail,
                         names: false,
                         rule_use: !rules.is_empty(),
+                        reach_net: false,
                         owned_lists: false,
                     };
                     let output = match tables {
@@ -807,6 +809,7 @@ fn pre_image(
         detail: Detail::Groups(g),
         names: false,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     let sites_on = sites_enabled_for_edits(edits);

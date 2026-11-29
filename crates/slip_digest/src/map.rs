@@ -88,6 +88,7 @@ pub fn map_unit_owned(
                 detail: Detail::None,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: true,
             };
             digest(input, &options)

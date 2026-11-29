@@ -72,8 +72,8 @@ use crate::kiln::ast::names::{DeclNameKind as NameKind, DeclNameView};
 use crate::kiln::ast::templates::SpecKind;
 use crate::kiln::ast::types::{Nns, TemplateName, TypeView};
 use crate::kiln::ast::written_refs::{
-    QualLink, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, WrittenRef as Entry, WrittenRefId,
-    WrittenRefs,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED,
+    WrittenRef as Entry, WrittenRefId, WrittenRefs,
 };
 use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
@@ -84,8 +84,10 @@ pub use crate::written_assoc::{
     AssocSet, AssocSetResult, AssocUnknown, associated_set, associated_set_of_types,
 };
 pub use crate::written_ops::{
-    CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW,
-    CAUSE_UNRESOLVED_CALLEE, OperatorCallee, OperatorExpr, OperatorKind, operator_exprs,
+    CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_KILN_WALK_DISAGREEMENT, CAUSE_NO_EXTENT,
+    CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW, CAUSE_UNPLACEABLE_KILN_ROW,
+    CAUSE_UNRESOLVED_CALLEE, CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_SPEC_ROW, OperatorCallee,
+    OperatorExpr, OperatorKind, operator_exprs,
 };
 
 /// The syntactic role of a written name: Kiln's `RefRole`
@@ -289,13 +291,14 @@ pub struct DetailedRef {
     /// For `Adl` and `Both` entries that carry a Kiln ADL set (Kiln §18.7.4),
     /// the associated namespaces, classes, and enumerations copied from Kiln.
     ///
-    /// **Known limit before Kiln WP-3730 (pin `040bc36bf`):** this is Kiln's
+    /// **Known limit before Kiln WP-3730 (pin `fd3b10ed0`):** this is Kiln's
     /// recorded `AdlSet`, which is too small under Kiln WP-3730 (fixed in Kiln
     /// `e9d3c680`, not yet in Slip's pin) when a class is first added as an
     /// enclosing class, base class, member enum's class, or template-template
-    /// argument's class before being reached as a type. Consumers MUST use the
-    /// walk's associated set ([`OperatorExpr::assoc`] / [`associated_set`])
-    /// instead of `DetailedRef::adl` until Slip's Kiln pin holds WP-3730.
+    /// argument's class before being reached as a type. Consumers MUST use
+    /// [`OperatorExpr::assoc`] (which cross-checks Kiln's set against Slip's
+    /// walk and fails closed on disagreement) or [`associated_set`] instead of
+    /// `DetailedRef::adl` until Slip's Kiln pin holds WP-3730.
     pub adl: Option<AssocSet>,
     /// The closing `]` or `)` location for `Role::Operator` subscript or call
     /// operators (Kiln §18.13).
@@ -471,12 +474,28 @@ fn written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<WrittenRef> {
     out
 }
 
+/// Whether `e` is a well-formed Kiln built-in operator entry (`REF_BUILTIN`,
+/// `how == Lookup::Builtin`, `role == Role::Operator`, no entity; Kiln WP-3701,
+/// `spec/ast.md` §18.13).
+pub(crate) fn is_builtin_operator_entry(e: &Entry) -> bool {
+    e.entity.is_none()
+        && e.found.is_none()
+        && e.role == Role::Operator
+        && e.how == Lookup::Builtin
+        && (e.flags & REF_BUILTIN != 0)
+        && (e.flags & (REF_DEPENDENT | REF_UNRESOLVED) == 0)
+}
+
 /// The entries of `table` that have a referent, deduplicated, in the
 /// table's order; `shadow` says whether a declaration is a using-shadow.
 fn refs_of(table: &WrittenRefs, shadow: impl Fn(DeclId) -> bool) -> Vec<WrittenRef> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (id, e) in table.iter() {
+        if e.flags & REF_BUILTIN != 0 {
+            // Built-in candidates carry no entity (WP-191 item 2, Kiln WP-3701).
+            continue;
+        }
         let Some(referent) = e.entity else { continue };
         if left_out(e.role) {
             continue;
@@ -505,6 +524,10 @@ fn all_written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<DetailedRef> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for (id, e) in table.iter() {
+        if e.flags & REF_BUILTIN != 0 {
+            // Built-in candidates carry no entity (WP-191 item 2, Kiln WP-3701).
+            continue;
+        }
         let Some(referent) = e.entity else { continue };
         if !seen.insert((e.role, span_key(e.range), referent)) {
             continue;
@@ -577,7 +600,7 @@ pub(crate) fn found_scope_of(
 
 /// Classifies the scope in which `decl` (`entry.found.unwrap_or(referent)`)
 /// was found under lookup mode `how`.
-fn scope_of_decl(
+pub(super) fn scope_of_decl(
     ast: &Ast,
     decl: DeclId,
     how: Lookup,
@@ -631,6 +654,14 @@ fn scope_of_decl(
                 return scope_of_ctx(ast, ast.decls.get(enum_decl).ctx());
             }
             return FoundScope::Local(LocalScope::Enumeration);
+        }
+        DeclKind::Label => {
+            if let Some(c) = node.ctx()
+                && ast.call_op_lambda(c).is_some()
+            {
+                return FoundScope::Local(LocalScope::Lambda);
+            }
+            return FoundScope::Local(LocalScope::Block);
         }
         DeclKind::Var | DeclKind::Function
             if node.misc().local_extern() && how != Lookup::Qualified =>
@@ -773,7 +804,17 @@ fn dependents_of_filtered(table: &WrittenRefs, skip: impl Fn(Role) -> bool) -> V
         if e.entity.is_some() || skip(e.role) {
             continue;
         }
-        let unresolved = e.flags & REF_UNRESOLVED != 0;
+        // Kiln WP-3701 (`REF_BUILTIN`): a built-in operator candidate on a
+        // class or enumeration operand has no entity (`how == Builtin`) and is
+        // not a dependent or unresolved name (WP-191 item 2, WP-176 SF2).
+        if is_builtin_operator_entry(e) {
+            continue;
+        }
+        // Fail closed on any entity-less entry that is neither `REF_DEPENDENT`
+        // nor a well-formed `REF_BUILTIN` (e.g. a malformed `REF_BUILTIN` or an
+        // unmapped flag): classify as `unresolved: true`, never silently treat
+        // as a normal dependent name or crash.
+        let unresolved = (e.flags & REF_UNRESOLVED != 0) || (e.flags & REF_DEPENDENT == 0);
         if !seen.insert((e.role, span_key(e.range), unresolved)) {
             continue;
         }
@@ -1255,5 +1296,49 @@ mod tests {
                 (50, 40, false, false)
             ]
         );
+    }
+
+    // WP-191 item 2 (`REF_BUILTIN = 64`) & WP-176 SF2 (`all_dependent_names`):
+    // a well-formed `REF_BUILTIN` operator entry makes no entity and is
+    // excluded from both `refs_of` and `dependents_of_filtered` (including
+    // `all_dependent_names`). Any unplaceable entity-less entry (malformed
+    // `REF_BUILTIN` or missing `REF_DEPENDENT`) never panics and fails closed
+    // with `unresolved == true`.
+    #[test]
+    fn wp191_ref_builtin_excluded_and_unplaceable_fails_closed() {
+        let n = RefQualifier::NONE;
+        let mut good_builtin = entry(10, None, Role::Operator, n);
+        good_builtin.flags = REF_BUILTIN;
+        good_builtin.how = RefLookup::Builtin;
+
+        // Malformed: `REF_BUILTIN` on non-operator role.
+        let mut bad_role_builtin = entry(20, None, Role::Expr, n);
+        bad_role_builtin.flags = REF_BUILTIN;
+        bad_role_builtin.how = RefLookup::Builtin;
+
+        // Malformed: `REF_BUILTIN` with non-Builtin `how`.
+        let mut bad_how_builtin = entry(30, None, Role::Operator, n);
+        bad_how_builtin.flags = REF_BUILTIN;
+        bad_how_builtin.how = RefLookup::Adl;
+
+        // Unplaceable: no entity and neither `REF_DEPENDENT` nor `REF_BUILTIN`.
+        let mut unplaceable = entry(40, None, Role::Expr, n);
+        unplaceable.flags = 0;
+
+        let t = table(&[good_builtin, bad_role_builtin, bad_how_builtin, unplaceable]);
+        assert!(refs_of(&t, |_| false).is_empty(), "entity-less entries make no written refs");
+
+        // `all_dependent_names` (`skip = |_| false`) must exclude the
+        // well-formed `REF_BUILTIN` and fail closed (`unresolved = true`) on
+        // every malformed / unplaceable entry.
+        let all_deps: Vec<(u32, Role, bool)> = dependents_of_filtered(&t, |_| false)
+            .iter()
+            .map(|d| (d.name.lo.to_raw(), d.role, d.unresolved))
+            .collect();
+        assert_eq!(
+            all_deps,
+            [(20, Role::Expr, true), (30, Role::Operator, true), (40, Role::Expr, true)]
+        );
+        assert!(!left_out(Role::Label));
     }
 }
