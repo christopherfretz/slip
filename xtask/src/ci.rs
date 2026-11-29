@@ -13,7 +13,8 @@
 //!
 //! ```text
 //! ==> <name>
-//! <name>: ok (<seconds>s)        seconds with one decimal
+//! <name>: ok (<seconds>s)                                          seconds with one decimal
+//! <name>: ok (<seconds>s; <n> binaries, longest <name> <seconds>s) for `test` and `kiln`
 //! <name>: FAILED
 //! ci: ok | ci: FAILED (<step>, <step>)
 //! ```
@@ -27,11 +28,13 @@
 //! step runs and the gate fails.
 
 use crate::lint;
+use crate::test_runner::{self, WorkspaceMeta};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, ExitCode};
-use std::time::Instant;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, Instant};
 
 /// The crates that link Kiln, which the `kiln` step checks (the same list
 /// the `kiln-boundary` lint enforces).
@@ -118,15 +121,32 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> b
         let _ = writeln!(out, "==> {name}");
         let _ = out.flush();
         let start = Instant::now();
-        let ok = run_step(name, root, cargo, out);
-        if ok {
-            let _ = writeln!(out, "{name}: ok ({:.1}s)", start.elapsed().as_secs_f64());
+        let outcome = run_step(name, root, cargo, out);
+        if outcome.ok {
+            let secs = start.elapsed().as_secs_f64();
+            match outcome.test_stats {
+                Some((count, Some((longest_name, longest_dur)))) => {
+                    let word = if count == 1 { "binary" } else { "binaries" };
+                    let _ = writeln!(
+                        out,
+                        "{name}: ok ({secs:.1}s; {count} {word}, longest {longest_name} {:.1}s)",
+                        longest_dur.as_secs_f64()
+                    );
+                }
+                Some((count, None)) => {
+                    let word = if count == 1 { "binary" } else { "binaries" };
+                    let _ = writeln!(out, "{name}: ok ({secs:.1}s; {count} {word})");
+                }
+                None => {
+                    let _ = writeln!(out, "{name}: ok ({secs:.1}s)");
+                }
+            }
         } else {
             let _ = writeln!(out, "{name}: FAILED");
             failed.push(name);
         }
         let _ = out.flush();
-        if !ok && !opts.keep_going {
+        if !outcome.ok && !opts.keep_going {
             break;
         }
     }
@@ -139,11 +159,26 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> b
     failed.is_empty()
 }
 
-fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> bool {
+struct StepOutcome {
+    ok: bool,
+    test_stats: Option<(usize, Option<(String, Duration)>)>,
+}
+
+impl StepOutcome {
+    fn plain(ok: bool) -> Self {
+        Self { ok, test_stats: None }
+    }
+
+    fn failed() -> Self {
+        Self { ok: false, test_stats: None }
+    }
+}
+
+fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> StepOutcome {
     let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
     match name {
-        "lint" => match lint::run(root) {
+        "lint" => StepOutcome::plain(match lint::run(root) {
             Ok(v) => {
                 for v in &v {
                     let _ = writeln!(out, "{v}");
@@ -154,21 +189,28 @@ fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> bool
                 let _ = writeln!(out, "lint: {e}");
                 false
             }
-        },
-        "fmt" => cargo_ok(cargo, root, &["fmt", "--all", "--check"], out),
+        }),
+        "fmt" => StepOutcome::plain(cargo_ok(cargo, root, &["fmt", "--all", "--check"], out)),
         // Without `-p`, cargo uses the workspace's default members: the
         // crates that do not link Kiln. The `kiln` step runs the same clippy
         // over `KILN_CRATES` (including `slip_cli`).
-        "clippy" => cargo_ok(cargo, root, &[&["clippy"][..], &clippy_tail].concat(), out),
-        "test" => cargo_ok(cargo, root, &["test"], out),
+        "clippy" => StepOutcome::plain(cargo_ok(
+            cargo,
+            root,
+            &[&["clippy"][..], &clippy_tail].concat(),
+            out,
+        )),
+        "test" => run_test_step(root, cargo, &[], out),
         "kiln" => {
             let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-            let test = [&["test"][..], &kiln_packages].concat();
-            cargo_ok(cargo, root, &clippy, out) && cargo_ok(cargo, root, &test, out)
+            if !cargo_ok(cargo, root, &clippy, out) {
+                return StepOutcome::failed();
+            }
+            run_test_step(root, cargo, &kiln_packages, out)
         }
         // spec/harness.md §2: `cargo xtask transform` over the tests of
         // `tests/transform/`, and today's line while there are none.
-        "transform" => match crate::transform::discover(root) {
+        "transform" => StepOutcome::plain(match crate::transform::discover(root) {
             Ok(tests) if tests.is_empty() => {
                 let _ = writeln!(out, "transform: no transform tests yet (spec/harness.md §6)");
                 true
@@ -178,9 +220,82 @@ fn run_step(name: &str, root: &Path, cargo: &OsStr, out: &mut dyn Write) -> bool
                 let _ = writeln!(out, "transform: {e}");
                 false
             }
-        },
+        }),
         _ => unreachable!("parse_args admits only the steps of STEPS, not `{name}`"),
     }
+}
+
+/// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
+/// runs the collected executables concurrently, writes `<target>/slip-ci-times.json`,
+/// and runs doc tests via `cargo test --doc`.
+fn run_test_step(
+    root: &Path,
+    cargo: &OsStr,
+    pkg_args: &[&str],
+    out: &mut dyn Write,
+) -> StepOutcome {
+    let build_args =
+        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], pkg_args].concat();
+    let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, out) else {
+        return StepOutcome::failed();
+    };
+
+    let parsed = test_runner::parse_cargo_messages(&json_stdout);
+    let meta = if parsed.tests.is_empty() {
+        WorkspaceMeta::default()
+    } else {
+        query_metadata(cargo, root).unwrap_or_default()
+    };
+
+    let target_dir = meta
+        .target_directory
+        .clone()
+        .or_else(|| {
+            std::env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()).map(PathBuf::from)
+        })
+        .unwrap_or_else(|| root.join("target"));
+    let times_path = target_dir.join(test_runner::TIMES_FILE);
+
+    let mut specs =
+        test_runner::build_specs(&parsed, &meta, cargo, root, &target_dir, &PAIR_TEST_VARS);
+    let prev_times = test_runner::load_times(&times_path);
+    test_runner::order_longest_first(&mut specs, &prev_times);
+
+    let makeflags = std::env::var("MAKEFLAGS").ok();
+    let (pool, max_parallel) = test_runner::resolve_pool(makeflags.as_deref());
+    let runner = test_runner::resolve_runner(&|name| std::env::var_os(name));
+    let summary = test_runner::run_binaries(specs, &pool, max_parallel, runner.as_deref(), out);
+
+    if !summary.results.is_empty() && target_dir.is_dir() {
+        let updates: BTreeMap<String, f64> = summary
+            .results
+            .iter()
+            .map(|r| (r.timing_key.clone(), r.duration.as_secs_f64()))
+            .collect();
+        test_runner::save_times(&times_path, &updates);
+    }
+
+    let doc_args = [&["test", "--doc"][..], pkg_args].concat();
+    let doc_ok = cargo_ok(cargo, root, &doc_args, out);
+    if !doc_ok {
+        let _ = writeln!(out, "error: doc tests failed");
+        let _ = out.flush();
+    }
+
+    StepOutcome {
+        ok: summary.ok && doc_ok,
+        test_stats: Some((summary.binaries_run, summary.longest)),
+    }
+}
+
+fn query_metadata(cargo: &OsStr, root: &Path) -> Option<WorkspaceMeta> {
+    let mut cmd = cargo_command(cargo, root, &["metadata", "--no-deps", "--format-version", "1"]);
+    let output = cmd.output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    test_runner::parse_metadata(&text)
 }
 
 /// The variable that makes the script tests write their `expect.txt`
@@ -205,8 +320,7 @@ pub fn bless_refusal(value: Option<&OsStr>) -> Option<String> {
 const PAIR_TEST_VARS: [&str; 4] =
     ["SLIP_DIGEST_ONLY", "SLIP_TEST_THREADS", "SLIP_DIGEST_DERIVED", "SLIP_DIGEST_TIMES"];
 
-fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
-    let _ = out.flush();
+fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     // A setting of the digest's pair tests left in the shell is never the
     // gate's (spec/harness.md §6.1, spec/landed/harness/WP-047.md): a
     // narrowed run, a pool size, the report of unnamed derived units, the
@@ -216,6 +330,12 @@ fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> b
     for var in PAIR_TEST_VARS {
         cmd.env_remove(var);
     }
+    cmd
+}
+
+fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
+    let _ = out.flush();
+    let mut cmd = cargo_command(cargo, root, args);
     match cmd.status() {
         Ok(status) => status.success(),
         Err(e) => {
@@ -224,6 +344,43 @@ fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> b
             false
         }
     }
+}
+
+/// Runs `cargo` with inherited stderr (so compiler progress and rendered
+/// diagnostics stream normally) and captures stdout, returning `Some(stdout)`
+/// only on exit status 0.
+fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> Option<String> {
+    let _ = out.flush();
+    let mut cmd = cargo_command(cargo, root, args);
+    cmd.stdout(Stdio::piped()).stderr(Stdio::inherit());
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ =
+                writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            return None;
+        }
+    };
+    let mut buf = Vec::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let _ = stdout.read_to_end(&mut buf);
+    }
+    let status = match child.wait() {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = writeln!(
+                out,
+                "cannot wait for `{} {}`: {e}",
+                cargo.to_string_lossy(),
+                args.join(" ")
+            );
+            return None;
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// `cargo xtask ci …`.

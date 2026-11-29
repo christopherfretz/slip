@@ -50,20 +50,42 @@ fn run_binary(a: &[&str], fail: &str, tag: &str) -> (Option<i32>, String, String
     (out.status.code(), String::from_utf8(out.stdout).unwrap(), log)
 }
 
-/// The output lines with the seconds of `ok (…s)` replaced by `T`, after
-/// checking they have one decimal.
+/// The output lines with the seconds of `ok (…s)` or
+/// `ok (…s; N binaries[, longest <name> …s])` replaced by `T`, after checking
+/// every duration has one decimal.
 fn normalise(out: &str) -> Vec<String> {
     out.lines()
         .map(|l| match l.split_once(": ok (") {
-            Some((name, secs)) => {
-                let secs = secs.strip_suffix("s)").unwrap_or_else(|| panic!("{l}"));
-                let (whole, frac) = secs.split_once('.').unwrap_or_else(|| panic!("{l}"));
-                assert!(whole.parse::<u64>().is_ok() && frac.len() == 1, "{l}");
-                format!("{name}: ok (Ts)")
+            Some((name, rest)) => {
+                let inner = rest.strip_suffix(')').unwrap_or_else(|| panic!("{l}"));
+                let (secs_part, tail) = match inner.split_once("; ") {
+                    Some((s, t)) => (s, Some(t)),
+                    None => (inner, None),
+                };
+                check_one_decimal(secs_part, l);
+                match tail {
+                    None => format!("{name}: ok (Ts)"),
+                    Some(t) => {
+                        if let Some((prefix, longest_secs)) = t.rsplit_once(' ')
+                            && prefix.contains(", longest ")
+                        {
+                            check_one_decimal(longest_secs, l);
+                            format!("{name}: ok (Ts; {prefix} Ts)")
+                        } else {
+                            format!("{name}: ok (Ts; {t})")
+                        }
+                    }
+                }
             }
             None => l.to_owned(),
         })
         .collect()
+}
+
+fn check_one_decimal(secs: &str, line: &str) {
+    let secs = secs.strip_suffix('s').unwrap_or_else(|| panic!("{line}"));
+    let (whole, frac) = secs.split_once('.').unwrap_or_else(|| panic!("{line}"));
+    assert!(whole.parse::<u64>().is_ok() && frac.len() == 1, "{line}");
 }
 
 // §2: step selection.
@@ -106,11 +128,33 @@ fn s2_binary_runs_cargo_steps() {
             "==> clippy",
             "clippy: ok (Ts)",
             "==> test",
-            "test: ok (Ts)",
+            "test: ok (Ts; 0 binaries)",
             "ci: ok"
         ]
     );
-    assert_eq!(log, "fmt --all --check\nclippy --all-targets -- -D warnings\ntest\n");
+    assert_eq!(
+        log,
+        "fmt --all --check\n\
+         clippy --all-targets -- -D warnings\n\
+         test --no-run --message-format=json-render-diagnostics\n\
+         test --doc\n"
+    );
+}
+
+// WP-206 (Mutation 4 kill): doc tests are invoked and a failing `test --doc`
+// fails the step even when all test binaries pass.
+#[test]
+fn wp206_doc_tests_are_run_and_failure_fails_step() {
+    let (code, out, log) = run_binary(&["--step", "test"], "--doc", "doctest-fail");
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        log,
+        "test --no-run --message-format=json-render-diagnostics\n\
+         test --doc\n"
+    );
+    assert!(out.contains("error: doc tests failed"), "{out}");
+    assert!(out.contains("test: FAILED"), "{out}");
+    assert!(out.contains("ci: FAILED (test)"), "{out}");
 }
 
 // §2: a failing step stops the gate and the exit status is 1.
@@ -141,7 +185,7 @@ fn s2_keep_going() {
             "==> fmt",
             "fmt: FAILED",
             "==> test",
-            "test: ok (Ts)",
+            "test: ok (Ts; 0 binaries)",
             "==> transform",
             "transform: ok (Ts)",
             "ci: FAILED (fmt)",
@@ -185,9 +229,9 @@ fn s2_full_gate_order() {
             "==> clippy",
             "clippy: ok (Ts)",
             "==> test",
-            "test: ok (Ts)",
+            "test: ok (Ts; 0 binaries)",
             "==> kiln",
-            "kiln: ok (Ts)",
+            "kiln: ok (Ts; 0 binaries)",
             "==> transform",
             "transform: no transform tests yet (spec/harness.md §6)",
             "transform: ok (Ts)",
@@ -198,8 +242,13 @@ fn s2_full_gate_order() {
     assert_eq!(
         std::fs::read_to_string(&log).unwrap(),
         format!(
-            "fmt --all --check\nclippy --all-targets -- -D warnings\ntest\n\
-             clippy {k} --all-targets -- -D warnings\ntest {k}\n"
+            "fmt --all --check\n\
+             clippy --all-targets -- -D warnings\n\
+             test --no-run --message-format=json-render-diagnostics\n\
+             test --doc\n\
+             clippy {k} --all-targets -- -D warnings\n\
+             test --no-run --message-format=json-render-diagnostics {k}\n\
+             test --doc {k}\n"
         )
     );
 }
