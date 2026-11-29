@@ -261,7 +261,12 @@ impl Tree {
     fn include_overlay(&self, extra: &[OverlayFile]) -> Overlay {
         let file = |rel: &str, post: &str| {
             let pre = std::fs::read(self.subject.join(rel)).unwrap();
-            OverlayFile { path: self.path(rel), pre: content(&pre), post: content(post.as_bytes()) }
+            OverlayFile {
+                path: self.path(rel),
+                pre: content(&pre),
+                post: content(post.as_bytes()),
+                spans: Vec::new(),
+            }
         };
         let mut files = vec![file("c.cpp", C_POST), file("v.h", V_POST)];
         files.extend_from_slice(extra);
@@ -324,7 +329,12 @@ impl Tree {
 
     /// An overlay entry for `rel`: `pre` and `post` bytes.
     fn entry(&self, rel: &str, pre: &[u8], post: &[u8]) -> OverlayFile {
-        OverlayFile { path: self.path(rel), pre: content(pre), post: content(post) }
+        OverlayFile {
+            path: self.path(rel),
+            pre: content(pre),
+            post: content(post),
+            spans: Vec::new(),
+        }
     }
 
     /// The subject's files as they are now.
@@ -806,10 +816,16 @@ fn interface_loads_only_what_the_observer_reads() {
             path: tree.path(&format!("gen/f{i:05}.h")),
             pre: content(b"x"),
             post: content(format!("int g{i};\n").as_bytes()),
+            spans: Vec::new(),
         })
         .collect();
     // `w.h` overlaid with its own bytes: the third file read.
-    extra.push(OverlayFile { path: tree.path("w.h"), pre: content(&w), post: content(&w) });
+    extra.push(OverlayFile {
+        path: tree.path("w.h"),
+        pre: content(&w),
+        post: content(&w),
+        spans: Vec::new(),
+    });
     let overlay = tree.include_overlay(&extra);
     assert_eq!(overlay.files.len(), 10_000);
     let ovly = tree.put_overlay(&overlay, &[C_POST.as_bytes(), V_POST.as_bytes(), &w]);

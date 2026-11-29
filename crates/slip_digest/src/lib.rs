@@ -243,6 +243,7 @@ pub mod query;
 pub mod records;
 mod refs;
 pub mod relax;
+pub mod relax_str;
 mod rule_use;
 pub mod spelling;
 mod stmt;
@@ -265,9 +266,10 @@ pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{Class, ReadOnly, ReadOnlyFiles};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
-    RelaxedUnit, SetElem, SetSiteData, SiteDecision, SiteKind, SitePredicate, StringSiteData,
-    encode_marked_content, encode_sel,
+    RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
+    StringSiteData, encode_marked_content, encode_sel,
 };
+pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
 pub use rule_use::{Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 

@@ -9,14 +9,18 @@
 
 use slip_digest::{
     Candidate, CandidateKind, Detail, Input, MarkedPart, Options, Output, ReadOnly, Relax,
-    RelaxMissing, RelaxTables, SetElem, SetSiteData, SiteDecision, SiteKind, StringSiteData,
+    RelaxMissing, RelaxTables, SetElemMeta, SetSiteData, SiteDecision, SiteKind, StringSiteData,
     digest, digest_relaxed, encode_marked_content, encode_sel,
 };
 use slip_kiln::snippet::{Extra, Snippet, parse, parse_with_tables};
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
-use slip_model::relaxed::{frame_digest, relaxed_digest};
+use slip_model::relaxed::{frame_digest, relaxed_digest, set_payload_digest_checked};
 use slip_model::wire::Encoder;
+
+fn dummy_meta(c: &Candidate<'_>) -> Vec<SetElemMeta> {
+    c.encoded_refs.iter().map(|_| SetElemMeta { key: None, scoped: 2 }).collect()
+}
 
 fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
     Options {
@@ -121,7 +125,7 @@ fn strict_digests_and_counters_unchanged_with_relax_on() {
                     keep: false,
                     rows: 1,
                     hider: false,
-                    elems: Vec::new(),
+                    elem_meta: dummy_meta(c),
                     sel_rows: vec![b"row-a".to_vec()],
                 })
             } else {
@@ -170,7 +174,7 @@ fn unresolved_lookup_and_oper_lookups_splice_matches_across_set_change() {
                 keep: false,
                 rows: 1,
                 hider: false,
-                elems: vec![SetElem { ref_bytes: b"r".to_vec(), key: None, scoped: 2 }],
+                elem_meta: dummy_meta(c),
                 sel_rows: vec![b"same-sel".to_vec()],
             })
         }
@@ -224,7 +228,7 @@ fn fact_list_empty_to_nonempty_splices_equal_list_prime() {
             keep: false,
             rows: 1,
             hider: false,
-            elems: Vec::new(),
+            elem_meta: dummy_meta(c),
             sel_rows: vec![b"sel".to_vec()],
         }),
         _ => SiteDecision::NotSite,
@@ -370,7 +374,10 @@ fn site_byte_is_present_at_every_candidate_and_prevents_ambiguity() {
                     seen.set(n + 1);
                     if n == 1 {
                         *g_bytes.borrow_mut() = c.strict_payload.to_vec();
-                        return SiteDecision::Set(SetSiteData::default());
+                        return SiteDecision::Set(SetSiteData {
+                            elem_meta: dummy_meta(c),
+                            ..SetSiteData::default()
+                        });
                     }
                 }
                 SiteDecision::NotSite
@@ -452,7 +459,7 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
     let elem_ty = Digest([0x11; 32]);
     let admit_everything = |c: &Candidate<'_>| {
         if c.kind.is_set() {
-            SiteDecision::Set(SetSiteData::default())
+            SiteDecision::Set(SetSiteData { elem_meta: dummy_meta(c), ..SetSiteData::default() })
         } else {
             SiteDecision::String(StringSiteData {
                 kind_tag: 0,
@@ -553,7 +560,7 @@ fn detail_none_returns_no_relaxed_unit() {
     let opts = default_opts(&rules, Detail::None);
     let admit = |c: &Candidate<'_>| {
         if c.kind.is_set() {
-            SiteDecision::Set(SetSiteData::default())
+            SiteDecision::Set(SetSiteData { elem_meta: dummy_meta(c), ..SetSiteData::default() })
         } else {
             SiteDecision::NotSite
         }
@@ -599,7 +606,10 @@ fn m2_list_prime_zero_byte_before_non_site_fact() {
                     return SiteDecision::NotSite;
                 }
                 *g_bytes.borrow_mut() = c.strict_payload.to_vec();
-                return SiteDecision::Set(SetSiteData::default());
+                return SiteDecision::Set(SetSiteData {
+                    elem_meta: dummy_meta(c),
+                    ..SetSiteData::default()
+                });
             }
             SiteDecision::NotSite
         };
@@ -695,6 +705,7 @@ fn m3_undue_list_writes_count_zero_for_non_site_found_and_oper() {
                     seen.set(n + 1);
                     if n == 1 {
                         return SiteDecision::Set(SetSiteData {
+                            elem_meta: dummy_meta(c),
                             sel_rows: vec![b"s".to_vec()],
                             ..SetSiteData::default()
                         });
@@ -749,6 +760,7 @@ fn m3_undue_list_writes_count_zero_for_non_site_found_and_oper() {
             let pred = |c: &Candidate<'_>| {
                 if c.kind == CandidateKind::FactFound {
                     SiteDecision::Set(SetSiteData {
+                        elem_meta: dummy_meta(c),
                         sel_rows: vec![b"op".to_vec()],
                         ..SetSiteData::default()
                     })
@@ -908,6 +920,7 @@ fn m5_sel_encodes_per_site_row_count() {
                     let i = idx.get();
                     idx.set(i + 1);
                     return SiteDecision::Set(SetSiteData {
+                        elem_meta: dummy_meta(c),
                         sel_rows: per_site[i].clone(),
                         ..SetSiteData::default()
                     });
@@ -981,4 +994,153 @@ fn relax_tables_from_unit_checks_written_and_pp_record() {
     }
     let _ = std::fs::remove_file(&main_path);
     let _ = std::fs::remove_dir(&dir);
+}
+
+/// **WP-187 Merge S1** (kills mutant A3: `encode_marked_content`'s Marked tag
+/// `1 -> 0` at `relax.rs:256`): `[Marked(x)]` and `[Unmarked(x)]` MUST encode
+/// to distinct bytes and yield distinct `relaxed` digests through a walk-level
+/// predicate on a real `StringLiteral` with `PpRecord`.
+#[test]
+fn s1_marked_and_unmarked_parts_are_distinct() {
+    let elem_ty = Digest([0x42; 32]);
+    let marked = vec![MarkedPart::Marked(b"x".to_vec())];
+    let unmarked = vec![MarkedPart::Unmarked(b"x".to_vec())];
+    assert_ne!(
+        encode_marked_content(0, &elem_ty, &marked),
+        encode_marked_content(0, &elem_ty, &unmarked),
+        "[Marked(x)] and [Unmarked(x)] must have distinct tags (kills A3)"
+    );
+
+    // Walk-level pair through `digest_relaxed` with a real PpRecord.
+    let src = r#"
+        void sink(const char*);
+        void f() { sink("x"); }
+    "#;
+    let rules = RuleTable::empty();
+    let opts = default_opts(&rules, Detail::All);
+    let root = std::env::var_os("SLIP_TEST_ROOT")
+        .map_or_else(std::env::temp_dir, std::path::PathBuf::from);
+    let dir = root.join(format!("slip-wp188-s1-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let main_path = dir.join("main.cpp");
+    std::fs::write(&main_path, src).expect("write cpp");
+    let obs = slip_model::Observer {
+        id: Digest([0x41; 32]),
+        main: slip_model::FileRef {
+            path: main_path.to_str().unwrap().as_bytes().to_vec(),
+            size: src.len() as u64,
+            content: Digest([0; 32]),
+        },
+        command: slip_model::Command {
+            directory: dir.to_str().unwrap().as_bytes().to_vec(),
+            argv: vec![
+                b"clang++".to_vec(),
+                b"-std=c++20".to_vec(),
+                b"-c".to_vec(),
+                main_path.to_str().unwrap().as_bytes().to_vec(),
+            ],
+            env: Vec::new(),
+        },
+        language: slip_model::Language::Cxx,
+        cost_hint: src.len() as u64,
+        origins: vec![slip_model::Origin { configuration: 0, entry: 0 }],
+    };
+    let mut p_opts = slip_kiln::ParseOptions::default();
+    p_opts.written = true;
+    p_opts.pp_record = true;
+    let (_, res) =
+        slip_kiln::parse_observer_with(&obs, slip_model::Phase::Verify, 0, p_opts, |unit| {
+            let tables = RelaxTables::from_unit(unit);
+            slip_digest::map::with_input(unit, &|p| p.to_vec(), |input| {
+                let run_with = |parts: Vec<MarkedPart>| {
+                    let pred = |c: &Candidate<'_>| {
+                        if c.kind == CandidateKind::StringLiteral && c.decayed {
+                            SiteDecision::String(StringSiteData {
+                                kind_tag: 0,
+                                elem_type_digest: elem_ty,
+                                parts: parts.clone(),
+                                marks: vec![1],
+                            })
+                        } else {
+                            SiteDecision::NotSite
+                        }
+                    };
+                    digest_relaxed(input, &opts, &[], Relax::with_predicate(tables, &pred))
+                };
+                (run_with(marked.clone()), run_with(unmarked.clone()))
+            })
+            .expect("with_input")
+        })
+        .expect("parse");
+    let _ = std::fs::remove_file(&main_path);
+    let _ = std::fs::remove_dir(&dir);
+    let (out_m, out_u) = res.expect("walked");
+    assert_eq!(out_m.relaxed.len(), 1);
+    assert_eq!(out_u.relaxed.len(), 1);
+    assert_ne!(
+        out_m.relaxed[0].relaxed, out_u.relaxed[0].relaxed,
+        "walk-level [Marked(x)] vs [Unmarked(x)] must differ (kills A3)"
+    );
+}
+
+/// **WP-187 Merge N-a**: set site `elems.ref_bytes` is taken directly from the
+/// walk's `write_refs_sorted` encoding (pinning the element split so
+/// `set_payload_digest_checked(&site.elems) == Some(site.payload)`), and a
+/// predicate whose `elem_meta` count disagrees with `encoded_refs` fails closed.
+#[test]
+fn n_a_set_site_elems_use_walk_encoded_refs_and_reject_mismatched_meta() {
+    let src = r"
+        void f(int);
+        void f(double);
+        template <class T>
+        void pat(T x) { f(x); }
+    ";
+    let rules = RuleTable::empty();
+    let opts = default_opts(&rules, Detail::All);
+    with_snippet_parsed(src, true, |input, _| {
+        // Matching `elem_meta.len() == encoded_refs.len()`: `elems` gets exact
+        // `write_refs_sorted` bytes and hashes back to `site.payload`.
+        let ok_pred = |c: &Candidate<'_>| {
+            if c.kind == CandidateKind::UnresolvedLookup {
+                assert_eq!(c.encoded_refs.len(), 2, "two overloads of f");
+                SiteDecision::Set(SetSiteData {
+                    elem_meta: vec![
+                        SetElemMeta { key: Some(Digest([1; 32])), scoped: 2 },
+                        SetElemMeta { key: Some(Digest([2; 32])), scoped: 2 },
+                    ],
+                    ..SetSiteData::default()
+                })
+            } else {
+                SiteDecision::NotSite
+            }
+        };
+        let out_ok =
+            digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &ok_pred));
+        assert_eq!(out_ok.relaxed.len(), 1);
+        let site = &out_ok.relaxed[0].sites[0];
+        assert_eq!(site.elems.len(), 2);
+        assert_eq!(
+            set_payload_digest_checked(&site.elems),
+            Some(site.payload),
+            "walk-populated elems must match strict payload digest"
+        );
+        assert_eq!(site.elems[0].key, Some(Digest([1; 32])));
+        assert_eq!(site.elems[1].key, Some(Digest([2; 32])));
+
+        // Mismatched `elem_meta.len()` (e.g. 1 instead of 2) fails closed as NotAdmitted.
+        let bad_pred = |c: &Candidate<'_>| {
+            if c.kind == CandidateKind::UnresolvedLookup {
+                SiteDecision::Set(SetSiteData {
+                    elem_meta: vec![SetElemMeta { key: Some(Digest([1; 32])), scoped: 2 }],
+                    ..SetSiteData::default()
+                })
+            } else {
+                SiteDecision::NotSite
+            }
+        };
+        let out_bad =
+            digest_relaxed(input, &opts, &[], Relax::with_predicate(full_tables(), &bad_pred));
+        assert!(out_bad.relaxed.is_empty(), "mismatched elem_meta count must fail closed");
+        assert_eq!(counter_val(&out_bad, "digest.relax.sites.not_admitted"), 1);
+    });
 }
