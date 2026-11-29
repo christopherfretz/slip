@@ -1,0 +1,18 @@
+M1 op kind from plan: KILLED by claim_neutral_holds
+M2 manifest fold: SURVIVED
+M2b mode check off + manifest: KILLED by claim_if_consteval_not_folded, claim_is_constant_evaluated_not_folded
+M3 side effect in dropped operand accepted: KILLED by claim_side_effect_not_justified
+M7b NotEvaluable as Proved: KILLED by claim_not_evaluable_is_not_proved
+M9 overloaded && short-circuits: KILLED by claim_neutral_user_operator_fails
+R1 root args ignored: SURVIVED
+R2 root arg values ignored: SURVIVED
+R3 root callee unqualified: SURVIVED
+R4 assumed site matched by shape only: KILLED by claim_decided_holds, claim_neutral_holds, verify:match_assumed_sites_rejects_non_root_site
+R5 Declared value not compared: KILLED by verify:validate_claim_rejects_undeclared_and_mismatched_assumptions
+K1 fold preconditions dropped: SURVIVED
+K2 callee bodies not scanned for mode: KILLED by claim_if_consteval_not_folded
+E1 temp dtor ignored: SURVIVED
+E2 volatile read ignored: KILLED by claim_side_effect_not_justified
+E3 inc/dec ignored: SURVIVED
+E4 assignment ignored: SURVIVED
+E5 short-circuit on unevaluated lhs value (skip rhs always): SURVIVED
