@@ -1,0 +1,3 @@
+# WP-207 adversarial variant: macro-expanded virtual and `final` methods.
+derived-changed VS<n::S>::<definition>
+derived-changed VSF<n::S>::<definition>
