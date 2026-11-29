@@ -1,0 +1,105 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.56s
+     Running tests/fold_differential.rs (/build/slip-helper/target-rev-186c/debug/deps/fold_differential-ac1839709bf8d6ce)
+
+running 9 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test common::header_tests::wp038_header_lines ... ok
+
+thread 'classify_parse_err_never_swallows_panics' (25273) panicked at crates/slip_digest/tests/fold_differential.rs:196:9:
+intentional adversarial callback panic
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test classify_parse_err_never_swallows_panics ... ok
+test fold_differential_wide_integers ... ok
+fold_differential summary: sides=8160 clean=8145 skip_modules=15 skip_missing_include=0 skip_expected_errors=0 skip_other=0 panics=0 internal_errors=0 exprs=93883 mode_indep=88064 both_agree=33804 both_none=54177 kiln_only=4 checker_only=79 disagreements=0 | structural_agree=31227 structural_disagreements=0 kiln_only_vs_structural=2581 structural_only=73 both_none_vs_structural=54183
+fold_differential one-sided: demand/LetData/value (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: demand/LetData/value (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ColdExprData/default_arg_rewritten (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ColdExprData/default_arg_rewritten (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ColdExprData/default_arg_rewritten (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/DeclKind/LifetimeExtendedTemporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/DeclKind/LifetimeExtendedTemporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/ExprKind/MaterializeTemporaryExpr (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (A) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 65, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 36893488147419103232 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.a-wide (B) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 66, bits: 36893488147419103232 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (A) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 65, bits: 18446744073709551616 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 80, bits: 1 }
+fold_differential one-sided: differ/ExprNode/IntegerLiteral.bits-wide (B) checker_only IntegerLiteral [_BitInt-typed] checker=Int { signed: false, width: 1, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.a (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.a (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.aux-lvalue-reference (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.aux-storage (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/ExprNode/MaterializeTemporaryExpr.b (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/LetData/extending (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/LetData/extending (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/PtrBase/Temporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/PtrBase/Temporary.0 (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/StorageDuration/Automatic (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Automatic (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/FullExpression (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Static (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Static (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Thread (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/StorageDuration/Thread (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-bit-int (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only CStyleCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only CStyleCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only ImplicitCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (A) checker_only ParenExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only CStyleCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only CStyleCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only ImplicitCastExpr [_BitInt operand below] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-a3-c37 (B) checker_only ParenExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: differ/_/operands-unread-group (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-group (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-group (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-group (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-t3 (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/operands-unread-t3 (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/resolved-value-temporary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 2 }
+fold_differential one-sided: differ/_/resolved-value-temporary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only BinaryOperator [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only BinaryOperator [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only ParenExpr [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/spelling-fp-round (B) kiln_only ParenExpr [other] kiln=Float { format: Double, bits: 4599676419421066582 } checker refused: floating-point operation refused: the unit's source mentions `FENV_ROUND` outside any skipped preprocessor group, and Kiln records no FP state for the scope of this expression
+fold_differential one-sided: differ/_/value-enum-type (A) checker_only CXXFunctionalCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: differ/_/value-enum-type (B) checker_only CXXFunctionalCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: emitted/_/plain-boundary (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: emitted/_/plain-boundary (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 1 }
+fold_differential one-sided: equal/_/operands-iife-bitint (A) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 8, bits: 0 }
+fold_differential one-sided: equal/_/operands-iife-bitint (B) checker_only ImplicitCastExpr [_BitInt-typed] checker=Int { signed: true, width: 8, bits: 0 }
+fold_differential one-sided: resolved/value/temporary-with-value (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: resolved/value/temporary-with-value (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: resolved/value/temporary-without-value (A) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: resolved/value/temporary-without-value (B) checker_only ExprWithCleanups [reference binding (cleanups / materialised temporary)] checker=Int { signed: true, width: 32, bits: 3 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (A) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (A) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 1 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (B) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 0 }
+fold_differential one-sided: rules/disc/specialisation-of-relocated-enumerator (B) checker_only CStyleCastExpr [conversion to an enumeration (Kiln fold withheld)] checker=Int { signed: false, width: 32, bits: 1 }
+test fold_differential ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.17s
+

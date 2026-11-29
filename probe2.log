@@ -1,0 +1,127 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.79s
+     Running tests/zz_rev186c2.rs (/build/slip-helper/target-rev-186c/debug/deps/zz_rev186c2-03dafb92b8b0100b)
+
+running 4 tests
+test d01_bitint_layout ... === d01 _BitInt sizeof/alignof (value in Finding): roots=[]
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 78, hi: 97 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 179, hi: 198 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 303 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 388, hi: 408 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 493, hi: 513 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 598, hi: 618 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 706, hi: 727 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 815, hi: 836 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 924, hi: 945 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1033, hi: 1054 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1142, hi: 1163 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1251, hi: 1272 } }
+  [sizeof] Constant(Unsigned(0)) -> PROVED
+  [alignof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(1)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1360, hi: 1381 } }
+
+=== d01b struct with _BitInt(129): roots=[]
+  [sizeof SB] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(32)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 66, hi: 76 } }
+  [offsetof] Constant(Unsigned(0)) -> Finding { reason: ValueMismatch { expected: "Unsigned(0)", actual: "u64(8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 107, hi: 132 } }
+  [decided sizeof==24 true] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 150, hi: 176 } }
+  [decided sizeof==24 false] Decided(false) -> PROVED
+
+ok
+test d02_kept_type_changes ... === d02 kept operand type differs from the replaced expression: roots=[]
+  [?: -1 : 1u decided(true)] Decided(true) -> PROVED
+  [?: 1 : 2.5 decided(true)] Decided(true) -> PROVED
+  [K && x5 neutral] Neutral(And) -> PROVED
+  [!K || x5 neutral] Neutral(Or) -> PROVED
+  [sizeof(K ? 'a' : 1) decided(true)] Decided(true) -> PROVED
+
+ok
+test d03_hidden_friend_and_linkage ... === d03 hidden friend via ADL, root n::hf2: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "n::hf2", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 98, hi: 110 } }
+
+=== d03 hidden friend via ADL, root n::S::hf2: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "n::S::hf2", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 98, hi: 110 } }
+
+=== d03 hidden friend via ADL, root hf2: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "hf2", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 98, hi: 110 } }
+
+=== d03 linkage: static then plain redecl: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 49, hi: 54 } }
+
+=== d03 linkage: ns inside anon: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "in::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 68 } }
+
+=== d03 linkage: local class member: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "L::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 49, hi: 57 } }
+
+=== d03 linkage: inline fn (external): roots=[("on(7)", Bool(true))]
+  [site] Decided(true) -> PROVED
+
+=== d03 linkage: extern C static: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 50, hi: 55 } }
+
+=== d03 linkage: member of class in anon ns via typedef: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "Q::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 77, hi: 86 } }
+
+=== d03 linkage: member of unnamed class typedef: roots=[]
+  [site] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "TU::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 58, hi: 67 } }
+
+ok
+test d04_orphan_casts_more ... === d04 dump:
+  e1 IntegerLiteral  `5` parents=Some([2])
+  e2 ImplicitCastExpr IntegralCast `5` parents=None
+  e3 IntegerLiteral  `6` parents=Some([4])
+  e4 ImplicitCastExpr IntegralCast `6` parents=None
+  e5 DeclRefExpr  `kb` parents=Some([7, 9])
+  e6 DeclRefExpr  `kc` parents=Some([8, 10])
+  e7 ImplicitCastExpr LValueToRValue `kb` parents=None
+  e8 ImplicitCastExpr LValueToRValue `kc` parents=None
+  e9 ImplicitCastExpr LValueToRValue `kb` parents=Some([11])
+  e10 ImplicitCastExpr LValueToRValue `kc` parents=Some([11])
+  e11 BinaryOperator  `kb < kc` parents=Some([12])
+  e12 ImplicitCastExpr IntegralCast `kb < kc` parents=None
+  e13 UnresolvedLookupExpr  `on` parents=None
+  e14 DeclRefExpr  `kb` parents=Some([17])
+  e15 DeclRefExpr  `on` parents=Some([16])
+  e16 ImplicitCastExpr FunctionToPointerDecay `on` parents=Some([18])
+  e17 ImplicitCastExpr LValueToRValue `kb` parents=Some([18])
+  e18 CallExpr  `on(kb)` parents=Some([19])
+  e19 ImplicitCastExpr IntegralCast `on(kb)` parents=None
+  e20 DeclRefExpr  `kb` parents=Some([21])
+  e21 ImplicitCastExpr LValueToRValue `kb` parents=Some([22])
+  e22 ImplicitCastExpr IntegralToBoolean `kb` parents=None
+  e23 IntegerLiteral  `1` parents=None
+  e24 IntegerLiteral  `2` parents=None
+  e25 DeclRefExpr  `kb` parents=Some([26])
+  e26 ImplicitCastExpr LValueToRValue `kb` parents=Some([27])
+  e27 UnaryOperator  `-kb` parents=Some([28])
+  e28 ImplicitCastExpr IntegralCast `-kb` parents=None
+  e29 DeclRefExpr  `kb` parents=Some([32])
+  e30 IntegerLiteral  `1` parents=Some([34])
+  e31 IntegerLiteral  `2` parents=Some([34])
+  e32 ImplicitCastExpr LValueToRValue `kb` parents=Some([33])
+  e33 ImplicitCastExpr IntegralToBoolean `kb` parents=Some([34])
+  e34 ConditionalOperator  `kb ? 1 : 2` parents=None
+  e35 IntegerLiteral  `0` parents=None
+  e36 DeclRefExpr  `x` parents=Some([39])
+  e37 DeclRefExpr  `kb` parents=Some([38])
+  e38 ImplicitCastExpr LValueToRValue `kb` parents=Some([39])
+  e39 CompoundAssignOperator  `x += kb` parents=None
+  e40 DeclRefExpr  `x` parents=Some([41])
+  e41 ImplicitCastExpr NoOp `x` parents=Some([42])
+  e42 ImplicitCastExpr LValueToRValue `x` parents=None
+
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+

@@ -1,0 +1,8 @@
+digest_lib exit=0 test result: ok. 363 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 103.67s 
+digest_claims exit=0 test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s 
+digest_fold exit=0 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 54.17s 
+model_claims exit=0 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s 
+model_declared exit=0 test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s 
+model_formats exit=0 test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s 
+verify_claims exit=0 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s 
+REGRESS-DONE

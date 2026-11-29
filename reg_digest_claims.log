@@ -1,0 +1,74 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.69s
+     Running tests/claims.rs (/build/slip-helper/target-rev-186c/debug/deps/claims-bffd7807e4728bc0)
+
+running 66 tests
+test claim_decided_do_while_false_holds ... ok
+test claim_decided_for_with_init_not_justified ... ok
+test claim_decided_holds ... ok
+test claim_decided_do_while_true_not_justified ... ok
+test claim_constant_holds ... ok
+test claim_decided_do_while_break_in_body_not_justified ... ok
+test claim_decided_co_await_in_dropped_part_not_justified ... ok
+test claim_configuration_dependent_listed ... ok
+test claim_decided_init_statement_not_justified ... ok
+test claim_decided_while_false_holds ... ok
+test claim_decided_while_true_not_justified ... ok
+test claim_drop_holds_macro_not_justified ... ok
+test claim_is_constant_evaluated_not_folded ... ok
+test claim_if_consteval_not_folded ... ok
+test claim_decided_label_in_untaken_branch_not_justified ... ok
+test claim_neutral_holds ... ok
+test claim_neutral_user_operator_fails ... ok
+test claim_not_evaluable_is_not_proved ... ok
+test claim_other_value_is_a_finding ... ok
+test claim_same_value_dynamic_initialisation_fails ... ok
+test claim_same_value_array_fails ... ok
+test claim_same_value_const_integral_constant_initialiser_holds ... ok
+test claim_same_value_holds ... ok
+test claim_same_value_negative_zero_fails ... ok
+test claim_same_value_nullptr_holds ... ok
+test claim_same_value_long_double_padding_ignored ... ok
+test claim_same_value_pointer_fails ... ok
+test claim_same_value_other_type_fails ... ok
+test claim_undeclared_assumption_fails ... ok
+test claim_side_effect_not_justified ... ok
+test fr1_n2_static_init_facts_refused ... ok
+test fr1_s3_p10_enum_and_unsigned_comparison ... ok
+test fr1_s1_p19_implicit_mode_dependent_paths ... ok
+test fr1_w2_adversarial_variants ... ok
+test fr1_w1_p18a_p18b_p18c_templates_not_proved ... ok
+test fr1_w2_p01_root_value_typed_by_call_not_outer_cast ... ok
+test fr1_n7_regression_pins ... ok
+test fr1_s5_side_effects_both_positions_kill_e1_e3_e4_e5 ... ok
+test fr1_w3_p02_p18d_ambiguous_callees_and_virtual_dispatch ... ok
+test fr1_w3_s4_negative_root_matching_kills_r1_r2_r3 ... ok
+test fr1_m1_k1_k2_catch_unwind_no_panic_and_diagnostic ... ok
+test fr1_w4_adversarial_fp_variants ... ok
+test fr1_w3_adversarial_variants ... ok
+test fr1_w1_adversarial_template_variants ... ok
+test fr1_w5_p06_stmt_expr_refused_in_both_scans_and_positions ... ok
+test fr2_m2_non_manifest_fold_continues_past_pointer_conversions ... ok
+test fr1_w4_p08_fenv_rounding_strict_fp_and_flt_eval_method ... ok
+test fr1_w5_adversarial_stmt_expr_variants ... ok
+test fr2_sf3_const_store_restored_after_caught_panic ... ok
+test fr1_w2_s2_root_value_range_and_kind_validation ... ok
+test fr2_sf5_nw5_stmt_expr_refused_by_effects_scan_alone ... ok
+test fr2_na_fp_pragma_fallback_names_active_pragma ... ok
+test fr2_sf5_o1_enumerator_value_typed_by_enum ... ok
+test fr2_sf2_internal_linkage_roots_refused ... ok
+test fr2_sf5_o5_landed_place_in_template_not_proved ... ok
+test fr2_sf5_o6_assumed_site_in_template_not_proved ... ok
+test root_lists_calls_inside ... ok
+test fr2_w6_wide_bitint_ops_not_evaluable ... ok
+test fr2_w8_q03a_using_declaration_overload ... ok
+test root_site_absent_fails ... ok
+test fr2_sf1_enum_value_range ... ok
+test root_site_listed ... ok
+test fr2_w6_class1_variants ... ok
+test fr2_w7_type_held_template_contexts_not_proved ... ok
+test fr2_w8_class3_variants ... ok
+test fr2_w7_class2_variants ... ok
+
+test result: ok. 66 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+

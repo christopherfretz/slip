@@ -1,0 +1,58 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Blocking waiting for file lock on package cache
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186c/crates/slip_model)
+    Finished `test` profile [unoptimized] target(s) in 3.24s
+     Running tests/formats.rs (/build/slip-helper/target-rev-186c/debug/deps/formats-e2cb790252e31bf5)
+
+running 48 tests
+test invariant_counters_sorted ... ok
+test invariant_configuration_names_unique ... ok
+test invariant_excluded_configuration_in_range ... ok
+test invariant_counter_names ... ok
+test invariant_env_sorted ... ok
+test golden_run_record ... ok
+test invariant_excluded_sorted ... ok
+test golden_shard ... ok
+test golden_plan ... ok
+test invariant_failed_shard_has_no_counters ... ok
+test invariant_failed_shard_has_no_inputs ... ok
+test invariant_inputs_sorted_by_path ... ok
+test invariant_message_at_most_4096_bytes ... ok
+test invariant_message_empty_for_ok ... ok
+test invariant_no_pair_twice ... ok
+test invariant_observer_has_an_origin ... ok
+test invariant_observer_id_matches_command ... ok
+test invariant_origin_configuration_in_range ... ok
+test invariant_observer_ids_unique ... ok
+test invariant_origins_sorted ... ok
+test invariant_plan_order_tie_break ... ok
+test invariant_plan_order_cost ... ok
+test json_kind_and_version ... ok
+test json_member_order ... ok
+test json_missing_member ... ok
+test json_non_canonical_forms_rejected ... ok
+test json_scalar_forms ... ok
+test json_unknown_member ... ok
+test json_wrong_type ... ok
+test kind_and_version ... ok
+test model_8_clip_message_cuts_at_a_character_boundary ... ok
+test observer_id_fixed_and_sensitive ... ok
+test observer_record_round_trip ... ok
+test opt_tag_must_be_0_or_1 ... ok
+test phase_round_trip ... ok
+test plan_bytes_exact ... ok
+test plan_round_trips ... ok
+test required_sections ... ok
+test run_cut_short_before_round ... ok
+test run_record_bytes_exact ... ok
+test run_record_round_trips ... ok
+test s7_s9_enumeration_names_and_all ... ok
+test shard_bytes_exact ... ok
+test trailing_bytes_in_a_section ... ok
+test shard_round_trips ... ok
+test unknown_critical_sections ... ok
+test unknown_ignorable_section ... ok
+test unlisted_enumeration_values ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+

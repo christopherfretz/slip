@@ -1,0 +1,771 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-186c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.41s
+     Running tests/zz_rev186c.rs (/build/slip-helper/target-rev-186c/debug/deps/zz_rev186c-339514bd8a7cc7c3)
+
+running 10 tests
+test c01_w6_wide_through_kiln_constants ... === c01 wide via constants (expected b1 F,n1 T,n2 T,b2 T,b3 F,n3 T,b4 T,EA T,EB T,i1..i4 T,k1 T,s1 T): roots=[]
+  [b1] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1345, hi: 1349 } }
+  [b1] Decided(false) -> PROVED
+  [n1 == 1] Decided(true) -> PROVED
+  [n1 == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1388, hi: 1397 } }
+  [n2 == 1024] Decided(true) -> PROVED
+  [n2 == 1024] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1436, hi: 1448 } }
+  [b2] Decided(true) -> PROVED
+  [b2] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1487, hi: 1491 } }
+  [b3] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1530, hi: 1534 } }
+  [b3] Decided(false) -> PROVED
+  [n3 == 3] Decided(true) -> PROVED
+  [n3 == 3] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1573, hi: 1582 } }
+  [b4] Decided(true) -> PROVED
+  [b4] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1621, hi: 1625 } }
+  [EA == 1] Decided(true) -> PROVED
+  [EA == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1664, hi: 1673 } }
+  [EB == 5] Decided(true) -> PROVED
+  [EB == 5] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1712, hi: 1721 } }
+  [i1] Decided(true) -> PROVED
+  [i1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1760, hi: 1764 } }
+  [i2] Decided(true) -> PROVED
+  [i2] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1804, hi: 1808 } }
+  [i3] Decided(true) -> PROVED
+  [i3] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1848, hi: 1852 } }
+  [i4] Decided(true) -> PROVED
+  [i4] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1892, hi: 1896 } }
+  [k1] Decided(true) -> PROVED
+  [k1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1936, hi: 1940 } }
+  [s1 == 1] Decided(true) -> PROVED
+  [s1 == 1] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1980, hi: 1989 } }
+
+ok
+test c02_w6_widths_and_ops ... === c02 width 129: roots=[]
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 706, hi: 732 } }
+  [op] Decided(false) -> PROVED
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+
+=== c02 width 160: roots=[]
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 706, hi: 732 } }
+  [op] Decided(false) -> PROVED
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+
+=== c02 width 192: roots=[]
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 706, hi: 732 } }
+  [op] Decided(false) -> PROVED
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+
+=== c02 width 255: roots=[]
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 706, hi: 732 } }
+  [op] Decided(false) -> PROVED
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+
+=== c02 width 256: roots=[]
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 88 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 166 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 205, hi: 244 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 283, hi: 343 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 382, hi: 453 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 492, hi: 522 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 561, hi: 599 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 638, hi: 667 } }
+  [op] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 706, hi: 732 } }
+  [op] Decided(false) -> PROVED
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 771, hi: 807 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 905 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "integer type wider than 128 bits is not evaluated" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 945, hi: 985 } }
+
+ok
+test c03_w6_int128_and_shifts ... === c03 int128 and shifts: roots=[]
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 15, hi: 58 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 97, hi: 130 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 169, hi: 215 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "signed negation overflow" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 254, hi: 298 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "signed negation overflow" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 254, hi: 298 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 337, hi: 371 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 337, hi: 371 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `>>` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 410, hi: 444 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `>>` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 410, hi: 444 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 483, hi: 507 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `*` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 546, hi: 575 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `*` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 546, hi: 575 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 614, hi: 644 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 683, hi: 721 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 683, hi: 721 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 761, hi: 798 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 761, hi: 798 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 838, hi: 852 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `<<` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 838, hi: 852 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 892, hi: 907 } }
+  [op] Decided(true) -> NotProved { reason: NotEvaluable { detail: "binary operator `>>` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 947, hi: 961 } }
+  [op] Decided(false) -> NotProved { reason: NotEvaluable { detail: "binary operator `>>` under override not structurally folded" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 947, hi: 961 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1001, hi: 1038 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1078, hi: 1134 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1174, hi: 1228 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1268, hi: 1318 } }
+  [op] Decided(true) -> PROVED
+  [op] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1358, hi: 1399 } }
+
+ok
+test c04_w6_roots ... === c04 wide root args/returns: roots=[("w(1)", Unsigned(0)), ("q(1)", Unsigned(18446744073709551615))]
+  [on(wide 7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 28, hi: 63 } }
+  [w(1)==0] Decided(true) -> NotProved { reason: NotEvaluable { detail: "type `unsigned _BitInt(200)` is wider than 128 bits" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 224, hi: 228 } }
+  [q(1)==max128 (root u64max)] Decided(false) -> PROVED
+
+ok
+test c05_w7_contexts ... === local class member in fn template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 362, hi: 363 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 362, hi: 363 } }
+
+=== local class member in fn template, nondependent K: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 347, hi: 348 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 347, hi: 348 } }
+
+=== lambda in template default argument: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 350, hi: 351 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 350, hi: 351 } }
+
+=== lambda in member default argument of class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 361, hi: 362 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 361, hi: 362 } }
+
+=== lambda in NSDMI of class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 355, hi: 356 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 355, hi: 356 } }
+
+=== lambda in variable template init: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+
+=== lambda in variable template init, nondependent: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 331, hi: 332 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 331, hi: 332 } }
+
+=== variable template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 343, hi: 344 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 343, hi: 344 } }
+
+=== variable template partial spec: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 388, hi: 389 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 388, hi: 389 } }
+
+=== if constexpr discarded in template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 373, hi: 374 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 373, hi: 374 } }
+
+=== requires-expression nested req in template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 357, hi: 358 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 357, hi: 358 } }
+
+=== requires-expression in non-template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+
+=== friend defined in class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 361, hi: 362 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 361, hi: 362 } }
+
+=== friend defined in class template, nondep: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 346, hi: 347 } }
+
+=== nested class of partial spec: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 396, hi: 397 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 396, hi: 397 } }
+
+=== nested class of partial spec, nondep: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 381, hi: 382 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 381, hi: 382 } }
+
+=== member of class template specialization (explicit): roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 390, hi: 391 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 390, hi: 391 } }
+
+=== generic lambda in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 329, hi: 330 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 329, hi: 330 } }
+
+=== lambda in nontemplate (control): roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "parent of neutral operand is not a built-in `&&` or `||`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 321, hi: 322 } }
+  [const K] Constant(Bool(true)) -> PROVED
+
+=== abbreviated fn template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 321, hi: 322 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 321, hi: 322 } }
+
+=== member template of nontemplate class: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 337, hi: 338 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (reached from a templated declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 337, hi: 338 } }
+
+=== static_assert nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 320, hi: 321 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 320, hi: 321 } }
+
+=== alignas in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 322, hi: 323 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 322, hi: 323 } }
+
+=== noexcept in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 324, hi: 325 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 324, hi: 325 } }
+
+=== decltype in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 325, hi: 326 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 325, hi: 326 } }
+
+=== sizeof in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> PROVED
+  [const K] Constant(Bool(true)) -> PROVED
+
+=== enumerator in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> PROVED
+  [const K] Constant(Bool(true)) -> PROVED
+
+=== enumerator in class template: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 348, hi: 349 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 348, hi: 349 } }
+
+=== bit-field width in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> PROVED
+  [const K] Constant(Bool(true)) -> PROVED
+
+=== default arg in nontemplate: roots=[]
+  [neutral K] Neutral(And) -> PROVED
+  [const K] Constant(Bool(true)) -> PROVED
+
+=== NSDMI nontemplate: roots=[]
+  [neutral K] Neutral(And) -> PROVED
+  [const K] Constant(Bool(true)) -> PROVED
+
+=== coroutine-free assume attr nontemplate: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 325, hi: 326 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 325, hi: 326 } }
+
+=== template template param default: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 373, hi: 374 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 373, hi: 374 } }
+
+=== CTAD with dependent: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 377, hi: 378 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 377, hi: 378 } }
+
+=== fold expression: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 353, hi: 354 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 353, hi: 354 } }
+
+=== pack in nondependent wrapper: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 334, hi: 335 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 334, hi: 335 } }
+
+=== dependent call argument: PARSE ERRORS: t.cpp:7:41: error: call to function 'f2' that is neither visible in the template definition nor found by argument-dependent lookup
+    7 | template <class T> int dc(T t) { return f2(t, K && true); }
+      |                                         ^
+t.cpp:9:18: note: in instantiation of function template specialization 'dc<int>' requested here
+    9 | int u() { return dc(1); }
+      |                  ^
+t.cpp:8:5: note: 'f2' should be declared prior to the call site
+    8 | int f2(int, bool b) { return b; }
+      |     ^
+
+=== member of class template, dependent member function call arg: roots=[]
+  [neutral K] Neutral(And) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 389, hi: 390 } }
+  [const K] Constant(Bool(true)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (dependent expression or dependent enclosing expression)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 389, hi: 390 } }
+
+ok
+test c06_w8_lookup ... === W8-1 using brings two overloads, root b::on: roots=[]
+  [b::on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "b::on", count: 5 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 88, hi: 96 } }
+
+=== W8-1b root a::on: roots=[]
+  [b::on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 88, hi: 96 } }
+  [a::on(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 134, hi: 143 } }
+
+=== W8-2 class using, root D::on: roots=[]
+  [d.on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "D::on", count: 4 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 94, hi: 101 } }
+  [d.on(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "D::on", count: 4 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 142, hi: 150 } }
+
+=== W8-2b root Bs::on: roots=[("d.on(7)", Bool(true))]
+  [d.on(7)] Decided(true) -> PROVED
+  [d.on(7L)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "Bs::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 142, hi: 150 } }
+
+=== W8-2c root D::on via base only (D has none): roots=[]
+  [d.on(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "D::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 65, hi: 72 } }
+
+=== W8-2d derived hides base (D::on(long) only): roots=[("d.on(7)", Bool(true))]
+  [d.on(7)] Decided(true) -> PROVED
+  [b.on(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "D::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 129, hi: 136 } }
+
+=== W8-3 nested inline, root ns::g: roots=[("ns::g(7)", Bool(true))]
+  [ns::g(7)] Decided(true) -> PROVED
+
+=== W8-3b nested inline with mid overload, root ns::v1::v2::g: roots=[("ns::g(7)", Bool(true))]
+  [ns::g(7)] Decided(true) -> PROVED
+  [ns::v1::g(7L)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "ns::v1::v2::g", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 152, hi: 165 } }
+
+=== W8-3c same, root ns::g: roots=[]
+  [ns::g(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "ns::g", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 106, hi: 114 } }
+
+=== W8-3d same, root ns::v1::g: roots=[]
+  [ns::v1::g(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "ns::v1::g", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 152, hi: 165 } }
+
+=== W8-3e inline reopened w/o keyword + outer overload, root ns::g: roots=[]
+  [ns::g(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "ns::g", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 116, hi: 125 } }
+
+=== W8-3f sibling non-inline, root ns::g: roots=[("ns::g(7)", Bool(true))]
+  [ns::g(7)] Decided(true) -> PROVED
+  [ns::v2::g(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "ns::g", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 157 } }
+
+=== W8-4 linkage-spec block + overload, root b::on: roots=[]
+  [b::on(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "b::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 76, hi: 85 } }
+
+=== W8-4b extern C block + C++ overload, root b::con: roots=[]
+  [b::con(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "b::con", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 76, hi: 86 } }
+
+=== W8-4c extern C in two ns, b has overload, root a::con: roots=[("a::con(7)", Bool(true)), ("b::con(7)", Bool(true))]
+  [a::con(7)] Decided(true) -> PROVED
+  [b::con(7L)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "a::con", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 161, hi: 171 } }
+  [b::con(7)] Decided(true) -> PROVED
+
+=== W8-4d same, root b::con: roots=[]
+  [b::con(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "b::con", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 161, hi: 171 } }
+
+=== W8-4e extern C two ns, same values: roots=[("a::con(7)", Bool(true)), ("b::con(7)", Bool(true))]
+  [a::con(7)] Decided(true) -> PROVED
+  [b::con(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "b::con", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 145, hi: 154 } }
+  [b::con(7)] Decided(true) -> PROVED
+
+=== W8-4f extern C global + ns: roots=[("con(7)", Bool(true))]
+  [con(7)] Decided(true) -> PROVED
+
+=== W8-5 fn + fn template, same ns: roots=[]
+  [a::on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 3 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 75, hi: 83 } }
+
+=== W8-5b fn template only: roots=[]
+  [a::on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 61, hi: 69 } }
+
+=== W8-5c fn template declared after call: roots=[]
+  [a::on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "a::on", count: 3 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 44, hi: 52 } }
+
+=== W8-6 hidden friend + ns overload, root n::hf: roots=[]
+  [n::hf(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "n::hf", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 83, hi: 91 } }
+
+=== W8-6b friend then ns redecl: roots=[("n::hf(7)", Bool(true))]
+  [n::hf(7)] Decided(true) -> PROVED
+
+=== W8-6c friend redecl + overload: roots=[]
+  [n::hf(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "n::hf", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 127, hi: 135 } }
+  [n::hf(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "n::hf", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 173, hi: 182 } }
+
+=== W8-6d hidden friend via ADL, root n::hf2: PARSE ERRORS: t.cpp:2:15: error: use of undeclared identifier 'hf2'
+    2 | int f() { if (hf2(n::X)) return 1; return 2; }
+      |               ^~~
+
+=== W8-6e hidden friend via ADL, root n::S::hf2: PARSE ERRORS: t.cpp:2:15: error: use of undeclared identifier 'hf2'
+    2 | int f() { if (hf2(n::X)) return 1; return 2; }
+      |               ^~~
+
+=== W8-7 ADL call, root n::adl: roots=[("adl(n::X)", Bool(true))]
+  [adl(n::X)] Decided(true) -> PROVED
+  [adl(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "n::adl", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 158, hi: 164 } }
+
+=== W8-7b root m::adl: roots=[("adl(7)", Bool(true))]
+  [adl(n::X)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "m::adl", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 111, hi: 120 } }
+  [adl(7)] Decided(true) -> PROVED
+
+=== W8-7c root adl (global, via directive): roots=[]
+  [adl(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "adl", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 158, hi: 164 } }
+
+=== W8-8 default arg, root arity 1: roots=[]
+  [a::on(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "a::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 61 } }
+
+=== W8-8b default arg value 7: roots=[("a::on(7)", Bool(true))]
+  [a::on(7)] Decided(true) -> PROVED
+
+=== W8-9 block-scope decl other overload: roots=[("b::on(7)", Bool(true))]
+  [b::on(7)] Decided(true) -> PROVED
+
+=== W8-10 static + nonstatic overloads: roots=[]
+  [M::on(7)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "M::on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 70, hi: 78 } }
+
+=== W8-11 anon + global overload, root on: roots=[]
+  [on(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "on", count: 2 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 63 } }
+
+=== W8-12 alias root al::on: roots=[]
+  [al::on(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "al::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 62, hi: 71 } }
+
+=== W8-12b alias root a::on: roots=[("al::on(7)", Bool(true))]
+  [al::on(7)] Decided(true) -> PROVED
+
+=== W8-13 block using irrelevant, root b::on: roots=[("b::on(7)", Bool(true))]
+  [b::on(7)] Decided(true) -> PROVED
+
+=== W8-14 global using + overload, root on: roots=[]
+  [::on(7L)] Decided(true) -> Finding { reason: AmbiguousRootCallee { callee: "on", count: 4 }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 72, hi: 80 } }
+
+=== W8-15 enum named like the function: roots=[("a::on(7)", Bool(true))]
+  [a::on(7)] Decided(true) -> PROVED
+
+=== W8-16 control: roots=[("a::on(7)", Bool(true))]
+  [a::on(7)] Decided(true) -> PROVED
+
+=== W8-17 calls via &/* of function: roots=[]
+  [(&a::on)(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "a::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 44, hi: 55 } }
+  [(*a::on)(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "a::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 93, hi: 104 } }
+  [p(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "a::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 159, hi: 163 } }
+
+=== W8-18 final override, root W::on: roots=[("w.on(7)", Bool(true))]
+  [w.on(7)] Decided(true) -> PROVED
+
+=== W8-18b qualified V::on call, root V::on: roots=[("v.V::on(7)", Bool(true))]
+  [v.V::on(7)] Decided(true) -> PROVED
+
+=== W8-19 member of class template specialisation: roots=[]
+  [H<int>::on(7)] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "H<int>::on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 68, hi: 81 } }
+
+
+thread 'c06_w8_lookup' (79219) panicked at crates/slip_digest/tests/zz_rev186c.rs:32:42:
+called `Result::unwrap()` on an `Err` value: Assumptions(DuplicateShape { first: 0, second: 1 })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+=== W8-20 same-name contradictory roots accepted by Declared? false
+=== W8-21 Signed(7) vs Unsigned(7) roots, different values: roots=[]
+  [on(7) S] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 28, hi: 33 } }
+  [on(7) U] Decided(false) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Unsigned(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 28, hi: 33 } }
+
+=== W8-22 on(bool) called with 7: roots S(7)=T and B(true)=F: roots=[("on(7)", Bool(false))]
+  [S7] Decided(true) -> Finding { reason: AssumedSiteNotARoot { shape: RootShape { callee: "on", args: [Signed(7)] } }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 29, hi: 34 } }
+  [Btrue] Decided(false) -> PROVED
+
+ok
+test c07_sf1_enum_ranges_structural ... === c07 enum casts (label = clang truth): roots=[]
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 475, hi: 498 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 537, hi: 560 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 537, hi: 560 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 599, hi: 622 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [0, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 661, hi: 684 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [0, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 661, hi: 684 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 723, hi: 746 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 8 outside the enumeration's value range [0, 7]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 785, hi: 808 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 8 outside the enumeration's value range [0, 7]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 785, hi: 808 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 847, hi: 870 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 909, hi: 934 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 1 outside the enumeration's value range [-1, 0]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 973, hi: 996 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 1 outside the enumeration's value range [-1, 0]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 973, hi: 996 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value -2 outside the enumeration's value range [-1, 0]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1035, hi: 1060 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value -2 outside the enumeration's value range [-1, 0]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1035, hi: 1060 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1100, hi: 1125 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1165, hi: 1188 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [-4, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1228, hi: 1251 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [-4, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1228, hi: 1251 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value -5 outside the enumeration's value range [-4, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1291, hi: 1316 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value -5 outside the enumeration's value range [-4, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1291, hi: 1316 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1356, hi: 1379 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [-4, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1419, hi: 1442 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [-4, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1419, hi: 1442 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1482, hi: 1507 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1547, hi: 1570 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 8 outside the enumeration's value range [-8, 7]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1610, hi: 1633 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 8 outside the enumeration's value range [-8, 7]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1610, hi: 1633 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1673, hi: 1717 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1757, hi: 1805 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1845, hi: 1881 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1921, hi: 1945 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1985, hi: 2008 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 1985, hi: 2008 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2048, hi: 2071 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [0, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2111, hi: 2134 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 4 outside the enumeration's value range [0, 3]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2111, hi: 2134 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2174, hi: 2202 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 8 outside the enumeration's value range [0, 7]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2242, hi: 2270 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 8 outside the enumeration's value range [0, 7]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2242, hi: 2270 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2310, hi: 2336 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2376, hi: 2402 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2376, hi: 2402 } }
+  [T(clang: bool conversion)] Decided(true) -> PROVED
+  [T(clang: bool conversion)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2442, hi: 2465 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2505, hi: 2533 } }
+  [F] Decided(true) -> Finding { reason: ValueMismatch { expected: "bool(true)", actual: "bool(false)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2573, hi: 2601 } }
+  [F] Decided(false) -> PROVED
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2641, hi: 2671 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2711, hi: 2734 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2774, hi: 2801 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2841, hi: 2881 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2921, hi: 2961 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 2921, hi: 2961 } }
+  [UB(clang accepts, runtime 4)] Decided(true) -> NotProved { reason: NotEvaluable { detail: "unsupported cast `FloatingToIntegral`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3001, hi: 3026 } }
+  [UB(clang accepts, runtime 4)] Decided(false) -> NotProved { reason: NotEvaluable { detail: "unsupported cast `FloatingToIntegral`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3001, hi: 3026 } }
+  [T] Decided(true) -> NotProved { reason: NotEvaluable { detail: "unsupported cast `FloatingToIntegral`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3066, hi: 3091 } }
+  [T] Decided(false) -> NotProved { reason: NotEvaluable { detail: "unsupported cast `FloatingToIntegral`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3066, hi: 3091 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3131, hi: 3141 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3131, hi: 3141 } }
+  [UB] Decided(true) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3181, hi: 3191 } }
+  [UB] Decided(false) -> NotProved { reason: NotEvaluable { detail: "value 2 outside the enumeration's value range [0, 1]" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3181, hi: 3191 } }
+  [T] Decided(true) -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3231, hi: 3241 } }
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3231, hi: 3241 } }
+  [UB (via call)] Decided(true) -> NotProved { reason: SideEffect { detail: "function call" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3281, hi: 3291 } }
+  [UB (via call)] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3281, hi: 3291 } }
+  [bitcast: clang? ] Decided(true) -> NotProved { reason: NotEvaluable { detail: "expression kind `BuiltinBitCastExpr` not evaluable" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3331, hi: 3361 } }
+  [bitcast: clang? ] Decided(false) -> NotProved { reason: NotEvaluable { detail: "expression kind `BuiltinBitCastExpr` not evaluable" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3331, hi: 3361 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3401, hi: 3427 } }
+  [T] Decided(true) -> PROVED
+  [T] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 3467, hi: 3491 } }
+
+=== c07b ranged enum in const/constexpr var (clang: ce dynamic UB; cx ill-formed): PARSE ERRORS: t.cpp:4:14: error: constexpr variable 'cx' must be initialized by a constant expression
+    4 | constexpr E1 cx = static_cast<E1>(5);
+      |              ^
+t.cpp:4:19: note: integer value 5 is outside the valid range of values [0, 1] for the enumeration type 'E1'
+    4 | constexpr E1 cx = static_cast<E1>(5);
+      |                   ^
+
+ok
+test c08_sf1_roots ... === c08 root E3 = Signed(3) ; cond `mode(1) == 3`: roots=[("mode(1)", Signed(3))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 52, hi: 64 } }
+
+=== c08 root E3 = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E3", detail: "value 4 is outside the value range [0, 3] of `enum E3` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 52, hi: 59 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E3", detail: "value 4 is outside the value range [0, 3] of `enum E3` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 52, hi: 59 } }
+
+=== c08 root N2 = Signed(-4) ; cond `mode(1) == -4`: roots=[("mode(1)", Signed(-4))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 70 } }
+
+=== c08 root N2 = Signed(3) ; cond `mode(1) == 3`: roots=[("mode(1)", Signed(3))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 69 } }
+
+=== c08 root N2 = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum N2", detail: "value 4 is outside the value range [-4, 3] of `enum N2` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 64 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum N2", detail: "value 4 is outside the value range [-4, 3] of `enum N2` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 64 } }
+
+=== c08 root N2 = Signed(-5) ; cond `mode(1) == -5`: roots=[("mode(1)", Signed(-5))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum N2", detail: "value -5 is outside the value range [-4, 3] of `enum N2` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 64 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum N2", detail: "value -5 is outside the value range [-4, 3] of `enum N2` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 57, hi: 64 } }
+
+=== c08 root EB = Signed(1) ; cond `mode(1) == T`: roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 65 } }
+
+=== c08 root EB = Bool(true) ; cond `mode(1) == T`: roots=[("mode(1)", Bool(true))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value kind mismatch: expected integer for `enum EB`, got Bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value kind mismatch: expected integer for `enum EB`, got Bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== c08 root EB = Signed(2) ; cond `mode(1) == F`: roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value 2 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum EB", detail: "value 2 exceeds maximum 1 for unsigned type `enum EB`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 53, hi: 60 } }
+
+=== c08 root TE = Signed(1) ; cond `mode(1) == TQ`: roots=[("mode(1)", Signed(1))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 56, hi: 69 } }
+
+=== c08 root TE = Signed(2) ; cond `mode(1) == TQ`: roots=[("mode(1)", Signed(2))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum ", detail: "value 2 is outside the value range [0, 1] of `enum ` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 56, hi: 63 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum ", detail: "value 2 is outside the value range [0, 1] of `enum ` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 56, hi: 63 } }
+
+=== c08 root UE = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E3", detail: "value 4 is outside the value range [0, 3] of `enum E3` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 67, hi: 74 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum E3", detail: "value 4 is outside the value range [0, 3] of `enum E3` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 67, hi: 74 } }
+
+=== c08 root H<5>::E = Signed(7) ; cond `mode(1) == 7`: roots=[("mode(1)", Signed(7))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 82, hi: 94 } }
+
+=== c08 root H<5>::E = Signed(8) ; cond `mode(1) == 8`: roots=[("mode(1)", Signed(8))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum H::E", detail: "value 8 is outside the value range [0, 7] of `enum H::E` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 82, hi: 89 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum H::E", detail: "value 8 is outside the value range [0, 7] of `enum H::E` ([dcl.enum]/8)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 82, hi: 89 } }
+
+=== c08 root Big = Unsigned(4294967295) ; cond `mode(1) == 0xffffffffu`: roots=[("mode(1)", Unsigned(4294967295))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 60, hi: 82 } }
+
+=== c08 root Big = Signed(-1) ; cond `mode(1) == 0xffffffffu`: roots=[("mode(1)", Signed(-1))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum Big", detail: "negative value -1 is out of range for unsigned type `enum Big`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 60, hi: 67 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum Big", detail: "negative value -1 is out of range for unsigned type `enum Big`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 60, hi: 67 } }
+
+=== c08 root Sc = Unsigned(255) ; cond `(int)mode(1) == 255`: roots=[("mode(1)", Unsigned(255))]
+  [T] Decided(true) -> PROVED
+  [F] Decided(false) -> Finding { reason: ValueMismatch { expected: "bool(false)", actual: "bool(true)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 65, hi: 84 } }
+
+=== c08 root Sc = Unsigned(256) ; cond `(int)mode(1) == 256`: roots=[("mode(1)", Unsigned(256))]
+  [T] Decided(true) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum Sc", detail: "unsigned value 256 exceeds maximum 255 for unsigned type `enum Sc`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 70, hi: 77 } }
+  [F] Decided(false) -> Finding { reason: InvalidRootValue { shape: RootShape { callee: "mode", args: [Signed(1)] }, callee_type: "enum Sc", detail: "unsigned value 256 exceeds maximum 255 for unsigned type `enum Sc`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 70, hi: 77 } }
+
+=== c08 root const E3& = Signed(4) ; cond `mode(1) == 4`: roots=[("mode(1)", Signed(4))]
+  [T] Decided(true) -> NotProved { reason: DisallowedShape { detail: "assumed root site is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 66 } }
+  [F] Decided(false) -> NotProved { reason: DisallowedShape { detail: "assumed root site is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 59, hi: 66 } }
+
+ok
+test c09_kiln_orphan_cast_dump ... === c09 dump:
+  e1 IntegerLiteral  `5` parents=Some([2])
+  e2 ImplicitCastExpr IntegralCast `5` parents=None
+  e3 DeclRefExpr  `kb` parents=Some([5, 6])
+  e4 IntegerLiteral  `0` parents=Some([7])
+  e5 ImplicitCastExpr LValueToRValue `kb` parents=None
+  e6 ImplicitCastExpr LValueToRValue `kb` parents=Some([8])
+  e7 ImplicitCastExpr IntegralCast `0` parents=Some([8])
+  e8 BinaryOperator  `kb > 0` parents=Some([9])
+  e9 ImplicitCastExpr IntegralCast `kb > 0` parents=None
+  e10 IntegerLiteral  `0` parents=Some([14])
+  e11 DeclRefExpr  `kb` parents=Some([12, 13])
+  e12 ImplicitCastExpr LValueToRValue `kb` parents=None
+  e13 ImplicitCastExpr LValueToRValue `kb` parents=Some([15])
+  e14 ImplicitCastExpr IntegralCast `0` parents=Some([15])
+  e15 BinaryOperator  `0 < kb` parents=Some([16])
+  e16 ImplicitCastExpr IntegralCast `0 < kb` parents=None
+  e17 DeclRefExpr  `kb` parents=Some([19, 20])
+  e18 IntegerLiteral  `1` parents=Some([21])
+  e19 ImplicitCastExpr LValueToRValue `kb` parents=None
+  e20 ImplicitCastExpr LValueToRValue `kb` parents=Some([22])
+  e21 ImplicitCastExpr IntegralCast `1` parents=Some([22])
+  e22 BinaryOperator  `kb + 1` parents=Some([25])
+  e23 IntegerLiteral  `0` parents=Some([24])
+  e24 ImplicitCastExpr IntegralCast `0` parents=Some([25])
+  e25 BinaryOperator  `kb + 1 > 0` parents=Some([32])
+  e26 DeclRefExpr  `kb` parents=Some([28, 29])
+  e27 IntegerLiteral  `5` parents=Some([30])
+  e28 ImplicitCastExpr LValueToRValue `kb` parents=None
+  e29 ImplicitCastExpr LValueToRValue `kb` parents=Some([31])
+  e30 ImplicitCastExpr IntegralCast `5` parents=Some([31])
+  e31 BinaryOperator  `kb == 5` parents=Some([32])
+  e32 BinaryOperator  `kb + 1 > 0 && kb == 5` parents=Some([33])
+  e33 ImplicitCastExpr IntegralCast `kb + 1 > 0 && kb == 5` parents=None
+
+=== c09 claims on kb: roots=[]
+  [kb in kb>0 const 5] Constant(Unsigned(5)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 44, hi: 46 } }
+  [kb in 0<kb const 5] Constant(Unsigned(5)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 75, hi: 77 } }
+  [kb > 0 decided] Decided(true) -> NotProved { reason: DisallowedShape { detail: "claimed node is not the condition of an `if`, `?:`, `while`, `for`, or `do`/`while`" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 44, hi: 50 } }
+  [kb+1>0 neutral] Neutral(And) -> PROVED
+  [kb==5 neutral (rhs)] Neutral(And) -> PROVED
+  [kb in kb==5 (lhs of ==)] Constant(Unsigned(5)) -> NotProved { reason: DisallowedShape { detail: "claim place is inside a template (not reached from the body or initialiser of a non-template declaration)" }, place: BytePlace { file: [116, 46, 99, 112, 112], lo: 112, hi: 114 } }
+
+ok
+test c10_misc_neutral_kept_type ... === c10 neutral K in `int y = K && x5` (edit to `x5` would change y 1->5): roots=[]
+  [K &&] Neutral(And) -> PROVED
+  [sizeof] Neutral(And) -> PROVED
+
+ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s
+

@@ -1,0 +1,15 @@
+static_assert((__int128)((unsigned __int128)1 << 127) < 0);
+static_assert(((unsigned __int128)1 << 127) > 0);
+static_assert((unsigned __int128)-1 == ~(unsigned __int128)0);
+static_assert(((__int128)1 << 127) < 0);
+static_assert((unsigned __int128)-1 + 1 == 0);
+static_assert((1u << 31) != 0);
+static_assert((__int128)(unsigned __int128)-1 == -1);
+static_assert((unsigned __int128)(__int128)-1 == (unsigned __int128)-1);
+static_assert((long long)(__int128)((unsigned __int128)1 << 64) == 0);
+static_assert((unsigned _BitInt(128))-1 == (unsigned __int128)-1);
+static_assert((_BitInt(128))(unsigned __int128)-1 == -1);
+static_assert(sizeof(_BitInt(65)) == 16 && alignof(_BitInt(65)) == 8);
+static_assert(sizeof(_BitInt(128)) == 16 && alignof(_BitInt(128)) == 8);
+static_assert(sizeof(_BitInt(64)) == 8 && sizeof(_BitInt(33)) == 8 && sizeof(_BitInt(17)) == 4 && sizeof(_BitInt(9)) == 2 && sizeof(_BitInt(8)) == 1);
+static_assert(sizeof(_BitInt(200)) == 32 && sizeof(_BitInt(256)) == 32 && sizeof(_BitInt(257)) == 40);
