@@ -831,6 +831,8 @@ fn synthetic_shard_with(
         rebuilt_use: None,
         existing_use: None,
         ownership: Some(ownership),
+        token_use: None,
+        watched_rows: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");
