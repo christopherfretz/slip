@@ -12,14 +12,14 @@ use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
     DefinedFact, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
-    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, LocalResident,
-    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
-    normalise_signature,
+    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_ONLY_BY_INCLUSION, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart,
+    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
+    OnlyByInclusionFact, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun,
+    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
+    local_unit_key, normalise_signature,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -226,8 +226,9 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             name: "acme::helper()".to_owned(),
         }],
     };
-    // Future fact kind 7 (e.g. from M4-F3 / M4-F5) MUST be admitted without bumping FACT_BLOB_FORMAT.
-    let future = FactRow { kind: 7, payload: b"future-fact-payload".to_vec() };
+    // Future fact kind 8 (e.g. from M4-F3 / M4-F5) MUST be admitted without bumping FACT_BLOB_FORMAT
+    // (kind 7 is WP-197's `only_by_inclusion`).
+    let future = FactRow { kind: 8, payload: b"future-fact-payload".to_vec() };
 
     let blob = FactBlob::new(
         b"/src/a.h".to_vec(),
@@ -255,10 +256,72 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
         UsedDeclaredOnlyFact::from_bytes(back.row(FACT_KIND_USED_DECLARED_ONLY).unwrap()).unwrap(),
         used
     );
-    assert_eq!(back.row(7), Some(future.payload.as_slice()));
+    assert_eq!(back.row(8), Some(future.payload.as_slice()));
 }
 
 #[allow(clippy::too_many_lines, reason = "one guard per reader rule, listed together")]
+/// WP-197 (D0): fact kind 7 round-trips, and its keys must be dependency entries of
+/// the same blob's kind 1 row, in the same list.
+#[test]
+fn only_by_inclusion_fact_round_trip_and_guards() {
+    let entry = |k: u8, dependency: bool| OwnershipEntry {
+        key: d(k),
+        kind: KeyKind::Class,
+        dependency,
+        name: format!("legacy::C{k}"),
+        namespace_path: vec![b"legacy".to_vec()],
+    };
+    let own = OwnershipFact {
+        entities: vec![entry(1, true), entry(2, false)],
+        local: vec![entry(3, true)],
+    };
+    let obi = OnlyByInclusionFact { entities: vec![d(1)], local: vec![d(3)] };
+    assert_eq!(obi.into_row().kind, FACT_KIND_ONLY_BY_INCLUSION);
+    assert_eq!(OnlyByInclusionFact::from_bytes(&obi.to_bytes()).unwrap(), obi);
+    let blob = FactBlob::new(b"/src/own2.h".to_vec(), vec![own.into_row(), obi.into_row()]);
+    assert!(blob.validate().is_ok());
+    let back = FactBlob::from_bytes(&blob.to_bytes()).unwrap();
+    assert_eq!(back, blob);
+
+    // Payload guards.
+    assert!(OnlyByInclusionFact { entities: vec![], local: vec![] }.validate().is_err());
+    assert!(OnlyByInclusionFact { entities: vec![d(2), d(1)], local: vec![] }.validate().is_err());
+    let mut e = Encoder::new();
+    e.count(0).count(0);
+    assert_eq!(
+        OnlyByInclusionFact::from_bytes(&e.into_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+    let mut e = Encoder::new();
+    e.count(2).digest(&d(2)).digest(&d(1)).count(0);
+    assert_eq!(
+        OnlyByInclusionFact::from_bytes(&e.into_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+
+    // Cross-row guards: an owned entry, a key of the other list, a missing key, no kind 1 row.
+    let bad = |obi: OnlyByInclusionFact, with_own: bool| {
+        let mut rows = Vec::new();
+        if with_own {
+            rows.push(own.into_row());
+        }
+        rows.push(obi.into_row());
+        let blob = FactBlob { format: FACT_BLOB_FORMAT, file: b"/src/own2.h".to_vec(), rows };
+        assert!(blob.validate().is_err(), "{blob:?}");
+        let mut e = Encoder::new();
+        e.uv(blob.format).bytes(&blob.file).count(blob.rows.len());
+        for r in &blob.rows {
+            e.uv(r.kind).bytes(&r.payload);
+        }
+        assert_eq!(FactBlob::from_bytes(&e.into_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+    };
+    bad(OnlyByInclusionFact { entities: vec![d(2)], local: vec![] }, true);
+    bad(OnlyByInclusionFact { entities: vec![d(3)], local: vec![] }, true);
+    bad(OnlyByInclusionFact { entities: vec![], local: vec![d(1)] }, true);
+    bad(OnlyByInclusionFact { entities: vec![d(9)], local: vec![] }, true);
+    bad(OnlyByInclusionFact { entities: vec![d(1)], local: vec![] }, false);
+}
+
 #[test]
 fn fact_blob_and_payload_reader_guards() {
     // Unsupported format version.

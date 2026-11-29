@@ -57,6 +57,10 @@ pub const FACT_KIND_PRIMARIES: u64 = 4;
 pub const FACT_KIND_EXISTING: u64 = 5;
 /// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
 pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
+/// Built-in fact kind 7: the dependency entries of this blob's kind 1 row that
+/// are dependency entities **only by the per-inclusion rule** in this observer
+/// (`spec/verify.md` §9.2; `09` §4 `kept`; WP-197).
+pub const FACT_KIND_ONLY_BY_INCLUSION: u64 = 7;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -563,7 +567,7 @@ impl FactBlob {
             validate_builtin_fact_row(r.kind, &r.payload)
                 .map_err(|e| format!("rows[{i}].payload: {e}"))?;
         }
-        Ok(())
+        check_only_by_inclusion(&self.rows).map_err(str::to_owned)
     }
 
     /// Encodes `self` into canonical bytes.
@@ -626,6 +630,9 @@ impl FactBlob {
             rows.push(FactRow { kind, payload });
         }
         d.finish()?;
+        if let Err(what) = check_only_by_inclusion(&rows) {
+            return Err(malformed(rows_count_at, what));
+        }
         Ok(FactBlob { format, file, rows })
     }
 
@@ -633,6 +640,32 @@ impl FactBlob {
     pub fn content_id(&self) -> Digest {
         content_digest(&self.to_bytes())
     }
+}
+
+/// Kind 7's cross-row rule (WP-197): every key it lists is an entry of the same
+/// blob's kind 1 row, in the same list (`entities` or `local`), with
+/// `dependency == true`. Rows are already individually valid.
+fn check_only_by_inclusion(rows: &[FactRow]) -> Result<(), &'static str> {
+    let find = |kind: u64| {
+        rows.binary_search_by_key(&kind, |r| r.kind).ok().map(|i| rows[i].payload.as_slice())
+    };
+    let Some(obi) = find(FACT_KIND_ONLY_BY_INCLUSION) else { return Ok(()) };
+    let obi = OnlyByInclusionFact::from_bytes(obi)
+        .map_err(|_| "FactBlob only_by_inclusion row is malformed")?;
+    let Some(own) = find(FACT_KIND_OWNERSHIP) else {
+        return Err("FactBlob has an only_by_inclusion row and no ownership row");
+    };
+    let own = OwnershipFact::from_bytes(own).map_err(|_| "FactBlob ownership row is malformed")?;
+    let covered = |keys: &[Digest], list: &[OwnershipEntry]| {
+        keys.iter()
+            .all(|k| list.binary_search_by_key(k, |e| e.key).is_ok_and(|i| list[i].dependency))
+    };
+    if !covered(&obi.entities, &own.entities) || !covered(&obi.local, &own.local) {
+        return Err(
+            "FactBlob only_by_inclusion lists a key that is no dependency entry of its ownership row",
+        );
+    }
+    Ok(())
 }
 
 fn validate_builtin_fact_row(kind: u64, payload: &[u8]) -> Result<(), String> {
@@ -659,7 +692,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`kind >= 7`) are admitted without error
+        FACT_KIND_ONLY_BY_INCLUSION => {
+            OnlyByInclusionFact::from_bytes(payload)?;
+        }
+        // Unknown future fact kinds (`kind >= 8`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -1596,6 +1632,89 @@ impl UsedDeclaredOnlyFact {
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_USED_DECLARED_ONLY, payload: self.to_bytes() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 7: OnlyByInclusionFact (`spec/verify.md` §9.2, `09` §4 `kept`, WP-197)
+
+/// Built-in fact kind 7 (`FACT_KIND_ONLY_BY_INCLUSION`): the keys of this blob's
+/// kind 1 dependency entries (`entities` and `local`, as kind 1 splits them) that
+/// are dependency entities **only by the per-inclusion rule** in the observer
+/// that wrote the blob: every declaration in a file that is not read-only by its
+/// own path (`Walk::only_by_inclusion`), and counted by `spec/verify.md` §9.2 as
+/// an owned member is (keyed directly under a namespace; not a specialisation;
+/// not a deduction guide of a dependency's template).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct OnlyByInclusionFact {
+    /// Program-wide keys (kind 1 `entities`), strictly ascending.
+    pub entities: Vec<Digest>,
+    /// TU-local keys (kind 1 `local`, of this blob's file), strictly ascending.
+    pub local: Vec<Digest>,
+}
+
+impl OnlyByInclusionFact {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.entities.is_empty() && self.local.is_empty() {
+            return Err("OnlyByInclusionFact is empty");
+        }
+        if self.entities.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("OnlyByInclusionFact entities are not strictly ascending");
+        }
+        if self.local.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("OnlyByInclusionFact local keys are not strictly ascending");
+        }
+        Ok(())
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        for list in [&self.entities, &self.local] {
+            e.count(list.len());
+            for k in list {
+                e.digest(k);
+            }
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<OnlyByInclusionFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let mut lists: [Vec<Digest>; 2] = [Vec::new(), Vec::new()];
+        for (li, msg) in [
+            "OnlyByInclusionFact entities are not strictly ascending",
+            "OnlyByInclusionFact local keys are not strictly ascending",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let n = d.count()?;
+            let list = &mut lists[li];
+            list.reserve(n.min(1024));
+            for i in 0..n {
+                let at = d.offset();
+                let k = d.digest()?;
+                if i > 0 && list[i - 1] >= k {
+                    return Err(malformed(at, msg));
+                }
+                list.push(k);
+            }
+        }
+        d.finish()?;
+        let [entities, local] = lists;
+        if entities.is_empty() && local.is_empty() {
+            return Err(malformed(0, "OnlyByInclusionFact is empty"));
+        }
+        Ok(OnlyByInclusionFact { entities, local })
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_ONLY_BY_INCLUSION, payload: self.to_bytes() }
     }
 }
 

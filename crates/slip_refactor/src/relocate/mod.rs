@@ -7,6 +7,7 @@
 
 mod defined;
 mod existing;
+mod inclusion;
 mod members;
 mod ownership;
 mod primaries;
@@ -80,7 +81,7 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 }
 
 /// Extracts all raw facts (`ownership`, `defined`, `used_declared_only`,
-/// `members`, `primaries`, `existing`, and the observer fact) from one parsed
+/// `members`, `primaries`, `existing`, `only_by_inclusion`, and the observer fact) from one parsed
 /// translation unit, **reusing** the `slip_digest::Output` already computed
 /// by the map job's digest walk (MF2: no second `slip_digest::digest` pass).
 ///
@@ -121,6 +122,8 @@ pub fn extract_facts_from_digest(
     let mem_rows = members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
+    // WP-197 D0: kind 7, over the kind 1 rows just made.
+    let obi_rows = inclusion::collect(unit, &own_rows, &mut keys, &mut ns_cache);
 
     // Group rows by canonical file path.
     let mut by_file: BTreeMap<Vec<u8>, Vec<FactRow>> = BTreeMap::new();
@@ -140,6 +143,9 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
     for (file, fact) in used_rows {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
+    for (file, fact) in obi_rows {
         by_file.entry(file).or_default().push(fact.into_row());
     }
 

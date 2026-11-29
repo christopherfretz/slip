@@ -61,14 +61,15 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=6`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For unknown kinds `kind >= 7`, `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=7`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For unknown kinds `kind >= 8`, `row.payload` is accepted verbatim | — |
+| 8 | A kind 7 row has a kind 1 row in the same blob, and each of its keys is a `dependency` entry of that row's list of the same name (`entities` / `local`) | `Malformed` |
 
 Rule 7 guarantees forward extensibility: later packages (M4-F3, M4-F5, …) add
-new fact kinds (`kind >= 7`) in the same shard section and the same `FactBlob`
+new fact kinds (`kind >= 8`) in the same shard section and the same `FactBlob`
 format (`format = 1`) with no version change to existing blobs.
 
-### 2.2 Built-in fact kinds (`1..=6`)
+### 2.2 Built-in fact kinds (`1..=7`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -260,6 +261,28 @@ UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record i
 
 At least one of `used` must be non-empty or `incomplete == true`.
 
+#### Kind 7 — `only_by_inclusion` (`FACT_KIND_ONLY_BY_INCLUSION`; WP-197)
+
+Records, for this blob's kind 1 row, the `dependency` entries whose entity is a
+dependency entity **only by the per-inclusion rule** in this observer
+(`spec/verify.md` §9.2: every declaration lies in a file that is not read-only
+by its own path but is entered through a read-only one; the walk's predicate
+`Keys::only_by_inclusion`, `slip_digest`'s one implementation) **and** that
+`slip verify` counts as an owned member there: keyed directly under a namespace
+(not `c_linkage`), not an explicit or partial specialisation, and not a
+deduction guide of a template that is not owned. Such an entity is a member in
+§9.2's `direct(r)` when it is left in the old namespace, so it is not an
+all-observer dependency for `kept` (§4.3) even though kind 1 says
+`dependency: 1`. Kind 1's payload is unchanged.
+
+```
+OnlyByInclusionFact := entities: list<digest>   strictly ascending; each a dependency entry of kind 1's `entities`
+                       local:    list<digest>   strictly ascending; each a dependency entry of kind 1's `local` (raw key)
+```
+
+At least one of `entities` or `local` must be non-empty. A blob with no such
+entry has no kind 7 row.
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
@@ -371,8 +394,13 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
 
 The `kept` (program-wide) and `local_kept` (TU-local `(raw_key, file)`) lists
 in `StaySetPart` are the stay set minus every entity that is a dependency
-entity in *every* observer that declares it (`ever_dependency && !ever_owned`),
-regardless of any other stay reasons. Every owned stay-set key (i.e. every key
+entity in *every* observer that declares it and is never a member there
+(`ever_dependency && !ever_owned && !ever_only_by_inclusion`, where
+`ever_only_by_inclusion` ORs kind 7 over every blob that names the key, per
+entity and per `(local key, file)`; WP-197), regardless of any other stay
+reasons. An S1 entity that some observer sees only by inclusion is in `kept`:
+left in the old namespace, it counts in `slip verify`'s `direct(r)` unless
+`Declared.kept` lists it (`spec/verify.md` §9.2). Every owned stay-set key (i.e. every key
 not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
 `outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
 the fold fails closed with
@@ -673,7 +701,7 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
-  `FactBlob`, all five built-in fact kinds, unknown future fact kinds, shard
+  `FactBlob`, all seven built-in fact kinds (kind 7's cross-row rule included), unknown future fact kinds, shard
   sections 40 (`facts`) and 41 (`consulted`), `BasisRoot` (`BASI`), all four
   basis parts, `Policy::parse`, `BasisLookup`, and unlisted section ids `35..=39`.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
@@ -690,5 +718,5 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   `slip_reduce::fold` can consume the shared join helper directly without
   changing `FactBlob` or shard section 40.
 - S4 (ADL preservation) and S5 (destination collision detection) will plug into
-  `FoldRule` and add fact kinds `>= 6` in later M4 packages without altering
+  `FoldRule` and add fact kinds `>= 8` in later M4 packages without altering
   the formats specified here.

@@ -182,6 +182,18 @@ impl<'a> Keys<'a> {
         self.w.owned(d)
     }
 
+    /// Whether `d`'s entity is a dependency entity **only by the
+    /// per-inclusion rule** (`spec/verify.md` §9.2, WP-111 review F2):
+    /// not owned, every declaration of it in a file that is not read-only
+    /// by its own path, no name token spelled in one, none with C language
+    /// linkage in a rebuilt file, and within the redeclaration limit. The
+    /// walk's `only_by_inclusion`, the one implementation (`owned.rs`).
+    /// Only valid on a `Keys` built with [`Keys::with_read_only`] or
+    /// non-empty rules (WP-197).
+    pub fn only_by_inclusion(&mut self, d: DeclId) -> bool {
+        self.w.only_by_inclusion(d)
+    }
+
     /// Whether non-namespace entity `e` of key kind `kind` is program-wide
     /// (`spec/verify.md` §2.1, WP-144), evaluated on `Walk::representative(e)`
     /// exactly as the digest walk does.

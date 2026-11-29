@@ -12,8 +12,9 @@ use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FactBlob,
-    LocalResident, MembersFact, MigrateRule, OwnershipFact, Policy, StayReason, local_unit_key,
+    BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_ONLY_BY_INCLUSION,
+    FACT_KIND_OWNERSHIP, FactBlob, LocalResident, MembersFact, MigrateRule, OnlyByInclusionFact,
+    OwnershipFact, Policy, StayReason, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -3065,22 +3066,45 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
 }
 
 // ---------------------------------------------------------------------------
-// WP-197 STOP (09 §4 `kept`, `spec/verify.md` §9.2 per-inclusion paragraph):
-// an owned header entered only through a read-only file makes its entities
-// dependency entities **only by the per-inclusion rule**. `slip verify` counts
-// such an entity in `direct(r)` unless it is in `kept`, so 09 §4 puts it in
-// `kept` ("the S1 entities that some observer sees only through owned
-// declarations"). The ownership fact records `dependency: true` for it with no
-// mark of *why*, so the fold (and any writer reading the basis) cannot tell it
-// from a genuine dependency entity whose first read-only declaration is also
-// per-inclusion (`G` below: forward-declared in an owned header reached through
-// `dep.h`, defined in `dep.h` itself). Pending the fact that carries it.
+// WP-197 D0 (09 §4 `kept`, `spec/verify.md` §9.2 per-inclusion paragraph): an owned
+// header entered only through a read-only file makes its entities dependency entities
+// **only by the per-inclusion rule**. `slip verify` counts such an entity in `direct(r)`
+// unless it is in `kept`, so 09 §4 puts it in `kept`. Fact kind 7 records it;
+// `ByInc` is kept. `G` (forward-declared in an owned header reached the same way, and
+// defined in `dep.h` itself) is a dependency's in every observer and is not, though its
+// kind 1 facts are shaped exactly as `ByInc`'s (`dependency: true` under an owned file).
+
+fn obi_keys(fx: &Fixture) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (i, obs) in fx.extracted.iter().enumerate() {
+        for (blob, _) in obs.blobs.values() {
+            if let Some(payload) = blob.row(FACT_KIND_ONLY_BY_INCLUSION) {
+                let own =
+                    OwnershipFact::from_bytes(blob.row(FACT_KIND_OWNERSHIP).unwrap()).unwrap();
+                let fact = OnlyByInclusionFact::from_bytes(payload).unwrap();
+                for k in fact.entities.iter().chain(fact.local.iter()) {
+                    let name = own
+                        .entities
+                        .iter()
+                        .chain(own.local.iter())
+                        .find(|e| e.key == *k)
+                        .map(|e| e.name.clone())
+                        .unwrap();
+                    let file = String::from_utf8_lossy(&blob.file).into_owned();
+                    let file = file.rsplit('/').next().unwrap().to_owned();
+                    out.push((format!("observer {i} {file}"), name));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
 
 #[test]
-#[ignore = "WP-197 STOP: the basis does not carry `only_by_inclusion`"]
-fn zz_wp197_stop_kept_needs_only_by_inclusion() {
+fn kept_only_by_inclusion() {
     let fx = Fixture::build(
-        "wp197_stop_by_inclusion",
+        "wp197_by_inclusion",
         &[
             (
                 "dep/dep.h",
@@ -3093,38 +3117,54 @@ fn zz_wp197_stop_kept_needs_only_by_inclusion() {
         ],
         &[("a.cpp", &[]), ("c.cpp", &[])],
     );
-    let mut facts = String::new();
-    for (i, obs) in fx.extracted.iter().enumerate() {
-        for (blob, _) in obs.blobs.values() {
-            if let Some(payload) = blob.row(FACT_KIND_OWNERSHIP) {
-                let fact = OwnershipFact::from_bytes(payload).unwrap();
-                for ent in fact.entities.iter().chain(fact.local.iter()) {
-                    let _ = writeln!(
-                        facts,
-                        "observer {i} file {} entity {} dependency {}",
-                        String::from_utf8_lossy(&blob.file),
-                        ent.name,
-                        ent.dependency
-                    );
-                }
-            }
-        }
-    }
-    eprintln!("{facts}");
+    assert_eq!(
+        obi_keys(&fx),
+        vec![
+            ("observer 0 own2.h".to_owned(), "legacy::ByInc".to_owned()),
+            ("observer 1 own2.h".to_owned(), "legacy::ByInc".to_owned()),
+        ]
+    );
     let out = fx.fold_default();
     let by_inc = fx.key_named("legacy::ByInc");
     let g = fx.key_named("legacy::G");
-    eprintln!(
-        "ByInc stays {:?} kept {}; G stays {:?} kept {}",
-        out.stay_set.get(&by_inc),
-        out.stay_set.kept.binary_search(&by_inc).is_ok(),
-        out.stay_set.get(&g),
-        out.stay_set.kept.binary_search(&g).is_ok()
-    );
     assert_eq!(out.stay_set.get(&by_inc), Some(&[StayReason::S1Dependency][..]));
     assert_eq!(out.stay_set.get(&g), Some(&[StayReason::S1Dependency][..]));
     // 09 §4: some observer sees ByInc only through owned declarations: kept.
     assert!(out.stay_set.kept.binary_search(&by_inc).is_ok(), "ByInc must be kept");
     // G is a dependency's in every observer (dep.h declares it by its own path): not kept.
     assert!(out.stay_set.kept.binary_search(&g).is_err(), "G must not be kept");
+}
+
+/// WP-197 D0 variants: one observer sees `ByInc` only by inclusion and the other through
+/// `dep2.h`, which declares it by its own path (kept: one observer counts it); a local
+/// (`static`) entity only by inclusion (kept, file-scoped).
+#[test]
+fn kept_only_by_inclusion_variants() {
+    let fx = Fixture::build(
+        "wp197_by_inclusion_variants",
+        &[
+            ("dep/dep.h", "#include \"../own2.h\"\n"),
+            ("dep/dep2.h", "#include \"../own2.h\"\nnamespace legacy { struct ByInc; }\n"),
+            (
+                "own2.h",
+                "#pragma once\nnamespace legacy { struct ByInc { int x; }; static int sh() { return 1; }\n}\n",
+            ),
+            ("a.cpp", "#include \"dep.h\"\nint a() { return legacy::ByInc{}.x + legacy::sh(); }\n"),
+            ("b.cpp", "#include \"dep2.h\"\nint b() { return legacy::ByInc{}.x; }\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let names: Vec<String> = obi_keys(&fx).into_iter().map(|(o, n)| format!("{o} {n}")).collect();
+    assert!(names.contains(&"observer 0 own2.h legacy::ByInc".to_owned()), "{names:?}");
+    assert!(!names.contains(&"observer 1 own2.h legacy::ByInc".to_owned()), "{names:?}");
+    let out = fx.fold_default();
+    let by_inc = fx.key_named("legacy::ByInc");
+    assert!(out.stay_set.kept.binary_search(&by_inc).is_ok(), "ByInc must be kept: {names:?}");
+    assert!(names.iter().any(|n| n.contains("legacy::sh")), "{names:?}");
+    let (raw, _) = fx.local_key_in("legacy::sh", "own2.h");
+    assert!(
+        out.stay_set.local_kept.contains(&LocalResident { key: raw, file: fx.path("own2.h") }),
+        "{:?}",
+        out.stay_set.local_kept
+    );
 }

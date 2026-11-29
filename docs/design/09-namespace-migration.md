@@ -198,6 +198,7 @@ and capture facts were filtered by "moves" and so were not facts.)
 | Raw fact | Per observer (stored per file blob, §14.2) | The fold computes |
 |---|---|---|
 | ownership | the `made` and `fixed` lists of WP-150, as they are | S1, with WP-150 stage 3's join |
+| only-by-inclusion | per dependency entry of ownership: whether the entity is a dependency entity only by the per-inclusion rule (its files are not read-only by path, but are entered through a read-only one) and is one `slip verify` counts as an owned member (`spec/verify.md` §9.2; fact kind 7, WP-197) | `kept`: such an S1 entity is kept in the old namespace and must be declared kept, since `direct(r)` counts it |
 | defined, declared-only | keys of owned entities with external linkage that this unit defines; that it declares and does not define | S2 |
 | members | per owned namespace opening under the rule root: its file offset, its member units' keys in order with their byte extents, the directives and `#include`s at member level, whether a skipped group lies at member level | the disposition of each block (M1, M2 or M3) and the runs |
 | primaries | per owned specialisation, deduction guide and explicit instantiation: its primary's key | S7 |

@@ -16,13 +16,14 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
     BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
-    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
-    consult_stay_key, local_unit_key, normalise_signature, parse_namespace_path,
+    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_ONLY_BY_INCLUSION,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    OnlyByInclusionFact, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature, parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -84,6 +85,19 @@ pub struct EntityInfo {
     pub ever_dependency: bool,
     /// True if any observer/file saw this entity as owned.
     pub ever_owned: bool,
+    /// True if some observer saw it as a dependency entity only by the
+    /// per-inclusion rule (fact kind 7, `spec/verify.md` §9.2; WP-197).
+    pub ever_only_by_inclusion: bool,
+}
+
+impl EntityInfo {
+    /// A dependency entity in every observer that declares it, and one that no
+    /// observer sees only through owned declarations (`09` §4: left out of
+    /// `kept`). WP-197 D0: one seen there by the per-inclusion rule alone is
+    /// counted by `slip verify` (`spec/verify.md` §9.2) and is kept.
+    pub fn dependency_everywhere(&self) -> bool {
+        self.ever_dependency && !self.ever_owned && !self.ever_only_by_inclusion
+    }
 }
 
 /// Read-only view of fold state passed to each [`FoldRule`] during the
@@ -631,6 +645,7 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_only_by_inclusion: false,
                             });
                     }
                     // MF-B: internal-linkage units are keyed by `(raw_key, blob.file)`.
@@ -657,7 +672,28 @@ fn fold_from_summary(
                                 namespace_path: ent.namespace_path,
                                 ever_dependency: ent.dependency,
                                 ever_owned: !ent.dependency,
+                                ever_only_by_inclusion: false,
                             });
+                    }
+                }
+                // WP-197 D0: kind 7 follows kind 1 in its blob (rows ascend by
+                // kind) and lists only that row's dependency entries.
+                FACT_KIND_ONLY_BY_INCLUSION => {
+                    let fact = OnlyByInclusionFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("only_by_inclusion row: {e}"),
+                        }
+                    })?;
+                    for k in &fact.entities {
+                        if let Some(info) = entities.get_mut(k) {
+                            info.ever_only_by_inclusion = true;
+                        }
+                    }
+                    for k in fact.local {
+                        if let Some(info) = local_entities.get_mut(&(k, blob.file.clone())) {
+                            info.ever_only_by_inclusion = true;
+                        }
                     }
                 }
                 FACT_KIND_DEFINED => {
@@ -938,8 +974,7 @@ fn fold_from_summary(
         let local_pair = scoped_to_local.get(key);
         let entity_info =
             entities.get(key).or_else(|| local_pair.and_then(|lp| local_entities.get(lp)));
-        let dep_in_every_observer =
-            entity_info.is_some_and(|info| info.ever_dependency && !info.ever_owned);
+        let dep_in_every_observer = entity_info.is_some_and(EntityInfo::dependency_everywhere);
         if !dep_in_every_observer {
             // WA3: an owned stay-set key that no `MembersFact` records as a unit is a
             // fail-closed error (`unit_unknown`), never a silent move.

@@ -633,7 +633,7 @@ fn fold_rejects_blob_not_named_by_content() {
 // ---------------------------------------------------------------------------
 // Pluggable FoldRule extensibility (WP-175 decision 3 & 4: no engine edits, no version bump)
 
-const KIND_CUSTOM_COLLISION: u64 = 7;
+const KIND_CUSTOM_COLLISION: u64 = 200;
 
 struct CustomCollisionRule {
     colliding: BTreeSet<Digest>,
