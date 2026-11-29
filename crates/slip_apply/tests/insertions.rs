@@ -4360,9 +4360,10 @@ fn fr6_greater_formed_by_the_edit_refused() {
 /// argument lists, with a run between the two `>`, `before` and `after`,
 /// is accepted and lands alike at the root, through a copy holding the
 /// whole `>>`, through a copy in a macro's argument and through a copy of
-/// a header into its includer; clang reads each. A copy edge at the cut
-/// (an identity copy that ends or starts there, two copies, a header
-/// copied in two pieces) is a piece boundary there, and is refused.
+/// a header into its includer; clang reads each. FR7 R1: a copy edge at
+/// the cut (an identity copy that ends or starts there, two copies, a
+/// header copied in two pieces) writes the source's bytes at consecutive
+/// offsets of one file, and lands as the root does (FR6 refused it).
 #[test]
 fn fr6_kiln_split_accepted_from_one_text() {
     let a: &[u8] = b"/src/a.cc";
@@ -4381,6 +4382,11 @@ fn fr6_kiln_split_accepted_from_one_text() {
                 fr3_nest(0, &[(0, end)]),
                 fr3_nest(0, &[(g - 5, g + 2)]),
                 fr3_nest(0, &[(0, end), (g - 5, g + 2)]),
+                fr3_nest(0, &[(g - 5, g + 1)]),
+                fr3_nest(0, &[(g + 1, end)]),
+                fr3_nest(0, &[(g - 5, g + 1), (g + 1, end)]),
+                vec![rep(g - 5, end, vec![fr5_cp(0, g - 5, g + 1), fr5_cp(0, g + 1, end)])],
+                vec![rep(g, g + 2, vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)])],
             ],
         );
         assert_eq!(
@@ -4388,14 +4394,6 @@ fn fr6_kiln_split_accepted_from_one_text() {
             "template <class T> struct A {};\nA<A<int>\n/*INS*/\n> x;\n"
         );
         fr5_clang_e("split-root", &root, &["-std=c++20"], "A<A<int> > x;");
-        for cut in [
-            fr3_nest(0, &[(g - 5, g + 1)]),
-            fr3_nest(0, &[(g + 1, end)]),
-            fr3_nest(0, &[(g - 5, g + 1), (g + 1, end)]),
-            vec![rep(g - 5, end, vec![fr5_cp(0, g - 5, g + 1), fr5_cp(0, g + 1, end)])],
-        ] {
-            fr4_refused(&format!("split-cut-{side:?}"), f, cut, inss.clone(), 0, FR6_POST);
-        }
     }
     // A copy in a macro's argument.
     let pre = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
@@ -4437,7 +4435,8 @@ fn fr6_kiln_split_accepted_from_one_text() {
         fr5_clang_e("split-include", &mpost, &["-std=c++20"], "A<A<int> > x;");
         let halves =
             vec![rep_in(1, slot, slot + 4, vec![fr5_cp(0, 0, g + 1), fr5_cp(0, g + 1, hl)])];
-        fr4_refused(&format!("split-include-cut-{side:?}"), files, halves, inss, 1, FR6_POST);
+        let (cpost, _) = fr3_image(files, halves, inss, 1).unwrap();
+        assert_eq!(cpost, mpost, "split-include-cut-{side:?}");
     }
 }
 
