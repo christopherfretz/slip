@@ -1,0 +1,158 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 7.65s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test unaccounted_node_fails_with_place ... ok
+test reach_gate_all_pairs ... FAILED
+test reach_stdlib_units ... ok
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4226, sides=8338, audited=4691, unreached=2683, unaccounted=126, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=122, max_bitset=1264B, walk_off=12191.8ms, walk_on=11617.3ms
+
+thread 'reach_gate_all_pairs' (92443) panicked at crates/slip_digest/tests/reach.rs:220:5:
+reach gate found 126 unaccounted unreached audited node(s):
+  equal/_/name-value-default-arg-builtin-passed (A): main.cpp:8:27 UnresolvedLookupExpr (expr=69, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(const void *)", parents=orphan)
+  equal/_/name-value-default-arg-builtin-passed (B): main.cpp:8:27 UnresolvedLookupExpr (expr=69, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(const void *)", parents=orphan)
+  equal/_/name-value-default-arg-current-passed (A): main.cpp:9:18 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(Rec)", parents=orphan)
+  equal/_/name-value-default-arg-current-passed (B): main.cpp:9:18 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(Rec)", parents=orphan)
+  equal/_/name-value-default-builtin-function-passed (A): main.cpp:7:27 UnresolvedLookupExpr (expr=59, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(const char *)", parents=orphan)
+  equal/_/name-value-default-builtin-function-passed (B): main.cpp:7:27 UnresolvedLookupExpr (expr=59, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(const char *)", parents=orphan)
+  equal/_/name-value-default-mutual (A): main.cpp:4:15 UnresolvedLookupExpr (expr=50, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="a(int, const void *)", parents=orphan)
+  equal/_/name-value-default-mutual (A): main.cpp:5:15 UnresolvedLookupExpr (expr=63, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="b(int, const void *)", parents=orphan)
+  equal/_/name-value-default-mutual (B): main.cpp:4:15 UnresolvedLookupExpr (expr=50, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="a(int, const void *)", parents=orphan)
+  equal/_/name-value-default-mutual (B): main.cpp:5:15 UnresolvedLookupExpr (expr=63, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="b(int, const void *)", parents=orphan)
+  equal/_/name-value-default-unchanged-c (A): main.cpp:5:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  equal/_/name-value-default-unchanged-c (B): main.cpp:5:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  equal/_/use-imm-line (A): main.cpp:5:15 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(int)", parents=orphan)
+  equal/_/use-imm-line (B): main.cpp:5:15 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(int)", parents=orphan)
+  differ/_/name-value-consumed-current-constexpr-argument (A): main.cpp:5:65 UnresolvedLookupExpr (expr=66, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(std::__1::source_location)", parents=orphan)
+  differ/_/name-value-consumed-current-constexpr-argument (B): main.cpp:5:65 UnresolvedLookupExpr (expr=66, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(std::__1::source_location)", parents=orphan)
+  differ/_/name-value-consumed-current-function-name-len (A): main.cpp:5:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/name-value-consumed-current-function-name-len (B): main.cpp:5:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/name-value-consumed-default-arg-len (A): main.cpp:4:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/name-value-consumed-default-arg-len (B): main.cpp:4:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/name-value-consumed-user-wrapper (A): main.cpp:5:25 UnresolvedLookupExpr (expr=53, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(const char *)", parents=orphan)
+  differ/_/name-value-consumed-user-wrapper (B): main.cpp:5:25 UnresolvedLookupExpr (expr=53, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(const char *)", parents=orphan)
+  differ/_/name-value-default-lambda-in-default-by-value (A): main.cpp:7:14 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="legacy::g(void (*)())", parents=orphan)
+  differ/_/name-value-default-lambda-in-default-by-value (A): main.cpp:7:47 UnresolvedLookupExpr (expr=62, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="legacy::g(void (*)())", parents=orphan)
+  differ/_/name-value-default-lambda-in-default-by-value (A): main.cpp:7:68 UnresolvedLookupExpr (expr=78, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="legacy::g(void (*)())", parents=orphan)
+  differ/_/name-value-default-lambda-in-default-by-value (B): main.cpp:7:14 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="acme::g(void (*)())", parents=orphan)
+  differ/_/name-value-default-lambda-in-default-by-value (B): main.cpp:7:47 UnresolvedLookupExpr (expr=62, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="acme::g(void (*)())", parents=orphan)
+  differ/_/name-value-default-lambda-in-default-by-value (B): main.cpp:7:68 UnresolvedLookupExpr (expr=78, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="acme::g(void (*)())", parents=orphan)
+  differ/_/name-value-immediate-local-member-default-argument-length (A): main.cpp:5:55 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="legacy::f()", parents=orphan)
+  differ/_/name-value-immediate-local-member-default-argument-length (B): main.cpp:5:55 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="acme::f()", parents=orphan)
+  differ/_/operands-dropped-walk (A): main.cpp:16:13 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(int)", parents=orphan)
+  differ/_/operands-dropped-walk (A): main.cpp:16:35 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(int)", parents=orphan)
+  differ/_/operands-dropped-walk (B): main.cpp:16:13 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(int)", parents=orphan)
+  differ/_/operands-dropped-walk (B): main.cpp:16:35 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(int)", parents=orphan)
+  differ/_/operands-ord-sites (A): main.cpp:25:28 UnresolvedLookupExpr (expr=135, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="o_dflt(int)", parents=orphan)
+  differ/_/operands-ord-sites (B): main.cpp:25:28 UnresolvedLookupExpr (expr=135, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="o_dflt(int)", parents=orphan)
+  differ/_/resolved-default-immediates (A): main.cpp:10:16 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="f(int)", parents=orphan)
+  differ/_/resolved-default-immediates (B): main.cpp:10:16 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="f(int)", parents=orphan)
+  differ/_/rev112b-b01-lambda-in-constant (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b01-lambda-in-constant (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b02-local-class-in-lambda-in-constant (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b02-local-class-in-lambda-in-constant (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b03-after-lambda-same-constant (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b03-after-lambda-same-constant (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b04-local-class-array-bound (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b04-local-class-array-bound (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b05-static-assert-local (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b05-static-assert-local (A): main.cpp:8:64 UnresolvedLookupExpr (expr=97, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="f()", parents=orphan)
+  differ/_/rev112b-b05-static-assert-local (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b05-static-assert-local (B): main.cpp:8:68 UnresolvedLookupExpr (expr=97, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="start()", parents=orphan)
+  differ/_/rev112b-b06-ns-closure-in-constant (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b06-ns-closure-in-constant (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b07-member-closure-in-constant (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b07-member-closure-in-constant (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b08-ns-closure-control (A): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-b08-ns-closure-control (B): main.cpp:6:36 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="lg(unsigned int)", parents=orphan)
+  differ/_/rev112b-c06-consteval-lambda (A): main.cpp:5:58 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c06-consteval-lambda (B): main.cpp:5:58 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c07-consteval-template (A): main.cpp:6:21 UnresolvedLookupExpr (expr=67, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c07-consteval-template (B): main.cpp:6:21 UnresolvedLookupExpr (expr=67, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c08-nested-inner-consumer (A): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c08-nested-inner-consumer (A): main.cpp:6:21 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c08-nested-inner-consumer (B): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c08-nested-inner-consumer (B): main.cpp:6:21 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c10-fn-template-two-inst (A): main.cpp:5:42 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> void log(type-parameter-0-0, unsigned int)", parents=orphan)
+  differ/_/rev112b-c10-fn-template-two-inst (B): main.cpp:5:42 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> void log(type-parameter-0-0, unsigned int)", parents=orphan)
+  differ/_/rev112b-c11-class-template-member (A): main.cpp:5:57 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="W::log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c11-class-template-member (B): main.cpp:5:57 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="W::log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c12-redecl-adds-default (A): main.cpp:6:21 UnresolvedLookupExpr (expr=66, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int, unsigned int)", parents=orphan)
+  differ/_/rev112b-c12-redecl-adds-default (B): main.cpp:6:21 UnresolvedLookupExpr (expr=66, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int, unsigned int)", parents=orphan)
+  differ/_/rev112b-c15-ctor-default (A): main.cpp:5:25 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::C(unsigned int)", parents=orphan)
+  differ/_/rev112b-c15-ctor-default (B): main.cpp:5:25 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::C(unsigned int)", parents=orphan)
+  differ/_/rev112b-c16-ctor-default-member-init (A): main.cpp:5:25 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::C(unsigned int)", parents=orphan)
+  differ/_/rev112b-c16-ctor-default-member-init (B): main.cpp:5:25 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::C(unsigned int)", parents=orphan)
+  differ/_/rev112b-c17-dmi-pretty-nested (A): main.cpp:6:35 UnresolvedLookupExpr (expr=70, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c17-dmi-pretty-nested (B): main.cpp:6:35 UnresolvedLookupExpr (expr=70, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c26-escalated-lambda (A): main.cpp:5:48 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c26-escalated-lambda (B): main.cpp:5:48 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c27-escalated-template (A): main.cpp:6:21 UnresolvedLookupExpr (expr=67, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c27-escalated-template (B): main.cpp:6:21 UnresolvedLookupExpr (expr=67, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c33-consteval-outer-nested-immediate (A): main.cpp:5:39 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(unsigned int)", parents=orphan)
+  differ/_/rev112b-c33-consteval-outer-nested-immediate (B): main.cpp:5:39 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="outer(unsigned int)", parents=orphan)
+  differ/_/rev112b-c34-constexpr-var-nested-immediate (A): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c34-constexpr-var-nested-immediate (B): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c35-array-bound-nested-immediate (A): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c35-array-bound-nested-immediate (B): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c36-template-arg-nested-immediate (A): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c36-template-arg-nested-immediate (B): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c37-if-constexpr-nested-immediate (A): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c37-if-constexpr-nested-immediate (B): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c38-line-file-collides-pretty (A): main.cpp:6:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c38-line-file-collides-pretty (B): main.cpp:6:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c39-line-control (A): main.cpp:6:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c39-line-control (B): main.cpp:6:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c40-nested-order-outer-first (A): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c40-nested-order-outer-first (A): main.cpp:6:21 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-c40-nested-order-outer-first (B): main.cpp:5:35 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g(unsigned int)", parents=orphan)
+  differ/_/rev112b-c40-nested-order-outer-first (B): main.cpp:6:21 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-i01-range-for-begin (A): main.cpp:5:52 UnresolvedLookupExpr (expr=65, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="R::begin(unsigned int) const", parents=orphan)
+  differ/_/rev112b-i01-range-for-begin (B): main.cpp:5:52 UnresolvedLookupExpr (expr=65, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="R::begin(unsigned int) const", parents=orphan)
+  differ/_/rev112b-i02-binding-get (A): main.cpp:5:56 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <int> int B::get(unsigned int) const", parents=orphan)
+  differ/_/rev112b-i02-binding-get (B): main.cpp:5:56 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <int> int B::get(unsigned int) const", parents=orphan)
+  differ/_/rev112b-i03-converting-ctor (A): main.cpp:5:30 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::C(int, unsigned int)", parents=orphan)
+  differ/_/rev112b-i03-converting-ctor (B): main.cpp:5:30 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::C(int, unsigned int)", parents=orphan)
+  differ/_/rev112b-i04-call-operator (A): main.cpp:5:41 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Log::operator()(unsigned int) const", parents=orphan)
+  differ/_/rev112b-i04-call-operator (B): main.cpp:5:41 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Log::operator()(unsigned int) const", parents=orphan)
+  differ/_/rev112b-i05-subscript (A): main.cpp:6:43 UnresolvedLookupExpr (expr=63, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="V::operator[](int, unsigned int) const", parents=orphan)
+  differ/_/rev112b-i05-subscript (B): main.cpp:6:43 UnresolvedLookupExpr (expr=63, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="V::operator[](int, unsigned int) const", parents=orphan)
+  differ/_/rev112b-i06-binary-conditional (A): main.cpp:5:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-i06-binary-conditional (B): main.cpp:5:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-i09-lambda-init-capture (A): main.cpp:5:26 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-i09-lambda-init-capture (B): main.cpp:5:26 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/rev112b-i11-new-default (A): main.cpp:5:69 UnresolvedLookupExpr (expr=66, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S::operator new(unsigned long, unsigned int)", parents=orphan)
+  differ/_/rev112b-i11-new-default (B): main.cpp:5:69 UnresolvedLookupExpr (expr=66, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S::operator new(unsigned long, unsigned int)", parents=orphan)
+  differ/_/wp145-two-callers-each-file-named-as-it (A): main.cpp:4:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  differ/_/wp145-two-callers-each-file-named-as-it (B): main.cpp:4:21 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="log(unsigned int)", parents=orphan)
+  demand/ColdExprData/default_imm (A): main.cpp:6:16 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="fd(int)", parents=orphan)
+  demand/ColdExprData/default_imm (B): main.cpp:6:16 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="fd(int)", parents=orphan)
+  resolved/default_immediates/instantiated (A): main.cpp:6:46 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="A::f(int)", parents=orphan)
+  resolved/default_immediates/instantiated (B): main.cpp:6:46 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="A::f(int)", parents=orphan)
+  resolved/default_immediates/written (A): main.cpp:7:16 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="f(int)", parents=orphan)
+  resolved/default_immediates/written (B): main.cpp:7:16 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="f(int)", parents=orphan)
+  rules/wp158/control-member-default-arg (A): main.cpp:3:48 UnresolvedLookupExpr (expr=18, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="D::d(int)", parents=orphan)
+  rules/wp158/in-template-local-class-default-arg-nested (A): main.cpp:3:70 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int c(type-parameter-0-0)", parents=orphan)
+  rules/wp158/local-class-default-arg (A): main.cpp:3:59 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int c(type-parameter-0-0)", parents=orphan)
+  rules/wp158/two-local-classes-default (A): main.cpp:3:70 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int c(type-parameter-0-0)", parents=orphan)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.92s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`

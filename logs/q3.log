@@ -1,0 +1,1109 @@
+    Finished `test` profile [unoptimized] target(s) in 0.57s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- ei1_extern_before_def.cpp side=A tables=true r13_off=false extents=true audited=2 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:20:9 UnresolvedLookupExpr (expr=25, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei1_extern_before_def.cpp side=B tables=true r13_off=false extents=true audited=2 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:20:9 UnresolvedLookupExpr (expr=31, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: h<int>(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: lib::P => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: lib::P::a => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: lib::P::b => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: make(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_element => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_size => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: h<int>(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: lib::P => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: lib::P::a => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: lib::P::b => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: make(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_element => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_size => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=false net=on: u => equal
+-- ei1_extern_before_def.cpp side=A tables=true r13_off=true extents=true audited=2 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:20:9 UnresolvedLookupExpr (expr=25, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei1_extern_before_def.cpp side=B tables=true r13_off=true extents=true audited=2 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:20:9 UnresolvedLookupExpr (expr=31, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: h<int>(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: lib::P => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: lib::P::a => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: lib::P::b => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: make(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_element => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_size => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: h<int>(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: lib::P => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: lib::P::a => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: lib::P::b => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: make(int) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_element => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_size => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei1_extern_before_def.cpp tables=true r13_off=true net=on: u => equal
+-- ei2_ei_after_def.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:19:47 UnresolvedLookupExpr (expr=25, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=54, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:21:9 UnresolvedLookupExpr (expr=72, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei2_ei_after_def.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:19:47 UnresolvedLookupExpr (expr=31, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=41, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=56, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:21:9 UnresolvedLookupExpr (expr=70, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: h<int>(int) => CHANGED
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::P => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::P::a => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::P::b => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: make(int) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_element => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_size => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: h<int>(int) => CHANGED
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::P => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::P::a => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::P::b => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: make(int) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_element => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_size => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: template <class> int h(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=false net=on: u => equal
+-- ei2_ei_after_def.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:19:47 UnresolvedLookupExpr (expr=25, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=54, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:21:9 UnresolvedLookupExpr (expr=72, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei2_ei_after_def.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:19:47 UnresolvedLookupExpr (expr=31, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=41, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=56, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:21:9 UnresolvedLookupExpr (expr=70, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: h<int>(int) => CHANGED
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::P => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::P::a => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::P::b => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: make(int) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_element => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_size => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: h<int>(int) => CHANGED
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::P => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::P::a => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::P::b => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: make(int) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_element => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_size => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: template <class> int h(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei2_ei_after_def.cpp tables=true r13_off=true net=on: u => equal
+-- ei3_ei_def_before_def.cpp side=A tables=true r13_off=false extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:20:9 UnresolvedLookupExpr (expr=25, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:19:47 UnresolvedLookupExpr (expr=30, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=40, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=59, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei3_ei_def_before_def.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:20:9 UnresolvedLookupExpr (expr=31, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:19:47 UnresolvedLookupExpr (expr=36, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=46, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: h<int>(int) => CHANGED
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::P => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::P::a => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::P::b => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: make(int) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_element => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_size => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: h<int>(int) => CHANGED
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::P => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::P::a => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::P::b => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: make(int) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_element => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_size => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: template <class> int h(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=false net=on: u => equal
+-- ei3_ei_def_before_def.cpp side=A tables=true r13_off=true extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:20:9 UnresolvedLookupExpr (expr=25, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:19:47 UnresolvedLookupExpr (expr=30, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=40, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=59, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei3_ei_def_before_def.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:20:9 UnresolvedLookupExpr (expr=31, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:19:47 UnresolvedLookupExpr (expr=36, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:39 UnresolvedLookupExpr (expr=46, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:42 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: h<int>(int) => CHANGED
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::P => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::P::a => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::P::b => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: make(int) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_element => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_size => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: template <class> int h(type-parameter-0-0) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: h<int>(int) => CHANGED
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::P => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::P::a => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::P::b => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: make(int) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_element => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_size => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: template <class> int h(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei3_ei_def_before_def.cpp tables=true r13_off=true net=on: u => equal
+-- ei4_member_ei.cpp side=A tables=true r13_off=false extents=true audited=11 unreached=9 unaccounted=6 rec_same_bytes=true net_refusals=3
+   main.cpp:17:58 UnresolvedLookupExpr (expr=29, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=39, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=58, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:58 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=87, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=99, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:53 UnresolvedLookupExpr (expr=110, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:45 UnresolvedLookupExpr (expr=121, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:48 UnresolvedLookupExpr (expr=133, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei4_member_ei.cpp side=B tables=true r13_off=false extents=true audited=11 unreached=9 unaccounted=6 rec_same_bytes=true net_refusals=3
+   main.cpp:17:58 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=45, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=60, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:58 UnresolvedLookupExpr (expr=74, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=96, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:53 UnresolvedLookupExpr (expr=106, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:45 UnresolvedLookupExpr (expr=117, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:48 UnresolvedLookupExpr (expr=128, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C::h(type-parameter-0-0) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C::k(type-parameter-0-0) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C::k(type-parameter-0-0)::<operands> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<int> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<int>::<definition> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<int>::h(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<int>::h(int)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<int>::k(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<long> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<long>::h(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<long>::h(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<long>::k(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: C<long>::k(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::P => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::P::a => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::P::b => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: make(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_element => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_size => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C::h(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C::k(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C::k(type-parameter-0-0)::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<int> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<int>::<definition> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<int>::h(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<int>::h(int)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<int>::k(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<long> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<long>::h(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<long>::h(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<long>::k(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: C<long>::k(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::P => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::P::a => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::P::b => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: make(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_element => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_size => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+-- ei4_member_ei.cpp side=A tables=true r13_off=true extents=true audited=11 unreached=9 unaccounted=6 rec_same_bytes=true net_refusals=3
+   main.cpp:17:58 UnresolvedLookupExpr (expr=29, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=39, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=58, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:58 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=87, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=99, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:53 UnresolvedLookupExpr (expr=110, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:45 UnresolvedLookupExpr (expr=121, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:48 UnresolvedLookupExpr (expr=133, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ei4_member_ei.cpp side=B tables=true r13_off=true extents=true audited=11 unreached=9 unaccounted=6 rec_same_bytes=true net_refusals=3
+   main.cpp:17:58 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=45, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=60, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:58 UnresolvedLookupExpr (expr=74, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:17:50 UnresolvedLookupExpr (expr=85, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:17:53 UnresolvedLookupExpr (expr=96, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:53 UnresolvedLookupExpr (expr=106, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:19:45 UnresolvedLookupExpr (expr=117, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:19:48 UnresolvedLookupExpr (expr=128, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::k(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C::h(type-parameter-0-0) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C::k(type-parameter-0-0) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C::k(type-parameter-0-0)::<operands> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<int> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<int>::<definition> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<int>::h(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<int>::h(int)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<int>::k(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<long> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<long>::h(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<long>::h(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<long>::k(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: C<long>::k(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::P => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::P::a => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::P::b => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: make(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_element => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_size => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C::h(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C::k(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C::k(type-parameter-0-0)::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<int> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<int>::<definition> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<int>::h(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<int>::h(int)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<int>::k(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<long> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<long>::h(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<long>::h(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<long>::k(long) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: C<long>::k(long)::<definition> => CHANGED
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::P => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::P::a => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::P::b => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&) => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: make(int) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_element => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_size => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT ei4_member_ei.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+-- ex1_ei_overloaded_fn_arg.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ex1_ei_overloaded_fn_arg.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: ei<&f>() => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: f(int) => added
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: f<int>(int) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: template <class> void f(type-parameter-0-0) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=off: template <void (*)(int)> int ei() => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: ei<&f>() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: f(int) => added
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: f<int>(int) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: template <class> void f(type-parameter-0-0) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=false net=on: template <void (*)(int)> int ei() => equal
+-- ex1_ei_overloaded_fn_arg.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ex1_ei_overloaded_fn_arg.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: ei<&f>() => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: f(int) => added
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: f<int>(int) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: template <class> void f(type-parameter-0-0) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=off: template <void (*)(int)> int ei() => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: ei<&f>() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: f(int) => added
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: f<int>(int) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: template <class> void f(type-parameter-0-0) => equal
+   VERDICT ex1_ei_overloaded_fn_arg.cpp tables=true r13_off=true net=on: template <void (*)(int)> int ei() => equal
+-- fo1_fold_twice.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:9 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:8:20 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fo1_fold_twice.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:9 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:8:20 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: s1<int, int>(int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: s1<int, int>(int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: s1<int, int>(int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: s2<int, int, int>(int, int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: s2<int, int, int>(int, int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: s2<int, int, int>(int, int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: template <class...> int s1(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: template <class...> int s2(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: s1<int, int>(int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: s1<int, int>(int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: s1<int, int>(int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: s2<int, int, int>(int, int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: s2<int, int, int>(int, int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: s2<int, int, int>(int, int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: template <class...> int s1(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: template <class...> int s2(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=false net=on: u => equal
+-- fo1_fold_twice.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:9 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:8:20 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fo1_fold_twice.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:9 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:8:20 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: s1<int, int>(int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: s1<int, int>(int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: s1<int, int>(int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: s2<int, int, int>(int, int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: s2<int, int, int>(int, int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: s2<int, int, int>(int, int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: template <class...> int s1(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: template <class...> int s2(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: s1<int, int>(int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: s1<int, int>(int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: s1<int, int>(int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: s2<int, int, int>(int, int, int) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: s2<int, int, int>(int, int, int)::<definition> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: s2<int, int, int>(int, int, int)::<definition>::<operands> => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: template <class...> int s1(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: template <class...> int s2(type-parameter-0-0...) => equal
+   VERDICT fo1_fold_twice.cpp tables=true r13_off=true net=on: u => equal
+-- me1_shared_declspec.cpp side=A tables=true r13_off=false extents=true audited=10 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=4
+   main.cpp:10:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:11:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me1_shared_declspec.cpp side=B tables=true r13_off=false extents=true audited=10 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=4
+   main.cpp:10:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:11:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::g() => CHANGED
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::g()::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::h() => CHANGED
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::h()::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::k => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::z => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: C::z::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::g() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::g()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::h() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::h()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::k => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::z => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: C::z::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=false net=on: f(long) => equal
+-- me1_shared_declspec.cpp side=A tables=true r13_off=true extents=true audited=10 unreached=6 unaccounted=6 rec_same_bytes=true net_refusals=4
+   main.cpp:6:40 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:6:42 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:10:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:11:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me1_shared_declspec.cpp side=B tables=true r13_off=true extents=true audited=10 unreached=6 unaccounted=6 rec_same_bytes=true net_refusals=4
+   main.cpp:6:40 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:6:42 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:10:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:11:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::g() => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::g()::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::h() => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::h()::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::k => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::z => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: C::z::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::g() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::g()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::h() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::h()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::k => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::z => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: C::z::<operands> => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT me1_shared_declspec.cpp tables=true r13_off=true net=on: f(long) => equal
+-- me2_shared_macro.cpp side=A tables=true r13_off=false extents=true audited=10 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=4
+   main.cpp:11:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:12:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:12:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me2_shared_macro.cpp side=B tables=true r13_off=false extents=true audited=10 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=4
+   main.cpp:11:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:12:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:12:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: C => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: C::g() => CHANGED
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: C::g()::<operands> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: C::h() => CHANGED
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: C::h()::<operands> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: C::k => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: C => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: C::g() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: C::g()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: C::h() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: C::h()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: C::k => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=false net=on: f(long) => equal
+-- me2_shared_macro.cpp side=A tables=true r13_off=true extents=true audited=10 unreached=6 unaccounted=6 rec_same_bytes=true net_refusals=4
+   main.cpp:7:31 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:7:31 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:11:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:12:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:12:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me2_shared_macro.cpp side=B tables=true r13_off=true extents=true audited=10 unreached=6 unaccounted=6 rec_same_bytes=true net_refusals=4
+   main.cpp:7:31 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:7:31 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:11:29 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:11:31 CXXUnresolvedConstructExpr (expr=6, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::g()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   main.cpp:12:29 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:12:31 CXXUnresolvedConstructExpr (expr=13, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: C => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: C::g() => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: C::g()::<operands> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: C::h() => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: C::h()::<operands> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: C::k => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: C => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: C::g() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: C::g()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: C::h() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: C::h()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: C::k => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT me2_shared_macro.cpp tables=true r13_off=true net=on: f(long) => equal
+-- me3_class_and_declarators.cpp side=A tables=true r13_off=false extents=true audited=6 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=2
+   main.cpp:10:29 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=5, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me3_class_and_declarators.cpp side=B tables=true r13_off=false extents=true audited=6 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=2
+   main.cpp:10:29 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=5, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::S => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::S::m() => CHANGED
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::S::m()::<operands> => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::S::q => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::k => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::s1 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: O::s2 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::S => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::S::m() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::S::m()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::S::q => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::k => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::s1 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: O::s2 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=false net=on: f(long) => equal
+-- me3_class_and_declarators.cpp side=A tables=true r13_off=true extents=true audited=6 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   main.cpp:6:51 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:6:53 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:10:29 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=5, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me3_class_and_declarators.cpp side=B tables=true r13_off=true extents=true audited=6 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   main.cpp:6:51 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:6:53 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:10:29 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[UnresolvedLookupExpr, CallExpr]
+   main.cpp:10:31 CXXUnresolvedConstructExpr (expr=5, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="O::S::m()", parents=CallExpr(unreached)) same_loc=[CXXUnresolvedConstructExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::S => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::S::m() => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::S::m()::<operands> => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::S::q => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::k => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::s1 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: O::s2 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::S => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::S::m() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::S::m()::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::S::q => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::k => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::s1 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: O::s2 => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT me3_class_and_declarators.cpp tables=true r13_off=true net=on: f(long) => equal
+-- me4_own_part_only.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me4_own_part_only.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: C => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: C::g() => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: C::g()::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: C::h(decltype(f(T()))) => CHANGED
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: C::h(decltype(f(T())))::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: C::k => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: C => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: C::g() => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: C::g()::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: C::h(decltype(f(T()))) => CHANGED
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: C::h(decltype(f(T())))::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: C::k => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=false net=on: f(long) => equal
+-- me4_own_part_only.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=2
+   main.cpp:6:51 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(decltype(f(T())))", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:6:53 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h(decltype(f(T())))", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me4_own_part_only.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=2
+   main.cpp:6:51 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::h(decltype(f(T())))", parents=CallExpr(unreached)) same_loc=[]
+   main.cpp:6:53 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="C::h(decltype(f(T())))", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: C => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: C::g() => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: C::g()::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: C::h(decltype(f(T()))) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: C::h(decltype(f(T())))::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: C::k => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: C => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: C::g() => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: C::g()::<operands> => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: C::h(decltype(f(T()))) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: C::h(decltype(f(T())))::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: C::k => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT me4_own_part_only.cpp tables=true r13_off=true net=on: f(long) => equal
+-- me5_vars_init.cpp side=A tables=true r13_off=false extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:6:16 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="a", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:6:35 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="b", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:7:30 UnresolvedLookupExpr (expr=20, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="p", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me5_vars_init.cpp side=B tables=true r13_off=false extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:6:16 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="a", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:6:35 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="b", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:7:30 UnresolvedLookupExpr (expr=18, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="p", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: P => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: P::m => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: a => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: b => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: c => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: p => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=off: q => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: P => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: P::m => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: a => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: b => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: c => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: p => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=false net=on: q => equal
+-- me5_vars_init.cpp side=A tables=true r13_off=true extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:6:16 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="a", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:6:35 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="b", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:7:30 UnresolvedLookupExpr (expr=20, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="p", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me5_vars_init.cpp side=B tables=true r13_off=true extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:6:16 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="a", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:6:35 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="b", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:7:30 UnresolvedLookupExpr (expr=18, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="p", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: P => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: P::m => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: a => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: b => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: c => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: p => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=off: q => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: P => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: P::m => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: a => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: b => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: c => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: p => CHANGED
+   VERDICT me5_vars_init.cpp tables=true r13_off=true net=on: q => equal
+-- me6_sb_namespace.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:29 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="[a, b]", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me6_sb_namespace.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:29 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="[a, b]", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: P => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: P::x => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: P::y => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: [a, b] => CHANGED
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: a => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: b => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: c => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: P => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: P::x => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: P::y => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: [a, b] => CHANGED
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: a => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: b => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: c => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=false net=on: f(long) => added
+-- me6_sb_namespace.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:29 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="[a, b]", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- me6_sb_namespace.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:7:29 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="[a, b]", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: P => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: P::x => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: P::y => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: [a, b] => CHANGED
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: a => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: b => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: c => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: P => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: P::x => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: P::y => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: [a, b] => CHANGED
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: a => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: b => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: c => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT me6_sb_namespace.cpp tables=true r13_off=true net=on: f(long) => added
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.62s
+
+EXIT 0

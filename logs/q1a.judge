@@ -1,0 +1,8 @@
+o1_noexcept_ei.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o1b_noexcept_friend.cpp: changed=3 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o2_declqual.cpp: changed=7 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o3_bitint.cpp: changed=5 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o4_placeholder.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o5_ei_templateid.cpp: changed=9 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o6_dtor.cpp: changed=3 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+o7_vector.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none

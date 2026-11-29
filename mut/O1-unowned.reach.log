@@ -1,0 +1,133 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+warning: method `site9_written` is never used
+  --> crates/slip_digest/src/reach.rs:81:19
+   |
+60 | impl ReachBits {
+   | -------------- method in this implementation
+...
+81 |     pub(crate) fn site9_written(&self, lo: Loc, unit: Option<DeclId>) -> bool {
+   |                   ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `is_unowned` is never used
+   --> crates/slip_digest/src/reach.rs:878:8
+    |
+840 | impl ExprOwnerMap {
+    | ----------------- method in this implementation
+...
+878 |     fn is_unowned(&self, e: ExprId) -> bool {
+    |        ^^^^^^^^^^
+
+warning: method `site9_written` is never used
+    --> crates/slip_digest/src/reach.rs:1644:8
+     |
+1610 | impl SemaLookupCtx<'_> {
+     | ---------------------- method in this implementation
+...
+1644 |     fn site9_written(&self, loc: Loc, owner: Option<(DeclId, usize)>) -> bool {
+     |        ^^^^^^^^^^^^^
+
+warning: `slip_digest` (lib) generated 3 warnings
+    Finished `test` profile [unoptimized] target(s) in 10.29s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test unaccounted_node_fails_with_place ... ok
+test reach_gate_all_pairs ... FAILED
+test reach_stdlib_units ... ok
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4226, sides=8338, audited=4691, unreached=2683, unaccounted=71, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=117, max_bitset=1264B, walk_off=13451.5ms, walk_on=12312.7ms
+
+thread 'reach_gate_all_pairs' (66634) panicked at crates/slip_digest/tests/reach.rs:220:5:
+reach gate found 71 unaccounted unreached audited node(s):
+  equal/_/operands-namespace-qualifier-added (A): main.cpp:13:43 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g<int>(int)", parents=orphan)
+  differ/_/operands-bit-int (A): main.cpp:12:16 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="bi", parents=orphan)
+  differ/_/operands-bit-int (A): main.cpp:13:25 UnresolvedLookupExpr (expr=18, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="bu", parents=orphan)
+  differ/_/operands-bit-int (A): main.cpp:14:35 UnresolvedLookupExpr (expr=32, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> _BitInt(32) bt(type-parameter-0-0)", parents=orphan)
+  differ/_/operands-bit-int (B): main.cpp:12:16 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="bi", parents=orphan)
+  differ/_/operands-bit-int (B): main.cpp:13:25 UnresolvedLookupExpr (expr=18, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="bu", parents=orphan)
+  differ/_/operands-bit-int (B): main.cpp:14:35 UnresolvedLookupExpr (expr=32, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> _BitInt(32) bt(type-parameter-0-0)", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:12:26 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q<4>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:15:15 UnresolvedLookupExpr (expr=16, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Pl::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:19:29 UnresolvedLookupExpr (expr=28, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q2<int>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:22:27 UnresolvedLookupExpr (expr=36, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::Q4<4>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:34:27 UnresolvedLookupExpr (expr=50, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q3<Wr<char[4]>>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:39:26 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O<4>::I::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (A): main.cpp:41:22 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<using_enum QE<4>::E>", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:12:26 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q<4>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:15:15 UnresolvedLookupExpr (expr=16, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Pl::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:19:29 UnresolvedLookupExpr (expr=28, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q2<int>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:22:27 UnresolvedLookupExpr (expr=36, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::Q4<4>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:34:27 UnresolvedLookupExpr (expr=50, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q3<Wr<char[4]>>::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:39:26 UnresolvedLookupExpr (expr=64, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O<4>::I::s", parents=orphan)
+  differ/_/operands-declarator-qualifier (B): main.cpp:41:22 UnresolvedLookupExpr (expr=76, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<using_enum QE<4>::E>", parents=orphan)
+  differ/_/operands-destructor-name (A): main.cpp:13:31 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="dtor()", parents=orphan)
+  differ/_/operands-destructor-name (B): main.cpp:13:31 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="dtor()", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:12:24 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ft<4>()", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:18:23 UnresolvedLookupExpr (expr=33, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q<4>::f()", parents=orphan)
+  differ/_/operands-explicit-instantiation (A): main.cpp:24:27 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="QI<4>::In", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:12:24 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ft<4>()", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:18:23 UnresolvedLookupExpr (expr=33, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Q<4>::f()", parents=orphan)
+  differ/_/operands-explicit-instantiation (B): main.cpp:24:27 UnresolvedLookupExpr (expr=61, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="QI<4>::In", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (A): main.cpp:13:44 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g1<int>(int)", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (A): main.cpp:15:53 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g3<long>(long)", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (A): main.cpp:18:44 UnresolvedLookupExpr (expr=41, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="G6<int>::f()", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (B): main.cpp:13:44 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g1<int>(int)", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (B): main.cpp:15:53 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g3<long>(long)", parents=orphan)
+  differ/_/operands-explicit-instantiation-noexcept (B): main.cpp:18:44 UnresolvedLookupExpr (expr=41, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="G6<int>::f()", parents=orphan)
+  differ/_/operands-placeholder-constraint (A): main.cpp:11:15 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="v", parents=orphan)
+  differ/_/operands-placeholder-constraint (A): main.cpp:12:15 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g()", parents=orphan)
+  differ/_/operands-placeholder-constraint (A): main.cpp:13:27 UnresolvedLookupExpr (expr=20, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="t()", parents=orphan)
+  differ/_/operands-placeholder-constraint (A): main.cpp:17:29 UnresolvedLookupExpr (expr=39, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="n2", parents=orphan)
+  differ/_/operands-placeholder-constraint (A): main.cpp:22:16 UnresolvedLookupExpr (expr=50, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="z3", parents=orphan)
+  differ/_/operands-placeholder-constraint (B): main.cpp:11:15 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="v", parents=orphan)
+  differ/_/operands-placeholder-constraint (B): main.cpp:12:15 UnresolvedLookupExpr (expr=12, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="g()", parents=orphan)
+  differ/_/operands-placeholder-constraint (B): main.cpp:13:27 UnresolvedLookupExpr (expr=20, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="t()", parents=orphan)
+  differ/_/operands-placeholder-constraint (B): main.cpp:17:29 UnresolvedLookupExpr (expr=39, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="n2", parents=orphan)
+  differ/_/operands-placeholder-constraint (B): main.cpp:22:16 UnresolvedLookupExpr (expr=50, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="z3", parents=orphan)
+  differ/_/operands-unread-a1-c01 (A): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ga<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-c01 (B): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ga<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-c02 (A): main.cpp:14:51 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="gb<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-c02 (B): main.cpp:14:51 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="gb<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-c03 (A): main.cpp:14:54 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="gc<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-c03 (B): main.cpp:14:54 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="gc<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-c27 (A): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="GM<int>::f()", parents=orphan)
+  differ/_/operands-unread-a1-c27 (B): main.cpp:14:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="GM<int>::f()", parents=orphan)
+  differ/_/operands-unread-a1-namespace (A): main.cpp:15:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="acme::ga<int>(int)", parents=orphan)
+  differ/_/operands-unread-a1-namespace (B): main.cpp:15:44 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="acme::ga<int>(int)", parents=orphan)
+  differ/_/operands-unread-a2-c14 (A): main.cpp:14:52 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="FN::<friend ftn<int>(int)>", parents=orphan)
+  differ/_/operands-unread-a2-c14 (B): main.cpp:14:52 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="FN::<friend ftn<int>(int)>", parents=orphan)
+  differ/_/operands-unread-a3-c37 (A): main.cpp:14:25 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="c37()", parents=orphan)
+  differ/_/operands-unread-a3-c37 (B): main.cpp:14:25 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="c37()", parents=orphan)
+  differ/_/operands-unread-a3-c38 (A): main.cpp:14:30 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="c38()", parents=orphan)
+  differ/_/operands-unread-a3-c38 (B): main.cpp:14:30 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="c38()", parents=orphan)
+  differ/_/operands-unread-a4-c41 (A): main.cpp:13:50 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="v4", parents=orphan)
+  differ/_/operands-unread-a4-c41 (B): main.cpp:13:50 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="v4", parents=orphan)
+  differ/_/operands-unread-a4-c44 (A): main.cpp:13:54 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="v8", parents=orphan)
+  differ/_/operands-unread-a4-c44 (B): main.cpp:13:54 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="v8", parents=orphan)
+  differ/_/operands-unread-g01-c10 (A): main.cpp:13:50 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="d10()", parents=orphan)
+  differ/_/operands-unread-g01-c10 (B): main.cpp:13:50 UnresolvedLookupExpr (expr=8, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="d10()", parents=orphan)
+  differ/_/spelling-decl-explicit-instantiation (A): main.cpp:12:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Bq<4>::g()", parents=orphan)
+  differ/_/spelling-decl-explicit-instantiation (B): main.cpp:12:25 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Bq<8>::g()", parents=orphan)
+  differ/_/spelling-decl-opaque-enum-specialisation (A): main.cpp:11:33 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Bq<4>::F", parents=orphan)
+  differ/_/spelling-decl-opaque-enum-specialisation (B): main.cpp:11:33 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="Bq<8>::F", parents=orphan)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.12s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`

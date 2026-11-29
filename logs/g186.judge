@@ -1,0 +1,2 @@
+fr1_friend_head_lookup.cpp: changed=5 refused(r13 off,net on)=2 refused(r13 on,net on)=2 WRONG=none
+fr2_friend_head_lookup_uninst.cpp: changed=4 refused(r13 off,net on)=2 refused(r13 on,net on)=2 WRONG=none

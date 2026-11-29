@@ -1,0 +1,23 @@
+   Compiling slip_apply v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_apply)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_reduce)
+   Compiling slip_exec v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_exec)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_script)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 12.13s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_cli-0e4a5f43cc75e7e5)
+
+running 10 tests
+test worker::tests::checked_edits_names_the_jobs_request ... ok
+test worker::tests::map_task_refuses_a_job_that_does_not_fit ... ok
+test worker::tests::wp172_owned_for_map_selects_script_not_rename ... ok
+test worker::tests::wp172_failed_publish_owned_lists_does_not_cache ... ok
+test worker::tests::s8_5_too_little_stack_fails_the_job ... ok
+test worker::tests::s8_5_ok_shard_has_digests_and_counters ... ok
+test worker::tests::m1_reach_net_forces_parse_written ... ok
+test worker::tests::s8_5_walk_skipped_on_a_unit_with_errors ... ok
+test worker::tests::s8_5_unit_with_errors_and_too_little_stack_is_diagnosed ... ok
+test worker::tests::adv_m1_worker_reach_net_include_and_macro_pair ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.05s
+

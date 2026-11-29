@@ -1,0 +1,8 @@
+lib-reach EXIT 0 test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.11s 
+reach EXIT 0 test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.30s 
+written EXIT 0 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.97s 
+differ EXIT 0 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.64s 
+equal EXIT 0 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.02s 
+cli-worker EXIT 0 test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.05s 
+pitfalls EXIT 0 test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.75s 
+ALLDONE

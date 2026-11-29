@@ -1,0 +1,2 @@
+e12j_noexcept_referent_moved.cpp: changed=3 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+e12k_noexcept_nttp_referent_moved.cpp: changed=5 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none

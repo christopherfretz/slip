@@ -1,0 +1,8 @@
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_model)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_cdb)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_kiln)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_verify)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 30.71s
+  Executable unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+EXIT 0

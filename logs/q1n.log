@@ -1,0 +1,229 @@
+    Finished `test` profile [unoptimized] target(s) in 0.23s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- e12j_noexcept_referent_moved.cpp side=A tables=true r13_off=false extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:9:46 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:14:19 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:15:46 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- e12j_noexcept_referent_moved.cpp side=B tables=true r13_off=false extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:9:46 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:14:19 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:15:46 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: g<int>(int) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: g<int>(int)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: lib::X => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: lib::X::X() => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: lib::X::X(const lib::X &) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: lib::make(lib::X) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: make<lib::X>(lib::X) => removed
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=off: x => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: g<int>(int) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: g<int>(int)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: lib::X => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: lib::X::X() => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: lib::X::X(const lib::X &) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: lib::make(lib::X) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: make<lib::X>(lib::X) => removed
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: u => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=false net=on: x => equal
+-- e12j_noexcept_referent_moved.cpp side=A tables=true r13_off=true extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:9:46 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:14:19 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:15:46 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- e12j_noexcept_referent_moved.cpp side=B tables=true r13_off=true extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:9:46 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:14:19 UnresolvedLookupExpr (expr=15, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:15:46 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: g<int>(int) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: g<int>(int)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: lib::X => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: lib::X::X() => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: lib::X::X(const lib::X &) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: lib::make(lib::X) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: make<lib::X>(lib::X) => removed
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=off: x => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: g<int>(int) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: g<int>(int)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: lib::X => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: lib::X::X() => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: lib::X::X(const lib::X &) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: lib::make(lib::X) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: make<lib::X>(lib::X) => removed
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: u => equal
+   VERDICT e12j_noexcept_referent_moved.cpp tables=true r13_off=true net=on: x => equal
+-- e12k_noexcept_nttp_referent_moved.cpp side=A tables=true r13_off=false extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:10:48 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:19 UnresolvedLookupExpr (expr=16, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:13:48 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- e12k_noexcept_nttp_referent_moved.cpp side=B tables=true r13_off=false extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:10:48 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:19 UnresolvedLookupExpr (expr=16, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:13:48 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<1> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<1>::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<1>::v => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<1>::v::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<1>::v::<value> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<4> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<4>::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<4>::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<4>::v::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: W<4>::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: g<int>(int) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: g<int>(int)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: lib::X => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: lib::X::X() => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: lib::X::X(const lib::X &) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: lib::make(lib::X) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: make<lib::X>(lib::X) => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=off: x => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<1> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<1>::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<1>::v => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<1>::v::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<1>::v::<value> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<4> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<4>::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<4>::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<4>::v::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: W<4>::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: g<int>(int) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: g<int>(int)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: lib::X => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: lib::X::X() => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: lib::X::X(const lib::X &) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: lib::make(lib::X) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: make<lib::X>(lib::X) => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: u => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=false net=on: x => equal
+-- e12k_noexcept_nttp_referent_moved.cpp side=A tables=true r13_off=true extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:10:48 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:19 UnresolvedLookupExpr (expr=16, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:13:48 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- e12k_noexcept_nttp_referent_moved.cpp side=B tables=true r13_off=true extents=true audited=3 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:10:48 UnresolvedLookupExpr (expr=3, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:19 UnresolvedLookupExpr (expr=16, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:13:48 UnresolvedLookupExpr (expr=22, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> void g(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<1> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<1>::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<1>::v => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<1>::v::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<1>::v::<value> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<4> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<4>::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<4>::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<4>::v::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: W<4>::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: g<int>(int) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: g<int>(int)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: lib::X => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: lib::X::X() => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: lib::X::X(const lib::X &) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: lib::make(lib::X) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: make<lib::X>(lib::X) => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=off: x => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<1> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<1>::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<1>::v => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<1>::v::<definition> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<1>::v::<value> => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<4> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<4>::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<4>::v => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<4>::v::<definition> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: W<4>::v::<value> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: g<int>(int) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: g<int>(int)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: lib::X => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: lib::X::X() => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: lib::X::X(const lib::X &) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: lib::make(lib::X) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: make<lib::X>(lib::X) => removed
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: template <class> void g(type-parameter-0-0) => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: template <class> void g(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: u => equal
+   VERDICT e12k_noexcept_nttp_referent_moved.cpp tables=true r13_off=true net=on: x => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.10s
+
+EXIT 0

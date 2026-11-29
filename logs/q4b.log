@@ -1,0 +1,167 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 20.77s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- sb1_tuple_get_tmpl.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:18:47 UnresolvedLookupExpr (expr=26, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:18:39 UnresolvedLookupExpr (expr=36, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:18:42 UnresolvedLookupExpr (expr=55, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- sb1_tuple_get_tmpl.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:18:47 UnresolvedLookupExpr (expr=32, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:18:39 UnresolvedLookupExpr (expr=42, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:18:42 UnresolvedLookupExpr (expr=57, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: C => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: C::f(type-parameter-0-0) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: C<int> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: C<int>::<definition> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: C<int>::f(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: C<int>::f(int)::<definition> => CHANGED
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::P => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::P::a => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::P::b => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: make(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_element => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_size => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: C => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: C::f(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: C<int> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: C<int>::<definition> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: C<int>::f(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: C<int>::f(int)::<definition> => CHANGED
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::P => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::P::a => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::P::b => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: make(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_element => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_size => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=false net=on: u => equal
+-- sb1_tuple_get_tmpl.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:18:47 UnresolvedLookupExpr (expr=26, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:18:39 UnresolvedLookupExpr (expr=36, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:18:42 UnresolvedLookupExpr (expr=55, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, IntegerLiteral, ImplicitCastExpr, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- sb1_tuple_get_tmpl.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=3 unaccounted=2 rec_same_bytes=true net_refusals=1
+   main.cpp:18:47 UnresolvedLookupExpr (expr=32, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   main.cpp:18:39 UnresolvedLookupExpr (expr=42, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   main.cpp:18:42 UnresolvedLookupExpr (expr=57, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="C::f(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr, IntegerLiteral, CallExpr, MaterializeTemporaryExpr, ExprWithCleanups]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: C => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: C::f(type-parameter-0-0) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: C<int> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: C<int>::<definition> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: C<int>::f(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: C<int>::f(int)::<definition> => CHANGED
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::P => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::P::a => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::P::b => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: make(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_element => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_element<0, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_element<1, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_size => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: C => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: C::f(type-parameter-0-0) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: C<int> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: C<int>::<definition> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: C<int>::f(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: C<int>::f(int)::<definition> => CHANGED
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::P => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::P::a => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::P::b => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<0>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<0>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<1>(const lib::P &)::<definition> => removed
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: lib::get<1>(lib::P &&)::<definition> => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: make(int) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_element => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_element<0, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_element<1, lib::P>::type => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_size => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: std::tuple_size<lib::P>::value::<value> => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(const lib::P &) => equal
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: template <unsigned long> auto lib::get(lib::P &&) => added
+   VERDICT sb1_tuple_get_tmpl.cpp tables=true r13_off=true net=on: u => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.09s
+
+EXIT 0

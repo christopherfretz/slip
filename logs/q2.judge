@@ -1,0 +1,7 @@
+w1_three_files.cpp: changed=1 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+w2_three_nested.cpp: changed=1 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+w3_twice.cpp: changed=1 refused(r13 off,net on)=2 refused(r13 on,net on)=0 WRONG=none
+w3b_twice_first.cpp: changed=1 refused(r13 off,net on)=2 refused(r13 on,net on)=0 WRONG=none
+w5_inc_mid_declarator.cpp: changed=1 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+w6_body_inc.cpp: changed=3 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+w7_tail_in_header_twice.cpp: changed=2 refused(r13 off,net on)=2 refused(r13 on,net on)=0 WRONG=none

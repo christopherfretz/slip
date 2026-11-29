@@ -1,0 +1,2 @@
+s2_macro_arg_twice.cpp: changed=6 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+s2c_control.cpp: changed=6 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none

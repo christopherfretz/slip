@@ -1,0 +1,4 @@
+sb1_tuple_get_tmpl.cpp: changed=6 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+sb2_tuple_get_plain_fn_tmpl.cpp: changed=6 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+sb3_tuple_get_nontmpl.cpp: changed=6 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+sb4_tuple_get_nondep_in_tmpl.cpp: changed=7 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none

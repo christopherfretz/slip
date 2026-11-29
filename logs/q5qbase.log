@@ -1,0 +1,135 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 22.02s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- y4_qualified_orphan.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:15:9 UnresolvedLookupExpr (expr=37, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- y4_qualified_orphan.cpp side=B tables=true r13_off=false extents=true audited=5 unreached=3 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:10:49 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="g1<int>(int)", parents=orphan) same_loc=[]
+   main.cpp:15:9 UnresolvedLookupExpr (expr=38, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:13:54 UnresolvedLookupExpr (expr=40, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6 => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6<int> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6<int>::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6<int>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6<int>::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: G6<int>::f()::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: g1<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: h<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: h<int>(int)::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: h<int>(int)::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: h<int>(int)::<exception_spec>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: lib::X => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: lib::X::X() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: lib::make(lib::X) => added
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: lib::make(long) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: make(lib::X) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: template <class> int h(type-parameter-0-0) => CHANGED
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: template <class> int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: template <class> void g1(type-parameter-0-0) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=off: x => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6 => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6<int> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6<int>::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6<int>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6<int>::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: G6<int>::f()::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: g1<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: h<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: h<int>(int)::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: h<int>(int)::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: h<int>(int)::<exception_spec>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: lib::X => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: lib::X::X() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: lib::make(lib::X) => added
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: lib::make(long) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: make(lib::X) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: template <class> int h(type-parameter-0-0) => CHANGED
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: template <class> int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: template <class> void g1(type-parameter-0-0) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: u => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=false net=on: x => equal
+-- y4_qualified_orphan.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:15:9 UnresolvedLookupExpr (expr=37, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- y4_qualified_orphan.cpp side=B tables=true r13_off=true extents=true audited=5 unreached=4 unaccounted=2 rec_same_bytes=true net_refusals=2
+   main.cpp:10:49 UnresolvedLookupExpr (expr=4, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="g1<int>(int)", parents=orphan) same_loc=[]
+   main.cpp:13:54 UnresolvedLookupExpr (expr=29, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=CallExpr(unreached) <- CXXNoexceptExpr(unreached)) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:15:9 UnresolvedLookupExpr (expr=38, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   main.cpp:13:54 UnresolvedLookupExpr (expr=40, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> int h(type-parameter-0-0)", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6 => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6<int> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6<int>::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6<int>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6<int>::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: G6<int>::f()::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: g1<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: h<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: h<int>(int)::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: h<int>(int)::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: h<int>(int)::<exception_spec>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: lib::X => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: lib::X::X() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: lib::make(lib::X) => added
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: lib::make(long) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: make(lib::X) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: template <class> int h(type-parameter-0-0) => CHANGED
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: template <class> int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: template <class> void g1(type-parameter-0-0) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=off: x => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6 => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6<int> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6<int>::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6<int>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6<int>::f() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: G6<int>::f()::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: g1<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: h<int>(int) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: h<int>(int)::<definition> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: h<int>(int)::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: h<int>(int)::<exception_spec>::<operands> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: lib::X => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: lib::X::X() => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: lib::make(lib::X) => added
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: lib::make(long) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: make(lib::X) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: template <class> int h(type-parameter-0-0) => INDET[|Unaccounted("spelling/unreached")]
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: template <class> int h(type-parameter-0-0)::<operands> => INDET[|Unaccounted("spelling/unreached")]
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: template <class> void g1(type-parameter-0-0) => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: u => equal
+   VERDICT y4_qualified_orphan.cpp tables=true r13_off=true net=on: x => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.08s
+
+EXIT 0

@@ -1,0 +1,1 @@
+decltype(f<T>)*

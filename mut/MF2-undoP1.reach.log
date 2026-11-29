@@ -1,0 +1,55 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+warning: method `site9_written` is never used
+  --> crates/slip_digest/src/reach.rs:81:19
+   |
+60 | impl ReachBits {
+   | -------------- method in this implementation
+...
+81 |     pub(crate) fn site9_written(&self, lo: Loc, unit: Option<DeclId>) -> bool {
+   |                   ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `site9_written` is never used
+    --> crates/slip_digest/src/reach.rs:1644:8
+     |
+1610 | impl SemaLookupCtx<'_> {
+     | ---------------------- method in this implementation
+...
+1644 |     fn site9_written(&self, loc: Loc, owner: Option<(DeclId, usize)>) -> bool {
+     |        ^^^^^^^^^^^^^
+
+warning: `slip_digest` (lib) generated 2 warnings
+    Finished `test` profile [unoptimized] target(s) in 8.12s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test unaccounted_node_fails_with_place ... ok
+test reach_gate_all_pairs ... FAILED
+test reach_stdlib_units ... ok
+
+failures:
+
+---- reach_gate_all_pairs stdout ----
+reach pairs: dirs=4226, sides=8338, audited=4691, unreached=2683, unaccounted=0, unowned_unaccounted=0, tu_wide_triggers=0, net_refusals=0, max_bitset=1264B, walk_off=14607.9ms, walk_on=14063.6ms
+
+thread 'reach_gate_all_pairs' (88442) panicked at crates/slip_digest/tests/reach.rs:244:9:
+assertion `left == right` failed: reach audit table changed vs /Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest/tests/reach/expected.txt; if intentional, re-bless with SLIP_BLESS=1
+  left: "# Blessed reach audit summary over all pair directories (WP-122 item 4).\n# Format: <class> <construct> <count> <example>\n# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach\nread_elsewhere sema_resolved_lookup 2175 equal/_/auto-deduced-specialization (A) main.cpp:4:10\nread_elsewhere sema_resolved_member 178 equal/_/operands-relocated-b3 (A) main.cpp:12:22\nread_elsewhere unit_already_indeterminate 211 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77\nnot_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50\ninstantiation_copy pattern_copy_same_loc 118 equal/_/name-value-instantiated-member (A) main.cpp:7:36\n"
+ right: "# Blessed reach audit summary over all pair directories (WP-122 item 4).\n# Format: <class> <construct> <count> <example>\n# Re-bless with: SLIP_BLESS=1 cargo test -p slip_digest --test reach\nread_elsewhere sema_resolved_lookup 2171 equal/_/auto-deduced-specialization (A) main.cpp:4:10\nread_elsewhere sema_resolved_member 178 equal/_/operands-relocated-b3 (A) main.cpp:12:22\nread_elsewhere unit_already_indeterminate 213 differ/_/subst-failed-closure-default-arg (A) main.cpp:7:77\nnot_part_of_program error_recovery 1 differ/_/operands-one-location-two-entities (B) main.cpp:13:50\ninstantiation_copy pattern_copy_same_loc 120 equal/_/name-value-instantiated-member (A) main.cpp:7:36\n"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    reach_gate_all_pairs
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.32s
+
+error: test failed, to rerun pass `-p slip_digest --test reach`

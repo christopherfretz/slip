@@ -1,0 +1,306 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 18.03s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- n1_tail_after_member.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   t.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="S", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- n1_tail_after_member.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   t.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="S", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=off: S => CHANGED
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=off: S::m => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=off: g(int) => added
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=off: g(long) => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=on: S => CHANGED
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=on: S::m => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=on: g(int) => added
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=false net=on: g(long) => equal
+-- n1_tail_after_member.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   t.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="S", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- n1_tail_after_member.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   t.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="S", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=off: S => CHANGED
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=off: S::m => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=off: g(int) => added
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=off: g(long) => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=on: S => CHANGED
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=on: S::m => equal
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=on: g(int) => added
+   VERDICT n1_tail_after_member.cpp tables=true r13_off=true net=on: g(long) => equal
+-- n2_macro_head_base.cpp side=A tables=true r13_off=false extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:20 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="<no-unit>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- n2_macro_head_base.cpp side=B tables=true r13_off=false extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:20 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="<no-unit>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<char> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<char>::<definition> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<char>::Bx() => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<char>::Bx()::<exception_spec> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<int> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<int>::<definition> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<int>::Bx() => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: Bx<int>::Bx()::<exception_spec> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::S() => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::S()::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::S()::<exception_spec> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: S<long>::m::<default_argument 0> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=off: s => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<char> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<char>::<definition> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<char>::Bx() => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<char>::Bx()::<exception_spec> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<int> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<int>::<definition> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<int>::Bx() => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: Bx<int>::Bx()::<exception_spec> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::S() => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::S()::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::S()::<exception_spec> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: S<long>::m::<default_argument 0> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=false net=on: s => equal
+-- n2_macro_head_base.cpp side=A tables=true r13_off=true extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:20 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="<no-unit>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- n2_macro_head_base.cpp side=B tables=true r13_off=true extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:20 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="<no-unit>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<char> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<char>::<definition> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<char>::Bx() => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<char>::Bx()::<exception_spec> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<int> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<int>::<definition> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<int>::Bx() => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: Bx<int>::Bx()::<exception_spec> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::S() => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::S()::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::S()::<exception_spec> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: S<long>::m::<default_argument 0> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=off: s => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<char> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<char>::<definition> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<char>::Bx() => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<char>::Bx()::<exception_spec> => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<int> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<int>::<definition> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<int>::Bx() => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: Bx<int>::Bx()::<exception_spec> => removed
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::S() => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::S()::<definition> => CHANGED
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::S()::<exception_spec> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::m => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: S<long>::m::<default_argument 0> => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT n2_macro_head_base.cpp tables=true r13_off=true net=on: s => equal
+-- n3_macro_two_decls_gap.cpp side=A tables=true r13_off=false extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:1 UnresolvedLookupExpr (expr=11, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="S::<static_assert>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- n3_macro_two_decls_gap.cpp side=B tables=true r13_off=false extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:1 UnresolvedLookupExpr (expr=11, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="S::<static_assert>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::S() => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::S()::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::S()::<exception_spec> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::k::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: S<long>::m::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: s => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=off: template <class> int g(type-parameter-0-0) => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::S() => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::S()::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::S()::<exception_spec> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::k::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: S<long>::m::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: s => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=false net=on: template <class> int g(type-parameter-0-0) => equal
+-- n3_macro_two_decls_gap.cpp side=A tables=true r13_off=true extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:1 UnresolvedLookupExpr (expr=11, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="S::<static_assert>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- n3_macro_two_decls_gap.cpp side=B tables=true r13_off=true extents=true audited=3 unreached=1 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:8:1 UnresolvedLookupExpr (expr=11, deps=ExprDeps(0), class=instantiation_copy, construct=pattern_copy_same_loc, unit="S::<static_assert>", parents=orphan) same_loc=[UnresolvedLookupExpr, DeclRefExpr, ImplicitCastExpr, CallExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::S() => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::S()::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::S()::<exception_spec> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::k::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: S<long>::m::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: s => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=off: template <class> int g(type-parameter-0-0) => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::<definition>::<operands> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::<static_assert> => CHANGED
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::S() => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::S()::<definition> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::S()::<exception_spec> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::k => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::k::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::m => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: S<long>::m::<default_argument 0> => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: s => equal
+   VERDICT n3_macro_two_decls_gap.cpp tables=true r13_off=true net=on: template <class> int g(type-parameter-0-0) => equal
+-- n4_macro_head_nontemplate.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=9
+   main.cpp:9:1 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- n4_macro_head_nontemplate.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=10
+   main.cpp:9:1 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: Bx => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: Bx<int> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: Bx<int>::<definition> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: S => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: S::<operands> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: S::m => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=off: f(short) => added
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: <order> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: Bx => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: Bx<int> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: Bx<int>::<definition> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: S::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: S::m => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: f(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: f(long) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=false net=on: f(short) => added
+-- n4_macro_head_nontemplate.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=9
+   main.cpp:9:1 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+-- n4_macro_head_nontemplate.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=10
+   main.cpp:9:1 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="<no-unit>", parents=orphan) same_loc=[DeclRefExpr, ImplicitCastExpr]
+   counter digest.reach.tu_wide_triggers=1
+   counter digest.reach.unowned_unaccounted=1
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: Bx => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: Bx<int> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: Bx<int>::<definition> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: S => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: S::<operands> => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: S::m => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=off: f(short) => added
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: <order> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: Bx => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: Bx<int> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: Bx<int>::<definition> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: S::<operands> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: S::m => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: f(int) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: f(long) => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT n4_macro_head_nontemplate.cpp tables=true r13_off=true net=on: f(short) => added
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.16s
+
+EXIT 0

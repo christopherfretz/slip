@@ -1,0 +1,104 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+warning: method `site9_written` is never used
+  --> crates/slip_digest/src/reach.rs:81:19
+   |
+60 | impl ReachBits {
+   | -------------- method in this implementation
+...
+81 |     pub(crate) fn site9_written(&self, lo: Loc, unit: Option<DeclId>) -> bool {
+   |                   ^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: method `is_unowned` is never used
+   --> crates/slip_digest/src/reach.rs:878:8
+    |
+840 | impl ExprOwnerMap {
+    | ----------------- method in this implementation
+...
+878 |     fn is_unowned(&self, e: ExprId) -> bool {
+    |        ^^^^^^^^^^
+
+warning: method `site9_written` is never used
+    --> crates/slip_digest/src/reach.rs:1644:8
+     |
+1610 | impl SemaLookupCtx<'_> {
+     | ---------------------- method in this implementation
+...
+1644 |     fn site9_written(&self, loc: Loc, owner: Option<(DeclId, usize)>) -> bool {
+     |        ^^^^^^^^^^^^^
+
+warning: `slip_digest` (lib test) generated 3 warnings
+    Finished `test` profile [unoptimized] target(s) in 19.25s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 48 tests
+test reach::tests::adv_m2_generic_lambda_instantiation_owner_isolation ... ok
+test reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders ... ok
+test reach::tests::adv_m2_outer_template_head_requires_in_expr_owner_map ... ok
+test reach::tests::adv_m2_friend_target_type_in_expr_owner_map ... ok
+test reach::tests::adv_m2_macro_two_decls_same_call_site ... ok
+test reach::tests::adv_m3_skipped_derived_cross_file_body_span ... ok
+test reach::tests::adv_m2_s1_var_tmpl_redecl_and_multi_owner_expr_map ... ok
+test reach::tests::audited_policy_covers_all_dependent_lookup_kinds ... ok
+test reach::tests::classify_fails_closed_on_mismatched_kind_at_same_loc ... ok
+test reach::tests::adv_m2_m3_nested_anon_inline_nsdmi_default_arg_and_skipped_inner ... ok
+test reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header ... ok
+test reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup ... ok
+test reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders ... FAILED
+test reach::tests::fold_expansion_copy_accounted ... ok
+test reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan ... ok
+test reach::tests::fr3_mf3_pieces_below_the_common_inclusion ... ok
+test reach::tests::fr3_mf3_rows_are_per_inclusion_not_per_file ... ok
+test reach::tests::fr3_explicit_instantiation_body_does_not_take_pattern_lookups ... ok
+test reach::tests::every_verdict_class_is_reached ... ok
+test reach::tests::adv_s1_redecl_include_macro_scopes_and_both_orders ... ok
+test reach::tests::fr3_mf3_unrecordable_extent_breaks_the_locator ... ok
+test reach::tests::fr3_multi_entity_declaration_routes_by_own_extent ... ok
+test reach::tests::fr3_sf3_owner_instantiation_not_within_owner ... ok
+test reach::tests::fr3_sf4_no_extents_is_its_own_cause ... ok
+test reach::tests::fr3_shared_part_node_refuses_every_entity ... ok
+test reach::tests::fr3_mf2_converted_arg_lookup_refused_without_rule_13 ... ok
+test reach::tests::must_fix_a_sema_resolved_lookup_does_not_hide_live_lookup ... ok
+test reach::tests::must_fix_c_non_dependent_evaluated_drops_lookup_kinds_and_none_owner ... ok
+test reach::tests::net_catches_hole_1_when_rule_13_disabled ... ok
+test reach::tests::must_fix_b_pattern_copy_same_loc_requires_larger_expr_id ... ok
+test reach::tests::net_uses_stream_predicate_for_generic_lambda_g1 ... ok
+test reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net ... ok
+test reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies ... ok
+test reach::tests::r10_net_fails_closed_for_any_unit ... ok
+test reach::tests::fr3_mf3_split_extent_locates_per_inclusion ... ok
+test reach::tests::r11_pseudo_destructor_auditing ... ok
+test reach::tests::r12_fold_oper_set_check ... ok
+test reach::tests::record_marks_back_referenced_expression ... ok
+test reach::tests::r13_recovery_parent_accounts_error_node ... ok
+test reach::tests::record_on_equals_record_off ... ok
+test reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain ... ok
+test reach::tests::s2_rb2_orphan_widened_requires_larger_expr_id ... ok
+test reach::tests::s2_rb7_locator_skips_implicit_instantiation_extent ... ok
+test reach::tests::s2_rb8_locator_body_span_outside_header_extent ... ok
+test reach::tests::s3_none_owner_templated_unknown_and_explicit_instantiation_extent ... ok
+test reach::tests::s1_q4g_redecl_skips_instantiated_member_template ... ok
+test reach::tests::should_fix_dropped_guards_and_node_marks_after_facts ... ok
+test reach::tests::unaccounted_hole_fails_closed_and_net_catches_it ... ok
+
+failures:
+
+---- reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders stdout ----
+
+thread 'reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders' (63050) panicked at crates/slip_digest/src/reach.rs:4446:41:
+S3 implicit_first: must be accounted: reach audit found 2 unaccounted unreached audited node(s):
+  main.cpp:6:1 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="(anonymous namespace)::v1::Box<4>", parents=orphan)
+  main.cpp:7:1 UnresolvedLookupExpr (expr=32, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="(anonymous namespace)::v1::Bq<4>::g()", parents=orphan)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders' (63050) panicked at crates/slip_digest/src/reach.rs:3951:10:
+snippet parses: "the callback panicked: S3 implicit_first: must be accounted: reach audit found 2 unaccounted unreached audited node(s):\n  main.cpp:6:1 UnresolvedLookupExpr (expr=21, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit=\"(anonymous namespace)::v1::Box<4>\", parents=orphan)\n  main.cpp:7:1 UnresolvedLookupExpr (expr=32, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit=\"(anonymous namespace)::v1::Bq<4>::g()\", parents=orphan)"
+
+
+failures:
+    reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders
+
+test result: FAILED. 47 passed; 1 failed; 0 ignored; 0 measured; 367 filtered out; finished in 0.09s
+
+error: test failed, to rerun pass `-p slip_digest --lib`

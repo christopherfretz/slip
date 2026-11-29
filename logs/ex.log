@@ -1,0 +1,49 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 18.74s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+ERRORS ex2_kiln_resolution.cpp: 0 
+ERRORS ex2_kiln_resolution.cpp: 0 
+-- ex2_kiln_resolution.cpp side=A tables=true r13_off=true extents=true audited=3 unreached=2 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   main.cpp:8:64 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="is_tmpl_spec", parents=orphan) same_loc=[DeclRefExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- ex2_kiln_resolution.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=3 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:7:17 UnresolvedLookupExpr (expr=2, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ei<&f>()", parents=orphan) same_loc=[]
+   main.cpp:8:64 UnresolvedLookupExpr (expr=6, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="is_tmpl_spec", parents=orphan) same_loc=[DeclRefExpr]
+   main.cpp:8:64 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="is_tmpl_spec", parents=orphan) same_loc=[DeclRefExpr]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: <static_assert> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: <static_assert>::<operands> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: ei<&f>() => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: f(int) => added
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: f<int>(int) => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: is_tmpl_spec => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: is_tmpl_spec<&f> => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: is_tmpl_spec<&f>::<definition> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: is_tmpl_spec<&f>::<value> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: template <class> void f(type-parameter-0-0) => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=off: template <void (*)(int)> int ei() => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: <static_assert> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: <static_assert>::<operands> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: ei<&f>() => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: f(int) => added
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: f<int>(int) => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: is_tmpl_spec => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: is_tmpl_spec<&f> => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: is_tmpl_spec<&f>::<definition> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: is_tmpl_spec<&f>::<value> => CHANGED
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: template <class> void f(type-parameter-0-0) => equal
+   VERDICT ex2_kiln_resolution.cpp tables=true r13_off=true net=on: template <void (*)(int)> int ei() => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.05s
+
+EXIT 0

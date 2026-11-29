@@ -1,0 +1,12 @@
+ei1_extern_before_def.cpp: changed=1 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+ei2_ei_after_def.cpp: changed=6 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+ei3_ei_def_before_def.cpp: changed=6 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+ei4_member_ei.cpp: changed=8 refused(r13 off,net on)=2 refused(r13 on,net on)=2 WRONG=none
+ex1_ei_overloaded_fn_arg.cpp: changed=1 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+fo1_fold_twice.cpp: changed=0 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+me1_shared_declspec.cpp: changed=2 refused(r13 off,net on)=2 refused(r13 on,net on)=2 WRONG=none
+me2_shared_macro.cpp: changed=2 refused(r13 off,net on)=2 refused(r13 on,net on)=2 WRONG=none
+me3_class_and_declarators.cpp: changed=1 refused(r13 off,net on)=1 refused(r13 on,net on)=1 WRONG=none
+me4_own_part_only.cpp: changed=1 refused(r13 off,net on)=1 refused(r13 on,net on)=0 WRONG=none
+me5_vars_init.cpp: changed=4 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none
+me6_sb_namespace.cpp: changed=2 refused(r13 off,net on)=0 refused(r13 on,net on)=0 WRONG=none

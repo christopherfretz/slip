@@ -1,0 +1,181 @@
+    Finished `test` profile [unoptimized] target(s) in 0.62s
+     Running unittests src/lib.rs (/build/slip-helper/target-zz-186d/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 1 test
+ERRORS fr5_friend_new_ns_template.cpp: 0 
+ERRORS fr5_friend_new_ns_template.cpp: 0 
+-- fr5_friend_new_ns_template.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr5_friend_new_ns_template.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: In => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O::S => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O::S::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::S => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::S<char> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::S<char>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::S<char>::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::S<char>::S() => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: f(int) => added
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=off: inst => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: In => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O::S => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O::S::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::S => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::S<char> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::S<char>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::S<char>::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::S<char>::S() => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: f(int) => added
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: f(long) => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=false net=on: inst => equal
+ERRORS fr5_friend_new_ns_template.cpp: 0 
+ERRORS fr5_friend_new_ns_template.cpp: 0 
+-- fr5_friend_new_ns_template.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr5_friend_new_ns_template.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: In => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O::S => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O::S::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::S => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::S<char> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::S<char>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::S<char>::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::S<char>::S() => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: f(int) => added
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=off: inst => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: In => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O::S => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O::S::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::S => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::S<char> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::S<char>::<definition> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::S<char>::<friend In> => CHANGED
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::S<char>::S() => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: f(int) => added
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: f(long) => equal
+   VERDICT fr5_friend_new_ns_template.cpp tables=true r13_off=true net=on: inst => equal
+ERRORS fr6_friend_nontemplate_member.cpp: 0 
+ERRORS fr6_friend_nontemplate_member.cpp: 0 
+-- fr6_friend_nontemplate_member.cpp side=A tables=true r13_off=false extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr6_friend_nontemplate_member.cpp side=B tables=true r13_off=false extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: O => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: O::In => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: O::S => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: O::S::<friend O::In> => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: O::S::<operands> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: f(int) => added
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: O => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: O::In => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: O::S => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: O::S::<friend O::In> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: O::S::<operands> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: f(int) => added
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=false net=on: f(long) => equal
+ERRORS fr6_friend_nontemplate_member.cpp: 0 
+ERRORS fr6_friend_nontemplate_member.cpp: 0 
+-- fr6_friend_nontemplate_member.cpp side=A tables=true r13_off=true extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr6_friend_nontemplate_member.cpp side=B tables=true r13_off=true extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: O => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: O::In => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: O::S => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: O::S::<friend O::In> => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: O::S::<operands> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: f(int) => added
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: O => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: O::In => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: O::S => CHANGED
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: O::S::<friend O::In> => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: O::S::<operands> => equal
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: f(int) => added
+   VERDICT fr6_friend_nontemplate_member.cpp tables=true r13_off=true net=on: f(long) => equal
+ERRORS fr7_friend_new_ns_nontemplate.cpp: 0 
+ERRORS fr7_friend_new_ns_nontemplate.cpp: 0 
+-- fr7_friend_new_ns_nontemplate.cpp side=A tables=true r13_off=false extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr7_friend_new_ns_nontemplate.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=off: In => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=off: S => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=off: S::<friend In> => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=off: f(int) => added
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=on: In => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=on: S => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=on: S::<friend In> => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=on: f(int) => added
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=false net=on: f(long) => equal
+ERRORS fr7_friend_new_ns_nontemplate.cpp: 0 
+ERRORS fr7_friend_new_ns_nontemplate.cpp: 0 
+-- fr7_friend_new_ns_nontemplate.cpp side=A tables=true r13_off=true extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr7_friend_new_ns_nontemplate.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=off: In => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=off: S => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=off: S::<friend In> => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=off: f(int) => added
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=on: In => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=on: S => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=on: S::<friend In> => CHANGED
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=on: f(int) => added
+   VERDICT fr7_friend_new_ns_nontemplate.cpp tables=true r13_off=true net=on: f(long) => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 419 filtered out; finished in 0.11s
+
+EXIT 0

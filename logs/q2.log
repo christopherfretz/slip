@@ -1,0 +1,294 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+    Finished `test` profile [unoptimized] target(s) in 0.24s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- w1_three_files.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w1_three_files.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=on: f(long) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+-- w1_three_files.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=1
+   b.inc:1:18 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   b.inc:1:20 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w1_three_files.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=1
+   b.inc:1:18 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   b.inc:1:20 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=off: ns::S => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=on: f(long) => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT w1_three_files.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+-- w2_three_nested.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w2_three_nested.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=on: f(long) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+-- w2_three_nested.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=1
+   b.inc:1:18 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   b.inc:1:20 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w2_three_nested.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=1
+   b.inc:1:18 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   b.inc:1:20 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=off: ns::S => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=on: f(long) => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT w2_three_nested.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+-- w3_twice.cpp side=A tables=true r13_off=false extents=true audited=8 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w3_twice.cpp side=B tables=true r13_off=false extents=true audited=8 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w3_twice.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=off: S1 => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=off: S2 => CHANGED
+   VERDICT w3_twice.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=on: S1 => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=on: S2 => CHANGED
+   VERDICT w3_twice.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w3_twice.cpp tables=true r13_off=false net=on: f(long) => equal
+-- w3_twice.cpp side=A tables=true r13_off=true extents=true audited=8 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   h.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:37 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=11, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w3_twice.cpp side=B tables=true r13_off=true extents=true audited=8 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   h.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:37 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=11, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w3_twice.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=off: S1 => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=off: S2 => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=on: S1 => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w3_twice.cpp tables=true r13_off=true net=on: S2 => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w3_twice.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w3_twice.cpp tables=true r13_off=true net=on: f(long) => equal
+-- w3b_twice_first.cpp side=A tables=true r13_off=false extents=true audited=8 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w3b_twice_first.cpp side=B tables=true r13_off=false extents=true audited=8 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=off: S1 => CHANGED
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=off: S2 => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=on: S1 => CHANGED
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=on: S2 => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=false net=on: f(long) => equal
+-- w3b_twice_first.cpp side=A tables=true r13_off=true extents=true audited=8 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   h.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:37 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=11, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w3b_twice_first.cpp side=B tables=true r13_off=true extents=true audited=8 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   h.inc:1:37 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S1", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:37 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   h.inc:1:39 CXXUnresolvedConstructExpr (expr=11, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=off: S1 => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=off: S2 => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=on: S1 => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=on: S2 => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w3b_twice_first.cpp tables=true r13_off=true net=on: f(long) => equal
+-- w5_inc_mid_declarator.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w5_inc_mid_declarator.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=on: f(long) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+-- w5_inc_mid_declarator.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=1
+   req.inc:1:9 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:11 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w5_inc_mid_declarator.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=2 unaccounted=2 rec_same_bytes=true net_refusals=1
+   req.inc:1:9 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:11 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=off: ns::S => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=on: f(long) => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT w5_inc_mid_declarator.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+-- w6_body_inc.cpp side=A tables=true r13_off=false extents=true audited=2 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   body.inc:1:17 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> int ns::g(type-parameter-0-0)", parents=orphan)
+   main.cpp:10:13 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w6_body_inc.cpp side=B tables=true r13_off=false extents=true audited=2 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   body.inc:1:17 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> int ns::g(type-parameter-0-0)", parents=orphan)
+   main.cpp:10:13 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: f(long) => added
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: ns::g<int>(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: ns::g<int>(int)::<definition> => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: template <class> int ns::g(type-parameter-0-0) => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=off: u => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: f(long) => added
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: ns::g<int>(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: ns::g<int>(int)::<definition> => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: template <class> int ns::g(type-parameter-0-0) => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=false net=on: u => equal
+-- w6_body_inc.cpp side=A tables=true r13_off=true extents=true audited=2 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   body.inc:1:17 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> int ns::g(type-parameter-0-0)", parents=orphan)
+   main.cpp:10:13 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w6_body_inc.cpp side=B tables=true r13_off=true extents=true audited=2 unreached=2 unaccounted=0 rec_same_bytes=true net_refusals=0
+   body.inc:1:17 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> int ns::g(type-parameter-0-0)", parents=orphan)
+   main.cpp:10:13 UnresolvedLookupExpr (expr=9, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: f(long) => added
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: ns::g<int>(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: ns::g<int>(int)::<definition> => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: template <class> int ns::g(type-parameter-0-0) => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=off: u => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: f(long) => added
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: ns::g<int>(int) => equal
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: ns::g<int>(int)::<definition> => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: template <class> int ns::g(type-parameter-0-0) => CHANGED
+   VERDICT w6_body_inc.cpp tables=true r13_off=true net=on: u => equal
+-- w7_tail_in_header_twice.cpp side=A tables=true r13_off=false extents=true audited=8 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w7_tail_in_header_twice.cpp side=B tables=true r13_off=false extents=true audited=8 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=off: f(int) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=off: ns => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=off: ns::S => CHANGED
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=off: ns::S2 => CHANGED
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=on: f(int) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=on: f(long) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=on: ns => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=on: ns::S => CHANGED
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=false net=on: ns::S2 => CHANGED
+-- w7_tail_in_header_twice.cpp side=A tables=true r13_off=true extents=true audited=8 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   req.inc:1:9 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:11 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:9 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:11 CXXUnresolvedConstructExpr (expr=11, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- w7_tail_in_header_twice.cpp side=B tables=true r13_off=true extents=true audited=8 unreached=4 unaccounted=4 rec_same_bytes=true net_refusals=2
+   req.inc:1:9 UnresolvedLookupExpr (expr=1, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:11 CXXUnresolvedConstructExpr (expr=2, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:9 UnresolvedLookupExpr (expr=10, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="ns::S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   req.inc:1:11 CXXUnresolvedConstructExpr (expr=11, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="ns::S2", parents=CallExpr(unreached) <- ParenExpr(unreached) <- UnaryExprOrTypeTraitExpr(unreached) <- BinaryOperator(unreached) <- ParenExpr(unreached))
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=off: f(int) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=off: ns => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=off: ns::S => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=off: ns::S2 => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=on: f(int) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=on: f(long) => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=on: ns => equal
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=on: ns::S => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+   VERDICT w7_tail_in_header_twice.cpp tables=true r13_off=true net=on: ns::S2 => INDET[Unaccounted("spelling/unreached")|Unaccounted("spelling/unreached")]
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.18s
+
+EXIT 0

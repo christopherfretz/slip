@@ -1,0 +1,174 @@
+   Compiling hashbrown v0.15.5
+   Compiling kiln_snap_derive v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_snap_derive)
+   Compiling kiln_diag v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_diag)
+   Compiling kiln_driver v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_driver)
+   Compiling slip_model v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/crates/slip_model)
+   Compiling slip_kiln v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/crates/slip_kiln)
+   Compiling slip_spelling v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/crates/slip_spelling)
+   Compiling kiln_snap v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_snap)
+   Compiling kiln_source v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_source)
+   Compiling kiln_lex v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_lex)
+   Compiling kiln_llvm v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_llvm)
+   Compiling slip_cdb v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/crates/slip_cdb)
+   Compiling slip_verify v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/crates/slip_verify)
+   Compiling kiln_ast v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_ast)
+   Compiling kiln_pp v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_pp)
+   Compiling kiln_oven v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_oven)
+   Compiling kiln_abi v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_abi)
+   Compiling kiln_sema v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_sema)
+   Compiling kiln_codegen v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_codegen)
+   Compiling kiln_parse v1.3.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/kiln/crates/kiln_parse)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/zz-186d/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 1m 38s
+     Running unittests src/lib.rs (/build/slip-helper/target-zz-186d/debug/deps/slip_digest-ba9c4abacac9056b)
+
+running 1 test
+ERRORS fr1_friend_head_lookup.cpp: 0 
+ERRORS fr1_friend_head_lookup.cpp: 0 
+-- fr1_friend_head_lookup.cpp side=A tables=true r13_off=false extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr1_friend_head_lookup.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O::S::<friend O::In> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O::S::<operands> => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::S<char> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::S<char>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::S<char>::<friend O<int>::In> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::S<char>::S() => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: O<int>::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=off: inst => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O::S::<friend O::In> => INDET[Unaccounted("spelling/unreached")|]
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O::S::<operands> => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::S<char> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::S<char>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::S<char>::<friend O<int>::In> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::S<char>::S() => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: O<int>::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: f(long) => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=false net=on: inst => equal
+ERRORS fr1_friend_head_lookup.cpp: 0 
+ERRORS fr1_friend_head_lookup.cpp: 0 
+-- fr1_friend_head_lookup.cpp side=A tables=true r13_off=true extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr1_friend_head_lookup.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O::S::<friend O::In> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O::S::<operands> => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::S<char> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::S<char>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::S<char>::<friend O<int>::In> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::S<char>::S() => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: O<int>::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=off: inst => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O::S::<friend O::In> => INDET[Unaccounted("spelling/unreached")|]
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O::S::<operands> => CHANGED
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::In => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::S => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::S<char> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::S<char>::<definition> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::S<char>::<friend O<int>::In> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::S<char>::S() => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::S<char>::S()::<exception_spec> => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: O<int>::f(int) => added
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: f(long) => equal
+   VERDICT fr1_friend_head_lookup.cpp tables=true r13_off=true net=on: inst => equal
+ERRORS fr2_friend_head_lookup_uninst.cpp: 0 
+ERRORS fr2_friend_head_lookup_uninst.cpp: 0 
+-- fr2_friend_head_lookup_uninst.cpp side=A tables=true r13_off=false extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr2_friend_head_lookup_uninst.cpp side=B tables=true r13_off=false extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: O => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: O::In => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: O::S => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: O::S::<friend O::In> => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: O::S::<operands> => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: O::f(int) => added
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=off: f(long) => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: O => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: O::In => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: O::S => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: O::S::<friend O::In> => INDET[Unaccounted("spelling/unreached")|]
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: O::S::<operands> => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: O::f(int) => added
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=false net=on: f(long) => equal
+ERRORS fr2_friend_head_lookup_uninst.cpp: 0 
+ERRORS fr2_friend_head_lookup_uninst.cpp: 0 
+-- fr2_friend_head_lookup_uninst.cpp side=A tables=true r13_off=true extents=true audited=2 unreached=1 unaccounted=1 rec_same_bytes=true net_refusals=1
+   main.cpp:9:49 UnresolvedLookupExpr (expr=5, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="O::S::<friend O::In>", parents=CallExpr(unreached)) same_loc=[]
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- fr2_friend_head_lookup_uninst.cpp side=B tables=true r13_off=true extents=true audited=1 unreached=0 unaccounted=0 rec_same_bytes=true net_refusals=0
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: O => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: O::In => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: O::S => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: O::S::<friend O::In> => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: O::S::<operands> => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: O::f(int) => added
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=off: f(long) => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: O => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: O::In => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: O::S => equal
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: O::S::<friend O::In> => INDET[Unaccounted("spelling/unreached")|]
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: O::S::<operands> => CHANGED
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: O::f(int) => added
+   VERDICT fr2_friend_head_lookup_uninst.cpp tables=true r13_off=true net=on: f(long) => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 419 filtered out; finished in 0.05s
+
+EXIT 0

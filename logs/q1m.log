@@ -1,0 +1,321 @@
+    Finished `test` profile [unoptimized] target(s) in 0.36s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 1 test
+-- s2_macro_arg_twice.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=4 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:12:1 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:1 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:21:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:22:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- s2_macro_arg_twice.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=4 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:12:1 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:1 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:21:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:22:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<1> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<1>::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<1>::v => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<1>::v::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<1>::v::<value> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<4> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<4>::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<4>::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<4>::v::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: W<4>::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: ft<4>() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: h<int>(int) => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib::X => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib::X::X() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib::X::X(const lib::X &) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: lib::make(lib::X) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: make<lib::X>(lib::X) => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: template <int> int ft() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: u => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=off: x => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<1> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<1>::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<1>::v => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<1>::v::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<1>::v::<value> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<4> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<4>::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<4>::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<4>::v::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: W<4>::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: ft<4>() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: h<int>(int) => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib::X => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib::X::X() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib::X::X(const lib::X &) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: lib::make(lib::X) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: make<lib::X>(lib::X) => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: template <int> int ft() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: u => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=false net=on: x => equal
+-- s2_macro_arg_twice.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=4 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:12:1 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:1 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:21:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:22:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- s2_macro_arg_twice.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=4 unaccounted=1 rec_same_bytes=true net_refusals=2
+   main.cpp:12:1 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:12:1 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:21:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:22:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<1> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<1>::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<1>::v => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<1>::v::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<1>::v::<value> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<4> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<4>::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<4>::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<4>::v::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: W<4>::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: ft<4>() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: h<int>(int) => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib::X => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib::X::X() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib::X::X(const lib::X &) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: lib::make(lib::X) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: make<lib::X>(lib::X) => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: template <int> int ft() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: u => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=off: x => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<1> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<1>::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<1>::v => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<1>::v::<definition> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<1>::v::<value> => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<4> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<4>::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<4>::v => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<4>::v::<definition> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: W<4>::v::<value> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: ft<4>() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: h<int>(int) => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib::X => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib::X::X() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib::X::X(const lib::X &) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: lib::make(lib::X) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: make<lib::X>(lib::X) => removed
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => INDET[|Unaccounted("spelling/unreached")]
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => INDET[|Unaccounted("spelling/unreached")]
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: template <int> int ft() => equal
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: u => CHANGED
+   VERDICT s2_macro_arg_twice.cpp tables=true r13_off=true net=on: x => equal
+-- s2c_control.cpp side=A tables=true r13_off=false extents=true audited=4 unreached=4 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:11:39 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:11:117 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:20:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:21:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- s2c_control.cpp side=B tables=true r13_off=false extents=true audited=4 unreached=4 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:11:39 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:11:117 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:20:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:21:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: <order> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: <order>::<operands> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<1> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<1>::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<1>::v => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<1>::v::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<1>::v::<value> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<4> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<4>::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<4>::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<4>::v::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: W<4>::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: ft<4>() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: h<int>(int) => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib::X => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib::X::X() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib::X::X(const lib::X &) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: lib::make(lib::X) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: make<lib::X>(lib::X) => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: template <int> int ft() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: u => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=false net=off: x => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: <order> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: <order>::<operands> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<1> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<1>::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<1>::v => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<1>::v::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<1>::v::<value> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<4> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<4>::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<4>::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<4>::v::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: W<4>::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: ft<4>() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: h<int>(int) => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib::X => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib::X::X() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib::X::X(const lib::X &) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: lib::make(lib::X) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: make<lib::X>(lib::X) => removed
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: template <int> int ft() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: u => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=false net=on: x => equal
+-- s2c_control.cpp side=A tables=true r13_off=true extents=true audited=4 unreached=4 unaccounted=0 rec_same_bytes=true net_refusals=0
+   main.cpp:11:39 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:11:117 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:20:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:21:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+-- s2c_control.cpp side=B tables=true r13_off=true extents=true audited=4 unreached=4 unaccounted=1 rec_same_bytes=true net_refusals=2
+   main.cpp:11:39 UnresolvedLookupExpr (expr=7, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   main.cpp:11:117 UnresolvedLookupExpr (expr=23, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="ft<4>()", parents=orphan)
+   main.cpp:20:16 UnresolvedLookupExpr (expr=35, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="u", parents=orphan)
+   main.cpp:21:39 UnresolvedLookupExpr (expr=44, deps=ExprDeps(0), class=read_elsewhere, construct=sema_resolved_lookup, unit="template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)", parents=orphan)
+   counter digest.reach.tu_wide_triggers=0
+   counter digest.reach.unowned_unaccounted=0
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: <order> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: <order>::<operands> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<1> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<1>::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<1>::v => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<1>::v::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<1>::v::<value> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<4> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<4>::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<4>::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<4>::v::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: W<4>::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: ft<4>() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: h<int>(int) => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib::X => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib::X::X() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib::X::X()::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib::X::X(const lib::X &) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: lib::make(lib::X) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: make<lib::X>(lib::X) => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: template <int> int ft() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: u => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=true net=off: x => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: <order> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: <order>::<operands> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<1> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<1>::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<1>::v => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<1>::v::<definition> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<1>::v::<value> => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<4> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<4>::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<4>::v => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<4>::v::<definition> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: W<4>::v::<value> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: ft<4>() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: h<int>(int) => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib::X => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib::X::X() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib::X::X()::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib::X::X(const lib::X &) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib::X::X(const lib::X &)::<exception_spec> => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: lib::make(lib::X) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: make<lib::X>(lib::X) => removed
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: template <class> char h(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: template <class> char make(type-parameter-0-0) => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0) => INDET[|Unaccounted("spelling/unreached")]
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: template <class> requires (W<sizeof (make(x))>::v) int h(type-parameter-0-0)::<operands> => INDET[|Unaccounted("spelling/unreached")]
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: template <int> int ft() => equal
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: u => CHANGED
+   VERDICT s2c_control.cpp tables=true r13_off=true net=on: x => equal
+test zz_probe::zz_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 414 filtered out; finished in 0.13s
+
+EXIT 0

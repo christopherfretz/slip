@@ -1,0 +1,56 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 16.94s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-122c/debug/deps/slip_digest-0cde339947ab3869)
+
+running 48 tests
+test reach::tests::adv_m2_generic_lambda_instantiation_owner_isolation ... ok
+test reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders ... ok
+test reach::tests::adv_m2_macro_two_decls_same_call_site ... ok
+test reach::tests::adv_m2_friend_target_type_in_expr_owner_map ... ok
+test reach::tests::adv_m2_outer_template_head_requires_in_expr_owner_map ... ok
+test reach::tests::adv_m2_s1_var_tmpl_redecl_and_multi_owner_expr_map ... ok
+test reach::tests::adv_m3_skipped_derived_cross_file_body_span ... ok
+test reach::tests::adv_m2_m3_nested_anon_inline_nsdmi_default_arg_and_skipped_inner ... ok
+test reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup ... ok
+test reach::tests::audited_policy_covers_all_dependent_lookup_kinds ... ok
+test reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan ... ok
+test reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header ... ok
+test reach::tests::classify_fails_closed_on_mismatched_kind_at_same_loc ... ok
+test reach::tests::fold_expansion_copy_accounted ... ok
+test reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders ... ok
+test reach::tests::fr3_mf3_rows_are_per_inclusion_not_per_file ... ok
+test reach::tests::every_verdict_class_is_reached ... ok
+test reach::tests::adv_s1_redecl_include_macro_scopes_and_both_orders ... ok
+test reach::tests::fr3_mf3_pieces_below_the_common_inclusion ... ok
+test reach::tests::fr3_mf3_unrecordable_extent_breaks_the_locator ... ok
+test reach::tests::fr3_explicit_instantiation_body_does_not_take_pattern_lookups ... ok
+test reach::tests::fr3_multi_entity_declaration_routes_by_own_extent ... ok
+test reach::tests::fr3_sf3_owner_instantiation_not_within_owner ... ok
+test reach::tests::fr3_sf4_no_extents_is_its_own_cause ... ok
+test reach::tests::fr3_shared_part_node_refuses_every_entity ... ok
+test reach::tests::fr3_mf2_converted_arg_lookup_refused_without_rule_13 ... ok
+test reach::tests::must_fix_c_non_dependent_evaluated_drops_lookup_kinds_and_none_owner ... ok
+test reach::tests::must_fix_a_sema_resolved_lookup_does_not_hide_live_lookup ... ok
+test reach::tests::must_fix_b_pattern_copy_same_loc_requires_larger_expr_id ... ok
+test reach::tests::net_catches_hole_1_when_rule_13_disabled ... ok
+test reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net ... ok
+test reach::tests::r10_net_fails_closed_for_any_unit ... ok
+test reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies ... ok
+test reach::tests::r11_pseudo_destructor_auditing ... ok
+test reach::tests::net_uses_stream_predicate_for_generic_lambda_g1 ... ok
+test reach::tests::r12_fold_oper_set_check ... ok
+test reach::tests::fr3_mf3_split_extent_locates_per_inclusion ... ok
+test reach::tests::r13_recovery_parent_accounts_error_node ... ok
+test reach::tests::record_marks_back_referenced_expression ... ok
+test reach::tests::record_on_equals_record_off ... ok
+test reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain ... ok
+test reach::tests::s2_rb2_orphan_widened_requires_larger_expr_id ... ok
+test reach::tests::s2_rb7_locator_skips_implicit_instantiation_extent ... ok
+test reach::tests::s2_rb8_locator_body_span_outside_header_extent ... ok
+test reach::tests::s1_q4g_redecl_skips_instantiated_member_template ... ok
+test reach::tests::s3_none_owner_templated_unknown_and_explicit_instantiation_extent ... ok
+test reach::tests::should_fix_dropped_guards_and_node_marks_after_facts ... ok
+test reach::tests::unaccounted_hole_fails_closed_and_net_catches_it ... ok
+
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 366 filtered out; finished in 0.11s
+

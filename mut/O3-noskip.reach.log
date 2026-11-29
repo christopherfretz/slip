@@ -1,0 +1,29 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+warning: unused variable: `is_friend`
+    --> crates/slip_digest/src/reach.rs:2158:17
+     |
+2158 |             let is_friend = n.kind() == DeclKind::Friend || n.misc().friend() != FriendKind::None;
+     |                 ^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_is_friend`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_digest` (lib) generated 1 warning (run `cargo fix --lib -p slip_digest` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 13.52s
+     Running tests/reach.rs (/build/slip-helper/target-rev-122c/debug/deps/reach-01ca95258dc64f9d)
+
+running 10 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test unaccounted_node_fails_with_place ... ok
+test wp122_item6_non_expression_written_refs ... ok
+test reach_stdlib_units ... ok
+test reach_gate_all_pairs ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 42.56s
+

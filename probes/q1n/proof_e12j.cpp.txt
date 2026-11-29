@@ -1,0 +1,13 @@
+// clang proof that make(x) at line 8 binds differently: the same expression at that point
+namespace lib { struct X {};
+#ifdef B
+int make(X) noexcept;
+#endif
+}
+template <class T> char make(T);
+lib::X x;
+#ifdef B
+static_assert(sizeof(make(x)) == 4);
+#else
+static_assert(sizeof(make(x)) == 1);
+#endif

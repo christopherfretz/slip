@@ -1,0 +1,80 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-122c/crates/slip_digest)
+warning: fields `file`, `line`, `column`, `kind`, and `unit_name` are never read
+  --> crates/slip_digest/tests/zz_std.rs:24:5
+   |
+23 | struct UnaccountedInfo {
+   |        --------------- fields in this struct
+24 |     file: String,
+   |     ^^^^
+25 |     line: u64,
+   |     ^^^^
+26 |     column: u64,
+   |     ^^^^^^
+27 |     kind: slip_kiln::kiln::ast::expr::ExprKind,
+   |     ^^^^
+28 |     unit_name: Option<String>,
+   |     ^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: fields `reached`, `bitset_bytes`, `dt_off`, `dt_on`, and `dt_net` are never read
+  --> crates/slip_digest/tests/zz_std.rs:34:5
+   |
+32 | struct StdlibSummary {
+   |        ------------- fields in this struct
+33 |     exprs: usize,
+34 |     reached: usize,
+   |     ^^^^^^^
+...
+42 |     bitset_bytes: usize,
+   |     ^^^^^^^^^^^^
+43 |     dt_off: Duration,
+   |     ^^^^^^
+44 |     dt_on: Duration,
+   |     ^^^^^
+45 |     dt_net: Duration,
+   |     ^^^^^^
+
+warning: `slip_digest` (test "zz_std") generated 2 warnings
+    Finished `test` profile [unoptimized] target(s) in 12.72s
+     Running tests/zz_std.rs (/build/slip-helper/target-rev-122c/debug/deps/zz_std-85fc2e4c278d1b58)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test zz_std has been running for over 60 seconds
+=== exprs=349765 audited=47063 unreached=11172 unaccounted=13 unowned=0 tu_wide=0 refusals=4 units=79661
+  read_elsewhere       sema_resolved_lookup          2751  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/cstdlib:181:53 unit=Some("std::div(long, long)")
+  read_elsewhere       sema_resolved_member          1051  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/basic_string.h:2641:16 unit=Some("std::__cxx11::basic_string::c_str() const")
+  read_elsewhere       unit_already_indeterminate    1174  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_pair.h:444:15 unit=Some("template <class, class> requires (_S_constructible<_U1, _U2>()) && (!_S_dangles<_U1, _U2>()) std::pair::pair<_T1, _T2>(type-parameter-1-0 &&, type-parameter-1-1 &&)")
+  not_part_of_program  error_recovery                  43  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/concepts:198:6 unit=Some("std::ranges::__swap::__adl_swap")
+  instantiation_copy   pattern_copy_same_loc         6098  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/cpp_type_traits.h:543:18 unit=Some("std::__is_memcmp_ordered")
+  instantiation_copy   fold_expansion_copy             42  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/ext/type_traits.h:226:73 unit=Some("__gnu_cxx::__promoted_t")
+  unaccounted          unaccounted                     13  /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 unit=Some("template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>")
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/bits/stl_iterator_base_types.h:196:14 UnresolvedLookupExpr (expr=6475, deps=ExprDeps(7), class=unaccounted, construct=unaccounted, unit="template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:528:12 UnresolvedLookupExpr (expr=206949, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:528:17 UnresolvedLookupExpr (expr=207014, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:545:9 UnresolvedLookupExpr (expr=207357, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:545:14 UnresolvedLookupExpr (expr=207395, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:3996:12 UnresolvedLookupExpr (expr=296482, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Scanner::_M_on_replacement_field()", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:3996:17 UnresolvedLookupExpr (expr=296520, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Scanner::_M_on_replacement_field()", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:528:12 UnresolvedLookupExpr (expr=300396, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:528:17 UnresolvedLookupExpr (expr=300434, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:545:9 UnresolvedLookupExpr (expr=300524, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:545:14 UnresolvedLookupExpr (expr=300562, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:3996:12 UnresolvedLookupExpr (expr=318660, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Scanner::_M_on_replacement_field()", parents=orphan)
+  UNACCOUNTED: /usr/lib/gcc/aarch64-linux-gnu/14/../../../../include/c++/14/format:3996:17 UnresolvedLookupExpr (expr=318698, deps=ExprDeps(0), class=unaccounted, construct=unaccounted, unit="std::__format::_Scanner::_M_on_replacement_field()", parents=orphan)
+  REFUSED: std::__format::_Spec::_S_parse_width_or_precision(typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, typename basic_string_view<type-parameter-0-0, char_traits<type-parameter-0-0>>::iterator, unsigned short &, bool &, std::basic_format_parse_context<type-parameter-0-0> &)
+  REFUSED: template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>
+  REFUSED: std::__format::_Scanner::_M_on_replacement_field()
+  REFUSED: template <class> requires is_object_v<_Tp> std::iterator_traits<type-parameter-0-0 *>::<operands>
+test zz_std ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 66.16s
+
+EXIT 0

@@ -1,0 +1,43 @@
+RB1 lib=101 reach=0 probes_notnone=- failed: reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain 
+RB2 lib=101 reach=101 probes_notnone=- failed: reach::tests::s2_rb2_orphan_widened_requires_larger_expr_id reach_gate_all_pairs 
+RB7 lib=101 reach=101 probes_notnone=- failed: reach::tests::s2_rb7_locator_skips_implicit_instantiation_extent reach_gate_all_pairs 
+RB8 lib=0 reach=0 probes_notnone=- failed: 
+RB9 lib=101 reach=0 probes_notnone=- failed: reach::tests::s2_rb1_and_rb9_non_orphan_owner_and_parent_chain 
+F-M2 lib=101 reach=101 probes_notnone=- failed: reach::tests::adv_m2_include_and_macro_orphan_wrapper_non_orphan reach::tests::adv_m2_s3_templated_folded_instantiation_does_not_hide_orphan_lookup reach::tests::m2_orphan_and_wrapper_reject_instantiation_copies reach_gate_all_pairs 
+F-M3 lib=101 reach=0 probes_notnone=- failed: reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header reach::tests::r10_net_fails_closed_for_any_unit 
+F-S3a lib=0 reach=0 probes_notnone=- failed: 
+F-S3b lib=101 reach=101 probes_notnone=- failed: reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders reach::tests::s3_none_owner_templated_unknown_and_explicit_instantiation_extent reach_gate_all_pairs 
+F-macro lib=101 reach=0 probes_notnone=- failed: reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders reach::tests::adv_m2_macro_two_decls_same_call_site 
+F-skipbody lib=0 reach=0 probes_notnone=- failed: 
+O1-unowned lib=101 reach=101 probes_notnone=0 failed: reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders reach_gate_all_pairs 
+O2-templ lib=0 reach=101 probes_notnone=- failed: reach_gate_all_pairs 
+O3-noskip lib=101 reach=0 probes_notnone=- failed: reach::tests::adv_m3_skipped_derived_cross_file_body_span reach::tests::adv_m3_skipped_derived_in_scopes_and_non_templated_in_header 
+O4-friendskip lib=0 reach=101 probes_notnone=- failed: reach_gate_all_pairs 
+O5-withinowner lib=101 reach=0 probes_notnone=- failed: reach::tests::fr3_sf3_owner_instantiation_not_within_owner 
+O6-macroinner lib=101 reach=0 probes_notnone=- failed: reach::tests::adv_m2_m3_macro_nested_args_and_skipped_sibling_both_orders reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders 
+O7-split lib=101 reach=0 probes_notnone=3 failed: reach::tests::fr3_mf3_pieces_below_the_common_inclusion reach::tests::fr3_mf3_split_extent_locates_per_inclusion 
+O8-defarg lib=101 reach=101 probes_notnone=- failed: reach::tests::adv_m2_m3_nested_anon_inline_nsdmi_default_arg_and_skipped_inner reach_gate_all_pairs 
+P2-nontempl lib=0 reach=101 probes_notnone=0 failed: reach_gate_all_pairs 
+MF2-undoP1 lib=101 reach=101 probes_notnone=0 failed: reach::tests::fr3_mf2_converted_arg_lookup_refused_without_rule_13 reach_gate_all_pairs 
+MF2-nosite9 lib=0 reach=101 probes_notnone=0 failed: reach_gate_all_pairs 
+MF2-site9-anyunit lib=0 reach=101 probes_notnone=0 failed: reach_gate_all_pairs 
+MF3-cross-nothing lib=101 reach=0 probes_notnone=0 failed: reach::tests::fr3_mf3_pieces_below_the_common_inclusion reach::tests::fr3_mf3_split_extent_locates_per_inclusion reach::tests::s2_rb8_locator_body_span_outside_header_extent 
+MF3-no-outer-pieces lib=101 reach=0 probes_notnone=0 failed: reach::tests::fr3_mf3_pieces_below_the_common_inclusion 
+MF3-no-inner-pieces lib=0 reach=0 probes_notnone=0 failed: 
+MF3-fallback-nothing lib=101 reach=0 probes_notnone=0 failed: reach::tests::fr3_mf3_unrecordable_extent_breaks_the_locator 
+MF3-broken-ignored lib=101 reach=0 probes_notnone=0 failed: reach::tests::fr3_mf3_unrecordable_extent_breaks_the_locator 
+MF3-key-by-file lib=101 reach=0 probes_notnone=0 failed: reach::tests::fr3_mf3_rows_are_per_inclusion_not_per_file 
+SF4-no-extents lib=101 reach=0 probes_notnone=- failed: reach::tests::fr3_sf4_no_extents_is_its_own_cause reach::tests::locator_no_fallback_and_unowned_fails_closed_under_net 
+BODY-EI lib=101 reach=0 probes_notnone=- failed: reach::tests::fr3_explicit_instantiation_body_does_not_take_pattern_lookups 
+OWN-OFF lib=101 reach=0 probes_notnone=- failed: reach::tests::fr3_multi_entity_declaration_routes_by_own_extent 
+TIES-LOCATOR lib=101 reach=0 probes_notnone=- failed: reach::tests::fr3_multi_entity_declaration_routes_by_own_extent reach::tests::fr3_shared_part_node_refuses_every_entity 
+TIES-NET lib=101 reach=0 probes_notnone=- failed: reach::tests::fr3_shared_part_node_refuses_every_entity 
+Y1-site9-anyunit-at-loc lib=0 reach=101 probes_notnone=0 failed: reach_gate_all_pairs 
+Y2-site9-no-order lib=0 reach=101 probes_notnone=0 failed: reach_gate_all_pairs 
+Y3-site9-no-chain lib=101 reach=101 probes_notnone=0 failed: reach::tests::adv_s3_explicit_instantiation_include_macro_scopes_and_both_orders reach_gate_all_pairs 
+Y4-site9-no-qualified lib=0 reach=0 probes_notnone=0 failed: 
+Y5-site9-ignore-dropped lib=0 reach=0 probes_notnone=0 failed: 
+Y6-fold-key-collapsed lib=0 reach=0 probes_notnone=0 failed: 
+Y7-locate-no-include-fallback lib=101 reach=101 probes_notnone=0 failed: reach::tests::fr3_mf3_split_extent_locates_per_inclusion reach_gate_all_pairs 
+Y8-macro-rows-unchecked lib=0 reach=0 probes_notnone=0 failed: 
+DONE
