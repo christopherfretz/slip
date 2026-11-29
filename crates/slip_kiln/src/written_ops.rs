@@ -3954,6 +3954,83 @@ int g(n::CP c, const int* p) { return c[0] + p[0] + 0[p]; }
             assert_eq!(got[0].assoc, AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement));
         });
     }
+    #[test]
+    fn wp191_fr2_mfb_coawait_set_on_await_transform_result() {
+        // WP-191 fix round 2 MF-B (kills the `handle_coawait` mutant that
+        // computes the set on the written operand): `co_await t` in
+        // `cot<d::Aw>` goes through `await_transform(d::Aw) -> x::X`, so
+        // `operator co_await` lookup runs ADL on `x::X` ([expr.await]/3.2):
+        // `{x}`, `{X}`, never `d`. Kiln K2 gives the `SPEC_BUILTIN` row no
+        // set at this pin (`Unknown(NoKilnSet)`); with the set Kiln owes
+        // injected, the walk's set on the transformed awaitable agrees and the
+        // answer is `Known`. A walk on the written `d::Aw` would disagree.
+        let src = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle {
+  static coroutine_handle from_address(void*) noexcept { return {}; }
+  void* address() const noexcept { return nullptr; }
+};
+}
+struct sa { bool await_ready() noexcept { return true; } template <class H> void await_suspend(H) noexcept {} void await_resume() noexcept {} };
+namespace x { struct X { bool await_ready() { return true; } template <class H> void await_suspend(H) {} int await_resume() { return 1; } }; }
+namespace d { struct Aw {}; }
+struct task { struct promise_type { task get_return_object() { return {}; } sa initial_suspend() noexcept { return {}; } sa final_suspend() noexcept { return {}; } void return_void() {} void unhandled_exception() {}
+  x::X await_transform(d::Aw) { return {}; } }; };
+template <class T> task cot(T t) { auto r = co_await t; (void)r; }
+task x2 = cot(d::Aw{});
+";
+        with_unit("wp191_fr2_mfb_coawait_set_on_await_transform_result", src, |u| {
+            let ast = u.ast();
+            let syms = ast.symbols();
+            let named = |kind: DeclKind, name: &str| -> DeclId {
+                (1..=u32::try_from(ast.decls.len()).unwrap())
+                    .map(DeclId::new)
+                    .find(|&id| {
+                        let n = ast.decls.get(id);
+                        n.kind() == kind
+                            && n.name().as_ident().is_some_and(|s| syms.as_str(s) == name)
+                    })
+                    .expect("declaration")
+            };
+            let x_ns = ast.primary_context(named(DeclKind::Namespace, "x"));
+            let x_rec = ast.first(named(DeclKind::CXXRecord, "X"));
+            let coaw = |out: &[OperatorExpr]| -> Vec<OperatorExpr> {
+                out.iter()
+                    .filter(|o| o.kind == OperatorKind::Coawait && o.spec.is_some())
+                    .cloned()
+                    .collect()
+            };
+            let normal = coaw(&operator_exprs(u));
+            assert_eq!(normal.len(), 1, "{normal:#?}");
+            assert_eq!(normal[0].callee, OperatorCallee::Builtin);
+            assert_eq!(normal[0].assoc, AssocSetResult::Unknown(AssocUnknown::NoKilnSet));
+
+            let mut w = OpWalker::new(u);
+            w.check_kiln_rows = false;
+            let mut injected = 0;
+            for rows in w.kiln_spec_builtins.values_mut() {
+                for r in rows.iter_mut().filter(|r| r.adl.is_none()) {
+                    r.adl = Some(AssocSet {
+                        namespaces: vec![x_ns],
+                        classes: vec![x_rec],
+                        enums: vec![],
+                    });
+                    injected += 1;
+                }
+            }
+            assert!(injected >= 1, "the co_await SPEC_BUILTIN row");
+            w.walk_tu();
+            let got = coaw(&w.out);
+            assert_eq!(got.len(), 1, "{got:#?}");
+            assert_eq!(got[0].callee, OperatorCallee::Builtin);
+            let set = got[0].assoc.as_known().expect("Known: the walk agrees on `x::X`");
+            assert_eq!(
+                (set.namespaces.as_slice(), set.classes.as_slice()),
+                (&[x_ns][..], &[x_rec][..])
+            );
+        });
+    }
 
     #[test]
     fn wp191_unqueued_spec_fails_closed_sf4() {
