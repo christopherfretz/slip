@@ -3828,8 +3828,8 @@ fn fold_fr10_unkeyed_unit_pins_its_root() {
     assert_eq!(out.unkeyed_blocks, 1);
     // No `unkeyed` entry: no note, no count.
     let mut store2 = BTreeMap::new();
-    let none =
+    let keyed_only =
         x_blob(&mut store2, vec![opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a)], false)]);
-    let out = fold(&shards_of(none), &store2, &files, &mut FoldOptions::new(rule())).unwrap();
+    let out = fold(&shards_of(keyed_only), &store2, &files, &mut FoldOptions::new(rule())).unwrap();
     assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
 }
