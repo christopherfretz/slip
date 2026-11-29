@@ -1,0 +1,23 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.36s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172s2/debug/deps/rules-a4dc3969f1103edb)
+
+running 2 tests
+test wp172_item9_enumerate_txt_validation ... FAILED
+test wp172_item9_enumerate_existing_fixtures ... ok
+
+failures:
+
+---- wp172_item9_enumerate_txt_validation stdout ----
+
+thread 'wp172_item9_enumerate_txt_validation' (84097) panicked at crates/slip_digest/tests/rules.rs:3060:85:
+called `Result::unwrap_err()` on an `Ok` value: Differs { code: "made-up-reason", diffs: ["+wide acme::x()"] }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item9_enumerate_txt_validation
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 22 filtered out; finished in 2.99s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

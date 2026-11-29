@@ -1,0 +1,315 @@
+SAME A
+SAME A2
+SAME A3
+SAME A_rev
+SAME B1
+SAME B2
+SAME B2m
+SAME B3
+SAME B4
+SAME D1
+SAME D2
+SAME D3
+SAME D4
+SAME E1
+SAME E2
+SAME E3
+SAME F1
+SAME F1o
+SAME F2
+DIFF F3
+1,8d0
+< rules H 1
+< changed 0
+< created 0
+< removed 0
+< kept 0
+< existing 1
+< existing_local 0
+< enumerated 1 0 0 from 2 lists of 2 observers, 0 without an ok map shard
+1d0
+< whole a951c0e25a9ace5f acme::newlib 1 2
+1,15d0
+< round 0
+< selected 2 of 2
+< observer verified 2
+< observer unchanged 0
+< observer mismatch 0
+< observer not_parsed 0
+< observer unverifiable 0
+< observer never_parsed 0
+< observer failed 0
+< mismatch indeterminate_only 0
+< findings 0 total, 0 listed, 0 group(s)
+< exemption existing a951c0e25a9ace5f observers 2
+< agreement rules 1 stale 0 unused 0
+< ownership observers 2 of 2 conflicts 0 unkeyable 0
+< verdict verified
+DIFF F4
+1,8d0
+< rules H 1
+< changed 0
+< created 0
+< removed 0
+< kept 0
+< existing 1
+< existing_local 0
+< enumerated 1 0 0 from 2 lists of 2 observers, 0 without an ok map shard
+1d0
+< whole a951c0e25a9ace5f acme::newlib 1 2
+1,15d0
+< round 0
+< selected 2 of 2
+< observer verified 2
+< observer unchanged 0
+< observer mismatch 0
+< observer not_parsed 0
+< observer unverifiable 0
+< observer never_parsed 0
+< observer failed 0
+< mismatch indeterminate_only 0
+< findings 0 total, 0 listed, 0 group(s)
+< exemption existing a951c0e25a9ace5f observers 2
+< agreement rules 1 stale 0 unused 0
+< ownership observers 2 of 2 conflicts 0 unkeyable 0
+< verdict verified
+DIFF F5
+1,8d0
+< rules H 1
+< changed 0
+< created 0
+< removed 0
+< kept 0
+< existing 1
+< existing_local 0
+< enumerated 1 0 0 from 1 lists of 1 observers, 0 without an ok map shard
+1d0
+< whole a951c0e25a9ace5f acme::newlib 0 1
+1,15d0
+< round 0
+< selected 1 of 1
+< observer verified 1
+< observer unchanged 0
+< observer mismatch 0
+< observer not_parsed 0
+< observer unverifiable 0
+< observer never_parsed 0
+< observer failed 0
+< mismatch indeterminate_only 0
+< findings 0 total, 0 listed, 0 group(s)
+< exemption existing a951c0e25a9ace5f observers 1
+< agreement rules 1 stale 0 unused 0
+< ownership observers 1 of 1 conflicts 0 unkeyable 0
+< verdict verified
+SAME G1
+SAME G2
+SAME G3
+DIFF H1
+6,8c6
+< existing 2
+< existing_local 0
+< enumerated 0 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+---
+> enumerated 0 0 0 from 1 lists of 1 observers, 0 without an ok map shard
+1,2d0
+< entity fafa7f1936d4bf21 acme::y() /build/slip-helper/X/H1/pre/a.cpp:2:44
+< entity e27b3726ea69afd5 acme::z() /build/slip-helper/X/H1/pre/a.cpp:2:22
+3c3
+< observer verified 0
+---
+> observer verified 1
+5c5
+< observer mismatch 1
+---
+> observer mismatch 0
+11,31c11,14
+< finding changed 87db7134584f2bd3 observers 1 legacy::g()
+<   first /build/slip-helper/X/H1/pre/a.cpp
+<   pre  /build/slip-helper/X/H1/pre/a.cpp:1:59 DeclRefExpr refers to legacy::z()
+<   post /build/slip-helper/X/H1/pre/a.cpp:1:57 DeclRefExpr refers to acme::z()
+< finding removed 9d4feddc23e3d7c2 observers 1 legacy::z()
+<   first /build/slip-helper/X/H1/pre/a.cpp
+<   pre  /build/slip-helper/X/H1/pre/a.cpp:1:24 function
+<   post -
+< finding indeterminate e27b3726ea69afd5 observers 1 acme::z()
+<   first /build/slip-helper/X/H1/pre/a.cpp
+<   pre  -
+SAME H1n
+DIFF I1
+6c6
+< existing 3
+---
+> existing 2
+8c8
+< enumerated 1 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+---
+> enumerated 0 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+1d0
+< whole 58baabcbfde13481 llvm::cl 1 2
+14d13
+< exemption existing 58baabcbfde13481 observers 0
+DIFF I2
+6c6
+< existing 3
+---
+> existing 2
+8c8
+< enumerated 1 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+---
+> enumerated 0 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+1d0
+< whole 58baabcbfde13481 llvm::cl 1 2
+3c3
+< observer verified 1
+---
+> observer verified 0
+5c5
+< observer mismatch 0
+---
+> observer mismatch 1
+11c11,43
+< findings 0 total, 0 listed, 0 group(s)
+---
+> finding changed 1ebcf733c8adc30b observers 1 llvm::use()
+>   first /build/slip-helper/X/I2/pre/a.cpp
+>   pre  /build/slip-helper/X/I2/pre/a.cpp:1:151 DeclRefExpr refers to llvm::cl::y()
+>   post /build/slip-helper/X/I2/pre/a.cpp:1:151 DeclRefExpr refers to llvm::cl::y()
+> finding removed 80c7fb7bae5903ee observers 1 llvm::cl::detail
+>   first /build/slip-helper/X/I2/pre/a.cpp
+>   pre  /build/slip-helper/X/I2/pre/a.cpp:1:87 namespace
+>   post -
+> finding removed 1b059b8bd0561a55 observers 1 llvm::cl::detail::w()
+DIFF I3
+6c6
+< existing 3
+---
+> existing 2
+8c8
+< enumerated 1 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+---
+> enumerated 0 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+1d0
+< whole 58baabcbfde13481 llvm::cl 1 2
+3c3
+< observer verified 1
+---
+> observer verified 0
+5c5
+< observer mismatch 0
+---
+> observer mismatch 1
+11c11,35
+< findings 0 total, 0 listed, 0 group(s)
+---
+> finding changed 1ebcf733c8adc30b observers 1 llvm::use()
+>   first /build/slip-helper/X/I3/pre/a.cpp
+>   pre  /build/slip-helper/X/I3/pre/a.cpp:1:169 DeclRefExpr refers to llvm::cl::detail::w()
+>   post /build/slip-helper/X/I3/pre/a.cpp:1:165 DeclRefExpr refers to llvm::cl::detail::w()
+> finding removed 80c7fb7bae5903ee observers 1 llvm::cl::detail
+>   first /build/slip-helper/X/I3/pre/a.cpp
+>   pre  /build/slip-helper/X/I3/pre/a.cpp:1:87 namespace
+>   post -
+> finding removed 1b059b8bd0561a55 observers 1 llvm::cl::detail::w()
+SAME Q6-every-member-listed-gen
+DIFF Q6-every-member-listed-hand
+1,7d0
+< rules H 1
+< changed 0
+< created 0
+< removed 0
+< kept 0
+< existing 1
+< existing_local 0
+
+1,15d0
+< round 0
+< selected 1 of 1
+< observer verified 1
+< observer unchanged 0
+< observer mismatch 0
+< observer not_parsed 0
+< observer unverifiable 0
+< observer never_parsed 0
+< observer failed 0
+< mismatch indeterminate_only 0
+< findings 0 total, 0 listed, 0 group(s)
+< exemption existing 2932a8757e9bcafb observers 1
+< agreement rules 1 stale 0 unused 0
+< ownership observers 1 of 1 conflicts 0 unkeyable 0
+< verdict verified
+SAME Q6-header-static-two-observers-gen
+DIFF Q6-header-static-two-observers-hand
+1,7d0
+< rules H 1
+< changed 0
+< created 0
+< removed 0
+< kept 0
+< existing 0
+< existing_local 1
+
+1,15d0
+< round 0
+< selected 1 of 1
+< observer verified 1
+< observer unchanged 0
+< observer mismatch 0
+< observer not_parsed 0
+< observer unverifiable 0
+< observer never_parsed 0
+< observer failed 0
+< mismatch indeterminate_only 0
+< findings 0 total, 0 listed, 0 group(s)
+< exemption existing_local f57d1f1ab6c7f3d6 observers 1 /build/slip-helper/X/Q6-header-static-two-observers-hand/pre/existing_h.h
+< agreement rules 1 stale 0 unused 0
+< ownership observers 1 of 1 conflicts 0 unkeyable 0
+< verdict verified
+SAME Q6-shared-detail-deprecated-opening-gen
+DIFF Q6-shared-detail-deprecated-opening-hand
+1,7d0
+< rules H 1
+< changed 0
+< created 0
+< removed 0
+< kept 0
+< existing 1
+< existing_local 0
+
+1,24d0
+< round 0
+< selected 1 of 1
+< observer verified 0
+< observer unchanged 0
+< observer mismatch 1
+< observer not_parsed 0
+< observer unverifiable 0
+< observer never_parsed 0
+< observer failed 0
+< mismatch indeterminate_only 0
+< finding changed a7768b7acae7a468 observers 1 acme::detail
+<   first /build/slip-helper/X/Q6-shared-detail-deprecated-opening-hand/pre/a.cpp
+<   pre  /build/slip-helper/X/Q6-shared-detail-deprecated-opening-hand/pre/a.cpp:1:28 declarations
+<   post /build/slip-helper/X/Q6-shared-detail-deprecated-opening-hand/pre/a.cpp:1:43 declarations
+< finding changed 675b7fc2d686a45b observers 1 legacy::detail
+<   first /build/slip-helper/X/Q6-shared-detail-deprecated-opening-hand/pre/a.cpp
+<   pre  /build/slip-helper/X/Q6-shared-detail-deprecated-opening-hand/pre/a.cpp:2:30 declarations
+<   post /build/slip-helper/X/Q6-shared-detail-deprecated-opening-hand/pre/a.cpp:1:43 declarations
+< findings 2 total, 2 listed, 2 group(s)
+DIFF T
+6,8c6
+< existing 1
+< existing_local 0
+< enumerated 0 1 0 from 1 lists of 1 observers, 0 without an ok map shard
+---
+> enumerated 0 0 0 from 1 lists of 1 observers, 0 without an ok map shard
+1d0
+< entity 46a0f3dcaac6a692 acme::x() /build/slip-helper/X/T/pre/a.cpp:2:22
+12d11
+< exemption existing 46a0f3dcaac6a692 observers 1
+SAME U1
+SAME U1b
+SAME U2
+SAME U2b
+SAME U3
+SAME U3b
+SAME U4

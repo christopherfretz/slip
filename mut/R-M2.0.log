@@ -1,0 +1,31 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 4.36s
+     Running tests/existing.rs (/build/slip-helper/target-rev-172s2/debug/deps/existing-bb00452d6da64f94)
+
+running 10 tests
+test wp172_item7_errors ... ok
+test wp172_followup_unlisted_three_and_four_levels_down ... FAILED
+test wp172_followup_chained_rules_and_produced_spaces ... ok
+test wp172_item7_given_normal_form ... ok
+test wp172_followup_silent_amendments_refused_in_decide ... ok
+test wp172_item7_deep_chain_climbing_and_sorted_outputs ... ok
+test wp172_item7_unlisted_climbing_and_review ... ok
+test wp172_item7_states_and_w1_to_w6 ... ok
+test wp172_item7_v_gt_1_union_and_order_independence ... ok
+test wp172_item7_w4_and_produced_key_exclusion ... ok
+
+failures:
+
+---- wp172_followup_unlisted_three_and_four_levels_down stdout ----
+
+thread 'wp172_followup_unlisted_three_and_four_levels_down' (79362) panicked at crates/slip_reduce/tests/existing.rs:744:9:
+members_only=false: unlisted must climb 3+ levels: Enumerated { existing: [Digest(1ce3781dbe1deba2ed3bc6c0fbff3b3367b17acc2678d01e36257257d777ebe9), Digest(5517ade17cefc9e090f64d24efbe1df693131ea7e8310b941046a96ed4288a6f)], existing_local: [], review: [Whole { key: Digest(5517ade17cefc9e090f64d24efbe1df693131ea7e8310b941046a96ed4288a6f), name: "acme::keep", spaces: 0, entries: 1 }, Unlisted { key: Digest(ad861c71bb820d5ba449971dff6410f6a11b4c43fd18090f29f8106230cb3eb5), name: "acme::sub" }, Whole { key: Digest(1ce3781dbe1deba2ed3bc6c0fbff3b3367b17acc2678d01e36257257d777ebe9), name: "acme::sub::a::b", spaces: 1, entries: 3 }], peak: Peak { lists: 1, spaces: 6, entries: 2 } }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_followup_unlisted_three_and_four_levels_down
+
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p slip_reduce --test existing`

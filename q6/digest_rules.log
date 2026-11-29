@@ -1,0 +1,32 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.82s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172s2/debug/deps/rules-a4dc3969f1103edb)
+
+running 24 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test rules_txt_forms ... ok
+test readonly_txt_refuses_lines_with_no_effect ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test wp144_shared_detail_view_name_and_existing_use ... ok
+test wp144_dep_opened_listed_namespace_stays_and_existing_use ... ok
+test wp144_s1_route_direct_member_key_is_indeterminate ... ok
+test wp118_a7_one_key ... ok
+test wp146_list_entries ... ok
+test wp146_made_without_post ... ok
+test wp150_stage2_fixed_through_chains ... ok
+test wp172_instantiated_friend_entries_unused ... ok
+test wp172_item9_enumerate_txt_validation ... ok
+test wp150_fixed_unkeyable ... ok
+test wp144_probe_abort_on_using_directive ... ok
+test wp144_probe_abort_deep_namespace_listed ... ok
+test wp146_joins ... ok
+test wp172_item9_enumerate_existing_fixtures ... ok
+test wp144_probe_abort_clean_and_aborted_directives ... ok
+test rules ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.49s
+

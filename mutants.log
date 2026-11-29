@@ -1,0 +1,14 @@
+N-reason: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_enumerate_txt_validation ..
+N-chained-space: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..
+N-chained-expand: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..
+N-amend-whole-cli: KILLED by -p slip_cli --test declare: wp172_followup_silent_amendments_f3_f4_f5 ..
+N-amend-whole-reduce: KILLED by -p slip_reduce --test existing: wp172_followup_silent_amendments_refused_in_decide ..
+N-amend-member: KILLED by -p slip_cli --test declare: wp172_followup_silent_amendments_f3_f4_f5 ..
+R-M2: KILLED by -p slip_reduce --test existing: wp172_followup_unlisted_three_and_four_levels_down ..
+O1-produced-not-inherited: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..
+O2-reset-by-moved: KILLED by -p slip_reduce --test existing: wp172_followup_chained_rules_and_produced_spaces ..
+O3-cli-f3f4-depth1: KILLED by -p slip_cli --test declare: wp172_followup_silent_amendments_f3_f4_f5 ..
+O4-decide-f4-depth1: KILLED by -p slip_reduce --test existing: wp172_followup_silent_amendments_refused_in_decide ..
+O5-cli-direct-conflict: KILLED by -p slip_cli --test declare: wp172_followup_silent_amendments_f3_f4_f5 ..
+O6-cli-members-check: KILLED by -p slip_cli --test declare: wp172_followup_silent_amendments_f3_f4_f5 ..
+STATUS: clean
