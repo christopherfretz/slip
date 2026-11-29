@@ -1,0 +1,12 @@
+# WP-156 fix round 4 (ruling 2).
+exact derived
+removed n::Wr
+removed n::K
+removed n::Wr::m
+derived-changed n::tb::<operands>
+derived-added Wr<int>
+derived-added Wr<int>::<definition>
+derived-added Wr<int>::m
+derived-removed n::Wr<int>
+derived-removed n::Wr<int>::<definition>
+derived-removed n::Wr<int>::m
