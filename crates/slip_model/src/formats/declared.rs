@@ -5,6 +5,11 @@
 //! checks"; `spec/landed/digest/WP-110.md`).
 
 use crate::Digest;
+use crate::claims::{
+    ASSUMPTIONS_DUPLICATE, ASSUMPTIONS_EMPTY_SECTION, ASSUMPTIONS_UNSORTED, AssumptionOffsets,
+    EMPTY_CALLEE, EMPTY_REASON, RootAssumption, decode_root_assumption_with_offsets,
+    encode_root_assumption, root_assumption_from_json_unchecked, root_assumption_to_json,
+};
 use crate::declared::{
     Declared, ExistingLocal, Token, first_local_not_ascending, first_not_ascending,
 };
@@ -26,8 +31,11 @@ use super::{
     seal,
 };
 
-/// The section id.
+/// The section ids. Section 1 holds `declared` (versions 1 to 5, including
+/// WP-154 `tokens` in v5); section 2 is unused; section 3 holds optional
+/// critical root assumptions (WP-186).
 const DECLARED: u64 = 1;
+const ASSUMPTIONS: u64 = 3;
 
 impl Enumeration for KeyKind {
     const TABLE: &'static [(Self, u64, &'static str)] = &KEY_KINDS;
@@ -367,7 +375,66 @@ pub(super) fn encode_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Vec
             e.bytes(&t.file).uv(t.lo).uv(t.hi).bytes(&t.was).bytes(&t.now);
         }
     }
-    seal(Declared::KIND, version, &[(DECLARED, e.as_bytes())], extras)
+    let mut sections: Vec<(u64, &[u8])> = vec![(DECLARED, e.as_bytes())];
+    let assumptions_buf;
+    if !x.assumptions().is_empty() {
+        let mut ae = Encoder::new();
+        ae.count(x.assumptions().len());
+        for a in x.assumptions() {
+            encode_root_assumption(&mut ae, a);
+        }
+        assumptions_buf = ae.into_bytes();
+        sections.push((ASSUMPTIONS, &assumptions_buf));
+    }
+    seal(Declared::KIND, version, &sections, extras)
+}
+
+fn decode_assumptions_section(
+    mut ad: Decoder<'_>,
+) -> Result<(Vec<RootAssumption>, Vec<AssumptionOffsets>, usize)> {
+    let section_start = ad.offset();
+    let n = ad.count()?;
+    let mut list = Vec::with_capacity(n.min(1024));
+    let mut offs = Vec::with_capacity(n.min(1024));
+    for _ in 0..n {
+        let (item, off) = decode_root_assumption_with_offsets(&mut ad)?;
+        list.push(item);
+        offs.push(off);
+    }
+    ad.finish()?;
+    Ok((list, offs, section_start))
+}
+
+/// Check invariants on a decoded `assumptions` section in order: non-empty,
+/// non-empty callee/reason per entry, strictly ascending by shape.
+fn check_assumptions_invariants(
+    list: &[RootAssumption],
+    offsets: &[AssumptionOffsets],
+    section_start: usize,
+) -> Result<()> {
+    if list.is_empty() {
+        return Err(malformed(section_start, ASSUMPTIONS_EMPTY_SECTION));
+    }
+    for (i, a) in list.iter().enumerate() {
+        if a.shape.callee.is_empty() {
+            return Err(malformed(offsets[i].callee, EMPTY_CALLEE));
+        }
+        if a.reason.is_empty() {
+            return Err(malformed(offsets[i].reason, EMPTY_REASON));
+        }
+    }
+    for i in 1..list.len() {
+        match list[i - 1].shape.cmp(&list[i].shape) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => {
+                return Err(malformed(offsets[i].start, ASSUMPTIONS_DUPLICATE));
+            }
+            std::cmp::Ordering::Greater => {
+                return Err(malformed(offsets[i].start, ASSUMPTIONS_UNSORTED));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The declared changes, the unknown ignorable sections and the content id.
@@ -379,8 +446,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>, Digest)>
 
 /// [`decode`], with the file's version.
 pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>, Digest, u32)> {
-    let opened = open(bytes, Declared::KIND, Declared::VERSION, [DECLARED])?;
-    let [section] = opened.sections;
+    let opened = open(bytes, Declared::KIND, Declared::VERSION, [DECLARED, ASSUMPTIONS])?;
+    let [section, assumptions_section] = opened.sections;
     let mut d = super::required(section, opened.end, "declared changes have no declared section")?;
     let mut rule_at = Vec::new();
     let rules = dec_list(&mut d, Some(&mut rule_at), Rule::decode)?;
@@ -439,6 +506,8 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
     };
     d.finish()?;
 
+    let assumptions_decoded = assumptions_section.map(decode_assumptions_section).transpose()?;
+
     let rules =
         RuleTable::from_sorted(rules).map_err(|(i, e)| malformed(rule_at[i], sort_what(e)))?;
     for (k, list) in [&changed, &created, &removed].into_iter().enumerate() {
@@ -454,10 +523,21 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Declared, Vec<Extra<'_>>
         existing,
         existing_local,
         tokens,
+        Vec::new(),
     );
     if let Some((l, what)) = violation(&x, opened.version) {
         return Err(malformed(o.of(l), what));
     }
+    let assumptions = match assumptions_decoded {
+        None => Vec::new(),
+        Some((list, offs, section_start)) => {
+            check_assumptions_invariants(&list, &offs, section_start)?;
+            list
+        }
+    };
+    let x = x
+        .with_assumptions(assumptions)
+        .unwrap_or_else(|e| unreachable!("assumptions passed check_assumptions_invariants: {e}"));
     Ok((x, opened.extras, opened.content_id, opened.version))
 }
 
@@ -506,7 +586,10 @@ impl Offsets {
 // ---------------------------------------------------------------------------
 // JSON
 
-const NAMES: [SectionName; 1] = [SectionName { id: DECLARED, name: "declared", required: true }];
+const NAMES: [SectionName; 2] = [
+    SectionName { id: DECLARED, name: "declared", required: true },
+    SectionName { id: ASSUMPTIONS, name: "assumptions", required: false },
+];
 
 /// `"root"`, `"c_linkage"`, `"builtin"` or `{ "unit": <digest> }`.
 pub(super) fn json_parent(p: &Parent) -> Value {
@@ -734,7 +817,14 @@ pub(super) fn render_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Val
             declared.push(("tokens", Value::Array(x.tokens().iter().map(json_token).collect())));
         }
     }
-    render_container(Declared::KIND, version, vec![("declared", object(declared))], extras)
+    let mut sections = vec![("declared", object(declared))];
+    if !x.assumptions().is_empty() {
+        sections.push((
+            "assumptions",
+            Value::Array(x.assumptions().iter().map(root_assumption_to_json).collect()),
+        ));
+    }
+    render_container(Declared::KIND, version, sections, extras)
 }
 
 /// The declared changes and the unknown ignorable sections of a JSON
@@ -748,7 +838,7 @@ pub(super) fn read(v: &Value) -> JResult<(Declared, OwnedExtras)> {
 #[allow(clippy::too_many_lines, reason = "one block per versioned field of spec/verify.md §2")]
 pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)> {
     let s = read_container(v, Declared::KIND, Declared::VERSION, &NAMES)?;
-    let [Some(section)] = s.known else {
+    let [Some(section), assumptions_section] = s.known else {
         unreachable!("read_container returns every required section")
     };
     let root = At::Root;
@@ -835,6 +925,9 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         Some(t) => read_list(t, &at.key("tokens"), read_token)?,
     };
 
+    let assumptions_raw =
+        assumptions_section.map(|av| read_assumptions_json_raw(av, &sections)).transpose()?;
+
     let rules =
         RuleTable::from_sorted(rules).map_err(|(i, e)| rules_at.index(i).error(sort_what(e)))?;
     for (k, list) in [&changed, &created, &removed].into_iter().enumerate() {
@@ -849,11 +942,73 @@ pub(super) fn read_versioned(v: &Value) -> JResult<(Declared, OwnedExtras, u32)>
         existing,
         existing_local,
         tokens,
+        Vec::new(),
     );
     if let Some((l, what)) = violation(&x, s.version) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });
     }
+    let assumptions = match assumptions_raw {
+        None => Vec::new(),
+        Some(list) => check_assumptions_json(list, &sections)?,
+    };
+    let x = x
+        .with_assumptions(assumptions)
+        .unwrap_or_else(|e| unreachable!("assumptions passed JSON invariant checks: {e}"));
     Ok((x, s.extras, s.version))
+}
+
+fn read_assumptions_json_raw(av: &Value, sections: &At<'_>) -> JResult<Vec<RootAssumption>> {
+    let a_at = sections.key("assumptions");
+    let items = av.as_array().ok_or_else(|| a_at.error("wrong type: expected an array"))?;
+    let mut list = Vec::with_capacity(items.len());
+    for (i, item) in items.iter().enumerate() {
+        list.push(root_assumption_from_json_unchecked(
+            item,
+            &format!("sections.assumptions[{i}]"),
+        )?);
+    }
+    Ok(list)
+}
+
+fn check_assumptions_json(
+    list: Vec<RootAssumption>,
+    sections: &At<'_>,
+) -> JResult<Vec<RootAssumption>> {
+    if list.is_empty() {
+        return Err(sections.key("assumptions").error(ASSUMPTIONS_EMPTY_SECTION));
+    }
+    for (i, a) in list.iter().enumerate() {
+        if a.shape.callee.is_empty() {
+            return Err(JsonFormError {
+                path: format!("sections.assumptions[{i}].shape.callee"),
+                message: EMPTY_CALLEE.to_owned(),
+            });
+        }
+        if a.reason.is_empty() {
+            return Err(JsonFormError {
+                path: format!("sections.assumptions[{i}].reason"),
+                message: EMPTY_REASON.to_owned(),
+            });
+        }
+    }
+    for i in 1..list.len() {
+        match list[i - 1].shape.cmp(&list[i].shape) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => {
+                return Err(JsonFormError {
+                    path: format!("sections.assumptions[{i}]"),
+                    message: ASSUMPTIONS_DUPLICATE.to_owned(),
+                });
+            }
+            std::cmp::Ordering::Greater => {
+                return Err(JsonFormError {
+                    path: format!("sections.assumptions[{i}]"),
+                    message: ASSUMPTIONS_UNSORTED.to_owned(),
+                });
+            }
+        }
+    }
+    Ok(list)
 }
 
 #[cfg(test)]

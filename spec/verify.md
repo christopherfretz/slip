@@ -4120,6 +4120,276 @@ s;`, is recorded as a type name and takes part.) Each shape has a test in
 is pending, until Kiln records a range for it
 (`spec/landed/verify/WP-096.md`, "For Kiln").
 
+## 11. Typed claims and root assumptions (WP-186)
+
+A transform that drops dead code or replaces a literal with a named constant
+may justify the edit with a **typed claim** (`docs/design/08-transform-api-v1.md`
+§7.3, §9.3). The trusted base checks every claim itself on the pre-image AST
+(and on the post-image AST for `same_value`) using its own run-time evaluator
+and conservative side-effect check; nothing computed by the transform host is
+trusted.
+
+### 11.1 `Declared.assumptions` (`DECL` section id 3)
+
+`DECL` carries root assumptions in optional critical section id `3`
+(`"assumptions"`), leaving section id `1` (`declared`, versions 1 to 5,
+including WP-154's `tokens` in version 5) unchanged and section id `2`
+unused. Section `3` is present if and only if `Declared.assumptions` is
+non-empty (an empty section `3` is `Malformed`: `"assumptions section is
+empty"`). `Declared::VERSION` remains `5` (unchanged by WP-186).
+
+Each entry is a `RootAssumption { shape: RootShape, value: AssumedValue, reason: String }`:
+
+- `shape` names a call of a qualified C++ function (`callee`, non-empty UTF-8)
+  with zero or more constant arguments (`args: list<AssumedValue>`).
+- `value` is a canonical `AssumedValue` (`Bool`, `Signed(i64)`, `Unsigned(u64)`,
+  `Float { format, bits }` with zero padding bits above `format.value_bits()`,
+  `NullPtr`, or `Bytes`).
+- `reason` is the user's non-empty explanation.
+- Entries are strictly ascending by `shape` (duplicate shapes and unsorted
+  lists are rejected at both binary offsets and JSON paths).
+
+### 11.2 Typed claims
+
+A `TypedClaim` carries:
+
+- `kind`: `neutral(LogicalOp)`, `decided(bool)`, `constant(AssumedValue)`, or
+  `same_value { landed: BytePlace }`.
+- `place: BytePlace`: half-open byte range `[lo, hi)` (`lo <= hi`) in one
+  non-empty pre-image file path locating the claimed expression node.
+- `assumed: list<AssumedSite>`: strictly ascending by `place` (no duplicates),
+  each naming `(place, shape, value)` of a root site assumed during evaluation.
+
+Every `AssumedSite` MUST match an entry in `Declared.assumptions` (same `shape`
+and `value`) AND MUST match a root site found by the trusted base itself in the
+pre-image unit; any undeclared assumption, value mismatch, or non-root site is
+a `Finding`.
+
+### 11.3 Root-site discovery
+
+**What a root's name means (WP-186 FR2 W8).** A root's spelled qualified
+name `shape.callee` means what C++ qualified lookup of that name finds
+([basic.lookup.qual], [namespace.qual]) from the global namespace: each
+`::`-separated scope component names exactly one namespace or one
+non-templated class, and the last component is looked up in that scope
+together with its inline namespace set (and, conservatively, its unnamed
+namespaces). Then:
+
+- Lookup finding exactly one function (by canonical declaration) makes the
+  root name that function. Its name need not be the function's own
+  qualified name: `ns::g` names `ns::v1::g` when `v1` is an inline namespace
+  of `ns` and nothing else named `g` is found.
+- Lookup finding more than one function makes claiming an assumed site for
+  the root `Finding(AmbiguousRootCallee)`. More than one includes overloads,
+  a function together with a function template of the name, a member of an
+  inline namespace together with a same-named member of its enclosing
+  namespace, and a function brought in by a using-declaration together
+  with any other.
+- Where lookup cannot be decided exactly, the trusted base fails closed with
+  the same `Finding(AmbiguousRootCallee)`. These cases are: any
+  using-declaration of the name in the scope set (even of a single
+  function), and any using-directive in the scope set other than the
+  implicit one of an unnamed namespace (C++ consults nominated namespaces
+  only when the scope itself declares nothing of the name; the trusted base
+  does not model that rule).
+- The FR1 count of canonical `FunctionDecl`s with the qualified name
+  `shape.callee` (across overloads, unnamed-namespace functions, template
+  specialisations and member-template instances) is kept as a second fence:
+  more than one is also `Finding(AmbiguousRootCallee)`.
+
+**Root sites.** The trusted base finds every non-templated (§11.5), statically
+dispatched `CallExpr` / `CXXMemberCallExpr` whose resolved callee IS the
+unique function the root names (same canonical declaration) and whose
+arguments evaluate under **no** overrides to `shape.args`. A call is never a
+root site when any of the following holds:
+
+- it is virtually dispatched;
+- its callee has internal linkage or no linkage (a `static` function, a
+  function in or a member of a class in an unnamed namespace; FR2 SF2);
+- two declared roots of different spelled names that name this one function
+  (an `extern "C"` function declared in two namespaces) both match its
+  arguments with different values.
+
+Each `RootSiteReport` lists the matched `CallExpr`'s `expr_id`, its `place`,
+`shape` and `value`. It also lists every call inside the argument
+expressions (and the receiver expression for member calls), because those
+calls are dropped with the root site (`08` §9.3 rule 4).
+
+**Root values.** When constructing an override value at a root site, the
+assumed value is typed by the callee's return type, with surrounding
+conversions applied by the evaluator. An out-of-range or wrong-kind assumed
+value is a `Finding(InvalidRootValue)` (`08` §7.2 rule 6). This includes,
+for an unscoped enumeration without a fixed underlying type, a value
+outside its value range ([dcl.enum]/8; FR2 SF1). A return type the
+evaluator cannot represent (an integer type wider than 128 bits) makes the
+claim `NotProved(NotEvaluable)` and is never a finding.
+
+### 11.4 Trusted-base evaluator and side-effect check
+
+- **Run-time (non-manifest) semantics (`08` §7.2 rule 1):**
+  `std::is_constant_evaluated()` / `__builtin_is_constant_evaluated()` and
+  `if consteval` / `if !consteval` are NEVER folded to the compile-time answer.
+  Kiln's plain non-manifest fold (`Oven::try_fold`) is called ONLY on subtrees
+  holding no root override AND proved mode-independent (scanning direct calls,
+  mem-initialisers, default member initialisers, default arguments, destructors,
+  and delegated/inherited constructors, memoised per canonical function with
+  bounded call depth). Every `Oven::try_fold` call is wrapped in
+  `std::panic::catch_unwind`; any panic maps to `NotProved(InternalError)` with
+  an internal-error diagnostic. Floating-point operations return `NotEvaluable`
+  under `FENV_ACCESS ON`, `-frounding-math`, strict/trapping FP exceptions,
+  directed/dynamic rounding, or `FLT_EVAL_METHOD != 0`. Mixed-signedness
+  comparisons without an explicit conversion return `NotEvaluable`, and
+  `-fkiln-static-init-facts` is refused. Where Kiln records no FP state for
+  an expression's scope, the unit's source text outside every skipped
+  preprocessor group is scanned for FP pragma words (`FENV_ACCESS`,
+  `FENV_ROUND`, `float_control`, `eval_method`, `clang` with `exceptions`). A
+  hit is `NotEvaluable` naming the word seen (FR2 N-a; fail closed: a word in
+  a comment counts). Integer types wider than 128 bits (`_BitInt(N)`,
+  `N > 128`, and enumerations over one) are `NotEvaluable` at every node,
+  constant and root value: they are never represented modulo 2^128 (FR2 W6).
+  A conversion to an unscoped enumeration without a fixed underlying type is
+  never given to Kiln's fold. Structurally, a value outside the enumeration's
+  value range is `NotEvaluable` ([expr.static.cast]/10). Elsewhere the evaluator structurally
+  folds `!`, built-in `&&`, `||`, `?:` (short-circuiting built-ins ONLY; NEVER
+  overloaded `CXXOperatorCallExpr`), `==`, `!=`, integer/enum comparisons, unary
+  `+`/`-`/`~`, parens, safe casts, literals, enumerators, and constant
+  variables, and returns `NotEvaluable` everywhere else without guessing.
+- **Layout and target properties (FR3 WA1).** Kiln's fold runs with a
+  read-only bridge that supplies only the layouts Sema cached
+  (`ast.layouts`), and today answers `sizeof` 0 and `alignof` 1 where it
+  has none instead of declining (K-new1). So a `sizeof`, `alignof`,
+  `__alignof`, `__datasizeof`, `__builtin_offsetof`, `__builtin_bit_cast` or
+  layout-reading type trait (`__has_unique_object_representations`,
+  `__is_layout_compatible`, `__is_pointer_interconvertible_base_of`,
+  `__builtin_is_implicit_lifetime`, `__is_trivially_equality_comparable`,
+  `__is_bitwise_cloneable`, `__can_pass_in_regs`) is evaluated only if every
+  type it reads, references stripped, is on this **positive list**:
+  - a builtin scalar other than `_BitInt` (target size nonzero);
+  - a pointer or a pointer to member;
+  - an enumeration without attributes whose underlying type is admitted;
+  - a constant-bound array of an admitted type;
+  - a record whose definition's layout is in `ast.layouts`.
+
+  Everything else is `NotEvaluable`, naming the type and the reason:
+  - a record without a cached layout, or an incomplete one;
+  - `_BitInt(N)` of any width, a vector type;
+  - an array of any of these.
+
+  The list is applied before `Oven::try_fold`, in the mode scan of the
+  callee bodies Kiln would execute, and in the structural evaluator. It is
+  stricter than the type alone where Kiln reads more than the type:
+  - `alignof`/`__alignof` of an expression naming a variable or member (its
+    declared alignment) is refused;
+  - so is a typedef with a layout attribute;
+  - `__alignof` of a record needs its preferred alignment to equal its ABI
+    alignment;
+  - a representation read (`__builtin_bit_cast`, the traits) admits a record
+    only without virtual bases, vptr or bit-fields, not a union, with every
+    base and member admitted.
+
+  This rule can be relaxed to the type alone once Kiln's fold declines
+  (returns `None`) where its bridge has no layout (K-new1).
+- **Conservative side-effect check (`08` §7.2 rule 4):** walks Kiln's full AST
+  including implicit nodes. Any call (constructor, conversion function,
+  overloaded operator, user-defined literal), non-trivial temporary
+  destructor, assignment, increment/decrement, `new`, `delete`, `throw`,
+  volatile read, lambda, coroutine operator, GNU `StmtExpr` (even inside
+  short-circuited arms), `AtomicExpr`, `VAArgExpr`, or unclassified expression
+  is an effect. A verified root site itself is not an effect (its
+  calls-in-arguments are reported in §11.3).
+
+### 11.5 Per-kind checks and outcomes
+
+Every claim returns one of `Proved(ProvedClaim)`, `Finding { reason, place }`,
+or `NotProved { reason, place }`.
+
+**Templated code (FR2 W7).** A place (the claim's, an assumed site's, or
+`same_value`'s landed place) is checkable only if every expression at it
+passes all three of these tests:
+
+- It was reached by the walk of a non-template declaration's body or
+  initialiser: a function body or constructor initialiser, a variable,
+  field, default-argument, bit-width or enumerator initialiser.
+- It was reached by no templated declaration's walk (a pattern, a
+  specialisation, or a member of either).
+- Neither it nor any expression ancestor, up past the claim's operator,
+  carries type, value or instantiation dependence.
+
+Otherwise the claim is `NotProved(DisallowedShape)`.
+
+- The positive set means expressions held only in types are never
+  checked, even in non-template code. Examples: template arguments, array
+  bounds, `decltype`, `noexcept`, alias targets, default template
+  arguments, base specifiers, trailing return types, requires-clauses,
+  concept definitions and deduction guides.
+- An expression Kiln built but attached to no tree at the same place
+  (for example the second lvalue-to-rvalue conversion Kiln makes on the
+  left operand of a binary operator) makes the place uncheckable too. Its
+  detail names it as a parentless duplicate (K-new2), not as template code
+  (FR3 SF-2).
+- Explicit specialisations count as templated.
+
+The same rule decides which calls can be root sites (§11.3). `NotEvaluable`, side effects, disallowed shapes, GNU
+`StmtExpr` in any kept or dropped body/operand, reachable labels, coroutine
+operators, internal errors, and macros in dropped extents are ALWAYS
+`NotProved` (NEVER `Finding` and NEVER `Proved`).
+
+- **`neutral(x)`:** the parent in the pre-image AST MUST be a built-in `&&` or
+  `||` (`BinaryOperator`, never `CXXOperatorCallExpr`); an operator mismatch
+  with the plan's `LogicalOp` is a `Finding`. `x` evaluates to the tree
+  operator's neutral value (`true` for `&&`, `false` for `||`) with no side
+  effect. `ProvedClaim.kept` is the other operand's `BytePlace`.
+- **`decided(c)`:** `c` is the condition of an ordinary `if` (no init-statement,
+  no condition variable) or `?:` (either bool), a `while` (no condition
+  variable) or `for` (no init-statement, no condition variable) (`false` ONLY),
+  or a `do`/`while` (`false` ONLY, no `break`/`continue` in the body bound to
+  it). `c` evaluates to the claimed bool with no side effect. The untaken part
+  holds NO reachable label (named `LabelStmt` or `CaseStmt`/`DefaultStmt` of an
+  enclosing `switch`, not descending into lambdas/local class methods) and NO
+  `co_await`, `co_yield`, or `co_return`. `ProvedClaim.kept` is the taken
+  branch's `BytePlace` (or `None` when the whole loop/branch is dropped).
+- **The kept operand (FR3 WA2; `neutral` and `decided` on a `?:`):** the
+  written kept operand (without the implicit conversions, temporaries and
+  copies the context put round it) must have the replaced expression's
+  canonical type, value category and bit-field-ness as the place sees them.
+  Otherwise the claim is `NotProved(KeptTypeDiffers)`. Exactly `08` §9.2
+  rule 5's absorption applies, for scalar types with one cv-unqualified type
+  only, and no other conversion is absorbed:
+  - the replaced glvalue is directly under an lvalue-to-rvalue conversion; or
+  - the replaced expression is a prvalue, the kept one a glvalue, and the
+    place takes a prvalue. That place is an operand of a built-in binary
+    operator other than `,` and `.*`/`->*`, or of unary `+`, `-`, `~`, `!`.
+    It is also a `?:` or `if`/`while`/`do`/`for`/`switch` condition, an
+    initialiser of a variable of a declared non-reference type with no
+    placeholder, or a `return` from the function whose body holds it, with
+    such a return type. The place may also be reached through value
+    conversions between arithmetic types or to `bool`.
+
+  So `int` kept for a `bool` `&&`, a `?:` branch before the usual
+  arithmetic conversions, a decayed array, a class lvalue for a class
+  prvalue, and an operand reaching its type through a user-defined
+  conversion are refused. A kept (possibly parenthesized) id-expression
+  that would be the operand of a `return`, `co_return` or `throw` is
+  refused too, because it may be implicitly moved ([class.copy.elision]/3).
+  The exception is a scalar returned by value.
+- **`constant(e)`:** `e` evaluates to the claimed `AssumedValue` with no side
+  effect; evaluating to a different value is a `Finding`.
+- **`same_value(e, landed)`:** the written pre-image expression `e` and written
+  post-image expression `landed` (before context implicit conversions) have one
+  cv-unqualified canonical scalar non-pointer type (arithmetic, enumeration,
+  `bool`, or `std::nullptr_t`; pointers, member pointers, arrays, and records
+  are `NotProved`); differing scalar types are a `Finding`. `landed` is usable
+  in constant expressions (a `constexpr` variable, an enumerator, or a `const`
+  non-volatile integral or enumeration variable with a constant initialiser).
+  Both evaluate with no side effect to equal **value representations** (padding
+  bits ignored, e.g. 80-bit x87 `long double`; `-0.0 != +0.0`; NaNs by payload;
+  `nullptr_t` always equal); unequal representations are a `Finding`.
+- **All kinds (`08` §9.3 rule 7):** a dropped extent holding a macro invocation
+  is ALWAYS `NotProved(MacroInDroppedExtent)`. Evaluating a constant whose
+  initialiser holds a macro expansion or whose definition was chosen by a
+  non-guard `#if`/`#ifdef`/`#ifndef`/`#elif`/`#else` attaches a `ConfigDep`
+  mark naming the constant and macro to `ProvedClaim.config_deps`.
+
 ## Tests
 
 - `crates/slip_verify/tests/compare.rs` — §3, §4, §4.1, §4.2 and §6, over

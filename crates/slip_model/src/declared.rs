@@ -12,6 +12,7 @@
 use std::fmt;
 
 use crate::Digest;
+use crate::claims::{AssumptionError, RootAssumption, validate_assumptions};
 use crate::hash::tagged_digest;
 use crate::keys::{Rule, RuleError, RuleTable, SortError};
 use crate::transform::Ownership;
@@ -83,6 +84,7 @@ pub struct Declared {
     existing: Vec<Digest>,
     existing_local: Vec<ExistingLocal>,
     tokens: Vec<Token>,
+    assumptions: Vec<RootAssumption>,
 }
 
 /// Lists that cannot be declared changes.
@@ -94,6 +96,8 @@ pub enum DeclaredError {
     NotAscending { list: &'static str, index: usize },
     /// The rules' error.
     Rules(RuleError),
+    /// An assumption list error (`WP-186`).
+    Assumptions(AssumptionError),
 }
 
 impl fmt::Display for DeclaredError {
@@ -103,6 +107,7 @@ impl fmt::Display for DeclaredError {
                 write!(f, "`{list}` is not strictly ascending at index {index}")
             }
             DeclaredError::Rules(e) => e.fmt(f),
+            DeclaredError::Assumptions(e) => e.fmt(f),
         }
     }
 }
@@ -164,6 +169,7 @@ impl Declared {
             existing: Vec::new(),
             existing_local: Vec::new(),
             tokens: Vec::new(),
+            assumptions: Vec::new(),
         })
     }
 
@@ -210,6 +216,17 @@ impl Declared {
         Declared { tokens, ..self }
     }
 
+    /// The same, with root assumptions (`docs/design/08-transform-api-v1.md`
+    /// §9.3 rule 4, WP-186): strictly ascending by `shape`, non-empty callee
+    /// and reason, canonical float values.
+    pub fn with_assumptions(
+        self,
+        assumptions: Vec<RootAssumption>,
+    ) -> Result<Declared, DeclaredError> {
+        validate_assumptions(&assumptions).map_err(DeclaredError::Assumptions)?;
+        Ok(Declared { assumptions, ..self })
+    }
+
     /// A value whose lists the caller has checked.
     pub(crate) fn from_checked(
         rules: RuleTable,
@@ -218,8 +235,20 @@ impl Declared {
         existing: Vec<Digest>,
         existing_local: Vec<ExistingLocal>,
         tokens: Vec<Token>,
+        assumptions: Vec<RootAssumption>,
     ) -> Declared {
-        Declared { rules, changed, created, removed, kept, files, existing, existing_local, tokens }
+        Declared {
+            rules,
+            changed,
+            created,
+            removed,
+            kept,
+            files,
+            existing,
+            existing_local,
+            tokens,
+            assumptions,
+        }
     }
 
     /// The rule table. The run's `rules_id` is [`Declared::rules_id`],
@@ -335,5 +364,11 @@ impl Declared {
     /// (`spec/verify.md` §2, WP-154 §5.1). Not part of [`Self::rules_id`].
     pub fn tokens(&self) -> &[Token] {
         &self.tokens
+    }
+
+    /// Root assumptions signed by the user (`08` §9.3 rule 4, WP-186),
+    /// strictly ascending by `shape`.
+    pub fn assumptions(&self) -> &[RootAssumption] {
+        &self.assumptions
     }
 }

@@ -62,6 +62,7 @@ pub mod ranges;
 /// dependency of their own (`docs/wp/WP-101.md`).
 pub mod kiln {
     pub use kiln_ast as ast;
+    pub use kiln_diag as diag;
     pub use kiln_lex as lex;
     pub use kiln_oven as oven;
     pub use kiln_parse as parse;
