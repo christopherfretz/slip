@@ -1,0 +1,2011 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unused imports: `FactBlob` and `StayReason`
+  --> crates/slip_refactor/tests/zz_probe_175d.rs:12:63
+   |
+12 |     BlockDisposition, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FactBlob, MembersFact, MigrateRule,
+   |                                                               ^^^^^^^^
+13 |     OwnershipFact, Policy, StayReason,
+   |                            ^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `digest_options` and `extract_facts_from_digest`
+  --> crates/slip_refactor/tests/zz_probe_175d.rs:19:56
+   |
+19 | use slip_refactor::relocate::{BlobSink, ObserverFacts, digest_options, extract_facts, extract_facts_from_digest, publish_facts};
+   |                                                        ^^^^^^^^^^^^^^                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `key_named` is never used
+   --> crates/slip_refactor/tests/zz_probe_175d.rs:152:8
+    |
+ 72 | impl Fixture {
+    | ------------ method in this implementation
+...
+152 |     fn key_named(&self, target: &str) -> Digest {
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `run_case` is never used
+   --> crates/slip_refactor/tests/zz_probe_175d.rs:421:4
+    |
+421 | fn run_case(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> String {
+    |    ^^^^^^^^
+
+warning: `slip_refactor` (test "zz_probe_175d") generated 4 warnings (run `cargo fix --test "zz_probe_175d" -p slip_refactor` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 12.92s
+     Running tests/zz_probe_175d.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175d-31a69993e4f00995)
+
+running 8 tests
+test zzd_extra ... [twice_one_tu_s1_lost] ---- round 1: refusals=0 new pins=0
+[twice_one_tu_s1_lost#r1] stay legacy::D [dep] [S1Dependency] kept=false
+[twice_one_tu_s1_lost#r1]   own-entity legacy::D dep=true path=["legacy"] file=d.h
+[twice_one_tu_s1_lost#r1]   own-entity legacy::Y dep=false path=["legacy"] file=m.cpp
+[twice_one_tu_s1_lost#r1] x.h block open=0 body=[18,24) close=25 disp=AllMovers runs=[] refusals=[]
+[twice_one_tu_s1_lost#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 23, "legacy::Y", false)] barriers=[(19, 23, MacroExpansion)] skipped=false
+[twice_one_tu_s1_lost] post-image (zz_post) of x.h:
+namespace acme {
+DECL
+}
+
+[twice_one_tu_s1_lost] POST-IMAGE (zz_post) of m.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/twice_one_tu_s1_lost-97855-0/zz_post/m.cpp:7:31: error: member access into incomplete type 'legacy::D'
+    7 | int f(legacy::D &d) { return d.v; }
+      |                               ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/twice_one_tu_s1_lost-97855-0/zz_post/dep/d.h:2:8: note: forward declaration of 'legacy::D'
+    2 | struct D;
+      |        ^
+1 error generated.
+
+VERDICT twice_one_tu_s1_lost: pre=true post=false r1:refusals=0,newpins=0 m.cpp:7:31: error: member access into incomplete type 'legacy::D'
+[twice_one_tu_s1_kept_order] ---- round 1: refusals=0 new pins=0
+[twice_one_tu_s1_kept_order#r1] stay legacy::D [dep] [S1Dependency] kept=false
+[twice_one_tu_s1_kept_order#r1]   own-entity legacy::Y dep=false path=["legacy"] file=m.cpp
+[twice_one_tu_s1_kept_order#r1]   own-entity legacy::D dep=true path=["legacy"] file=d.h
+[twice_one_tu_s1_kept_order#r1] x.h block open=0 body=[18,24) close=25 disp=AllStayers runs=[] refusals=[]
+[twice_one_tu_s1_kept_order#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 23, "legacy::D [dep]", true)] barriers=[(19, 23, MacroExpansion)] skipped=false
+VERDICT twice_one_tu_s1_kept_order: pre=true post=true r1:refusals=0,newpins=0 
+[uu_mapped_signature_macro] ---- round 1: refusals=0 new pins=0
+[uu_mapped_signature_macro#r1] stay legacy::hv2(const legacy::Mine &) [S2DeclaredOnly, S3Policy] kept=true
+[uu_mapped_signature_macro#r1] stay legacy::hv1(const legacy::Mine &) [S2DeclaredOnly] kept=true
+[uu_mapped_signature_macro#r1]   own-entity legacy::hv2(const legacy::Mine &) dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_macro#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_macro#r1]   own-entity legacy::Other dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_macro#r1]   own-entity legacy::hv1(const legacy::Mine &) dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_macro#r1] h.h block open=59 body=[77,123) close=124 disp=Mixed runs=[(94, 105, 2)] refusals=[]
+[uu_mapped_signature_macro#r1]   fact h.h path=["legacy"] open=59 incl_root=false members=[(78, 93, "legacy::Mine", false), (94, 105, "legacy::hv2(const legacy::Mine &)", true), (94, 105, "legacy::hv1(const legacy::Mine &)", true), (106, 122, "legacy::Other", false)] barriers=[(94, 105, MacroExpansion)] skipped=false
+[uu_mapped_signature_macro] post-image (zz_post) of h.h:
+#define DECL2(T) void hv1(const T &); void hv2(const T &);
+namespace acme {
+struct Mine {};
+
+/*wrap<*/ } namespace legacy { 
+DECL2(Mine)
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+[uu_mapped_signature_macro] POST-IMAGE (zz_post) of c.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/c.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/h.h:6:7: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    6 | DECL2(Mine)
+      |       ^~~~
+      |       acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/h.h:1:33: note: expanded from macro 'DECL2'
+    1 | #define DECL2(T) void hv1(const T &); void hv2(const T &);
+      |                                 ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/h.h:3:8: note: 'acme::Mine' declared here
+    3 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/h.h:6:7: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    6 | DECL2(Mine)
+      |       ^~~~
+      |       acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/h.h:1:54: note: expanded from macro 'DECL2'
+    1 | #define DECL2(T) void hv1(const T &); void hv2(const T &);
+      |                                                      ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/h.h:3:8: note: 'acme::Mine' declared here
+    3 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_macro-97855-2/zz_post/c.cpp:2:32: error: no member named 'Mine' in namespace 'legacy'
+    2 | void u() { legacy::hv1(legacy::Mine{}); }
+      |                        ~~~~~~~~^
+3 errors generated.
+
+VERDICT uu_mapped_signature_macro: pre=true post=false r1:refusals=0,newpins=0 h.h:6:7: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+[uu_mapped_signature_ro_macro] ---- round 1: refusals=0 new pins=0
+[uu_mapped_signature_ro_macro#r1] stay legacy::hv2(const legacy::Mine &) [dep] [S1Dependency, S2DeclaredOnly, S3Policy] kept=false
+[uu_mapped_signature_ro_macro#r1] stay legacy::hv1(const legacy::Mine &) [dep] [S1Dependency, S2DeclaredOnly] kept=false
+[uu_mapped_signature_ro_macro#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_ro_macro#r1]   own-entity legacy::Other dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_ro_macro#r1]   own-entity legacy::hv2(const legacy::Mine &) dep=true path=["legacy"] file=mac.h
+[uu_mapped_signature_ro_macro#r1]   own-entity legacy::hv1(const legacy::Mine &) dep=true path=["legacy"] file=mac.h
+[uu_mapped_signature_ro_macro#r1] h.h block open=17 body=[35,81) close=82 disp=Mixed runs=[(52, 63, 2)] refusals=[]
+[uu_mapped_signature_ro_macro#r1]   fact h.h path=["legacy"] open=17 incl_root=false members=[(36, 51, "legacy::Mine", false), (52, 63, "legacy::hv2(const legacy::Mine &) [dep]", true), (52, 63, "legacy::hv1(const legacy::Mine &) [dep]", true), (64, 80, "legacy::Other", false)] barriers=[(52, 63, MacroExpansion)] skipped=false
+[uu_mapped_signature_ro_macro] post-image (zz_post) of h.h:
+#include "mac.h"
+namespace acme {
+struct Mine {};
+
+/*wrap<*/ } namespace legacy { 
+DECL2(Mine)
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+[uu_mapped_signature_ro_macro] POST-IMAGE (zz_post) of c.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/c.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/h.h:6:7: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    6 | DECL2(Mine)
+      |       ^~~~
+      |       acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/dep/mac.h:1:33: note: expanded from macro 'DECL2'
+    1 | #define DECL2(T) void hv1(const T &); void hv2(const T &);
+      |                                 ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/h.h:3:8: note: 'acme::Mine' declared here
+    3 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/h.h:6:7: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    6 | DECL2(Mine)
+      |       ^~~~
+      |       acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/dep/mac.h:1:54: note: expanded from macro 'DECL2'
+    1 | #define DECL2(T) void hv1(const T &); void hv2(const T &);
+      |                                                      ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/h.h:3:8: note: 'acme::Mine' declared here
+    3 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_ro_macro-97855-3/zz_post/c.cpp:2:32: error: no member named 'Mine' in namespace 'legacy'
+    2 | void u() { legacy::hv1(legacy::Mine{}); }
+      |                        ~~~~~~~~^
+3 errors generated.
+
+VERDICT uu_mapped_signature_ro_macro: pre=true post=false r1:refusals=0,newpins=0 h.h:6:7: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+[uu_mapped_signature_constrained] ---- round 1: refusals=0 new pins=0
+[uu_mapped_signature_constrained#r1] stay legacy::cf [S2DeclaredOnly] kept=true
+[uu_mapped_signature_constrained#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_constrained#r1]   own-entity legacy::B dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_constrained#r1]   own-entity legacy::A dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_constrained#r1]   own-entity legacy::Other dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_constrained#r1]   own-entity legacy::cf dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_constrained#r1]   own-entity legacy::cf dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_constrained#r1] h.h block open=0 body=[18,264) close=265 disp=Mixed runs=[(129, 187, 1)] refusals=[]
+[uu_mapped_signature_constrained#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 34, "legacy::Mine", false), (35, 81, "legacy::A", false), (82, 128, "legacy::B", false), (129, 187, "legacy::cf", true), (188, 246, "legacy::cf", false), (247, 263, "legacy::Other", false)] barriers=[] skipped=false
+[uu_mapped_signature_constrained] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine {};
+template <class T> concept A = sizeof(T) == 1;
+template <class T> concept B = sizeof(T) == 4;
+
+/*wrap<*/ } namespace legacy { 
+template <class T> requires A<T> void cf(const Mine &, T);
+/*>wrap*/ } namespace acme { 
+
+template <class T> requires B<T> void cf(const Mine &, T);
+struct Other {};
+}
+
+[uu_mapped_signature_constrained] POST-IMAGE (zz_post) of c.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_constrained-97855-4/zz_post/c.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_constrained-97855-4/zz_post/h.h:7:29: error: use of undeclared identifier 'A'
+    7 | template <class T> requires A<T> void cf(const Mine &, T);
+      |                             ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_constrained-97855-4/zz_post/c.cpp:2:12: error: no member named 'cf' in namespace 'legacy'; did you mean 'acme::cf'?
+    2 | void u() { legacy::cf(legacy::Mine{}, 'c'); }
+      |            ^~~~~~~~~~
+      |            acme::cf
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_constrained-97855-4/zz_post/h.h:10:39: note: 'acme::cf' declared here
+   10 | template <class T> requires B<T> void cf(const Mine &, T);
+      |                                       ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_constrained-97855-4/zz_post/c.cpp:2:31: error: no member named 'Mine' in namespace 'legacy'
+    2 | void u() { legacy::cf(legacy::Mine{}, 'c'); }
+      |                       ~~~~~~~~^
+3 errors generated.
+
+VERDICT uu_mapped_signature_constrained: pre=true post=false r1:refusals=0,newpins=0 h.h:7:29: error: use of undeclared identifier 'A'
+ok
+test zzd_q1_explicit_inst ... [ei_extern_member_level] ---- round 1: refusals=0 new pins=0
+[ei_extern_member_level#r1] stay legacy::O [dep] [S1Dependency] kept=false
+[ei_extern_member_level#r1] stay legacy::ft [dep] [S1Dependency] kept=false
+[ei_extern_member_level#r1] stay legacy::vv [dep] [S1Dependency] kept=false
+[ei_extern_member_level#r1] stay legacy::n::NS [dep] [S1Dependency] kept=false
+[ei_extern_member_level#r1] stay legacy::n::nf [dep] [S1Dependency] kept=false
+[ei_extern_member_level#r1] stay legacy::S [dep] [S1Dependency] kept=false
+[ei_extern_member_level#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_extern_member_level#r1]   own-entity legacy::O dep=true path=["legacy"] file=dep.h
+[ei_extern_member_level#r1]   own-entity legacy::ft dep=true path=["legacy"] file=dep.h
+[ei_extern_member_level#r1]   own-entity legacy::vv dep=true path=["legacy"] file=dep.h
+[ei_extern_member_level#r1]   own-entity legacy::n::NS dep=true path=["legacy", "n"] file=dep.h
+[ei_extern_member_level#r1]   own-entity legacy::n::nf dep=true path=["legacy", "n"] file=dep.h
+[ei_extern_member_level#r1]   own-entity legacy::S dep=true path=["legacy"] file=dep.h
+[ei_extern_member_level#r1] c.cpp block open=17 body=[35,215) close=216 disp=Mixed runs=[(36, 198, 3)] refusals=[]
+[ei_extern_member_level#r1]   fact c.cpp path=["legacy"] open=17 incl_root=false members=[(36, 66, "legacy::S [dep]", true), (67, 101, "legacy::S [dep]", true), (102, 134, "legacy::S [dep]", true), (135, 169, "legacy::ft [dep]", true), (170, 198, "legacy::vv [dep]", true), (199, 214, "legacy::Mine", false)] barriers=[] skipped=false
+[ei_extern_member_level] post-image (zz_post) of c.cpp:
+#include "dep.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+extern template struct S<int>;
+extern template void S<long>::m();
+extern template int S<long>::sm;
+extern template void ft<int>(int);
+extern template int vv<int>;
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT ei_extern_member_level: pre=true post=true r1:refusals=0,newpins=0 
+[ei_nested_ns_dep] ---- round 1: refusals=0 new pins=0
+[ei_nested_ns_dep#r1] stay legacy::O [dep] [S1Dependency] kept=false
+[ei_nested_ns_dep#r1] stay legacy::ft [dep] [S1Dependency] kept=false
+[ei_nested_ns_dep#r1] stay legacy::vv [dep] [S1Dependency] kept=false
+[ei_nested_ns_dep#r1] stay legacy::n::NS [dep] [S1Dependency] kept=false
+[ei_nested_ns_dep#r1] stay legacy::n::nf [dep] [S1Dependency] kept=false
+[ei_nested_ns_dep#r1] stay legacy::S [dep] [S1Dependency] kept=false
+[ei_nested_ns_dep#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_nested_ns_dep#r1]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=c.cpp
+[ei_nested_ns_dep#r1]   own-entity legacy::O dep=true path=["legacy"] file=dep.h
+[ei_nested_ns_dep#r1]   own-entity legacy::ft dep=true path=["legacy"] file=dep.h
+[ei_nested_ns_dep#r1]   own-entity legacy::vv dep=true path=["legacy"] file=dep.h
+[ei_nested_ns_dep#r1]   own-entity legacy::n::NS dep=true path=["legacy", "n"] file=dep.h
+[ei_nested_ns_dep#r1]   own-entity legacy::n::nf dep=true path=["legacy", "n"] file=dep.h
+[ei_nested_ns_dep#r1]   own-entity legacy::S dep=true path=["legacy"] file=dep.h
+[ei_nested_ns_dep#r1] c.cpp block open=17 body=[35,178) close=179 disp=Mixed runs=[] refusals=[]
+[ei_nested_ns_dep#r1] c.cpp block open=36 body=[49,160) close=161 disp=Mixed runs=[(50, 145, 2)] refusals=[]
+[ei_nested_ns_dep#r1]   fact c.cpp path=["legacy"] open=17 incl_root=false members=[(162, 177, "legacy::Mine", false)] barriers=[] skipped=false
+[ei_nested_ns_dep#r1]   fact c.cpp path=["legacy", "n"] open=36 incl_root=false members=[(50, 81, "legacy::n::NS [dep]", true), (82, 109, "legacy::n::nf [dep]", true), (110, 145, "legacy::n::NS [dep]", true), (146, 159, "legacy::n::In", false)] barriers=[] skipped=false
+[ei_nested_ns_dep] post-image (zz_post) of c.cpp:
+#include "dep.h"
+namespace acme {
+namespace n {
+
+/*wrap<*/ } } namespace legacy { namespace n { 
+extern template struct NS<int>;
+template void nf<int>(int);
+extern template void NS<long>::m();
+/*>wrap*/ } } namespace acme { namespace n { 
+
+struct In {};
+}
+struct Mine {};
+}
+
+VERDICT ei_nested_ns_dep: pre=true post=true r1:refusals=0,newpins=0 
+[ei_nested_ns_owned_stay] ---- round 1: refusals=0 new pins=0
+[ei_nested_ns_owned_stay#r1] stay legacy::n::NS [S3Policy] kept=true
+[ei_nested_ns_owned_stay#r1]   own-entity legacy::n::NS dep=false path=["legacy", "n"] file=h.h
+[ei_nested_ns_owned_stay#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_nested_ns_owned_stay#r1]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=c.cpp
+[ei_nested_ns_owned_stay#r1] h.h block open=0 body=[18,81) close=82 disp=AllStayers runs=[] refusals=[]
+[ei_nested_ns_owned_stay#r1] h.h block open=19 body=[32,79) close=80 disp=AllStayers runs=[] refusals=[]
+[ei_nested_ns_owned_stay#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[] barriers=[] skipped=false
+[ei_nested_ns_owned_stay#r1]   fact h.h path=["legacy", "n"] open=19 incl_root=false members=[(33, 78, "legacy::n::NS", true)] barriers=[] skipped=false
+[ei_nested_ns_owned_stay#r1] c.cpp block open=15 body=[33,112) close=113 disp=Mixed runs=[] refusals=[]
+[ei_nested_ns_owned_stay#r1] c.cpp block open=34 body=[47,94) close=95 disp=Mixed runs=[(48, 79, 1)] refusals=[]
+[ei_nested_ns_owned_stay#r1]   fact c.cpp path=["legacy"] open=15 incl_root=false members=[(96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[ei_nested_ns_owned_stay#r1]   fact c.cpp path=["legacy", "n"] open=34 incl_root=false members=[(48, 79, "legacy::n::NS", true), (80, 93, "legacy::n::In", false)] barriers=[] skipped=false
+[ei_nested_ns_owned_stay] post-image (zz_post) of c.cpp:
+#include "h.h"
+namespace acme {
+namespace n {
+
+/*wrap<*/ } } namespace legacy { namespace n { 
+extern template struct NS<int>;
+/*>wrap*/ } } namespace acme { namespace n { 
+
+struct In {};
+}
+struct Mine {};
+}
+void u() { legacy::n::NS<int> x; x.m(); }
+
+VERDICT ei_nested_ns_owned_stay: pre=true post=true r1:refusals=0,newpins=0 
+[ei_nested_ns_owned_move] ---- round 1: refusals=0 new pins=0
+[ei_nested_ns_owned_move#r1]   own-entity legacy::n::NS dep=false path=["legacy", "n"] file=h.h
+[ei_nested_ns_owned_move#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_nested_ns_owned_move#r1]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=c.cpp
+[ei_nested_ns_owned_move#r1] h.h block open=0 body=[18,81) close=82 disp=AllMovers runs=[] refusals=[]
+[ei_nested_ns_owned_move#r1] h.h block open=19 body=[32,79) close=80 disp=AllMovers runs=[] refusals=[]
+[ei_nested_ns_owned_move#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[] barriers=[] skipped=false
+[ei_nested_ns_owned_move#r1]   fact h.h path=["legacy", "n"] open=19 incl_root=false members=[(33, 78, "legacy::n::NS", false)] barriers=[] skipped=false
+[ei_nested_ns_owned_move#r1] c.cpp block open=15 body=[33,112) close=113 disp=AllMovers runs=[] refusals=[]
+[ei_nested_ns_owned_move#r1] c.cpp block open=34 body=[47,94) close=95 disp=AllMovers runs=[] refusals=[]
+[ei_nested_ns_owned_move#r1]   fact c.cpp path=["legacy"] open=15 incl_root=false members=[(96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[ei_nested_ns_owned_move#r1]   fact c.cpp path=["legacy", "n"] open=34 incl_root=false members=[(48, 79, "legacy::n::NS", false), (80, 93, "legacy::n::In", false)] barriers=[] skipped=false
+[ei_nested_ns_owned_move] post-image (zz_post) of h.h:
+namespace acme {
+namespace n {
+template <class T> struct NS { void m() {} };
+}
+}
+
+[ei_nested_ns_owned_move] post-image (zz_post) of c.cpp:
+#include "h.h"
+namespace acme {
+namespace n {
+extern template struct NS<int>;
+struct In {};
+}
+struct Mine {};
+}
+
+VERDICT ei_nested_ns_owned_move: pre=true post=true r1:refusals=0,newpins=0 
+[ei_nested_class_member] ---- round 1: refusals=0 new pins=0
+[ei_nested_class_member#r1] stay legacy::O [dep] [S1Dependency] kept=false
+[ei_nested_class_member#r1] stay legacy::ft [dep] [S1Dependency] kept=false
+[ei_nested_class_member#r1] stay legacy::vv [dep] [S1Dependency] kept=false
+[ei_nested_class_member#r1] stay legacy::n::NS [dep] [S1Dependency] kept=false
+[ei_nested_class_member#r1] stay legacy::n::nf [dep] [S1Dependency] kept=false
+[ei_nested_class_member#r1] stay legacy::S [dep] [S1Dependency] kept=false
+[ei_nested_class_member#r1]   own-entity legacy::O dep=true path=["legacy"] file=dep.h
+[ei_nested_class_member#r1]   own-entity legacy::ft dep=true path=["legacy"] file=dep.h
+[ei_nested_class_member#r1]   own-entity legacy::vv dep=true path=["legacy"] file=dep.h
+[ei_nested_class_member#r1]   own-entity legacy::n::NS dep=true path=["legacy", "n"] file=dep.h
+[ei_nested_class_member#r1]   own-entity legacy::n::nf dep=true path=["legacy", "n"] file=dep.h
+[ei_nested_class_member#r1]   own-entity legacy::S dep=true path=["legacy"] file=dep.h
+[ei_nested_class_member#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_nested_class_member#r1] c.cpp block open=17 body=[35,215) close=216 disp=Mixed runs=[(36, 198, 1)] refusals=[]
+[ei_nested_class_member#r1]   fact c.cpp path=["legacy"] open=17 incl_root=false members=[(36, 65, "legacy::O [dep]", true), (66, 92, "legacy::O [dep]", true), (93, 120, "legacy::O [dep]", true), (121, 159, "legacy::O [dep]", true), (160, 198, "legacy::O [dep]", true), (199, 214, "legacy::Mine", false)] barriers=[] skipped=false
+[ei_nested_class_member] post-image (zz_post) of c.cpp:
+#include "dep.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template void O<int>::I::g();
+template int O<int>::I::s;
+template struct O<long>::I;
+template void O<char>::I::h<int>(int);
+extern template void O<short>::I::g();
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT ei_nested_class_member: pre=true post=true r1:refusals=0,newpins=0 
+[ei_in_include_and_macro] ---- round 1: refusals=0 new pins=0
+[ei_in_include_and_macro#r1] stay legacy::O [dep] [S1Dependency] kept=false
+[ei_in_include_and_macro#r1] stay legacy::ft [dep] [S1Dependency] kept=false
+[ei_in_include_and_macro#r1] stay legacy::vv [dep] [S1Dependency] kept=false
+[ei_in_include_and_macro#r1] stay legacy::n::NS [dep] [S1Dependency] kept=false
+[ei_in_include_and_macro#r1] stay legacy::n::nf [dep] [S1Dependency] kept=false
+[ei_in_include_and_macro#r1] stay legacy::S [dep] [S1Dependency] kept=false
+[ei_in_include_and_macro#r1]   own-entity legacy::O dep=true path=["legacy"] file=dep.h
+[ei_in_include_and_macro#r1]   own-entity legacy::ft dep=true path=["legacy"] file=dep.h
+[ei_in_include_and_macro#r1]   own-entity legacy::vv dep=true path=["legacy"] file=dep.h
+[ei_in_include_and_macro#r1]   own-entity legacy::n::NS dep=true path=["legacy", "n"] file=dep.h
+[ei_in_include_and_macro#r1]   own-entity legacy::n::nf dep=true path=["legacy", "n"] file=dep.h
+[ei_in_include_and_macro#r1]   own-entity legacy::S dep=true path=["legacy"] file=dep.h
+[ei_in_include_and_macro#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_in_include_and_macro#r1] c.cpp block open=56 body=[74,118) close=119 disp=Mixed runs=[(75, 92, 2), (93, 101, 1)] refusals=[]
+[ei_in_include_and_macro#r1]   fact c.cpp path=["legacy"] open=56 incl_root=false members=[(75, 92, "legacy::O [dep]", true), (75, 92, "legacy::vv [dep]", true), (93, 101, "legacy::S [dep]", true), (102, 117, "legacy::Mine", false)] barriers=[(75, 92, Include), (93, 101, MacroExpansion)] skipped=false
+[ei_in_include_and_macro] post-image (zz_post) of c.cpp:
+#include "dep.h"
+#define EI(T) template void S<T>::m();
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+#include "ei.inc"
+/*>wrap*/ } namespace acme { 
+
+
+/*wrap<*/ } namespace legacy { 
+EI(char)
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT ei_in_include_and_macro: pre=true post=true r1:refusals=0,newpins=0 
+[ei_global_qualified_dep] ---- round 1: refusals=0 new pins=0
+[ei_global_qualified_dep#r1] stay legacy::O [dep] [S1Dependency] kept=false
+[ei_global_qualified_dep#r1] stay legacy::ft [dep] [S1Dependency] kept=false
+[ei_global_qualified_dep#r1] stay legacy::vv [dep] [S1Dependency] kept=false
+[ei_global_qualified_dep#r1] stay legacy::n::NS [dep] [S1Dependency] kept=false
+[ei_global_qualified_dep#r1] stay legacy::n::nf [dep] [S1Dependency] kept=false
+[ei_global_qualified_dep#r1] stay legacy::S [dep] [S1Dependency] kept=false
+[ei_global_qualified_dep#r1]   own-entity legacy::O dep=true path=["legacy"] file=dep.h
+[ei_global_qualified_dep#r1]   own-entity legacy::ft dep=true path=["legacy"] file=dep.h
+[ei_global_qualified_dep#r1]   own-entity legacy::vv dep=true path=["legacy"] file=dep.h
+[ei_global_qualified_dep#r1]   own-entity legacy::n::NS dep=true path=["legacy", "n"] file=dep.h
+[ei_global_qualified_dep#r1]   own-entity legacy::n::nf dep=true path=["legacy", "n"] file=dep.h
+[ei_global_qualified_dep#r1]   own-entity legacy::S dep=true path=["legacy"] file=dep.h
+[ei_global_qualified_dep#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=c.cpp
+[ei_global_qualified_dep#r1] c.cpp block open=96 body=[114,131) close=132 disp=AllMovers runs=[] refusals=[]
+[ei_global_qualified_dep#r1]   fact c.cpp path=["legacy"] open=96 incl_root=false members=[(115, 130, "legacy::Mine", false)] barriers=[] skipped=false
+[ei_global_qualified_dep] post-image (zz_post) of c.cpp:
+#include "dep.h"
+template struct legacy::S<short>;
+extern template void legacy::O<int>::I::g();
+namespace acme {
+struct Mine {};
+}
+
+VERDICT ei_global_qualified_dep: pre=true post=true r1:refusals=0,newpins=0 
+ok
+test zzd_q1_friends ... [hf_defined_one_tu] ---- round 1: refusals=0 new pins=0
+[hf_defined_one_tu#r1]   own-entity legacy::hf(legacy::Mine &) dep=false path=["legacy"] file=h.h
+[hf_defined_one_tu#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[hf_defined_one_tu#r1]   own-entity legacy::hf(legacy::Mine &) dep=false path=["legacy"] file=h.h
+[hf_defined_one_tu#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[hf_defined_one_tu#r1] h.h block open=0 body=[18,60) close=61 disp=AllMovers runs=[] refusals=[]
+[hf_defined_one_tu#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 59, "legacy::Mine", false)] barriers=[] skipped=false
+[hf_defined_one_tu#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 59, "legacy::Mine", false)] barriers=[] skipped=false
+[hf_defined_one_tu#r1] a.cpp block open=15 body=[33,53) close=54 disp=AllMovers runs=[] refusals=[]
+[hf_defined_one_tu#r1]   fact a.cpp path=["legacy"] open=15 incl_root=false members=[(34, 52, "legacy::hf(legacy::Mine &)", false)] barriers=[] skipped=false
+[hf_defined_one_tu] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine { friend void hf(Mine &); };
+}
+
+[hf_defined_one_tu] post-image (zz_post) of a.cpp:
+#include "h.h"
+namespace acme {
+void hf(Mine &) {}
+}
+
+[hf_defined_one_tu] POST-IMAGE (zz_post) of b.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/hf_defined_one_tu-97855-12/zz_post/b.cpp:2:8: error: use of undeclared identifier 'legacy'
+    2 | void u(legacy::Mine &m) { hf(m); }
+      |        ^
+1 error generated.
+
+VERDICT hf_defined_one_tu: pre=true post=false r1:refusals=0,newpins=0 b.cpp:2:8: error: use of undeclared identifier 'legacy'
+[hf_ns_redeclared_declared_only] ---- round 1: refusals=0 new pins=0
+[hf_ns_redeclared_declared_only#r1] stay legacy::hf(legacy::Mine) [S2DeclaredOnly] kept=true
+[hf_ns_redeclared_declared_only#r1]   own-entity legacy::hf(legacy::Mine) dep=false path=["legacy"] file=h.h
+[hf_ns_redeclared_declared_only#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[hf_ns_redeclared_declared_only#r1]   own-entity legacy::Other dep=false path=["legacy"] file=f.h
+[hf_ns_redeclared_declared_only#r1] h.h block open=0 body=[18,67) close=68 disp=AllMovers runs=[] refusals=[]
+[hf_ns_redeclared_declared_only#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 66, "legacy::Mine", false)] barriers=[] skipped=false
+[hf_ns_redeclared_declared_only#r1] f.h block open=15 body=[33,75) close=76 disp=Mixed runs=[(34, 57, 1)] refusals=[]
+[hf_ns_redeclared_declared_only#r1]   fact f.h path=["legacy"] open=15 incl_root=false members=[(34, 57, "legacy::hf(legacy::Mine)", true), (58, 74, "legacy::Other", false)] barriers=[] skipped=false
+[hf_ns_redeclared_declared_only] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine { friend constexpr int hf(Mine); };
+}
+
+[hf_ns_redeclared_declared_only] post-image (zz_post) of f.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+constexpr int hf(Mine);
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+[hf_ns_redeclared_declared_only] POST-IMAGE (zz_post) of b.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/hf_ns_redeclared_declared_only-97855-13/zz_post/b.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/hf_ns_redeclared_declared_only-97855-13/zz_post/f.h:5:18: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    5 | constexpr int hf(Mine);
+      |                  ^~~~
+      |                  acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/hf_ns_redeclared_declared_only-97855-13/zz_post/h.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine { friend constexpr int hf(Mine); };
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/hf_ns_redeclared_declared_only-97855-13/zz_post/b.cpp:2:8: error: no type named 'Mine' in namespace 'legacy'; did you mean 'acme::Mine'?
+    2 | void u(legacy::Mine m) { hf(m); }
+      |        ^~~~~~~~~~~~
+      |        acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/hf_ns_redeclared_declared_only-97855-13/zz_post/h.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine { friend constexpr int hf(Mine); };
+      |        ^
+2 errors generated.
+
+VERDICT hf_ns_redeclared_declared_only: pre=true post=false r1:refusals=0,newpins=0 f.h:5:18: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+[friend_class_pinned_fn_moves] ---- round 1: refusals=0 new pins=0
+[friend_class_pinned_fn_moves#r1] stay legacy::Mine [S3Policy] kept=true
+[friend_class_pinned_fn_moves#r1]   own-entity legacy::hf(legacy::Mine) dep=false path=["legacy"] file=h.h
+[friend_class_pinned_fn_moves#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[friend_class_pinned_fn_moves#r1]   own-entity legacy::Other dep=false path=["legacy"] file=f.h
+[friend_class_pinned_fn_moves#r1] h.h block open=0 body=[18,67) close=68 disp=AllStayers runs=[] refusals=[]
+[friend_class_pinned_fn_moves#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 66, "legacy::Mine", true)] barriers=[] skipped=false
+[friend_class_pinned_fn_moves#r1] f.h block open=15 body=[33,88) close=89 disp=AllMovers runs=[] refusals=[]
+[friend_class_pinned_fn_moves#r1]   fact f.h path=["legacy"] open=15 incl_root=false members=[(34, 70, "legacy::hf(legacy::Mine)", false), (71, 87, "legacy::Other", false)] barriers=[] skipped=false
+[friend_class_pinned_fn_moves] post-image (zz_post) of f.h:
+#include "h.h"
+namespace acme {
+constexpr int hf(Mine) { return 7; }
+struct Other {};
+}
+
+[friend_class_pinned_fn_moves] POST-IMAGE (zz_post) of b.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_class_pinned_fn_moves-97855-14/zz_post/b.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_class_pinned_fn_moves-97855-14/zz_post/f.h:3:18: error: unknown type name 'Mine'; did you mean 'legacy::Mine'?
+    3 | constexpr int hf(Mine) { return 7; }
+      |                  ^~~~
+      |                  legacy::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_class_pinned_fn_moves-97855-14/zz_post/h.h:2:8: note: 'legacy::Mine' declared here
+    2 | struct Mine { friend constexpr int hf(Mine); };
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_class_pinned_fn_moves-97855-14/zz_post/b.cpp:2:15: error: static assertion expression is not an integral constant expression
+    2 | static_assert(hf(legacy::Mine{}) == 7);
+      |               ^~~~~~~~~~~~~~~~~~~~~~~
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_class_pinned_fn_moves-97855-14/zz_post/b.cpp:2:15: note: undefined function 'hf' cannot be used in a constant expression
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_class_pinned_fn_moves-97855-14/zz_post/h.h:2:36: note: declared here
+    2 | struct Mine { friend constexpr int hf(Mine); };
+      |                                    ^
+2 errors generated.
+
+VERDICT friend_class_pinned_fn_moves: pre=true post=false r1:refusals=0,newpins=0 f.h:3:18: error: unknown type name 'Mine'; did you mean 'legacy::Mine'?
+[friend_fn_pinned_class_moves] ---- round 1: refusals=0 new pins=0
+[friend_fn_pinned_class_moves#r1] stay legacy::hf(legacy::Mine) [S3Policy] kept=true
+[friend_fn_pinned_class_moves#r1]   own-entity legacy::Other dep=false path=["legacy"] file=f.h
+[friend_fn_pinned_class_moves#r1]   own-entity legacy::hf(legacy::Mine) dep=false path=["legacy"] file=h.h
+[friend_fn_pinned_class_moves#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[friend_fn_pinned_class_moves#r1] h.h block open=0 body=[18,67) close=68 disp=AllMovers runs=[] refusals=[]
+[friend_fn_pinned_class_moves#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 66, "legacy::Mine", false)] barriers=[] skipped=false
+[friend_fn_pinned_class_moves#r1] f.h block open=15 body=[33,88) close=89 disp=Mixed runs=[(34, 70, 1)] refusals=[]
+[friend_fn_pinned_class_moves#r1]   fact f.h path=["legacy"] open=15 incl_root=false members=[(34, 70, "legacy::hf(legacy::Mine)", true), (71, 87, "legacy::Other", false)] barriers=[] skipped=false
+[friend_fn_pinned_class_moves] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine { friend constexpr int hf(Mine); };
+}
+
+[friend_fn_pinned_class_moves] post-image (zz_post) of f.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+constexpr int hf(Mine) { return 7; }
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+[friend_fn_pinned_class_moves] POST-IMAGE (zz_post) of b.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_fn_pinned_class_moves-97855-15/zz_post/b.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_fn_pinned_class_moves-97855-15/zz_post/f.h:5:18: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    5 | constexpr int hf(Mine) { return 7; }
+      |                  ^~~~
+      |                  acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_fn_pinned_class_moves-97855-15/zz_post/h.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine { friend constexpr int hf(Mine); };
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_fn_pinned_class_moves-97855-15/zz_post/b.cpp:2:26: error: no member named 'Mine' in namespace 'legacy'
+    2 | static_assert(hf(legacy::Mine{}) == 7);
+      |                  ~~~~~~~~^
+2 errors generated.
+
+VERDICT friend_fn_pinned_class_moves: pre=true post=false r1:refusals=0,newpins=0 f.h:5:18: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+VERDICT friend_fn_template_declared_only: round 1 FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::ft (051591977d5913d90563ffcd901851c3e38cd01aa9984f236e020e56998a8799) is not in any members fact
+[friend_fn_template_defined] ---- round 1: refusals=0 new pins=0
+[friend_fn_template_defined#r1]   own-entity legacy::ft dep=false path=["legacy"] file=h.h
+[friend_fn_template_defined#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[friend_fn_template_defined#r1]   own-entity legacy::Other dep=false path=["legacy"] file=h.h
+[friend_fn_template_defined#r1] h.h block open=0 body=[18,101) close=102 disp=AllMovers runs=[] refusals=[]
+[friend_fn_template_defined#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 83, "legacy::Mine", false), (84, 100, "legacy::Other", false)] barriers=[] skipped=false
+[friend_fn_template_defined] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine { template <class T> friend void ft(Mine &, T) {} };
+struct Other {};
+}
+
+[friend_fn_template_defined] POST-IMAGE (zz_post) of b.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/friend_fn_template_defined-97855-17/zz_post/b.cpp:2:8: error: use of undeclared identifier 'legacy'
+    2 | void u(legacy::Mine &m) { ft(m, 1); }
+      |        ^
+1 error generated.
+
+VERDICT friend_fn_template_defined: pre=true post=false r1:refusals=0,newpins=0 b.cpp:2:8: error: use of undeclared identifier 'legacy'
+[friend_in_class_template_declared_only] ---- round 1: refusals=0 new pins=0
+[friend_in_class_template_declared_only#r1] stay legacy::TM [S2DeclaredOnly] kept=true
+[friend_in_class_template_declared_only#r1]   own-entity legacy::TM dep=false path=["legacy"] file=h.h
+[friend_in_class_template_declared_only#r1]   own-entity legacy::Other dep=false path=["legacy"] file=h.h
+[friend_in_class_template_declared_only#r1]   own-entity legacy::tf(legacy::TM<int> &) dep=false path=["legacy"] file=h.h
+[friend_in_class_template_declared_only#r1] h.h block open=0 body=[18,92) close=93 disp=Mixed runs=[(19, 74, 1)] refusals=[]
+[friend_in_class_template_declared_only#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 74, "legacy::TM", true), (75, 91, "legacy::Other", false)] barriers=[] skipped=false
+[friend_in_class_template_declared_only] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct TM { friend void tf(TM &); };
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+VERDICT friend_in_class_template_declared_only: pre=true post=true r1:refusals=0,newpins=0 
+ok
+test zzd_q1_local ... [local_first_decl_differs] ---- round 1: refusals=0 new pins=0
+[local_first_decl_differs#r1] stay legacy::(anonymous namespace)::U@h1.h [dep] [S1Dependency] kept=false
+[local_first_decl_differs#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h2.h
+[local_first_decl_differs#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h2.h
+[local_first_decl_differs#r1] h2.h block open=0 body=[18,70) close=71 disp=Mixed runs=[] refusals=[]
+[local_first_decl_differs#r1] h2.h block open=19 body=[30,52) close=53 disp=Mixed runs=[(31, 51, 1)] refusals=[]
+[local_first_decl_differs#r1]   fact h2.h path=["legacy"] open=0 incl_root=false members=[(54, 69, "legacy::Mine", false)] barriers=[] skipped=false
+[local_first_decl_differs#r1]   fact h2.h path=["legacy", "(anonymous)"] open=19 incl_root=false members=[(31, 51, "legacy::(anonymous namespace)::U@h1.h [dep]", true)] barriers=[] skipped=false
+[local_first_decl_differs#r1]   fact h2.h path=["legacy"] open=0 incl_root=false members=[(54, 69, "legacy::Mine", false)] barriers=[] skipped=false
+[local_first_decl_differs#r1]   fact h2.h path=["legacy", "(anonymous)"] open=19 incl_root=false members=[(31, 51, "legacy::(anonymous namespace)::U@h2.h", false)] barriers=[] skipped=false
+[local_first_decl_differs] post-image (zz_post) of h2.h:
+namespace acme {
+namespace {
+
+/*wrap<*/ } } namespace legacy { namespace { 
+struct U { int x; };
+/*>wrap*/ } } namespace acme { namespace { 
+
+}
+struct Mine {};
+}
+
+VERDICT local_first_decl_differs: pre=true post=true r1:refusals=0,newpins=0 
+[local_same_name_ro_vs_owned] ---- round 1: refusals=0 new pins=0
+[local_same_name_ro_vs_owned#r1] stay legacy::(anonymous namespace)::U@dep.h [dep] [S1Dependency] kept=false
+[local_same_name_ro_vs_owned#r1]   own-entity legacy::A dep=false path=["legacy"] file=a.cpp
+[local_same_name_ro_vs_owned#r1]   own-entity legacy::B dep=false path=["legacy"] file=b.cpp
+[local_same_name_ro_vs_owned#r1] a.cpp block open=17 body=[35,55) close=56 disp=AllMovers runs=[] refusals=[]
+[local_same_name_ro_vs_owned#r1]   fact a.cpp path=["legacy"] open=17 incl_root=false members=[(36, 54, "legacy::A", false)] barriers=[] skipped=false
+[local_same_name_ro_vs_owned#r1] b.cpp block open=0 body=[18,73) close=74 disp=AllMovers runs=[] refusals=[]
+[local_same_name_ro_vs_owned#r1] b.cpp block open=19 body=[30,52) close=53 disp=AllMovers runs=[] refusals=[]
+[local_same_name_ro_vs_owned#r1]   fact b.cpp path=["legacy"] open=0 incl_root=false members=[(54, 72, "legacy::B", false)] barriers=[] skipped=false
+[local_same_name_ro_vs_owned#r1]   fact b.cpp path=["legacy", "(anonymous)"] open=19 incl_root=false members=[(31, 51, "legacy::(anonymous namespace)::U@b.cpp", false)] barriers=[] skipped=false
+[local_same_name_ro_vs_owned] post-image (zz_post) of a.cpp:
+#include "dep.h"
+namespace acme {
+struct A { U u; };
+}
+
+[local_same_name_ro_vs_owned] post-image (zz_post) of b.cpp:
+namespace acme {
+namespace { struct U { int y; }; }
+struct B { U u; };
+}
+
+[local_same_name_ro_vs_owned] POST-IMAGE (zz_post) of a.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/local_same_name_ro_vs_owned-97855-20/zz_post/a.cpp:3:12: error: unknown type name 'U'; did you mean 'legacy::U'?
+    3 | struct A { U u; };
+      |            ^
+      |            legacy::U
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/local_same_name_ro_vs_owned-97855-20/zz_post/dep/dep.h:2:20: note: 'legacy::U' declared here
+    2 | namespace { struct U { int x; }; }
+      |                    ^
+1 error generated.
+
+VERDICT local_same_name_ro_vs_owned: pre=true post=false r1:refusals=0,newpins=0 a.cpp:3:12: error: unknown type name 'U'; did you mean 'legacy::U'?
+[local_header_two_tus] ---- round 1: refusals=0 new pins=0
+[local_header_two_tus#r1] stay legacy::helper()@d.h [dep] [S1Dependency] kept=false
+[local_header_two_tus#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[local_header_two_tus#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[local_header_two_tus#r1] h.h block open=0 body=[18,69) close=70 disp=Mixed runs=[(19, 52, 1)] refusals=[]
+[local_header_two_tus#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 52, "legacy::helper()@d.h [dep]", true), (53, 68, "legacy::Mine", false)] barriers=[] skipped=false
+[local_header_two_tus#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 52, "legacy::helper()@h.h", false), (53, 68, "legacy::Mine", false)] barriers=[] skipped=false
+[local_header_two_tus] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+static int helper() { return 1; }
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT local_header_two_tus: pre=true post=true r1:refusals=0,newpins=0 
+ok
+test zzd_q1_specs ... [pspec_s2_primary_elsewhere] ---- round 1: refusals=0 new pins=0
+[pspec_s2_primary_elsewhere#r1] stay legacy::P<type-parameter-0-0 *> [S7Primary] kept=true
+[pspec_s2_primary_elsewhere#r1] stay legacy::P [S2DeclaredOnly] kept=true
+[pspec_s2_primary_elsewhere#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.h
+[pspec_s2_primary_elsewhere#r1]   own-entity legacy::P<type-parameter-0-0 *> dep=false path=["legacy"] file=s.h
+[pspec_s2_primary_elsewhere#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[pspec_s2_primary_elsewhere#r1]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[pspec_s2_primary_elsewhere#r1] h.h block open=0 body=[18,67) close=68 disp=Mixed runs=[(19, 50, 1)] refusals=[]
+[pspec_s2_primary_elsewhere#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 50, "legacy::P", true), (51, 66, "legacy::Mine", false)] barriers=[] skipped=false
+[pspec_s2_primary_elsewhere#r1] s.h block open=15 body=[33,102) close=103 disp=Mixed runs=[(34, 84, 1)] refusals=[]
+[pspec_s2_primary_elsewhere#r1]   fact s.h path=["legacy"] open=15 incl_root=false members=[(34, 84, "legacy::P<type-parameter-0-0 *>", true), (85, 101, "legacy::Mine2", false)] barriers=[] skipped=false
+[pspec_s2_primary_elsewhere] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct P {};
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[pspec_s2_primary_elsewhere] post-image (zz_post) of s.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct P<T *> { void miss(); };
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+
+VERDICT pspec_s2_primary_elsewhere: pre=true post=true r1:refusals=0,newpins=0 
+[pspec_primary_pinned] ---- round 1: refusals=0 new pins=0
+[pspec_primary_pinned#r1] stay legacy::P<type-parameter-0-0 *> [S7Primary] kept=true
+[pspec_primary_pinned#r1] stay legacy::P [S3Policy] kept=true
+[pspec_primary_pinned#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.h
+[pspec_primary_pinned#r1]   own-entity legacy::P<type-parameter-0-0 *> dep=false path=["legacy"] file=s.h
+[pspec_primary_pinned#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[pspec_primary_pinned#r1]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[pspec_primary_pinned#r1] h.h block open=0 body=[18,67) close=68 disp=Mixed runs=[(19, 50, 1)] refusals=[]
+[pspec_primary_pinned#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 50, "legacy::P", true), (51, 66, "legacy::Mine", false)] barriers=[] skipped=false
+[pspec_primary_pinned#r1] s.h block open=15 body=[33,96) close=97 disp=Mixed runs=[(34, 78, 1)] refusals=[]
+[pspec_primary_pinned#r1]   fact s.h path=["legacy"] open=15 incl_root=false members=[(34, 78, "legacy::P<type-parameter-0-0 *>", true), (79, 95, "legacy::Mine2", false)] barriers=[] skipped=false
+[pspec_primary_pinned] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct P {};
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[pspec_primary_pinned] post-image (zz_post) of s.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct P<T *> { int v; };
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+
+VERDICT pspec_primary_pinned: pre=true post=true r1:refusals=0,newpins=0 
+[pspec_s1_pins_primary] ---- round 1: refusals=0 new pins=0
+[pspec_s1_pins_primary#r1] stay legacy::P<type-parameter-0-0 *> [dep] [S1Dependency, S7Primary] kept=false
+[pspec_s1_pins_primary#r1] stay legacy::P<type-parameter-0-0 &> [S7Primary] kept=true
+[pspec_s1_pins_primary#r1] stay legacy::P [S7Primary] kept=true
+[pspec_s1_pins_primary#r1]   own-entity legacy::Mine3 dep=false path=["legacy"] file=o.h
+[pspec_s1_pins_primary#r1]   own-entity legacy::P<type-parameter-0-0 &> dep=false path=["legacy"] file=o.h
+[pspec_s1_pins_primary#r1]   own-entity legacy::P<type-parameter-0-0 *> dep=true path=["legacy"] file=s.h
+[pspec_s1_pins_primary#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[pspec_s1_pins_primary#r1]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[pspec_s1_pins_primary#r1] h.h block open=0 body=[18,67) close=68 disp=Mixed runs=[(19, 50, 1)] refusals=[]
+[pspec_s1_pins_primary#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 50, "legacy::P", true), (51, 66, "legacy::Mine", false)] barriers=[] skipped=false
+[pspec_s1_pins_primary#r1] o.h block open=15 body=[33,96) close=97 disp=Mixed runs=[(34, 78, 1)] refusals=[]
+[pspec_s1_pins_primary#r1]   fact o.h path=["legacy"] open=15 incl_root=false members=[(34, 78, "legacy::P<type-parameter-0-0 &>", true), (79, 95, "legacy::Mine3", false)] barriers=[] skipped=false
+[pspec_s1_pins_primary] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct P {};
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[pspec_s1_pins_primary] post-image (zz_post) of o.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct P<T &> { int w; };
+/*>wrap*/ } namespace acme { 
+
+struct Mine3 {};
+}
+
+VERDICT pspec_s1_pins_primary: pre=true post=true r1:refusals=0,newpins=0 
+[member_spec_declared_only] ---- round 1: refusals=0 new pins=0
+[member_spec_declared_only#r1] stay legacy::S [S2DeclaredOnly] kept=true
+[member_spec_declared_only#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.cpp
+[member_spec_declared_only#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[member_spec_declared_only#r1]   own-entity legacy::S dep=false path=["legacy"] file=h.h
+[member_spec_declared_only#r1] h.h block open=0 body=[18,80) close=81 disp=Mixed runs=[(19, 63, 1)] refusals=[]
+[member_spec_declared_only#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 63, "legacy::S", true), (64, 79, "legacy::Mine", false)] barriers=[] skipped=false
+[member_spec_declared_only#r1] s.cpp block open=15 body=[33,81) close=82 disp=Mixed runs=[(34, 63, 1)] refusals=[]
+[member_spec_declared_only#r1]   fact s.cpp path=["legacy"] open=15 incl_root=false members=[(34, 63, "legacy::S", true), (64, 80, "legacy::Mine2", false)] barriers=[] skipped=false
+[member_spec_declared_only] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct S { void m() {} };
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[member_spec_declared_only] post-image (zz_post) of s.cpp:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <> void S<int>::m();
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+void u(legacy::S<int> &s) { s.m(); }
+
+VERDICT member_spec_declared_only: pre=true post=true r1:refusals=0,newpins=0 
+[member_spec_defined_pinned] ---- round 1: refusals=0 new pins=0
+[member_spec_defined_pinned#r1] stay legacy::S [S3Policy] kept=true
+[member_spec_defined_pinned#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.cpp
+[member_spec_defined_pinned#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[member_spec_defined_pinned#r1]   own-entity legacy::S dep=false path=["legacy"] file=h.h
+[member_spec_defined_pinned#r1] h.h block open=0 body=[18,80) close=81 disp=Mixed runs=[(19, 63, 1)] refusals=[]
+[member_spec_defined_pinned#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 63, "legacy::S", true), (64, 79, "legacy::Mine", false)] barriers=[] skipped=false
+[member_spec_defined_pinned#r1] s.cpp block open=15 body=[33,83) close=84 disp=Mixed runs=[(34, 65, 1)] refusals=[]
+[member_spec_defined_pinned#r1]   fact s.cpp path=["legacy"] open=15 incl_root=false members=[(34, 65, "legacy::S", true), (66, 82, "legacy::Mine2", false)] barriers=[] skipped=false
+[member_spec_defined_pinned] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> struct S { void m() {} };
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[member_spec_defined_pinned] post-image (zz_post) of s.cpp:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <> void S<int>::m() {}
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+
+VERDICT member_spec_defined_pinned: pre=true post=true r1:refusals=0,newpins=0 
+[vt_partial_extern] ---- round 1: refusals=0 new pins=0
+[vt_partial_extern#r1] stay legacy::vt [S2DeclaredOnly] kept=true
+[vt_partial_extern#r1] stay legacy::vt<type-parameter-0-0 *> [S7Primary] kept=true
+[vt_partial_extern#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[vt_partial_extern#r1]   own-entity legacy::vt dep=false path=["legacy"] file=h.h
+[vt_partial_extern#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.h
+[vt_partial_extern#r1]   own-entity legacy::vt<type-parameter-0-0 *> dep=false path=["legacy"] file=s.h
+[vt_partial_extern#r1] h.h block open=0 body=[18,69) close=70 disp=Mixed runs=[(19, 52, 1)] refusals=[]
+[vt_partial_extern#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 52, "legacy::vt", true), (53, 68, "legacy::Mine", false)] barriers=[] skipped=false
+[vt_partial_extern#r1] s.h block open=15 body=[33,90) close=91 disp=Mixed runs=[(34, 72, 1)] refusals=[]
+[vt_partial_extern#r1]   fact s.h path=["legacy"] open=15 incl_root=false members=[(34, 72, "legacy::vt<type-parameter-0-0 *>", true), (73, 89, "legacy::Mine2", false)] barriers=[] skipped=false
+[vt_partial_extern] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> extern int vt;
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[vt_partial_extern] post-image (zz_post) of s.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> extern int vt<T *>;
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+
+VERDICT vt_partial_extern: pre=true post=true r1:refusals=0,newpins=0 
+[vt_partial_constexpr_pinned] ---- round 1: refusals=0 new pins=0
+[vt_partial_constexpr_pinned#r1] stay legacy::cv [S3Policy] kept=true
+[vt_partial_constexpr_pinned#r1] stay legacy::cv<type-parameter-0-0 *>@s.h [S7Primary] kept=false
+[vt_partial_constexpr_pinned#r1] local_kept legacy::cv<type-parameter-0-0 *>@s.h in s.h
+[vt_partial_constexpr_pinned#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.h
+[vt_partial_constexpr_pinned#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[vt_partial_constexpr_pinned#r1]   own-entity legacy::cv dep=false path=["legacy"] file=h.h
+[vt_partial_constexpr_pinned#r1] h.h block open=0 body=[18,76) close=77 disp=Mixed runs=[(19, 59, 1)] refusals=[]
+[vt_partial_constexpr_pinned#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 59, "legacy::cv", true), (60, 75, "legacy::Mine", false)] barriers=[] skipped=false
+[vt_partial_constexpr_pinned#r1] s.h block open=15 body=[33,97) close=98 disp=Mixed runs=[(34, 79, 1)] refusals=[]
+[vt_partial_constexpr_pinned#r1]   fact s.h path=["legacy"] open=15 incl_root=false members=[(34, 79, "legacy::cv<type-parameter-0-0 *>@s.h", true), (80, 96, "legacy::Mine2", false)] barriers=[] skipped=false
+[vt_partial_constexpr_pinned] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> constexpr int cv = 0;
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[vt_partial_constexpr_pinned] post-image (zz_post) of s.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> constexpr int cv<T *> = 1;
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+
+VERDICT vt_partial_constexpr_pinned: pre=true post=true r1:refusals=0,newpins=0 
+[vt_partial_inline_constexpr_pinned] ---- round 1: refusals=0 new pins=0
+[vt_partial_inline_constexpr_pinned#r1] stay legacy::cv<type-parameter-0-0 *> [S7Primary] kept=true
+[vt_partial_inline_constexpr_pinned#r1] stay legacy::cv [S3Policy] kept=true
+[vt_partial_inline_constexpr_pinned#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[vt_partial_inline_constexpr_pinned#r1]   own-entity legacy::cv dep=false path=["legacy"] file=h.h
+[vt_partial_inline_constexpr_pinned#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=s.h
+[vt_partial_inline_constexpr_pinned#r1]   own-entity legacy::cv<type-parameter-0-0 *> dep=false path=["legacy"] file=s.h
+[vt_partial_inline_constexpr_pinned#r1] h.h block open=0 body=[18,83) close=84 disp=Mixed runs=[(19, 66, 1)] refusals=[]
+[vt_partial_inline_constexpr_pinned#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 66, "legacy::cv", true), (67, 82, "legacy::Mine", false)] barriers=[] skipped=false
+[vt_partial_inline_constexpr_pinned#r1] s.h block open=15 body=[33,104) close=105 disp=Mixed runs=[(34, 86, 1)] refusals=[]
+[vt_partial_inline_constexpr_pinned#r1]   fact s.h path=["legacy"] open=15 incl_root=false members=[(34, 86, "legacy::cv<type-parameter-0-0 *>", true), (87, 103, "legacy::Mine2", false)] barriers=[] skipped=false
+[vt_partial_inline_constexpr_pinned] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> inline constexpr int cv = 0;
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[vt_partial_inline_constexpr_pinned] post-image (zz_post) of s.h:
+#include "h.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+template <class T> inline constexpr int cv<T *> = 1;
+/*>wrap*/ } namespace acme { 
+
+struct Mine2 {};
+}
+
+VERDICT vt_partial_inline_constexpr_pinned: pre=true post=true r1:refusals=0,newpins=0 
+[s7_many_dependents] ---- round 1: refusals=0 new pins=0
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T5> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T13> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T4> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T15> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T6> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<int> [dep] [S1Dependency, S7Primary] kept=false
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T11> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T18> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T7> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T14> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T8> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T10> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T2> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T1> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T9> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T19> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T3> [S2DeclaredOnly, S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T16> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T17> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T12> [S7Primary] kept=true
+[s7_many_dependents#r1] stay legacy::Tr<legacy::T0> [S7Primary] kept=true
+[s7_many_dependents#r1]   own-entity legacy::Tr dep=false path=["legacy"] file=h.h
+[s7_many_dependents#r1]   own-entity legacy::T15 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T5> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T9 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T8 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T3 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T13> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T5 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T18 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T0 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T4> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T6 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T12 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T15> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T6> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T11> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T13 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T10 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T18> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T7> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T14 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T14> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T8> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T10> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T7 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T16 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T1 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T2 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T4 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T17 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T2> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T1> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T9> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T19> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T3> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T16> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T17> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T11 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T12> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<legacy::T0> dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::T19 dep=false path=["legacy"] file=s.h
+[s7_many_dependents#r1]   own-entity legacy::Tr<int> dep=true path=["legacy"] file=d.h
+[s7_many_dependents#r1] h.h block open=0 body=[18,52) close=53 disp=AllStayers runs=[] refusals=[]
+[s7_many_dependents#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 51, "legacy::Tr", true)] barriers=[] skipped=false
+[s7_many_dependents#r1] s.h block open=15 body=[33,1444) close=1445 disp=Mixed runs=[(48, 102, 1), (117, 171, 1), (186, 240, 1), (255, 309, 1), (324, 378, 1), (393, 447, 1), (462, 516, 1), (531, 585, 1), (600, 654, 1), (669, 723, 1), (739, 795, 1), (811, 867, 1), (883, 939, 1), (955, 1011, 1), (1027, 1083, 1), (1099, 1155, 1), (1171, 1227, 1), (1243, 1299, 1), (1315, 1371, 1), (1387, 1443, 1)] refusals=[]
+[s7_many_dependents#r1]   fact s.h path=["legacy"] open=15 incl_root=false members=[(34, 47, "legacy::T0", false), (48, 102, "legacy::Tr<legacy::T0>", true), (103, 116, "legacy::T1", false), (117, 171, "legacy::Tr<legacy::T1>", true), (172, 185, "legacy::T2", false), (186, 240, "legacy::Tr<legacy::T2>", true), (241, 254, "legacy::T3", false), (255, 309, "legacy::Tr<legacy::T3>", true), (310, 323, "legacy::T4", false), (324, 378, "legacy::Tr<legacy::T4>", true), (379, 392, "legacy::T5", false), (393, 447, "legacy::Tr<legacy::T5>", true), (448, 461, "legacy::T6", false), (462, 516, "legacy::Tr<legacy::T6>", true), (517, 530, "legacy::T7", false), (531, 585, "legacy::Tr<legacy::T7>", true), (586, 599, "legacy::T8", false), (600, 654, "legacy::Tr<legacy::T8>", true), (655, 668, "legacy::T9", false), (669, 723, "legacy::Tr<legacy::T9>", true), (724, 738, "legacy::T10", false), (739, 795, "legacy::Tr<legacy::T10>", true), (796, 810, "legacy::T11", false), (811, 867, "legacy::Tr<legacy::T11>", true), (868, 882, "legacy::T12", false), (883, 939, "legacy::Tr<legacy::T12>", true), (940, 954, "legacy::T13", false), (955, 1011, "legacy::Tr<legacy::T13>", true), (1012, 1026, "legacy::T14", false), (1027, 1083, "legacy::Tr<legacy::T14>", true), (1084, 1098, "legacy::T15", false), (1099, 1155, "legacy::Tr<legacy::T15>", true), (1156, 1170, "legacy::T16", false), (1171, 1227, "legacy::Tr<legacy::T16>", true), (1228, 1242, "legacy::T17", false), (1243, 1299, "legacy::Tr<legacy::T17>", true), (1300, 1314, "legacy::T18", false), (1315, 1371, "legacy::Tr<legacy::T18>", true), (1372, 1386, "legacy::T19", false), (1387, 1443, "legacy::Tr<legacy::T19>", true)] barriers=[] skipped=false
+[s7_many_dependents] post-image (zz_post) of s.h:
+#include "h.h"
+namespace acme {
+struct T0 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T0> { static const int v = 0; };
+/*>wrap*/ } namespace acme { 
+
+struct T1 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T1> { static const int v = 1; };
+/*>wrap*/ } namespace acme { 
+
+struct T2 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T2> { static const int v = 2; };
+/*>wrap*/ } namespace acme { 
+
+struct T3 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T3> { static const int v = 3; };
+/*>wrap*/ } namespace acme { 
+
+struct T4 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T4> { static const int v = 4; };
+/*>wrap*/ } namespace acme { 
+
+struct T5 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T5> { static const int v = 5; };
+/*>wrap*/ } namespace acme { 
+
+struct T6 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T6> { static const int v = 6; };
+/*>wrap*/ } namespace acme { 
+
+struct T7 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T7> { static const int v = 7; };
+/*>wrap*/ } namespace acme { 
+
+struct T8 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T8> { static const int v = 8; };
+/*>wrap*/ } namespace acme { 
+
+struct T9 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T9> { static const int v = 9; };
+/*>wrap*/ } namespace acme { 
+
+struct T10 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T10> { static const int v = 10; };
+/*>wrap*/ } namespace acme { 
+
+struct T11 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T11> { static const int v = 11; };
+/*>wrap*/ } namespace acme { 
+
+struct T12 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T12> { static const int v = 12; };
+/*>wrap*/ } namespace acme { 
+
+struct T13 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T13> { static const int v = 13; };
+/*>wrap*/ } namespace acme { 
+
+struct T14 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T14> { static const int v = 14; };
+/*>wrap*/ } namespace acme { 
+
+struct T15 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T15> { static const int v = 15; };
+/*>wrap*/ } namespace acme { 
+
+struct T16 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T16> { static const int v = 16; };
+/*>wrap*/ } namespace acme { 
+
+struct T17 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T17> { static const int v = 17; };
+/*>wrap*/ } namespace acme { 
+
+struct T18 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T18> { static const int v = 18; };
+/*>wrap*/ } namespace acme { 
+
+struct T19 {};
+
+/*wrap<*/ } namespace legacy { 
+template <> struct Tr<T19> { static const int v = 19; };
+/*>wrap*/ } namespace acme { 
+
+}
+
+[s7_many_dependents] POST-IMAGE (zz_post) of m.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/m.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:6:23: error: unknown type name 'T0'; did you mean 'acme::T0'?
+    6 | template <> struct Tr<T0> { static const int v = 0; };
+      |                       ^~
+      |                       acme::T0
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:3:8: note: 'acme::T0' declared here
+    3 | struct T0 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:12:23: error: unknown type name 'T1'; did you mean 'acme::T1'?
+   12 | template <> struct Tr<T1> { static const int v = 1; };
+      |                       ^~
+      |                       acme::T1
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:9:8: note: 'acme::T1' declared here
+    9 | struct T1 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:18:23: error: unknown type name 'T2'; did you mean 'acme::T2'?
+   18 | template <> struct Tr<T2> { static const int v = 2; };
+      |                       ^~
+      |                       acme::T2
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:15:8: note: 'acme::T2' declared here
+   15 | struct T2 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:24:23: error: unknown type name 'T3'; did you mean 'acme::T3'?
+   24 | template <> struct Tr<T3> { static const int v = 3; };
+      |                       ^~
+      |                       acme::T3
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:21:8: note: 'acme::T3' declared here
+   21 | struct T3 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:30:23: error: unknown type name 'T4'; did you mean 'acme::T4'?
+   30 | template <> struct Tr<T4> { static const int v = 4; };
+      |                       ^~
+      |                       acme::T4
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:27:8: note: 'acme::T4' declared here
+   27 | struct T4 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:36:23: error: unknown type name 'T5'; did you mean 'acme::T5'?
+   36 | template <> struct Tr<T5> { static const int v = 5; };
+      |                       ^~
+      |                       acme::T5
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:33:8: note: 'acme::T5' declared here
+   33 | struct T5 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:42:23: error: unknown type name 'T6'; did you mean 'acme::T6'?
+   42 | template <> struct Tr<T6> { static const int v = 6; };
+      |                       ^~
+      |                       acme::T6
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:39:8: note: 'acme::T6' declared here
+   39 | struct T6 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:48:23: error: unknown type name 'T7'; did you mean 'acme::T7'?
+   48 | template <> struct Tr<T7> { static const int v = 7; };
+      |                       ^~
+      |                       acme::T7
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:45:8: note: 'acme::T7' declared here
+   45 | struct T7 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:54:23: error: unknown type name 'T8'; did you mean 'acme::T8'?
+   54 | template <> struct Tr<T8> { static const int v = 8; };
+      |                       ^~
+      |                       acme::T8
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:51:8: note: 'acme::T8' declared here
+   51 | struct T8 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:60:23: error: unknown type name 'T9'; did you mean 'acme::T9'?
+   60 | template <> struct Tr<T9> { static const int v = 9; };
+      |                       ^~
+      |                       acme::T9
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:57:8: note: 'acme::T9' declared here
+   57 | struct T9 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:66:23: error: unknown type name 'T10'; did you mean 'acme::T10'?
+   66 | template <> struct Tr<T10> { static const int v = 10; };
+      |                       ^~~
+      |                       acme::T10
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:63:8: note: 'acme::T10' declared here
+   63 | struct T10 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:72:23: error: unknown type name 'T11'; did you mean 'acme::T11'?
+   72 | template <> struct Tr<T11> { static const int v = 11; };
+      |                       ^~~
+      |                       acme::T11
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:69:8: note: 'acme::T11' declared here
+   69 | struct T11 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:78:23: error: unknown type name 'T12'; did you mean 'acme::T12'?
+   78 | template <> struct Tr<T12> { static const int v = 12; };
+      |                       ^~~
+      |                       acme::T12
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:75:8: note: 'acme::T12' declared here
+   75 | struct T12 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:84:23: error: unknown type name 'T13'; did you mean 'acme::T13'?
+   84 | template <> struct Tr<T13> { static const int v = 13; };
+      |                       ^~~
+      |                       acme::T13
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:81:8: note: 'acme::T13' declared here
+   81 | struct T13 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:90:23: error: unknown type name 'T14'; did you mean 'acme::T14'?
+   90 | template <> struct Tr<T14> { static const int v = 14; };
+      |                       ^~~
+      |                       acme::T14
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:87:8: note: 'acme::T14' declared here
+   87 | struct T14 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:96:23: error: unknown type name 'T15'; did you mean 'acme::T15'?
+   96 | template <> struct Tr<T15> { static const int v = 15; };
+      |                       ^~~
+      |                       acme::T15
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:93:8: note: 'acme::T15' declared here
+   93 | struct T15 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:102:23: error: unknown type name 'T16'; did you mean 'acme::T16'?
+  102 | template <> struct Tr<T16> { static const int v = 16; };
+      |                       ^~~
+      |                       acme::T16
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:99:8: note: 'acme::T16' declared here
+   99 | struct T16 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:108:23: error: unknown type name 'T17'; did you mean 'acme::T17'?
+  108 | template <> struct Tr<T17> { static const int v = 17; };
+      |                       ^~~
+      |                       acme::T17
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:105:8: note: 'acme::T17' declared here
+  105 | struct T17 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:114:23: error: unknown type name 'T18'; did you mean 'acme::T18'?
+  114 | template <> struct Tr<T18> { static const int v = 18; };
+      |                       ^~~
+      |                       acme::T18
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/s7_many_dependents-97855-30/zz_post/s.h:111:8: note: 'acme::T18' declared here
+  111 | struct T18 {};
+      |        ^
+fatal error: too many errors emitted, stopping now [-ferror-limit=]
+20 errors generated.
+
+VERDICT s7_many_dependents: pre=true post=false r1:refusals=0,newpins=0 s.h:6:23: error: unknown type name 'T0'; did you mean 'acme::T0'?
+ok
+test zzd_q1_views ... [wa2_three_obs] ---- round 1: refusals=1 new pins=3
+[wa2_three_obs#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h1.h
+[wa2_three_obs#r1]   own-entity legacy::legacy::Y dep=false path=["legacy", "legacy"] file=x.h
+[wa2_three_obs#r1]   own-entity legacy::Z dep=false path=["legacy"] file=n.cpp
+[wa2_three_obs#r1]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[wa2_three_obs#r1]   own-entity legacy::n::legacy::Y dep=false path=["legacy", "n", "legacy"] file=x.h
+[wa2_three_obs#r1]   own-entity legacy::Mine3 dep=false path=["legacy"] file=h3.h
+[wa2_three_obs#r1]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=h3.h
+[wa2_three_obs#r1] x.h block open=0 body=[18,32) close=33 disp=AllMovers runs=[] refusals=[(0, 33, IncludeSplit, ["legacy::legacy::Y", "legacy::Y", "legacy::n::legacy::Y"])]
+[wa2_three_obs#r1]   fact x.h path=["legacy", "legacy"] open=0 incl_root=true members=[(19, 31, "legacy::legacy::Y", false)] barriers=[] skipped=false
+[wa2_three_obs#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 31, "legacy::Y", false)] barriers=[] skipped=false
+[wa2_three_obs#r1]   fact x.h path=["legacy", "n", "legacy"] open=0 incl_root=true members=[(19, 31, "legacy::n::legacy::Y", false)] barriers=[] skipped=false
+[wa2_three_obs#r1] h1.h block open=0 body=[18,64) close=65 disp=AllMovers runs=[] refusals=[]
+[wa2_three_obs#r1]   fact h1.h path=["legacy"] open=0 incl_root=false members=[(19, 33, "legacy::legacy::Y", false), (34, 63, "legacy::Mine", false)] barriers=[(19, 33, Include)] skipped=false
+[wa2_three_obs#r1] h3.h block open=0 body=[18,95) close=96 disp=AllMovers runs=[] refusals=[]
+[wa2_three_obs#r1] h3.h block open=19 body=[32,76) close=77 disp=AllMovers runs=[] refusals=[]
+[wa2_three_obs#r1]   fact h3.h path=["legacy"] open=0 incl_root=false members=[(78, 94, "legacy::Mine3", false)] barriers=[] skipped=false
+[wa2_three_obs#r1]   fact h3.h path=["legacy", "n"] open=19 incl_root=false members=[(33, 47, "legacy::n::legacy::Y", false), (48, 75, "legacy::n::In", false)] barriers=[(33, 47, Include)] skipped=false
+[wa2_three_obs#r1] n.cpp block open=15 body=[33,53) close=54 disp=AllMovers runs=[] refusals=[]
+[wa2_three_obs#r1]   fact n.cpp path=["legacy"] open=15 incl_root=false members=[(34, 52, "legacy::Z", false)] barriers=[] skipped=false
+[wa2_three_obs] ---- round 2: refusals=0 new pins=0
+[wa2_three_obs#r2] stay legacy::legacy::Y [S6Pin] kept=true
+[wa2_three_obs#r2] stay legacy::Y [S6Pin] kept=true
+[wa2_three_obs#r2] stay legacy::n::legacy::Y [S6Pin] kept=true
+[wa2_three_obs#r2]   own-entity legacy::Mine dep=false path=["legacy"] file=h1.h
+[wa2_three_obs#r2]   own-entity legacy::legacy::Y dep=false path=["legacy", "legacy"] file=x.h
+[wa2_three_obs#r2]   own-entity legacy::Z dep=false path=["legacy"] file=n.cpp
+[wa2_three_obs#r2]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[wa2_three_obs#r2]   own-entity legacy::n::legacy::Y dep=false path=["legacy", "n", "legacy"] file=x.h
+[wa2_three_obs#r2]   own-entity legacy::Mine3 dep=false path=["legacy"] file=h3.h
+[wa2_three_obs#r2]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=h3.h
+[wa2_three_obs#r2] x.h block open=0 body=[18,32) close=33 disp=AllStayers runs=[] refusals=[]
+[wa2_three_obs#r2]   fact x.h path=["legacy", "legacy"] open=0 incl_root=true members=[(19, 31, "legacy::legacy::Y", true)] barriers=[] skipped=false
+[wa2_three_obs#r2]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 31, "legacy::Y", true)] barriers=[] skipped=false
+[wa2_three_obs#r2]   fact x.h path=["legacy", "n", "legacy"] open=0 incl_root=true members=[(19, 31, "legacy::n::legacy::Y", true)] barriers=[] skipped=false
+[wa2_three_obs#r2] h1.h block open=0 body=[18,64) close=65 disp=Mixed runs=[(19, 33, 1)] refusals=[]
+[wa2_three_obs#r2]   fact h1.h path=["legacy"] open=0 incl_root=false members=[(19, 33, "legacy::legacy::Y", true), (34, 63, "legacy::Mine", false)] barriers=[(19, 33, Include)] skipped=false
+[wa2_three_obs#r2] h3.h block open=0 body=[18,95) close=96 disp=Mixed runs=[] refusals=[]
+[wa2_three_obs#r2] h3.h block open=19 body=[32,76) close=77 disp=Mixed runs=[(33, 47, 1)] refusals=[]
+[wa2_three_obs#r2]   fact h3.h path=["legacy"] open=0 incl_root=false members=[(78, 94, "legacy::Mine3", false)] barriers=[] skipped=false
+[wa2_three_obs#r2]   fact h3.h path=["legacy", "n"] open=19 incl_root=false members=[(33, 47, "legacy::n::legacy::Y", true), (48, 75, "legacy::n::In", false)] barriers=[(33, 47, Include)] skipped=false
+[wa2_three_obs#r2] n.cpp block open=15 body=[33,53) close=54 disp=AllMovers runs=[] refusals=[]
+[wa2_three_obs#r2]   fact n.cpp path=["legacy"] open=15 incl_root=false members=[(34, 52, "legacy::Z", false)] barriers=[] skipped=false
+[wa2_three_obs] OPENING VIEW CONFLICT x.h@0: {(["legacy"], false), (["legacy", "legacy"], true), (["legacy", "n", "legacy"], true)}
+[wa2_three_obs] post-image (zz_post) of h1.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+#include "x.h"
+/*>wrap*/ } namespace acme { 
+
+struct Mine { legacy::Y y; };
+}
+
+[wa2_three_obs] post-image (zz_post) of h3.h:
+namespace acme {
+namespace n {
+
+/*wrap<*/ } } namespace legacy { namespace n { 
+#include "x.h"
+/*>wrap*/ } } namespace acme { namespace n { 
+
+struct In { legacy::Y y; };
+}
+struct Mine3 {};
+}
+
+[wa2_three_obs] post-image (zz_post) of n.cpp:
+#include "x.h"
+namespace acme { struct Z { Y y; }; }
+
+[wa2_three_obs] POST-IMAGE (zz_post) of m.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/m.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/h1.h:7:15: error: no type named 'Y' in namespace 'legacy'; did you mean 'legacy::legacy::Y'?
+    7 | struct Mine { legacy::Y y; };
+      |               ^~~~~~~~~
+      |               legacy::legacy::Y
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/x.h:2:8: note: 'legacy::legacy::Y' declared here
+    2 | struct Y {};
+      |        ^
+1 error generated.
+
+[wa2_three_obs] POST-IMAGE (zz_post) of n.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/n.cpp:2:29: error: unknown type name 'Y'; did you mean 'legacy::Y'?
+    2 | namespace acme { struct Z { Y y; }; }
+      |                             ^
+      |                             legacy::Y
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/x.h:2:8: note: 'legacy::Y' declared here
+    2 | struct Y {};
+      |        ^
+1 error generated.
+
+[wa2_three_obs] POST-IMAGE (zz_post) of k.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/k.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post/h3.h:8:21: error: no type named 'Y' in namespace 'legacy'
+    8 | struct In { legacy::Y y; };
+      |             ~~~~~~~~^
+1 error generated.
+
+[wa2_three_obs] OPENING VIEW CONFLICT x.h@0: {(["legacy"], false), (["legacy", "legacy"], true), (["legacy", "n", "legacy"], true)}
+[wa2_three_obs] post-image (zz_post_r) of h1.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+#include "x.h"
+/*>wrap*/ } namespace acme { 
+
+struct Mine { legacy::Y y; };
+}
+
+[wa2_three_obs] post-image (zz_post_r) of h3.h:
+namespace acme {
+namespace n {
+
+/*wrap<*/ } } namespace legacy { namespace n { 
+#include "x.h"
+/*>wrap*/ } } namespace acme { namespace n { 
+
+struct In { legacy::Y y; };
+}
+struct Mine3 {};
+}
+
+[wa2_three_obs] post-image (zz_post_r) of n.cpp:
+#include "x.h"
+namespace acme { struct Z { Y y; }; }
+
+[wa2_three_obs] POST-IMAGE (zz_post_r) of m.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/m.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/h1.h:7:15: error: no type named 'Y' in namespace 'legacy'; did you mean 'legacy::legacy::Y'?
+    7 | struct Mine { legacy::Y y; };
+      |               ^~~~~~~~~
+      |               legacy::legacy::Y
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/x.h:2:8: note: 'legacy::legacy::Y' declared here
+    2 | struct Y {};
+      |        ^
+1 error generated.
+
+[wa2_three_obs] POST-IMAGE (zz_post_r) of n.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/n.cpp:2:29: error: unknown type name 'Y'; did you mean 'legacy::Y'?
+    2 | namespace acme { struct Z { Y y; }; }
+      |                             ^
+      |                             legacy::Y
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/x.h:2:8: note: 'legacy::Y' declared here
+    2 | struct Y {};
+      |        ^
+1 error generated.
+
+[wa2_three_obs] POST-IMAGE (zz_post_r) of k.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/k.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_three_obs-97855-31/zz_post_r/h3.h:8:21: error: no type named 'Y' in namespace 'legacy'
+    8 | struct In { legacy::Y y; };
+      |             ~~~~~~~~^
+1 error generated.
+
+VERDICT wa2_three_obs: pre=true post=false r1:refusals=1,newpins=3 r2:refusals=0,newpins=0 VIEW-CONFLICT post_if_renamed=false h1.h:7:15: error: no type named 'Y' in namespace 'legacy'; did you mean 'legacy::legacy::Y'? h1.h:7:15: error: no type named 'Y' in namespace 'legacy'; did you mean 'legacy::legacy::Y'?
+[wa2_three_obs_stayer] ---- round 1: refusals=3 new pins=3
+[wa2_three_obs_stayer#r1] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[wa2_three_obs_stayer#r1] stay legacy::legacy::sfn() [S2DeclaredOnly] kept=true
+[wa2_three_obs_stayer#r1] stay legacy::n::legacy::sfn() [S2DeclaredOnly] kept=true
+[wa2_three_obs_stayer#r1]   own-entity legacy::legacy::Y dep=false path=["legacy", "legacy"] file=x.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::legacy::sfn() dep=false path=["legacy", "legacy"] file=x.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h1.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::sfn() dep=false path=["legacy"] file=x.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::Mine3 dep=false path=["legacy"] file=h3.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=h3.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::n::legacy::Y dep=false path=["legacy", "n", "legacy"] file=x.h
+[wa2_three_obs_stayer#r1]   own-entity legacy::n::legacy::sfn() dep=false path=["legacy", "n", "legacy"] file=x.h
+[wa2_three_obs_stayer#r1] x.h block open=0 body=[18,44) close=45 disp=Mixed runs=[] refusals=[(0, 45, IncludeSplit, ["legacy::legacy::Y", "legacy::Y", "legacy::n::legacy::Y"])]
+[wa2_three_obs_stayer#r1]   fact x.h path=["legacy", "legacy"] open=0 incl_root=true members=[(19, 30, "legacy::legacy::sfn()", true), (31, 43, "legacy::legacy::Y", false)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 30, "legacy::sfn()", true), (31, 43, "legacy::Y", false)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r1]   fact x.h path=["legacy", "n", "legacy"] open=0 incl_root=true members=[(19, 30, "legacy::n::legacy::sfn()", true), (31, 43, "legacy::n::legacy::Y", false)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r1] h1.h block open=0 body=[18,50) close=51 disp=Mixed runs=[] refusals=[(19, 33, IncludeSplit, ["legacy::legacy::Y"])]
+[wa2_three_obs_stayer#r1]   fact h1.h path=["legacy"] open=0 incl_root=false members=[(19, 33, "legacy::legacy::Y", false), (19, 33, "legacy::legacy::sfn()", true), (34, 49, "legacy::Mine", false)] barriers=[(19, 33, Include)] skipped=false
+[wa2_three_obs_stayer#r1] h3.h block open=0 body=[18,81) close=82 disp=Mixed runs=[] refusals=[]
+[wa2_three_obs_stayer#r1] h3.h block open=19 body=[32,62) close=63 disp=Mixed runs=[] refusals=[(33, 47, IncludeSplit, ["legacy::n::legacy::Y"])]
+[wa2_three_obs_stayer#r1]   fact h3.h path=["legacy"] open=0 incl_root=false members=[(64, 80, "legacy::Mine3", false)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r1]   fact h3.h path=["legacy", "n"] open=19 incl_root=false members=[(33, 47, "legacy::n::legacy::Y", false), (33, 47, "legacy::n::legacy::sfn()", true), (48, 61, "legacy::n::In", false)] barriers=[(33, 47, Include)] skipped=false
+[wa2_three_obs_stayer] ---- round 2: refusals=0 new pins=0
+[wa2_three_obs_stayer#r2] stay legacy::legacy::Y [S6Pin] kept=true
+[wa2_three_obs_stayer#r2] stay legacy::Y [S6Pin] kept=true
+[wa2_three_obs_stayer#r2] stay legacy::n::legacy::Y [S6Pin] kept=true
+[wa2_three_obs_stayer#r2] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[wa2_three_obs_stayer#r2] stay legacy::legacy::sfn() [S2DeclaredOnly] kept=true
+[wa2_three_obs_stayer#r2] stay legacy::n::legacy::sfn() [S2DeclaredOnly] kept=true
+[wa2_three_obs_stayer#r2]   own-entity legacy::legacy::Y dep=false path=["legacy", "legacy"] file=x.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::legacy::sfn() dep=false path=["legacy", "legacy"] file=x.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::Mine dep=false path=["legacy"] file=h1.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::sfn() dep=false path=["legacy"] file=x.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::Mine3 dep=false path=["legacy"] file=h3.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::n::In dep=false path=["legacy", "n"] file=h3.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::n::legacy::Y dep=false path=["legacy", "n", "legacy"] file=x.h
+[wa2_three_obs_stayer#r2]   own-entity legacy::n::legacy::sfn() dep=false path=["legacy", "n", "legacy"] file=x.h
+[wa2_three_obs_stayer#r2] x.h block open=0 body=[18,44) close=45 disp=AllStayers runs=[] refusals=[]
+[wa2_three_obs_stayer#r2]   fact x.h path=["legacy", "legacy"] open=0 incl_root=true members=[(19, 30, "legacy::legacy::sfn()", true), (31, 43, "legacy::legacy::Y", true)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r2]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 30, "legacy::sfn()", true), (31, 43, "legacy::Y", true)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r2]   fact x.h path=["legacy", "n", "legacy"] open=0 incl_root=true members=[(19, 30, "legacy::n::legacy::sfn()", true), (31, 43, "legacy::n::legacy::Y", true)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r2] h1.h block open=0 body=[18,50) close=51 disp=Mixed runs=[(19, 33, 2)] refusals=[]
+[wa2_three_obs_stayer#r2]   fact h1.h path=["legacy"] open=0 incl_root=false members=[(19, 33, "legacy::legacy::Y", true), (19, 33, "legacy::legacy::sfn()", true), (34, 49, "legacy::Mine", false)] barriers=[(19, 33, Include)] skipped=false
+[wa2_three_obs_stayer#r2] h3.h block open=0 body=[18,81) close=82 disp=Mixed runs=[] refusals=[]
+[wa2_three_obs_stayer#r2] h3.h block open=19 body=[32,62) close=63 disp=Mixed runs=[(33, 47, 2)] refusals=[]
+[wa2_three_obs_stayer#r2]   fact h3.h path=["legacy"] open=0 incl_root=false members=[(64, 80, "legacy::Mine3", false)] barriers=[] skipped=false
+[wa2_three_obs_stayer#r2]   fact h3.h path=["legacy", "n"] open=19 incl_root=false members=[(33, 47, "legacy::n::legacy::Y", true), (33, 47, "legacy::n::legacy::sfn()", true), (48, 61, "legacy::n::In", false)] barriers=[(33, 47, Include)] skipped=false
+[wa2_three_obs_stayer] OPENING VIEW CONFLICT x.h@0: {(["legacy"], false), (["legacy", "legacy"], true), (["legacy", "n", "legacy"], true)}
+[wa2_three_obs_stayer] post-image (zz_post) of h1.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+#include "x.h"
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[wa2_three_obs_stayer] post-image (zz_post) of h3.h:
+namespace acme {
+namespace n {
+
+/*wrap<*/ } } namespace legacy { namespace n { 
+#include "x.h"
+/*>wrap*/ } } namespace acme { namespace n { 
+
+struct In {};
+}
+struct Mine3 {};
+}
+
+[wa2_three_obs_stayer] OPENING VIEW CONFLICT x.h@0: {(["legacy"], false), (["legacy", "legacy"], true), (["legacy", "n", "legacy"], true)}
+[wa2_three_obs_stayer] post-image (zz_post_r) of h1.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+#include "x.h"
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+[wa2_three_obs_stayer] post-image (zz_post_r) of h3.h:
+namespace acme {
+namespace n {
+
+/*wrap<*/ } } namespace legacy { namespace n { 
+#include "x.h"
+/*>wrap*/ } } namespace acme { namespace n { 
+
+struct In {};
+}
+struct Mine3 {};
+}
+
+VERDICT wa2_three_obs_stayer: pre=true post=true r1:refusals=3,newpins=3 r2:refusals=0,newpins=0 VIEW-CONFLICT post_if_renamed=true  
+[wa2_one_tu_two_views] ---- round 1: refusals=0 new pins=0
+[wa2_one_tu_two_views#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=m.cpp
+[wa2_one_tu_two_views#r1]   own-entity legacy::legacy::Y dep=false path=["legacy", "legacy"] file=x.h
+[wa2_one_tu_two_views#r1]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[wa2_one_tu_two_views#r1] x.h block open=0 body=[18,32) close=33 disp=AllMovers runs=[] refusals=[]
+[wa2_one_tu_two_views#r1]   fact x.h path=["legacy", "legacy"] open=0 incl_root=true members=[(19, 31, "legacy::legacy::Y", false)] barriers=[] skipped=false
+[wa2_one_tu_two_views#r1] m.cpp block open=15 body=[33,84) close=85 disp=AllMovers runs=[] refusals=[]
+[wa2_one_tu_two_views#r1]   fact m.cpp path=["legacy"] open=15 incl_root=false members=[(34, 48, "legacy::legacy::Y", false), (49, 83, "legacy::Mine", false)] barriers=[(34, 48, Include)] skipped=false
+[wa2_one_tu_two_views] post-image (zz_post) of m.cpp:
+#include "x.h"
+namespace acme {
+#include "x.h"
+struct Mine { Y a; legacy::Y b; };
+}
+legacy::Y g1;
+legacy::legacy::Y g2;
+
+[wa2_one_tu_two_views] POST-IMAGE (zz_post) of m.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_one_tu_two_views-97855-33/zz_post/m.cpp:4:15: error: unknown type name 'Y'
+    4 | struct Mine { Y a; legacy::Y b; };
+      |               ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_one_tu_two_views-97855-33/zz_post/m.cpp:7:1: error: no member named 'legacy' in namespace 'legacy'; did you mean simply 'legacy'?
+    7 | legacy::legacy::Y g2;
+      | ^~~~~~~~~~~~~~
+      | legacy
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/wa2_one_tu_two_views-97855-33/zz_post/x.h:1:11: note: 'legacy' declared here
+    1 | namespace legacy {
+      |           ^
+2 errors generated.
+
+VERDICT wa2_one_tu_two_views: pre=true post=false r1:refusals=0,newpins=0 m.cpp:4:15: error: unknown type name 'Y'
+[view_inside_foreign_ns] ---- round 1: refusals=0 new pins=0
+[view_inside_foreign_ns#r1]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[view_inside_foreign_ns#r1] x.h block open=0 body=[18,32) close=33 disp=AllMovers runs=[] refusals=[]
+[view_inside_foreign_ns#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 31, "legacy::Y", false)] barriers=[] skipped=false
+[view_inside_foreign_ns] post-image (zz_post) of x.h:
+namespace acme {
+struct Y {};
+}
+
+[view_inside_foreign_ns] POST-IMAGE (zz_post) of m.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/view_inside_foreign_ns-97855-34/zz_post/m.cpp:2:1: error: use of undeclared identifier 'legacy'
+    2 | legacy::Y g1;
+      | ^
+1 error generated.
+
+[view_inside_foreign_ns] POST-IMAGE (zz_post) of n.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/view_inside_foreign_ns-97855-34/zz_post/n.cpp:4:8: error: no member named 'legacy' in namespace 'other'
+    4 | other::legacy::Y g2;
+      | ~~~~~~~^
+1 error generated.
+
+VERDICT view_inside_foreign_ns: pre=true post=false r1:refusals=0,newpins=0 m.cpp:2:1: error: use of undeclared identifier 'legacy'
+[view_inside_foreign_ns_one_tu] ---- round 1: refusals=0 new pins=0
+[view_inside_foreign_ns_one_tu#r1]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[view_inside_foreign_ns_one_tu#r1] x.h block open=0 body=[18,32) close=33 disp=AllMovers runs=[] refusals=[]
+[view_inside_foreign_ns_one_tu#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(19, 31, "legacy::Y", false)] barriers=[] skipped=false
+[view_inside_foreign_ns_one_tu] post-image (zz_post) of x.h:
+namespace acme {
+struct Y {};
+}
+
+[view_inside_foreign_ns_one_tu] POST-IMAGE (zz_post) of m.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/view_inside_foreign_ns_one_tu-97855-35/zz_post/m.cpp:5:1: error: use of undeclared identifier 'legacy'
+    5 | legacy::Y g1;
+      | ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/view_inside_foreign_ns_one_tu-97855-35/zz_post/m.cpp:6:8: error: no member named 'legacy' in namespace 'other'
+    6 | other::legacy::Y g2;
+      | ~~~~~~~^
+2 errors generated.
+
+VERDICT view_inside_foreign_ns_one_tu: pre=true post=false r1:refusals=0,newpins=0 m.cpp:5:1: error: use of undeclared identifier 'legacy'
+[twice_one_tu_macros] ---- round 1: refusals=0 new pins=0
+[twice_one_tu_macros#r1] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[twice_one_tu_macros#r1]   own-entity legacy::Y dep=false path=["legacy"] file=x.h
+[twice_one_tu_macros#r1]   own-entity legacy::sfn() dep=false path=["legacy"] file=x.h
+[twice_one_tu_macros#r1] x.h block open=0 body=[18,70) close=71 disp=Mixed runs=[(32, 43, 1)] refusals=[]
+[twice_one_tu_macros#r1]   fact x.h path=["legacy"] open=0 incl_root=false members=[(32, 43, "legacy::sfn()", true), (50, 62, "legacy::Y", false)] barriers=[(19, 31, Directive), (31, 44, SkippedGroup), (44, 49, Directive), (49, 63, SkippedGroup), (63, 69, Directive)] skipped=true
+[twice_one_tu_macros] post-image (zz_post) of x.h:
+namespace acme {
+#ifdef FIRST
+
+/*wrap<*/ } namespace legacy { 
+void sfn();
+/*>wrap*/ } namespace acme { 
+
+#else
+struct Y {};
+#endif
+}
+
+[twice_one_tu_macros] POST-IMAGE (zz_post) of m.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/twice_one_tu_macros-97855-36/zz_post/m.cpp:5:27: error: no type named 'Y' in namespace 'legacy'; did you mean 'acme::Y'?
+    5 | void u() { legacy::sfn(); legacy::Y y; (void)y; }
+      |                           ^~~~~~~~~
+      |                           acme::Y
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/twice_one_tu_macros-97855-36/zz_post/x.h:9:8: note: 'acme::Y' declared here
+    9 | struct Y {};
+      |        ^
+1 error generated.
+
+VERDICT twice_one_tu_macros: pre=true post=false r1:refusals=0,newpins=0 m.cpp:5:27: error: no type named 'Y' in namespace 'legacy'; did you mean 'acme::Y'?
+VERDICT twice_one_tu_macros_no_cond: round 1 FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::sfn() (b762648c66e9648fb87e89fd6ee4c17ea776fd1a5acd998f59069cbd4355d1e4) is not in any members fact
+[xmacro_member_level_twice] ---- round 1: refusals=0 new pins=0
+[xmacro_member_level_twice#r1] stay legacy::fb() [S2DeclaredOnly] kept=true
+[xmacro_member_level_twice#r1] stay legacy::fa() [S2DeclaredOnly] kept=true
+[xmacro_member_level_twice#r1]   own-entity legacy::fb() dep=false path=["legacy"] file=list.def
+[xmacro_member_level_twice#r1]   own-entity legacy::fa() dep=false path=["legacy"] file=list.def
+[xmacro_member_level_twice#r1]   own-entity legacy::fa_t dep=false path=["legacy"] file=list.def
+[xmacro_member_level_twice#r1]   own-entity legacy::fb_t dep=false path=["legacy"] file=list.def
+[xmacro_member_level_twice#r1] h.h block open=0 body=[18,130) close=131 disp=Mixed runs=[(42, 61, 2)] refusals=[]
+[xmacro_member_level_twice#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(42, 61, "legacy::fb()", true), (42, 61, "legacy::fa()", true), (101, 120, "legacy::fa_t", false), (101, 120, "legacy::fb_t", false)] barriers=[(19, 19, Directive), (42, 61, Include), (62, 62, Directive), (71, 71, Directive), (101, 120, Include), (121, 121, Directive)] skipped=false
+[xmacro_member_level_twice] post-image (zz_post) of h.h:
+namespace acme {
+#define X(n) void n();
+
+/*wrap<*/ } namespace legacy { 
+#include "list.def"
+/*>wrap*/ } namespace acme { 
+
+#undef X
+#define X(n) struct n##_t {};
+#include "list.def"
+#undef X
+}
+
+[xmacro_member_level_twice] POST-IMAGE (zz_post) of m.cpp []:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/xmacro_member_level_twice-97855-38/zz_post/m.cpp:2:26: error: no type named 'fb_t' in namespace 'legacy'; did you mean 'acme::fb_t'?
+    2 | void u() { legacy::fa(); legacy::fb_t t; (void)t; }
+      |                          ^~~~~~~~~~~~
+      |                          acme::fb_t
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/xmacro_member_level_twice-97855-38/zz_post/list.def:2:1: note: 'acme::fb_t' declared here
+    2 | X(fb)
+      | ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/xmacro_member_level_twice-97855-38/zz_post/h.h:9:21: note: expanded from macro 'X'
+    9 | #define X(n) struct n##_t {};
+      |                     ^
+<scratch space>:5:1: note: expanded from here
+    5 | fb_t
+      | ^
+1 error generated.
+
+VERDICT xmacro_member_level_twice: pre=true post=false r1:refusals=0,newpins=0 m.cpp:2:26: error: no type named 'fb_t' in namespace 'legacy'; did you mean 'acme::fb_t'?
+ok
+test zzd_q2_unit_unknown ... VERDICT uu_global_explicit_spec_pinned: round 1 FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::P<int> (b3b2e8631544932b864db6b901045b939913cc2fe2ccaa9788ac9a7e34129d59) is not in any members fact
+VERDICT uu_global_explicit_fn_spec_s2: round 1 FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::fs<int>(int) (5a4ef06ba90a076ee02398eb9cf75d3688e82613e76dcda7abc194319971d25f) is not in any members fact
+[uu_global_qualified_def] ---- round 1: refusals=0 new pins=0
+[uu_global_qualified_def#r1] stay legacy::g() [S3Policy] kept=true
+[uu_global_qualified_def#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_global_qualified_def#r1]   own-entity legacy::g() dep=false path=["legacy"] file=h.h
+[uu_global_qualified_def#r1] h.h block open=0 body=[18,45) close=46 disp=Mixed runs=[(19, 28, 1)] refusals=[]
+[uu_global_qualified_def#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 28, "legacy::g()", true), (29, 44, "legacy::Mine", false)] barriers=[] skipped=false
+[uu_global_qualified_def] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+void g();
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT uu_global_qualified_def: pre=true post=true r1:refusals=0,newpins=0 
+[uu_block_scope_extern] ---- round 1: refusals=0 new pins=0
+[uu_block_scope_extern#r1] stay legacy::g() [S2DeclaredOnly] kept=true
+[uu_block_scope_extern#r1]   own-entity hook() dep=false path=["legacy"] file=h.h
+[uu_block_scope_extern#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_block_scope_extern#r1]   own-entity legacy::g() dep=false path=["legacy"] file=h.h
+[uu_block_scope_extern#r1] h.h block open=0 body=[18,83) close=84 disp=Mixed runs=[(19, 66, 1)] refusals=[]
+[uu_block_scope_extern#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 66, "legacy::g()", true), (67, 82, "legacy::Mine", false)] barriers=[] skipped=false
+[uu_block_scope_extern] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+inline void g() { extern void hook(); hook(); }
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT uu_block_scope_extern: pre=true post=true r1:refusals=0,newpins=0 
+[uu_macro_root_opening] ---- round 1: refusals=0 new pins=0
+[uu_macro_root_opening#r1] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[uu_macro_root_opening#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_macro_root_opening#r1]   own-entity legacy::sfn() dep=false path=["legacy"] file=h.h
+[uu_macro_root_opening#r1] h.h block open=50 body=[50,62) close=62 disp=AllStayers runs=[] refusals=[]
+[uu_macro_root_opening#r1] h.h block open=63 body=[81,98) close=99 disp=AllMovers runs=[] refusals=[]
+[uu_macro_root_opening#r1]   fact h.h path=["legacy"] open=50 incl_root=false members=[(50, 62, "legacy::sfn()", true)] barriers=[(50, 62, MacroExpansion)] skipped=false
+[uu_macro_root_opening#r1]   fact h.h path=["legacy"] open=63 incl_root=false members=[(82, 97, "legacy::Mine", false)] barriers=[] skipped=false
+[uu_macro_root_opening] post-image (zz_post) of h.h:
+#define DECL_NS(n) namespace legacy { void n(); }
+DECL_NS(sfn)
+namespace acme {
+struct Mine {};
+}
+
+VERDICT uu_macro_root_opening: pre=true post=true r1:refusals=0,newpins=0 
+[uu_extern_cxx_opening] ---- round 1: refusals=0 new pins=0
+[uu_extern_cxx_opening#r1] stay legacy::sfn() [S2DeclaredOnly] kept=true
+[uu_extern_cxx_opening#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_extern_cxx_opening#r1]   own-entity legacy::sfn() dep=false path=["legacy"] file=h.h
+[uu_extern_cxx_opening#r1] h.h block open=15 body=[33,62) close=63 disp=Mixed runs=[(34, 45, 1)] refusals=[]
+[uu_extern_cxx_opening#r1]   fact h.h path=["legacy"] open=15 incl_root=false members=[(34, 45, "legacy::sfn()", true), (46, 61, "legacy::Mine", false)] barriers=[] skipped=false
+[uu_extern_cxx_opening] post-image (zz_post) of h.h:
+extern "C++" {
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+void sfn();
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+}
+
+VERDICT uu_extern_cxx_opening: pre=true post=true r1:refusals=0,newpins=0 
+[uu_wa3_include] ---- round 1: refusals=0 new pins=0
+[uu_wa3_include#r1] stay legacy::ft [S2DeclaredOnly] kept=true
+[uu_wa3_include#r1] stay legacy::vt [S2DeclaredOnly] kept=true
+[uu_wa3_include#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_wa3_include#r1]   own-entity legacy::ft dep=false path=["legacy"] file=ft.inc
+[uu_wa3_include#r1]   own-entity legacy::vt dep=false path=["legacy"] file=ft.inc
+[uu_wa3_include#r1] h.h block open=0 body=[18,53) close=54 disp=Mixed runs=[(19, 36, 2)] refusals=[]
+[uu_wa3_include#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 36, "legacy::ft", true), (19, 36, "legacy::vt", true), (37, 52, "legacy::Mine", false)] barriers=[(19, 36, Include)] skipped=false
+[uu_wa3_include] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+#include "ft.inc"
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT uu_wa3_include: pre=true post=true r1:refusals=0,newpins=0 
+[uu_wa3_macro] ---- round 1: refusals=0 new pins=0
+[uu_wa3_macro#r1] stay legacy::ft [S2DeclaredOnly] kept=true
+[uu_wa3_macro#r1] stay legacy::vt [S2DeclaredOnly] kept=true
+[uu_wa3_macro#r1]   own-entity legacy::ft dep=false path=["legacy"] file=h.h
+[uu_wa3_macro#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_wa3_macro#r1]   own-entity legacy::vt dep=false path=["legacy"] file=h.h
+[uu_wa3_macro#r1] h.h block open=133 body=[151,192) close=193 disp=Mixed runs=[(152, 175, 2)] refusals=[]
+[uu_wa3_macro#r1]   fact h.h path=["legacy"] open=133 incl_root=false members=[(152, 163, "legacy::ft", true), (164, 175, "legacy::vt", true), (176, 191, "legacy::Mine", false)] barriers=[(152, 163, MacroExpansion), (164, 175, MacroExpansion)] skipped=false
+[uu_wa3_macro] post-image (zz_post) of h.h:
+#define DECL_FT(n) template <class T> void n(T); extern template void n<int>(int);
+#define DECL_VT(n) template <class T> extern T n;
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+DECL_FT(ft)
+DECL_VT(vt)
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT uu_wa3_macro: pre=true post=true r1:refusals=0,newpins=0 
+[uu_wa3_macro_ro] ---- round 1: refusals=0 new pins=0
+[uu_wa3_macro_ro#r1] stay legacy::ft [S2DeclaredOnly] kept=true
+[uu_wa3_macro_ro#r1]   own-entity legacy::ft dep=false path=["legacy"] file=h.h
+[uu_wa3_macro_ro#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_wa3_macro_ro#r1] h.h block open=17 body=[35,64) close=65 disp=Mixed runs=[(36, 47, 1)] refusals=[]
+[uu_wa3_macro_ro#r1]   fact h.h path=["legacy"] open=17 incl_root=false members=[(36, 47, "legacy::ft", true), (48, 63, "legacy::Mine", false)] barriers=[(36, 47, MacroExpansion)] skipped=false
+[uu_wa3_macro_ro] post-image (zz_post) of h.h:
+#include "mac.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+DECL_FT(ft)
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT uu_wa3_macro_ro: pre=true post=true r1:refusals=0,newpins=0 
+VERDICT uu_friend_class_policy: round 1 FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::Bar (4ad1f88a2058fcc05c1037e4537327724a11b3ffe6f9be7eb3cdff4d5a408526) is not in any members fact
+[uu_elaborated_policy] ---- round 1: refusals=0 new pins=0
+[uu_elaborated_policy#r1] stay legacy::Fwd [S3Policy] kept=true
+[uu_elaborated_policy#r1] stay legacy::take(legacy::Fwd *) [S2DeclaredOnly] kept=true
+[uu_elaborated_policy#r1]   own-entity legacy::Fwd dep=false path=["legacy"] file=h.h
+[uu_elaborated_policy#r1]   own-entity legacy::take(legacy::Fwd *) dep=false path=["legacy"] file=h.h
+[uu_elaborated_policy#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_elaborated_policy#r1] h.h block open=0 body=[18,60) close=61 disp=Mixed runs=[(19, 43, 2)] refusals=[]
+[uu_elaborated_policy#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 43, "legacy::take(legacy::Fwd *)", true), (29, 39, "legacy::Fwd", true), (44, 59, "legacy::Mine", false)] barriers=[] skipped=false
+[uu_elaborated_policy] post-image (zz_post) of h.h:
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+void take(struct Fwd *);
+/*>wrap*/ } namespace acme { 
+
+struct Mine {};
+}
+
+VERDICT uu_elaborated_policy: pre=true post=true r1:refusals=0,newpins=0 
+[uu_mapped_signature_s2] ---- round 1: refusals=0 new pins=0
+[uu_mapped_signature_s2#r1] stay legacy::hash_value(const legacy::Mine &) [S2DeclaredOnly] kept=true
+[uu_mapped_signature_s2#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_s2#r1]   own-entity legacy::hash_value(const legacy::Mine &) dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_s2#r1]   own-entity legacy::Other dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_s2#r1] h.h block open=0 body=[18,83) close=84 disp=Mixed runs=[(35, 65, 1)] refusals=[]
+[uu_mapped_signature_s2#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 34, "legacy::Mine", false), (35, 65, "legacy::hash_value(const legacy::Mine &)", true), (66, 82, "legacy::Other", false)] barriers=[] skipped=false
+[uu_mapped_signature_s2] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine {};
+
+/*wrap<*/ } namespace legacy { 
+void hash_value(const Mine &);
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+[uu_mapped_signature_s2] POST-IMAGE (zz_post) of c.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_s2-97855-50/zz_post/c.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_s2-97855-50/zz_post/h.h:5:23: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    5 | void hash_value(const Mine &);
+      |                       ^~~~
+      |                       acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_s2-97855-50/zz_post/h.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_s2-97855-50/zz_post/c.cpp:2:39: error: no member named 'Mine' in namespace 'legacy'
+    2 | void u() { legacy::hash_value(legacy::Mine{}); }
+      |                               ~~~~~~~~^
+2 errors generated.
+
+VERDICT uu_mapped_signature_s2: pre=true post=false r1:refusals=0,newpins=0 h.h:5:23: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+[uu_mapped_signature_overloads] ---- round 1: refusals=0 new pins=0
+[uu_mapped_signature_overloads#r1] stay legacy::hv(const legacy::Mine2 &) [S2DeclaredOnly, S3Policy] kept=true
+[uu_mapped_signature_overloads#r1] stay legacy::hv(const legacy::Mine &) [S2DeclaredOnly] kept=true
+[uu_mapped_signature_overloads#r1]   own-entity legacy::Mine2 dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_overloads#r1]   own-entity legacy::hv(const legacy::Mine2 &) dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_overloads#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_overloads#r1]   own-entity legacy::hv(const legacy::Mine &) dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_overloads#r1]   own-entity legacy::hv(int) dep=false path=["legacy"] file=h.h
+[uu_mapped_signature_overloads#r1] h.h block open=0 body=[18,122) close=123 disp=Mixed runs=[(52, 98, 2)] refusals=[]
+[uu_mapped_signature_overloads#r1]   fact h.h path=["legacy"] open=0 incl_root=false members=[(19, 34, "legacy::Mine", false), (35, 51, "legacy::Mine2", false), (52, 74, "legacy::hv(const legacy::Mine &)", true), (75, 98, "legacy::hv(const legacy::Mine2 &)", true), (99, 121, "legacy::hv(int)", false)] barriers=[] skipped=false
+[uu_mapped_signature_overloads] post-image (zz_post) of h.h:
+namespace acme {
+struct Mine {};
+struct Mine2 {};
+
+/*wrap<*/ } namespace legacy { 
+void hv(const Mine &);
+void hv(const Mine2 &);
+/*>wrap*/ } namespace acme { 
+
+inline void hv(int) {}
+}
+
+[uu_mapped_signature_overloads] POST-IMAGE (zz_post) of c.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_overloads-97855-51/zz_post/c.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_overloads-97855-51/zz_post/h.h:6:15: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    6 | void hv(const Mine &);
+      |               ^~~~
+      |               acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_overloads-97855-51/zz_post/h.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_overloads-97855-51/zz_post/h.h:7:15: error: unknown type name 'Mine2'; did you mean 'acme::Mine2'?
+    7 | void hv(const Mine2 &);
+      |               ^~~~~
+      |               acme::Mine2
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_overloads-97855-51/zz_post/h.h:3:8: note: 'acme::Mine2' declared here
+    3 | struct Mine2 {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_overloads-97855-51/zz_post/c.cpp:2:31: error: no member named 'Mine' in namespace 'legacy'
+    2 | void u() { legacy::hv(legacy::Mine{}); }
+      |                       ~~~~~~~~^
+3 errors generated.
+
+VERDICT uu_mapped_signature_overloads: pre=true post=false r1:refusals=0,newpins=0 h.h:6:15: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+[uu_mapped_signature_two_files] ---- round 1: refusals=0 new pins=0
+[uu_mapped_signature_two_files#r1] stay legacy::hv(const legacy::Mine &) [S2DeclaredOnly] kept=true
+[uu_mapped_signature_two_files#r1]   own-entity legacy::Mine dep=false path=["legacy"] file=a.h
+[uu_mapped_signature_two_files#r1]   own-entity legacy::hv(const legacy::Mine &) dep=false path=["legacy"] file=a.h
+[uu_mapped_signature_two_files#r1]   own-entity legacy::Other dep=false path=["legacy"] file=b.h
+[uu_mapped_signature_two_files#r1] a.h block open=0 body=[18,58) close=59 disp=Mixed runs=[(35, 57, 1)] refusals=[]
+[uu_mapped_signature_two_files#r1]   fact a.h path=["legacy"] open=0 incl_root=false members=[(19, 34, "legacy::Mine", false), (35, 57, "legacy::hv(const legacy::Mine &)", true)] barriers=[] skipped=false
+[uu_mapped_signature_two_files#r1] b.h block open=15 body=[33,74) close=75 disp=Mixed runs=[(34, 56, 1)] refusals=[]
+[uu_mapped_signature_two_files#r1]   fact b.h path=["legacy"] open=15 incl_root=false members=[(34, 56, "legacy::hv(const legacy::Mine &)", true), (57, 73, "legacy::Other", false)] barriers=[] skipped=false
+[uu_mapped_signature_two_files] post-image (zz_post) of a.h:
+namespace acme {
+struct Mine {};
+
+/*wrap<*/ } namespace legacy { 
+void hv(const Mine &);
+/*>wrap*/ } namespace acme { 
+
+}
+
+[uu_mapped_signature_two_files] post-image (zz_post) of b.h:
+#include "a.h"
+namespace acme {
+
+/*wrap<*/ } namespace legacy { 
+void hv(const Mine &);
+/*>wrap*/ } namespace acme { 
+
+struct Other {};
+}
+
+[uu_mapped_signature_two_files] POST-IMAGE (zz_post) of c.cpp []:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/c.cpp:1:
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/b.h:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/a.h:5:15: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    5 | void hv(const Mine &);
+      |               ^~~~
+      |               acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/a.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine {};
+      |        ^
+In file included from /build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/c.cpp:1:
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/b.h:5:15: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+    5 | void hv(const Mine &);
+      |               ^~~~
+      |               acme::Mine
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/a.h:2:8: note: 'acme::Mine' declared here
+    2 | struct Mine {};
+      |        ^
+/build/slip-helper/zz-175d/slip_refactor/zz_probe_175d.97855.18ec7dfba78ef901/uu_mapped_signature_two_files-97855-52/zz_post/c.cpp:2:31: error: no member named 'Mine' in namespace 'legacy'
+    2 | void u() { legacy::hv(legacy::Mine{}); }
+      |                       ~~~~~~~~^
+3 errors generated.
+
+VERDICT uu_mapped_signature_two_files: pre=true post=false r1:refusals=0,newpins=0 a.h:5:15: error: unknown type name 'Mine'; did you mean 'acme::Mine'?
+ok
+test zzd_q3_order ... [q3_order] stay legacy::P<long> [S7Primary] kept=true
+[q3_order] stay legacy::P<int> [S2DeclaredOnly, S7Primary] kept=true
+[q3_order] stay legacy::P [S7Primary] kept=true
+[q3_order]   own-entity legacy::Q<type-parameter-0-0 *> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::M1 dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::P<int> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::Q dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Q<int> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::M2 dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::P<long> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::Q<type-parameter-0-0 *> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::M1 dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::P<int> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::Q dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Q<int> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::M2 dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::P<long> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::Q dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[q3_order] h.h block open=13 body=[31,112) close=113 disp=Mixed runs=[(32, 63, 1)] refusals=[]
+[q3_order]   fact h.h path=["legacy"] open=13 incl_root=false members=[(32, 63, "legacy::P", true), (64, 95, "legacy::Q", false), (96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[q3_order]   fact h.h path=["legacy"] open=13 incl_root=false members=[(32, 63, "legacy::P", true), (64, 95, "legacy::Q", false), (96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[q3_order]   fact h.h path=["legacy"] open=13 incl_root=false members=[(32, 63, "legacy::P", true), (64, 95, "legacy::Q", false), (96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[q3_order] s1.h block open=28 body=[46,142) close=143 disp=Mixed runs=[(47, 90, 1)] refusals=[]
+[q3_order]   fact s1.h path=["legacy"] open=28 incl_root=false members=[(47, 90, "legacy::P<int>", true), (91, 127, "legacy::Q<type-parameter-0-0 *>", false), (128, 141, "legacy::M1", false)] barriers=[] skipped=false
+[q3_order]   fact s1.h path=["legacy"] open=28 incl_root=false members=[(47, 90, "legacy::P<int>", true), (91, 127, "legacy::Q<type-parameter-0-0 *>", false), (128, 141, "legacy::M1", false)] barriers=[] skipped=false
+[q3_order] s2.h block open=28 body=[46,122) close=123 disp=Mixed runs=[(47, 77, 1)] refusals=[]
+[q3_order]   fact s2.h path=["legacy"] open=28 incl_root=false members=[(47, 77, "legacy::P<long>", true), (78, 107, "legacy::Q<int>", false), (108, 121, "legacy::M2", false)] barriers=[] skipped=false
+[q3_order]   fact s2.h path=["legacy"] open=28 incl_root=false members=[(47, 77, "legacy::P<long>", true), (78, 107, "legacy::Q<int>", false), (108, 121, "legacy::M2", false)] barriers=[] skipped=false
+[q3_order_0] root=79e00c6910e685f09fa8a54af399f07286d1ffd37630a100ef175d856f6411c2 stay=3 steps=3
+[q3_order_1] root=79e00c6910e685f09fa8a54af399f07286d1ffd37630a100ef175d856f6411c2 stay=3 steps=3
+[q3_order_2] root=79e00c6910e685f09fa8a54af399f07286d1ffd37630a100ef175d856f6411c2 stay=3 steps=3
+[q3_order_3] root=79e00c6910e685f09fa8a54af399f07286d1ffd37630a100ef175d856f6411c2 stay=3 steps=3
+VERDICT q3_order: identical=true
+ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.54s
+

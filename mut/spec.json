@@ -1,0 +1,150 @@
+{
+ "MF2q_ownership_quadratic": {
+  "file": "crates/slip_refactor/src/relocate/ownership.rs",
+  "tests": "growth",
+  "edits": [
+   [
+    "            DeclKind::Namespace\n                | DeclKind::Field",
+    "            DeclKind::Field"
+   ],
+   [
+    "        if meta.len() >= needed_keys.len() && !is_spec && !is_guide && !is_internal_unit {",
+    "        if needed_keys.is_empty() && !is_spec && !is_guide && !is_internal_unit {"
+   ],
+   [
+    "            *keyed.entry(e).or_insert_with(|| keys.key(e).ok().map(|k| (k.id(), k.kind)))",
+    "            keys.key(e).ok().map(|k| (k.id(), k.kind))"
+   ]
+  ]
+ },
+ "N_WA1_pass3b_disabled": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "    for (raw_d, ext) in ast.decl_extents.iter() {\n        if !ext.full.lo.is_valid() {",
+    "    for (raw_d, ext) in ast.decl_extents.iter().take(0) {\n        if !ext.full.lo.is_valid() {"
+   ]
+  ]
+ },
+ "N_WA3a_canonical_class_only": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate\n",
+    "            DeclKind::ClassTemplate\n"
+   ]
+  ]
+ },
+ "N_WA4_upward_s7_disabled": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "            if let Some(primaries) = dependent_to_primaries.get(&node) {",
+    "            if let Some(primaries) = dependent_to_primaries.get(&node).filter(|_| false) {"
+   ]
+  ]
+ },
+ "N_WA5_hidden_friend_mapping_disabled": {
+  "file": "crates/slip_refactor/src/relocate/defined.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "        let unit_decl = if is_func && is_hidden_friend(ast, d, e) {",
+    "        let unit_decl = if false && is_func && is_hidden_friend(ast, d, e) {"
+   ]
+  ]
+ },
+ "N_MFB_local_scoping_disabled": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "    if is_internal_linkage(ast, unit_ent) {\n        let (decl_file, _)",
+    "    if false && is_internal_linkage(ast, unit_ent) {\n        let (decl_file, _)"
+   ]
+  ]
+ },
+ "D1_3b_include_branch_off": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "        if is_explicit_inst && !inc_targets.is_empty() {",
+    "        if false && is_explicit_inst && !inc_targets.is_empty() {"
+   ]
+  ]
+ },
+ "D2_wa2_only_mixed": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                    || (views_disagree && disposition != BlockDisposition::AllStayers)",
+    "                    || (views_disagree && disposition == BlockDisposition::Mixed)"
+   ]
+  ]
+ },
+ "D3_primaries_unmapped_dependent": {
+  "file": "crates/slip_refactor/src/relocate/primaries.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "        let dep_ent = namespace_scope_unit(ast, keys, d);",
+    "        let dep_ent = keys.entity(d);"
+   ]
+  ]
+ },
+ "D4_hidden_friend_redecl_check_dropped": {
+  "file": "crates/slip_refactor/src/relocate/defined.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "    ast.redecls_of(e).all(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)",
+    "    ast.redecls_of(e).any(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)"
+   ]
+  ]
+ },
+ "D5_mfa_pins_nested_subtree": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                        .extend(subtree_movers[root].iter().copied());",
+    "                        .extend(subtree_movers[i].iter().copied());"
+   ]
+  ]
+ },
+ "D6_fold_local_s1_raw_key": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,refactor",
+  "edits": [
+   [
+    "                .entry(local_unit_key(raw_key, file))",
+    "                .entry(*raw_key)"
+   ]
+  ]
+ },
+ "D7_3b_macro_ei_contained": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "            let already_covered = if is_explicit_inst && is_macro {",
+    "            let already_covered = if false && is_explicit_inst && is_macro {"
+   ]
+  ]
+ },
+ "D8_include_climb_one_level": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "refactor",
+  "edits": [
+   [
+    "        cur = inc_exp;\n    }\n    out\n}",
+    "        cur = inc_exp;\n        break;\n    }\n    out\n}"
+   ]
+  ]
+ }
+}

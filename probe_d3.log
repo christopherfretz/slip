@@ -1,0 +1,82 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unused imports: `FactBlob` and `StayReason`
+  --> crates/slip_refactor/tests/zz_probe_175d.rs:12:63
+   |
+12 |     BlockDisposition, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FactBlob, MembersFact, MigrateRule,
+   |                                                               ^^^^^^^^
+13 |     OwnershipFact, Policy, StayReason,
+   |                            ^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused imports: `digest_options` and `extract_facts_from_digest`
+  --> crates/slip_refactor/tests/zz_probe_175d.rs:19:56
+   |
+19 | use slip_refactor::relocate::{BlobSink, ObserverFacts, digest_options, extract_facts, extract_facts_from_digest, publish_facts};
+   |                                                        ^^^^^^^^^^^^^^                 ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `key_named` is never used
+   --> crates/slip_refactor/tests/zz_probe_175d.rs:152:8
+    |
+ 72 | impl Fixture {
+    | ------------ method in this implementation
+...
+152 |     fn key_named(&self, target: &str) -> Digest {
+    |        ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `run_case` is never used
+   --> crates/slip_refactor/tests/zz_probe_175d.rs:421:4
+    |
+421 | fn run_case(tag: &str, files: &[(&str, &str)], obs: &[(&str, &[&str])], policy: &str) -> String {
+    |    ^^^^^^^^
+
+warning: `slip_refactor` (test "zz_probe_175d") generated 4 warnings (run `cargo fix --test "zz_probe_175d" -p slip_refactor` to apply 2 suggestions)
+    Finished `test` profile [unoptimized] target(s) in 6.58s
+     Running tests/zz_probe_175d.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175d-31a69993e4f00995)
+
+running 1 test
+test zzd_q3_order ... [q3_order] stay legacy::P<long> [S7Primary] kept=true
+[q3_order] stay legacy::P<int> [S2DeclaredOnly, S7Primary] kept=true
+[q3_order] stay legacy::P [S7Primary] kept=true
+[q3_order]   own-entity legacy::Q<type-parameter-0-0 *> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::M1 dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::P<int> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::Q dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Q<type-parameter-0-0 *> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::M1 dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::P<int> dep=false path=["legacy"] file=s1.h
+[q3_order]   own-entity legacy::Q dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Q<int> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::M2 dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::P<long> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::Q dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Mine dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::P dep=false path=["legacy"] file=h.h
+[q3_order]   own-entity legacy::Q<int> dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::M2 dep=false path=["legacy"] file=s2.h
+[q3_order]   own-entity legacy::P<long> dep=false path=["legacy"] file=s2.h
+[q3_order] h.h block open=13 body=[31,112) close=113 disp=Mixed runs=[(32, 63, 1)] refusals=[]
+[q3_order]   fact h.h path=["legacy"] open=13 incl_root=false members=[(32, 63, "legacy::P", true), (64, 95, "legacy::Q", false), (96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[q3_order]   fact h.h path=["legacy"] open=13 incl_root=false members=[(32, 63, "legacy::P", true), (64, 95, "legacy::Q", false), (96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[q3_order]   fact h.h path=["legacy"] open=13 incl_root=false members=[(32, 63, "legacy::P", true), (64, 95, "legacy::Q", false), (96, 111, "legacy::Mine", false)] barriers=[] skipped=false
+[q3_order] s1.h block open=28 body=[46,142) close=143 disp=Mixed runs=[(47, 90, 1)] refusals=[]
+[q3_order]   fact s1.h path=["legacy"] open=28 incl_root=false members=[(47, 90, "legacy::P<int>", true), (91, 127, "legacy::Q<type-parameter-0-0 *>", false), (128, 141, "legacy::M1", false)] barriers=[] skipped=false
+[q3_order]   fact s1.h path=["legacy"] open=28 incl_root=false members=[(47, 90, "legacy::P<int>", true), (91, 127, "legacy::Q<type-parameter-0-0 *>", false), (128, 141, "legacy::M1", false)] barriers=[] skipped=false
+[q3_order] s2.h block open=28 body=[46,122) close=123 disp=Mixed runs=[(47, 77, 1)] refusals=[]
+[q3_order]   fact s2.h path=["legacy"] open=28 incl_root=false members=[(47, 77, "legacy::P<long>", true), (78, 107, "legacy::Q<int>", false), (108, 121, "legacy::M2", false)] barriers=[] skipped=false
+[q3_order]   fact s2.h path=["legacy"] open=28 incl_root=false members=[(47, 77, "legacy::P<long>", true), (78, 107, "legacy::Q<int>", false), (108, 121, "legacy::M2", false)] barriers=[] skipped=false
+[q3_order_0] root=423116f14c568f841573a214f9119e0b4483635dc42956c721f33bcdea86827b stay=3 steps=3
+[q3_order_1] root=423116f14c568f841573a214f9119e0b4483635dc42956c721f33bcdea86827b stay=3 steps=3
+[q3_order_2] root=423116f14c568f841573a214f9119e0b4483635dc42956c721f33bcdea86827b stay=3 steps=3
+[q3_order_3] root=423116f14c568f841573a214f9119e0b4483635dc42956c721f33bcdea86827b stay=3 steps=3
+VERDICT q3_order: identical=true
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.41s
+

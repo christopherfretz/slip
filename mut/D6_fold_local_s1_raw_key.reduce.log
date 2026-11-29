@@ -1,0 +1,60 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+warning: unused variable: `file`
+   --> crates/slip_reduce/src/fold.rs:780:20
+    |
+780 |     for ((raw_key, file), info) in &local_entities {
+    |                    ^^^^ help: if this is intentional, prefix it with an underscore: `_file`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_reduce` (lib) generated 1 warning (run `cargo fix --lib -p slip_reduce` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.64s
+     Running tests/fold.rs (/build/slip-helper/target-rev-175c/debug/deps/fold-90a73a03f8f66c77)
+
+running 30 tests
+test consulted_negative_lookup_remaps ... ok
+test basis_stale_preprocessing_incomplete ... ok
+test basis_stale_observer_missing ... ok
+test basis_stale_content ... ok
+test fold_fixed_point_cap_fails_closed ... ok
+test basis_digest_stable_under_observer_order ... ok
+test fold_block_refusals_w1_w2_n2_n3 ... ok
+test fold_fixed_point_three_steps ... ok
+test fold_kept_excludes_all_observer_dependency_regardless_of_reasons ... ok
+test fold_mfa_nested_macro_body_refusal_pins_root_movers ... ok
+test fold_mfb_internal_linkage_scoped_by_declaring_file ... FAILED
+test fold_mixed_missing_file_fails_and_run_split_guards ... ok
+test fold_nested_block_kills_o2_o3_o7 ... ok
+test fold_policy_moves_overrides_s2_never_s1 ... ok
+test fold_policy_wildcard_normalised_sig_and_s2_s5_guards ... ok
+test fold_rejects_bad_shards_and_blobs ... ok
+test fold_rejects_blob_not_named_by_content ... ok
+test fold_rejects_observer_with_error_diagnostic ... ok
+test fold_rejects_shard_without_facts_section ... ok
+test fold_s2_class_members_virtual_used_unused_and_incomplete ... ok
+test fold_s6_pins_stay_and_propagate_s7 ... ok
+test fold_sf2_incomplete_is_per_observer_never_pooled ... ok
+test fold_sfa_observer_error_prefers_main_input_over_header_prefix ... ok
+test fold_wa3_unit_unknown_fails_closed_for_owned_stay_key ... ok
+test fold_wa2_disagreeing_views_refuse_include_split_unless_all_stayers ... ok
+test fold_wa4_s7_bidirectional_iff_propagation ... ok
+test observers_to_remap_remaps_wrong_basis_and_all_part_kinds ... ok
+test pluggable_fold_rule_custom_fact_kind ... ok
+test verify_basis_consulted_extra_prior_and_single_open ... ok
+test cost_guide_2400_shards_3000_blobs_and_lazy_part_loading ... ok
+
+failures:
+
+---- fold_mfb_internal_linkage_scoped_by_declaring_file stdout ----
+
+thread 'fold_mfb_internal_linkage_scoped_by_declaring_file' (45363) panicked at crates/slip_reduce/tests/fold.rs:2825:78:
+called `Result::unwrap()` on an `Err` value: UnitUnknown { key: Digest(2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a), name: None }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fold_mfb_internal_linkage_scoped_by_declaring_file
+
+test result: FAILED. 29 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+error: test failed, to rerun pass `-p slip_reduce --test fold`

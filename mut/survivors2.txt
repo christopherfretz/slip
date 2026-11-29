@@ -1,0 +1,5 @@
+baseline exit 0
+D4_hidden_friend_redecl_check_dropped exit 0
+D7_3b_macro_ei_contained exit 0
+D8_include_climb_one_level exit 0
+ALLDONE

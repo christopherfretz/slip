@@ -1,0 +1,71 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 7.81s
+     Running tests/relocate_fold.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_fold-8a877055403e8bbb)
+
+running 37 tests
+test fold_adversarial_w4_variants ... FAILED
+test fold_declared_only ... ok
+test fold_existing_excludes_readonly_dep_entities ... ok
+test facts_blob_written_once ... ok
+test fold_fr3_wa1_all_explicit_instantiation_forms ... FAILED
+test fold_adversarial_w3_variants ... ok
+test fold_fr3_wa3_wa4_all_template_kinds_and_s7_iff ... FAILED
+test fold_existing_two_classes ... ok
+test fold_adversarial_w2_variants ... ok
+test fold_fr3_wa5_hidden_friends_all_shapes ... ok
+test fold_kept_excludes_spec_of_dependency_template_and_readonly_decls ... ok
+test fold_members_disposition_all_stayers ... ok
+test fold_members_all_stayers_with_skipped_group_is_mixed ... ok
+test fold_members_disposition_all_movers ... ok
+test fold_members_out_of_line_dependency_member ... ok
+test fold_members_disposition_mixed ... ok
+test fold_policy_change_no_new_facts ... ok
+test fold_members_nested_stayer ... ok
+test fold_ownership_two_observers ... ok
+test fold_policy_entry_names_nothing ... ok
+test fold_policy_stay ... ok
+test fold_policy_wildcard_and_normalised_signature_cxx ... ok
+test fold_adversarial_w1_variants ... ok
+test fold_adversarial_sf2_and_order_variants ... ok
+test fold_s1_deduction_guide_of_dependency_template ... ok
+test fold_runs_by_file_bytes ... ok
+test fold_s2_class_members_cxx_rules ... ok
+test fold_s7_primary_stays ... ok
+test fold_sf2_cxx_observer_with_errors_fails ... ok
+test mf2_perf_benchmark_std_headers_and_openings ... ignored, MF2 performance benchmark; run in --release with --ignored --nocapture
+test fold_s4_cxx_kills_o2_o3_o5_o6_o7 ... ok
+test fold_w3_unnamed_nested_namespace_and_ro_internal_s1 ... ok
+test fold_w4_class_template_instantiation_units ... ok
+test fold_w2_n3_macro_openings_and_braces ... ok
+test fold_w1_n2_member_level_includes ... ok
+test fold_fr3_wa2_mfb_sfa_multi_observer_shapes ... ok
+test fold_mf2_openings_linear_growth_1600_vs_6400 ... ok
+
+failures:
+
+---- fold_adversarial_w4_variants stdout ----
+
+thread 'fold_adversarial_w4_variants' (11417) panicked at crates/slip_refactor/tests/relocate_fold.rs:2219:51:
+called `Result::unwrap()` on an `Err` value: UnitUnknown { key: Digest(1bbe5418e7c2aaef31f05fd7e75e76a0da7735a503de36ca5aaac533b2071001), name: Some("legacy::MT<int>::g<double>(double)") }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fold_fr3_wa1_all_explicit_instantiation_forms stdout ----
+
+thread 'fold_fr3_wa1_all_explicit_instantiation_forms' (11499) panicked at crates/slip_refactor/tests/relocate_fold.rs:156:55:
+fold succeeds: UnitUnknown { key: Digest(0b1fe131948984b9d17f639fb8e3d34c4d9d9a7f48653e549f4eae11dccb679d), name: None }
+
+---- fold_fr3_wa3_wa4_all_template_kinds_and_s7_iff stdout ----
+
+thread 'fold_fr3_wa3_wa4_all_template_kinds_and_s7_iff' (11517) panicked at crates/slip_refactor/tests/relocate_fold.rs:156:55:
+fold succeeds: UnitUnknown { key: Digest(5d6ff97609733ed46616d9b457aa13b6141596a7b2eeb796e7e6c27bedbb0061), name: None }
+
+
+failures:
+    fold_adversarial_w4_variants
+    fold_fr3_wa1_all_explicit_instantiation_forms
+    fold_fr3_wa3_wa4_all_template_kinds_and_s7_iff
+
+test result: FAILED. 33 passed; 3 failed; 1 ignored; 0 measured; 0 filtered out; finished in 4.17s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_fold`
