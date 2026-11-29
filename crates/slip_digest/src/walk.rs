@@ -269,6 +269,20 @@ pub(crate) struct Walk<'a> {
     /// the unit's state put aside, and nothing in it may take a local
     /// ordinal (`write_ref`).
     pub in_key: u32,
+    /// Above 0, nested template-template-parameter heads are written in key
+    /// form (`templ::template_head`, omitting defaults) even at unit level
+    /// (`own_spelling::write_friend_heads_key`, WP-126 FR2).
+    pub head_key_mode: u32,
+    /// When `Some(base)`, template parameter depths in `templ::head`,
+    /// `templ::template_parm_info`, canonical template-parameter types, and
+    /// profile/ref references are written relative to `base` (WP-126 FR2).
+    pub head_depth_base: Option<u32>,
+    /// While a friend class template's own head is written in key form in
+    /// a stream that keeps its names (`own_spelling::write_friend_heads_key`,
+    /// WP-126 fix round 3): the names its profiles write meet the friend's
+    /// rows of the ledger (`operands::mark_node`), as the unit form's
+    /// expression walk does (`operands::mark`).
+    pub head_claims: bool,
     pub depth: u32,
     /// The levels of statement and expression recursion entered
     /// ([`Walk::enter_node`]).
@@ -418,6 +432,9 @@ pub(crate) struct TypeState {
     left_out: u64,
     type_nesting: u32,
     spelling_off: u32,
+    head_key_mode: u32,
+    head_depth_base: Option<u32>,
+    head_claims: bool,
     abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
 }
 
@@ -485,6 +502,9 @@ impl<'a> Walk<'a> {
             queue: Vec::new(),
             unit: UnitState::default(),
             in_key: 0,
+            head_key_mode: 0,
+            head_depth_base: None,
+            head_claims: false,
             depth: 0,
             node_depth: 0,
             aborts: 0,
@@ -663,6 +683,9 @@ impl<'a> Walk<'a> {
             left_out: self.left_out,
             type_nesting: std::mem::take(&mut self.type_nesting),
             spelling_off: std::mem::take(&mut self.spelling_off),
+            head_key_mode: std::mem::take(&mut self.head_key_mode),
+            head_depth_base: self.head_depth_base.take(),
+            head_claims: std::mem::take(&mut self.head_claims),
             abort_memo: std::mem::take(&mut self.abort_memo),
         }
     }
@@ -672,6 +695,9 @@ impl<'a> Walk<'a> {
         self.left_out = t.left_out;
         self.type_nesting = t.type_nesting;
         self.spelling_off = t.spelling_off;
+        self.head_key_mode = t.head_key_mode;
+        self.head_depth_base = t.head_depth_base;
+        self.head_claims = t.head_claims;
         self.abort_memo = t.abort_memo;
     }
 
