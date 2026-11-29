@@ -375,6 +375,11 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// When `<order>` is indeterminate with
+    /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1),
+    /// the `(subject_path, line, column)` of the skipped group's opener;
+    /// `None` otherwise.
+    pub skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note

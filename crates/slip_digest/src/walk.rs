@@ -932,6 +932,9 @@ pub(crate) fn run_kept<R>(
         }
     }
     written.push(crate::units::order_unit(&mut w));
+    if !w.rules.is_empty() {
+        w.init_inclusions();
+    }
     crate::units::apply_taints(&w, &mut written);
     crate::units::view_units(&mut w, &mut written);
     let collisions = crate::units::mark_collisions(&mut written)
@@ -994,6 +997,7 @@ pub(crate) fn run_kept<R>(
         fixed,
         rebuilt,
         existing_use,
+        skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
     };
     f(&mut w, &written, output)
 }

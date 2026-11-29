@@ -1,6 +1,8 @@
 # WP-180 (closed WP-146 S17 limit): the owned header entered directly first;
 # dep.h's #include skipped by #pragma once still makes user_types.h read-only,
-# matching s17-through-first.
+# matching s17-through-first. WP-180 FR1 W1 (interim fail-closed): user_types.h
+# has a skipped #else group under #ifdef POST, tainting <order>.
+indeterminate <order>
 fixed T old::consume(fresh::UserData *)
 fixed M fresh::UserData
 removed user1(old::UserData *)

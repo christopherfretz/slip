@@ -319,48 +319,63 @@ is a **dependency entity** if
   owned or rebuilt, entered through an include chain that passes
   through a read-only file (a file that includes it, or one further
   up, is read-only by its own path) is read-only for that inclusion in
-  that translation unit, whatever the run's files say of it. A
-  **skipped** inclusion counts as an inclusion for this purpose
-  (WP-180, from Kiln's preprocessing record inclusions table): in a
-  translation unit, a file `F` has a **read-only inclusion** if (a) a
-  file that is read-only by its own path or entered through a
-  read-only include chain holds an inclusion directive (`#include`,
-  `#include_next`, `#import`, or header-unit `import`) that resolves
-  to `F` — whether that directive entered `F` or was skipped
+  that translation unit, whatever the run's files say of it. An
+  entered inclusion whose body was read affects only that inclusion: an
+  unguarded owned file included in a dependency namespace by a
+  read-only header and separately in an owned namespace by an owned
+  file stays read-only in the first inclusion and owned in the second
+  (`tests/rules/owned/skipped-xmacro-per-inclusion`). A **skipped**
+  inclusion counts as an inclusion for this purpose (WP-180, from
+  Kiln's preprocessing record inclusions table): in a translation unit,
+  a non-read-only file `F` is **tainted** read-only if (a) a file that
+  is read-only by its own path or entered through a read-only include
+  chain holds an inclusion directive (`#include`, `#include_next`,
+  `#import`, or header-unit `import`) resolving to `F` that was skipped
   (`SkippedOnce`, `SkippedGuard`, `Imported`, `AfterDepthLimit`) — or
-  (b) **transitively**, a file `X` that has a read-only inclusion holds
-  an inclusion directive (entered or skipped) that resolves to `F`.
-  Every entity declared in a file `F` that has a read-only inclusion in
-  that translation unit is a dependency entity there, exactly as if the
-  read-only inclusion had been the one entered (this also covers a
-  header with a non-MI-optimized include guard such as
-  `#ifndef ... #else ... #endif`, where Kiln enters the second
-  inclusion and skips its body). A skipped inclusion in an owned chain
-  changes nothing. A rebuilt file on a clear chain passes nothing on:
-  `rebuilt → owned` (entered or skipped) is owned, while
-  `rebuilt → read-only → owned` and `read-only → rebuilt` (entered or
-  skipped) are read-only and propagate transitively. If the inclusion
-  record is absent or incomplete (`TRUNCATED` or `LOC_SPACE_EXHAUSTED`)
-  under per-file ownership, or if any inclusion directive in a
-  read-only chain or in the transitive closure resolves to no file or
-  to a file that was never entered in that translation unit, the walk
-  fails closed: every file answers read-only (never owned by default)
-  and the `<order>` unit is marked indeterminate
-  (`owned/unmatched-skipped-inclusion`, `owned/incomplete-inclusions`,
-  `owned/no-inclusions`). *Limit*: where a skipped file's declarations
-  cannot be known in the translation unit that skipped it (for example,
-  a macro-conditional branch that was not taken on the first entry, or
-  a guard macro defined before any entry so the file body was never
-  parsed), the walk does not parse the file a second time; only the
-  declarations present in the translation unit's AST are read. The
-  dependency was compiled against what it includes, so its binary bakes
-  in the types, typedefs, exception types and RTTI of an owned header it
-  includes: moving them breaks it
+  an `Entered` inclusion of `F` whose body was not read (a header with
+  a non-MI-optimized include guard such as `#if !defined(G) &&
+  !defined(H)` entered a second time with its body skipped) — or (b)
+  **transitively**, a tainted file `X` holds an inclusion directive
+  (entered or skipped) resolving to `F`. Every declaration in a tainted
+  file `F` (and any name token spelled in `F`) is read as lying in a
+  read-only file in that translation unit, exactly as if the read-only
+  inclusion had been the one entered; `Fixed.through` and WP-118's
+  `cutters` hints name the first read-only file that cut the chain. A
+  skipped inclusion in an owned chain changes nothing. A rebuilt file
+  on a clear chain passes nothing on (`rebuilt → owned` entered or
+  skipped stays owned, and `rebuilt.relied` lists that rebuilt entry
+  whenever a mapped entity or namespace reference relies on the skipped
+  row not seeding a taint), while `rebuilt → read-only → owned` and
+  `read-only → rebuilt` (entered or skipped) are read-only and
+  propagate transitively. If the inclusion record is absent or
+  incomplete (`TRUNCATED` or `LOC_SPACE_EXHAUSTED`) under per-file
+  ownership, or if any seeded read-only inclusion or any inclusion in
+  the transitive closure resolves to no file or to a file that was
+  never entered in that translation unit, the walk fails closed: every
+  file answers read-only (never owned by default) and the `<order>`
+  unit is marked indeterminate (`owned/unmatched-skipped-inclusion`,
+  `owned/incomplete-inclusions`, `owned/no-inclusions`). *Interim
+  fail-closed rule for conditional inclusions in tainted files* (WP-180
+  fix round 1, §9.2): if any tainted file's entered instance (whose
+  body was read) has any skipped conditional group (`NotTaken` or
+  `NotEvaluated` in `PpRecord::conds()`), `<order>` is marked
+  indeterminate with cause `ownership/skipped-group-in-tainted-file`
+  (naming `file:line` of the group's opener), without scanning bytes;
+  once Kiln records inclusion directives inside skipped groups, a later
+  package narrows this to groups that contain one
+  (`tests/rules/owned/skipped-group-in-tainted-file`). *Limit*: where a
+  skipped file's declarations cannot be known in the translation unit
+  that skipped it (for example, a guard macro defined before any entry
+  so the file body was never parsed), the walk does not parse the file
+  a second time; only the declarations present in the translation
+  unit's AST are read. The dependency was compiled against what it
+  includes, so its binary bakes in the types, typedefs, exception types
+  and RTTI of an owned header it includes: moving them breaks it
   (`tests/rules/owned/dependency-built-against-owned-*`,
   `tests/rules/owned/skipped-*`). Kiln has one buffer per file and one
   location range per inclusion, so each inclusion is decided on its own
-  (subject to the read-only-inclusion closure above); an includer that
-  is no file (the command line) does not make a file read-only. An
+  (subject to the skipped-inclusion taint closure above); an includer
+  that is no file (the command line) does not make a file read-only. An
   owned file that includes a read-only one stays owned;
 - or it is a specialisation of a template, implicit, explicit or
   partial, or a deduction guide made from a template's constructors, and
@@ -520,10 +535,13 @@ a file entered directly first was later `#include`d by a read-only file
 and skipped by its include guard or `#pragma once` — was closed per
 translation unit by WP-180 (`spec/landed/verify/WP-180.md`) using
 Kiln's preprocessing record inclusions table (`SkippedOnce`,
-`SkippedGuard`, and the transitive closure above); both former pending
+`SkippedGuard`, body-not-read non-MI-guard re-entries, and the
+transitive closure above), with the interim fail-closed check on
+skipped conditional groups in tainted files (§9.2); both former pending
 cases (`dependency-built-against-owned-eh-direct-first`,
-`dependency-built-against-owned-type-direct-first`) now match their
-`-through-dependency-first` pairs.
+`dependency-built-against-owned-type-direct-first`) now produce
+findings matching their `-through-dependency-first` pairs (plus
+interim `indeterminate <order>` on their `#ifdef POST` skipped group).
 
 - **Two observers.** As above: the owned declaration and the
   dependency's are never in one translation unit
@@ -3318,6 +3336,25 @@ observer that has the entity reached it through the rule, or no observer
 has it at all. In an observer that has the entity both ways the two
 collide and both are indeterminate (§2.1), so that case was already a
 finding; the count catches the observer that has only the old one.
+
+**Interim fail-closed guard on skipped conditional groups in tainted
+files** (WP-180 fix round 1, §2.1). When a non-read-only file `X` is
+tainted by a skipped (or body-not-read) read-only inclusion, the
+transitive closure can only follow inclusion rows recorded when `X` was
+entered. At Kiln pin `040bc36bf`, Kiln's preprocessing record records
+every skipped conditional group (`PpRecord::conds()`, outcomes
+`NotTaken` and `NotEvaluated`) but not non-conditional directives inside
+a skipped group (`kiln/spec/pp.md`), so a macro defined at the
+read-only site could have activated an `#include` inside a group `X`'s
+owned entry skipped (`tests/rules/owned/skipped-group-in-tainted-file`).
+Rather than scanning source bytes or leaving a wrong-accept hole open,
+the walk fails closed: if any tainted file's entered instance (whose
+body was read) has any skipped conditional group, `<order>` is marked
+indeterminate with cause `ownership/skipped-group-in-tainted-file` and
+the opener's `file:line`. The hole is closed by failing closed, not
+listed among the open holes of §2.1; once Kiln records inclusion
+directives inside skipped groups, a later package narrows this check to
+skipped groups that contain one.
 
 **A stated limit: TU-local entities of one name** (WP-111 review F3).
 Two translation units may each have their own entity of one name and

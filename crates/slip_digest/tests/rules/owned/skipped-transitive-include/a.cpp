@@ -1,3 +1,4 @@
+#define NS legacy
 #include "z.h"
 #include "x.h"
 #include "dep.h"

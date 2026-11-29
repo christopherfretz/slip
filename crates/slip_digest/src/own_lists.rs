@@ -306,8 +306,9 @@ fn place(w: &Walk<'_>, d: Option<DeclId>) -> (Vec<u8>, u64, u64) {
 }
 
 /// When `d`'s expansion location lies in a file that is not read-only by its
-/// own path and was entered through a read-only include chain, the subject
-/// path of the first read-only file on that chain; empty otherwise.
+/// own path and was entered through a read-only include chain or tainted by a
+/// skipped read-only inclusion (WP-180 S2), the subject path of the first
+/// read-only file that cut the chain; empty otherwise.
 fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
     let Some(d) = d else { return Vec::new() };
     let exp = w.sm.expansion_loc(w.ast.decls.get(d).loc());
@@ -325,6 +326,9 @@ fn through_file(w: &mut Walk<'_>, d: Option<DeclId>) -> Vec<u8> {
         }
         at = w.sm.include_loc(at);
         steps += 1;
+    }
+    if let Some(cutter) = w.skipped_cutter(file) {
+        return (w.subject_path)(cutter);
     }
     Vec::new()
 }

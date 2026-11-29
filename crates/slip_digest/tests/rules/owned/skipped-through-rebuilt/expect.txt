@@ -1,4 +1,6 @@
-# WP-180 Decision 4: gen.inc is rebuilt and passes nothing on, even when its
-# #include "own.h" is skipped. Equal, and made agrees with the walk.
+# WP-180 Decision 4 + FR1 S1: gen.inc is declared rebuilt, which is why its
+# skipped #include "own.h" does not seed a read-only taint; equal, made agrees
+# with the walk, and `relied` lists gen.inc.
 use 1 via 1 direct 0
+relied gen.inc
 made acme::RebuiltKeptOwned

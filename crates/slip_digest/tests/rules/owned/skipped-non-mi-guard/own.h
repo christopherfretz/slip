@@ -1,10 +1,4 @@
-#ifndef OWN_NON_MI_H
+#if !defined(OWN_NON_MI_H) && !defined(OWN_NON_MI_ALT)
 #define OWN_NON_MI_H
-#ifdef POST
-namespace acme { struct NonMiGuarded { int v; }; }
-#else
-namespace legacy { struct NonMiGuarded { int v; }; }
-#endif
-#else
-/* non-MI-optimized guard: Kiln enters on the second include and skips the body */
+namespace NS { struct NonMiGuarded { int v; }; }
 #endif

@@ -1,4 +1,4 @@
-#define POST 1
+#define NS acme
 #include "own.h"
 #include "gen.inc"
 #include "dep.h"

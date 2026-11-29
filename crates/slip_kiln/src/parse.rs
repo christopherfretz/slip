@@ -405,12 +405,8 @@ impl<'r> Unit<'r> {
     /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
     /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
     /// parse); `None` when the preprocessing record was not requested.
-    pub fn inclusions(&self) -> Option<crate::inclusions::Inclusions> {
-        if let Some(rec) = self.pp_record {
-            Some(crate::inclusions::Inclusions::from_record(rec, self.main_file))
-        } else {
-            self.inclusions.cloned()
-        }
+    pub fn inclusions(&self) -> Option<&'r crate::inclusions::Inclusions> {
+        self.inclusions
     }
 
     /// What header search looked at ([`Lookups`]), when
@@ -682,12 +678,16 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
+        let inclusions = fe
+            .pp
+            .record()
+            .map(|rec| crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.main_file));
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
             oven: fe.oven,
             pp_record: fe.pp.record(),
-            inclusions: None,
+            inclusions: inclusions.as_ref(),
             lookups: lookups.as_ref(),
             interner: fe.interner,
             lex: *fe.pp.lex_options(),

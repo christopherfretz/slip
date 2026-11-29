@@ -1,6 +1,9 @@
 # WP-180: user_types.h is entered directly first, then dep.h's #include
 # of it is skipped by #pragma once; the skipped read-only inclusion still
 # makes user_types.h read-only, matching type-through-dependency-first.
+# WP-180 FR1 W1 (interim fail-closed): user_types.h has a skipped #else group
+# under #ifdef POST, tainting <order>.
+indeterminate <order>
 changed legacy_cfg::data_t
 added acme
 added acme::UserData

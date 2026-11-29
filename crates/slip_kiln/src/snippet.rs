@@ -1408,10 +1408,7 @@ fn front_end(
         let (tu, pp) =
             parse_preprocessed(pp, Arc::clone(&interner), &engine, target, &popts, limits);
         let lex = *pp.lex_options();
-        let inclusions = pp
-            .record()
-            .map(|r| crate::inclusions::Inclusions::from_record(r, Some(main_file)))
-            .unwrap_or_default();
+        let inclusions = extract_inclusions(pp.record(), &sm, main_file)?;
         drop(pp);
         engine.flush();
         (tu, lex, inclusions, engine.error_count(), engine.warning_count())
@@ -1431,6 +1428,20 @@ fn front_end(
         lex,
         inclusions,
     })
+}
+
+/// Extracts the snippet's inclusion table from the preprocessor's record,
+/// failing closed (`Err`) if no record was kept rather than returning an empty
+/// table (WP-180 fix round 1, N2).
+fn extract_inclusions(
+    record: Option<&kiln_pp::PpRecord>,
+    sm: &SourceManager,
+    main_file: FileId,
+) -> Result<crate::inclusions::Inclusions, String> {
+    match record {
+        Some(r) => Ok(crate::inclusions::Inclusions::from_record(r, sm, Some(main_file))),
+        None => Err("the preprocessor recorded no preprocessing record".to_owned()),
+    }
 }
 
 /// `#if`'s integer model for the target (`Job::configure_preprocessor`).
@@ -2031,5 +2042,16 @@ mod tests {
         })
         .expect("snippet::parse");
         assert_eq!((flag, any_fact, errors), (false, false, 0));
+    }
+
+    // WP-180 fix round 1 (N2): missing preprocessing record fails closed
+    // instead of returning an empty `Inclusions` table.
+    #[test]
+    fn wp180_missing_pp_record_fails_closed() {
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", String::new()).unwrap();
+        let err = extract_inclusions(None, &sm, main)
+            .expect_err("missing pp_record must fail closed, not return default");
+        assert!(err.contains("preprocessing record"), "{err}");
     }
 }

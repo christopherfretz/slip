@@ -103,9 +103,8 @@ pub fn with_input<R>(
         }
         Vec::new()
     };
-    let inclusions = unit.inclusions();
     let input =
-        Input { ast: unit.ast(), sm, subject_path: &subject_path, inclusions: inclusions.as_ref() };
+        Input { ast: unit.ast(), sm, subject_path: &subject_path, inclusions: unit.inclusions() };
     let value = f(&input);
     match not_an_input.into_inner() {
         Some(e) => Err(e),

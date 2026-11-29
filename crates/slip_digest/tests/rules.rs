@@ -2548,16 +2548,10 @@ fn skipped_unmatched_indeterminate() {
     use slip_kiln::snippet::{Snippet, parse};
     use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
 
-    let own_h = "#pragma once\n\
-                 #ifdef POST\n\
-                 namespace acme { struct Thing { int v; }; }\n\
-                 #else\n\
-                 namespace legacy { struct Thing { int v; }; }\n\
-                 #endif\n";
+    let own_h = "#pragma once\nnamespace NS { struct Thing { int v; }; }\n";
     let dep_h = "#include \"own.h\"\nnamespace dep_ns { void keep(); }\n";
-    let pre_src =
-        "#include \"own.h\"\n#include \"dep.h\"\nint u(legacy::Thing* p) { return p->v; }\n";
-    let post_src = "#define POST 1\n#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Thing* p) { return p->v; }\n";
+    let pre_src = "#define NS legacy\n#include \"own.h\"\n#include \"dep.h\"\nint u(legacy::Thing* p) { return p->v; }\n";
+    let post_src = "#define NS acme\n#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Thing* p) { return p->v; }\n";
 
     let rule = Rule {
         parent: Parent::Root,
@@ -2965,4 +2959,238 @@ fn wp180_symlink_and_path_spelling_match() {
             out.fixed
         );
     }
+}
+
+/// WP-180 FR1 W1 (interim fail-closed): a tainted file whose entered instance
+/// has any skipped conditional group makes `<order>` indeterminate with cause
+/// `ownership/skipped-group-in-tainted-file` and records the opener's
+/// `file:line`.
+#[test]
+fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
+    use slip_kiln::snippet::{Snippet, parse};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    let x_h = "#pragma once\n#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n";
+    let y_h = "#pragma once\nnamespace acme { struct CondY { int v; }; }\n";
+    let dep_h = "#define DEP_WANTS_Y 1\n#include \"x.h\"\n";
+    let main_cpp = "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::CondY* p) { return p->v; }\n";
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let files = [("main.cpp", main_cpp), ("x.h", x_h), ("y.h", y_h), ("dep.h", dep_h)];
+            let snip = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse(&snip, |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                let opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                };
+                let out = slip_digest::digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &opts,
+                );
+                let cause = out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c);
+                assert_eq!(
+                    cause,
+                    Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file")),
+                    "W1 must taint <order> with skipped-group-in-tainted-file; causes={:?}",
+                    out.causes
+                );
+                assert_eq!(
+                    out.skipped_group_opener,
+                    Some((b"/case/x.h".to_vec(), 2, 1)),
+                    "W1 must record file:line of the skipped group's opener"
+                );
+            })
+            .expect("snippet parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 FR1 M1 (`zz_p13`): an `Entered` inclusion whose body was read does
+/// not seed a file-wide taint; owned `funcs.def` included in `dep_ns` by
+/// read-only `dep.h` and in `acme` by `main.cpp` stays `made` in both orders.
+#[test]
+fn wp180_m1_zz_p13_xmacro_both_orders() {
+    use slip_kiln::snippet::{Snippet, parse};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    let funcs_def = "void inc_fn();\n";
+    let dep_h = "namespace dep_ns {\n#include \"funcs.def\"\n}\n";
+    let cases = [
+        (
+            "dep-first",
+            "#include \"dep.h\"\nnamespace acme {\n#include \"funcs.def\"\n}\nvoid u() { dep_ns::inc_fn(); acme::inc_fn(); }\n",
+        ),
+        (
+            "owned-first",
+            "namespace acme {\n#include \"funcs.def\"\n}\n#include \"dep.h\"\nvoid u() { dep_ns::inc_fn(); acme::inc_fn(); }\n",
+        ),
+    ];
+
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            for (label, main_cpp) in cases {
+                let files = [("main.cpp", main_cpp), ("funcs.def", funcs_def), ("dep.h", dep_h)];
+                let snip =
+                    Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+                parse(&snip, |p| {
+                    let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                        let n = p.sm.file_name(f);
+                        if n.starts_with('<') {
+                            Vec::new()
+                        } else {
+                            format!("/case/{n}").into_bytes()
+                        }
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                    let opts = Options {
+                        rules: &table,
+                        read_only: ReadOnly::files(&ro),
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: true,
+                    };
+                    let out = slip_digest::digest(
+                        &Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &subj,
+                            inclusions: Some(p.inclusions()),
+                        },
+                        &opts,
+                    );
+                    assert!(
+                        !out.causes.iter().any(|(k, _)| *k == order_key),
+                        "{label}: <order> must be determinate: {:?}",
+                        out.causes
+                    );
+                    assert!(
+                        out.made.iter().any(|m| m.name == "acme::inc_fn()"),
+                        "{label}: acme::inc_fn() must be made: {:?}",
+                        out.made
+                    );
+                    assert!(
+                        out.fixed.is_empty(),
+                        "{label}: fixed must be empty (dep_ns::inc_fn is untouched): {:?}",
+                        out.fixed
+                    );
+                })
+                .expect("snippet parses");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 FR1 S2: `Fixed.through` names the read-only dependency cutter for
+/// skip-tainted files — direct skip, transitive 2+ levels (`zz_p03`), and
+/// through an owned intermediate (`m11`).
+#[test]
+fn wp180_s2_fixed_through_skip_tainted() {
+    let want = |name: &str, file: &str, through: &str| {
+        vec![(name.to_owned(), file.to_owned(), through.to_owned())]
+    };
+
+    // 1. Direct skip: main.cpp enters own/h.h, then dep/r1.h skips own/h.h.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "#pragma once\nnamespace fresh { int f(int); }\n"),
+                ("dep/r1.h", "#include \"../own/h.h\"\n"),
+                ("main.cpp", "#include \"own/h.h\"\n#include \"dep/r1.h\"\nint a = fresh::f(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+
+    // 2. Transitive 2+ levels deep (zz_p03): dep/r1.h skips own/l1.h -> own/l2.h -> own/l3.h.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/l3.h", "#pragma once\nnamespace fresh { int deep(int); }\n"),
+                ("own/l2.h", "#pragma once\n#include \"l3.h\"\n"),
+                ("own/l1.h", "#pragma once\n#include \"l2.h\"\n"),
+                ("dep/r1.h", "#include \"../own/l1.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/l1.h\"\n#include \"dep/r1.h\"\nint a = fresh::deep(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::deep(int)", "own/l3.h", "dep/r1.h"),
+    );
+
+    // 3. Through an owned intermediate (m11): dep/r1.h -> own/mid.h -> skipped own/h.h.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "#pragma once\nnamespace fresh { int via_mid(int); }\n"),
+                ("own/mid.h", "#include \"h.h\"\n"),
+                ("dep/r1.h", "#include \"../own/mid.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/h.h\"\n#include \"dep/r1.h\"\nint a = fresh::via_mid(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::via_mid(int)", "own/h.h", "dep/r1.h"),
+    );
 }
