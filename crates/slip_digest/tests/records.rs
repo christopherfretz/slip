@@ -352,12 +352,12 @@ fn wp144_record_local_no_buffer_and_empty_path_clears_files() {
                     Some(s) => s.as_bytes().to_vec(),
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let recs = common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             records(&input, &RuleTable::empty(), slip_digest::ReadOnly::NO_FILE, &[], &[])
         });
         (recs, p.errors)
