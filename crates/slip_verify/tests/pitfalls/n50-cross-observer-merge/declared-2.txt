@@ -1,0 +1,2 @@
+relocate legacy => :: acme
+relocate legacy::g(int) => acme :: g2
