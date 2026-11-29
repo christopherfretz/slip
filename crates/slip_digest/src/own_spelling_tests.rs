@@ -874,3 +874,109 @@ fn friend_form_resolved_raises_left_out_off_unit_level() {
     check("template<class T> void h(T); struct S { friend void h<int>(int); };\n", 1);
     check("namespace n { void f(); } struct S { friend void n::f(); };\n", 0);
 }
+
+/// WP-126 FR2 (SF1): in the resolved branch (`!DEPENDENT`, `FriendTarget::Decl`),
+/// `FriendFormFlags::EVERY_SPEC` is unexpected and emits
+/// `Cause::Unaccounted("FriendFormFlags/every-spec-resolved")`.
+#[test]
+fn friend_form_every_spec_resolved_is_indeterminate() {
+    use slip_kiln::kiln::ast::Ast;
+    use slip_kiln::kiln::ast::QualType;
+    use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+    use slip_kiln::kiln::ast::decl::{FnSpec, FriendTarget, TagKind};
+    use slip_kiln::kiln::ast::friend_form::{FriendForm, FriendFormFlags, FriendFormKind};
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use slip_kiln::kiln::source::symbol::Interner;
+    use slip_kiln::kiln::source::{Loc, SourceManager};
+    use std::sync::Arc;
+
+    let interner = Arc::new(Interner::new());
+    let mut types = TypeContext::new(TargetTypes::default());
+    let fn_ty = types.function(QualType::VOID, &[], FuncInfo::default(), ExcSpec::None);
+    let mut ast = Ast::new(Arc::clone(&interner), types);
+    let tu = ast.tu;
+    let s_name = interner.intern("S");
+    let f_name = interner.intern("f");
+    let (fd, target) = {
+        let mut b = AstBuilder::new(&mut ast);
+        let rec = b.record(
+            DeclHead::new(tu, DeclName::ident(s_name), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let f_decl = b.function(
+            DeclHead::new(tu, DeclName::ident(f_name), Loc::INVALID),
+            DeclKind::Function,
+            fn_ty,
+            FnSpec::default(),
+            None,
+        );
+        let target = FriendTarget::Decl(f_decl);
+        let fd = b.friend(rec, Loc::INVALID, target);
+        (fd, target)
+    };
+    let mut row = FriendForm::new(FriendFormKind::Function, DeclName::ident(f_name), Loc::INVALID);
+    row.flags = FriendFormFlags::EVERY_SPEC;
+    ast.decls.set_friend_form(fd, row).expect("set friend form");
+
+    let sm = SourceManager::new();
+    let path = |_| Vec::new();
+    let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+    let rules = RuleTable::empty();
+    let mut w = Walk::new(&input, &rules);
+    let mut s = Stream::new();
+    super::friend_name(&mut w, &mut s, fd, target);
+    assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendFormFlags/every-spec-resolved")));
+}
+
+/// WP-126 FR2 (SF2): Kiln never sets `FriendForm::requires` on a `Class` row;
+/// a `Class` row carrying `requires` emits
+/// `Cause::Unaccounted("FriendForm/class-requires")`.
+#[test]
+fn friend_form_class_requires_is_indeterminate() {
+    use slip_kiln::kiln::ast::Ast;
+    use slip_kiln::kiln::ast::builder::{AstBuilder, DeclHead};
+    use slip_kiln::kiln::ast::decl::{FriendTarget, TagKind};
+    use slip_kiln::kiln::ast::friend_form::{FriendForm, FriendFormKind};
+    use slip_kiln::kiln::ast::names::DeclName;
+    use slip_kiln::kiln::ast::types::{TargetTypes, TypeContext};
+    use slip_kiln::kiln::source::symbol::Interner;
+    use slip_kiln::kiln::source::{Loc, SourceManager};
+    use std::sync::Arc;
+
+    let interner = Arc::new(Interner::new());
+    let types = TypeContext::new(TargetTypes::default());
+    let mut ast = Ast::new(Arc::clone(&interner), types);
+    let tu = ast.tu;
+    let s_name = interner.intern("S");
+    let x_name = interner.intern("X");
+    let (fd, target) = {
+        let mut b = AstBuilder::new(&mut ast);
+        let rec = b.record(
+            DeclHead::new(tu, DeclName::ident(s_name), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let x_decl = b.record(
+            DeclHead::new(tu, DeclName::ident(x_name), Loc::INVALID),
+            TagKind::Struct,
+            None,
+        );
+        let target = FriendTarget::Decl(x_decl);
+        let fd = b.friend(rec, Loc::INVALID, target);
+        (fd, target)
+    };
+    let mut row = FriendForm::new(FriendFormKind::Class, DeclName::ident(x_name), Loc::INVALID);
+    row.requires = Some(ExprId::new(1));
+    ast.decls.set_friend_form(fd, row).expect("set friend form");
+
+    let sm = SourceManager::new();
+    let path = |_| Vec::new();
+    let input = Input { ast: &ast, sm: &sm, subject_path: &path };
+    let rules = RuleTable::empty();
+    let mut w = Walk::new(&input, &rules);
+    let mut s = Stream::new();
+    super::friend_name(&mut w, &mut s, fd, target);
+    assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendForm/class-requires")));
+}

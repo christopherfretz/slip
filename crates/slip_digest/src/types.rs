@@ -99,24 +99,27 @@ impl Walk<'_> {
         }
         let c = self.ast.types.canonical(q);
         let raw = c.to_raw();
-        let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
-        if let Some(&t) = memo.get(&raw) {
-            self.left_out += u64::from(t.spelling);
-            return t;
-        }
         let unit_key = u64::from(raw) | (u64::from(no_exc) << 32);
-        if let Some(&t) = self.unit.types.get(&unit_key) {
-            self.unit.local_uses += 1;
-            self.left_out += u64::from(t.spelling);
-            return t;
-        }
-        if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc)) {
-            // Computed below a limit hit within this outermost call: the
-            // same result, the same hit (F4).
-            self.aborts += 1;
-            self.unit.local_uses += u64::from(local);
-            self.left_out += u64::from(t.spelling);
-            return t;
+        let use_memo = self.head_depth_base.is_none();
+        if use_memo {
+            let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
+            if let Some(&t) = memo.get(&raw) {
+                self.left_out += u64::from(t.spelling);
+                return t;
+            }
+            if let Some(&t) = self.unit.types.get(&unit_key) {
+                self.unit.local_uses += 1;
+                self.left_out += u64::from(t.spelling);
+                return t;
+            }
+            if let Some(&(t, local)) = self.abort_memo.get(&(raw, no_exc)) {
+                // Computed below a limit hit within this outermost call: the
+                // same result, the same hit (F4).
+                self.aborts += 1;
+                self.unit.local_uses += u64::from(local);
+                self.left_out += u64::from(t.spelling);
+                return t;
+            }
         }
         if !self.enter() {
             return TypeRef { digest: Digest([0; 32]), cause: Some(TOO_DEEP), spelling: false };
@@ -145,16 +148,18 @@ impl Walk<'_> {
         let h = self.hashed(h);
         let t = TypeRef { digest: h.digest, cause: h.cause, spelling: self.left_out != left_out };
         let local = self.unit.local_uses != uses || self.local.self_rooted != rooted;
-        if self.aborts == aborts {
-            if local {
-                self.unit.types.insert(unit_key, t);
-            } else if no_exc {
-                self.type_memo_no_exc.insert(raw, t);
-            } else {
-                self.type_memo.insert(raw, t);
+        if use_memo {
+            if self.aborts == aborts {
+                if local {
+                    self.unit.types.insert(unit_key, t);
+                } else if no_exc {
+                    self.type_memo_no_exc.insert(raw, t);
+                } else {
+                    self.type_memo.insert(raw, t);
+                }
+            } else if self.type_nesting > 0 {
+                self.abort_memo.insert((raw, no_exc), (t, local));
             }
-        } else if self.type_nesting > 0 {
-            self.abort_memo.insert((raw, no_exc), (t, local));
         }
         if self.type_nesting == 0 {
             self.abort_memo.clear();
@@ -411,10 +416,9 @@ impl Walk<'_> {
                     .indeterminate(sugar("TypeView/TemplateTypeParm"));
             }
             TypeView::CanonTemplateTypeParm { depth, index, pack } => {
-                s.tag(type_view::CANON_TEMPLATE_TYPE_PARM)
-                    .uv(u64::from(depth))
-                    .uv(u64::from(index))
-                    .bool(pack);
+                s.tag(type_view::CANON_TEMPLATE_TYPE_PARM);
+                crate::templ::write_head_depth(self, s, depth);
+                s.uv(u64::from(index)).bool(pack);
             }
             TypeView::SubstTemplateTypeParm {
                 replacement: _,
@@ -765,7 +769,8 @@ impl Walk<'_> {
                 s.indeterminate(sugar("TemplateName/TemplateTemplateParm"));
             }
             TemplateName::CanonTemplateTemplateParm { depth, index, pack } => {
-                s.uv(u64::from(depth)).uv(u64::from(index)).bool(pack);
+                crate::templ::write_head_depth(self, s, depth);
+                s.uv(u64::from(index)).bool(pack);
             }
             TemplateName::SubstTemplateTemplateParm { replacement: _, associated: _, index: _ } => {
                 s.indeterminate(sugar("TemplateName/SubstTemplateTemplateParm"));

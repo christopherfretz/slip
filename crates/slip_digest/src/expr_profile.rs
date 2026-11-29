@@ -245,10 +245,14 @@ fn decl_words(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             };
             let (depth, index, pack) = (p.depth, p.index, p.pack);
             if node.kind() == DeclKind::NonTypeTemplateParm {
-                s.uv(D_NTTP).uv(u64::from(depth)).uv(u64::from(index)).bool(pack);
+                s.uv(D_NTTP);
+                crate::templ::write_head_depth(w, s, u32::from(depth));
+                s.uv(u64::from(index)).bool(pack);
                 nttp_type(w, s, node.ty());
             } else {
-                s.uv(D_TEMPLATE_PARM).uv(u64::from(depth)).uv(u64::from(index)).bool(pack);
+                s.uv(D_TEMPLATE_PARM);
+                crate::templ::write_head_depth(w, s, u32::from(depth));
+                s.uv(u64::from(index)).bool(pack);
             }
         }
         DeclKind::ParmVar => {

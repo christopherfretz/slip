@@ -1143,18 +1143,30 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     `qualifier` and `args` are read into the unit's own-spelling list (or
 ///     raise the mark off unit level), so requalification or writing vs
 ///     deducing non-dependent arguments does not change the digest while any
-///     instantiation-dependent operand or found set is captured. For a
-///     resolved friend **class template** (`FriendFormKind::Class`, whose
+///     instantiation-dependent operand or found set is captured. `EVERY_SPEC`
+///     without `DEPENDENT` is unexpected and emits
+///     `Unaccounted("FriendFormFlags/every-spec-resolved")`. For a resolved
+///     friend **class template** (`FriendFormKind::Class`, whose
 ///     `ClassTemplate` target key does not carry its own template-head), the
-///     friend's own `heads` (and `requires`) are written in key form
-///     (`template_head`, omitting defaults); the matching `FriendFormAnswer::None`
-///     path writes the `ClassTemplate` target's own head in the same form so
-///     requalifying `template<class U> friend class X;` to `N::X` stays equal
-///     while any mismatched head or head requires-clause differs. For a
-///     resolved friend function template (`FriendFormKind::Function`), the
-///     `FunctionTemplate` target's key already carries its heads and requires,
-///     so nothing extra is written (keeping requalification of `template<class
-///     T> friend int peek(const T &);` to `legacy::peek` equal, pitfall N25).
+///     friend's own `heads` are written in forced key form
+///     (`write_friend_heads_key`: omitting defaults on both outer and nested
+///     template-template-parameter heads, with depths relative to the
+///     outermost written head); a `Class` row never carries trailing
+///     `requires` in Kiln, so `requires.is_some()` emits
+///     `Unaccounted("FriendForm/class-requires")`. The matching
+///     `FriendFormAnswer::None` path writes the `ClassTemplate` target's own
+///     head in the same form so requalifying `template<class U> friend class X;`
+///     to `N::X` (or `friend struct In;` to `O::In`, even inside an enclosing
+///     class template or with nested TTP defaults) stays equal while any
+///     mismatched head or head requires-clause on a qualified `Class` row
+///     differs. (An unqualified friend class template naming a member template
+///     of an enclosing class currently has its own head discarded unchecked by
+///     Kiln without a row, so `FriendFormAnswer::None` sees only the target's
+///     head; that mismatch is pending a Kiln fix.) For a resolved friend
+///     function template (`FriendFormKind::Function`), the `FunctionTemplate`
+///     target's key already carries its heads and requires, so nothing extra
+///     is written (keeping requalification of `template<class T> friend int
+///     peek(const T &);` to `legacy::peek` equal, pitfall N25).
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
@@ -1163,7 +1175,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
                 && ast.decls.get(t).kind() == DeclKind::ClassTemplate
                 && let Some(info) = ast.template_info(t)
             {
-                write_friend_heads_key(w, s, &[info.params], None);
+                write_friend_heads_key(w, s, &[info.params]);
             }
             return;
         }
@@ -1173,19 +1185,20 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         }
         FriendFormAnswer::Row(v) => v,
     };
+    let form = *view.form();
     let FriendForm {
         kind,
         flags,
-        name,
+        name: _,
         name_loc: _,
         qualifier,
         qualifier_loc: _,
         args,
-        entity,
-        found,
+        entity: _,
+        found: _,
         heads,
         requires,
-    } = *view.form();
+    } = form;
     let known = FriendFormFlags::GLOBAL
         | FriendFormFlags::TEMPLATE_KW
         | FriendFormFlags::EVERY_SPEC
@@ -1194,11 +1207,17 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
     if flags.bits() & !known.bits() != 0 {
         s.indeterminate(Cause::Unaccounted("FriendFormFlags/0"));
     }
+    if kind == FriendFormKind::Class && requires.is_some() {
+        s.indeterminate(Cause::Unaccounted("FriendForm/class-requires"));
+    }
     let unresolved = flags.contains(FriendFormFlags::DEPENDENT)
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();
     if !unresolved {
+        if flags.contains(FriendFormFlags::EVERY_SPEC) {
+            s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
+        }
         if w.unit_level() {
             if let Some(qual) = qualifier {
                 nns(w, s, qual);
@@ -1209,11 +1228,33 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         } else if qualifier.is_some_and(|qual| nns_left_out(w, qual)) || args.is_some() {
             w.left_out += 1;
         }
-        if kind == FriendFormKind::Class && (!head_list.is_empty() || requires.is_some()) {
-            write_friend_heads_key(w, s, &head_list, requires);
+        if kind == FriendFormKind::Class && !head_list.is_empty() {
+            write_friend_heads_key(w, s, &head_list);
         }
         return;
     }
+    write_unresolved_friend_form(w, s, form, &head_list);
+}
+
+fn write_unresolved_friend_form(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    form: FriendForm,
+    head_list: &[TemplateParamListId],
+) {
+    let FriendForm {
+        kind,
+        flags,
+        name,
+        name_loc: _,
+        qualifier,
+        qualifier_loc: _,
+        args,
+        entity,
+        found,
+        heads: _,
+        requires,
+    } = form;
     s.tag(crate::tables::friend_form_kind::row(&kind));
     s.flags(
         FlagWord::new()
@@ -1228,7 +1269,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
     if let Some(arg_list) = args {
         w.write_args(s, arg_list);
     }
-    let found_decls: Vec<DeclId> = ast.lists.iter::<DeclId>(found).collect();
+    let found_decls: Vec<DeclId> = w.ast.lists.iter::<DeclId>(found).collect();
     w.write_ref_opt(s, entity);
     w.write_refs_sorted(s, &found_decls);
     if entity.is_none() && found_decls.is_empty() {
@@ -1254,23 +1295,20 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
             }
         }
     }
-    write_friend_heads_and_requires(w, s, &head_list, requires);
+    write_friend_heads_and_requires(w, s, head_list, requires);
 }
 
-fn write_friend_heads_key(
-    w: &mut Walk<'_>,
-    s: &mut Stream,
-    head_list: &[TemplateParamListId],
-    requires: Option<ExprId>,
-) {
+fn write_friend_heads_key(w: &mut Walk<'_>, s: &mut Stream, head_list: &[TemplateParamListId]) {
+    let saved_base = w.head_depth_base;
+    let saved_key_mode = w.head_key_mode;
+    w.head_depth_base = head_list.first().map(|&h| u32::from(w.ast.templates.param_list(h).depth));
+    w.head_key_mode += 1;
     s.count(head_list.len());
     for &head in head_list {
         crate::templ::template_head(w, s, head);
     }
-    s.opt(requires.is_some());
-    if let Some(req) = requires {
-        crate::expr_dep::profile_expr(w, s, req);
-    }
+    w.head_key_mode = saved_key_mode;
+    w.head_depth_base = saved_base;
 }
 
 fn write_friend_heads_and_requires(

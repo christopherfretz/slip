@@ -1549,23 +1549,33 @@ The rest of profile mode:
        `FriendTarget` (a qualified class or enum friend without an own head
        keeps its written qualifier as sugar on `FriendTarget::Type`, which
        `Walk::write_type` already reads; for an unqualified `ClassTemplate`
-       friend, it writes the target's own template-head in key form so
-       requalification to a qualified `FriendFormKind::Class` row stays equal);
-       for `FriendFormAnswer::Row(view)`,
-       a resolved friend (`FriendTarget::Decl`, not `DEPENDENT`) reads its
-       written `qualifier` and `args` into the unit's own-spelling list (or
-       raises the mark off unit level), and for `FriendFormKind::Class` writes
-       its own `heads` and `requires` in key form when present (e.g. a qualified
-       friend class template `template<class U> friend class N::X;`; resolved
+       friend, it writes the target's own template-head in forced key form
+       with relative depth so requalification to a qualified
+       `FriendFormKind::Class` row stays equal; note that for an unqualified
+       friend naming a member class template of an enclosing class, Kiln
+       currently discards the friend's own head unchecked without a row, so
+       mismatched heads on that form are pending a Kiln fix). For
+       `FriendFormAnswer::Row(view)`, a `Class` row carrying `requires` is
+       indeterminate (`FriendForm/class-requires`, as Kiln never sets
+       `FriendForm::requires` on a `Class` row); a resolved friend
+       (`FriendTarget::Decl`, not `DEPENDENT`) emits
+       `FriendFormFlags/every-spec-resolved` if `EVERY_SPEC` is set without
+       `DEPENDENT`, reads its written `qualifier` and `args` into the unit's
+       own-spelling list (or raises the mark off unit level), and for
+       `FriendFormKind::Class` writes its own `heads` in forced key form
+       (omitting defaults on both outer and nested
+       template-template-parameter heads, with depths relative to the
+       outermost written head) when non-empty (e.g. a qualified friend class
+       template `template<class U> friend class N::X;`; resolved
        `FriendFormKind::Function` writes nothing extra because the
        `FunctionTemplate` target key already carries its heads and requires),
-       while an unresolved or
-       per-specialisation friend (`FriendFormFlags::DEPENDENT`, or a
-       function-type target) writes its `kind`, `EVERY_SPEC`/`DEPENDENT`
-       flags, `qualifier` (`write_written_nns`), `args` (`write_args`),
-       `entity`, `found`, `name` (when both `entity` is none and `found` is
-       empty; empty allowed for `Constructor`/`Destructor`/`Conversion`),
-       `heads` and `requires` into the friend unit's stream. Resolved and
+       while an unresolved or per-specialisation friend
+       (`FriendFormFlags::DEPENDENT`, or a function-type target) writes its
+       `kind`, `EVERY_SPEC`/`DEPENDENT` flags, `qualifier`
+       (`write_written_nns`), `args` (`write_args`), `entity`, `found`,
+       `name` (when both `entity` is none and `found` is empty; empty
+       allowed for `Constructor`/`Destructor`/`Conversion`), `heads` and
+       `requires` into the friend unit's stream. Resolved and
        `default_argument` units likewise write their own-spelling list at the
        end of their stream (`demand::write_part`, both first writing and
        trace);
