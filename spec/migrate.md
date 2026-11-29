@@ -235,7 +235,12 @@ PrimaryLink   := dependent: digest
 Records **owned** entities already declared under `to` (residents, `09` §2 —
 read-only dependency declarations under `to` are excluded), partitioned by
 `Keys::is_program_wide` (`spec/landed/digest/WP-144.md`, evaluated on the
-entity's representative declaration):
+entity's representative declaration). Only an entity **keyed directly under a
+namespace** is listed (its key's parent is the key of the namespace that is its
+semantic parent; WP-197): a class member follows its class, a specialisation is
+keyed under its template, and a friend keyed in its class or a C-linkage entity
+is not a namespace member, so none of them is a line `existing` can name
+(`spec/verify.md` §2.3) or an entry of `Declared.existing`:
 
 ```
 ExistingFact  := program_wide: list<ExistingEntry>   strictly ascending by `key`
@@ -698,6 +703,113 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line
   order does not affect the basis digest.
 
+## 8. The declared writer (WP-197, M4-V1; trusted base)
+
+`slip_reduce::declare_writer` is the **one** writer of a migration's declared
+changes (`09` §12.1): from a basis, the names of its entities and the run's
+files, the `Declared` that `slip verify` uses and the `slip declare` lines
+(`spec/verify.md` §2.3) that render it. No other code writes `kept`,
+`existing` or `existing_local` for a migration. It depends on model types only
+(no Kiln, no transform host).
+
+### 8.1 The names reader (`entity_names`)
+
+`entity_names(shards, blobs) -> Result<EntityNames, NamesError>` streams the
+basis's shards once and reads each distinct fact blob once, as the fold does
+(§4.1): each shard must be a `Map` shard with no error status and a section 40;
+every shard has the same rule; no observer twice; every blob's content digest
+is the one section 40 names. From kind 1 rows it takes each entry's
+`(kind, name)` (program-wide entries by key, local entries by
+`(raw key, file)`), and from kind 5 rows each resident's, in the same two
+classes. **A key (or `(key, file)`) given two different `(kind, name)` by two
+rows fails closed**: `names: two_names: <key> [in <file>] is `<a>` and `<b>``
+(`NamesError::TwoNames`). The names are `slip_digest::display_name`'s, not the
+records' §6.1 names.
+
+### 8.2 Input and refusals (`write`)
+
+`write(basis, names, files, collisions) -> Result<DeclaredLines, WriteError>`
+takes `Basis { root, stay_set, residents }` (`Basis::of(&FoldOutput)`), the
+names of §8.1, the run's `Ownership`, and `Collisions`:
+`Checked(&[Collision { mover, resident }])` is S5's complete list for this
+basis (`mover` in the stay set's key space, `resident` a raw key; empty: S5
+ran and found none), `NotChecked` says S5 did not run (WP-196: S5 is not in
+the fold yet).
+
+The **movers** are every ownership entry of the names not in the stay set
+(program-wide by key, local by `local_unit_key(key, file)`). `kept` is the
+basis's `StaySetPart.kept` (§4.3) and the raw keys of its `local_kept`.
+`existing` and `existing_local` are `ResidentsPart`'s two lists. The writer
+writes nothing, and names the cause, when:
+
+| Cause | When |
+|---|---|
+| `bad_rule` | the root's rule does not validate |
+| `part_mismatch` | a part's content digest is not the root's, or a part fails its invariants |
+| `names_mismatch` | the names were read from other observers or another rule than the root's; one kept or resident key has two names in two files |
+| `no_name` | a key to be written has no name in the facts |
+| `kept_beside_mover` | a kept key (program-wide, or the raw key of a local stayer) is also a mover's raw key, in any file. `Declared.kept` is raw keys, so keeping it keeps the mover, and moving it leaves the stayer counted: `spec/verify.md` §9.2 ("TU-local entities of one name") makes such a run stale whatever `kept` says |
+| `collisions_not_checked` | the basis has residents and movers and `collisions` is `NotChecked` |
+| `resident_collides_with_mover` | a `Checked` collision whose resident is listed and whose mover is not in the stay set (09 §12.1: the mover stays) |
+| `resident_in_two_classes` | a resident key is in both `existing` and `existing_local` |
+| `name_not_writable` | a name is empty, has an end of line, leading or trailing blanks, is the key's hex, or holds `(unnamed)` |
+| `ambiguous_name` | two keys of the facts share one `(text, kind)` (the lines resolve by name) |
+| `declared` | `Declared`'s own validation fails |
+
+### 8.3 The lines and their order
+
+```
+# slip declare lines of the migration basis <root digest> (WP-197); ...
+relocate <from> => <to-prefix> :: <to-leaf>        (`=> :: <leaf>` when the prefix is empty)
+kept <name>                                        one per kept raw key, by text
+existing <name>                                    one per resident raw key, by text
+```
+
+A name is written `[<kind>] <name>` when the facts give the same text for
+several kinds, or the text starts with `[`. The run's files are not lines: they
+are `DeclaredLines::args()`, `--owned p`, `--readonly p`, `--rebuilt p` in that
+order. `DeclaredLines.declared` is the `Declared` built from keys: the rule
+`undoing_rule(rule)` (`spec/verify.md` §2.1: the post-image key `acme` to the
+pre-image `legacy`), `kept`, `existing`, `existing_local`, and the files;
+`changed`, `created` and `removed` empty. **`declared` is authoritative.** The
+text, read back through `slip declare`, gives a `Declared` equal to it for
+every basis whose names read back (the round trip is tested); two kinds of
+fact name do not read back, and for both `slip declare` refuses (`no unit ...
+is named`) and never resolves to another entity:
+
+- a function template's fact name is its qualified name only (`legacy::tf`),
+  which `slip declare` does not take for a function; overloads of one name are
+  refused by the writer as `ambiguous_name`;
+- a kept entity whose signature names a mover (`legacy::takes(legacy::Mv)`):
+  `kept` is resolved in the post-images, where the parameter is
+  `acme::Mv`.
+
+A consumer of the text reads it back and compares it to `declared`.
+
+### 8.4 The interface for 08 (`declared_as`)
+
+`DeclaredLines::declared_as(EntityRef) -> Option<DeclaredAs { declaration,
+line, text }>` says whether an entity is declared `Relocated`, `Kept` or
+`Existing`, and by which line of `text` (from 1). `EntityRef::Key(k)` takes a
+pre-image key: `Kept` if `k` is in `kept`, else `Existing` if in `existing`,
+else `Relocated` (the `relocate` line) if `k` is a mover or the key of `from`
+itself, else `None`. `EntityRef::Local { key, file }` takes a raw key and a
+file: `Existing` if `(key, file)` is in `existing_local`, else `Relocated` if
+it is a local mover, else `Kept` if the raw key is kept, else `None`. `None`
+means no line declares the entity: a dependency's entity in every observer
+that declares it (it stays and is not listed), or an entity the basis does not
+have. API-R1a's `expect_relocated`, `expect_kept` and `expect_existing` call
+it; the answer is a function of the `DeclaredLines` alone.
+
+### 8.5 Indeterminate units
+
+The writer has no input from the verify job and passes the existing lists
+through unchanged: when either is non-empty and the existing probe aborts for
+an entity of a unit, the unit is indeterminate in `slip verify` (`spec/verify.md`
+§2, the existing probe, WP-144), never `Verified`, whatever the lines say, and
+the run is not verified (`probe_abort_indeterminate`: one observer of two
+aborts, the other verifies).
+
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
@@ -711,6 +823,11 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
+- `crates/slip_reduce/tests/declare_writer.rs` — the writer over synthetic
+  bases (S4 and S5 reasons, refusals, names, order).
+- `crates/slip_cli/tests/declared_writer.rs` — WP-197's named tests over real
+  sources: facts, fold, names, writer, the lines read back through `slip
+  declare`, and the run's `slip verify`.
 
 ## Open questions
 

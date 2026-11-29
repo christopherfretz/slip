@@ -495,6 +495,78 @@ fn kept_entry_for_a_mover_is_stale() {
     assert!(summary.contains("kept_via 1"), "{summary}");
 }
 
+#[test]
+fn declared_lines_round_trip() {
+    // Every kind of line in one basis of two observers: the rule, a kept
+    // entity (S2), a program-wide resident and a local one in two files. The
+    // text reads back through `slip declare` to the writer's `Declared`, the
+    // options give the run's files, and each line is the one `declared_as`
+    // names.
+    let api = "namespace legacy {\nint declared_only(int);\nstruct M { int v; };\n}\n\
+               namespace acme { struct R { int r; }; }\n";
+    let api_post = "namespace legacy {\nint declared_only(int);\n}\n\
+                    namespace acme {\nstruct M { int v; };\n}\n\
+                    namespace acme { struct R { int r; }; }\n";
+    let a = "#include \"api.h\"\nnamespace acme { static int s() { return 1; } }\n\
+             namespace legacy { int get(M m) { return m.v + acme::s(); } }\n";
+    let a_post = "#include \"api.h\"\nnamespace acme { static int s() { return 1; } }\n\
+                  namespace acme { int get(M m) { return m.v + acme::s(); } }\n";
+    let b = "#include \"api.h\"\nnamespace acme { static int s() { return 2; } }\n\
+             int ub(acme::R r) { return acme::s() + r.r; }\n";
+    let run = Run::new(
+        "round-trip",
+        &[("api.h", api), ("a.cpp", a), ("b.cpp", b)],
+        &[("api.h", api_post), ("a.cpp", a_post)],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    // `written` asserts the read-back equals the writer's `Declared`.
+    let (out, lines) = run.written("", Collisions::Checked(&[]));
+    assert_eq!(
+        body(&lines.text),
+        "relocate legacy => :: acme\nkept legacy::declared_only(int)\n\
+         existing acme::R\nexisting acme::s()\n"
+    );
+    assert_eq!(lines.declared.files(), Some(&run.files));
+    let mut want_args = Vec::new();
+    for (opt, list) in [
+        ("--owned", &run.files.owned),
+        ("--readonly", &run.files.readonly),
+        ("--rebuilt", &run.files.rebuilt),
+    ] {
+        for p in list {
+            want_args.push(opt.as_bytes().to_vec());
+            want_args.push(p.clone());
+        }
+    }
+    assert_eq!(lines.args(), want_args);
+    assert!(!want_args.is_empty());
+    let line = |e: EntityRef<'_>| lines.declared_as(e).map(|d| (d.declaration, d.line, d.text));
+    let dro = run.key("legacy::declared_only(int)");
+    let s = run.key("acme::s()");
+    assert_eq!(
+        line(EntityRef::Key(dro)),
+        Some((Declaration::Kept, 3, "kept legacy::declared_only(int)"))
+    );
+    assert_eq!(
+        line(EntityRef::Key(run.key("acme::R"))),
+        Some((Declaration::Existing, 4, "existing acme::R"))
+    );
+    for f in ["a.cpp", "b.cpp"] {
+        let path = run.path(f);
+        assert_eq!(
+            line(EntityRef::Local { key: s, file: &path }),
+            Some((Declaration::Existing, 5, "existing acme::s()"))
+        );
+    }
+    assert_eq!(
+        line(EntityRef::Key(run.key("legacy::M"))),
+        Some((Declaration::Relocated, 2, "relocate legacy => :: acme"))
+    );
+    assert!(out.stay_set.contains(&dro));
+    let (summary, verdict) = run.verify(&lines.declared);
+    assert_eq!(verdict, RunVerdict::Verified, "{summary}");
+}
+
 // ---------------------------------------------------------------------------
 // `kept-s7`: an owned primary template held by its staying specialisation
 
