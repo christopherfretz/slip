@@ -14,17 +14,17 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, Consulted,
-    DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_EXISTING,
-    FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY,
-    FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
-    MigrateRule, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
-    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, normalise_signature,
-    parse_namespace_path,
+    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
+    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
+    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
+    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
+    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
+    StaySetPart, StayerRun, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key,
+    consult_pin_key, consult_resident_key, consult_resident_local_key, consult_root_ext_key,
+    consult_stay_key, normalise_signature, parse_namespace_path,
 };
-use slip_model::{Phase, Shard};
+use slip_model::{Phase, Shard, Status};
 
 use crate::Shards;
 
@@ -185,11 +185,25 @@ impl FoldOptions {
     }
 }
 
+/// One observer whose parse reported error diagnostics (`09-namespace-migration.md` §3.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObserverError {
+    pub observer: Digest,
+    /// Observer file path (from `Shards::observer_file`, diagnostic message, or observer digest).
+    pub file: String,
+    /// Error count reported on the shard (`Outcome::errors`).
+    pub errors: u64,
+    /// First error diagnostic (`Outcome::message`).
+    pub first_error: String,
+}
+
 /// Errors returned by [`fold`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoldError {
     /// Invalid migration rule or policy in `FoldOptions`.
     InvalidOptions(String),
+    /// One or more observers reported error diagnostics (`09` §3.1, status 3).
+    ObserverErrors { observers: Vec<ObserverError> },
     /// An observer in the plan has no shard (`None`) or no `facts` section.
     MissingObserver { observer: Digest, detail: String },
     /// A shard could not be read or decoded, or its header disagreed with the plan.
@@ -198,7 +212,7 @@ pub enum FoldError {
     RuleMismatch { observer: Digest },
     /// A referenced fact blob is absent, corrupted, or fails hash/format checks.
     BadBlob { blob: Digest, detail: String },
-    /// A policy entry named no entity observed in any shard (`WP-175` decision 8).
+    /// A policy entry named no entity observed in any shard (`09` §3.1, `WP-175` decision 8).
     PolicyNamesNothing { entry: PolicyEntry },
     /// A pluggable [`FoldRule`] returned an error.
     RuleError { rule: &'static str, detail: String },
@@ -212,6 +226,19 @@ impl fmt::Display for FoldError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             FoldError::InvalidOptions(s) => write!(f, "fold: invalid options: {s}"),
+            FoldError::ObserverErrors { observers } => {
+                for (i, obs) in observers.iter().enumerate() {
+                    if i > 0 {
+                        writeln!(f)?;
+                    }
+                    if obs.first_error.is_empty() {
+                        write!(f, "observer {} has errors", obs.file)?;
+                    } else {
+                        write!(f, "observer {} has errors: {}", obs.file, obs.first_error)?;
+                    }
+                }
+                Ok(())
+            }
             FoldError::MissingObserver { observer, detail } => {
                 write!(f, "fold: missing observer {observer}: {detail}")
             }
@@ -224,12 +251,9 @@ impl fmt::Display for FoldError {
             FoldError::BadBlob { blob, detail } => {
                 write!(f, "fold: bad fact blob {blob}: {detail}")
             }
-            FoldError::PolicyNamesNothing { entry } => write!(
-                f,
-                "policy: `{} {}` names no entity in any observer",
-                entry.kind.directive(),
-                entry.target
-            ),
+            FoldError::PolicyNamesNothing { entry } => {
+                write!(f, "policy: {} {} names no entity", entry.kind.directive(), entry.target)
+            }
             FoldError::RuleError { rule, detail } => write!(f, "fold rule `{rule}`: {detail}"),
             FoldError::FixedPointLimit { limit } => {
                 write!(f, "fold: stay-set fixed-point loop exceeded {limit} iterations")
@@ -276,6 +300,7 @@ struct BlockAcc {
     members: BTreeSet<MemberUnit>,
     barriers: BTreeSet<MemberBarrier>,
     has_skipped_group: bool,
+    in_included_root: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -285,8 +310,42 @@ struct BlockAcc {
 struct Pass1Summary {
     observers: BTreeSet<Digest>,
     incomplete_observers: BTreeSet<Digest>,
-    blob_counts: BTreeMap<Digest, u64>,
+    /// Distinct blobs sorted by `Digest`: `(blob_id, multiplicity, interned_id)`.
+    blob_counts: BTreeMap<Digest, (u64, u32)>,
+    /// Per-observer interned blob indices for per-observer `incomplete` scoping (SF2').
+    observer_blobs: Vec<Vec<u32>>,
     total_blob_refs: u64,
+}
+
+/// Extracts the observer file name for `ObserverErrors` (`09` §3.1): prefers
+/// `Shards::observer_file`, then a `<file>:<line>:<col>:` prefix from the first
+/// error diagnostic, then a sole shard input path, falling back to the digest.
+fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Digest) -> String {
+    if let Some(f) = shards.observer_file(index)
+        && !f.is_empty()
+    {
+        return f;
+    }
+    let msg = shard.outcome.message.as_str();
+    if let Some(colon_space) = msg.find(": ") {
+        let prefix = &msg[..colon_space];
+        let mut parts = prefix.rsplitn(3, ':');
+        if let (Some(col), Some(line), Some(file)) = (parts.next(), parts.next(), parts.next())
+            && !file.is_empty()
+            && !line.is_empty()
+            && !col.is_empty()
+            && line.bytes().all(|b| b.is_ascii_digit())
+            && col.bytes().all(|b| b.is_ascii_digit())
+        {
+            return file.to_owned();
+        }
+    }
+    if let Some(inputs) = &shard.inputs
+        && inputs.len() == 1
+    {
+        return String::from_utf8_lossy(&inputs[0].path).into_owned();
+    }
+    obs.to_string()
 }
 
 /// Folds the raw facts of every observer in `shards` into a canonical basis
@@ -302,10 +361,15 @@ pub fn fold(
 ) -> Result<FoldOutput, FoldError> {
     validate_options(options)?;
 
-    // Pass 1: stream shards one by one, collecting observer set and distinct blob multiplicities.
+    // Pass 1: stream shards one by one, checking for observer errors (09 §3.1),
+    // collecting observer set, distinct blob multiplicities, and compact per-observer
+    // blob index lists (SF2').
     let mut observers: BTreeSet<Digest> = BTreeSet::new();
     let mut incomplete_observers: BTreeSet<Digest> = BTreeSet::new();
-    let mut blob_counts: BTreeMap<Digest, u64> = BTreeMap::new();
+    let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
+    let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
+    let mut errored_observers: Vec<ObserverError> = Vec::new();
+    let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
 
     for i in 0..shards.len() {
@@ -333,6 +397,18 @@ pub fn fold(
                 detail: "shard phase is not map".to_owned(),
             });
         }
+        // SF2' (`09` §3.1): an observer with error diagnostics fails the fold, naming
+        // every such observer and its first error.
+        if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
+            let file = observer_error_file(shards, i, &shard, expected_obs);
+            errored_observers.push(ObserverError {
+                observer: expected_obs,
+                file,
+                errors: shard.outcome.errors,
+                first_error: shard.outcome.message,
+            });
+            continue;
+        }
         let Some(facts) = shard.facts else {
             return Err(FoldError::MissingObserver {
                 observer: expected_obs,
@@ -351,14 +427,34 @@ pub fn fold(
         if !facts.pp_complete {
             incomplete_observers.insert(expected_obs);
         }
+        let mut obs_ids = Vec::with_capacity(facts.blobs.len());
         for b in facts.blobs {
-            *blob_counts.entry(b).or_insert(0) += 1;
+            let entry = blob_counts.entry(b).or_insert_with(|| {
+                let id = next_blob_idx;
+                next_blob_idx = next_blob_idx.saturating_add(1);
+                (0, id)
+            });
+            entry.0 += 1;
+            obs_ids.push(entry.1);
             total_blob_refs += 1;
         }
-        // `shard` drops here — memory stays O(distinct blobs + entities), not O(observers).
+        observer_blobs.push(obs_ids);
+        // `shard` drops here — memory stays O(distinct blobs + entities), not O(observers * sites).
     }
 
-    let summary = Pass1Summary { observers, incomplete_observers, blob_counts, total_blob_refs };
+    if !errored_observers.is_empty() {
+        errored_observers
+            .sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.observer.cmp(&b.observer)));
+        return Err(FoldError::ObserverErrors { observers: errored_observers });
+    }
+
+    let summary = Pass1Summary {
+        observers,
+        incomplete_observers,
+        blob_counts,
+        observer_blobs,
+        total_blob_refs,
+    };
     fold_from_summary(summary, blobs, files, options)
 }
 
@@ -385,7 +481,13 @@ fn fold_from_summary(
     files: &dyn FileSource,
     options: &mut FoldOptions,
 ) -> Result<FoldOutput, FoldError> {
-    let Pass1Summary { observers, incomplete_observers, blob_counts, total_blob_refs } = summary;
+    let Pass1Summary {
+        observers,
+        incomplete_observers,
+        blob_counts,
+        observer_blobs,
+        total_blob_refs,
+    } = summary;
 
     // Pass 2: read each distinct blob once in ascending content-digest order.
     let mut entities: BTreeMap<Digest, EntityInfo> = BTreeMap::new();
@@ -394,14 +496,17 @@ fn fold_from_summary(
     // member_key -> (enclosing_unit_key, is_virtual)
     let mut all_declared_only_members: BTreeMap<Digest, (Digest, bool)> = BTreeMap::new();
     let mut all_used_declared_only: BTreeSet<Digest> = BTreeSet::new();
-    let mut any_incomplete_use_record = false;
+    // SF2': per-blob declared-only members and incomplete flags so `incomplete` applies
+    // ONLY per observer to the declared-only members that observer saw.
+    let mut blob_doms: HashMap<u32, Vec<Digest>> = HashMap::new();
+    let mut incomplete_blob_ids: HashSet<u32> = HashSet::new();
     let mut blocks_by_file: BTreeMap<Vec<u8>, BTreeMap<u64, BlockAcc>> = BTreeMap::new();
     let mut primary_to_dependents: BTreeMap<Digest, BTreeSet<Digest>> = BTreeMap::new();
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
 
-    for (&blob_id, &multiplicity) in &blob_counts {
+    for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
             .get(&blob_id)
             .map_err(|detail| FoldError::BadBlob { blob: blob_id, detail })?
@@ -456,6 +561,11 @@ fn fold_from_summary(
                     })?;
                     all_defined.extend(fact.defined);
                     all_declared_only.extend(fact.declared_only);
+                    if !fact.declared_only_members.is_empty() {
+                        let members_here: Vec<Digest> =
+                            fact.declared_only_members.iter().map(|dm| dm.member).collect();
+                        blob_doms.insert(blob_idx, members_here);
+                    }
                     for dm in fact.declared_only_members {
                         all_declared_only_members
                             .entry(dm.member)
@@ -476,7 +586,9 @@ fn fold_from_summary(
                         }
                     })?;
                     all_used_declared_only.extend(fact.used);
-                    any_incomplete_use_record |= fact.incomplete;
+                    if fact.incomplete {
+                        incomplete_blob_ids.insert(blob_idx);
+                    }
                 }
                 FACT_KIND_MEMBERS => {
                     let fact = MembersFact::from_bytes(&row.payload).map_err(|e| {
@@ -491,6 +603,7 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             has_skipped_group: false,
+                            in_included_root: false,
                         });
                         if acc.body_lo != op.body_lo
                             || acc.body_hi != op.body_hi
@@ -508,6 +621,7 @@ fn fold_from_summary(
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.has_skipped_group |= op.has_skipped_group;
+                        acc.in_included_root |= op.in_included_root;
                     }
                 }
                 FACT_KIND_PRIMARIES => {
@@ -559,8 +673,25 @@ fn fold_from_summary(
         }
     }
 
+    // SF2' (`09` §4 S2): an observer with an incomplete use record counts as using
+    // ONLY the declared-only members that observer saw; never pooled across observers.
+    if !incomplete_blob_ids.is_empty() && !blob_doms.is_empty() {
+        for obs_blobs in &observer_blobs {
+            if obs_blobs.iter().any(|b| incomplete_blob_ids.contains(b)) {
+                for b in obs_blobs {
+                    if let Some(members_here) = blob_doms.get(b) {
+                        all_used_declared_only.extend(members_here.iter().copied());
+                    }
+                }
+            }
+        }
+    }
+    drop(observer_blobs);
+    drop(blob_doms);
+    drop(incomplete_blob_ids);
+
     // Pass 3: resolve policy entries against observed entities (indexed by normalised name).
-    let (policy_stay, policy_moves) = resolve_policy(&options.policy, &entities, &residents)?;
+    let (policy_stay, policy_moves) = resolve_policy(&options.policy, &entities)?;
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
@@ -577,20 +708,21 @@ fn fold_from_summary(
             stay_set.entry(*key).or_default().insert(StayReason::S2DeclaredOnly);
         }
     }
-    // S2 (class members, `09` §4 S2): a class member is not a unit; holds its class's unit iff
-    // virtual or used in some observer (or an observer's use record is incomplete).
+    // S2 (class members, `09` §4 S2): a class member is not a unit; holds its class's (or primary
+    // template's) unit iff virtual, used in some observer, or seen by an observer with an incomplete
+    // use record (already expanded into `all_used_declared_only` per observer above).
     for (member, &(unit, is_virtual)) in &all_declared_only_members {
         if all_defined.contains(member) {
             continue;
         }
-        if (is_virtual || any_incomplete_use_record || all_used_declared_only.contains(member))
+        if (is_virtual || all_used_declared_only.contains(member))
             && !policy_moves.contains(member)
             && !policy_moves.contains(&unit)
         {
             stay_set.entry(unit).or_default().insert(StayReason::S2DeclaredOnly);
         }
     }
-    // S3: policy `stay` and `stay-namespace`.
+    // S3: policy `stay` (including `stay <namespace>::*`).
     for key in &policy_stay {
         stay_set.entry(*key).or_default().insert(StayReason::S3Policy);
     }
@@ -737,6 +869,7 @@ fn fold_from_summary(
             let mut total_stayers = vec![0usize; n];
             let mut total_movers = vec![0usize; n];
             let mut total_skipped = vec![false; n];
+            let mut subtree_movers: Vec<BTreeSet<Digest>> = vec![BTreeSet::new(); n];
             let mut nested_spans: Vec<Vec<(u64, u64)>> = vec![Vec::new(); n];
             let mut enclosing: Vec<Option<usize>> = vec![None; n];
 
@@ -745,6 +878,7 @@ fn fold_from_summary(
                 total_stayers[i] = direct_stayers[i].len();
                 total_movers[i] = direct_movers[i].len();
                 total_skipped[i] = ai.has_skipped_group;
+                subtree_movers[i].extend(direct_movers[i].iter().map(|m| m.key));
                 for j in (i + 1)..n {
                     let (oj, aj) = ordered[j];
                     if oj >= ai.body_hi {
@@ -754,6 +888,7 @@ fn fold_from_summary(
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
                         total_skipped[i] |= aj.has_skipped_group;
+                        subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
                         nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter
                         // enclosing opening for `j`.
@@ -803,11 +938,109 @@ fn fold_from_summary(
             for i in 0..n {
                 let (open_offset, acc) = ordered[i];
                 let disposition = dispositions[i];
-                let runs = if disposition == BlockDisposition::Mixed {
+
+                // W1 / W2 / N2 / N3: compute block-level and member-level refusals.
+                let mut refusal_map: BTreeMap<(u64, u64, BlockRefusalKind), BTreeSet<Digest>> =
+                    BTreeMap::new();
+                let mut refused_spans: BTreeSet<(u64, u64)> = BTreeSet::new();
+
+                let include_spans: BTreeSet<(u64, u64)> = acc
+                    .barriers
+                    .iter()
+                    .filter(|b| b.kind == BarrierKind::Include && b.lo < b.hi)
+                    .map(|b| (b.lo, b.hi))
+                    .collect();
+                let macro_spans: BTreeSet<(u64, u64)> = acc
+                    .barriers
+                    .iter()
+                    .filter(|b| b.kind == BarrierKind::MacroExpansion && b.lo < b.hi)
+                    .map(|b| (b.lo, b.hi))
+                    .collect();
+
+                if !include_spans.is_empty() || !macro_spans.is_empty() {
+                    let mut stayer_spans: BTreeSet<(u64, u64)> = BTreeSet::new();
+                    for s in &direct_stayers[i] {
+                        stayer_spans.insert((s.lo, s.hi));
+                    }
+                    let mut movers_by_span: BTreeMap<(u64, u64), BTreeSet<Digest>> =
+                        BTreeMap::new();
+                    for mv in &direct_movers[i] {
+                        movers_by_span.entry((mv.lo, mv.hi)).or_default().insert(mv.key);
+                    }
+                    // W1: mixed `#include` at member level -> `refuse(include_split)`.
+                    for &(lo, hi) in &include_spans {
+                        if stayer_spans.contains(&(lo, hi))
+                            && let Some(mvs) = movers_by_span.get(&(lo, hi))
+                        {
+                            refusal_map
+                                .entry((lo, hi, BlockRefusalKind::IncludeSplit))
+                                .or_default()
+                                .extend(mvs.iter().copied());
+                            refused_spans.insert((lo, hi));
+                        }
+                    }
+                    // W2: mixed macro invocation at member level -> `refuse(macro_body)`.
+                    for &(lo, hi) in &macro_spans {
+                        if stayer_spans.contains(&(lo, hi))
+                            && let Some(mvs) = movers_by_span.get(&(lo, hi))
+                        {
+                            refusal_map
+                                .entry((lo, hi, BlockRefusalKind::MacroBody))
+                                .or_default()
+                                .extend(mvs.iter().copied());
+                            refused_spans.insert((lo, hi));
+                        }
+                    }
+                }
+
+                let mut block_refused = false;
+                // N2: an owned included file's Mixed block whose root opening is in the
+                // includer must refuse `include_split`.
+                if acc.in_included_root && disposition == BlockDisposition::Mixed {
+                    refusal_map
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::IncludeSplit))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    block_refused = true;
+                }
+                // N3: macro-written braces (`body_lo == open_offset` or `body_hi == close_offset`)
+                // on a Mixed block or a root AllMovers block must refuse `macro_body`.
+                if (acc.body_lo == open_offset || acc.body_hi == acc.close_offset)
+                    && (disposition == BlockDisposition::Mixed
+                        || (disposition == BlockDisposition::AllMovers && enclosing[i].is_none()))
+                {
+                    refusal_map
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::MacroBody))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    block_refused = true;
+                }
+
+                let refusals: Vec<BlockRefusal> = refusal_map
+                    .into_iter()
+                    .map(|((lo, hi, kind), pins)| BlockRefusal {
+                        lo,
+                        hi,
+                        kind,
+                        pins: pins.into_iter().collect(),
+                    })
+                    .collect();
+
+                let runs = if disposition == BlockDisposition::Mixed && !block_refused {
+                    let wrappable_stayers: Vec<&MemberUnit> = if refused_spans.is_empty() {
+                        direct_stayers[i].clone()
+                    } else {
+                        direct_stayers[i]
+                            .iter()
+                            .copied()
+                            .filter(|m| !refused_spans.contains(&(m.lo, m.hi)))
+                            .collect()
+                    };
                     compute_stayer_runs(
-                        &direct_stayers[i],
+                        &wrappable_stayers,
                         &direct_movers[i],
                         &acc.barriers,
+                        &include_spans,
                         &nested_spans[i],
                         file_bytes.as_deref().expect("loaded for mixed block"),
                     )
@@ -821,6 +1054,7 @@ fn fold_from_summary(
                     close_offset: acc.close_offset,
                     disposition,
                     runs,
+                    refusals,
                 });
             }
         }
@@ -915,7 +1149,6 @@ fn fold_from_summary(
 fn resolve_policy(
     policy: &Policy,
     entities: &BTreeMap<Digest, EntityInfo>,
-    residents: &BTreeMap<Digest, ExistingEntry>,
 ) -> Result<(BTreeSet<Digest>, BTreeSet<Digest>), FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
@@ -923,8 +1156,9 @@ fn resolve_policy(
         return Ok((stay, moves));
     }
 
-    let need_ns = policy.entries.iter().any(|e| e.kind == PolicyKind::StayNamespace);
-    let need_res = policy.entries.iter().any(|e| e.kind == PolicyKind::AllowOverload);
+    let need_ns = policy.entries.iter().any(|e| {
+        e.kind == PolicyKind::Stay && !e.target.contains('(') && e.target.ends_with("::*")
+    });
 
     // Index observed entities once by normalised full name and (for functions) base name before `(`.
     let mut by_full: HashMap<String, Vec<Digest>> = HashMap::with_capacity(entities.len());
@@ -944,21 +1178,21 @@ fn resolve_policy(
         }
     }
 
-    let mut res_full: HashSet<String> = HashSet::new();
-    let mut res_base: HashSet<String> = HashSet::new();
-    if need_res {
-        for r in residents.values() {
-            let norm = normalise_signature(&r.name);
-            if let Some(paren) = norm.find('(') {
-                res_base.insert(norm[..paren].to_owned());
-            }
-            res_full.insert(norm);
-        }
-    }
-
     for entry in &policy.entries {
         match entry.kind {
             PolicyKind::Stay => {
+                if !entry.target.contains('(')
+                    && let Some(ns_part) = entry.target.strip_suffix("::*")
+                {
+                    let prefix =
+                        parse_namespace_path(ns_part).map_err(FoldError::InvalidOptions)?;
+                    if let Some(keys) = by_ns.get(&prefix) {
+                        stay.extend(keys.iter().copied());
+                    } else {
+                        return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
+                    }
+                    continue;
+                }
                 let norm = normalise_signature(&entry.target);
                 let mut matched = false;
                 if let Some(keys) = by_full.get(&norm) {
@@ -972,15 +1206,6 @@ fn resolve_policy(
                     matched = true;
                 }
                 if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
-            }
-            PolicyKind::StayNamespace => {
-                let prefix =
-                    parse_namespace_path(&entry.target).map_err(FoldError::InvalidOptions)?;
-                if let Some(keys) = by_ns.get(&prefix) {
-                    stay.extend(keys.iter().copied());
-                } else {
                     return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
                 }
             }
@@ -1001,17 +1226,6 @@ fn resolve_policy(
                     return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
                 }
             }
-            PolicyKind::AllowOverload => {
-                let norm = normalise_signature(&entry.target);
-                let no_paren = !norm.contains('(');
-                let matched = by_full.contains_key(&norm)
-                    || (no_paren && by_base.contains_key(&norm))
-                    || res_full.contains(&norm)
-                    || (no_paren && res_base.contains(&norm));
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
-            }
             PolicyKind::AdlHook => {
                 // ADL hook names are identifier hooks consulted by S4, not specific entities.
             }
@@ -1026,9 +1240,13 @@ fn resolve_policy(
 
 /// Computes maximal adjacent stayer runs inside a `Mixed` namespace opening.
 ///
-/// Two consecutive stayers merge into one run iff no mover, barrier or nested
-/// namespace opening lies between them AND the pre-image file bytes in the gap
-/// contain only ASCII whitespace and C++ comments (`//…` or `/*…*/`).
+/// Two consecutive stayers merge into one run iff:
+/// - they share the same range (e.g. multiple units from one all-stayer `#include`
+///   or whole-macro invocation), OR
+/// - neither is an `#include` run (`09` §5.3: `#include` ends runs and is wrapped
+///   alone), no mover, barrier or nested namespace opening lies between them, AND
+///   the pre-image file bytes in the gap contain only ASCII whitespace and C++
+///   comments (`//…` or `/*…*/`).
 ///
 /// Runs in `O((S + M + B) log(M + B))` by indexing point barriers and merged
 /// disjoint obstacle intervals before sweeping stayers.
@@ -1036,6 +1254,7 @@ fn compute_stayer_runs(
     stayers: &[&MemberUnit],
     movers: &[&MemberUnit],
     barriers: &BTreeSet<MemberBarrier>,
+    include_spans: &BTreeSet<(u64, u64)>,
     nested_spans: &[(u64, u64)],
     file_bytes: &[u8],
 ) -> Vec<StayerRun> {
@@ -1080,11 +1299,18 @@ fn compute_stayer_runs(
     let mut runs: Vec<StayerRun> = Vec::new();
     let mut cur_lo = stayers[0].lo;
     let mut cur_hi = stayers[0].hi;
+    let mut cur_is_include = include_spans.contains(&(cur_lo, cur_hi));
     let mut cur_keys: BTreeSet<Digest> = BTreeSet::new();
     cur_keys.insert(stayers[0].key);
 
     for m in &stayers[1..] {
-        let merges = if m.lo <= cur_hi {
+        let next_is_include = include_spans.contains(&(m.lo, m.hi));
+        let merges = if m.lo == cur_lo && m.hi == cur_hi {
+            true
+        } else if cur_is_include || next_is_include {
+            // `09` §5.3: `#include` ends runs and is wrapped as its own unit.
+            false
+        } else if m.lo <= cur_hi {
             true
         } else {
             let gap_lo = cur_hi;
@@ -1112,6 +1338,7 @@ fn compute_stayer_runs(
             runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
             cur_lo = m.lo;
             cur_hi = m.hi;
+            cur_is_include = next_is_include;
             cur_keys = BTreeSet::new();
             cur_keys.insert(m.key);
         }
@@ -1258,11 +1485,14 @@ pub fn verify_basis_with_prior(
     validate_options(options)?;
     let expected_id = expected.root_digest();
 
-    // Single pass over shards: open each shard ONCE, checking observer coverage,
-    // facts section, preprocessing completeness and section 41 (`consulted`).
+    // Single pass over shards: open each shard ONCE, checking observer errors (`09` §3.1),
+    // observer coverage, facts section, preprocessing completeness and section 41 (`consulted`).
     let mut observers: BTreeSet<Digest> = BTreeSet::new();
     let mut incomplete_observers: BTreeSet<Digest> = BTreeSet::new();
-    let mut blob_counts: BTreeMap<Digest, u64> = BTreeMap::new();
+    let mut blob_counts: BTreeMap<Digest, (u64, u32)> = BTreeMap::new();
+    let mut observer_blobs: Vec<Vec<u32>> = Vec::with_capacity(shards.len());
+    let mut errored_observers: Vec<ObserverError> = Vec::new();
+    let mut next_blob_idx: u32 = 0;
     let mut total_blob_refs: u64 = 0;
     let mut consulted_missing: Option<Digest> = None;
     let mut consulted_mismatch: Option<(Digest, Digest)> = None;
@@ -1293,6 +1523,16 @@ pub fn verify_basis_with_prior(
                 observer: obs,
                 detail: "shard phase is not map".to_owned(),
             });
+        }
+        if shard.outcome.status != Status::Ok || shard.outcome.errors > 0 {
+            let file = observer_error_file(shards, i, &shard, obs);
+            errored_observers.push(ObserverError {
+                observer: obs,
+                file,
+                errors: shard.outcome.errors,
+                first_error: shard.outcome.message,
+            });
+            continue;
         }
         let Some(facts) = shard.facts else {
             if expected.observers.binary_search(&obs).is_ok() {
@@ -1350,10 +1590,24 @@ pub fn verify_basis_with_prior(
         } else {
             incomplete_observers.insert(obs);
         }
+        let mut obs_ids = Vec::with_capacity(facts.blobs.len());
         for b in facts.blobs {
-            *blob_counts.entry(b).or_insert(0) += 1;
+            let entry = blob_counts.entry(b).or_insert_with(|| {
+                let id = next_blob_idx;
+                next_blob_idx = next_blob_idx.saturating_add(1);
+                (0, id)
+            });
+            entry.0 += 1;
+            obs_ids.push(entry.1);
             total_blob_refs += 1;
         }
+        observer_blobs.push(obs_ids);
+    }
+
+    if !errored_observers.is_empty() {
+        errored_observers
+            .sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.observer.cmp(&b.observer)));
+        return Err(FoldError::ObserverErrors { observers: errored_observers });
     }
 
     // Check (b): exact observer coverage.
@@ -1386,7 +1640,13 @@ pub fn verify_basis_with_prior(
     }
 
     // Fold the round's facts without re-opening any shard.
-    let summary = Pass1Summary { observers, incomplete_observers, blob_counts, total_blob_refs };
+    let summary = Pass1Summary {
+        observers,
+        incomplete_observers,
+        blob_counts,
+        observer_blobs,
+        total_blob_refs,
+    };
     let folded = fold_from_summary(summary, blobs, files, options)?;
 
     // Check (a): compare folded basis with expected basis.

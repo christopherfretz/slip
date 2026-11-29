@@ -188,20 +188,16 @@ pub fn namespace_parent(path: &[Vec<u8>]) -> Parent {
 // ---------------------------------------------------------------------------
 // Policy (09 §3.1, §14.1, spec/migrate.md §7)
 
-/// The directive kind of one policy entry.
+/// The directive kind of one policy entry (`09-namespace-migration.md` §3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum PolicyKind {
-    /// `stay <entity>`: S3 — entity stays in `--from`.
+    /// `stay <entity>` or `stay <namespace>::*`: S3 — entity or namespace members stay in `--from`.
     Stay = 1,
-    /// `stay-namespace <namespace>`: S3 — every entity under `<namespace>` stays.
-    StayNamespace = 2,
     /// `moves <entity>`: overrides S2 (declared-only); never overrides S1.
-    Moves = 3,
-    /// `allow-overload <entity>`: permits a same-signature template overload pair (S5).
-    AllowOverload = 4,
+    Moves = 2,
     /// `adl-hook <name>`: names an ADL hook looked up with no written reference (S4).
-    AdlHook = 5,
+    AdlHook = 3,
 }
 
 impl PolicyKind {
@@ -214,10 +210,8 @@ impl PolicyKind {
     pub const fn from_code(code: u64) -> Option<PolicyKind> {
         match code {
             1 => Some(PolicyKind::Stay),
-            2 => Some(PolicyKind::StayNamespace),
-            3 => Some(PolicyKind::Moves),
-            4 => Some(PolicyKind::AllowOverload),
-            5 => Some(PolicyKind::AdlHook),
+            2 => Some(PolicyKind::Moves),
+            3 => Some(PolicyKind::AdlHook),
             _ => None,
         }
     }
@@ -226,9 +220,7 @@ impl PolicyKind {
     pub const fn directive(self) -> &'static str {
         match self {
             PolicyKind::Stay => "stay",
-            PolicyKind::StayNamespace => "stay-namespace",
             PolicyKind::Moves => "moves",
-            PolicyKind::AllowOverload => "allow-overload",
             PolicyKind::AdlHook => "adl-hook",
         }
     }
@@ -237,9 +229,7 @@ impl PolicyKind {
     pub const fn name(self) -> &'static str {
         match self {
             PolicyKind::Stay => "stay",
-            PolicyKind::StayNamespace => "stay_namespace",
             PolicyKind::Moves => "moves",
-            PolicyKind::AllowOverload => "allow_overload",
             PolicyKind::AdlHook => "adl_hook",
         }
     }
@@ -270,7 +260,7 @@ pub struct PolicyParseError {
 
 impl fmt::Display for PolicyParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "policy line {}: {}", self.line, self.message)
+        write!(f, "policy: {}: {}", self.line, self.message)
     }
 }
 
@@ -282,9 +272,12 @@ impl Policy {
         Policy { entries: Vec::new() }
     }
 
-    /// Parses the line-oriented policy file format (`spec/migrate.md` §7).
+    /// Parses the line-oriented policy file format (`spec/migrate.md` §7,
+    /// `09-namespace-migration.md` §3.1).
     ///
     /// Comments start with `#` and run to end of line; blank lines are ignored.
+    /// Only `stay` (including `stay <namespace>::*`), `moves` and `adl-hook`
+    /// are accepted; any other directive fails with `policy: <line>: unknown entry`.
     /// Entries are sorted canonically so file line order does not affect the
     /// basis digest.
     pub fn parse(text: &str) -> Result<Policy, PolicyParseError> {
@@ -302,26 +295,25 @@ impl Policy {
             }
             let (directive, rest) = match trimmed.find(char::is_whitespace) {
                 Some(pos) => (&trimmed[..pos], trimmed[pos..].trim()),
-                None => {
-                    return Err(PolicyParseError {
-                        line: line_no,
-                        message: format!("directive `{trimmed}` is missing a target"),
-                    });
-                }
+                None => (trimmed, ""),
             };
             let kind = match directive {
                 "stay" => PolicyKind::Stay,
-                "stay-namespace" => PolicyKind::StayNamespace,
                 "moves" => PolicyKind::Moves,
-                "allow-overload" => PolicyKind::AllowOverload,
                 "adl-hook" => PolicyKind::AdlHook,
-                other => {
+                _ => {
                     return Err(PolicyParseError {
                         line: line_no,
-                        message: format!("unknown policy directive `{other}`"),
+                        message: "unknown entry".to_owned(),
                     });
                 }
             };
+            if rest.is_empty() {
+                return Err(PolicyParseError {
+                    line: line_no,
+                    message: format!("directive `{directive}` is missing a target"),
+                });
+            }
             let target = rest.strip_prefix("::").unwrap_or(rest).trim();
             if target.is_empty() {
                 return Err(PolicyParseError {
@@ -335,25 +327,21 @@ impl Policy {
                     message: "policy target contains a control character".to_owned(),
                 });
             }
-            let (kind, canonical_target) =
-                if kind == PolicyKind::Stay && !target.contains('(') && target.ends_with("::*") {
-                    let ns_part = &target[..target.len() - 3];
-                    let path = parse_namespace_path(ns_part)
-                        .map_err(|e| PolicyParseError { line: line_no, message: e })?;
-                    (PolicyKind::StayNamespace, MigrateRule::format_path(&path))
-                } else if !target.contains('(') && target.contains('*') {
-                    return Err(PolicyParseError {
-                        line: line_no,
-                        message: "wildcard `*` is only supported as `stay <namespace>::*`"
-                            .to_owned(),
-                    });
-                } else if kind == PolicyKind::StayNamespace {
-                    let path = parse_namespace_path(target)
-                        .map_err(|e| PolicyParseError { line: line_no, message: e })?;
-                    (kind, MigrateRule::format_path(&path))
-                } else {
-                    (kind, target.to_owned())
-                };
+            let canonical_target = if kind == PolicyKind::Stay
+                && !target.contains('(')
+                && let Some(ns_part) = target.strip_suffix("::*")
+            {
+                let path = parse_namespace_path(ns_part)
+                    .map_err(|e| PolicyParseError { line: line_no, message: e })?;
+                format!("{}::*", MigrateRule::format_path(&path))
+            } else if !target.contains('(') && target.contains('*') {
+                return Err(PolicyParseError {
+                    line: line_no,
+                    message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
+                });
+            } else {
+                target.to_owned()
+            };
             if !seen.insert((kind, canonical_target.clone())) {
                 return Err(PolicyParseError {
                     line: line_no,
@@ -382,8 +370,16 @@ impl Policy {
             {
                 return Err((i, "policy entry target is not canonical"));
             }
-            if e.kind == PolicyKind::StayNamespace && parse_namespace_path(&e.target).is_err() {
-                return Err((i, "stay_namespace target is not a valid namespace path"));
+            if !e.target.contains('(') && e.target.contains('*') {
+                if e.kind != PolicyKind::Stay {
+                    return Err((i, "wildcard `*` is only supported on `stay`"));
+                }
+                let Some(ns_part) = e.target.strip_suffix("::*") else {
+                    return Err((i, "wildcard `*` is only supported as `stay <namespace>::*`"));
+                };
+                if parse_namespace_path(ns_part).is_err() {
+                    return Err((i, "stay wildcard namespace path is not valid"));
+                }
             }
             if i > 0 && self.entries[i - 1] >= *e {
                 return Err((i, "policy entries are not strictly ascending"));
@@ -1004,6 +1000,9 @@ pub struct NamespaceOpening {
     pub barriers: Vec<MemberBarrier>,
     /// True when any skipped conditional group lies at member level inside this opening.
     pub has_skipped_group: bool,
+    /// True when this opening's enclosing root opening under `--from` lies in an
+    /// includer file rather than this file (`09` §5.3 `include_split`, N2).
+    pub in_included_root: bool,
 }
 
 /// Built-in fact kind 3 (`FACT_KIND_MEMBERS`): namespace openings and members.
@@ -1077,7 +1076,7 @@ impl MembersFact {
             for b in &op.barriers {
                 e.uv(b.lo).uv(b.hi).uv(b.kind.code());
             }
-            e.u8(u8::from(op.has_skipped_group));
+            e.u8(u8::from(op.has_skipped_group)).u8(u8::from(op.in_included_root));
         }
         e.into_bytes()
     }
@@ -1181,6 +1180,12 @@ impl MembersFact {
                 1 => true,
                 _ => return Err(malformed(skip_at, "boolean byte is not 0 or 1")),
             };
+            let inc_root_at = d.offset();
+            let in_included_root = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(malformed(inc_root_at, "boolean byte is not 0 or 1")),
+            };
             openings.push(NamespaceOpening {
                 namespace_path,
                 is_inline,
@@ -1191,6 +1196,7 @@ impl MembersFact {
                 members,
                 barriers,
                 has_skipped_group,
+                in_included_root,
             });
         }
         d.finish()?;
@@ -1937,7 +1943,55 @@ pub struct StayerRun {
     pub keys: Vec<Digest>,
 }
 
-/// Folded disposition and runs for one namespace opening in a file.
+/// Why a namespace block or a member span within it cannot be rewritten
+/// without pinning (`09-namespace-migration.md` §5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum BlockRefusalKind {
+    /// An owned or rebuilt file included at member level declares both a stayer
+    /// and a mover, or an owned included file has a `Mixed` block whose root
+    /// opening is in the includer (`09` §5.3 `include_split`).
+    IncludeSplit = 1,
+    /// Block braces/header or a mixed macro-expanded member/opening come from a
+    /// macro body (`09` §5.3 `macro_body`).
+    MacroBody = 2,
+}
+
+impl BlockRefusalKind {
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    pub const fn from_code(code: u64) -> Option<BlockRefusalKind> {
+        match code {
+            1 => Some(BlockRefusalKind::IncludeSplit),
+            2 => Some(BlockRefusalKind::MacroBody),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            BlockRefusalKind::IncludeSplit => "include_split",
+            BlockRefusalKind::MacroBody => "macro_body",
+        }
+    }
+}
+
+/// One refusal decided by the fold for a namespace block (`09` §5.3).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BlockRefusal {
+    /// Start byte offset of the refused range (e.g. `#include`, macro invocation, or block).
+    pub lo: u64,
+    /// End byte offset of the refused range (`lo < hi`).
+    pub hi: u64,
+    pub kind: BlockRefusalKind,
+    /// Strictly ascending pre-image keys of the movers whose pinning would
+    /// eliminate this refusal.
+    pub pins: Vec<Digest>,
+}
+
+/// Folded disposition, runs and refusals for one namespace opening in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockDecision {
     pub open_offset: u64,
@@ -1947,6 +2001,9 @@ pub struct BlockDecision {
     pub disposition: BlockDisposition,
     /// Empty for `AllMovers` and `AllStayers`; maximal stayer runs for `Mixed`.
     pub runs: Vec<StayerRun>,
+    /// Block-level and member-level refusals (`include_split`, `macro_body`),
+    /// strictly ascending by `(lo, hi, kind)`.
+    pub refusals: Vec<BlockRefusal>,
 }
 
 /// The per-file basis part (`spec/migrate.md` §5.5): emitted only for files
@@ -2012,6 +2069,20 @@ impl FileBasisPart {
                     return Err("BlockDecision runs overlap or are unsorted");
                 }
             }
+            for (j, rf) in b.refusals.iter().enumerate() {
+                if !(b.open_offset <= rf.lo && rf.lo < rf.hi && rf.hi <= b.close_offset) {
+                    return Err("BlockRefusal range is empty or outside block");
+                }
+                if rf.pins.windows(2).any(|w| w[0] >= w[1]) {
+                    return Err("BlockRefusal pins are not strictly ascending");
+                }
+                if j > 0
+                    && (b.refusals[j - 1].lo, b.refusals[j - 1].hi, b.refusals[j - 1].kind)
+                        >= (rf.lo, rf.hi, rf.kind)
+                {
+                    return Err("BlockDecision refusals are not strictly ascending");
+                }
+            }
         }
         for (i, ext) in self.extensions.iter().enumerate() {
             if ext.kind == 0 {
@@ -2042,6 +2113,13 @@ impl FileBasisPart {
                     e.digest(k);
                 }
             }
+            e.count(b.refusals.len());
+            for rf in &b.refusals {
+                e.uv(rf.lo).uv(rf.hi).uv(rf.kind.code()).count(rf.pins.len());
+                for p in &rf.pins {
+                    e.digest(p);
+                }
+            }
         }
         e.count(self.extensions.len());
         for ext in &self.extensions {
@@ -2051,6 +2129,10 @@ impl FileBasisPart {
     }
 
     /// Decodes and validates from bytes.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "decodes and validates blocks, runs, refusals and extensions in one pass"
+    )]
     pub fn from_bytes(bytes: &[u8]) -> Result<FileBasisPart, Error> {
         let mut d = Decoder::new(bytes);
         let fmt_at = d.offset();
@@ -2121,6 +2203,42 @@ impl FileBasisPart {
                 }
                 runs.push(StayerRun { lo, hi, keys });
             }
+            let rfn = d.count()?;
+            let mut refusals: Vec<BlockRefusal> = Vec::with_capacity(rfn.min(64));
+            for j in 0..rfn {
+                let rf_at = d.offset();
+                let lo = d.uv()?;
+                let hi = d.uv()?;
+                let kind_at = d.offset();
+                let kind = BlockRefusalKind::from_code(d.uv()?)
+                    .ok_or_else(|| malformed(kind_at, "unlisted BlockRefusalKind value"))?;
+                if !(open_offset <= lo && lo < hi && hi <= close_offset) {
+                    return Err(malformed(rf_at, "BlockRefusal range is empty or outside block"));
+                }
+                let pn = d.count()?;
+                let mut pins = Vec::with_capacity(pn.min(256));
+                for p_idx in 0..pn {
+                    let p_at = d.offset();
+                    let p = d.digest()?;
+                    if p_idx > 0 && pins[p_idx - 1] >= p {
+                        return Err(malformed(
+                            p_at,
+                            "BlockRefusal pins are not strictly ascending",
+                        ));
+                    }
+                    pins.push(p);
+                }
+                if j > 0
+                    && (refusals[j - 1].lo, refusals[j - 1].hi, refusals[j - 1].kind)
+                        >= (lo, hi, kind)
+                {
+                    return Err(malformed(
+                        rf_at,
+                        "BlockDecision refusals are not strictly ascending",
+                    ));
+                }
+                refusals.push(BlockRefusal { lo, hi, kind, pins });
+            }
             blocks.push(BlockDecision {
                 open_offset,
                 body_lo,
@@ -2128,6 +2246,7 @@ impl FileBasisPart {
                 close_offset,
                 disposition,
                 runs,
+                refusals,
             });
         }
         let en = d.count()?;

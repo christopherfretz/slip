@@ -86,6 +86,11 @@ pub trait Shards: Sync {
     fn len(&self) -> usize;
     /// The observer at `index` of the plan.
     fn observer(&self, index: usize) -> Digest;
+    /// Optional display path of the observer's main file (for diagnostics such
+    /// as `observer <file> has errors`, `09-namespace-migration.md` §3.1).
+    fn observer_file(&self, _index: usize) -> Option<String> {
+        None
+    }
 }
 
 /// What reduce made: the edit set, its declared changes if it was

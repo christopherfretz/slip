@@ -19,6 +19,8 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::{Conditional, IncOutcome};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
@@ -220,13 +222,22 @@ pub(super) fn is_pp_complete(unit: &Unit<'_>) -> bool {
 // ---------------------------------------------------------------------------
 // Per-TU caches (MF2: O(1) namespace-path & file-ownership lookups)
 
+/// Marker segment used for anonymous nested namespaces in `MembersFact` /
+/// `OwnershipFact` namespace paths (`09` §8, W3).
+const ANON_NS_SEGMENT: &[u8] = b"(anonymous)";
+
 /// Cached classification of one `Namespace` declaration.
 pub(super) struct NsInfo {
     /// Full canonical path if no enclosing namespace is anonymous; `None` if anonymous.
     pub canonical_path: Option<Vec<Vec<u8>>>,
-    /// `true` iff `canonical_path` starts with `rule.from`.
+    /// Full namespace path with `"(anonymous)"` for each anonymous segment (W3).
+    pub path_with_anon: Vec<Vec<u8>>,
+    /// `true` iff `path_with_anon` starts with `rule.from` (so nested unnamed
+    /// namespaces under `rule.from` are included, while a top-level unnamed
+    /// namespace containing `from` is excluded; W3).
     pub under_from: bool,
-    /// `true` iff the named-namespace prefix (ignoring anonymous namespaces) starts with `rule.to`.
+    /// `true` iff `path_with_anon` starts with `rule.to` (including inside
+    /// an anonymous namespace beneath `rule.to`, for local residents).
     pub under_to: bool,
 }
 
@@ -260,8 +271,7 @@ impl<'a> NsCache<'a> {
 
     fn info_of_ns(&mut self, ast: &Ast, ns: DeclId) -> &NsInfo {
         if !self.by_ns.contains_key(&ns) {
-            let mut canonical_parts: Vec<Vec<u8>> = Vec::new();
-            let mut named_parts: Vec<Vec<u8>> = Vec::new();
+            let mut path_with_anon: Vec<Vec<u8>> = Vec::new();
             let mut has_anon = false;
             let mut cur = Some(ns);
             for _ in 0..256 {
@@ -276,17 +286,15 @@ impl<'a> NsCache<'a> {
                             .is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0);
                         if is_anon || node.name().is_empty() {
                             has_anon = true;
+                            path_with_anon.push(ANON_NS_SEGMENT.to_vec());
                         } else {
                             let mut s = String::new();
                             ast.write_decl_name(x, false, &mut s);
                             if s.is_empty() {
                                 has_anon = true;
+                                path_with_anon.push(ANON_NS_SEGMENT.to_vec());
                             } else {
-                                let b = s.into_bytes();
-                                if !has_anon {
-                                    canonical_parts.push(b.clone());
-                                }
-                                named_parts.push(b);
+                                path_with_anon.push(s.into_bytes());
                             }
                         }
                     }
@@ -294,18 +302,17 @@ impl<'a> NsCache<'a> {
                 }
                 cur = node.ctx();
             }
-            canonical_parts.reverse();
-            named_parts.reverse();
-            let canonical_path = (!has_anon).then_some(canonical_parts);
-            let under_from =
-                canonical_path.as_ref().is_some_and(|p| p.starts_with(&self.rule.from));
-            let under_to = named_parts.starts_with(&self.rule.to);
-            self.by_ns.insert(ns, NsInfo { canonical_path, under_from, under_to });
+            path_with_anon.reverse();
+            let canonical_path = (!has_anon).then(|| path_with_anon.clone());
+            let under_from = path_with_anon.starts_with(&self.rule.from);
+            let under_to = path_with_anon.starts_with(&self.rule.to);
+            self.by_ns.insert(ns, NsInfo { canonical_path, path_with_anon, under_from, under_to });
         }
         self.by_ns.get(&ns).expect("just inserted")
     }
 
-    /// O(1) amortised check: whether `d` lies in a named namespace under `rule.from`.
+    /// O(1) amortised check: whether `d` lies under `rule.from` (including inside
+    /// a nested unnamed namespace beneath `rule.from`, W3).
     pub(super) fn under_from(&mut self, ast: &Ast, d: DeclId) -> bool {
         let Some(ns) = Self::nearest_ns(ast, d) else { return false };
         self.info_of_ns(ast, ns).under_from
@@ -323,6 +330,13 @@ impl<'a> NsCache<'a> {
     pub(super) fn canonical_path(&mut self, ast: &Ast, d: DeclId) -> Option<Vec<Vec<u8>>> {
         let Some(ns) = Self::nearest_ns(ast, d) else { return Some(Vec::new()) };
         self.info_of_ns(ast, ns).canonical_path.clone()
+    }
+
+    /// Returns the namespace path enclosing `d` (outermost first), representing
+    /// each anonymous namespace segment as `"(anonymous)"` (W3).
+    pub(super) fn path_with_anon(&mut self, ast: &Ast, d: DeclId) -> Vec<Vec<u8>> {
+        let Some(ns) = Self::nearest_ns(ast, d) else { return Vec::new() };
+        self.info_of_ns(ast, ns).path_with_anon.clone()
     }
 }
 
@@ -387,22 +401,39 @@ impl<'a> FileCache<'a> {
 // ---------------------------------------------------------------------------
 // Shared AST helpers
 
+/// Maps a class-template instantiation (implicit, explicit, or undeclared —
+/// everything except an explicit specialisation or partial specialisation) to
+/// its primary class template entity (`09` §2 & §4 S2, W4).
+fn canonical_unit_entity(ast: &Ast, keys: &Keys<'_>, cur: DeclId) -> DeclId {
+    if let Some((_, si)) = ast.spec_info(cur)
+        && si.kind != SpecKind::ExplicitSpecialization
+        && ast.decls.get(si.template).kind() == DeclKind::ClassTemplate
+    {
+        return keys.entity(si.template);
+    }
+    cur
+}
+
 /// Returns the enclosing namespace-scope unit entity (`09` §2) for declaration
 /// `d`: walks up the semantic parent chain (`Decl::ctx()`) through enclosing
 /// classes, enums and nested scopes until the semantic parent is a `Namespace`
 /// or `TranslationUnit` (treating transparent `LinkageSpec` / `Export` wrappers
-/// at namespace scope as transparent).
+/// at namespace scope as transparent), and maps class-template instantiations
+/// (implicit or explicit) to their primary template's unit (W4; explicit and
+/// partial specialisations stay their own units under S7).
 ///
 /// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
 pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
     let mut cur = keys.entity(d);
     for _ in 0..256 {
         let Some(parent) = ast.decls.get(cur).ctx() else {
-            return cur;
+            return canonical_unit_entity(ast, keys, cur);
         };
         let parent_ent = keys.entity(parent);
         match ast.decls.get(parent_ent).kind() {
-            DeclKind::Namespace | DeclKind::TranslationUnit => return cur,
+            DeclKind::Namespace | DeclKind::TranslationUnit => {
+                return canonical_unit_entity(ast, keys, cur);
+            }
             DeclKind::LinkageSpec | DeclKind::Export => {
                 // Transparent iff the linkage spec itself sits at namespace/TU scope.
                 let mut check = ast.decls.get(parent_ent).ctx();
@@ -421,7 +452,7 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
                     }
                 }
                 if at_ns_scope {
-                    return cur;
+                    return canonical_unit_entity(ast, keys, cur);
                 }
                 cur = parent_ent;
             }
@@ -430,7 +461,24 @@ pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Dec
             }
         }
     }
-    cur
+    canonical_unit_entity(ast, keys, cur)
+}
+
+/// If `d` is a deduction guide (direct or the pattern of a function template),
+/// returns the template `DeclId` it deduces (`09` §4 S1/S7).
+pub(super) fn deduction_guide_template(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let guide = match ast.decls.get(d).kind() {
+        DeclKind::CXXDeductionGuide => d,
+        DeclKind::FunctionTemplate => ast
+            .template_info(d)
+            .and_then(|i| i.pattern)
+            .filter(|&p| ast.decls.get(p).kind() == DeclKind::CXXDeductionGuide)?,
+        _ => return None,
+    };
+    match ast.names.view(ast.decls.get(guide).name()) {
+        DeclNameView::DeductionGuide(template) => Some(template),
+        _ => None,
+    }
 }
 
 /// True if `d` is an implicit or invalid declaration that should be skipped.

@@ -9,12 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::migrate::{MigrateRule, PrimariesFact, PrimaryLink};
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid};
+use super::{FileCache, NsCache, deduction_guide_template, is_synthetic_or_invalid};
 
 pub(super) fn collect(
     unit: &Unit<'_>,
@@ -51,17 +49,7 @@ pub(super) fn collect(
         }
 
         // Deduction guides (direct or function-template pattern).
-        let guide = match ast.decls.get(d).kind() {
-            DeclKind::CXXDeductionGuide => Some(d),
-            DeclKind::FunctionTemplate => ast
-                .template_info(d)
-                .and_then(|i| i.pattern)
-                .filter(|&p| ast.decls.get(p).kind() == DeclKind::CXXDeductionGuide),
-            _ => None,
-        };
-        if let Some(g) = guide
-            && let DeclNameView::DeductionGuide(template) = ast.names.view(ast.decls.get(g).name())
-        {
+        if let Some(template) = deduction_guide_template(ast, d) {
             primaries.push(template);
         }
 

@@ -72,10 +72,16 @@ format (`format = 1`) with no version change to existing blobs.
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
-Records program-wide entities under `from` observed in `file`, read from
-`slip_digest`'s `Output::made` and `Output::fixed` (`FixedAs::M`) lists
-(`spec/landed/verify/WP-146.md`), together with explicit and partial template
-specialisations under `from` classified by `spec/verify.md` §2.1:
+Records entities under `from` observed in `file`, read from `slip_digest`'s
+`Output::made` and `Output::fixed` (`FixedAs::M`) lists
+(`spec/landed/verify/WP-146.md`), together with:
+
+- explicit and partial template specialisations under `from`, classified by
+  `spec/verify.md` §2.1 (`Keys::owned`),
+- written deduction guides under `from`, classified by `Keys::owned` of the
+  template they guide (`09` §4 S1), and
+- internal-linkage entities under `from` declared in read-only files (which are
+  not in `made`/`fixed`, yet stay by S1; `09` §8).
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   non-empty; strictly ascending by `key`
@@ -92,8 +98,10 @@ Records functions and variables with external linkage under `from` (excluding
 builtins and template patterns) declared in owned (non-read-only) files (S2).
 Deleted, defaulted and pure-virtual functions count as defined. Class members
 are not units (`09` §4 S2): declared-only class members are recorded separately
-in `declared_only_members` with their enclosing namespace-scope class unit and
-whether they are virtual.
+in `declared_only_members` with their enclosing namespace-scope class unit (for
+a member of an implicit or explicit class-template instantiation, the primary
+template's unit; explicit and partial specialisations remain their own units)
+and whether they are virtual.
 
 ```
 DefinedFact        := defined:               list<digest>              strictly ascending
@@ -109,10 +117,17 @@ At least one of `defined`, `declared_only` or `declared_only_members` must be no
 
 #### Kind 3 — `members` (`FACT_KIND_MEMBERS`)
 
-Records every owned `namespace` opening under `from` in `file`. Each
-`MemberUnit` is keyed by its enclosing **namespace-scope unit** (`09` §2), not
-by a nested class member (so out-of-line member definitions such as
-`void Dep::f() {}` and `int Dep::x = 0;` carry `Dep`'s key):
+Records every owned `namespace` opening under `from` in `file` (including
+nested unnamed namespaces, with an anonymous path marker). Each `MemberUnit` is
+keyed by its enclosing **namespace-scope unit** (`09` §2), not by a nested
+class member or class-template instantiation (so out-of-line member definitions
+such as `void Dep::f() {}`, `int Dep::x = 0;`, `template<> void OT<int>::f() {}`
+and `template<> int OT<long>::s = 1;` carry their enclosing class or primary
+template's key, while explicit and partial specialisations remain their own
+units). Units declared through a member-level `#include` (nested openings
+included) are recorded at the `#include` directive's file range; a nested
+opening written wholly by one macro invocation has its units recorded at the
+invocation's file range with a `macro_expansion` barrier:
 
 ```
 MembersFact      := openings: list<NamespaceOpening>   non-empty; strictly ascending by `open_offset`
@@ -125,6 +140,7 @@ NamespaceOpening := namespace_path:    list<bytes>     non-empty; components non
                     members:           list<MemberUnit>      strictly ascending by (lo, hi, key)
                     barriers:          list<MemberBarrier>   strictly ascending by (lo, hi, kind)
                     has_skipped_group: bool            true iff a skipped conditional group lies at member level
+                    in_included_root:  bool            true iff the enclosing root opening under `from` is in an includer file
 
 MemberUnit    := lo: uv, hi: uv, key: digest           body_lo <= lo < hi <= body_hi
 MemberBarrier := lo: uv, hi: uv, kind: BarrierKind     body_lo <= lo <= hi <= body_hi
@@ -170,7 +186,7 @@ conversion operator, destructor, `new`/`delete`, or static data member use) and
 whether this file's use record is incomplete (`09` §4 S2):
 
 ```
-UsedDeclaredOnlyFact := incomplete: bool          1 iff the use record is incomplete (counts as using every declared-only member)
+UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record is incomplete (per-observer: counts as using only declared-only members seen by observers that reference this blob)
                         used:       list<digest>  strictly ascending member keys
 ```
 
@@ -208,9 +224,12 @@ pluggable `FoldRule` implementations.
 ### 4.1 Streaming and observer-order independence
 
 1. The engine streams shards one by one in plan order, checking each shard's
-   header, phase (`map`), presence of section 40 (`facts`) and rule equality.
-   A missing shard or a shard lacking `facts` is an error (`MissingObserver`);
-   a missing observer is never folded as "saw nothing".
+   header, phase (`map`), error diagnostics (`Outcome::status` / `errors`),
+   presence of section 40 (`facts`) and rule equality. Any observer with error
+   diagnostics fails the fold (`ObserverErrors`: `observer <file> has errors`,
+   naming each such observer and its first error; `09` §3.1). A missing shard
+   or a shard lacking `facts` is an error (`MissingObserver`); a missing
+   observer is never folded as "saw nothing".
 2. The engine records the observer set `observers` (sorted) and accumulates
    distinct blob multiplicities in a map keyed by `Digest`. Each `Shard` is
    dropped immediately after reading its `facts` section, keeping peak memory
@@ -233,13 +252,11 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
   name equals `normalise_signature(<target>)`, or (when `<target>` contains no
   `(`) function signatures whose normalised qualified name before `(` equals
   `normalise_signature(<target>)`.
-- `stay-namespace <path>` (including the canonicalised `stay <path>::*` form)
-  matches every entity whose `namespace_path` has `<path>` as a prefix.
-- `allow-overload <target>` matches against observed entities under `from` or
-  residents under `to`.
-- Any `stay`, `stay-namespace`, `moves` or `allow-overload` entry that matches
-  no entity in any observer fails the fold with `PolicyNamesNothing`:
-  `policy: `<directive> <target>` names no entity in any observer`.
+- `stay <path>::*` matches every entity whose `namespace_path` has `<path>` as
+  a prefix.
+- Any `stay` (including `stay <path>::*`) or `moves` entry that matches no
+  entity in any observer fails the fold with `PolicyNamesNothing`:
+  `policy: <directive> <target> names no entity` (`09` §3.1).
 
 ### 4.3 Stay set fixed point (S1, S2, S3, S6, S7 + pluggable rules)
 
@@ -251,12 +268,15 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    - every namespace-scope entity in `union(declared_only) \ union(defined)`
      not matched by policy `moves` stays (`moves` overrides S2 only; never S1);
    - for every `DeclaredOnlyMember { member, unit, is_virtual }` whose `member`
-     is not in `union(defined)`, its enclosing namespace-scope class `unit`
-     stays iff `is_virtual == true`, `member` is in `union(used_declared_only)`,
-     or any `UsedDeclaredOnlyFact` has `incomplete == true` (and neither
-     `member` nor `unit` is matched by policy `moves`). A class member itself
-     is never a unit in the stay set.
-3. **S3 (`S3Policy`)**: every entity matched by policy `stay` or `stay-namespace` stays.
+     is not in `union(defined)`, its enclosing namespace-scope class or primary
+     template `unit` stays iff `is_virtual == true`, `member` is in
+     `union(used_declared_only)`, or some observer that saw `member` (in one of
+     that observer's own fact blobs) referenced a `UsedDeclaredOnlyFact` with
+     `incomplete == true` (per-observer incompleteness, never pooled across
+     observers; `09` §4 S2), and neither `member` nor `unit` is matched by
+     policy `moves`. A class member itself is never a unit in the stay set.
+3. **S3 (`S3Policy`)**: every entity matched by policy `stay` (including
+   `stay <namespace>::*`) stays.
 4. **S6 (`S6Pin`)**: every entity in `pins` stays.
 5. **Fixed-point loop**: bounded by `FoldOptions::max_fixed_point_steps`
    (default `10_000`; exceeding it fails closed with `FixedPointLimit`),
@@ -396,8 +416,13 @@ BlockDecision    := open_offset: uv
                     close_offset: uv
                     disposition: BlockDisposition
                     runs:        list<StayerRun>     empty unless disposition == mixed
+                    refusals:    list<BlockRefusal>  strictly ascending by (lo, hi, kind)
 
 BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
+
+BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
+                    open_offset <= lo < hi <= close_offset; pins strictly ascending
+BlockRefusalKind := include_split = 1 | macro_body = 2
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
@@ -463,11 +488,13 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 
 - Comments begin with `#` and run to end of line; blank lines are ignored.
 - Each non-blank line has the form `<directive> <target>`, where `<directive>`
-  is one of `stay`, `stay-namespace`, `moves`, `allow-overload`, `adl-hook`.
+  is one of `stay`, `moves`, `adl-hook` (`09` §3.1, WP-178 ruling 4). Any other
+  directive (including the withdrawn `stay-namespace` and `allow-overload`) is
+  a parse error: `policy: <line>: unknown entry`.
 - Leading `::` on `<target>` is stripped. `stay <namespace>::*` (`09` §3.1) is
-  accepted and canonicalised to `stay-namespace <namespace>`; any other `*`
-  outside a function parameter list is a parse error. For `stay-namespace`,
-  `<target>` must be a `::`-separated sequence of plain C++ identifiers.
+  accepted and canonicalised with plain C++ identifier validation on
+  `<namespace>`; any other `*` outside a function parameter list is a parse
+  error.
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line

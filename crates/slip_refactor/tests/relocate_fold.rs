@@ -1,16 +1,19 @@
 //! Multi-observer C++ end-to-end tests for raw fact extraction, content-addressed
 //! fact blobs, the fold engine and the basis (`spec/migrate.md`, `docs/wp/WP-175.md`).
 
+#![allow(clippy::similar_names, reason = "short fixture/file-part variable names in fold tests")]
+
 mod common;
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::tree::Tree;
 use slip_model::migrate::{
-    BlockDisposition, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FactBlob, MembersFact, MigrateRule,
-    OwnershipFact, Policy, StayReason,
+    BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FactBlob,
+    MembersFact, MigrateRule, OwnershipFact, Policy, StayReason,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -45,18 +48,21 @@ impl BlobSink for CountingStore {
 }
 
 struct BuiltShards {
-    items: Vec<(Digest, Vec<u8>)>,
+    items: Vec<(Digest, String, Vec<u8>)>,
 }
 
 impl Shards for BuiltShards {
     fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
-        Ok(Some(self.items[index].1.clone()))
+        Ok(Some(self.items[index].2.clone()))
     }
     fn len(&self) -> usize {
         self.items.len()
     }
     fn observer(&self, index: usize) -> Digest {
         self.items[index].0
+    }
+    fn observer_file(&self, index: usize) -> Option<String> {
+        Some(self.items[index].1.clone())
     }
 }
 
@@ -131,7 +137,7 @@ impl Fixture {
             shard.facts = Some(facts_section);
             let shard_bytes = shard.to_bytes();
             assert!(Shard::from_bytes(&shard_bytes).unwrap().facts.is_some());
-            shard_items.push((obs.id, shard_bytes));
+            shard_items.push((obs.id, format!("{root_str}/{main}"), shard_bytes));
             extracted.push(obs_facts);
         }
 
@@ -467,7 +473,7 @@ fn fold_policy_stay() {
         &[("a.cpp", &[])],
     );
     let mut opts = FoldOptions::new(rule());
-    opts.policy = Policy::parse("stay legacy::KeepMe\nstay-namespace legacy::internal\n").unwrap();
+    opts.policy = Policy::parse("stay legacy::KeepMe\nstay legacy::internal::*\n").unwrap();
     let out = fx.fold_with(&mut opts).unwrap();
 
     let k_keep = fx.key_named("legacy::KeepMe");
@@ -482,17 +488,17 @@ fn fold_policy_stay() {
 fn fold_policy_entry_names_nothing() {
     let fx = Fixture::build(
         "fold_pol_missing",
-        &[("a.cpp", "namespace legacy { struct Real {}; }\n")],
+        &[("a.cpp", "namespace legacy { void real_fn() {} }\n")],
         &[("a.cpp", &[])],
     );
     let mut opts = FoldOptions::new(rule());
-    opts.policy = Policy::parse("stay legacy::DoesNotExist\n").unwrap();
+    opts.policy = Policy::parse("stay legacy::does_not_exist()\n").unwrap();
     let err = fx.fold_with(&mut opts).unwrap_err();
     assert!(
         matches!(err, FoldError::PolicyNamesNothing { .. }),
         "expected PolicyNamesNothing, got {err:?}"
     );
-    assert!(err.to_string().contains("legacy::DoesNotExist"), "{err}");
+    assert_eq!(err.to_string(), "policy: stay legacy::does_not_exist() names no entity");
 }
 
 #[test]
@@ -1053,5 +1059,1286 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
     run_case("std8_10", eight_std, 10);
     run_case("std8_400", eight_std, 400);
     run_case("std8_1600", eight_std, 1600);
+    run_case("std8_6400", eight_std, 6400);
     run_case("bits_stdcpp_10", "", 10);
+}
+
+// ---------------------------------------------------------------------------
+// Fix Round 2 end-to-end tests (W1–W4, MF2', SF2', S1–S5, O2–O7, N2–N3)
+
+/// W1 & N2: member-level `#include` (exact `move-readonly-include-wrapped` shape,
+/// nested openings inside read-only / owned included files, all-mover include,
+/// mixed include -> `refuse(include_split)`, and N2 owned included file Mixed block).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers all W1 and N2 member-level #include shapes")]
+fn fold_w1_n2_member_level_includes() {
+    // 1. Exact shape of `tests/transform/migrate/move-readonly-include-wrapped`.
+    let fx = Fixture::build(
+        "fold_w1_ro_wrapped",
+        &[
+            ("dep/list.def", "constexpr int dep_a = 1;\nconstexpr int dep_b = 2;\n"),
+            (
+                "a.cpp",
+                "namespace legacy {\n\
+                 constexpr int m1 = 10;\n\
+                 #include \"dep/list.def\"\n\
+                 constexpr int m2 = 20;\n\
+                 }\n\
+                 static_assert(legacy::m1 == 10);\n\
+                 static_assert(legacy::dep_a == 1);\n\
+                 static_assert(legacy::dep_b == 2);\n\
+                 static_assert(legacy::m2 == 20);\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let k_a = fx.key_named("legacy::dep_a");
+    let k_b = fx.key_named("legacy::dep_b");
+    assert_eq!(out.stay_set.get(&k_a), Some(&[StayReason::S1Dependency][..]));
+    assert_eq!(out.stay_set.get(&k_b), Some(&[StayReason::S1Dependency][..]));
+    let fp = out.file_parts.get(&fx.path("a.cpp")).expect("a.cpp file part");
+    assert_eq!(fp.blocks.len(), 1);
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp.blocks[0].refusals.is_empty(), "all-stayer RO include must wrap cleanly");
+    assert_eq!(fp.blocks[0].runs.len(), 1);
+    let src = fx.files_map.get(&fx.path("a.cpp")).unwrap();
+    let run = &fp.blocks[0].runs[0];
+    let slice = std::str::from_utf8(&src[run.lo as usize..run.hi as usize]).unwrap();
+    assert!(slice.contains("#include \"dep/list.def\""), "run must cover include line: `{slice}`");
+    assert_eq!(run.keys.len(), 2);
+
+    // 2. Nested namespace inside included read-only file (`b1_other_file_readonly`).
+    let fx_ro = Fixture::build(
+        "fold_w1_ro_nested",
+        &[
+            ("dep/inner_ro.h", "namespace a {\nstruct RoThing { void f(); };\n}\n"),
+            ("h.h", "namespace legacy {\n#include \"dep/inner_ro.h\"\nstruct Mine {};\n}\n"),
+            ("m.cpp", "#include \"h.h\"\nvoid use(legacy::a::RoThing &r) { r.f(); }\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_ro = fx_ro.fold_default();
+    let fp_ro = out_ro.file_parts.get(&fx_ro.path("h.h")).unwrap();
+    assert_eq!(fp_ro.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_ro.blocks[0].refusals.is_empty());
+    assert_eq!(fp_ro.blocks[0].runs.len(), 1);
+
+    // 3. Nested namespace inside included owned file with only stayers (`b1_other_file_owned`).
+    let fx_own = Fixture::build(
+        "fold_w1_own_stayers",
+        &[
+            ("inner.h", "namespace a {\nvoid sfn();\n}\n"),
+            ("h.h", "namespace legacy {\n#include \"inner.h\"\nstruct Mine {};\n}\n"),
+            ("m.cpp", "#include \"h.h\"\nvoid use() { legacy::a::sfn(); }\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_own = fx_own.fold_default();
+    let fp_own_h = out_own.file_parts.get(&fx_own.path("h.h")).unwrap();
+    assert_eq!(fp_own_h.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_own_h.blocks[0].refusals.is_empty());
+    assert_eq!(fp_own_h.blocks[0].runs.len(), 1);
+    let fp_own_in = out_own.file_parts.get(&fx_own.path("inner.h")).unwrap();
+    assert_eq!(fp_own_in.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert!(fp_own_in.blocks[0].refusals.is_empty());
+
+    // 4. All-mover owned `#include`: moves cleanly without wrap or refusal.
+    let fx_mv = Fixture::build(
+        "fold_w1_all_movers",
+        &[
+            ("inc.h", "constexpr int inc_m() { return 10; }\n"),
+            (
+                "a.cpp",
+                "namespace legacy {\n#include \"inc.h\"\nconstexpr int m1() { return 1; }\n}\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_mv = fx_mv.fold_default();
+    let fp_mv = out_mv.file_parts.get(&fx_mv.path("a.cpp")).unwrap();
+    assert_eq!(fp_mv.blocks[0].disposition, BlockDisposition::AllMovers);
+    assert!(fp_mv.blocks[0].refusals.is_empty());
+
+    // 5. Mixed owned `#include` (`move-include-split-refused` shape) -> `refuse(include_split)`.
+    let fx_mix = Fixture::build(
+        "fold_w1_include_split",
+        &[
+            ("mixed.inc", "constexpr int inc_stayer = 1;\nconstexpr int inc_mover = 2;\n"),
+            ("a.cpp", "namespace legacy {\n#include \"mixed.inc\"\n}\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("stay legacy::inc_stayer\n").unwrap();
+    let out_mix = fx_mix.fold_with(&mut opts).unwrap();
+    let k_inc_mover = fx_mix.key_named("legacy::inc_mover");
+    let fp_mix = out_mix.file_parts.get(&fx_mix.path("a.cpp")).unwrap();
+    assert_eq!(fp_mix.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_mix.blocks[0].runs.is_empty());
+    assert_eq!(fp_mix.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_mix.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp_mix.blocks[0].refusals[0].pins, vec![k_inc_mover]);
+
+    // 6. N2: owned included file with a Mixed nested block whose root opening is in the includer.
+    let fx_n2 = Fixture::build(
+        "fold_n2_included_root_mixed",
+        &[
+            ("inner.h", "namespace a {\nvoid sfn();\nstruct Mover {};\n}\n"),
+            ("h.h", "namespace legacy {\n#include \"inner.h\"\n}\n"),
+            ("m.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_n2 = fx_n2.fold_default();
+    let k_mover = fx_n2.key_named("legacy::a::Mover");
+    let fp_n2_in = out_n2.file_parts.get(&fx_n2.path("inner.h")).unwrap();
+    assert_eq!(fp_n2_in.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_n2_in.blocks[0].runs.is_empty());
+    assert_eq!(fp_n2_in.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_n2_in.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp_n2_in.blocks[0].refusals[0].pins, vec![k_mover]);
+    let fp_n2_h = out_n2.file_parts.get(&fx_n2.path("h.h")).unwrap();
+    assert_eq!(fp_n2_h.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_n2_h.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp_n2_h.blocks[0].refusals[0].pins, vec![k_mover]);
+}
+
+/// W2 & N3: nested opening written wholly by a macro invocation (wrapped if all-stayers,
+/// `refuse(macro_body)` if mixed), and macro-written braces (`OPEN_A`/`CLOSE_A`, `DEP_BEGIN_NS`)
+/// with `body_lo == open_offset` refusing `macro_body`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers W2 macro openings and N3 macro braces")]
+fn fold_w2_n3_macro_openings_and_braces() {
+    // 1. W2 all-stayer macro opening (`b1_macro_opens`).
+    let fx = Fixture::build(
+        "fold_w2_macro_stayer",
+        &[
+            (
+                "h.h",
+                "#define DECL_IN_A(n) namespace a { void n(); }\n\
+                 namespace legacy {\n\
+                 DECL_IN_A(sfn)\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+            ("m.cpp", "#include \"h.h\"\nvoid use() { legacy::a::sfn(); }\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let fp = out.file_parts.get(&fx.path("h.h")).unwrap();
+    assert_eq!(fp.blocks.len(), 1);
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp.blocks[0].refusals.is_empty());
+    assert_eq!(fp.blocks[0].runs.len(), 1);
+    let src = fx.files_map.get(&fx.path("h.h")).unwrap();
+    let run = &fp.blocks[0].runs[0];
+    let slice = std::str::from_utf8(&src[run.lo as usize..run.hi as usize]).unwrap();
+    assert!(slice.contains("DECL_IN_A(sfn)"), "expected macro invocation range, got `{slice}`");
+
+    // 2. W2 mixed macro opening -> `refuse(macro_body)`.
+    let fx_mix = Fixture::build(
+        "fold_w2_macro_mixed",
+        &[(
+            "a.cpp",
+            "#define DECL_BOTH(s, m) namespace a { void s(); struct m {}; }\n\
+             namespace legacy {\n\
+             DECL_BOTH(sfn, Mover)\n\
+             }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let out_mix = fx_mix.fold_default();
+    let k_mover = fx_mix.key_named("legacy::a::Mover");
+    let fp_mix = out_mix.file_parts.get(&fx_mix.path("a.cpp")).unwrap();
+    assert_eq!(fp_mix.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_mix.blocks[0].runs.is_empty());
+    assert_eq!(fp_mix.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_mix.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(fp_mix.blocks[0].refusals[0].pins, vec![k_mover]);
+
+    // 3. N3: macro-written braces (`OPEN_A` / `CLOSE_A` with `body_lo == open_offset`).
+    let fx_n3 = Fixture::build(
+        "fold_n3_macro_braces",
+        &[
+            (
+                "h.h",
+                "#define OPEN_A namespace a {\n\
+                 #define CLOSE_A }\n\
+                 namespace legacy {\n\
+                 OPEN_A\n\
+                 void sfn();\n\
+                 CLOSE_A\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+            ("m.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_n3 = fx_n3.fold_default();
+    let fp_n3 = out_n3.file_parts.get(&fx_n3.path("h.h")).unwrap();
+    assert_eq!(fp_n3.blocks.len(), 2);
+    assert_eq!(fp_n3.blocks[1].body_lo, fp_n3.blocks[1].open_offset);
+    assert_eq!(fp_n3.blocks[1].refusals.len(), 1);
+    assert_eq!(fp_n3.blocks[1].refusals[0].kind, BlockRefusalKind::MacroBody);
+
+    // 4. N3: root block braces from read-only macro (`move-braces-from-macro-refused` shape).
+    let fx_ro = Fixture::build(
+        "fold_n3_dep_braces",
+        &[
+            ("dep/ns.h", "#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/ns.h\"\nDEP_BEGIN_NS\nconstexpr int mover() { return 1; }\nDEP_END_NS\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_ro = fx_ro.fold_default();
+    let k_m = fx_ro.key_named("legacy::mover");
+    let fp_ro = out_ro.file_parts.get(&fx_ro.path("a.cpp")).unwrap();
+    assert_eq!(fp_ro.blocks.len(), 1);
+    assert_eq!(fp_ro.blocks[0].body_lo, fp_ro.blocks[0].open_offset);
+    assert_eq!(fp_ro.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_ro.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(fp_ro.blocks[0].refusals[0].pins, vec![k_m]);
+}
+
+/// W3: nested unnamed namespaces participate in block dispositions, and an internal-linkage
+/// entity declared in a read-only file is S1 (not in `kept`).
+#[test]
+fn fold_w3_unnamed_nested_namespace_and_ro_internal_s1() {
+    let fx = Fixture::build(
+        "fold_w3_unnamed_ro",
+        &[
+            ("dep/dep.h", "namespace legacy { namespace { struct U { void f(); }; } }\n"),
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 namespace {\n\
+                 void U::f() {}\n\
+                 }\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+            ("m.cpp", "#include \"dep/dep.h\"\n#include \"h.h\"\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let fp = out.file_parts.get(&fx.path("h.h")).unwrap();
+    assert_eq!(fp.blocks.len(), 2, "outer legacy and nested unnamed namespace");
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp.blocks[1].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp.blocks[1].runs.len(), 1, "void U::f() must be wrapped");
+    let u_key = fp.blocks[1].runs[0].keys[0];
+    assert_eq!(out.stay_set.get(&u_key), Some(&[StayReason::S1Dependency][..]));
+    assert!(
+        out.stay_set.kept.binary_search(&u_key).is_err(),
+        "read-only internal-linkage U is S1 in every observer and must NOT enter kept"
+    );
+
+    // Owned unnamed namespace holding only movers splits surrounding stayer runs.
+    let fx_plain = Fixture::build(
+        "fold_w3_unnamed_plain",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 void sfn();\n\
+                 namespace {\n\
+                 struct Hidden {};\n\
+                 }\n\
+                 void sfn2();\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+            ("m.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_plain = fx_plain.fold_default();
+    let fp_plain = out_plain.file_parts.get(&fx_plain.path("h.h")).unwrap();
+    assert_eq!(fp_plain.blocks.len(), 2);
+    assert_eq!(fp_plain.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_plain.blocks[0].runs.len(), 2, "unnamed block splits sfn and sfn2");
+    assert_eq!(fp_plain.blocks[1].disposition, BlockDisposition::AllMovers);
+}
+
+/// W4: members of class-template instantiations (implicit or explicit) key to the
+/// primary template's unit in both `members.rs` (`OT<int>::f`, `OT<long>::s`) and
+/// `defined.rs` (`TT<int>::m` used -> pins `TT`), while explicit and partial
+/// specialisations remain their own units (S7).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers OT, TT and explicit/partial spec W4 shapes")]
+fn fold_w4_class_template_instantiation_units() {
+    // 1. `OT<int>::f` and `OT<long>::s` key to `OT` (`stay legacy::OT`).
+    let fx_ot = Fixture::build(
+        "fold_w4_ot_members",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\ntemplate <class T> struct OT { void f(); static int s; };\n}\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"h.h\"\n\
+                 namespace legacy {\n\
+                 template <> void OT<int>::f() {}\n\
+                 template <> int OT<long>::s = 1;\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("stay legacy::OT\n").unwrap();
+    let out_ot = fx_ot.fold_with(&mut opts).unwrap();
+    let k_ot = fx_ot.key_named("legacy::OT");
+    assert_eq!(out_ot.stay_set.get(&k_ot), Some(&[StayReason::S3Policy][..]));
+    let fp_ot = out_ot.file_parts.get(&fx_ot.path("c.cpp")).unwrap();
+    assert_eq!(fp_ot.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_ot.blocks[0].runs.len(), 1);
+    assert_eq!(fp_ot.blocks[0].runs[0].keys, vec![k_ot]);
+
+    // 2. `TT<int>::m` used -> S2 pins primary template `TT`, NOT `TT<int>`.
+    let fx_tt = Fixture::build(
+        "fold_w4_tt_s2",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\ntemplate <class T> struct TT { void m(); void n(); };\n}\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"h.h\"\n\
+                 namespace legacy {\n\
+                 template <class T> void TT<T>::n() {}\n\
+                 struct Mine {};\n\
+                 }\n\
+                 void use(legacy::TT<int> &t) { t.m(); }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out_tt = fx_tt.fold_default();
+    let k_tt = fx_tt.key_named("legacy::TT");
+    assert_eq!(
+        out_tt.stay_set.get(&k_tt),
+        Some(&[StayReason::S2DeclaredOnly][..]),
+        "using TT<int>::m must pin primary template TT"
+    );
+    let fp_h = out_tt.file_parts.get(&fx_tt.path("h.h")).unwrap();
+    assert_eq!(fp_h.blocks[0].disposition, BlockDisposition::AllStayers);
+    let fp_c = out_tt.file_parts.get(&fx_tt.path("c.cpp")).unwrap();
+    assert_eq!(fp_c.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_c.blocks[0].runs.len(), 1);
+    assert_eq!(fp_c.blocks[0].runs[0].keys, vec![k_tt]);
+
+    // 3. Explicit and partial specialisations remain their own units (S7 ties them to primary).
+    let fx_spec = Fixture::build(
+        "fold_w4_explicit_partial_own_units",
+        &[(
+            "a.cpp",
+            "namespace legacy {\n\
+             template <class T> struct Box { void f() {} };\n\
+             template <> struct Box<char> { void f(); };\n\
+             template <class T> struct Box<T *> { void f(); };\n\
+             void Box<char>::f() {}\n\
+             template <class T> void Box<T *>::f() {}\n\
+             struct Mine {};\n\
+             }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let k_box = fx_spec.key_named("legacy::Box");
+    let mut member_keys = Vec::new();
+    for obs in &fx_spec.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file == fx_spec.path("a.cpp")
+                && let Some(pl) = blob.row(FACT_KIND_MEMBERS)
+            {
+                let mf = MembersFact::from_bytes(pl).unwrap();
+                for m in &mf.openings[0].members {
+                    member_keys.push(m.key);
+                }
+            }
+        }
+    }
+    let distinct_non_mine: std::collections::BTreeSet<_> =
+        member_keys.into_iter().filter(|&k| k != fx_spec.key_named("legacy::Mine")).collect();
+    assert!(distinct_non_mine.contains(&k_box));
+    assert_eq!(
+        distinct_non_mine.len(),
+        3,
+        "Box, Box<char>, and Box<T *> must have 3 distinct unit keys"
+    );
+}
+
+/// S1: a written deduction guide for a dependency's template is S1 (not in `kept`),
+/// while a written deduction guide for an owned template moves with it (or enters `kept`
+/// via S7 if the owned template stays).
+#[test]
+fn fold_s1_deduction_guide_of_dependency_template() {
+    let fx = Fixture::build(
+        "fold_s1_guide",
+        &[
+            ("dep/dep.h", "namespace legacy { template <class T> struct DG { DG(T) {} }; }\n"),
+            (
+                "c.cpp",
+                "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 DG(const char *) -> DG<long>;\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out = fx.fold_default();
+    let fp = out.file_parts.get(&fx.path("c.cpp")).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp.blocks[0].runs.len(), 1);
+    let guide_key = fp.blocks[0].runs[0].keys[0];
+    let reasons = out.stay_set.get(&guide_key).expect("guide must stay");
+    assert!(
+        reasons.contains(&StayReason::S1Dependency),
+        "deduction guide for dependency template must carry S1Dependency, got {reasons:?}"
+    );
+    assert!(
+        out.stay_set.kept.binary_search(&guide_key).is_err(),
+        "deduction guide for dependency template must NOT land in kept"
+    );
+}
+
+/// S4: end-to-end C++ tests killing O2, O3, O5, O6 and O7.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers O2, O3, O5', O6 and O7 end-to-end C++ shapes")]
+fn fold_s4_cxx_kills_o2_o3_o5_o6_o7() {
+    // O5: out-of-line member template definition (Kiln §19.1 shares the template/pattern
+    // extent row directly on `DeclExtents`) + repeated explicit specialisation under one
+    // `DeclId` (`DeclExtents::rows_of` records BOTH written rows, not just the last).
+    let fx_o5 = Fixture::build(
+        "fold_s4_o5",
+        &[
+            (
+                "dep/dep.h",
+                "namespace legacy {\n\
+                 struct Dep { template <class T> void g(T); };\n\
+                 template <class T> struct DT {};\n\
+                 }\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 template <class T> void Dep::g(T) {}\n\
+                 template <> struct DT<int>;\n\
+                 struct Mine {};\n\
+                 template <> struct DT<int> {};\n\
+                 }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out_o5 = fx_o5.fold_default();
+    let fp_o5 = out_o5.file_parts.get(&fx_o5.path("c.cpp")).unwrap();
+    assert_eq!(fp_o5.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(
+        fp_o5.blocks[0].runs.len(),
+        2,
+        "both the forward-declared DT<int> (with Dep::g) and its definition after Mine must be wrapped"
+    );
+    assert!(fp_o5.blocks[0].runs[0].keys.contains(&fx_o5.key_named("legacy::Dep")));
+    assert_eq!(
+        fp_o5.blocks[0].runs[0].keys.len(),
+        2,
+        "run 0 must include BOTH Dep::g and the forward-declared DT<int> row from rows_of"
+    );
+
+    // O6: out-of-line member of a class nested two levels deep inside an owned S3-pinned outer class.
+    let fx_o6 = Fixture::build(
+        "fold_s4_o6",
+        &[
+            (
+                "h.h",
+                "namespace legacy { struct Outer { struct In { void h(); static int n; }; }; }\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"h.h\"\n\
+                 namespace legacy {\n\
+                 void Outer::In::h() {}\n\
+                 int Outer::In::n = 1;\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let mut opts_o6 = FoldOptions::new(rule());
+    opts_o6.policy = Policy::parse("stay legacy::Outer\n").unwrap();
+    let out_o6 = fx_o6.fold_with(&mut opts_o6).unwrap();
+    let k_outer = fx_o6.key_named("legacy::Outer");
+    let fp_o6 = out_o6.file_parts.get(&fx_o6.path("c.cpp")).unwrap();
+    assert_eq!(fp_o6.blocks[0].disposition, BlockDisposition::Mixed, "O6: must key to Outer");
+    assert_eq!(fp_o6.blocks[0].runs.len(), 1);
+    assert_eq!(fp_o6.blocks[0].runs[0].keys, vec![k_outer]);
+
+    // O2, O3, O7 end-to-end C++ shapes.
+    let fx_o237 = Fixture::build(
+        "fold_s4_o2_o3_o7",
+        &[
+            ("o2.h", "namespace legacy {\nvoid sfn();\nnamespace a { struct M {}; }\n}\n"),
+            (
+                "o3.h",
+                "namespace legacy {\nvoid sfn();\nnamespace a {\n#if 0\nint x;\n#endif\n}\n}\n",
+            ),
+            ("o7.h", "namespace legacy {\nstruct M {};\nnamespace a { void sfn(); }}\n"),
+            ("m.cpp", "#include \"o2.h\"\n#include \"o3.h\"\n#include \"o7.h\"\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_o237 = fx_o237.fold_default();
+    assert_eq!(
+        out_o237.file_parts.get(&fx_o237.path("o2.h")).unwrap().blocks[0].disposition,
+        BlockDisposition::Mixed,
+        "O2 C++: outer must be Mixed"
+    );
+    assert_eq!(
+        out_o237.file_parts.get(&fx_o237.path("o3.h")).unwrap().blocks[0].disposition,
+        BlockDisposition::Mixed,
+        "O3 C++: outer must be Mixed"
+    );
+    assert_eq!(
+        out_o237.file_parts.get(&fx_o237.path("o7.h")).unwrap().blocks[0].disposition,
+        BlockDisposition::Mixed,
+        "O7 C++: outer must see inner at }}"
+    );
+}
+
+/// SF2' (`09` §3.1): an observer with a C++ error diagnostic fails the fold with
+/// `FoldError::ObserverErrors` (`observer <file> has errors: ...`).
+#[test]
+fn fold_sf2_cxx_observer_with_errors_fails() {
+    let fx = Fixture::build(
+        "fold_sf2_obs_err",
+        &[
+            (
+                "nc.h",
+                "namespace legacy {\n\
+                 class NonCopyable { public: NonCopyable() {} private: NonCopyable(const NonCopyable &); };\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+            ("a.cpp", "#include \"nc.h\"\nlegacy::NonCopyable g_nc; legacy::Mine g_m;\n"),
+            ("b.cpp", "int broken = not_declared_anywhere;\n"),
+        ],
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+    );
+    let err = fx.fold_with(&mut FoldOptions::new(rule())).unwrap_err();
+    match &err {
+        FoldError::ObserverErrors { observers } => {
+            assert_eq!(observers.len(), 1);
+            assert!(observers[0].file.ends_with("b.cpp"), "{}", observers[0].file);
+            assert!(observers[0].errors >= 1);
+            assert!(
+                observers[0].first_error.contains("not_declared_anywhere"),
+                "{}",
+                observers[0].first_error
+            );
+        }
+        other => panic!("expected ObserverErrors, got {other:?}"),
+    }
+    let msg = err.to_string();
+    assert!(msg.starts_with("observer ") && msg.contains("b.cpp has errors:"), "{msg}");
+}
+
+/// MF2': fact extraction scales linearly (not quadratically) in namespace openings
+/// at 10 vs 1,600 openings.
+#[test]
+fn fold_mf2_openings_linear_ratio_10_vs_1600() {
+    use std::time::Instant;
+
+    let measure = |tag: &str, n: usize| -> (f64, f64) {
+        let mut src = String::from("#include <vector>\n#include <string>\n");
+        for i in 0..n {
+            let _ = writeln!(src, "namespace legacy {{ struct S{i} {{ int v; }}; }}");
+        }
+        src.push_str("int main() { return 0; }\n");
+        let tree = Tree::new(&common::work_root(), tag, &[("a.cpp", src.as_bytes())]).unwrap();
+        let root_str = tree.root().to_string_lossy().into_owned();
+        let ownership = Ownership {
+            owned: vec![root_str.as_bytes().to_vec()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        };
+        let obs = tree.observer("a.cpp", "c++20", &[]);
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        let r = rule();
+        let key_rules = slip_model::keys::RuleTable::new(vec![r.to_key_rule()]).unwrap();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let t0 = Instant::now();
+                let mut out = (0.0f64, 0.0f64);
+                let _ =
+                    slip_kiln::parse_observer_with(&obs, slip_model::Phase::Map, 1, opts, |unit| {
+                        let parse_s = t0.elapsed().as_secs_f64();
+                        let subject_path = |f: FileId| -> Vec<u8> {
+                            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                        };
+                        let ro = slip_digest::ReadOnlyFiles::new(
+                            Some(&ownership),
+                            unit.sm(),
+                            &subject_path,
+                        );
+                        let input = slip_digest::Input {
+                            ast: unit.ast(),
+                            sm: unit.sm(),
+                            subject_path: &subject_path,
+                        };
+                        let d = slip_digest::digest(&input, &digest_options(&key_rules, &ro));
+                        let t_ext = Instant::now();
+                        let _f = extract_facts_from_digest(unit, &d, &r, &ownership, &subject_path)
+                            .unwrap();
+                        let facts_s = t_ext.elapsed().as_secs_f64();
+                        out = (parse_s, facts_s);
+                    })
+                    .unwrap();
+                out
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    let (parse_10, facts_10) = measure("mf2_ratio_10", 10);
+    let (parse_1600, facts_1600) = measure("mf2_ratio_1600", 1600);
+    let ratio_10 = facts_10 / parse_10.max(1e-6);
+    let ratio_1600 = facts_1600 / parse_1600.max(1e-6);
+    eprintln!(
+        "MF2 ratio: 10 openings facts/parse={:.4} ({:.2}ms/{:.1}ms); \
+         1600 openings facts/parse={:.4} ({:.2}ms/{:.1}ms)",
+        ratio_10,
+        facts_10 * 1000.0,
+        parse_10 * 1000.0,
+        ratio_1600,
+        facts_1600 * 1000.0,
+        parse_1600 * 1000.0
+    );
+    // Linear scaling: at 1,600 openings (160x more openings), `facts/parse` must stay well
+    // below 15% even in debug builds (the quadratic bug was >25% without std headers and
+    // blew up to >100% at 6,400 openings).
+    assert!(
+        ratio_1600 < 0.15,
+        "MF2 regression: facts/parse at 1600 openings is {:.2}% (10 openings: {:.2}%)",
+        ratio_1600 * 100.0,
+        ratio_10 * 100.0
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Adversarial variant tests covering every W1–W4 / SF2' / ordering axis
+
+/// Adversarial W1 variants (V1a–V1g): transitive `#include`, read-only transitive,
+/// `#include` ending runs between stayers, macro inside `#include`, unnamed namespace
+/// inside `#include`, two-observer cross-config mixed `#include`, `#include` inside
+/// nested opening.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers adversarial W1 variants V1a through V1g")]
+fn fold_adversarial_w1_variants() {
+    // V1a: transitive owned `#include` (`a.cpp` -> `mid.h` -> `leaf.h`).
+    let fx_v1a = Fixture::build(
+        "adv_v1a_trans_own",
+        &[
+            ("leaf.h", "namespace a { void sfn(); }\n"),
+            ("mid.h", "#include \"leaf.h\"\n"),
+            ("a.cpp", "namespace legacy {\n#include \"mid.h\"\nstruct Mine {};\n}\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v1a = fx_v1a.fold_default();
+    let fp_v1a = out_v1a.file_parts.get(&fx_v1a.path("a.cpp")).unwrap();
+    assert_eq!(fp_v1a.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_v1a.blocks[0].refusals.is_empty());
+    assert_eq!(fp_v1a.blocks[0].runs.len(), 1);
+    let src_v1a = fx_v1a.files_map.get(&fx_v1a.path("a.cpp")).unwrap();
+    let r_v1a = &fp_v1a.blocks[0].runs[0];
+    assert!(
+        std::str::from_utf8(&src_v1a[r_v1a.lo as usize..r_v1a.hi as usize])
+            .unwrap()
+            .contains("#include \"mid.h\"")
+    );
+
+    // V1b: transitive `#include` into read-only (`a.cpp` -> `mid.h` -> `dep/leaf_ro.h`).
+    let fx_v1b = Fixture::build(
+        "adv_v1b_trans_ro",
+        &[
+            ("dep/leaf_ro.h", "namespace a { struct Ro {}; }\n"),
+            ("mid.h", "#include \"dep/leaf_ro.h\"\n"),
+            ("a.cpp", "namespace legacy {\n#include \"mid.h\"\nstruct Mine {};\n}\n"),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v1b = fx_v1b.fold_default();
+    let fp_v1b = out_v1b.file_parts.get(&fx_v1b.path("a.cpp")).unwrap();
+    assert_eq!(fp_v1b.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_v1b.blocks[0].refusals.is_empty());
+    assert_eq!(fp_v1b.blocks[0].runs.len(), 1);
+
+    // V1c: `#include` between two stayers MUST produce 3 separate runs (`09` §5.3).
+    let fx_v1c = Fixture::build(
+        "adv_v1c_include_ends_runs",
+        &[
+            ("dep/list.def", "constexpr int dep_a = 1;\n"),
+            (
+                "a.cpp",
+                "namespace legacy {\n\
+                 void s1();\n\
+                 #include \"dep/list.def\"\n\
+                 void s2();\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v1c = fx_v1c.fold_default();
+    let fp_v1c = out_v1c.file_parts.get(&fx_v1c.path("a.cpp")).unwrap();
+    assert_eq!(fp_v1c.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v1c.blocks[0].runs.len(), 3, "V1c: s1, #include, and s2 must be 3 separate runs");
+
+    // V1d: macro defined in includer, invoked inside `#include`d file.
+    let fx_v1d = Fixture::build(
+        "adv_v1d_macro_in_include",
+        &[
+            ("inner.h", "MK_FN(sfn)\n"),
+            (
+                "a.cpp",
+                "#define MK_FN(x) void x();\n\
+                 namespace legacy {\n\
+                 #include \"inner.h\"\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v1d = fx_v1d.fold_default();
+    let fp_v1d = out_v1d.file_parts.get(&fx_v1d.path("a.cpp")).unwrap();
+    assert_eq!(fp_v1d.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_v1d.blocks[0].refusals.is_empty());
+    assert_eq!(fp_v1d.blocks[0].runs.len(), 1);
+
+    // V1e: owned `#include` containing unnamed nested namespace with read-only S1 member.
+    let fx_v1e = Fixture::build(
+        "adv_v1e_unnamed_in_include",
+        &[
+            ("dep/dep.h", "namespace legacy { namespace { struct U { void f(); }; } }\n"),
+            ("inner.h", "namespace { void U::f() {} }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 #include \"inner.h\"\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v1e = fx_v1e.fold_default();
+    let fp_v1e = out_v1e.file_parts.get(&fx_v1e.path("a.cpp")).unwrap();
+    assert_eq!(fp_v1e.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_v1e.blocks[0].refusals.is_empty());
+    assert_eq!(fp_v1e.blocks[0].runs.len(), 1);
+
+    // V1f: two observers seeing stayer in config A and mover in config B of the same `#include`
+    // -> `refuse(include_split)` pinning the mover!
+    let fx_v1f = Fixture::build(
+        "adv_v1f_two_obs_split_include",
+        &[
+            ("cond.inc", "#ifdef CFG_STAY\nvoid inc_s();\n#else\nstruct IncM {};\n#endif\n"),
+            ("h.h", "namespace legacy {\n#include \"cond.inc\"\n}\n"),
+            ("o1.cpp", "#define CFG_STAY\n#include \"h.h\"\n"),
+            ("o2.cpp", "#include \"h.h\"\n"),
+        ],
+        &[("o1.cpp", &[]), ("o2.cpp", &[])],
+    );
+    let out_v1f = fx_v1f.fold_default();
+    let k_inc_m = fx_v1f.key_named("legacy::IncM");
+    let fp_v1f = out_v1f.file_parts.get(&fx_v1f.path("h.h")).unwrap();
+    assert_eq!(fp_v1f.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v1f.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_v1f.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp_v1f.blocks[0].refusals[0].pins, vec![k_inc_m]);
+
+    // V1g: read-only `#include` inside a nested namespace opening.
+    let fx_v1g = Fixture::build(
+        "adv_v1g_include_in_nested_ns",
+        &[
+            ("dep/list.def", "constexpr int dep_a = 1;\n"),
+            (
+                "a.cpp",
+                "namespace legacy {\n\
+                 namespace inner {\n\
+                 #include \"dep/list.def\"\n\
+                 struct Mine {};\n\
+                 }\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v1g = fx_v1g.fold_default();
+    let fp_v1g = out_v1g.file_parts.get(&fx_v1g.path("a.cpp")).unwrap();
+    assert_eq!(fp_v1g.blocks.len(), 2);
+    assert_eq!(fp_v1g.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v1g.blocks[1].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v1g.blocks[1].runs.len(), 1);
+    assert!(fp_v1g.blocks[1].refusals.is_empty());
+}
+
+/// Adversarial W2 variants (V2a–V2e): 2-level macro opening, macro opening inside
+/// nested opening, macro expanding inline+unnamed namespaces, direct mixed macro
+/// expansion, and read-only macro expanding nested namespace with dependency entity.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers adversarial W2 variants V2a through V2e")]
+fn fold_adversarial_w2_variants() {
+    // V2a: 2-level nested macro opening.
+    let fx_v2a = Fixture::build(
+        "adv_v2a_two_level_macro",
+        &[(
+            "a.cpp",
+            "#define DECL_AB(n) namespace a { namespace b { void n(); } }\n\
+             namespace legacy {\n\
+             DECL_AB(sfn)\n\
+             struct Mine {};\n\
+             }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let out_v2a = fx_v2a.fold_default();
+    let fp_v2a = out_v2a.file_parts.get(&fx_v2a.path("a.cpp")).unwrap();
+    assert_eq!(fp_v2a.blocks.len(), 1);
+    assert_eq!(fp_v2a.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v2a.blocks[0].runs.len(), 1);
+    assert!(fp_v2a.blocks[0].refusals.is_empty());
+
+    // V2b: macro opening inside a regular nested opening.
+    let fx_v2b = Fixture::build(
+        "adv_v2b_macro_in_nested",
+        &[(
+            "a.cpp",
+            "#define DECL_IN_B(n) namespace b { void n(); }\n\
+             namespace legacy {\n\
+             namespace a {\n\
+             DECL_IN_B(sfn)\n\
+             struct Mine {};\n\
+             }\n\
+             }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let out_v2b = fx_v2b.fold_default();
+    let fp_v2b = out_v2b.file_parts.get(&fx_v2b.path("a.cpp")).unwrap();
+    assert_eq!(fp_v2b.blocks.len(), 2);
+    assert_eq!(fp_v2b.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v2b.blocks[1].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v2b.blocks[1].runs.len(), 1);
+
+    // V2c: macro expanding inline + unnamed nested namespaces with read-only S1 member.
+    let fx_v2c = Fixture::build(
+        "adv_v2c_macro_inline_anon",
+        &[
+            (
+                "dep/dep.h",
+                "namespace legacy { inline namespace v1 { namespace { struct U { void f(); }; } } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\n\
+                 #define DEF_U inline namespace v1 { namespace { void U::f() {} } }\n\
+                 namespace legacy {\n\
+                 DEF_U\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v2c = fx_v2c.fold_default();
+    let fp_v2c = out_v2c.file_parts.get(&fx_v2c.path("a.cpp")).unwrap();
+    assert_eq!(fp_v2c.blocks.len(), 1);
+    assert_eq!(fp_v2c.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v2c.blocks[0].runs.len(), 1);
+    assert!(fp_v2c.blocks[0].refusals.is_empty());
+
+    // V2d: direct mixed macro expansion (no nested namespace) -> `refuse(macro_body)`.
+    let fx_v2d = Fixture::build(
+        "adv_v2d_direct_mixed_macro",
+        &[(
+            "a.cpp",
+            "#define DEFINE_BOTH(s, m) void s(); struct m {};\n\
+             namespace legacy {\n\
+             DEFINE_BOTH(sfn, Mover)\n\
+             }\n",
+        )],
+        &[("a.cpp", &[])],
+    );
+    let out_v2d = fx_v2d.fold_default();
+    let k_mv = fx_v2d.key_named("legacy::Mover");
+    let fp_v2d = out_v2d.file_parts.get(&fx_v2d.path("a.cpp")).unwrap();
+    assert_eq!(fp_v2d.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp_v2d.blocks[0].runs.is_empty());
+    assert_eq!(fp_v2d.blocks[0].refusals.len(), 1);
+    assert_eq!(fp_v2d.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(fp_v2d.blocks[0].refusals[0].pins, vec![k_mv]);
+
+    // V2e: read-only macro expanding nested namespace with dependency entity inside owned `legacy`.
+    let fx_v2e = Fixture::build(
+        "adv_v2e_ro_macro_nested_ns",
+        &[
+            ("dep/mac.h", "#define DEP_NS namespace a { struct DepFixed {}; }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/mac.h\"\n\
+                 namespace legacy {\n\
+                 DEP_NS\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v2e = fx_v2e.fold_default();
+    let k_dep = fx_v2e.key_named("legacy::a::DepFixed");
+    assert_eq!(out_v2e.stay_set.get(&k_dep), Some(&[StayReason::S1Dependency][..]));
+    let fp_v2e = out_v2e.file_parts.get(&fx_v2e.path("a.cpp")).unwrap();
+    assert_eq!(fp_v2e.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v2e.blocks[0].runs.len(), 1);
+    assert!(fp_v2e.blocks[0].refusals.is_empty());
+}
+
+/// Adversarial W3 variants (V3a–V3d): inline + unnamed nesting, read-only `static`
+/// internal-linkage function S1, top-level unnamed wrapping `namespace legacy`, and
+/// `stay legacy::*` matching unnamed-namespace owned entity.
+#[test]
+fn fold_adversarial_w3_variants() {
+    // V3a: inline namespace containing unnamed namespace with read-only S1 class.
+    let fx_v3a = Fixture::build(
+        "adv_v3a_inline_unnamed",
+        &[
+            (
+                "dep/dep.h",
+                "namespace legacy { inline namespace v1 { namespace { struct U2 { void f(); }; } } }\n",
+            ),
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 inline namespace v1 {\n\
+                 namespace {\n\
+                 void U2::f() {}\n\
+                 }\n\
+                 }\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+            ("m.cpp", "#include \"dep/dep.h\"\n#include \"h.h\"\n"),
+        ],
+        &[("m.cpp", &[])],
+    );
+    let out_v3a = fx_v3a.fold_default();
+    let fp_v3a = out_v3a.file_parts.get(&fx_v3a.path("h.h")).unwrap();
+    assert_eq!(fp_v3a.blocks.len(), 3);
+    assert_eq!(fp_v3a.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v3a.blocks[1].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v3a.blocks[2].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v3a.blocks[2].runs.len(), 1);
+
+    // V3b: internal-linkage `static` function declared in read-only file directly under `legacy`.
+    let fx_v3b = Fixture::build(
+        "adv_v3b_ro_static_fn",
+        &[
+            ("dep/dep.h", "namespace legacy { static int ro_static(); }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 static int ro_static() { return 1; }\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("a.cpp", &[])],
+    );
+    let out_v3b = fx_v3b.fold_default();
+    let fp_v3b = out_v3b.file_parts.get(&fx_v3b.path("a.cpp")).unwrap();
+    assert_eq!(fp_v3b.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v3b.blocks[0].runs.len(), 1);
+    let ro_key = fp_v3b.blocks[0].runs[0].keys[0];
+    assert_eq!(out_v3b.stay_set.get(&ro_key), Some(&[StayReason::S1Dependency][..]));
+    assert!(out_v3b.stay_set.kept.binary_search(&ro_key).is_err());
+
+    // V3c: top-level unnamed namespace wrapping `namespace legacy` is NOT under `::legacy`.
+    let fx_v3c = Fixture::build(
+        "adv_v3c_top_unnamed_not_root",
+        &[("a.cpp", "namespace { namespace legacy { struct NotRoot {}; } }\n")],
+        &[("a.cpp", &[])],
+    );
+    let out_v3c = fx_v3c.fold_default();
+    assert!(
+        !out_v3c.file_parts.contains_key(&fx_v3c.path("a.cpp")),
+        "V3c: `namespace {{ namespace legacy }}` must not be treated as `::legacy`"
+    );
+
+    // V3d: `stay legacy::*` pins owned entity inside nested unnamed namespace.
+    let fx_v3d = Fixture::build(
+        "adv_v3d_stay_wild_unnamed",
+        &[("a.cpp", "namespace legacy { namespace { struct AnonOwn {}; } }\n")],
+        &[("a.cpp", &[])],
+    );
+    let mut opts_v3d = FoldOptions::new(rule());
+    opts_v3d.policy = Policy::parse("stay legacy::*\n").unwrap();
+    let out_v3d = fx_v3d.fold_with(&mut opts_v3d).unwrap();
+    let fp_v3d = out_v3d.file_parts.get(&fx_v3d.path("a.cpp")).unwrap();
+    assert_eq!(fp_v3d.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert_eq!(fp_v3d.blocks[1].disposition, BlockDisposition::AllStayers);
+}
+
+/// Adversarial W4 variants (V4a–V4f): nested class inside class-template instantiation,
+/// member template explicit spec inside instantiation, explicit instantiation definition,
+/// static data member S2, virtual method S2, and explicit spec S2 NOT pinning primary.
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers adversarial W4 variants V4a through V4f")]
+fn fold_adversarial_w4_variants() {
+    // V4a: nested class inside class-template instantiation (`OuterT<int>::Inner::f`, `::s`).
+    let fx_v4a = Fixture::build(
+        "adv_v4a_nested_in_tmpl",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 template <class T> struct OuterT { struct Inner { void f(); static int s; }; };\n\
+                 }\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"h.h\"\n\
+                 namespace legacy {\n\
+                 template <> void OuterT<int>::Inner::f() {}\n\
+                 template <> int OuterT<long>::Inner::s = 7;\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let mut opts_v4a = FoldOptions::new(rule());
+    opts_v4a.policy = Policy::parse("stay legacy::OuterT\n").unwrap();
+    let out_v4a = fx_v4a.fold_with(&mut opts_v4a).unwrap();
+    let k_outer_t = fx_v4a.key_named("legacy::OuterT");
+    let fp_v4a = out_v4a.file_parts.get(&fx_v4a.path("c.cpp")).unwrap();
+    assert_eq!(fp_v4a.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v4a.blocks[0].runs.len(), 1);
+    assert_eq!(fp_v4a.blocks[0].runs[0].keys, vec![k_outer_t]);
+
+    // V4b: member template explicit specialisation inside class-template instantiation.
+    let fx_v4b = Fixture::build(
+        "adv_v4b_member_tmpl_spec",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 template <class T> struct MT { template <class U> void g(U); };\n\
+                 }\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"h.h\"\n\
+                 namespace legacy {\n\
+                 template <> template <> void MT<int>::g<double>(double) {}\n\
+                 struct Mine {};\n\
+                 }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let mut opts_v4b = FoldOptions::new(rule());
+    opts_v4b.policy = Policy::parse("stay legacy::MT\n").unwrap();
+    let out_v4b = fx_v4b.fold_with(&mut opts_v4b).unwrap();
+    let k_mt = fx_v4b.key_named("legacy::MT");
+    let fp_v4b = out_v4b.file_parts.get(&fx_v4b.path("c.cpp")).unwrap();
+    assert_eq!(fp_v4b.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v4b.blocks[0].runs.len(), 1);
+    assert_eq!(fp_v4b.blocks[0].runs[0].keys, vec![k_mt]);
+
+    // V4c: explicit instantiation definition `template struct ET<int>;` with `e.m()` used.
+    let fx_v4c = Fixture::build(
+        "adv_v4c_explicit_inst_def",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\ntemplate <class T> struct ET { void m(); void n() {} };\n}\n",
+            ),
+            (
+                "c.cpp",
+                "#include \"h.h\"\n\
+                 namespace legacy {\n\
+                 template struct ET<int>;\n\
+                 struct Mine {};\n\
+                 }\n\
+                 void use(legacy::ET<int> &e) { e.m(); }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out_v4c = fx_v4c.fold_default();
+    let k_et = fx_v4c.key_named("legacy::ET");
+    assert_eq!(out_v4c.stay_set.get(&k_et), Some(&[StayReason::S2DeclaredOnly][..]));
+    let fp_v4c = out_v4c.file_parts.get(&fx_v4c.path("c.cpp")).unwrap();
+    assert_eq!(fp_v4c.blocks[0].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp_v4c.blocks[0].runs.len(), 1);
+    assert_eq!(fp_v4c.blocks[0].runs[0].keys, vec![k_et]);
+
+    // V4d: S2 via declared-only static data member of class-template instantiation.
+    let fx_v4d = Fixture::build(
+        "adv_v4d_static_data_tmpl",
+        &[
+            ("h.h", "namespace legacy { template <class T> struct TS { static int s; }; }\n"),
+            ("c.cpp", "#include \"h.h\"\nint use() { return legacy::TS<int>::s; }\n"),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out_v4d = fx_v4d.fold_default();
+    let k_ts = fx_v4d.key_named("legacy::TS");
+    assert_eq!(out_v4d.stay_set.get(&k_ts), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // V4e: S2 via declared-only virtual method of class-template instantiation (never called).
+    let fx_v4e = Fixture::build(
+        "adv_v4e_virtual_tmpl",
+        &[
+            ("h.h", "namespace legacy { template <class T> struct TV { virtual void v(); }; }\n"),
+            (
+                "c.cpp",
+                "#include \"h.h\"\nunsigned use(legacy::TV<int> *p) { return sizeof(*p); }\n",
+            ),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out_v4e = fx_v4e.fold_default();
+    let k_tv = fx_v4e.key_named("legacy::TV");
+    assert_eq!(out_v4e.stay_set.get(&k_tv), Some(&[StayReason::S2DeclaredOnly][..]));
+
+    // V4f: explicit specialisation with declared-only member used pins ONLY `EP<int>`, NOT `EP`.
+    let fx_v4f = Fixture::build(
+        "adv_v4f_expl_spec_own_s2",
+        &[
+            (
+                "h.h",
+                "namespace legacy {\n\
+                 template <class T> struct EP { void ok() {} };\n\
+                 template <> struct EP<int> { void missing(); };\n\
+                 }\n",
+            ),
+            ("c.cpp", "#include \"h.h\"\nvoid use(legacy::EP<int> &e) { e.missing(); }\n"),
+        ],
+        &[("c.cpp", &[])],
+    );
+    let out_v4f = fx_v4f.fold_default();
+    let k_ep = fx_v4f.key_named("legacy::EP");
+    let k_ep_int = fx_v4f.key_named("legacy::EP<int>");
+    assert_eq!(out_v4f.stay_set.get(&k_ep_int), Some(&[StayReason::S2DeclaredOnly][..]));
+    assert!(
+        !out_v4f.stay_set.contains(&k_ep),
+        "V4f: explicit spec EP<int> S2 must NOT pin primary template EP"
+    );
+}
+
+/// Adversarial SF2' & ordering variants (V5a–V5c): real C++ zero-error per-observer
+/// `incomplete` in both observer orders, multiple errored observers in both orders,
+/// and policy/observer order independence.
+#[test]
+fn fold_adversarial_sf2_and_order_variants() {
+    // V5a: real C++ zero-error per-observer `incomplete` (via `CXXDependentScopeMemberExpr`
+    // with non-identifier conversion-function name `t.operator int()`), tested in BOTH
+    // observer orders `[a.cpp, b.cpp]` and `[b.cpp, a.cpp]`.
+    let files_v5a: &[(&str, &str)] = &[
+        (
+            "nc.h",
+            "namespace legacy {\n\
+             class NonCopyable { public: NonCopyable() {} private: NonCopyable(const NonCopyable &); };\n\
+             }\n",
+        ),
+        ("a.cpp", "#include \"nc.h\"\nlegacy::NonCopyable g_nc;\n"),
+        ("ov.h", "namespace legacy {\nstruct Ov { void f(); };\n}\n"),
+        (
+            "b.cpp",
+            "#include \"ov.h\"\n\
+             template <class T> int dep_conv(T &t) { return t.operator int(); }\n",
+        ),
+    ];
+    let fx_ab = Fixture::build("adv_v5a_ab", files_v5a, &[("a.cpp", &[]), ("b.cpp", &[])]);
+    let fx_ba = Fixture::build("adv_v5a_ba", files_v5a, &[("b.cpp", &[]), ("a.cpp", &[])]);
+    let out_ab = fx_ab.fold_default();
+    let out_ba = fx_ba.fold_default();
+
+    let k_nc = fx_ab.key_named("legacy::NonCopyable");
+    let k_ov = fx_ab.key_named("legacy::Ov");
+    assert!(
+        !out_ab.stay_set.contains(&k_nc),
+        "V5a: b.cpp's incomplete use record must NOT pin NonCopyable seen only by a.cpp"
+    );
+    assert_eq!(
+        out_ab.stay_set.get(&k_ov),
+        Some(&[StayReason::S2DeclaredOnly][..]),
+        "V5a: b.cpp's incomplete use record MUST pin Ov seen by b.cpp"
+    );
+    assert_eq!(
+        out_ab.stay_set, out_ba.stay_set,
+        "V5a: stay set must be observer-order independent"
+    );
+
+    // V5b: two observers with errors in BOTH orders produce identical sorted ObserverErrors.
+    let files_v5b: &[(&str, &str)] =
+        &[("z.cpp", "int z = missing_z;\n"), ("a.cpp", "int a = missing_a;\n")];
+    let fx_za = Fixture::build("adv_v5b_za", files_v5b, &[("z.cpp", &[]), ("a.cpp", &[])]);
+    let fx_az = Fixture::build("adv_v5b_az", files_v5b, &[("a.cpp", &[]), ("z.cpp", &[])]);
+    let err_za = fx_za.fold_with(&mut FoldOptions::new(rule())).unwrap_err();
+    let err_az = fx_az.fold_with(&mut FoldOptions::new(rule())).unwrap_err();
+    match (&err_za, &err_az) {
+        (
+            FoldError::ObserverErrors { observers: obs_za },
+            FoldError::ObserverErrors { observers: obs_az },
+        ) => {
+            assert_eq!(obs_za.len(), 2);
+            assert_eq!(obs_az.len(), 2);
+            assert!(obs_za[0].file.ends_with("a.cpp"));
+            assert!(obs_za[1].file.ends_with("z.cpp"));
+            assert!(obs_az[0].file.ends_with("a.cpp"));
+            assert!(obs_az[1].file.ends_with("z.cpp"));
+        }
+        other => panic!("V5b: expected ObserverErrors in both orders, got {other:?}"),
+    }
+
+    // V5c: policy order & observer order independence produce identical `root_digest`.
+    let files_v5c: &[(&str, &str)] = &[
+        ("h.h", "namespace legacy { struct A {}; struct B {}; namespace sub { struct C {}; } }\n"),
+        ("o1.cpp", "#include \"h.h\"\n"),
+        ("o2.cpp", "#include \"h.h\"\n"),
+    ];
+    let fx_c1 = Fixture::build("adv_v5c_1", files_v5c, &[("o1.cpp", &[]), ("o2.cpp", &[])]);
+    let mut opts1 = FoldOptions::new(rule());
+    opts1.policy = Policy::parse("stay legacy::A\nstay legacy::sub::*\n").unwrap();
+    let out1 = fx_c1.fold_with(&mut opts1).unwrap();
+    let mut opts2 = FoldOptions::new(rule());
+    opts2.policy = Policy::parse("stay legacy::sub::*\nstay legacy::A\n").unwrap();
+    let out2 = fx_c1.fold_with(&mut opts2).unwrap();
+    assert_eq!(out1.root_digest, out2.root_digest, "V5c: policy order must not change root_digest");
 }

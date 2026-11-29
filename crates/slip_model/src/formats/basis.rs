@@ -26,14 +26,11 @@ const BASIS: u64 = 1;
 impl Enumeration for PolicyKind {
     const TABLE: &'static [(Self, u64, &'static str)] = &[
         (PolicyKind::Stay, 1, "stay"),
-        (PolicyKind::StayNamespace, 2, "stay_namespace"),
-        (PolicyKind::Moves, 3, "moves"),
-        (PolicyKind::AllowOverload, 4, "allow_overload"),
-        (PolicyKind::AdlHook, 5, "adl_hook"),
+        (PolicyKind::Moves, 2, "moves"),
+        (PolicyKind::AdlHook, 3, "adl_hook"),
     ];
     const UNLISTED: &'static str = "unlisted PolicyKind value";
-    const EXPECTED: &'static str =
-        "expected one of \"stay\", \"stay_namespace\", \"moves\", \"allow_overload\", \"adl_hook\"";
+    const EXPECTED: &'static str = "expected one of \"stay\", \"moves\", \"adl_hook\"";
 }
 
 #[derive(Clone, Copy, Debug)]

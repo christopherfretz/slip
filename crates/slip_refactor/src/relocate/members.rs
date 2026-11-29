@@ -16,6 +16,7 @@ use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_model::Digest;
 use slip_model::migrate::{
     BarrierKind, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
 };
@@ -48,6 +49,7 @@ struct OpeningCandidate {
     file_path: Vec<u8>,
     ns_path: Vec<Vec<u8>>,
     is_inline: bool,
+    in_included_root: bool,
     open_offset: u64,
     body_lo: u64,
     body_hi: u64,
@@ -68,8 +70,10 @@ pub(super) fn collect(
     let ast = unit.ast();
     let sm = unit.sm();
 
-    // Pass 1: find all owned namespace openings under `--from` and their `FileId`s.
+    // Pass 1: find all owned namespace openings under `--from` (including nested unnamed
+    // namespaces, W3) and their `FileId`s.
     let mut candidates: Vec<OpeningCandidate> = Vec::new();
+    let mut candidate_files: HashMap<DeclId, FileId> = HashMap::new();
     let mut opening_files: HashSet<FileId> = HashSet::new();
 
     for d in ast.decls.ids() {
@@ -79,18 +83,40 @@ pub(super) fn collect(
         if !ns_cache.under_from(ast, d) {
             continue;
         }
-        let Some(ns_path) = ns_cache.canonical_path(ast, d) else { continue };
+        let ns_path = ns_cache.path_with_anon(ast, d);
+        if ns_path.is_empty() {
+            continue;
+        }
         let Some(ext) = ast.decl_extents.get(d) else { continue };
         let Some((file, open_offset, close_offset)) = file_span_offsets(sm, ext.full) else {
             continue;
         };
+        if !file_cache.is_owned(file) {
+            continue;
+        }
+        // W2: a nested namespace opening written wholly by a single macro invocation
+        // (e.g. `DECL_IN_A(sfn)` expanding to `namespace a { void sfn(); }`) is NOT an
+        // independent opening; Pass 3 of its enclosing opening records all of its units
+        // at the invocation's file range as one macro-expanded member.
+        let whole_macro_invocation = ext.full.lo.is_macro()
+            && ext.full.hi.is_macro()
+            && sm.expansion_loc(ext.full.lo) == sm.expansion_loc(ext.full.hi);
+        let nested_in_same_file_ns = ast.decls.lexical_ctx(d).is_some_and(|p| {
+            ast.decls.get(p).kind() == DeclKind::Namespace
+                && ns_cache.under_from(ast, p)
+                && ast
+                    .decl_extents
+                    .get(p)
+                    .and_then(|pe| file_span_offsets(sm, pe.full))
+                    .is_some_and(|(pf, _, _)| pf == file)
+        });
+        if whole_macro_invocation && nested_in_same_file_ns {
+            continue;
+        }
         let Some((body_file, brace_lo, brace_hi)) = file_span_offsets(sm, ext.body) else {
             continue;
         };
         if body_file != file || brace_hi <= brace_lo {
-            continue;
-        }
-        if !file_cache.is_owned(file) {
             continue;
         }
         let Some(file_path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
@@ -112,14 +138,37 @@ pub(super) fn collect(
         if !(open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset) {
             continue;
         }
+
+        // N2: check whether any enclosing lexical namespace under `--from` lies in a
+        // different file (i.e. this file was `#include`d inside the root opening).
+        let mut in_included_root = false;
+        let mut lex = ast.decls.lexical_ctx(d);
+        for _ in 0..64 {
+            let Some(parent) = lex else { break };
+            if ast.decls.get(parent).kind() != DeclKind::Namespace
+                || !ns_cache.under_from(ast, parent)
+            {
+                break;
+            }
+            if let Some((pf, _)) = loc_offset(sm, ast.decls.get(parent).loc())
+                && pf != file
+            {
+                in_included_root = true;
+                break;
+            }
+            lex = ast.decls.lexical_ctx(parent);
+        }
+
         let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
         opening_files.insert(file);
+        candidate_files.insert(d, file);
         candidates.push(OpeningCandidate {
             decl: d,
             file,
             file_path,
             ns_path,
             is_inline,
+            in_included_root,
             open_offset,
             body_lo,
             body_hi,
@@ -136,7 +185,8 @@ pub(super) fn collect(
     let pp_by_file: HashMap<FileId, FilePpRecords> =
         unit.pp_record().map(|pp| bucket_pp_records(sm, pp, &opening_files)).unwrap_or_default();
 
-    // Pass 3: collect direct member units and binary-search bucketed PP records per opening.
+    // Pass 3: collect direct member units (plus `#include`d units, W1, and whole-macro
+    // nested openings, W2) and binary-search bucketed PP records per opening.
     let mut by_file: BTreeMap<Vec<u8>, BTreeMap<u64, NamespaceOpening>> = BTreeMap::new();
 
     for cand in candidates {
@@ -144,6 +194,7 @@ pub(super) fn collect(
         let file = cand.file;
         let body_lo = cand.body_lo;
         let body_hi = cand.body_hi;
+        let file_incs: &[(u64, u64)] = pp_by_file.get(&file).map_or(&[], |p| p.incs.as_slice());
 
         let mut members_set: BTreeSet<MemberUnit> = BTreeSet::new();
         let mut barriers_set: BTreeSet<MemberBarrier> = BTreeSet::new();
@@ -155,36 +206,102 @@ pub(super) fn collect(
             }
             let mk = ast.decls.get(m).kind();
             if mk == DeclKind::Namespace {
-                // Nested namespace opening has its own NamespaceOpening record in the same file
-                // (counted by offset containment during fold, B1).
+                if candidate_files.get(&m) == Some(&file) {
+                    // Nested namespace opening has its own NamespaceOpening record in this file
+                    // (counted by offset containment during fold, B1/W3).
+                    if let Some(m_ext) = ast.decl_extents.get(m)
+                        && let Some((mf, mlo, mhi)) = file_span_offsets(sm, m_ext.full)
+                        && mf == file
+                        && body_lo <= mlo
+                        && mhi <= body_hi
+                    {
+                        member_spans.push((mlo, mhi));
+                    }
+                    continue;
+                }
+                // W1: nested namespace opening coming from an `#include`d file -> record all
+                // units declared inside it at the `#include` directive's range in `file`.
+                let m_loc = ast.decls.get(m).loc();
+                if let Some((mf, _)) = loc_offset(sm, m_loc)
+                    && mf != file
+                {
+                    if let Some((ilo, ihi)) =
+                        include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_loc)
+                    {
+                        let mut sub_keys = Vec::new();
+                        collect_subtree_units(ast, keys, m, &mut sub_keys);
+                        for key in sub_keys {
+                            members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        }
+                    }
+                    continue;
+                }
+                // W2: nested namespace opening written wholly by a macro invocation in `file`
+                // -> record all units inside it at the invocation's file range as one member.
                 if let Some(m_ext) = ast.decl_extents.get(m)
                     && let Some((mf, mlo, mhi)) = file_span_offsets(sm, m_ext.full)
                     && mf == file
                     && body_lo <= mlo
+                    && mlo < mhi
                     && mhi <= body_hi
                 {
                     member_spans.push((mlo, mhi));
+                    let mut sub_keys = Vec::new();
+                    collect_subtree_units(ast, keys, m, &mut sub_keys);
+                    for key in sub_keys {
+                        members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                    }
+                    if m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro() {
+                        barriers_set.insert(MemberBarrier {
+                            lo: mlo,
+                            hi: mhi,
+                            kind: BarrierKind::MacroExpansion,
+                        });
+                    }
                 }
                 continue;
             }
-            let Some(m_ext) = member_extent(ast, m) else { continue };
-            let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
-            let Some((mf, mlo, mhi)) = file_span_offsets(sm, m_ext.full) else { continue };
-            if mf != file || !(body_lo <= mlo && mlo < mhi && mhi <= body_hi) {
-                continue;
-            }
-            member_spans.push((mlo, mhi));
+            for m_ext in ast.decl_extents.rows_of(m) {
+                let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
+                let Some((mf, mlo, mhi)) = file_span_offsets(sm, m_ext.full) else { continue };
+                if mf != file {
+                    // W1: member declared in an `#include`d file -> record its unit at the
+                    // `#include` line's range in `file`.
+                    if let Some((ilo, ihi)) =
+                        include_span_in_file(sm, file, body_lo, body_hi, file_incs, m_ext.full.lo)
+                    {
+                        let unit_ent = namespace_scope_unit(ast, keys, m);
+                        if let Ok(key) = keys.key_id(unit_ent) {
+                            members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
+                        }
+                    }
+                    continue;
+                }
+                if !(body_lo <= mlo && mlo < mhi && mhi <= body_hi) {
+                    continue;
+                }
+                member_spans.push((mlo, mhi));
 
-            // MF1: key each member by its enclosing namespace-scope unit (`09` §2),
-            // NOT by the declared entity (e.g. `void Dep::f() {}` and `int Dep::x = 0;`
-            // belong to `Dep`'s unit).
-            let unit_ent = namespace_scope_unit(ast, keys, m);
-            if let Ok(key) = keys.key_id(unit_ent) {
-                members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-            } else {
-                let bkind =
-                    if is_macro { BarrierKind::MacroExpansion } else { BarrierKind::Unrecognised };
-                barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind: bkind });
+                // MF1 / W4: key each member by its enclosing namespace-scope unit (`09` §2),
+                // mapping class-template instantiations to their primary template.
+                let unit_ent = namespace_scope_unit(ast, keys, m);
+                if let Ok(key) = keys.key_id(unit_ent) {
+                    members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
+                    if is_macro {
+                        barriers_set.insert(MemberBarrier {
+                            lo: mlo,
+                            hi: mhi,
+                            kind: BarrierKind::MacroExpansion,
+                        });
+                    }
+                } else {
+                    let bkind = if is_macro {
+                        BarrierKind::MacroExpansion
+                    } else {
+                        BarrierKind::Unrecognised
+                    };
+                    barriers_set.insert(MemberBarrier { lo: mlo, hi: mhi, kind: bkind });
+                }
             }
         }
 
@@ -261,8 +378,17 @@ pub(super) fn collect(
             members: members_set.into_iter().collect(),
             barriers: barriers_set.into_iter().collect(),
             has_skipped_group,
+            in_included_root: cand.in_included_root,
         };
-        by_file.entry(cand.file_path).or_default().insert(cand.open_offset, opening);
+        // N1: for C++17 nested form (`namespace legacy::a::b {`), multiple `Namespace` decls
+        // share `open_offset`; deterministically retain the innermost one (longest path).
+        let file_openings = by_file.entry(cand.file_path).or_default();
+        match file_openings.get(&cand.open_offset) {
+            Some(prev) if prev.namespace_path.len() > opening.namespace_path.len() => {}
+            _ => {
+                file_openings.insert(cand.open_offset, opening);
+            }
+        }
     }
 
     let mut out = BTreeMap::new();
@@ -372,10 +498,66 @@ fn strictly_inside_sorted(spans: &[(u64, u64)], lo: u64, hi: u64) -> bool {
     idx > 0 && hi < spans[idx - 1].1
 }
 
-fn member_extent(ast: &Ast, m: DeclId) -> Option<&slip_kiln::kiln::ast::decl_extents::DeclExtent> {
-    ast.decl_extents.get(m).or_else(|| {
-        ast.template_info(m).and_then(|info| info.pattern).and_then(|pat| ast.decl_extents.get(pat))
-    })
+/// Climbs `sm.include_loc` from `loc` until reaching `target_file`, then returns
+/// the `(ilo, ihi)` byte range of the `#include` directive inside `[body_lo, body_hi]`
+/// that pulled `loc` in (W1).
+fn include_span_in_file(
+    sm: &SourceManager,
+    target_file: FileId,
+    body_lo: u64,
+    body_hi: u64,
+    file_incs: &[(u64, u64)],
+    loc: Loc,
+) -> Option<(u64, u64)> {
+    if file_incs.is_empty() || !loc.is_valid() {
+        return None;
+    }
+    let mut cur = sm.expansion_loc(loc);
+    for _ in 0..64 {
+        let inc = sm.include_loc(cur);
+        if !inc.is_valid() {
+            return None;
+        }
+        let inc_exp = sm.expansion_loc(inc);
+        let (inc_file, inc_off) = sm.offset_of(inc_exp)?;
+        if inc_file == target_file {
+            let off = u64::from(inc_off);
+            let idx = file_incs.partition_point(|&(ilo, _)| ilo <= off);
+            if idx > 0 {
+                let (ilo, ihi) = file_incs[idx - 1];
+                if off <= ihi && body_lo <= ilo && ilo < ihi && ihi <= body_hi {
+                    return Some((ilo, ihi));
+                }
+            }
+            return None;
+        }
+        cur = inc_exp;
+    }
+    None
+}
+
+/// Recursively collects the namespace-scope unit keys of all declarations inside
+/// namespace (or transparent linkage-spec) `container` (W1 & W2).
+fn collect_subtree_units(ast: &Ast, keys: &mut Keys<'_>, container: DeclId, out: &mut Vec<Digest>) {
+    let mut stack = vec![container];
+    while let Some(cur) = stack.pop() {
+        for m in ast.decls.members(cur) {
+            if is_synthetic_or_invalid(ast, m) {
+                continue;
+            }
+            match ast.decls.get(m).kind() {
+                DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
+                    stack.push(m);
+                }
+                _ => {
+                    let unit_ent = namespace_scope_unit(ast, keys, m);
+                    if let Ok(key) = keys.key_id(unit_ent) {
+                        out.push(key);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn loc_offset(sm: &SourceManager, loc: Loc) -> Option<(FileId, u64)> {
@@ -402,9 +584,11 @@ fn file_span_offsets(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64
     {
         return Some((f, u64::from(lo), u64::from(hi)));
     }
-    let (f1, lo) = loc_offset(sm, span.lo)?;
-    let (f2, hi) = loc_offset(sm, span.hi)?;
-    (f1 == f2 && lo < hi).then_some((f1, lo, hi))
+    let lo_loc = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
+    let hi_loc = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
+    let (f1, lo) = sm.offset_of(lo_loc)?;
+    let (f2, hi) = sm.offset_of(hi_loc)?;
+    (f1 == f2 && lo < hi).then_some((f1, u64::from(lo), u64::from(hi)))
 }
 
 fn file_span_offsets_allow_empty(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {

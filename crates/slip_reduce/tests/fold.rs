@@ -9,17 +9,17 @@ use std::time::Instant;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, BasisLookup, BasisPartLoader, BlockDisposition, Consulted, DeclaredOnlyMember,
-    DefinedFact, ExistingEntry, ExistingFact, FactBlob, FactRow, Facts, MemberBarrier, MemberUnit,
-    MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry, OwnershipFact, Policy,
-    PrimariesFact, PrimaryLink, StayReason, UsedDeclaredOnlyFact,
+    BarrierKind, BasisLookup, BasisPartLoader, BlockDisposition, BlockRefusalKind, Consulted,
+    DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FactBlob, FactRow, Facts,
+    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
+    OwnershipFact, Policy, PrimariesFact, PrimaryLink, StayReason, UsedDeclaredOnlyFact,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
     BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldRule,
-    NoFiles, fold, observers_to_remap, verify_basis, verify_basis_with_prior,
+    NoFiles, ObserverError, fold, observers_to_remap, verify_basis, verify_basis_with_prior,
 };
 
 fn d(n: u8) -> Digest {
@@ -221,6 +221,7 @@ fn basis_digest_stable_under_observer_order() {
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -767,6 +768,7 @@ fn cost_guide_2400_shards_3000_blobs_and_lazy_part_loading() {
                         ],
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -899,6 +901,7 @@ fn fold_rejects_shard_without_facts_section() {
 /// M3 & M4: shard header mismatches, non-map phase, rule mismatch, duplicate observer,
 /// missing blob, and conflicting block bounds across observers.
 #[test]
+#[allow(clippy::too_many_lines, reason = "exercises bad shard and blob guards in one test")]
 fn fold_rejects_bad_shards_and_blobs() {
     let mut store = BTreeMap::new();
     let b1 = put_blob(
@@ -917,6 +920,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         members: Vec::new(),
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -939,6 +943,7 @@ fn fold_rejects_bad_shards_and_blobs() {
                         members: Vec::new(),
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -1400,6 +1405,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -1432,6 +1438,7 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         members: vec![MemberUnit { lo: 20, hi: 35, key: d(1) }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -1560,6 +1567,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         ],
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -1649,6 +1657,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                             kind: BarrierKind::Directive,
                         }],
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -1687,6 +1696,7 @@ fn fold_mixed_missing_file_fails_and_run_split_guards() {
                         members: vec![MemberUnit { lo: 20, hi: 35, key: ks1 }],
                         barriers: Vec::new(),
                         has_skipped_group: false,
+                        in_included_root: false,
                     }],
                 }
                 .into_row(),
@@ -1867,10 +1877,12 @@ fn fold_s2_class_members_virtual_used_unused_and_incomplete() {
     assert!(!out_inc.stay_set.contains(&cls_def), "defined member still does not pin");
 }
 
-/// SF6 & M12: `stay legacy::compat::*`, normalised signature matching (`const legacy::Mine&`
-/// matches `const legacy::Mine &`), and `allow-overload` matching residents / rejecting unknown.
+/// S2, S3, S5 & SF6: `stay legacy::compat::*`, normalised signature matching (`const legacy::Mine&`
+/// matches `const legacy::Mine &`), `stay legacy::empty::*` naming nothing, verbatim
+/// `PolicyNamesNothing` message (`09` §3.1), and rejection of withdrawn `stay-namespace` /
+/// `allow-overload`.
 #[test]
-fn fold_policy_wildcard_normalised_sig_and_allow_overload() {
+fn fold_policy_wildcard_normalised_sig_and_s2_s5_guards() {
     let mut store = BTreeMap::new();
     let (k_fn, k_compat, k_other) = (d(1), d(2), d(3));
     let b1 = put_blob(
@@ -1904,15 +1916,6 @@ fn fold_policy_wildcard_normalised_sig_and_allow_overload() {
                     ],
                 }
                 .into_row(),
-                ExistingFact {
-                    program_wide: vec![ExistingEntry {
-                        key: d(50),
-                        kind: KeyKind::Function,
-                        name: "acme::over(const acme::T &)".to_owned(),
-                    }],
-                    local: Vec::new(),
-                }
-                .into_row(),
             ],
         ),
     );
@@ -1920,8 +1923,7 @@ fn fold_policy_wildcard_normalised_sig_and_allow_overload() {
     let mut opts = FoldOptions::new(rule());
     opts.policy = Policy::parse(
         "stay legacy::hash_value(const legacy::Mine&)\n\
-         stay legacy::compat::*\n\
-         allow-overload acme::over(const acme::T&)\n",
+         stay legacy::compat::*\n",
     )
     .unwrap();
     let out = fold(&shards, &store, &NoFiles, &mut opts).unwrap();
@@ -1929,11 +1931,503 @@ fn fold_policy_wildcard_normalised_sig_and_allow_overload() {
     assert_eq!(out.stay_set.get(&k_compat), Some(&[StayReason::S3Policy][..]));
     assert!(!out.stay_set.contains(&k_other));
 
-    // Unknown `allow-overload` must fail with `PolicyNamesNothing`.
+    // S2: withdrawn `stay-namespace` and `allow-overload` are rejected verbatim.
+    let err_sn = Policy::parse("stay-namespace legacy::compat\n").unwrap_err();
+    assert_eq!(err_sn.to_string(), "policy: 1: unknown entry");
+    let err_ao = Policy::parse("\nallow-overload acme::over()\n").unwrap_err();
+    assert_eq!(err_ao.to_string(), "policy: 2: unknown entry");
+
+    // S5: `PolicyNamesNothing` message matches `09` §3.1 and `stay-s3-policy-names-nothing`
+    // verbatim: `policy: <entry line> names no entity`.
     let mut opts_bad = FoldOptions::new(rule());
-    opts_bad.policy = Policy::parse("allow-overload acme::nope()\n").unwrap();
+    opts_bad.policy = Policy::parse("stay legacy::does_not_exist()\n").unwrap();
     let err = fold(&shards, &store, &NoFiles, &mut opts_bad).unwrap_err();
     assert!(matches!(err, FoldError::PolicyNamesNothing { .. }));
+    assert_eq!(err.to_string(), "policy: stay legacy::does_not_exist() names no entity");
+
+    // Wildcard `stay <ns>::*` naming no entity also fails with `PolicyNamesNothing`.
+    let mut opts_wild_bad = FoldOptions::new(rule());
+    opts_wild_bad.policy = Policy::parse("stay legacy::empty_ns::*\n").unwrap();
+    let err_wild = fold(&shards, &store, &NoFiles, &mut opts_wild_bad).unwrap_err();
+    assert!(matches!(err_wild, FoldError::PolicyNamesNothing { .. }));
+    assert_eq!(err_wild.to_string(), "policy: stay legacy::empty_ns::* names no entity");
+}
+
+/// SF2': `incomplete` applies per observer ONLY to the declared-only members that
+/// observer saw — never pooled across observers (`09` §4 S2).
+#[test]
+fn fold_sf2_incomplete_is_per_observer_never_pooled() {
+    let mut store = BTreeMap::new();
+    let (cls_a, mem_a) = (d(1), d(11));
+    let (cls_b, mem_b) = (d(2), d(12));
+
+    let blob_a = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/nc.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: Vec::new(),
+                    declared_only_members: vec![DeclaredOnlyMember {
+                        member: mem_a,
+                        unit: cls_a,
+                        is_virtual: false,
+                    }],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let blob_b_def = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/ov.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: Vec::new(),
+                    declared_only_members: vec![DeclaredOnlyMember {
+                        member: mem_b,
+                        unit: cls_b,
+                        is_virtual: false,
+                    }],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let blob_b_inc = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/b.cpp".to_vec(),
+            vec![UsedDeclaredOnlyFact { used: Vec::new(), incomplete: true }.into_row()],
+        ),
+    );
+
+    // Observer 1 sees `nc.h` cleanly; Observer 2 sees `ov.h` + incomplete use record in `b.cpp`.
+    let shards = VecShards {
+        items: vec![
+            (d(0x10), Some(make_shard(d(0x10), true, vec![blob_a]))),
+            (d(0x20), Some(make_shard(d(0x20), true, vec![blob_b_def, blob_b_inc]))),
+        ],
+    };
+    let out = fold(&shards, &store, &NoFiles, &mut FoldOptions::new(rule())).unwrap();
+    assert!(
+        !out.stay_set.contains(&cls_a),
+        "observer 2's incomplete use record must NOT pin cls_a seen only by observer 1"
+    );
+    assert_eq!(
+        out.stay_set.get(&cls_b),
+        Some(&[StayReason::S2DeclaredOnly][..]),
+        "observer 2's incomplete use record MUST pin cls_b seen by observer 2"
+    );
+}
+
+/// SF2' (`09` §3.1): an observer with an error diagnostic fails the fold with
+/// `FoldError::ObserverErrors` naming each such observer and its first error.
+#[test]
+fn fold_rejects_observer_with_error_diagnostic() {
+    struct NamedShards {
+        items: Vec<(Digest, String, Vec<u8>)>,
+    }
+    impl Shards for NamedShards {
+        fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+            Ok(Some(self.items[index].2.clone()))
+        }
+        fn len(&self) -> usize {
+            self.items.len()
+        }
+        fn observer(&self, index: usize) -> Digest {
+            self.items[index].0
+        }
+        fn observer_file(&self, index: usize) -> Option<String> {
+            Some(self.items[index].1.clone())
+        }
+    }
+
+    let make_err_shard = |obs: Digest, msg: &str| {
+        let mut s = Shard {
+            observer: obs,
+            phase: Phase::Map,
+            round: 0,
+            outcome: Outcome {
+                status: Status::Diagnosed,
+                errors: 1,
+                warnings: 0,
+                message: msg.to_owned(),
+            },
+            inputs: None,
+            counters: Vec::new(),
+            digests: None,
+            verdict: None,
+            edits: None,
+            binding: None,
+            rule_use: None,
+            spellings: None,
+            names: None,
+            negatives: None,
+            found: None,
+            rebuilt_use: None,
+            surplus: None,
+            existing_use: None,
+            ownership: None,
+            token_use: None,
+            watched_rows: None,
+            facts: Some(Facts { rule: rule(), pp_complete: false, blobs: Vec::new() }),
+            consulted: None,
+            relaxed: None,
+        };
+        s.facts.as_mut().unwrap().blobs.sort();
+        s.to_bytes()
+    };
+
+    let shards = NamedShards {
+        items: vec![
+            (d(0x10), "/src/ok.cpp".to_owned(), make_shard(d(0x10), true, Vec::new())),
+            (
+                d(0x20),
+                "/src/bad.cpp".to_owned(),
+                make_err_shard(d(0x20), "/src/bad.cpp:4:14: use of undeclared identifier 'nope'"),
+            ),
+        ],
+    };
+    let err = fold(&shards, &BTreeMap::new(), &NoFiles, &mut FoldOptions::new(rule())).unwrap_err();
+    assert_eq!(
+        err,
+        FoldError::ObserverErrors {
+            observers: vec![ObserverError {
+                observer: d(0x20),
+                file: "/src/bad.cpp".to_owned(),
+                errors: 1,
+                first_error: "/src/bad.cpp:4:14: use of undeclared identifier 'nope'".to_owned(),
+            }],
+        }
+    );
+    assert_eq!(
+        err.to_string(),
+        "observer /src/bad.cpp has errors: /src/bad.cpp:4:14: use of undeclared identifier 'nope'"
+    );
+}
+
+/// Kills O2 (nested movers uncounted), O3 (nested skipped group uncounted), and
+/// O7 (adjacent `}}` containment boundary `aj.close_offset == ai.body_hi`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers O2, O3 and O7 nested-opening cases together")]
+fn fold_nested_block_kills_o2_o3_o7() {
+    let (k_stay, k_move) = (d(1), d(2));
+
+    // O2: outer block has ONLY a direct stayer; nested block has a mover.
+    let src_o2 = b"namespace legacy {\nvoid s();\nnamespace a { struct M {}; }\n}\n";
+    let mut store = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/o2.h".to_vec(), src_o2.to_vec());
+    let b_o2 = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/o2.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k_stay],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![
+                        NamespaceOpening {
+                            namespace_path: vec![b"legacy".to_vec()],
+                            is_inline: false,
+                            open_offset: 0,
+                            body_lo: 18,
+                            body_hi: 58,
+                            close_offset: 59,
+                            members: vec![MemberUnit { lo: 19, hi: 28, key: k_stay }],
+                            barriers: Vec::new(),
+                            has_skipped_group: false,
+                            in_included_root: false,
+                        },
+                        NamespaceOpening {
+                            namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+                            is_inline: false,
+                            open_offset: 29,
+                            body_lo: 42,
+                            body_hi: 56,
+                            close_offset: 57,
+                            members: vec![MemberUnit { lo: 43, hi: 55, key: k_move }],
+                            barriers: Vec::new(),
+                            has_skipped_group: false,
+                            in_included_root: false,
+                        },
+                    ],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o2])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/o2.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed, "O2: outer must be Mixed");
+    assert_eq!(fp.blocks[0].runs.len(), 1);
+    assert_eq!(fp.blocks[1].disposition, BlockDisposition::AllMovers);
+
+    // O3: outer block has ONLY a direct stayer; nested block has a skipped group.
+    let src_o3 = b"namespace legacy {\nvoid s();\nnamespace a {\n#if 0\nint x;\n#endif\n}\n}\n";
+    let mut store3 = BTreeMap::new();
+    let mut files3 = BTreeMap::new();
+    files3.insert(b"/src/o3.h".to_vec(), src_o3.to_vec());
+    let b_o3 = put_blob(
+        &mut store3,
+        &FactBlob::new(
+            b"/src/o3.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k_stay],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![
+                        NamespaceOpening {
+                            namespace_path: vec![b"legacy".to_vec()],
+                            is_inline: false,
+                            open_offset: 0,
+                            body_lo: 18,
+                            body_hi: 65,
+                            close_offset: 66,
+                            members: vec![MemberUnit { lo: 19, hi: 28, key: k_stay }],
+                            barriers: Vec::new(),
+                            has_skipped_group: false,
+                            in_included_root: false,
+                        },
+                        NamespaceOpening {
+                            namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+                            is_inline: false,
+                            open_offset: 29,
+                            body_lo: 42,
+                            body_hi: 63,
+                            close_offset: 64,
+                            members: Vec::new(),
+                            barriers: Vec::new(),
+                            has_skipped_group: true,
+                            in_included_root: false,
+                        },
+                    ],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o3])))] };
+    let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule())).unwrap();
+    let fp3 = out3.file_parts.get(b"/src/o3.h".as_slice()).unwrap();
+    assert_eq!(fp3.blocks[0].disposition, BlockDisposition::Mixed, "O3: outer must be Mixed");
+    assert_eq!(fp3.blocks[0].runs.len(), 1);
+
+    // O7: inner closing brace directly precedes outer closing brace (`}}`: aj.close_offset == ai.body_hi).
+    let src_o7 = b"namespace legacy { struct M {}; namespace a { void s(); }}";
+    let mut store7 = BTreeMap::new();
+    let mut files7 = BTreeMap::new();
+    files7.insert(b"/src/o7.h".to_vec(), src_o7.to_vec());
+    let b_o7 = put_blob(
+        &mut store7,
+        &FactBlob::new(
+            b"/src/o7.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k_stay],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![
+                        NamespaceOpening {
+                            namespace_path: vec![b"legacy".to_vec()],
+                            is_inline: false,
+                            open_offset: 0,
+                            body_lo: 18,
+                            body_hi: 57,
+                            close_offset: 58,
+                            members: vec![MemberUnit { lo: 19, hi: 31, key: k_move }],
+                            barriers: Vec::new(),
+                            has_skipped_group: false,
+                            in_included_root: false,
+                        },
+                        NamespaceOpening {
+                            namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+                            is_inline: false,
+                            open_offset: 32,
+                            body_lo: 45,
+                            body_hi: 56,
+                            close_offset: 57, // == outer body_hi!
+                            members: vec![MemberUnit { lo: 46, hi: 55, key: k_stay }],
+                            barriers: Vec::new(),
+                            has_skipped_group: false,
+                            in_included_root: false,
+                        },
+                    ],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards7 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o7])))] };
+    let out7 = fold(&shards7, &store7, &files7, &mut FoldOptions::new(rule())).unwrap();
+    let fp7 = out7.file_parts.get(b"/src/o7.h".as_slice()).unwrap();
+    assert_eq!(
+        fp7.blocks[0].disposition,
+        BlockDisposition::Mixed,
+        "O7: outer must see inner at }}"
+    );
+    assert_eq!(fp7.blocks[1].disposition, BlockDisposition::Mixed);
+    assert_eq!(fp7.blocks[1].runs.len(), 1);
+}
+
+/// W1 / W2 / N2 / N3: block refusals for mixed `#include` (`include_split`),
+/// mixed macro expansion (`macro_body`), included-root `Mixed` block (`include_split`),
+/// and macro-written braces with `body_lo == open_offset` (`macro_body`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers W1, W2, N2 and N3 block refusal cases together")]
+fn fold_block_refusals_w1_w2_n2_n3() {
+    let (k_stay, k_move) = (d(1), d(2));
+
+    // W1 mixed include & W2 mixed macro invocation.
+    let src = b"namespace legacy {\n#include \"mix.inc\"\nDECL_BOTH(s, m)\n}\n";
+    let mut store = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    files.insert(b"/src/w.h".to_vec(), src.to_vec());
+    let b = put_blob(
+        &mut store,
+        &FactBlob::new(
+            b"/src/w.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k_stay],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![NamespaceOpening {
+                        namespace_path: vec![b"legacy".to_vec()],
+                        is_inline: false,
+                        open_offset: 0,
+                        body_lo: 18,
+                        body_hi: 54,
+                        close_offset: 55,
+                        members: vec![
+                            MemberUnit { lo: 19, hi: 37, key: k_stay },
+                            MemberUnit { lo: 19, hi: 37, key: k_move },
+                            MemberUnit { lo: 38, hi: 53, key: k_stay },
+                            MemberUnit { lo: 38, hi: 53, key: k_move },
+                        ],
+                        barriers: vec![
+                            MemberBarrier { lo: 19, hi: 37, kind: BarrierKind::Include },
+                            MemberBarrier { lo: 38, hi: 53, kind: BarrierKind::MacroExpansion },
+                        ],
+                        has_skipped_group: false,
+                        in_included_root: false,
+                    }],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let out = fold(&shards, &store, &files, &mut FoldOptions::new(rule())).unwrap();
+    let fp = out.file_parts.get(b"/src/w.h".as_slice()).unwrap();
+    assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp.blocks[0].runs.is_empty(), "refused spans must not emit wrap runs");
+    assert_eq!(fp.blocks[0].refusals.len(), 2);
+    assert_eq!(fp.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp.blocks[0].refusals[0].pins, vec![k_move]);
+    assert_eq!(fp.blocks[0].refusals[1].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(fp.blocks[0].refusals[1].pins, vec![k_move]);
+
+    // N2: owned included file with `in_included_root == true` and Mixed disposition -> `include_split`.
+    let src_n2 = b"namespace a { void s(); struct M {}; }\n";
+    let mut store2 = BTreeMap::new();
+    let mut files2 = BTreeMap::new();
+    files2.insert(b"/src/n2.h".to_vec(), src_n2.to_vec());
+    let b2 = put_blob(
+        &mut store2,
+        &FactBlob::new(
+            b"/src/n2.h".to_vec(),
+            vec![
+                DefinedFact {
+                    defined: Vec::new(),
+                    declared_only: vec![k_stay],
+                    declared_only_members: Vec::new(),
+                }
+                .into_row(),
+                MembersFact {
+                    openings: vec![NamespaceOpening {
+                        namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+                        is_inline: false,
+                        open_offset: 0,
+                        body_lo: 13,
+                        body_hi: 37,
+                        close_offset: 38,
+                        members: vec![
+                            MemberUnit { lo: 14, hi: 23, key: k_stay },
+                            MemberUnit { lo: 24, hi: 36, key: k_move },
+                        ],
+                        barriers: Vec::new(),
+                        has_skipped_group: false,
+                        in_included_root: true,
+                    }],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards2 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b2])))] };
+    let out2 = fold(&shards2, &store2, &files2, &mut FoldOptions::new(rule())).unwrap();
+    let fp2 = out2.file_parts.get(b"/src/n2.h".as_slice()).unwrap();
+    assert_eq!(fp2.blocks[0].disposition, BlockDisposition::Mixed);
+    assert!(fp2.blocks[0].runs.is_empty());
+    assert_eq!(fp2.blocks[0].refusals.len(), 1);
+    assert_eq!(fp2.blocks[0].refusals[0].kind, BlockRefusalKind::IncludeSplit);
+    assert_eq!(fp2.blocks[0].refusals[0].pins, vec![k_move]);
+
+    // N3: macro-written braces (`body_lo == open_offset`) -> `macro_body`.
+    let src_n3 = b"OPEN_NS\nstruct M {};\nCLOSE_NS\n";
+    let mut store3 = BTreeMap::new();
+    let mut files3 = BTreeMap::new();
+    files3.insert(b"/src/n3.h".to_vec(), src_n3.to_vec());
+    let b3 = put_blob(
+        &mut store3,
+        &FactBlob::new(
+            b"/src/n3.h".to_vec(),
+            vec![
+                MembersFact {
+                    openings: vec![NamespaceOpening {
+                        namespace_path: vec![b"legacy".to_vec()],
+                        is_inline: false,
+                        open_offset: 0,
+                        body_lo: 0, // == open_offset!
+                        body_hi: 29,
+                        close_offset: 29,
+                        members: vec![MemberUnit { lo: 8, hi: 20, key: k_move }],
+                        barriers: Vec::new(),
+                        has_skipped_group: false,
+                        in_included_root: false,
+                    }],
+                }
+                .into_row(),
+            ],
+        ),
+    );
+    let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b3])))] };
+    let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule())).unwrap();
+    let fp3 = out3.file_parts.get(b"/src/n3.h".as_slice()).unwrap();
+    assert_eq!(fp3.blocks[0].disposition, BlockDisposition::AllMovers);
+    assert_eq!(fp3.blocks[0].refusals.len(), 1);
+    assert_eq!(fp3.blocks[0].refusals[0].kind, BlockRefusalKind::MacroBody);
+    assert_eq!(fp3.blocks[0].refusals[0].pins, vec![k_move]);
 }
 
 /// Cheap note: fixed-point iteration cap fails closed on a non-converging rule.

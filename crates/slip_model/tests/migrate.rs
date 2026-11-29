@@ -10,15 +10,15 @@ use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
-    BlockDecision, BlockDisposition, Consulted, DeclaredOnlyMember, DefinedFact, ExistingEntry,
-    ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
-    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
-    Facts, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
-    NamespaceOpening, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
-    consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    normalise_signature,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
+    DefinedFact, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
+    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
+    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, LocalResident,
+    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
+    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, normalise_signature,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -68,10 +68,9 @@ fn policy_parse_canonical_and_errors() {
     let text = "\
 # comment line
 stay ::legacy::KeepMe
-stay-namespace ::legacy::internal  # inline comment
+stay ::legacy::internal::*  # inline comment
 
 moves legacy::ExternFn
-allow-overload legacy::Over
 adl-hook swap
 ";
     let p = Policy::parse(text).unwrap();
@@ -79,43 +78,51 @@ adl-hook swap
         p.entries,
         vec![
             PolicyEntry { kind: PolicyKind::Stay, target: "legacy::KeepMe".to_owned() },
-            PolicyEntry { kind: PolicyKind::StayNamespace, target: "legacy::internal".to_owned() },
+            PolicyEntry { kind: PolicyKind::Stay, target: "legacy::internal::*".to_owned() },
             PolicyEntry { kind: PolicyKind::Moves, target: "legacy::ExternFn".to_owned() },
-            PolicyEntry { kind: PolicyKind::AllowOverload, target: "legacy::Over".to_owned() },
             PolicyEntry { kind: PolicyKind::AdlHook, target: "swap".to_owned() },
         ]
     );
     // Order of lines in the file does not change the parsed policy.
     let reordered = "\
 adl-hook swap
-allow-overload legacy::Over
 moves legacy::ExternFn
-stay-namespace legacy::internal
+stay legacy::internal::*
 stay legacy::KeepMe
 ";
     assert_eq!(Policy::parse(reordered).unwrap(), p);
 
-    // Parse errors carry line numbers.
+    // S2 (`09` §3.1, WP-178 ruling 4): withdrawn `stay-namespace`, `allow-overload`, and any
+    // other unknown directive are rejected verbatim as `policy: <line>: unknown entry`.
     let e = Policy::parse("\nbogus legacy::X\n").unwrap_err();
     assert_eq!(e.line, 2);
-    assert!(e.message.contains("unknown policy directive"), "{e}");
+    assert_eq!(e.to_string(), "policy: 2: unknown entry");
+
+    let e = Policy::parse("stay-namespace legacy::internal\n").unwrap_err();
+    assert_eq!(e.line, 1);
+    assert_eq!(e.to_string(), "policy: 1: unknown entry");
+
+    let e = Policy::parse("# header\n\nallow-overload legacy::Over\n").unwrap_err();
+    assert_eq!(e.line, 3);
+    assert_eq!(e.to_string(), "policy: 3: unknown entry");
 
     let e = Policy::parse("stay\n").unwrap_err();
     assert_eq!(e.line, 1);
 
-    let e = Policy::parse("stay-namespace legacy::class\n").unwrap_err();
+    let e = Policy::parse("stay legacy::class::*\n").unwrap_err();
     assert_eq!(e.line, 1);
 
     let e = Policy::parse("stay legacy::A\nstay ::legacy::A\n").unwrap_err();
     assert_eq!(e.line, 2);
     assert!(e.message.contains("duplicate"), "{e}");
 
-    // SF6: `stay legacy::compat::*` canonicalises to `stay-namespace legacy::compat`.
+    // `stay ::legacy::compat::*` canonicalises leading `::` and deduplicates.
     let wild = Policy::parse("stay ::legacy::compat::*\n").unwrap();
-    let explicit = Policy::parse("stay-namespace legacy::compat\n").unwrap();
-    assert_eq!(wild, explicit);
-    // Duplicate between wildcard and stay-namespace is rejected.
-    let e = Policy::parse("stay legacy::compat::*\nstay-namespace legacy::compat\n").unwrap_err();
+    assert_eq!(
+        wild.entries,
+        vec![PolicyEntry { kind: PolicyKind::Stay, target: "legacy::compat::*".to_owned() }]
+    );
+    let e = Policy::parse("stay legacy::compat::*\nstay ::legacy::compat::*\n").unwrap_err();
     assert_eq!(e.line, 2);
     assert!(e.message.contains("duplicate"), "{e}");
     // Unsupported wildcards give a precise error; pointers inside signatures stay allowed.
@@ -193,6 +200,7 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
             ],
             barriers: vec![MemberBarrier { lo: 36, hi: 39, kind: BarrierKind::Directive }],
             has_skipped_group: true,
+            in_included_root: false,
         }],
     };
     let pri = PrimariesFact { links: vec![PrimaryLink { dependent: d(3), primary: d(1) }] };
@@ -457,6 +465,7 @@ fn basis_root_and_parts_round_trip_and_guards() {
                 close_offset: 41,
                 disposition: BlockDisposition::AllMovers,
                 runs: Vec::new(),
+                refusals: Vec::new(),
             },
             BlockDecision {
                 open_offset: 50,
@@ -465,6 +474,12 @@ fn basis_root_and_parts_round_trip_and_guards() {
                 close_offset: 121,
                 disposition: BlockDisposition::Mixed,
                 runs: vec![StayerRun { lo: 70, hi: 95, keys: vec![d(1), d(2)] }],
+                refusals: vec![BlockRefusal {
+                    lo: 96,
+                    hi: 115,
+                    kind: BlockRefusalKind::IncludeSplit,
+                    pins: vec![d(3)],
+                }],
             },
         ],
         extensions: vec![FactRow { kind: 9, payload: b"ext".to_vec() }],
@@ -603,6 +618,7 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             close_offset: 41,
             disposition: BlockDisposition::AllMovers,
             runs: Vec::new(),
+            refusals: Vec::new(),
         }],
         extensions: vec![FactRow { kind: 7, payload: b"ok".to_vec() }],
     };
@@ -615,6 +631,7 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             close_offset: 41,
             disposition: BlockDisposition::AllStayers,
             runs: Vec::new(),
+            refusals: Vec::new(),
         }],
         extensions: Vec::new(),
     };
