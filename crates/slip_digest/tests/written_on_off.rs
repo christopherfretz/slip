@@ -39,6 +39,44 @@ int main() { B<int> b; b.m(); B<long> c(1); n::S s{1}; g(s); std::vector<std::st
 v.push_back(\"x\"); Der d(1); return M(b.t); }
 ";
 
+fn run_once(
+    observer: &Observer,
+    written: bool,
+) -> (slip_model::Shard, (slip_digest::Output, usize)) {
+    let mut options = ParseOptions::default();
+    options.written = written;
+    let (shard, out) = parse_observer_with(observer, Phase::Map, 1, options, |unit| {
+        let (ast, sm) = (unit.ast(), unit.sm());
+        let rules = RuleTable::empty();
+        let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    let input = Input { ast, sm, subject_path: &path };
+                    let options = Options {
+                        rules: &rules,
+                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: false,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    (slip_digest::digest(&input, &options), ast.decls.len())
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        })
+    })
+    .unwrap();
+    assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+    (shard, out.expect("a parse happened"))
+}
+
 #[test]
 fn wp067_written_changes_only_the_ledger_cause() {
     let dir = common::work_root().join("written-on-off");
@@ -61,8 +99,8 @@ fn wp067_written_changes_only_the_ledger_cause() {
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
-    let (off_shard, (off_digest, off_decls)) = run_written(&observer, false);
-    let (on_shard, (on_digest, on_decls)) = run_written(&observer, true);
+    let (off_shard, (off_digest, off_decls)) = run_once(&observer, false);
+    let (on_shard, (on_digest, on_decls)) = run_once(&observer, true);
     assert!(off_decls > 10_000, "the standard headers were parsed: {off_decls}");
     assert_eq!(on_decls, off_decls, "the declaration arena");
     assert_eq!(on_shard.to_bytes(), off_shard.to_bytes(), "the shard");
@@ -116,43 +154,6 @@ fn wp067_written_changes_only_the_ledger_cause() {
         "the names"
     );
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-fn run_written(
-    observer: &Observer,
-    written: bool,
-) -> (slip_model::Shard, (slip_digest::Output, usize)) {
-    let mut options = ParseOptions::default();
-    options.written = written;
-    let (shard, out) = parse_observer_with(observer, Phase::Map, 1, options, |unit| {
-        let (ast, sm) = (unit.ast(), unit.sm());
-        let rules = RuleTable::empty();
-        let path = |_: slip_kiln::kiln::source::FileId| Vec::new();
-        std::thread::scope(|scope| {
-            std::thread::Builder::new()
-                .stack_size(slip_digest::STACK_SIZE)
-                .spawn_scoped(scope, || {
-                    let input = Input { ast, sm, subject_path: &path };
-                    let options = Options {
-                        rules: &rules,
-                        read_only: slip_digest::ReadOnly::NO_FILE,
-                        existing: &[],
-                        existing_local: &[],
-                        detail: Detail::All,
-                        names: true,
-                        rule_use: false,
-                        reach_net: false,
-                    };
-                    (slip_digest::digest(&input, &options), ast.decls.len())
-                })
-                .unwrap()
-                .join()
-                .unwrap()
-        })
-    })
-    .unwrap();
-    assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
-    (shard, out.expect("a parse happened"))
 }
 
 /// The (key, digest) of every unit of `o` that is no operand unit. The

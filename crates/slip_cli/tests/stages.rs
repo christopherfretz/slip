@@ -464,6 +464,8 @@ impl Fx {
                 v.sort();
                 v
             },
+            insertions: vec![],
+            insert_groups: vec![],
         };
         let mut inputs: Vec<FileRef> = ["h.h", "a.cc", "b.cc"]
             .into_iter()
@@ -493,6 +495,7 @@ impl Fx {
             token_use: None,
             watched_rows: None,
             relaxed: None,
+            owned_lists: None,
         }
     }
 

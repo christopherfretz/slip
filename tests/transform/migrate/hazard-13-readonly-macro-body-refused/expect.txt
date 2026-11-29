@@ -1,0 +1,1 @@
+refuse(macro_body) a.cpp:5:28 pin legacy::mine

@@ -1,0 +1,3 @@
+namespace via {
+void hidden();
+}

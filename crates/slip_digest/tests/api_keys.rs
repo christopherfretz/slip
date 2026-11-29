@@ -72,6 +72,7 @@ fn digest(input: &Input<'_>, rules: &RuleTable) -> Output {
             names: true,
             rule_use: false,
             reach_net: false,
+            owned_lists: false,
         },
     )
 }

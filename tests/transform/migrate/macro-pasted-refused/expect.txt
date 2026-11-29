@@ -1,0 +1,1 @@
+refuse(pasted) a.cpp:4:28 pin legacy::g()

@@ -2260,6 +2260,7 @@ mod tests {
             names: true,
             rule_use: false,
             reach_net,
+            owned_lists: false,
         }
     }
 

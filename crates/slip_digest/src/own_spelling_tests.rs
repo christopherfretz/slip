@@ -39,6 +39,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             names: true,
             rule_use: false,
             reach_net: false,
+            owned_lists: false,
         },
     );
     let mut digests = BTreeMap::new();

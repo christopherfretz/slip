@@ -74,6 +74,7 @@ fn walk(input: &Input<'_>, rules: &RuleTable, rule_use: bool) -> Output {
             names: true,
             rule_use,
             reach_net: false,
+            owned_lists: false,
         },
     )
 }

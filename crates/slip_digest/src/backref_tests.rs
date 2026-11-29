@@ -46,6 +46,7 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                             names: true,
                             rule_use: false,
                             reach_net: false,
+                            owned_lists: false,
                         },
                     );
                     (o, BACKREFS.with(std::cell::Cell::get) - before)

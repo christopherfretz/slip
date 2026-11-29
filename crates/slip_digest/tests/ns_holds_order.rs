@@ -84,6 +84,7 @@ fn digest(dep: &str, body: &str) -> Output {
             names: true,
             rule_use: false,
             reach_net: false,
+            owned_lists: false,
         };
         slip_digest::digest(&input, &options)
     })
@@ -215,6 +216,7 @@ fn wp144_mutual_using_declarations_order_independent() {
                 names: true,
                 rule_use: true,
                 reach_net: false,
+                owned_lists: false,
             };
             slip_digest::digest(&input, &options)
         })

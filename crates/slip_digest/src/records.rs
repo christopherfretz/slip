@@ -75,6 +75,7 @@ pub fn records(
         names: true,
         rule_use: false,
         reach_net: false,
+        owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, output| collect(w, written, &output))
 }
@@ -124,6 +125,7 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
         names: false,
         rule_use: false,
         reach_net: false,
+        owned_lists: false,
     };
     walk::run_with(input, &options, |w, written, _| {
         w.owned_state.query = true;
@@ -195,6 +197,7 @@ pub fn key_agreement(
         names: false,
         rule_use: false,
         reach_net: false,
+        owned_lists: false,
     };
     let (memo, all_keys, views) = walk::run_with(input, &options, |w, written, _| {
         let mut memo: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
@@ -490,16 +493,10 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
                 let mut files = BTreeSet::new();
                 if !chain.is_empty() && chain.len() <= crate::units::REDECL_LIMIT {
                     for decl in chain {
-                        let loc = w.sm.expansion_loc(w.ast.decls.get(decl).loc());
-                        let Some(fid) = w.buffer_of(loc) else {
+                        let Some(path) = w.decl_file(decl) else {
                             files.clear();
                             break;
                         };
-                        let path = (w.subject_path)(fid);
-                        if path.is_empty() {
-                            files.clear();
-                            break;
-                        }
                         files.insert(path);
                     }
                 }
@@ -669,6 +666,8 @@ mod tests {
             existing_use: slip_model::ExistingUse::default(),
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
+            owned_lists: Vec::new(),
+            owned_unkeyed: 0,
         }
     }
 
@@ -740,6 +739,8 @@ mod tests {
                     causes: Vec::new(),
                     names,
                     rule_use: Vec::new(),
+                    owned_lists: Vec::new(),
+                    owned_unkeyed: 0,
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
@@ -825,6 +826,7 @@ mod tests {
                 names: false,
                 rule_use: false,
                 reach_net: false,
+                owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
                 let acme = w.entity(named(w, "acme", DeclKind::Namespace));
@@ -979,6 +981,7 @@ mod tests {
                 names: false,
                 rule_use: false,
                 reach_net: false,
+                owned_lists: false,
             };
             let (mut memo, views, acme) = crate::walk::run_with(&input, &opts, |w, _, _| {
                 let acme = w.entity(named(w, "acme", DeclKind::Namespace));
@@ -1064,6 +1067,7 @@ mod tests {
             names: false,
             rule_use: false,
             reach_net: false,
+            owned_lists: false,
         };
         crate::walk::run_with(input, &opts, |w, _, _| {
             let mut memo: Vec<_> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();

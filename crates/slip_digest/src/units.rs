@@ -1863,6 +1863,7 @@ mod tests {
                     names: true,
                     rule_use: false,
                     reach_net: false,
+                    owned_lists: false,
                 };
                 let t = std::time::Instant::now();
                 let o = crate::digest(&input, &options);
@@ -2000,6 +2001,7 @@ mod tests {
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                owned_lists: false,
                             };
                             crate::digest(&input, &options)
                         })
@@ -2324,6 +2326,7 @@ CB<lib::X> cb;
                                 names: true,
                                 rule_use: false,
                                 reach_net: false,
+                                owned_lists: false,
                             };
                             crate::digest(&input, &options)
                         })
@@ -2680,6 +2683,7 @@ CB<lib::X> cb;
                                         names: true,
                                         rule_use: false,
                                         reach_net: false,
+                                        owned_lists: false,
                                     };
                                     crate::digest(&input, &options)
                                 })

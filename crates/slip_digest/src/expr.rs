@@ -1030,6 +1030,7 @@ mod tests {
                 names: false,
                 rule_use: false,
                 reach_net: false,
+                owned_lists: false,
             };
             STACK_LOW.with(|l| l.set(usize::MAX));
             let base = here();

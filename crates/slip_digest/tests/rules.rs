@@ -603,6 +603,7 @@ fn digest_with(
             names: true,
             rule_use,
             reach_net: false,
+            owned_lists: false,
         },
         kept,
     )
@@ -1482,6 +1483,7 @@ fn fixed_through_entries(
                         names: false,
                         rule_use: true,
                         reach_net: false,
+                        owned_lists: false,
                     };
                     slip_digest::digest(&input, &options)
                 })

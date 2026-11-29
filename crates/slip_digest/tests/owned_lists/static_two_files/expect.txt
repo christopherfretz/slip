@@ -1,0 +1,6 @@
+file /case/a.h
+  space ns opened
+    local ns::sf(int) 2:13
+file /case/main.cpp
+  space ns opened
+    local ns::sf(int) 3:13

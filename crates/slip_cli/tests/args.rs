@@ -135,6 +135,9 @@ fn s8_option_spellings() {
     ]);
     let expected = ParseArgs {
         source: PlanSource::Plan("abcd".into()),
+        owned: vec![],
+        readonly: vec![],
+        rebuilt: vec![],
         run: RunArgs {
             store: "s".into(),
             jobs: Some(3),
@@ -155,8 +158,35 @@ fn s8_option_spellings() {
     let defaults = parse_args(&["parse", "--db", "c.json"]);
     assert_eq!(
         defaults,
-        ParseArgs { source: PlanSource::Db(vec![db(None, "c.json")]), run: default_run() }
+        ParseArgs {
+            source: PlanSource::Db(vec![db(None, "c.json")]),
+            owned: vec![],
+            readonly: vec![],
+            rebuilt: vec![],
+            run: default_run(),
+        }
     );
+}
+
+#[test]
+fn s8_2_parse_ownership_options() {
+    let with_owned = parse_args(&[
+        "parse",
+        "--plan",
+        "abcd",
+        "--owned",
+        "/src",
+        "--owned=/inc",
+        "--readonly",
+        "/src/dep",
+        "--rebuilt",
+        "/build/gen",
+    ]);
+    assert_eq!(with_owned.owned, vec![PathBuf::from("/src"), PathBuf::from("/inc")]);
+    assert_eq!(with_owned.readonly, vec![PathBuf::from("/src/dep")]);
+    assert_eq!(with_owned.rebuilt, vec![PathBuf::from("/build/gen")]);
+    assert!(parse(&["parse", "--plan", "abcd", "--readonly", "/dep"]).is_err());
+    assert!(parse(&["parse", "--plan", "abcd", "--rebuilt", "/gen"]).is_err());
 }
 
 // §8.4: the worker's options `--findings` and `--locate` (`limit` and

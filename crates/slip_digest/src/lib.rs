@@ -235,6 +235,7 @@ mod other;
 mod own_lists;
 mod own_spelling;
 mod owned;
+mod owned_lists;
 pub mod query;
 pub mod reach;
 pub mod records;
@@ -323,6 +324,11 @@ pub struct Options<'a> {
     /// an unreached audited node in no accounted class indeterminate with
     /// `Cause::Unaccounted("spelling/unreached")`. Off by default.
     pub reach_net: bool,
+    /// Fill `Output::owned_lists` and `Output::owned_unkeyed`
+    /// (`spec/model.md` §8.10, WP-172): run only when `rules` is empty and
+    /// `read_only` is the run's files; inert (`false` reads nothing and
+    /// changes no byte).
+    pub owned_lists: bool,
 }
 
 /// What a walk produces.
@@ -391,6 +397,14 @@ pub struct Output {
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.
     pub relax_missing: Vec<RelaxMissing>,
+    /// Per-file owned lists under the empty rule table (`spec/model.md` §8.12,
+    /// WP-172), sorted by `file`; empty when `Options::owned_lists` is false
+    /// or `rules` is not empty.
+    pub owned_lists: Vec<slip_model::owned_lists::OwnedList>,
+    /// Owned namespace-parented non-namespace entities whose key could not be
+    /// formed during `Options::owned_lists` collection (`map.owned.unkeyed`);
+    /// 0 when `Options::owned_lists` is false or `rules` is not empty.
+    pub owned_unkeyed: u64,
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note

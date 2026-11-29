@@ -67,6 +67,7 @@ fn main() -> ExitCode {
         names: true,
         rule_use: false,
         reach_net: false,
+        owned_lists: false,
     };
     let identity = |path: &[u8]| path.to_vec();
     let mut parse = ParseOptions::default();

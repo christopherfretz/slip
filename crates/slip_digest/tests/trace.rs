@@ -57,6 +57,7 @@ fn options(rules: &RuleTable) -> Options<'_> {
         names: true,
         rule_use: false,
         reach_net: false,
+        owned_lists: false,
     }
 }
 

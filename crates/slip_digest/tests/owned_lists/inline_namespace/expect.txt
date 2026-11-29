@@ -1,0 +1,4 @@
+file /case/main.cpp
+  space a opened
+  space a::v1 opened
+    wide a::v1::f() 3:6

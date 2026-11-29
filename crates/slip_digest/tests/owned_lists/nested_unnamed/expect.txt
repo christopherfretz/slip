@@ -1,0 +1,5 @@
+file /case/main.cpp
+  space a opened
+  space a::(anonymous) opened
+  space a::(anonymous)::(anonymous) opened
+    local a::(anonymous namespace)::(anonymous namespace)::z 4:5
