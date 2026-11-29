@@ -1,0 +1,7 @@
+-p slip_reduce --test fold: exit 0 test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s 
+-p slip_refactor --test relocate_fold: exit 0 test result: ok. 36 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.57s 
+-p slip_refactor --test relocate_render: exit 0 test result: ok. 41 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.09s 
+-p slip_model --test migrate: exit 0 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s 
+-p slip_cli --test pitfalls: exit 0 test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 38.43s 
+-p slip_digest --lib: exit 0 test result: ok. 367 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 39.58s 
+ALLDONE

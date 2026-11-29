@@ -1,0 +1,40 @@
+zzg_q1a_inside_three_stay_b pre a.cpp  -> OK
+zzg_q1a_inside_three_stay_b post a.cpp  -> OK
+zzg_q1d_open_header_ifdef_stay_a pre a.cpp  -> OK
+zzg_q1d_open_header_ifdef_stay_a post a.cpp  -> OK
+zzg_q1d_open_header_ifdef_stay_a pre b.cpp -DV2 -> OK
+zzg_q1d_open_header_ifdef_stay_a post b.cpp -DV2 -> OK
+zzg_q4b_root_close_by_config_none pre a.cpp -DEARLY -> OK
+zzg_q4b_root_close_by_config_none post a.cpp -DEARLY -> OK
+zzg_q4b_root_close_by_config_none pre b.cpp  -> OK
+zzg_q4b_root_close_by_config_none post b.cpp  -> OK
+zzg_q4c_close_in_header_one_reading_stay_z pre a.cpp -DEARLY -> OK
+zzg_q4c_close_in_header_one_reading_stay_z post a.cpp -DEARLY -> OK
+zzg_q4c_close_in_header_one_reading_stay_z pre b.cpp  -> OK
+zzg_q4c_close_in_header_one_reading_stay_z post b.cpp  -> OK
+zzg_q1f_second_root_stay_a pre a.cpp  -> OK
+zzg_q1f_second_root_stay_a post a.cpp  -> OK
+zzg_q6_overlap_stay_u pre a.cpp -DA -> OK
+zzg_q6_overlap_stay_u post a.cpp -DA -> OK
+zzg_q6_overlap_stay_u pre b.cpp -DB -> OK
+zzg_q6_overlap_stay_u post b.cpp -DB -> OK
+zzg_q1e_macros_used_in_headers_stay_a pre a.cpp  -> OK
+zzg_q1e_macros_used_in_headers_stay_a post a.cpp  -> OK
+zzg_r2_foreign_in_nested_stay_z pre a.cpp  -> OK
+zzg_r2_foreign_in_nested_stay_z post a.cpp  -> OK
+zzg_q1b_close_in_header_stay_z pre a.cpp  -> OK
+zzg_q1b_close_in_header_stay_z post a.cpp  -> OK
+zzg_q1c_inc_opens_stay_a pre a.cpp  -> OK
+zzg_q1c_inc_opens_stay_a post a.cpp  -> OK
+zzg_q5_mixed_s2 pre a.cpp  -> OK
+zzg_q5_mixed_s2 post a.cpp  -> OK
+zzg_q5_mixed_s2 pre b.cpp -DO -> OK
+zzg_q5_mixed_s2 post b.cpp -DO -> FAIL: zzg_q5_mixed_s2/post/b.cpp:2:7: error: no type named 'Y' in namespace 'other::legacy'; did you mean 'other::acme::Y'?
+zzg_q1g_cxx_holds_nested_none pre a.cpp  -> OK
+zzg_q1g_cxx_holds_nested_none post a.cpp  -> FAIL: zzg_q1g_cxx_holds_nested_none/post/a.cpp:2:38: error: use of undeclared identifier 'legacy'; did you mean 'acme::legacy'?
+zzg_r2_cxx_struct_stay_q pre a.cpp  -> OK
+zzg_r2_cxx_struct_stay_q post a.cpp  -> FAIL: zzg_r2_cxx_struct_stay_q/post/a.cpp:2:19: error: use of undeclared identifier 'legacy'; did you mean 'acme::legacy'?
+zzg_r2_c_struct_stay_q pre a.cpp  -> OK
+zzg_r2_c_struct_stay_q post a.cpp  -> FAIL: zzg_r2_c_struct_stay_q/post/a.cpp:2:19: error: use of undeclared identifier 'legacy'; did you mean 'acme::legacy'?
+zzg_q2d_spec_body_across_files pre a.cpp  -> OK
+zzg_q2d_spec_body_across_files post a.cpp  -> FAIL: zzg_q2d_spec_body_across_files/post/sopen.h:1:20: error: no template named 'P'; did you mean 'acme::P'?

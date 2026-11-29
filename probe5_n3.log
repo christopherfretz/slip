@@ -1,0 +1,127 @@
+slip: waiting for a cargo slot (6 at once; host load guard, scripts/env.sh)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175g.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175g") generated 1 warning (run `cargo fix --test "zz_probe_175g" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 8.99s
+     Running tests/zz_probe_175g.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175g-98ad65ec1aae6a88)
+
+running 1 test
+render zzg_r5_braced_cxx_movers: 1 round(s), refusals per round [[]]
+PROBE zzg_r5_braced_cxx_movers: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+
+RAW zzg_r5_braced_cxx_movers:
+names: ["legacy::Y", "legacy::Z"]
+obs0 members x.h@0..79 body=18..78 path=["legacy"] inc=false skipped=false ["legacy::Z@57..77"] barriers=[(19, 56, Unrecognised)]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzg_r5_braced_cxx_movers OK
+render zzg_r5_braced_c_movers: 1 round(s), refusals per round [[]]
+PROBE zzg_r5_braced_c_movers: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+
+RAW zzg_r5_braced_c_movers:
+names: ["legacy::Y", "legacy::Z"]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::Z@55..75"] barriers=[(19, 54, Unrecognised)]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzg_r5_braced_c_movers OK
+render zzg_r5_braced_cxx_stay_z: 1 round(s), refusals per round [[]]
+
+thread 'zzg_r5_linkage_movers' (90047) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:540:9:
+zzg_r5_braced_cxx_stay_z: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.90006.18ec9221723e8a6b/zzg_r5_braced_cxx_stay_z-90006-7/zz_post/a.cpp:2:7: error: use of undeclared identifier 'acme'
+    2 | int f(acme::Y &y, legacy::Z &z) { return y.v + z.v; }
+      |       ^
+1 error generated.
+
+--- x.h
+namespace legacy {
+extern "C++" {
+struct Y { int v; };
+}
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::Y &y, legacy::Z &z) { return y.v + z.v; }
+
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 AllStayers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzg_r5_braced_cxx_stay_z: WRONG
+zzg_r5_braced_cxx_stay_z: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.90006.18ec9221723e8a6b/zzg_r5_braced_cxx_stay_z-90006-7/zz_post/a.cpp:2:7: error: use of undeclared identifier 'acme'
+    2 | int f(acme::Y &y, legacy::Z &z) { return y.v + z.v; }
+      |       ^
+1 error generated.
+
+--- x.h
+namespace legacy {
+extern "C++" {
+struct Y { int v; };
+}
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::Y &y, legacy::Z &z) { return y.v + z.v; }
+
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 AllStayers runs=[]
+
+RAW zzg_r5_braced_cxx_stay_z:
+names: ["legacy::Y", "legacy::Z"]
+obs0 members x.h@0..79 body=18..78 path=["legacy"] inc=false skipped=false ["legacy::Z@57..77"] barriers=[(19, 56, Unrecognised)]
+stay legacy::Z [S3Policy]
+block x.h@0 AllStayers runs=[] refusals=[]
+
+VERDICT zzg_r5_braced_cxx_stay_z WRONG
+
+thread 'zzg_r5_linkage_movers' (90047) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r5_unbraced_c_fn: fold: fold: unit_unknown: owned stay-set unit 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 is not in any members fact
+PROBE zzg_r5_unbraced_c_fn: FAILCLOSED
+zzg_r5_unbraced_c_fn: fold: fold: unit_unknown: owned stay-set unit 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 is not in any members fact
+RAW zzg_r5_unbraced_c_fn:
+names: ["legacy::Y"]
+obs0 members x.h@0..62 body=18..61 path=["legacy"] inc=false skipped=false ["legacy::Y@40..60"] barriers=[(19, 39, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned stay-set unit 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 is not in any members fact
+
+VERDICT zzg_r5_unbraced_c_fn FAILCLOSED
+render zzg_r5_unbraced_cxx_fn_def: 1 round(s), refusals per round [[]]
+PROBE zzg_r5_unbraced_cxx_fn_def: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+
+RAW zzg_r5_unbraced_cxx_fn_def:
+names: ["legacy::Y", "legacy::cf()"]
+obs0 members x.h@0..84 body=18..83 path=["legacy"] inc=false skipped=false ["legacy::Y@62..82"] barriers=[(19, 61, Unrecognised)]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzg_r5_unbraced_cxx_fn_def OK
+test zzg_r5_linkage_movers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.53s
+
+EXIT 0
+ALLDONE

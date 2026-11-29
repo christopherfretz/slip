@@ -1,0 +1,70 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175g.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175g") generated 1 warning (run `cargo fix --test "zz_probe_175g" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 5.73s
+     Running tests/zz_probe_175g.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175g-98ad65ec1aae6a88)
+
+running 1 test
+test zzg_r6_keyword_in_header ... render zzg_r6_kw_nested_none: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzg_r6_kw_nested_none: OK
+stay legacy::detail::Q [S6Pin]
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(4549b349c7e5bceb854658969483eecce8eddb1d07f04d3df8930554492135c9), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+
+RAW zzg_r6_kw_nested_none:
+names: ["legacy::Y", "legacy::detail::Q"]
+obs0 members x.h@0..82 body=18..81 path=["legacy"] inc=false skipped=false ["legacy::detail::Q@19..59", "legacy::Y@60..80"] barriers=[(19, 34, Include), (19, 59, ForeignOpening)]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 82, ["legacy::detail::Q", "legacy::Y"])]
+
+VERDICT zzg_r6_kw_nested_none OK
+render zzg_r6_kw_nested_stay_q: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzg_r6_kw_nested_stay_q: OK
+stay legacy::detail::Q [S3Policy]
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+
+RAW zzg_r6_kw_nested_stay_q:
+names: ["legacy::Y", "legacy::detail::Q"]
+obs0 members x.h@0..82 body=18..81 path=["legacy"] inc=false skipped=false ["legacy::detail::Q@19..59", "legacy::Y@60..80"] barriers=[(19, 34, Include), (19, 59, ForeignOpening)]
+stay legacy::detail::Q [S3Policy]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 82, ["legacy::Y"])]
+
+VERDICT zzg_r6_kw_nested_stay_q OK
+render zzg_r6_kw_nested_stay_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzg_r6_kw_nested_stay_y: OK
+stay legacy::detail::Q [S6Pin]
+stay legacy::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(4549b349c7e5bceb854658969483eecce8eddb1d07f04d3df8930554492135c9)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+
+RAW zzg_r6_kw_nested_stay_y:
+names: ["legacy::Y", "legacy::detail::Q"]
+obs0 members x.h@0..82 body=18..81 path=["legacy"] inc=false skipped=false ["legacy::detail::Q@19..59", "legacy::Y@60..80"] barriers=[(19, 34, Include), (19, 59, ForeignOpening)]
+stay legacy::Y [S3Policy]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 82, ["legacy::detail::Q"])]
+
+VERDICT zzg_r6_kw_nested_stay_y OK
+PROBE zzg_r6_kw_root: FAILCLOSED extract: unit_unknown: owned unit legacy::Y is written in a namespace opened by one included file and closed by another, inside no opening of any file; nothing could move its text (spec/migrate.md §4.3)
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.27s
+
+EXIT 0
+ALLDONE

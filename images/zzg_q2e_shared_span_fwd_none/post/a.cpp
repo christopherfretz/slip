@@ -1,0 +1,7 @@
+#include "x.h"
+int f(legacy::v2::Y &y, legacy::v2::M &m) { return y.v + m.v; }
+int fb(legacy::B &b) { return b.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;

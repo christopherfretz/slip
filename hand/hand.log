@@ -1,0 +1,16 @@
+== wg1 pre a.cpp
+exit 0
+== wg1 post a.cpp
+/Volumes/AgentWork/slip-helper/.build/review-175/g/hand/wg1/post/a.cpp:2:19: error: use of undeclared identifier 'legacy'; did you mean 'acme::legacy'?
+1 error generated.
+exit 1
+== q5 pre a.cpp
+exit 0
+== q5 pre b.cpp -DO
+exit 0
+== q5 post a.cpp
+exit 0
+== q5 post b.cpp -DO
+/Volumes/AgentWork/slip-helper/.build/review-175/g/hand/q5/post/b.cpp:2:14: error: no member named 'legacy' in namespace 'other'
+1 error generated.
+exit 1

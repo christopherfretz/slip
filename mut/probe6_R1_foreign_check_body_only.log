@@ -1,0 +1,153 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175g.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175g") generated 1 warning (run `cargo fix --test "zz_probe_175g" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 6.22s
+     Running tests/zz_probe_175g.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175g-98ad65ec1aae6a88)
+
+running 1 test
+test zzg_r6_keyword_in_header ... render zzg_r6_kw_nested_none: 1 round(s), refusals per round [[]]
+PROBE zzg_r6_kw_nested_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+
+RAW zzg_r6_kw_nested_none:
+names: ["legacy::Y", "legacy::detail::Q"]
+obs0 members x.h@0..82 body=18..81 path=["legacy"] inc=false skipped=false ["legacy::detail::Q@19..34", "legacy::detail::Q@37..57", "legacy::Y@60..80"] barriers=[(19, 34, Include)]
+block x.h@0 AllMovers runs=[] refusals=[]
+
+VERDICT zzg_r6_kw_nested_none OK
+render zzg_r6_kw_nested_stay_q: 1 round(s), refusals per round [[]]
+
+thread 'zzg_r6_keyword_in_header' (51428) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:540:9:
+zzg_r6_kw_nested_stay_q: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/a.cpp:1:
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/x.h:5:1: error: expected '{'
+    5 | } namespace acme { 
+      | ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/x.h:7:1: error: expected unqualified-id
+    7 | {
+      | ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/a.cpp:2:27: error: no member named 'detail' in namespace 'legacy'
+    2 | int f(acme::Y &y, legacy::detail::Q &q) { return y.v + q.v; }
+      |                   ~~~~~~~~^
+3 errors generated.
+
+--- kw.h
+namespace detail
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+#include "kw.h"
+} namespace acme { 
+
+{
+
+} namespace legacy { 
+struct Q { int v; };
+} namespace acme { 
+
+}
+struct Y { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::Y &y, legacy::detail::Q &q) { return y.v + q.v; }
+
+stay legacy::detail::Q [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 34), (37, 57)]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzg_r6_kw_nested_stay_q: WRONG
+zzg_r6_kw_nested_stay_q: the post image of a.cpp does not compile:
+In file included from /build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/a.cpp:1:
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/x.h:5:1: error: expected '{'
+    5 | } namespace acme { 
+      | ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/x.h:7:1: error: expected unqualified-id
+    7 | {
+      | ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175g.51422.18ec9312cf23318c/zzg_r6_kw_nested_stay_q-51422-4/zz_post/a.cpp:2:27: error: no member named 'detail' in namespace 'legacy'
+    2 | int f(acme::Y &y, legacy::detail::Q &q) { return y.v + q.v; }
+      |                   ~~~~~~~~^
+3 errors generated.
+
+--- kw.h
+namespace detail
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+#include "kw.h"
+} namespace acme { 
+
+{
+
+} namespace legacy { 
+struct Q { int v; };
+} namespace acme { 
+
+}
+struct Y { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(acme::Y &y, legacy::detail::Q &q) { return y.v + q.v; }
+
+stay legacy::detail::Q [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 34), (37, 57)]
+
+RAW zzg_r6_kw_nested_stay_q:
+names: ["legacy::Y", "legacy::detail::Q"]
+obs0 members x.h@0..82 body=18..81 path=["legacy"] inc=false skipped=false ["legacy::detail::Q@19..34", "legacy::detail::Q@37..57", "legacy::Y@60..80"] barriers=[(19, 34, Include)]
+stay legacy::detail::Q [S3Policy]
+block x.h@0 Mixed runs=[(19, 34), (37, 57)] refusals=[]
+
+VERDICT zzg_r6_kw_nested_stay_q WRONG
+render zzg_r6_kw_nested_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzg_r6_kw_nested_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(60, 80)]
+
+RAW zzg_r6_kw_nested_stay_y:
+names: ["legacy::Y", "legacy::detail::Q"]
+obs0 members x.h@0..82 body=18..81 path=["legacy"] inc=false skipped=false ["legacy::detail::Q@19..34", "legacy::detail::Q@37..57", "legacy::Y@60..80"] barriers=[(19, 34, Include)]
+stay legacy::Y [S3Policy]
+block x.h@0 Mixed runs=[(60, 80)] refusals=[]
+
+VERDICT zzg_r6_kw_nested_stay_y OK
+
+thread 'zzg_r6_keyword_in_header' (51428) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r6_kw_root: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+PROBE zzg_r6_kw_root: FAILCLOSED
+zzg_r6_kw_root: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+RAW zzg_r6_kw_root:
+names: ["legacy::Y"]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+
+VERDICT zzg_r6_kw_root FAILCLOSED
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.20s
+
+EXIT 0
+ALLDONE

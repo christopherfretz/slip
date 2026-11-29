@@ -1,0 +1,48 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175g.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175g") generated 1 warning (run `cargo fix --test "zz_probe_175g" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 4.77s
+     Running tests/zz_probe_175g.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175g-98ad65ec1aae6a88)
+
+running 1 test
+
+thread 'zzg_r4_controls' (33934) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r4_linkage_one_file: fold: fold: unit_unknown: owned stay-set unit legacy::Q (c796384d3b4c21294ec5905d37f3f042dc7fd36267f866e963b489c187f7a6f5) is not in any members fact
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzg_r4_linkage_one_file: FAILCLOSED
+zzg_r4_linkage_one_file: fold: fold: unit_unknown: owned stay-set unit legacy::Q (c796384d3b4c21294ec5905d37f3f042dc7fd36267f866e963b489c187f7a6f5) is not in any members fact
+RAW zzg_r4_linkage_one_file:
+names: ["legacy::Q", "legacy::Y"]
+obs0 members x.h@0..79 body=18..78 path=["legacy"] inc=false skipped=false [] barriers=[(19, 77, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::Q (c796384d3b4c21294ec5905d37f3f042dc7fd36267f866e963b489c187f7a6f5) is not in any members fact
+
+VERDICT zzg_r4_linkage_one_file FAILCLOSED
+
+thread 'zzg_r4_controls' (33934) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r4_linkage_includes_body: fold: fold: unit_unknown: owned stay-set unit legacy::Q (c796384d3b4c21294ec5905d37f3f042dc7fd36267f866e963b489c187f7a6f5) is not in any members fact
+PROBE zzg_r4_linkage_includes_body: FAILCLOSED
+zzg_r4_linkage_includes_body: fold: fold: unit_unknown: owned stay-set unit legacy::Q (c796384d3b4c21294ec5905d37f3f042dc7fd36267f866e963b489c187f7a6f5) is not in any members fact
+RAW zzg_r4_linkage_includes_body:
+names: ["legacy::Q", "legacy::Y"]
+obs0 members x.h@0..55 body=18..54 path=["legacy"] inc=false skipped=false [] barriers=[(19, 53, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::Q (c796384d3b4c21294ec5905d37f3f042dc7fd36267f866e963b489c187f7a6f5) is not in any members fact
+
+VERDICT zzg_r4_linkage_includes_body FAILCLOSED
+test zzg_r4_controls ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.17s
+
+EXIT 0
+ALLDONE

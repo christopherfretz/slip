@@ -1,0 +1,81 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+warning: variable does not need to be mutable
+    --> crates/slip_reduce/src/fold.rs:1635:13
+     |
+1635 |         let mut k = ordered.partition_point(|(o, _)| *o < lo).checked_sub(1)?;
+     |             ----^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_reduce` (lib) generated 1 warning (run `cargo fix --lib -p slip_reduce` to apply 1 suggestion)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 7.27s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-a8a98131ad9f974d)
+
+running 41 tests
+test render_mf1_wb1_file_scope_and_nested_views ... ok
+test render_mf1_twice_included_macro_header ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_mf1_wb2_s1_member_either_order ... ok
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_mfe1_ifdef_nested_both_pinned ... ok
+test render_mfe1_ifdef_nested_policy ... ok
+test render_mfe1_one_tu_twice_ns_open ... ok
+test render_mf3_outside_opening ... ok
+test render_mfe1_macro_ns_open_s1 ... ok
+test render_mf1_variants ... ok
+test render_mf2_views_outside_from ... ok
+test render_mff1_member_specialisations_are_not_units ... ok
+test render_mff1_root_by_headers_fails_closed ... ok
+test render_mff1_open_close_headers_conditional ... ok
+test render_mfe1_variants_function_like_macro ... ok
+test render_mfe1_variants_if ... ok
+test render_mfe1_variants_ifdef ... ok
+test render_mfe1_variants_inline_one_reading ... ok
+test render_mfe1_variants_renamed ... ok
+test render_mfe1_variants_two_levels ... ok
+test render_mff1_wf1_unconditional ... ok
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_mff1_variants_dirs ... ok
+test render_sfe1_empty_inclusion_other_view ... ok
+test render_mff1_variants_inline ... ok
+test render_sfe1_empty_namespace_two_views ... ok
+test render_sfe1_guard_inside_namespace_both_orders ... ok
+test render_sfe2_friend_in_outside_specialisation ... ok
+test render_sff2_stayer_one_reading_inside ... ok
+test render_sff2_walk_ancestors ... FAILED
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_mff1_variants_macro_include ... ok
+test render_mff1_variants_open_holds_decl ... ok
+test render_mff1_variants_plain ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mff1_variants_twice ... ok
+test render_sff1_moving_close ... ok
+test render_mff1_variants_two_levels ... ok
+test render_wb4_variants ... ok
+
+failures:
+
+---- render_sff2_walk_ancestors stdout ----
+render sff2_walk_ancestors: 1 round(s), refusals per round [[]]
+
+thread 'render_sff2_walk_ancestors' (98300) panicked at crates/slip_refactor/tests/relocate_render.rs:2199:5:
+stay legacy::v2::only2() [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[]
+x.h@29 Mixed runs=[(82, 94)]
+x.h@44 AllMovers runs=[]
+b.cpp@96 AllMovers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    render_sff2_walk_ancestors
+
+test result: FAILED. 40 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.69s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_render`

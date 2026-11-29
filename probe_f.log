@@ -1,0 +1,784 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175f.rs:493:20
+    |
+493 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/f/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+493 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/f/images").join(tag);
+493 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/f/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175f") generated 1 warning (run `cargo fix --test "zz_probe_175f" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 6.78s
+     Running tests/zz_probe_175f.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175f-15d55da0a81384ef)
+
+running 12 tests
+test zzf_e_inputs_corrected ... render zzf_e_two_tus_macro_inline: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_e_two_tus_macro_inline: OK
+stay 606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904 [S1Dependency]
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@36 AllStayers runs=[]
+b.cpp@55 AllMovers runs=[]
+
+render zzf_e_two_tus_ifdef_inline: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_e_two_tus_ifdef_inline: OK
+stay 606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904 [S1Dependency]
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+b.cpp@55 AllMovers runs=[]
+
+render zzf_e_inline_macro_ns: 2 round(s), refusals per round [[IncludeSplit], []]
+
+thread 'zzf_e_inputs_corrected' (37837) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:509:9:
+zzf_e_inline_macro_ns: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175f.37833.18ec91d0160cd898/zzf_e_inline_macro_ns-37833-2/zz_post/m.cpp:10:15: error: reference to 'Y' is ambiguous
+   10 | int g(legacy::Y &y) { return y.v; }
+      |               ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175f.37833.18ec91d0160cd898/zzf_e_inline_macro_ns-37833-2/zz_post/x.h:3:8: note: candidate found by name lookup is 'legacy::Y'
+    3 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175f.37833.18ec91d0160cd898/zzf_e_inline_macro_ns-37833-2/zz_post/x.h:3:8: note: candidate found by name lookup is 'legacy::inner::Y'
+    3 | struct Y { int v; };
+      |        ^
+1 error generated.
+
+--- dep/d.h
+namespace legacy {
+struct Y;
+}
+
+--- x.h
+namespace legacy {
+NS_OPEN
+struct Y { int v; };
+NS_CLOSE
+}
+
+--- m.cpp
+#include "d.h"
+#define NS_OPEN
+#define NS_CLOSE
+#include "x.h"
+#undef NS_OPEN
+#undef NS_CLOSE
+#define NS_OPEN inline namespace inner {
+#define NS_CLOSE }
+#include "x.h"
+int g(legacy::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::Y [S1Dependency]
+stay b8d682a2a9402cd94801772e271015935e06c8cbbb6ab797e75987c26d0e419c [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(b8d682a2a9402cd94801772e271015935e06c8cbbb6ab797e75987c26d0e419c)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@19 AllStayers runs=[]
+m.cpp@212 AllMovers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzf_e_inline_macro_ns: FAILED
+zzf_e_inline_macro_ns: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175f.37833.18ec91d0160cd898/zzf_e_inline_macro_ns-37833-2/zz_post/m.cpp:10:15: error: reference to 'Y' is ambiguous
+   10 | int g(legacy::Y &y) { return y.v; }
+      |               ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175f.37833.18ec91d0160cd898/zzf_e_inline_macro_ns-37833-2/zz_post/x.h:3:8: note: candidate found by name lookup is 'legacy::Y'
+    3 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175g/slip_refactor/zz_probe_175f.37833.18ec91d0160cd898/zzf_e_inline_macro_ns-37833-2/zz_post/x.h:3:8: note: candidate found by name lookup is 'legacy::inner::Y'
+    3 | struct Y { int v; };
+      |        ^
+1 error generated.
+
+--- dep/d.h
+namespace legacy {
+struct Y;
+}
+
+--- x.h
+namespace legacy {
+NS_OPEN
+struct Y { int v; };
+NS_CLOSE
+}
+
+--- m.cpp
+#include "d.h"
+#define NS_OPEN
+#define NS_CLOSE
+#include "x.h"
+#undef NS_OPEN
+#undef NS_CLOSE
+#define NS_OPEN inline namespace inner {
+#define NS_CLOSE }
+#include "x.h"
+int g(legacy::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::Y [S1Dependency]
+stay b8d682a2a9402cd94801772e271015935e06c8cbbb6ab797e75987c26d0e419c [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(b8d682a2a9402cd94801772e271015935e06c8cbbb6ab797e75987c26d0e419c)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@19 AllStayers runs=[]
+m.cpp@212 AllMovers runs=[]
+
+RAW zzf_e_inline_macro_ns:
+view m.cpp@212: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@19: {([[108, 101, 103, 97, 99, 121], [105, 110, 110, 101, 114]], false)}
+members m.cpp@212..248 path=["legacy"] inc=false skipped=false ["legacy::Mine@231..246"] barriers=[]
+members x.h@0..58 path=["legacy"] inc=false skipped=false ["?@27..47"] barriers=[]
+members x.h@19..56 path=["legacy", "inner"] inc=false skipped=false ["legacy::Y@27..47"] barriers=[]
+stay ? [S1Dependency]
+block m.cpp@212 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 58, ["legacy::Y"])]
+block x.h@19 AllMovers runs=[] refusals=[]
+
+SUMMARY e_inputs: 3 cases, failed ["zzf_e_inline_macro_ns"]
+
+thread 'zzf_e_inputs_corrected' (37837) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:626:5:
+e_inputs: failed ["zzf_e_inline_macro_ns"]
+FAILED
+test zzf_q1a_three_readings_two_names ... render zzf_q1a_stay_root_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1a_stay_root_y: OK
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+stay legacy::v1::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59), Digest(af71a4ab8f54316f7464af27042d20587fb44e9470ef5bfa826c8c3de191d224)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@30 AllStayers runs=[]
+x.h@58 AllStayers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+render zzf_q1a_stay_v1_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1a_stay_v1_y: OK
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+stay legacy::v1::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@30 AllStayers runs=[]
+x.h@58 AllStayers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+render zzf_q1a_stay_v2_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1a_stay_v2_y: OK
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+stay legacy::v1::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(af71a4ab8f54316f7464af27042d20587fb44e9470ef5bfa826c8c3de191d224)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@30 AllStayers runs=[]
+x.h@58 AllStayers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+render zzf_q1a_stay_z_narrowing: 1 round(s), refusals per round [[]]
+PROBE zzf_q1a_stay_z_narrowing: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(131, 151)]
+x.h@30 AllMovers runs=[]
+x.h@58 AllMovers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+render zzf_q1a_stay_all_three_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1a_stay_all_three_y: OK
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+stay legacy::v1::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@30 AllStayers runs=[]
+x.h@58 AllStayers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+render zzf_q1a_no_stayer: 1 round(s), refusals per round [[]]
+PROBE zzf_q1a_no_stayer: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@30 AllMovers runs=[]
+x.h@58 AllMovers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+SUMMARY q1a: 6 cases, failed []
+ok
+test zzf_q1b_adjacent_stayers ... render zzf_q1b_cond_open: 1 round(s), refusals per round [[]]
+PROBE zzf_q1b_cond_open: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39), (112, 132)]
+x.h@50 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1b_whole_cond_ns: 1 round(s), refusals per round [[]]
+PROBE zzf_q1b_whole_cond_ns: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39), (95, 115)]
+x.h@50 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1b_same_line_macro: 1 round(s), refusals per round [[]]
+PROBE zzf_q1b_same_line_macro: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@17 Mixed runs=[(36, 56), (95, 115)]
+x.h@57 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1b_empty_cond_ns: 1 round(s), refusals per round [[]]
+PROBE zzf_q1b_empty_cond_ns: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 39), (74, 94)]
+x.h@50 AllMovers runs=[]
+b.cpp@52 AllMovers runs=[]
+
+SUMMARY q1b: 4 cases, failed []
+ok
+test zzf_q1c_both_pinned_three_tus ... render zzf_q1c_ifdef_3tus: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1c_ifdef_3tus: OK
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+c.cpp@51 AllMovers runs=[]
+
+render zzf_q1c_three_names_all_pinned: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1c_three_names_all_pinned: OK
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+stay legacy::v1::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@30 AllStayers runs=[]
+x.h@58 AllStayers runs=[]
+c.cpp@55 AllMovers runs=[]
+
+SUMMARY q1c: 2 cases, failed []
+ok
+test zzf_q1d_absl_name_per_config ... render zzf_q1d_s2_in_v2_only: 2 round(s), refusals per round [[IncludeSplit, MacroBody, IncludeSplit], []]
+PROBE zzf_q1d_s2_in_v2_only: OK
+stay 20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267 [S6Pin]
+stay 606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904 [S6Pin]
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+stay legacy::only2() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }, Seen { file: "x.h", kind: MacroBody, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }, Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@36 AllStayers runs=[]
+c.cpp@88 AllMovers runs=[]
+
+render zzf_q1d_policy_in_v2_only: 2 round(s), refusals per round [[IncludeSplit, MacroBody, IncludeSplit], []]
+PROBE zzf_q1d_policy_in_v2_only: OK
+stay 20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267 [S6Pin]
+stay 606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904 [S6Pin]
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+stay legacy::Only2 [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }, Seen { file: "x.h", kind: MacroBody, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }, Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@36 AllStayers runs=[]
+c.cpp@92 AllMovers runs=[]
+
+render zzf_q1d_stayer_after_only: 3 round(s), refusals per round [[IncludeSplit], [IncludeSplit, MacroBody], []]
+PROBE zzf_q1d_stayer_after_only: OK
+stay 20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267 [S6Pin]
+stay 606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904 [S6Pin]
+stay legacy::Y [S6Pin]
+stay legacy::Z [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b)] }]
+round 2: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }, Seen { file: "x.h", kind: MacroBody, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 3: []
+x.h@17 AllStayers runs=[]
+x.h@36 AllStayers runs=[]
+c.cpp@51 AllMovers runs=[]
+
+render zzf_q1d_all_movers: 3 round(s), refusals per round [[IncludeSplit], [IncludeSplit, MacroBody], []]
+PROBE zzf_q1d_all_movers: OK
+stay 20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267 [S6Pin]
+stay 606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904 [S6Pin]
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(20b23bf32b54f8a7b66a3d84e988873d2e3814e5a3f750e55184738ab5933267), Digest(76a7c328ef7ee0f5da927654f9047b2d438ebf2514ee166666e2d46113037a4b)] }]
+round 2: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }, Seen { file: "x.h", kind: MacroBody, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 3: []
+x.h@17 AllStayers runs=[]
+x.h@36 AllStayers runs=[]
+c.cpp@51 AllMovers runs=[]
+
+SUMMARY q1d: 4 cases, failed []
+ok
+test zzf_q1e_close_in_other_conditional ... render zzf_q1e_else_close_stay_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1e_else_close_stay_y: OK
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1e_else_close_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzf_q1e_else_close_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(98, 118)]
+x.h@29 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1e_moving_close_stay_w: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1e_moving_close_stay_w: OK
+stay legacy::v2::Z [S6Pin]
+stay legacy::W [S3Policy]
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(187eb79ed4b7fb35751e5d2bb8ebb105e1ab276560b5277526f83d5531a9a6d6), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+c.cpp@96 AllMovers runs=[]
+
+render zzf_q1e_moving_close_stay_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1e_moving_close_stay_y: OK
+stay legacy::v2::Z [S6Pin]
+stay legacy::W [S6Pin]
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(187eb79ed4b7fb35751e5d2bb8ebb105e1ab276560b5277526f83d5531a9a6d6), Digest(3efcc37588fb64a3ac31247d79d89e4b8052836fe9695b6f7ffcbe17bf392379), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+c.cpp@96 AllMovers runs=[]
+
+render zzf_q1e_moving_close_none: 1 round(s), refusals per round [[]]
+PROBE zzf_q1e_moving_close_none: OK
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@29 AllMovers runs=[]
+c.cpp@96 AllMovers runs=[]
+
+SUMMARY q1e: 5 cases, failed []
+ok
+test zzf_q1f_include_opens_namespace ... render zzf_q1f_open_close_headers_stay_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1f_open_close_headers_stay_y: OK
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1f_open_close_headers_stay_z: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1f_open_close_headers_stay_z: OK
+stay legacy::Y [S6Pin]
+stay legacy::Z [S3Policy]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1f_open_close_headers_stay_v2y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q1f_open_close_headers_stay_v2y: OK
+stay legacy::Y [S6Pin]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1f_inner_header_stay_y: 1 round(s), refusals per round [[]]
+PROBE zzf_q1f_inner_header_stay_y: OK
+stay legacy::Y [S3Policy]
+round 1: []
+inner.h@0 AllMovers runs=[]
+x.h@0 Mixed runs=[(54, 74)]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1f_inner_header_stay_z: 1 round(s), refusals per round [[]]
+PROBE zzf_q1f_inner_header_stay_z: OK
+stay legacy::Z [S3Policy]
+round 1: []
+inner.h@0 AllMovers runs=[]
+x.h@0 Mixed runs=[(82, 102)]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q1f_inner_header_stay_v2y: 1 round(s), refusals per round [[]]
+PROBE zzf_q1f_inner_header_stay_v2y: OK
+stay legacy::v2::Y [S3Policy]
+round 1: []
+inner.h@0 AllStayers runs=[]
+x.h@0 Mixed runs=[(29, 47)]
+b.cpp@92 AllMovers runs=[]
+
+SUMMARY q1f: 6 cases, failed []
+ok
+test zzf_q2_narrowing ... render zzf_q2a_stayer_in_else_of_opening: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q2a_stayer_in_else_of_opening: OK
+stay legacy::v2::Y2 [S6Pin]
+stay legacy::Y [S6Pin]
+stay legacy::v2::Y [S6Pin]
+stay legacy::S [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(48e2c3357e5b49539d05d91b0cb728c0903eb50ab041127ef101d23a1e731c4d), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@46 AllStayers runs=[]
+b.cpp@55 AllMovers runs=[]
+
+render zzf_q2a_stayers_touching_opening: 1 round(s), refusals per round [[]]
+PROBE zzf_q2a_stayers_touching_opening: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@17 Mixed runs=[(36, 56), (129, 149)]
+x.h@67 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q2b_stayer_one_reading_after: 1 round(s), refusals per round [[]]
+PROBE zzf_q2b_stayer_one_reading_after: OK
+stay legacy::only2() [S2DeclaredOnly]
+round 1: []
+x.h@17 Mixed runs=[(101, 113)]
+x.h@46 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q2b_stayer_one_reading_inside: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q2b_stayer_one_reading_inside: OK
+stay legacy::Y [S6Pin]
+stay legacy::v2::only2() [S2DeclaredOnly]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@46 AllStayers runs=[]
+b.cpp@96 AllMovers runs=[]
+
+render zzf_q2b_stayer_reading_a_only_root: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q2b_stayer_reading_a_only_root: OK
+stay legacy::only1() [S2DeclaredOnly]
+stay legacy::Y [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@46 AllStayers runs=[]
+b.cpp@55 AllMovers runs=[]
+
+render zzf_q2c_policy_and_s2: 1 round(s), refusals per round [[]]
+PROBE zzf_q2c_policy_and_s2: OK
+stay legacy::P [S3Policy]
+stay legacy::s2() [S2DeclaredOnly]
+round 1: []
+x.h@17 Mixed runs=[(36, 56), (95, 104)]
+x.h@57 AllMovers runs=[]
+b.cpp@107 AllMovers runs=[]
+
+render zzf_q2d_span_empty_in_a: 1 round(s), refusals per round [[]]
+PROBE zzf_q2d_span_empty_in_a: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@17 Mixed runs=[(36, 56), (112, 132)]
+x.h@57 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q2d_decl_macro_empty_in_a: 1 round(s), refusals per round [[]]
+PROBE zzf_q2d_decl_macro_empty_in_a: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@87 Mixed runs=[(106, 126), (149, 169)]
+x.h@127 AllMovers runs=[]
+b.cpp@92 AllMovers runs=[]
+
+render zzf_q2e_inline_two_levels: 1 round(s), refusals per round [[]]
+PROBE zzf_q2e_inline_two_levels: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@17 Mixed runs=[(36, 56), (158, 178)]
+x.h@67 AllMovers runs=[]
+x.h@88 AllMovers runs=[]
+b.cpp@88 AllMovers runs=[]
+
+render zzf_q2e_inline_two_levels_partial: 1 round(s), refusals per round [[]]
+PROBE zzf_q2e_inline_two_levels_partial: OK
+stay legacy::T [S3Policy]
+stay legacy::S [S3Policy]
+round 1: []
+x.h@17 Mixed runs=[(36, 56), (158, 178)]
+x.h@57 AllMovers runs=[]
+x.h@88 AllMovers runs=[]
+b.cpp@88 AllMovers runs=[]
+
+render zzf_q2f_stayer_in_unconditional_nested: 3 round(s), refusals per round [[IncludeSplit], [IncludeSplit], []]
+PROBE zzf_q2f_stayer_in_unconditional_nested: OK
+stay legacy::detail::s2() [S2DeclaredOnly]
+stay legacy::v2::detail::s2() [S2DeclaredOnly]
+stay legacy::detail::E [S6Pin]
+stay legacy::v2::detail::E [S6Pin]
+stay legacy::M [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(5caa124d2d9b0e105bb62128d32c08396c76709d48b25a164eacb8db9f4f568b), Digest(909072ddb84671cee102b6b5a622ee35512543bfc2d5a895200fbcc5f5680bb4)] }]
+round 2: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(f9bf6f5e3859a3cf1a46ba0edccc860d315f52c39cc18e06dc33704d22f964b1)] }]
+round 3: []
+x.h@17 AllStayers runs=[]
+x.h@67 AllStayers runs=[]
+x.h@89 AllStayers runs=[]
+b.cpp@78 AllMovers runs=[]
+
+render zzf_q2g_walk_ancestors: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q2g_walk_ancestors: OK
+stay legacy::T [S6Pin]
+stay legacy::v2::d::Dd [S6Pin]
+stay legacy::Y [S6Pin]
+stay legacy::v2::only2() [S2DeclaredOnly]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(10c6f53bb1be0633aee5671dabe0b55affb3f01ab09c9c3058824d33b405964c), Digest(1810e6bf1b06d02101047c9d13da7b88ee2d8dfc2b6f1ec9c1c2fe1bac868b9e), Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@17 AllStayers runs=[]
+x.h@46 AllStayers runs=[]
+x.h@61 AllStayers runs=[]
+b.cpp@96 AllMovers runs=[]
+
+SUMMARY q2: 12 cases, failed []
+ok
+test zzf_q2_one_tu_narrowing ... render zzf_q2_one_tu_typedef: 1 round(s), refusals per round [[]]
+PROBE zzf_q2_one_tu_typedef: OK
+stay legacy::before() [S2DeclaredOnly]
+stay legacy::after() [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 32), (66, 78)]
+x.h@33 AllMovers runs=[]
+m.cpp@184 AllMovers runs=[]
+
+render zzf_q2_one_tu_typedef_inline: 1 round(s), refusals per round [[]]
+PROBE zzf_q2_one_tu_typedef_inline: OK
+stay legacy::before() [S2DeclaredOnly]
+stay legacy::after() [S2DeclaredOnly]
+round 1: []
+x.h@0 Mixed runs=[(19, 32), (66, 78)]
+x.h@33 AllMovers runs=[]
+m.cpp@191 AllMovers runs=[]
+
+SUMMARY q2_one_tu: 2 cases, failed []
+ok
+test zzf_q3_round_chain ... render zzf_q3_chain_2: 3 round(s), refusals per round [[IncludeSplit], [IncludeSplit], []]
+PROBE zzf_q3_chain_2: OK
+stay legacy::Y0 [S3Policy]
+stay legacy::v2::Y0 [S6Pin]
+stay legacy::Q2 [S6Pin]
+stay legacy::Q1 [S6Pin]
+stay legacy::v2::Q1 [S6Pin]
+round 1: [Seen { file: "h0.h", kind: IncludeSplit, pins: [Digest(44957575ad41617e6b616fef3de2ba8c9ef97384ef0313186829d3493ad74bcd), Digest(d831e413040b03ee50172681f64efb12834fb1113fb80a3999bb99b035623718)] }]
+round 2: [Seen { file: "h1.h", kind: IncludeSplit, pins: [Digest(53ad62317e89aea767e3a1dbaccca6ae9d59586768846c79b881bbc229a614d6), Digest(eafc647da79e45561c95bdcb8bfab006fb6c6c0dc87dfd4e5897cf7d2f050248)] }]
+round 3: []
+h0.h@0 AllStayers runs=[]
+h0.h@29 AllStayers runs=[]
+h1.h@0 AllStayers runs=[]
+h1.h@29 AllStayers runs=[]
+b.cpp@32 AllMovers runs=[]
+
+render zzf_q3_chain_3: 4 round(s), refusals per round [[IncludeSplit], [IncludeSplit], [IncludeSplit], []]
+PROBE zzf_q3_chain_3: OK
+stay legacy::Y0 [S3Policy]
+stay legacy::v2::Y0 [S6Pin]
+stay legacy::Q3 [S6Pin]
+stay legacy::Q2 [S6Pin]
+stay legacy::v2::Q2 [S6Pin]
+stay legacy::Q1 [S6Pin]
+stay legacy::v2::Q1 [S6Pin]
+round 1: [Seen { file: "h0.h", kind: IncludeSplit, pins: [Digest(44957575ad41617e6b616fef3de2ba8c9ef97384ef0313186829d3493ad74bcd), Digest(d831e413040b03ee50172681f64efb12834fb1113fb80a3999bb99b035623718)] }]
+round 2: [Seen { file: "h1.h", kind: IncludeSplit, pins: [Digest(53ad62317e89aea767e3a1dbaccca6ae9d59586768846c79b881bbc229a614d6), Digest(eafc647da79e45561c95bdcb8bfab006fb6c6c0dc87dfd4e5897cf7d2f050248)] }]
+round 3: [Seen { file: "h2.h", kind: IncludeSplit, pins: [Digest(4897a28a9095ffb1b604141e5d5a81b3fc59313748a49673610961824e26cba4), Digest(a0b0238f9c7729f2dfe2eed81929022b1c00917da75169887aaeb851aa6884c2)] }]
+round 4: []
+h0.h@0 AllStayers runs=[]
+h0.h@29 AllStayers runs=[]
+h1.h@0 AllStayers runs=[]
+h1.h@29 AllStayers runs=[]
+h2.h@0 AllStayers runs=[]
+h2.h@29 AllStayers runs=[]
+b.cpp@48 AllMovers runs=[]
+
+render zzf_q3_chain_4: 5 round(s), refusals per round [[IncludeSplit], [IncludeSplit], [IncludeSplit], [IncludeSplit], []]
+PROBE zzf_q3_chain_4: OK
+stay legacy::Y0 [S3Policy]
+stay legacy::v2::Y0 [S6Pin]
+stay legacy::Q3 [S6Pin]
+stay legacy::Q2 [S6Pin]
+stay legacy::v2::Q2 [S6Pin]
+stay legacy::Q1 [S6Pin]
+stay legacy::Q4 [S6Pin]
+stay legacy::v2::Q1 [S6Pin]
+stay legacy::v2::Q3 [S6Pin]
+round 1: [Seen { file: "h0.h", kind: IncludeSplit, pins: [Digest(44957575ad41617e6b616fef3de2ba8c9ef97384ef0313186829d3493ad74bcd), Digest(d831e413040b03ee50172681f64efb12834fb1113fb80a3999bb99b035623718)] }]
+round 2: [Seen { file: "h1.h", kind: IncludeSplit, pins: [Digest(53ad62317e89aea767e3a1dbaccca6ae9d59586768846c79b881bbc229a614d6), Digest(eafc647da79e45561c95bdcb8bfab006fb6c6c0dc87dfd4e5897cf7d2f050248)] }]
+round 3: [Seen { file: "h2.h", kind: IncludeSplit, pins: [Digest(4897a28a9095ffb1b604141e5d5a81b3fc59313748a49673610961824e26cba4), Digest(a0b0238f9c7729f2dfe2eed81929022b1c00917da75169887aaeb851aa6884c2)] }]
+round 4: [Seen { file: "h3.h", kind: IncludeSplit, pins: [Digest(e7262d9ab33f5d038b922d65d7c3e4864fdd6ffa006a620440d8d03cd31fc848), Digest(f338d09dfc87bd6c9ac06ac0fa82ee9aaa65dafa26d5793ca2ecae9178955e79)] }]
+round 5: []
+h0.h@0 AllStayers runs=[]
+h0.h@29 AllStayers runs=[]
+h1.h@0 AllStayers runs=[]
+h1.h@29 AllStayers runs=[]
+h2.h@0 AllStayers runs=[]
+h2.h@29 AllStayers runs=[]
+h3.h@0 AllStayers runs=[]
+h3.h@29 AllStayers runs=[]
+b.cpp@64 AllMovers runs=[]
+
+render zzf_q3_chain_6: 7 round(s), refusals per round [[IncludeSplit], [IncludeSplit], [IncludeSplit], [IncludeSplit], [IncludeSplit], [IncludeSplit], []]
+PROBE zzf_q3_chain_6: OK
+stay legacy::Q6 [S6Pin]
+stay legacy::v2::Q5 [S6Pin]
+stay legacy::Y0 [S3Policy]
+stay legacy::v2::Y0 [S6Pin]
+stay legacy::Q3 [S6Pin]
+stay legacy::Q2 [S6Pin]
+stay legacy::v2::Q4 [S6Pin]
+stay legacy::v2::Q2 [S6Pin]
+stay legacy::Q5 [S6Pin]
+stay legacy::Q1 [S6Pin]
+stay legacy::Q4 [S6Pin]
+stay legacy::v2::Q1 [S6Pin]
+stay legacy::v2::Q3 [S6Pin]
+round 1: [Seen { file: "h0.h", kind: IncludeSplit, pins: [Digest(44957575ad41617e6b616fef3de2ba8c9ef97384ef0313186829d3493ad74bcd), Digest(d831e413040b03ee50172681f64efb12834fb1113fb80a3999bb99b035623718)] }]
+round 2: [Seen { file: "h1.h", kind: IncludeSplit, pins: [Digest(53ad62317e89aea767e3a1dbaccca6ae9d59586768846c79b881bbc229a614d6), Digest(eafc647da79e45561c95bdcb8bfab006fb6c6c0dc87dfd4e5897cf7d2f050248)] }]
+round 3: [Seen { file: "h2.h", kind: IncludeSplit, pins: [Digest(4897a28a9095ffb1b604141e5d5a81b3fc59313748a49673610961824e26cba4), Digest(a0b0238f9c7729f2dfe2eed81929022b1c00917da75169887aaeb851aa6884c2)] }]
+round 4: [Seen { file: "h3.h", kind: IncludeSplit, pins: [Digest(e7262d9ab33f5d038b922d65d7c3e4864fdd6ffa006a620440d8d03cd31fc848), Digest(f338d09dfc87bd6c9ac06ac0fa82ee9aaa65dafa26d5793ca2ecae9178955e79)] }]
+round 5: [Seen { file: "h4.h", kind: IncludeSplit, pins: [Digest(567423a3947bc7ec5b67b39a5fb5f2dbe2536baec0b2b8ea1ae96a8c74287bd2), Digest(b148ab60c50b0cf6dcfe850abe524d12027c7c2c4abceca0fabc07866d19af4a)] }]
+round 6: [Seen { file: "h5.h", kind: IncludeSplit, pins: [Digest(22c5ba6a9920cca2632405bee5d3d270923432e38af1f771636bd13d95e385ed), Digest(23dc9b3138c73cd1cc93e50534a2a00d6b6c79321eca9625bff74fca8025d607)] }]
+round 7: []
+h0.h@0 AllStayers runs=[]
+h0.h@29 AllStayers runs=[]
+h1.h@0 AllStayers runs=[]
+h1.h@29 AllStayers runs=[]
+h2.h@0 AllStayers runs=[]
+h2.h@29 AllStayers runs=[]
+h3.h@0 AllStayers runs=[]
+h3.h@29 AllStayers runs=[]
+h4.h@0 AllStayers runs=[]
+h4.h@29 AllStayers runs=[]
+h5.h@0 AllStayers runs=[]
+h5.h@29 AllStayers runs=[]
+b.cpp@96 AllMovers runs=[]
+
+SUMMARY q3_chain: 4 cases, failed []
+ok
+test zzf_q3_sfe1 ... render zzf_q3_nested_views_root_mover: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q3_nested_views_root_mover: OK
+stay 0b86f2751250f42940264a27f29dacbd2de0468c5ec70cf189d96529eb03e603 [S2DeclaredOnly]
+stay legacy::detail::s2() [S2DeclaredOnly]
+stay legacy::M [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(f9bf6f5e3859a3cf1a46ba0edccc860d315f52c39cc18e06dc33704d22f964b1)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@50 AllStayers runs=[]
+x.h@79 AllStayers runs=[]
+b.cpp@51 AllMovers runs=[]
+
+render zzf_q3_sfe1_other_view_mover: 1 round(s), refusals per round [[]]
+PROBE zzf_q3_sfe1_other_view_mover: OK
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@109 AllMovers runs=[]
+
+render zzf_q3_sfe1_other_view_plus_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_q3_sfe1_other_view_plus_tu: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@109 AllMovers runs=[]
+
+SUMMARY q3: 3 cases, failed []
+ok
+test zzf_wf1_cross_file_opening ... render zzf_wf1_unconditional_s2_inside: 2 round(s), refusals per round [[IncludeSplit, IncludeSplit], []]
+PROBE zzf_wf1_unconditional_s2_inside: OK
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }, Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+a.cpp@110 AllMovers runs=[]
+
+render zzf_wf1_unconditional_policy_y: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_wf1_unconditional_policy_y: OK
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+a.cpp@110 AllMovers runs=[]
+
+render zzf_wf1_unconditional_policy_z: 2 round(s), refusals per round [[IncludeSplit, IncludeSplit], []]
+PROBE zzf_wf1_unconditional_policy_z: OK
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::Z [S3Policy]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }, Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+a.cpp@110 AllMovers runs=[]
+
+
+thread 'zzf_wf1_cross_file_opening' (40567) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:186:55:
+extract_facts succeeded: "unit_unknown: owned unit legacy::Y is written in a namespace opened by one included file and closed by another, inside no opening of any file; nothing could move its text (spec/migrate.md §4.3)"
+PROBE zzf_wf1_root_by_headers_no_stayer: FAILED
+extract_facts succeeded: "unit_unknown: owned unit legacy::Y is written in a namespace opened by one included file and closed by another, inside no opening of any file; nothing could move its text (spec/migrate.md §4.3)"
+
+thread 'zzf_wf1_cross_file_opening' (40567) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:186:55:
+extract_facts succeeded: "unit_unknown: owned unit legacy::Y is written in a namespace opened by one included file and closed by another, inside no opening of any file; nothing could move its text (spec/migrate.md §4.3)"
+FAILED
+
+failures:
+
+failures:
+    zzf_e_inputs_corrected
+    zzf_wf1_cross_file_opening
+
+test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.34s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175f`
+EXIT 101

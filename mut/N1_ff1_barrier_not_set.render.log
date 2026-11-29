@@ -1,0 +1,242 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 9.52s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-a8a98131ad9f974d)
+
+running 41 tests
+test render_mf1_wb1_file_scope_and_nested_views ... ok
+test render_mf1_twice_included_macro_header ... ok
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_mf1_wb2_s1_member_either_order ... ok
+test render_mfe1_ifdef_nested_both_pinned ... ok
+test render_mfe1_ifdef_nested_policy ... ok
+test render_mfe1_one_tu_twice_ns_open ... ok
+test render_mf3_outside_opening ... ok
+test render_mfe1_macro_ns_open_s1 ... ok
+test render_mf1_variants ... ok
+test render_mf2_views_outside_from ... ok
+test render_mff1_member_specialisations_are_not_units ... ok
+test render_mff1_open_close_headers_conditional ... FAILED
+test render_mff1_root_by_headers_fails_closed ... FAILED
+test render_mff1_variants_dirs ... FAILED
+test render_mff1_variants_inline ... FAILED
+test render_mff1_variants_macro_include ... FAILED
+test render_mff1_variants_open_holds_decl ... FAILED
+test render_mff1_variants_plain ... FAILED
+test render_mff1_variants_twice ... FAILED
+test render_mfe1_variants_if ... ok
+test render_mff1_wf1_unconditional ... FAILED
+test render_mfe1_variants_function_like_macro ... ok
+test render_mfe1_variants_ifdef ... ok
+test render_mff1_variants_two_levels ... FAILED
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_sfe1_empty_namespace_two_views ... ok
+test render_mfe1_variants_inline_one_reading ... ok
+test render_sfe1_empty_inclusion_other_view ... ok
+test render_sfe1_guard_inside_namespace_both_orders ... ok
+test render_sfe2_friend_in_outside_specialisation ... ok
+test render_sff2_stayer_one_reading_inside ... ok
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_sff2_walk_ancestors ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mfe1_variants_renamed ... ok
+test render_mfe1_variants_two_levels ... ok
+test render_sff1_moving_close ... ok
+test render_wb4_variants ... ok
+
+failures:
+
+---- render_mff1_open_close_headers_conditional stdout ----
+render mff1_open_close_headers_stay_y: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_open_close_headers_conditional' (4988) panicked at crates/slip_refactor/tests/relocate_render.rs:538:9:
+mff1_open_close_headers_stay_y: the post image of b.cpp does not compile:
+/build/slip-helper/zz-175g/slip_refactor/relocate_render.4091.18ec92c66329dc62/mff1_open_close_headers_stay_y-4091-70/zz_post/b.cpp:2:7: error: no type named 'Y' in namespace 'acme::v2'; did you mean 'acme::legacy::Y'?
+    2 | int g(acme::v2::Y &y) { return y.v; }
+      |       ^~~~~~~~~~~
+      |       acme::legacy::Y
+/build/slip-helper/zz-175g/slip_refactor/relocate_render.4091.18ec92c66329dc62/mff1_open_close_headers_stay_y-4091-70/zz_post/x.h:7:8: note: 'acme::legacy::Y' declared here
+    7 | struct Y { int v; };
+      |        ^
+1 error generated.
+
+--- open.h
+namespace v2 {
+
+--- close.h
+}
+
+--- x.h
+namespace acme {
+#ifdef V2
+#include "open.h"
+#endif
+
+} namespace legacy { 
+struct Y { int v; };
+} namespace acme { 
+
+#ifdef V2
+#include "close.h"
+#endif
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(legacy::Y &y) { return y.v; }
+int fz(acme::Z &z) { return z.v; }
+
+--- b.cpp
+#include "x.h"
+int g(acme::v2::Y &y) { return y.v; }
+int gz(acme::Z &z) { return z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(54, 74)]
+b.cpp@92 AllMovers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- render_mff1_root_by_headers_fails_closed stdout ----
+render mff1_root_by_headers_dependency: 1 round(s), refusals per round [[]]
+render mff1_root_by_headers_nested_opening: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_root_by_headers_fails_closed' (5096) panicked at crates/slip_refactor/tests/relocate_render.rs:538:9:
+mff1_root_by_headers_nested_opening: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175g/slip_refactor/relocate_render.4091.18ec92c66329dc62/mff1_root_by_headers_nested_opening-4091-84/zz_post/a.cpp:2:7: error: use of undeclared identifier 'acme'
+    2 | int f(acme::v2::Y &y) { return y.v; }
+      |       ^
+1 error generated.
+
+--- begin.h
+namespace legacy {
+
+--- end.h
+}
+
+--- x.h
+#include "begin.h"
+namespace v2 {
+struct Y { int v; };
+}
+#include "end.h"
+
+--- a.cpp
+#include "x.h"
+int f(acme::v2::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+round 1: []
+x.h@19 AllMovers runs=[]
+a.cpp@55 AllMovers runs=[]
+
+
+---- render_mff1_variants_dirs stdout ----
+render mff1_dirs_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_dirs' (5194) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_dirs_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(19, 44)]
+b.cpp@30 AllMovers runs=[]
+
+
+---- render_mff1_variants_inline stdout ----
+render mff1_inline_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_inline' (5238) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_inline_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(19, 44)]
+b.cpp@30 AllMovers runs=[]
+
+
+---- render_mff1_variants_macro_include stdout ----
+render mff1_macroinclude_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_macro_include' (5324) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_macroinclude_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@50 Mixed runs=[(69, 94)]
+b.cpp@30 AllMovers runs=[]
+
+
+---- render_mff1_variants_open_holds_decl stdout ----
+render mff1_openholdsdecl_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_open_holds_decl' (5397) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_openholdsdecl_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(19, 44)]
+b.cpp@30 AllMovers runs=[]
+
+
+---- render_mff1_variants_plain stdout ----
+render mff1_plain_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_plain' (5469) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_plain_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(19, 44)]
+b.cpp@30 AllMovers runs=[]
+
+
+---- render_mff1_variants_twice stdout ----
+render mff1_twice_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_twice' (5519) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_twice_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(19, 44)]
+b.cpp@30 AllMovers runs=[]
+
+
+---- render_mff1_wf1_unconditional stdout ----
+render mff1_wf1_unconditional_s2_inside: 2 round(s), refusals per round [[IncludeSplit], []]
+
+thread 'render_mff1_wf1_unconditional' (5643) panicked at crates/slip_refactor/tests/relocate_render.rs:1804:9:
+mff1_wf1_unconditional_s2_inside: stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 Mixed runs=[(19, 85)]
+a.cpp@110 AllMovers runs=[]
+
+
+---- render_mff1_variants_two_levels stdout ----
+render mff1_twolevels_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mff1_variants_two_levels' (5604) panicked at crates/slip_refactor/tests/relocate_render.rs:2040:5:
+mff1_twolevels_before_s1_two_tus: stay legacy::Before [S1Dependency]
+round 1: []
+x.h@0 Mixed runs=[(19, 44)]
+b.cpp@30 AllMovers runs=[]
+
+
+
+failures:
+    render_mff1_open_close_headers_conditional
+    render_mff1_root_by_headers_fails_closed
+    render_mff1_variants_dirs
+    render_mff1_variants_inline
+    render_mff1_variants_macro_include
+    render_mff1_variants_open_holds_decl
+    render_mff1_variants_plain
+    render_mff1_variants_twice
+    render_mff1_variants_two_levels
+    render_mff1_wf1_unconditional
+
+test result: FAILED. 31 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.15s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_render`

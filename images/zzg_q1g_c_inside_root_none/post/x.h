@@ -1,0 +1,12 @@
+namespace acme {
+struct A { int v; };
+#include "lopen.h"
+struct Y { int v; };
+
+} namespace legacy { 
+int w();
+} namespace acme { 
+
+#include "lclose.h"
+struct Z { int v; };
+}

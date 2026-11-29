@@ -1,0 +1,81 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175g.rs:524:20
+    |
+524 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+524 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+524 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/g/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175g") generated 1 warning (run `cargo fix --test "zz_probe_175g" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 3.55s
+     Running tests/zz_probe_175g.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175g-98ad65ec1aae6a88)
+
+running 1 test
+
+thread 'zzg_r5_linkage_movers' (65556) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r5_braced_cxx_movers: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzg_r5_braced_cxx_movers: FAILCLOSED
+zzg_r5_braced_cxx_movers: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+RAW zzg_r5_braced_cxx_movers:
+names: ["legacy::Y", "legacy::Z"]
+obs0 members x.h@0..79 body=18..78 path=["legacy"] inc=false skipped=false ["legacy::Z@57..77"] barriers=[(19, 56, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+
+VERDICT zzg_r5_braced_cxx_movers FAILCLOSED
+
+thread 'zzg_r5_linkage_movers' (65556) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r5_braced_c_movers: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+PROBE zzg_r5_braced_c_movers: FAILCLOSED
+zzg_r5_braced_c_movers: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+RAW zzg_r5_braced_c_movers:
+names: ["legacy::Y", "legacy::Z"]
+obs0 members x.h@0..77 body=18..76 path=["legacy"] inc=false skipped=false ["legacy::Z@55..75"] barriers=[(19, 54, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+
+VERDICT zzg_r5_braced_c_movers FAILCLOSED
+
+thread 'zzg_r5_linkage_movers' (65556) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r5_braced_cxx_stay_z: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+PROBE zzg_r5_braced_cxx_stay_z: FAILCLOSED
+zzg_r5_braced_cxx_stay_z: fold: fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+RAW zzg_r5_braced_cxx_stay_z:
+names: ["legacy::Y", "legacy::Z"]
+obs0 members x.h@0..79 body=18..78 path=["legacy"] inc=false skipped=false ["legacy::Z@57..77"] barriers=[(19, 56, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::Y (606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904) is not in any members fact
+
+VERDICT zzg_r5_braced_cxx_stay_z FAILCLOSED
+
+thread 'zzg_r5_linkage_movers' (65556) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r5_unbraced_c_fn: fold: fold: unit_unknown: owned stay-set unit 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 is not in any members fact
+PROBE zzg_r5_unbraced_c_fn: FAILCLOSED
+zzg_r5_unbraced_c_fn: fold: fold: unit_unknown: owned stay-set unit 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 is not in any members fact
+RAW zzg_r5_unbraced_c_fn:
+names: ["legacy::Y"]
+obs0 members x.h@0..62 body=18..61 path=["legacy"] inc=false skipped=false ["legacy::Y@40..60"] barriers=[(19, 39, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned stay-set unit 7c32a726188c4ed11e5ad53bf82ac8935c9bb965f5024dc53ee397285ac1c135 is not in any members fact
+
+VERDICT zzg_r5_unbraced_c_fn FAILCLOSED
+
+thread 'zzg_r5_linkage_movers' (65556) panicked at crates/slip_refactor/tests/zz_probe_175g.rs:453:33:
+zzg_r5_unbraced_cxx_fn_def: fold: fold: unit_unknown: owned moving unit legacy::cf() (a6d984400a49227d0d3498ec443e18e3a7c230fd4bb466b3d30ce1bdb5e8522b) is not in any members fact
+PROBE zzg_r5_unbraced_cxx_fn_def: FAILCLOSED
+zzg_r5_unbraced_cxx_fn_def: fold: fold: unit_unknown: owned moving unit legacy::cf() (a6d984400a49227d0d3498ec443e18e3a7c230fd4bb466b3d30ce1bdb5e8522b) is not in any members fact
+RAW zzg_r5_unbraced_cxx_fn_def:
+names: ["legacy::Y", "legacy::cf()"]
+obs0 members x.h@0..84 body=18..83 path=["legacy"] inc=false skipped=false ["legacy::Y@62..82"] barriers=[(19, 61, Unrecognised)]
+FOLD ERROR fold: unit_unknown: owned moving unit legacy::cf() (a6d984400a49227d0d3498ec443e18e3a7c230fd4bb466b3d30ce1bdb5e8522b) is not in any members fact
+
+VERDICT zzg_r5_unbraced_cxx_fn_def FAILCLOSED
+test zzg_r5_linkage_movers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 16 filtered out; finished in 0.12s
+
+EXIT 0
+ALLDONE
