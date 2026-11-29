@@ -153,6 +153,193 @@ impl Value {
     }
 }
 
+/// An arbitrary-width mathematical integer value of a subject constant
+/// (`spec/api.md` §5.6, `08-transform-api-v1.md` §7.1).
+///
+/// Equality compares exact mathematical value (independent of subject width
+/// or type); the optional opaque `subject_type` is retained for host-side
+/// typing (e.g. future `literal(v)`).
+#[derive(Clone, Debug)]
+pub struct IntVal {
+    /// `true` iff the mathematical value is strictly negative (`< 0`).
+    negative: bool,
+    /// Little-endian magnitude limbs with no trailing zeros (`0` is `negative: false, mag: []`).
+    mag: Vec<u64>,
+    /// Opaque subject type identity (e.g. raw `QualType`), kept for the host.
+    subject_type: Option<u32>,
+}
+
+impl IntVal {
+    /// Constructs an integer from a signed 64-bit `long long`.
+    pub fn from_i64(v: i64) -> IntVal {
+        match v.cmp(&0) {
+            std::cmp::Ordering::Equal => {
+                IntVal { negative: false, mag: Vec::new(), subject_type: None }
+            }
+            std::cmp::Ordering::Greater => {
+                IntVal { negative: false, mag: vec![v as u64], subject_type: None }
+            }
+            std::cmp::Ordering::Less => {
+                IntVal { negative: true, mag: vec![v.unsigned_abs()], subject_type: None }
+            }
+        }
+    }
+
+    /// Constructs an integer from an unsigned 64-bit value.
+    pub fn from_u64(v: u64) -> IntVal {
+        if v == 0 {
+            IntVal { negative: false, mag: Vec::new(), subject_type: None }
+        } else {
+            IntVal { negative: false, mag: vec![v], subject_type: None }
+        }
+    }
+
+    /// Constructs an integer from normalized little-endian two's-complement
+    /// `words` of `width` bits (`width >= 1`) and signedness `signed`, with
+    /// optional opaque `subject_type`.
+    pub fn from_twos_complement(
+        width: u32,
+        signed: bool,
+        words: &[u64],
+        subject_type: Option<u32>,
+    ) -> IntVal {
+        debug_assert!(width >= 1, "integer width must be at least 1");
+        let nwords = width.div_ceil(64) as usize;
+        let sign_bit = if width == 0 {
+            false
+        } else {
+            let bit = width - 1;
+            words.get((bit / 64) as usize).is_some_and(|w| (w >> (bit % 64)) & 1 != 0)
+        };
+        let mut mag = vec![0u64; nwords];
+        let copy_len = nwords.min(words.len());
+        mag[..copy_len].copy_from_slice(&words[..copy_len]);
+        let rem = width % 64;
+        if rem != 0
+            && let Some(last) = mag.last_mut()
+        {
+            *last &= (1u64 << rem) - 1;
+        }
+        let negative = if signed && sign_bit {
+            // Two's-complement negation in `width` bits: (~x & mask) + 1.
+            for w in &mut mag {
+                *w = !*w;
+            }
+            if rem != 0
+                && let Some(last) = mag.last_mut()
+            {
+                *last &= (1u64 << rem) - 1;
+            }
+            let mut carry = 1u64;
+            for w in &mut mag {
+                let (sum, overflow) = w.overflowing_add(carry);
+                *w = sum;
+                carry = u64::from(overflow);
+                if carry == 0 {
+                    break;
+                }
+            }
+            if carry != 0 {
+                mag.push(carry);
+            }
+            true
+        } else {
+            false
+        };
+        while mag.last() == Some(&0) {
+            mag.pop();
+        }
+        IntVal { negative: negative && !mag.is_empty(), mag, subject_type }
+    }
+
+    /// The opaque subject type identity, if any.
+    pub fn subject_type(&self) -> Option<u32> {
+        self.subject_type
+    }
+
+    /// Exact conversion to signed 64-bit `long long`, or `None` when the value
+    /// lies outside `i64::MIN..=i64::MAX`.
+    pub fn to_i64(&self) -> Option<i64> {
+        match self.mag.as_slice() {
+            [] => Some(0),
+            [lo] if !self.negative => i64::try_from(*lo).ok(),
+            [lo] => {
+                const MIN_MAG: u64 = 1u64 << 63;
+                match (*lo).cmp(&MIN_MAG) {
+                    std::cmp::Ordering::Equal => Some(i64::MIN),
+                    std::cmp::Ordering::Less => Some(-(*lo as i64)),
+                    std::cmp::Ordering::Greater => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+impl PartialEq for IntVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.negative == other.negative && self.mag == other.mag
+    }
+}
+
+impl Eq for IntVal {}
+
+impl std::hash::Hash for IntVal {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.negative.hash(state);
+        self.mag.hash(state);
+    }
+}
+
+/// An opaque constant value of the subject unit (floating-point, pointer,
+/// member pointer, aggregate, `nullptr`, etc.), comparable with `==` only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OpaqueConst(pub u32);
+
+/// A host-side constant value (`spec/api.md` §5.6, `08-transform-api-v1.md` §7.1).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ConstVal {
+    /// A `bool`.
+    Bool(bool),
+    /// An integer or enumeration of arbitrary width.
+    Int(IntVal),
+    /// A byte string (character array or string literal, preserving embedded NULs).
+    String(Vec<u8>),
+    /// Any other constant: non-null, comparable with `==` only.
+    Other(OpaqueConst),
+}
+
+impl ConstVal {
+    /// The L0 kind code (`wire::VKIND_*`).
+    pub fn kind_code(&self) -> u64 {
+        match self {
+            ConstVal::Bool(_) => crate::wire::VKIND_BOOL,
+            ConstVal::Int(_) => crate::wire::VKIND_INT,
+            ConstVal::String(_) => crate::wire::VKIND_STRING,
+            ConstVal::Other(_) => crate::wire::VKIND_OTHER,
+        }
+    }
+
+    /// A short name for diagnostics.
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            ConstVal::Bool(_) => "a boolean",
+            ConstVal::Int(_) => "an integer",
+            ConstVal::String(_) => "a string",
+            ConstVal::Other(_) => "another constant",
+        }
+    }
+
+    /// Bytes counted against the host's value-bytes limit.
+    pub fn held_bytes(&self) -> u64 {
+        match self {
+            ConstVal::String(b) => b.len() as u64,
+            ConstVal::Int(i) => (i.mag.len() * 8) as u64,
+            ConstVal::Bool(_) | ConstVal::Other(_) => 0,
+        }
+    }
+}
+
 /// One subject unit, as the host sees it. Every sequence is returned in
 /// the order spec/api.md gives; the host does not sort.
 ///
@@ -284,4 +471,17 @@ pub trait Subject {
     /// file is a host failure when a report asks.
     fn place(&self, v: Value) -> PlaceOf;
     fn file_ref(&self, f: File) -> slip_model::FileRef;
+
+    /// §6.9 (`constant_value_of`, API-V1): the constant value of expression
+    /// `x` with run-time semantics (or `None` when not constant, dependent,
+    /// or declined by the interim guard before KS5). Memoised per `(unit, node)`.
+    fn constant_value_of(&self, _x: Expression) -> Option<ConstVal> {
+        None
+    }
+
+    /// Number of underlying constant evaluations performed (for the
+    /// `api.const_evals` counter verifying memoisation).
+    fn const_evals(&self) -> u64 {
+        0
+    }
 }

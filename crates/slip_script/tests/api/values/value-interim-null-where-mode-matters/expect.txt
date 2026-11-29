@@ -1,0 +1,9 @@
+transform <id>
+report - note "yes: 1-deep if consteval is null"
+report - note "yes: 1-deep is_constant_evaluated is null"
+report - note "yes: 2-deep if consteval is null"
+report - note "yes: 2-deep is_constant_evaluated is null"
+report - note "yes: direct __builtin_is_constant_evaluated is null"
+report - note "yes: direct std::is_constant_evaluated is null"
+report - note "yes: mode-independent 2-deep call == 21"
+report - note "yes: non-visible callee body is null"

@@ -1,0 +1,4 @@
+transform <id>
+report - note "yes: Box{3} == Box{3} is true"
+report - note "yes: add1(41) == 42"
+report - note "yes: every listing query identical before and after constant_value_of"

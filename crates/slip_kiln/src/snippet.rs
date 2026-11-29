@@ -169,22 +169,25 @@
 
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_diag::{DiagEngine, DiagId, DiagOptions, SharedBuffer, TextSink};
 use kiln_driver::args::Args;
 use kiln_driver::toolchain::{LangStd, StdLib, Target as DriverTarget};
-use kiln_oven::Oven;
-use kiln_parse::{ParseOptions, parse_preprocessed};
+use kiln_oven::{Budget, Oven};
+use kiln_parse::{ParseOptions, parse_preprocessed, parse_preprocessed_retained};
 use kiln_pp::{
     ClangFeatures, IfEval, IncludeKind, IncludeRequest, IncludeResolver, ModuleOptions, PpOptions,
     Preprocessor, ResolvedInclude, TargetBuiltins,
 };
+use kiln_sema::Sema;
 use kiln_sema::target::Target;
+use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Interner;
-use kiln_source::{FileId, SourceManager, Span};
+use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::kiln;
+use crate::parse::TokenStarts;
 
 /// The target every snippet is parsed for.
 const TRIPLE: &str = "x86_64-unknown-linux-gnu";
@@ -257,6 +260,118 @@ impl<'r> Parsed<'r> {
     }
 }
 
+/// The finished translation unit of [`parse_with_eval`], retaining Kiln's
+/// semantic state (`Sema`) so subject expressions can be evaluated after the
+/// unit finishes (`docs/wp/WP-184.md`).
+///
+/// `Sync`: `Sema` sits behind a `Mutex`, and token queries (`tokens`) use
+/// state outside `Sema` so they never hold the lock across an evaluation.
+#[non_exhaustive]
+pub struct Evaluated<'r, 'a, 'sm> {
+    pub sm: &'sm SourceManager,
+    pub main_file: FileId,
+    pub errors: u32,
+    pub warnings: u32,
+    /// Every diagnostic as Kiln's text sink renders it, in order.
+    pub diagnostics: String,
+    paths: &'r HashMap<FileId, &'r str>,
+    interner: &'r Interner,
+    lex: kiln_lex::LexOptions,
+    split_greaters: FxHashSet<Loc>,
+    token_starts: TokenStarts,
+    sema: Mutex<Sema<'a, 'sm>>,
+}
+
+impl std::fmt::Debug for Evaluated<'_, '_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Evaluated")
+            .field("main_file", &self.main_file)
+            .field("errors", &self.errors)
+            .field("warnings", &self.warnings)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Evaluated<'_, '_, '_> {
+    /// The snippet path a buffer was added under; `None` for a buffer the
+    /// front end made itself.
+    pub fn path(&self, file: FileId) -> Option<&str> {
+        self.paths.get(&file).copied()
+    }
+
+    /// Token utilities over the unit, borrowing nothing from `Sema`.
+    pub fn tokens(&self) -> crate::Tokens<'_> {
+        crate::Tokens::new(
+            self.sm,
+            self.interner,
+            self.lex,
+            &self.split_greaters,
+            &self.token_starts,
+        )
+    }
+
+    /// Runs `f` with read access to the unit's AST.
+    pub fn with_ast<R>(&self, f: impl FnOnce(&kiln::ast::Ast) -> R) -> R {
+        let sema = self.sema.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&sema.ast)
+    }
+
+    /// Runs `f` with a temporary [`crate::Unit`] borrowing the unit's AST
+    /// (for reading the written-reference and declaration-extent tables).
+    pub fn with_unit<R>(&self, f: impl FnOnce(&crate::Unit<'_>) -> R) -> R {
+        let sema = self.sema.lock().unwrap_or_else(PoisonError::into_inner);
+        let oven = Oven::new(Budget::default());
+        let unit = crate::Unit::of_snippet(
+            &sema.ast,
+            self.sm,
+            &oven,
+            self.interner,
+            self.lex,
+            self.main_file,
+            self.errors,
+        );
+        f(&unit)
+    }
+
+    /// Evaluates expression `e` through Kiln's retained `Sema::eval_const`
+    /// (`EvalKind::Other`, allowing on-demand template instantiation and
+    /// defaulted-member definition).
+    ///
+    /// Callers MUST apply the WP-184 interim mode guard and pre-evaluation
+    /// snapshot before invoking this method (`eval_const` is manifestly
+    /// constant-evaluated at pin `040bc36bf`).
+    pub fn try_fold(&self, e: kiln::ast::ExprId) -> Option<kiln::ast::ConstValueId> {
+        let mut sema = self.sema.lock().unwrap_or_else(PoisonError::into_inner);
+        let loc = sema.ast.begin_loc(e);
+        let ctx = kiln::oven::EvalContext::new(kiln::oven::EvalKind::Other, loc);
+        sema.eval_const(e, ctx).ok()
+    }
+
+    /// Evaluates expression `e` and maps the resulting constant value while
+    /// holding the `Sema` lock (so callers can read `ast.consts` and
+    /// `ast.strings` in the same critical section).
+    pub fn try_fold_with<R>(
+        &self,
+        e: kiln::ast::ExprId,
+        f: impl FnOnce(&kiln::ast::Ast, Option<kiln::ast::ConstValueId>) -> R,
+    ) -> R {
+        let mut sema = self.sema.lock().unwrap_or_else(PoisonError::into_inner);
+        let loc = sema.ast.begin_loc(e);
+        let ctx = kiln::oven::EvalContext::new(kiln::oven::EvalKind::Other, loc);
+        let val = sema.eval_const(e, ctx).ok();
+        f(&sema.ast, val)
+    }
+
+    /// Reserved bytes reported by Kiln's memory reports for `(ast_bytes, sema_extra_bytes)`
+    /// (for cost measurements, `docs/wp/WP-184.md` "Cost guide").
+    pub fn memory_breakdown(&self) -> (u64, u64) {
+        let sema = self.sema.lock().unwrap_or_else(PoisonError::into_inner);
+        let ast_bytes: u64 = sema.ast.memory().rows.iter().map(|r| r.reserved_bytes).sum();
+        let sema_bytes: u64 = sema.memory().rows.iter().map(|r| r.reserved_bytes).sum();
+        (ast_bytes, sema_bytes)
+    }
+}
+
 /// What a test adds to `kiln -std=<std> -fsyntax-only` (see "Extra
 /// arguments and targets" in the module documentation).
 #[derive(Clone, Debug, Default)]
@@ -315,6 +430,84 @@ pub fn parse_with_tables<R>(
     f: impl FnOnce(&Parsed<'_>) -> R,
 ) -> Result<R, String> {
     parse_on(snippet, extra, None, true, f)
+}
+
+/// [`parse_with_tables`], retaining Kiln's semantic state (`Sema`) in an
+/// [`Evaluated`] so subject expressions can be evaluated after the unit
+/// finishes (`docs/wp/WP-184.md`).
+///
+/// Parses on the calling thread so `Sema`'s captured `StackGuard` matches the
+/// thread that later calls [`Evaluated::try_fold`] (Kiln's
+/// `Sema::guard_enter_thread` is `pub(crate)` at this pin).
+pub fn parse_with_eval<R>(
+    snippet: &Snippet<'_>,
+    extra: &Extra<'_>,
+    f: impl FnOnce(&Evaluated<'_, '_, '_>) -> R,
+) -> Result<R, String> {
+    let checked = check(snippet)?;
+    let lang = Language::new(snippet.std, extra)?;
+    let sm = SourceManager::new();
+    sm.set_macro_prefix_map(&lang.args.macro_prefix_map);
+    sm.set_source_path_style(lang.args.source_path_style);
+    let interner = Arc::new(Interner::new());
+    let buffer = SharedBuffer::new();
+    let diag_opts = lang.diag_options();
+    let target = lang.sema_target()?;
+    let mut popts = lang.parse_options();
+    popts.written_refs = true;
+    popts.decl_extents = true;
+    let limits = lang.args.constexpr.limits();
+    let features = lang.features()?;
+
+    let (main_path, main_text) = snippet.files[checked.main];
+    let main_file = sm
+        .add_virtual(main_path, main_text.to_owned())
+        .map_err(|_| "the source manager's location space is exhausted".to_owned())?;
+    let loaded = std::rc::Rc::new(std::cell::RefCell::new(vec![(main_file, checked.main)]));
+
+    let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
+    let (sema, lex) = catch_unwind(AssertUnwindSafe(|| {
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, lang.pp_options());
+        configure(&mut pp, snippet, &checked, &lang, &loaded, features);
+        pp.enter_main_file(main_file);
+        let (sema, pp) = parse_preprocessed_retained(
+            pp,
+            Arc::clone(&interner),
+            &engine,
+            target,
+            &popts,
+            limits,
+            None,
+        );
+        let lex = *pp.lex_options();
+        drop(pp);
+        engine.flush();
+        (sema, lex)
+    }))
+    .map_err(|payload| format!("the front end panicked: {}", text_of(&*payload)))?;
+
+    let errors = engine.error_count();
+    let warnings = engine.warning_count();
+    let diagnostics = buffer.contents();
+    let loaded = loaded.borrow().clone();
+    let paths: HashMap<FileId, &str> =
+        loaded.iter().map(|&(file, index)| (file, snippet.files[index].0)).collect();
+    let split_greaters = sema.ast.split_greaters.clone();
+    let evaluated = Evaluated {
+        sm: &sm,
+        main_file,
+        errors,
+        warnings,
+        diagnostics,
+        paths: &paths,
+        interner: &interner,
+        lex,
+        split_greaters,
+        token_starts: TokenStarts::default(),
+        sema: Mutex::new(sema),
+    };
+    catch_unwind(AssertUnwindSafe(|| f(&evaluated)))
+        .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))
 }
 
 /// [`parse_with`] with the front end's thread given `stack` bytes instead

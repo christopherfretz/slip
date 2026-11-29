@@ -369,14 +369,50 @@ fn s5_2_forged_handles_are_invalid_handle() {
         u64::MAX,
         wire::handle(wire::TAG_ENTITY, wire::INDEX_MASK),
     ];
-    let info_ops = wire::OPERATIONS.iter().filter(|o| !o.effect && o.ints == Arity::Exactly(1));
-    for o in info_ops.filter(|o| o.op != wire::OP_ERROR_MESSAGE) {
+    let info_ops = wire::OPERATIONS.iter().filter(|o| {
+        !o.effect
+            && o.ints == Arity::Exactly(1)
+            && !matches!(
+                o.op,
+                wire::OP_ERROR_MESSAGE
+                    | wire::OP_VALUE_BOOL
+                    | wire::OP_VALUE_INT
+                    | wire::OP_VALUE_KIND
+                    | wire::OP_VALUE_AS_BOOL
+                    | wire::OP_VALUE_AS_INT
+                    | wire::OP_VALUE_AS_STRING
+            )
+    });
+    for o in info_ops {
         for &x in &forged {
             assert_eq!(
                 status(&mut h, o.op, &[x], &[]),
                 errc(Errc::InvalidHandle),
                 "{} of {x:#x}",
                 o.name
+            );
+        }
+    }
+    // `value_kind` accepts null (0 → VKIND_NONE); `value_as_*` throw
+    // `wrong_kind` for null (0); all four refuse every forged non-zero handle.
+    assert_eq!(v(&mut h, wire::OP_VALUE_KIND, &[0]), wire::VKIND_NONE);
+    for op in [wire::OP_VALUE_AS_BOOL, wire::OP_VALUE_AS_INT, wire::OP_VALUE_AS_STRING] {
+        assert_eq!(status(&mut h, op, &[0], &[]), errc(Errc::WrongKind), "op {op} of null");
+    }
+    for op in [
+        wire::OP_VALUE_KIND,
+        wire::OP_VALUE_AS_BOOL,
+        wire::OP_VALUE_AS_INT,
+        wire::OP_VALUE_AS_STRING,
+    ] {
+        for &x in &forged {
+            if x == 0 {
+                continue;
+            }
+            assert_eq!(
+                status(&mut h, op, &[x], &[]),
+                errc(Errc::InvalidHandle),
+                "op {op} of {x:#x}"
             );
         }
     }
@@ -797,7 +833,7 @@ fn s3_5_unknown_operation_is_254() {
     let w = world();
     let mut h = host(&w.fake);
     let mut unknown: Vec<u32> =
-        vec![0, 1, 25, 31, 38, 47, 52, 63, 69, 79, 85, 255, 256, 1 << 16, u32::MAX];
+        vec![0, 1, 25, 31, 47, 52, 63, 69, 79, 85, 255, 256, 1 << 16, u32::MAX];
     unknown.extend(3..=15);
     for op in unknown {
         for (i, b) in [(vec![], vec![]), (vec![1, 2], vec![]), (vec![], b"x".to_vec())] {
@@ -1867,4 +1903,65 @@ fn wp118_rebuilt_file_is_not_editable() {
         .expect("the snippet parses");
         assert_eq!(out.edits.len(), editable as usize, "{:?}", out.edits);
     }
+}
+
+/// §5.6, §6.9, §7.7: wire operations 38..=46 (`constant_value_of` and `value`),
+/// wide integers, embedded NUL strings, opaque values, equality, and limits.
+#[test]
+fn s5_6_value_operations_and_limits() {
+    use slip_script::subject::{ConstVal, IntVal, OpaqueConst};
+
+    let mut w = world();
+    // Attach constant values to the four argument expressions of `world()`.
+    let mut expr_ids: Vec<usize> =
+        (1..w.fake.expressions.len()).filter(|&i| w.fake.expressions[i].call.is_none()).collect();
+    assert!(expr_ids.len() >= 4);
+    w.fake.expressions[expr_ids.remove(0)].value =
+        Some(ConstVal::Int(IntVal::from_u64(1u64 << 63)));
+    w.fake.expressions[expr_ids.remove(0)].value = Some(ConstVal::String(b"a\0b".to_vec()));
+    w.fake.expressions[expr_ids.remove(0)].value = Some(ConstVal::Other(OpaqueConst(77)));
+    w.fake.expressions[expr_ids.remove(0)].value = None;
+
+    let mut h = host(&w.fake);
+    let foo = one(&mut h, "lib::foo");
+    let calls = ints(&mut h, wire::OP_CALLS_TO, &[foo], &[]);
+    let args0 = ints(&mut h, wire::OP_ARGUMENTS_AS_WRITTEN, &[calls[0]], &[]);
+    let args1 = ints(&mut h, wire::OP_ARGUMENTS_AS_WRITTEN, &[calls[1]], &[]);
+
+    let v_wide = v(&mut h, wire::OP_CONSTANT_VALUE_OF, &[args0[0]]);
+    assert_eq!(v_wide >> 48, u64::from(wire::TAG_VALUE));
+    assert_eq!(v(&mut h, wire::OP_VALUE_KIND, &[v_wide]), wire::VKIND_INT);
+    assert_eq!(status(&mut h, wire::OP_VALUE_AS_INT, &[v_wide], &[]), errc(Errc::LimitExceeded));
+
+    let v_str = v(&mut h, wire::OP_CONSTANT_VALUE_OF, &[args0[1]]);
+    assert_eq!(v(&mut h, wire::OP_VALUE_KIND, &[v_str]), wire::VKIND_STRING);
+    assert_eq!(bytes(&mut h, wire::OP_VALUE_AS_STRING, &[v_str]), b"a\0b");
+
+    let v_other = v(&mut h, wire::OP_CONSTANT_VALUE_OF, &[args1[0]]);
+    assert_eq!(v(&mut h, wire::OP_VALUE_KIND, &[v_other]), wire::VKIND_OTHER);
+    assert_eq!(status(&mut h, wire::OP_VALUE_AS_BOOL, &[v_other], &[]), errc(Errc::WrongKind));
+    assert_eq!(status(&mut h, wire::OP_VALUE_AS_INT, &[v_other], &[]), errc(Errc::WrongKind));
+    assert_eq!(status(&mut h, wire::OP_VALUE_AS_STRING, &[v_other], &[]), errc(Errc::WrongKind));
+
+    let v_null = v(&mut h, wire::OP_CONSTANT_VALUE_OF, &[args1[1]]);
+    assert_eq!(v_null, 0);
+    assert_eq!(v(&mut h, wire::OP_VALUE_EQUAL, &[0, 0]), 1);
+    assert_eq!(v(&mut h, wire::OP_VALUE_EQUAL, &[0, v_wide]), 0);
+
+    let v_neg = v(&mut h, wire::OP_VALUE_INT, &[i64::MIN as u64]);
+    let got_min = ints(&mut h, wire::OP_VALUE_AS_INT, &[v_neg], &[]);
+    assert_eq!(got_min, vec![i64::MIN as u64]);
+    assert_eq!(v(&mut h, wire::OP_VALUE_EQUAL, &[v_wide, v_neg]), 0);
+
+    let (word, _) = call(&mut h, wire::OP_VALUE_STRING, &[], b"a\0b");
+    assert_eq!(wire::status(word), 0);
+    let v_str2 = wire::payload(word);
+    assert_eq!(v(&mut h, wire::OP_VALUE_EQUAL, &[v_str, v_str2]), 1);
+
+    // Limits: value count and value bytes.
+    let limits = Limits { values: 1, value_bytes: 4, ..Limits::default() };
+    let mut h_lim = Host::new(&w.fake, Digest([1; 32]), limits);
+    assert_eq!(status(&mut h_lim, wire::OP_VALUE_STRING, &[], b"12345"), errc(Errc::LimitExceeded));
+    assert_eq!(wire::status(call(&mut h_lim, wire::OP_VALUE_BOOL, &[1], &[]).0), 0);
+    assert_eq!(status(&mut h_lim, wire::OP_VALUE_BOOL, &[0], &[]), errc(Errc::LimitExceeded));
 }

@@ -58,8 +58,8 @@ use slip_kiln::kiln::source::{FileId, Loc};
 use slip_model::Digest;
 use slip_model::keys::Rule;
 
-use super::KilnSubject;
 use super::calls::Walked;
+use super::{AstSource, KilnSubject, View};
 use crate::subject::{Expression, Reference};
 use crate::wire::Errc;
 
@@ -270,21 +270,36 @@ impl KilnSubject<'_> {
     /// The key server's loop (module documentation).
     fn serve(&self, asked: &Receiver<Ask>, answer: &Sender<Answer>) {
         let path = |f: FileId| self.path(f).map(<[u8]>::to_vec).unwrap_or_default();
-        let input = slip_digest::Input { ast: self.ast, sm: self.sm, subject_path: &path };
-        let mut keys: Option<Keys<'_>> = None;
-        while let Ok(q) = asked.recv() {
-            let k = keys.get_or_insert_with(|| Keys::new(&input));
-            let a = match q {
-                Ask::Unit(holders) => Answer::Unit(unit_keys_of(k, &holders)),
-                Ask::Key(e) => Answer::Key(k.key_id(e).ok()),
-                Ask::Rename(e, n) => Answer::Rule(k.rename_rule(e, &n)),
-                Ask::Entities(ds) => Answer::Decls(ds.iter().map(|&d| Some(k.entity(d))).collect()),
-                Ask::Units(ds) => Answer::Decls(ds.iter().map(|&d| k.unit_of(d)).collect()),
-                #[cfg(test)]
-                Ask::Panic => panic!("a panic of the key server, injected by a test"),
-            };
-            if answer.send(a).is_err() {
-                break;
+        match self.source {
+            AstSource::Shared(ast) => {
+                let input = slip_digest::Input { ast, sm: self.sm, subject_path: &path };
+                let mut keys: Option<Keys<'_>> = None;
+                while let Ok(q) = asked.recv() {
+                    let k = keys.get_or_insert_with(|| Keys::new(&input));
+                    let a = answer_ask(k, q);
+                    if answer.send(a).is_err() {
+                        break;
+                    }
+                }
+            }
+            AstSource::Retained(_) => {
+                // Lock `Sema` per question so `serve` never holds the mutex
+                // while waiting on the channel (deadlock-free with
+                // `constant_value_of`).
+                while let Ok(q) = asked.recv() {
+                    #[cfg(test)]
+                    if matches!(q, Ask::Panic) {
+                        panic!("a panic of the key server, injected by a test");
+                    }
+                    let a = self.with_ast(|ast| {
+                        let input = slip_digest::Input { ast, sm: self.sm, subject_path: &path };
+                        let mut k = Keys::new(&input);
+                        answer_ask(&mut k, q)
+                    });
+                    if answer.send(a).is_err() {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -302,11 +317,12 @@ impl KilnSubject<'_> {
     /// there are none.
     pub fn expression_unit_keys(&self, x: Expression) -> Result<Vec<Digest>, Why> {
         let h = self.holder(x).ok_or(Why::NoHolder)?;
-        let at = self.expr(x.0).map(|e| self.ast.exprs.get(e).loc()).ok_or(Why::NoHolder)?;
+        let at = self.call_index().expr_meta.get(&x.0).map(|m| m.loc).ok_or(Why::NoHolder)?;
         // An expression in decl-specifiers shared by a declarator group
         // (`X<g(1)> a, b;`): the walk passes the shared type once, from
         // the first declarator, but every declarator holds it.
-        if self.shared_specifiers(h, at) {
+        let tables = self.tables();
+        if self.view(|v| v.shared_specifiers(tables, h, at)) {
             return Err(Why::NoHolder);
         }
         self.unit_keys_of_holders(vec![h])
@@ -342,18 +358,18 @@ impl KilnSubject<'_> {
     /// server could not be asked.
     #[doc(hidden)]
     pub fn entity_disagreements(&self) -> Option<Vec<(u32, u32, u32)>> {
-        let ds: Vec<DeclId> = (1..=self.ast.decls.len() as u32).map(DeclId::new).collect();
+        let ds: Vec<DeclId> = (1..=self.decl_limit).map(DeclId::new).collect();
         let Answer::Decls(theirs) = self.ask(Ask::Entities(ds.clone()))? else { return None };
-        Some(
+        Some(self.view(|v| {
             ds.iter()
                 .zip(theirs)
                 .filter_map(|(&d, t)| {
                     let t = t?;
-                    let ours = self.entity(d);
+                    let ours = v.entity(d);
                     (ours != t).then(|| (d.index(), ours.index(), t.index()))
                 })
-                .collect(),
-        )
+                .collect()
+        }))
     }
 
     /// For tests: the holders of reference `r` (module documentation),
@@ -374,46 +390,53 @@ impl KilnSubject<'_> {
         if entries.is_empty() {
             return None;
         }
-        let mut out: Vec<DeclId> = Vec::new();
-        for j in entries {
-            let mut found = false;
-            match self.entry_holder(j) {
-                Walked::One(h) => {
-                    let at = self.refs.get(j as usize).map(|r| r.name.lo);
-                    if at.is_none_or(|at| self.shared_specifiers(h, at)) {
-                        return None;
+        // Materialise `call_index` and `key_tables` before locking `Sema`.
+        let _ = self.call_index();
+        let tables = self.tables();
+        self.view(|v| {
+            let mut out: Vec<DeclId> = Vec::new();
+            for j in entries {
+                let mut found = false;
+                match self.entry_holder(j) {
+                    Walked::One(h) => {
+                        let at = self.refs.get(j as usize).map(|r| r.name.lo);
+                        if at.is_none_or(|at| v.shared_specifiers(tables, h, at)) {
+                            return None;
+                        }
+                        out.push(h);
+                        found = true;
                     }
-                    out.push(h);
-                    found = true;
+                    Walked::Two => return None,
+                    Walked::NotPassed => {}
                 }
-                Walked::Two => return None,
-                Walked::NotPassed => {}
-            }
-            match self.attributed(j) {
-                Attributed::Holder(h) => {
-                    out.push(h);
-                    found = true;
+                match v.attributed(tables, j) {
+                    Attributed::Holder(h) => {
+                        out.push(h);
+                        found = true;
+                    }
+                    Attributed::Both(f, x) => {
+                        out.extend([f, x]);
+                        found = true;
+                    }
+                    Attributed::Refused => return None,
+                    Attributed::Unknown => {}
                 }
-                Attributed::Both(f, x) => {
-                    out.extend([f, x]);
-                    found = true;
+                if !found {
+                    return None;
                 }
-                Attributed::Refused => return None,
-                Attributed::Unknown => {}
             }
-            if !found {
-                return None;
-            }
-        }
-        out.sort_unstable();
-        out.dedup();
-        Some(out)
+            out.sort_unstable();
+            out.dedup();
+            Some(out)
+        })
     }
 
-    fn tables(&self) -> &Tables {
-        self.key_tables.get_or_init(|| self.build_tables())
+    pub(super) fn tables(&self) -> &Tables {
+        self.key_tables.get_or_init(|| self.view(|v| v.build_tables()))
     }
+}
 
+impl View<'_, '_> {
     fn build_tables(&self) -> Tables {
         let ast = self.ast;
         // Kiln's entries joined as `slip_kiln::written` joins them: by
@@ -425,6 +448,7 @@ impl KilnSubject<'_> {
                 .or_insert(e.enclosing);
         }
         let enclosing = self
+            .s
             .refs
             .iter()
             .map(|r| {
@@ -434,6 +458,9 @@ impl KilnSubject<'_> {
             .collect();
         let mut seen: HashMap<(u32, u32), Vec<DeclId>> = HashMap::new();
         for (d, row) in ast.decl_extents.iter() {
+            if d.index() > self.s.decl_limit {
+                continue;
+            }
             if row.specs_end.is_valid() {
                 let v = seen.entry((row.full.lo.to_raw(), row.full.hi.to_raw())).or_default();
                 let d = self.as_written(d);
@@ -448,12 +475,12 @@ impl KilnSubject<'_> {
 
     /// What the table's `enclosing` gives entry `j` (module
     /// documentation).
-    fn attributed(&self, j: u32) -> Attributed {
+    fn attributed(&self, tables: &Tables, j: u32) -> Attributed {
         let ast = self.ast;
-        let Some(&Some(e)) = self.tables().enclosing.get(j as usize) else {
+        let Some(&Some(e)) = tables.enclosing.get(j as usize) else {
             return Attributed::Unknown;
         };
-        let Some(r) = self.refs.get(j as usize) else { return Attributed::Unknown };
+        let Some(r) = self.s.refs.get(j as usize) else { return Attributed::Unknown };
         let at = r.name.lo;
         if self.instantiated_or_implicit(e) {
             return Attributed::Refused;
@@ -498,7 +525,7 @@ impl KilnSubject<'_> {
                 _ => Attributed::Unknown,
             };
         }
-        if self.shared_specifiers(e, at) {
+        if self.shared_specifiers(tables, e, at) {
             return Attributed::Refused;
         }
         Attributed::Holder(e)
@@ -512,7 +539,7 @@ impl KilnSubject<'_> {
     /// as written, and `at` is not known to be at or after the end of the
     /// decl-specifiers in the same source entry. One check for the
     /// reference and the expression paths (WP-095 review, F1).
-    fn shared_specifiers(&self, d: DeclId, at: Loc) -> bool {
+    fn shared_specifiers(&self, tables: &Tables, d: DeclId, at: Loc) -> bool {
         let ast = self.ast;
         let Some(row) =
             ast.decl_extents.get(d).or_else(|| ast.decl_extents.get(self.as_written(d)))
@@ -522,13 +549,9 @@ impl KilnSubject<'_> {
         if !row.specs_end.is_valid() {
             return false;
         }
-        let shared = self
-            .tables()
-            .groups
-            .get(&(row.full.lo.to_raw(), row.full.hi.to_raw()))
-            .copied()
-            .unwrap_or(0);
-        shared > 1 && self.sm.same_entry_distance(row.specs_end, at).is_none()
+        let shared =
+            tables.groups.get(&(row.full.lo.to_raw(), row.full.hi.to_raw())).copied().unwrap_or(0);
+        shared > 1 && self.s.sm.same_entry_distance(row.specs_end, at).is_none()
     }
 
     /// The local `extern` declaration that is `d` or holds it, below
@@ -565,7 +588,7 @@ impl KilnSubject<'_> {
         ast.decls
             .param(d)
             .and_then(|p| p.default_arg)
-            .is_some_and(|a| self.sm.same_entry_distance(ast.begin_loc(a), at).is_some())
+            .is_some_and(|a| self.s.sm.same_entry_distance(ast.begin_loc(a), at).is_some())
     }
 
     /// For a declaration at block scope (one of its lexical contexts is a
@@ -590,8 +613,20 @@ impl KilnSubject<'_> {
     /// `lo <= at < hi`, all three in one entry of the source manager (a
     /// file, or one macro expansion); false when that is not known.
     fn before(&self, lo: Loc, at: Loc, hi: Loc) -> bool {
-        self.sm.same_entry_distance(lo, at).is_some()
-            && self.sm.same_entry_distance(at, hi).is_some_and(|d| d > 0)
+        self.s.sm.same_entry_distance(lo, at).is_some()
+            && self.s.sm.same_entry_distance(at, hi).is_some_and(|d| d > 0)
+    }
+}
+
+fn answer_ask(k: &mut Keys<'_>, q: Ask) -> Answer {
+    match q {
+        Ask::Unit(holders) => Answer::Unit(unit_keys_of(k, &holders)),
+        Ask::Key(e) => Answer::Key(k.key_id(e).ok()),
+        Ask::Rename(e, n) => Answer::Rule(k.rename_rule(e, &n)),
+        Ask::Entities(ds) => Answer::Decls(ds.iter().map(|&d| Some(k.entity(d))).collect()),
+        Ask::Units(ds) => Answer::Decls(ds.iter().map(|&d| k.unit_of(d)).collect()),
+        #[cfg(test)]
+        Ask::Panic => panic!("a panic of the key server, injected by a test"),
     }
 }
 

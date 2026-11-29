@@ -1,0 +1,5 @@
+transform <id>
+report - note "yes: first query == 49"
+report - note "yes: second query == 49"
+counter api.const_evals 1
+counter api.op.constant_value_of 2

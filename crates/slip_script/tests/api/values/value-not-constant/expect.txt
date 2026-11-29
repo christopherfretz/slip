@@ -1,0 +1,6 @@
+transform <id>
+report - note "yes: call 0 is null"
+report - note "yes: call 1 is null"
+report - note "yes: call 2 is null"
+report - note "yes: call 3 is null"
+report - note "yes: four non-constant calls"

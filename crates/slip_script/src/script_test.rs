@@ -486,7 +486,7 @@ fn run_one(l: &mut Loaded<'_>, script: &Script) -> Ran {
     let extra = slip_kiln::snippet::Extra { args: &args, target: header.target.as_deref() };
     let owned = script.owned;
     let owned = move |_: &[u8]| owned;
-    let parsed = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+    let parsed = slip_kiln::snippet::parse_with_eval(&snippet, &extra, |p| {
         if p.errors > 0 {
             // §2.4 rule 4: such a unit is not given to a transform.
             return Ran::Error(format!(
@@ -495,7 +495,7 @@ fn run_one(l: &mut Loaded<'_>, script: &Script) -> Ran {
                 p.errors, p.diagnostics
             ));
         }
-        let subject = match KilnSubject::from_snippet(p, &owned) {
+        let subject = match KilnSubject::from_evaluated(p, &owned) {
             Ok(s) => s,
             Err(e) => return Ran::Error(e),
         };
@@ -512,7 +512,7 @@ fn run_one(l: &mut Loaded<'_>, script: &Script) -> Ran {
         }
         match keyed.value {
             Ok((Outcome::Completed(out), _)) => {
-                let names = if has_keys(&out) { key_names(p) } else { BTreeMap::new() };
+                let names = if has_keys(&out) { key_names_eval(p) } else { BTreeMap::new() };
                 Ran::Rendered(render_completed(&out, &files, &names, &script.counters))
             }
             Ok((Outcome::Failed(f), _)) => run_failed(&f),
@@ -550,43 +550,45 @@ fn has_keys(out: &RunOutput) -> bool {
 
 /// The name of every unit of the subject (`spec/verify.md` §6.1), by key,
 /// from a digest of the unit on a thread of the walk's stack.
-fn key_names(p: &slip_kiln::snippet::Parsed<'_>) -> BTreeMap<Digest, String> {
+fn key_names_eval(p: &slip_kiln::snippet::Evaluated<'_, '_, '_>) -> BTreeMap<Digest, String> {
     let paths: Vec<Vec<u8>> =
         p.sm.file_ids()
             .map(|f| p.path(f).map(|s| s.as_bytes().to_vec()).unwrap_or_default())
             .collect();
-    let (ast, sm) = (p.ast, p.sm);
-    let walked = std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .name("script-names".to_owned())
-            .stack_size(slip_digest::STACK_SIZE)
-            .spawn_scoped(s, || {
-                let path = |f: slip_kiln::kiln::source::FileId| {
-                    paths.get(f.index()).cloned().unwrap_or_default()
-                };
-                let rules = slip_model::keys::RuleTable::empty();
-                let input = slip_digest::Input { ast, sm, subject_path: &path };
-                let options = slip_digest::Options {
-                    rules: &rules,
-                    // The empty table reads no ownership (verify.md §2.1).
-                    read_only: slip_digest::ReadOnly::EVERY_FILE,
-                    existing: &[],
-                    existing_local: &[],
-                    detail: slip_digest::Detail::None,
-                    names: true,
-                    rule_use: false,
-                    owned_lists: false,
-                };
-                slip_digest::digest(&input, &options).names
-            })
-            .map(std::thread::ScopedJoinHandle::join)
-    });
-    match walked {
-        Ok(Ok(names)) => names.into_iter().collect(),
-        // No name: the keys are written as digests, which a rendering
-        // still compares exactly.
-        _ => BTreeMap::new(),
-    }
+    let sm = p.sm;
+    p.with_ast(|ast| {
+        let walked = std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .name("script-names".to_owned())
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(s, || {
+                    let path = |f: slip_kiln::kiln::source::FileId| {
+                        paths.get(f.index()).cloned().unwrap_or_default()
+                    };
+                    let rules = slip_model::keys::RuleTable::empty();
+                    let input = slip_digest::Input { ast, sm, subject_path: &path };
+                    let options = slip_digest::Options {
+                        rules: &rules,
+                        // The empty table reads no ownership (verify.md §2.1).
+                        read_only: slip_digest::ReadOnly::EVERY_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: slip_digest::Detail::None,
+                        names: true,
+                        rule_use: false,
+                        owned_lists: false,
+                    };
+                    slip_digest::digest(&input, &options).names
+                })
+                .map(std::thread::ScopedJoinHandle::join)
+        });
+        match walked {
+            Ok(Ok(names)) => names.into_iter().collect(),
+            // No name: the keys are written as digests, which a rendering
+            // still compares exactly.
+            _ => BTreeMap::new(),
+        }
+    })
 }
 
 /// The rendering of a completed run (§11 rule 3): [`RunOutput::render`]

@@ -1,0 +1,9 @@
+transform <id>
+report - note "yes: 1ull<<63 != ~0ull"
+report - note "yes: 1ull<<63 is integer and equal"
+report - note "yes: as_integer(1ull<<63) throws limit_exceeded"
+report - note "yes: as_integer(u128) throws limit_exceeded"
+report - note "yes: as_integer(~0ull) throws limit_exceeded"
+report - note "yes: u128 distinct"
+report - note "yes: u128 equal"
+report - note "yes: ~0ull != -1LL"

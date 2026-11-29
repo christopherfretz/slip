@@ -1,0 +1,11 @@
+transform <id>
+report - note "yes: double equality"
+report - note "yes: double is opaque non-null"
+report - note "yes: false != 0"
+report - note "yes: integer equality"
+report - note "yes: null != false"
+report - note "yes: null == null"
+report - note "yes: string equality"
+report - note "yes: struct equality"
+report - note "yes: struct is opaque non-null"
+report - note "yes: true != 1"

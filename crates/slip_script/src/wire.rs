@@ -26,6 +26,17 @@ pub const OP_EXTENT_OF: u32 = 35;
 pub const OP_SOURCE_TEXT_OF: u32 = 36;
 pub const OP_IS_EDITABLE: u32 = 37;
 
+// Provisional operation numbers for API-V1 (WP-184; final numbers assigned at merge).
+pub const OP_CONSTANT_VALUE_OF: u32 = 38;
+pub const OP_VALUE_BOOL: u32 = 39;
+pub const OP_VALUE_INT: u32 = 40;
+pub const OP_VALUE_STRING: u32 = 41;
+pub const OP_VALUE_KIND: u32 = 42;
+pub const OP_VALUE_AS_BOOL: u32 = 43;
+pub const OP_VALUE_AS_INT: u32 = 44;
+pub const OP_VALUE_AS_STRING: u32 = 45;
+pub const OP_VALUE_EQUAL: u32 = 46;
+
 pub const OP_CALLS_TO: u32 = 48;
 pub const OP_CALLEE_OF: u32 = 49;
 pub const OP_CALLEE_REFERENCE_OF: u32 = 50;
@@ -138,6 +149,14 @@ pub const TAG_REFERENCE: u8 = 3;
 pub const TAG_EXPRESSION: u8 = 4;
 pub const TAG_CODE: u8 = 5;
 pub const TAG_GROUP: u8 = 6;
+pub const TAG_VALUE: u8 = 7;
+
+/// Kinds returned by [`OP_VALUE_KIND`] (`spec/api.md` §5.6).
+pub const VKIND_NONE: u64 = 0;
+pub const VKIND_BOOL: u64 = 1;
+pub const VKIND_INT: u64 = 2;
+pub const VKIND_STRING: u64 = 3;
+pub const VKIND_OTHER: u64 = 4;
 
 /// Indices are 48 bits.
 pub const INDEX_MASK: u64 = (1 << 48) - 1;
@@ -268,6 +287,15 @@ pub const OPERATIONS: &[Operation] = &[
     row(OP_EXTENT_OF, "extent_of", 1, false, B),
     row(OP_SOURCE_TEXT_OF, "source_text_of", 2, false, B),
     row(OP_IS_EDITABLE, "is_editable", 2, false, V),
+    row(OP_CONSTANT_VALUE_OF, "constant_value_of", 1, false, V),
+    row(OP_VALUE_BOOL, "value_bool", 1, false, V),
+    row(OP_VALUE_INT, "value_int", 1, false, V),
+    row(OP_VALUE_STRING, "value_string", 0, true, V),
+    row(OP_VALUE_KIND, "value_kind", 1, false, V),
+    row(OP_VALUE_AS_BOOL, "value_as_bool", 1, false, V),
+    row(OP_VALUE_AS_INT, "value_as_int", 1, false, B),
+    row(OP_VALUE_AS_STRING, "value_as_string", 1, false, B),
+    row(OP_VALUE_EQUAL, "value_equal", 2, false, V),
     row(OP_CALLS_TO, "calls_to", 1, false, B),
     row(OP_CALLEE_OF, "callee_of", 1, false, V),
     row(OP_CALLEE_REFERENCE_OF, "callee_reference_of", 1, false, V),

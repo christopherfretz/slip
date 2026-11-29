@@ -37,16 +37,16 @@ use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::written::{Role, WrittenRef};
 
-use super::KilnSubject;
 use super::entities::function_kind;
+use super::{KilnSubject, View};
 use crate::subject::{Expression, File, PlaceOf, Range, Reference};
 
 /// One call of §6.7 rule 1.
 #[derive(Debug)]
 struct Call {
     expr: ExprId,
-    /// The function called, as resolved (the callee's declaration).
-    callee: DeclId,
+    /// The function called, as resolved (the callee's entity declaration).
+    callee_entity: DeclId,
     /// Index of the callee's entry in `KilnSubject::refs`.
     index: u32,
     /// The callee's reference (§6.7 rule 1).
@@ -55,7 +55,19 @@ struct Call {
     args: Vec<ExprId>,
 }
 
-/// The calls of the unit, built once ([`KilnSubject::index`]).
+/// Pre-computed metadata for a live expression (a call or an argument of one),
+/// snapshotted when [`Index`] is built so extents and display never need the
+/// AST lock after evaluation starts.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ExprMeta {
+    pub(super) kind: ExprKind,
+    pub(super) loc: Loc,
+    pub(super) begin_loc: Loc,
+    pub(super) end_loc: Option<Loc>,
+    pub(super) tokens: Result<(Loc, Loc), NoExtent>,
+}
+
+/// The calls of the unit, built once ([`KilnSubject::call_index`]).
 /// What the walk of the index says of one written-reference entry
 /// (WP-095).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +107,11 @@ pub(super) struct Index {
     /// index in `KilnSubject::refs` (WP-095); `None` when the walk
     /// reached one entry from two holders.
     ref_holder: HashMap<u32, Option<DeclId>>,
+    /// Snapshotted token extents and locations for every live expression.
+    pub(super) expr_meta: HashMap<u32, ExprMeta>,
+    /// When `as_written_expr` stripped a `ConstantExpr` wrapper around an
+    /// argument `a`, maps `a.index()` → that `ConstantExpr` (`values.rs`).
+    pub(super) constant_exprs: HashMap<u32, ExprId>,
 }
 
 /// Why an expression has no extent: the kind of the expression where the
@@ -200,14 +217,31 @@ impl Bits {
 
 impl KilnSubject<'_> {
     /// The calls of the unit, built on first use.
-    fn call_index(&self) -> &Index {
-        self.calls.get_or_init(|| self.build_call_index())
+    pub(super) fn call_index(&self) -> &Index {
+        self.calls.get_or_init(|| self.view(|v| v.build_call_index()))
     }
 
+    /// The table entries whose name starts at `at`.
+    fn refs_named_at(&self, at: Loc) -> impl Iterator<Item = (u32, &WrittenRef)> + '_ {
+        let names = self.ref_names.get_or_init(|| {
+            let mut m: HashMap<u32, Vec<u32>> = HashMap::new();
+            for (i, r) in self.refs.iter().enumerate() {
+                m.entry(r.name.lo.to_raw()).or_default().push(i as u32);
+            }
+            m
+        });
+        names.get(&at.to_raw()).into_iter().flatten().map(|&i| (i, &self.refs[i as usize]))
+    }
+}
+
+impl View<'_, '_> {
     // ---- the walk ------------------------------------------------------------
 
     fn build_call_index(&self) -> Index {
         let ast = self.ast;
+        let limit = self.s.decl_limit;
+        let extents =
+            ExprExtents::new(ast, self.s.sm, self.s.tokens.interner(), self.s.tokens.lex_options());
         let mut seen_decl = Bits::new(ast.decls.len());
         let mut seen_expr = Bits::new(ast.exprs.len());
         let mut seen_stmt = Bits::new(ast.stmts.len());
@@ -217,10 +251,11 @@ impl KilnSubject<'_> {
         let mut without_reference = 0u64;
         let mut not_written = 0u64;
         let mut ref_holder: HashMap<u32, Option<DeclId>> = HashMap::new();
+        let mut constant_exprs: HashMap<u32, ExprId> = HashMap::new();
         while let Some(item) = stack.pop() {
             match item {
                 Item::Decl(d, holder) => {
-                    if !seen_decl.insert(d.index()) {
+                    if d.index() > limit || !seen_decl.insert(d.index()) {
                         continue;
                     }
                     if d != ast.tu && self.instantiated_or_implicit(d) {
@@ -242,7 +277,7 @@ impl KilnSubject<'_> {
                     if !seen_expr.insert(e.index()) {
                         continue;
                     }
-                    match self.call_of(e) {
+                    match self.call_of(e, &mut constant_exprs) {
                         Shape::Call(c) => found.push((c, holder)),
                         Shape::Other => {}
                         Shape::NoReference => without_reference += 1,
@@ -262,31 +297,56 @@ impl KilnSubject<'_> {
                 }
             }
         }
-        // Unit order: the first token, then the callee's name, then the
-        // arena (two calls at one place: none on a well-formed AST).
-        let key = |c: &Call| {
-            let first = self.first_token(c.expr).unwrap_or_else(|_| ast.begin_loc(c.expr));
-            (first, self.refs[c.index as usize].name.lo)
+        let first = |c: &Call| {
+            self.compute_expr_tokens(&extents, c.expr)
+                .map_or_else(|_| ast.begin_loc(c.expr), |(f, _)| f)
         };
-        let mut keyed: Vec<((Loc, Loc), Call, DeclId)> =
-            found.into_iter().map(|(c, h)| (key(&c), c, h)).collect();
+        let mut keyed: Vec<((Loc, Loc), Call, DeclId)> = found
+            .into_iter()
+            .map(|(c, h)| ((first(&c), self.s.refs[c.index as usize].name.lo), c, h))
+            .collect();
         keyed.sort_by(|(ka, a, _), (kb, b, _)| {
-            self.order(ka.0, kb.0).then_with(|| self.order(ka.1, kb.1)).then(a.expr.cmp(&b.expr))
+            self.s
+                .order(ka.0, kb.0)
+                .then_with(|| self.s.order(ka.1, kb.1))
+                .then(a.expr.cmp(&b.expr))
         });
-        let mut index = Index { without_reference, not_written, ref_holder, ..Index::default() };
+        let mut index = Index {
+            without_reference,
+            not_written,
+            ref_holder,
+            constant_exprs,
+            ..Index::default()
+        };
         for (_, c, h) in keyed {
             let i = index.calls.len() as u32;
             index.by_expr.insert(c.expr.index(), i);
-            let origin = self.origin_decl(self.entity(c.callee));
+            let origin = self.origin_decl(c.callee_entity);
             index.by_origin.entry(origin.index()).or_default().push(i);
             index.holder.insert(c.expr.index(), h);
-            for a in &c.args {
+            index
+                .expr_meta
+                .entry(c.expr.index())
+                .or_insert_with(|| self.make_meta(&extents, c.expr));
+            for &a in &c.args {
                 index.holder.entry(a.index()).or_insert(h);
                 index.arguments.insert(a.index());
+                index.expr_meta.entry(a.index()).or_insert_with(|| self.make_meta(&extents, a));
             }
             index.calls.push(c);
         }
         index
+    }
+
+    fn make_meta(&self, extents: &ExprExtents<'_>, e: ExprId) -> ExprMeta {
+        let ast = self.ast;
+        ExprMeta {
+            kind: ast.exprs.get(e).kind(),
+            loc: ast.exprs.get(e).loc(),
+            begin_loc: ast.begin_loc(e),
+            end_loc: ast.exprs.end_loc(e),
+            tokens: self.compute_expr_tokens(extents, e),
+        }
     }
 
     /// The parts of declaration `d` that hold expressions, onto the stack.
@@ -802,7 +862,7 @@ impl KilnSubject<'_> {
     /// shape that is not one (and why), or another expression. No test of
     /// position decides it: every expression of the shape is a call or is
     /// counted.
-    fn call_of(&self, e: ExprId) -> Shape {
+    fn call_of(&self, e: ExprId, constant_exprs: &mut HashMap<u32, ExprId>) -> Shape {
         let ast = self.ast;
         let exprs = &ast.exprs;
         let n = exprs.get(e);
@@ -826,14 +886,20 @@ impl KilnSubject<'_> {
         // entry decides the role and the referent; the reference is the
         // one `references_to` gives for that written name.
         let Some(index) = self.reference_index(callee) else { return Shape::NoReference };
-        let Some(reference) = self.reference_at(self.refs[index as usize].name.lo) else {
+        let Some(reference) = self.s.reference_at(self.s.refs[index as usize].name.lo) else {
             return Shape::NoReference;
         };
         let mut args: Vec<ExprId> = ast
             .lists
             .iter::<ExprId>(exprs.call_args(e))
             .filter(|&a| exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr)
-            .map(|a| self.as_written_expr(a))
+            .map(|a| {
+                let (written, ce) = self.as_written_expr(a);
+                if let Some(ce) = ce {
+                    constant_exprs.entry(written.index()).or_insert(ce);
+                }
+                written
+            })
             .collect();
         // A function with an explicit object parameter called through
         // member syntax (`s.f(2)`) or with an implicit object (`f(2)` in a
@@ -842,7 +908,7 @@ impl KilnSubject<'_> {
         if self.explicit_object(e).is_some() && !args.is_empty() {
             args.remove(0);
         }
-        Shape::Call(Call { expr: e, callee: decl, index, reference, args })
+        Shape::Call(Call { expr: e, callee_entity: self.entity(decl), index, reference, args })
     }
 
     /// Whether call `e` with callee `callee` (without its parentheses)
@@ -857,20 +923,8 @@ impl KilnSubject<'_> {
         let exprs = &self.ast.exprs;
         exprs.end_loc(e).is_some_and(|close| {
             close != exprs.get(callee).loc()
-                && self.tokens.kind_of(close) == Some(TokKind::Punct(Punct::RParen))
+                && self.s.tokens.kind_of(close) == Some(TokKind::Punct(Punct::RParen))
         })
-    }
-
-    /// The table entries whose name starts at `at`.
-    fn refs_named_at(&self, at: Loc) -> impl Iterator<Item = (u32, &WrittenRef)> + '_ {
-        let names = self.ref_names.get_or_init(|| {
-            let mut m: HashMap<u32, Vec<u32>> = HashMap::new();
-            for (i, r) in self.refs.iter().enumerate() {
-                m.entry(r.name.lo.to_raw()).or_default().push(i as u32);
-            }
-            m
-        });
-        names.get(&at.to_raw()).into_iter().flatten().map(|&i| (i, &self.refs[i as usize]))
     }
 
     /// The table entry of the name of `x` (a `DeclRefExpr` or a
@@ -882,7 +936,8 @@ impl KilnSubject<'_> {
     fn reference_index(&self, x: ExprId) -> Option<u32> {
         let exprs = &self.ast.exprs;
         let decl = exprs.decl(x);
-        self.refs_named_at(exprs.get(x).loc())
+        self.s
+            .refs_named_at(exprs.get(x).loc())
             .find(|(_, r)| {
                 matches!(r.role, Role::Expr | Role::Member | Role::Template) && r.referent == decl
             })
@@ -891,7 +946,7 @@ impl KilnSubject<'_> {
 
     /// The table entry of the name of `x`.
     fn written_ref_of(&self, x: ExprId) -> Option<&WrittenRef> {
-        self.reference_index(x).map(|i| &self.refs[i as usize])
+        self.reference_index(x).map(|i| &self.s.refs[i as usize])
     }
 
     /// How call `e` passes the object of a function with an explicit
@@ -961,12 +1016,17 @@ impl KilnSubject<'_> {
         }
     }
 
-    /// An argument as written (rule 5): without what Kiln wraps around it.
-    fn as_written_expr(&self, mut e: ExprId) -> ExprId {
+    /// An argument as written (rule 5): without what Kiln wraps around it,
+    /// plus the outermost `ConstantExpr` wrapper stripped (if any).
+    fn as_written_expr(&self, mut e: ExprId) -> (ExprId, Option<ExprId>) {
+        let mut ce = None;
         while let Some(c) = self.transparent(e) {
+            if ce.is_none() && self.ast.exprs.get(e).kind() == ExprKind::ConstantExpr {
+                ce = Some(e);
+            }
             e = c;
         }
-        e
+        (e, ce)
     }
 
     /// What `e` stands for when it is a node Kiln adds around a written
@@ -1014,13 +1074,6 @@ impl KilnSubject<'_> {
 
     // ---- extents (§6.6 rules 3 and 4; Kiln WP-2327 `ExprExtents`) ------------
 
-    /// Kiln's exact expression extents for this unit, built once on first use.
-    fn expr_extents(&self) -> &ExprExtents<'_> {
-        self.expr_extents.get_or_init(|| {
-            ExprExtents::new(self.ast, self.sm, self.tokens.interner(), self.tokens.lex_options())
-        })
-    }
-
     /// The first and last token locations of `e` as written, from Kiln's
     /// `kiln_parse::ExprExtents` (Kiln WP-2327).
     ///
@@ -1029,30 +1082,37 @@ impl KilnSubject<'_> {
     /// `WrittenExtents` takes `CallExpr`'s `first_child` (`f`) rather than
     /// the object argument (`s`, `call_args[0]`), so `first` is adjusted to
     /// the object's first token.
-    fn expr_tokens(&self, e: ExprId) -> Result<(Loc, Loc), NoExtent> {
+    fn compute_expr_tokens(
+        &self,
+        extents: &ExprExtents<'_>,
+        e: ExprId,
+    ) -> Result<(Loc, Loc), NoExtent> {
         let kind = self.ast.exprs.get(e).kind();
-        let (mut first, last) = self
-            .expr_extents()
-            .written_extent(e)
-            .ok_or(NoExtent::new(kind, "no written extent"))?;
+        let (mut first, last) =
+            extents.written_extent(e).ok_or(NoExtent::new(kind, "no written extent"))?;
         if self.explicit_object(e) == Some(Object::Before) {
             let obj = self
                 .ast
                 .lists
                 .at::<ExprId>(self.ast.exprs.call_args(e), 0)
                 .ok_or(NoExtent::new(kind, "no object"))?;
-            first = self
-                .expr_extents()
-                .written_extent(obj)
-                .ok_or(NoExtent::new(kind, "no written extent"))?
-                .0;
+            first = extents.written_extent(obj).ok_or(NoExtent::new(kind, "no written extent"))?.0;
         }
         Ok((first, last))
+    }
+}
+
+impl KilnSubject<'_> {
+    fn expr_meta(&self, e: ExprId) -> Option<ExprMeta> {
+        self.call_index().expr_meta.get(&e.index()).copied()
     }
 
     /// The location of the first token of `e`.
     pub(super) fn first_token(&self, e: ExprId) -> Result<Loc, NoExtent> {
-        self.expr_tokens(e).map(|(first, _)| first)
+        self.expr_meta(e)
+            .map_or(Err(NoExtent::new(ExprKind::RecoveryExpr, "not a live expression")), |m| {
+                m.tokens.map(|(first, _)| first)
+            })
     }
 
     /// The range of `e`'s tokens, or why there is none.
@@ -1071,8 +1131,11 @@ impl KilnSubject<'_> {
     /// range: at tier 1 they are the invocation's.
     fn expr_range_tier(&self, e: ExprId) -> Result<(Range, Tier), NoExtent> {
         use slip_kiln::kiln::lex::{Punct, TokKind};
-        let kind = self.ast.exprs.get(e).kind();
-        let (first, last) = self.expr_tokens(e)?;
+        let meta = self
+            .expr_meta(e)
+            .ok_or(NoExtent::new(ExprKind::RecoveryExpr, "not a live expression"))?;
+        let kind = meta.kind;
+        let (first, last) = meta.tokens?;
         let r = ranges::file_range_of_tokens(&self.tokens, first, last)
             .ok_or(NoExtent::new(kind, "no range of tier 0 or 1"))?;
         let range = self
@@ -1135,7 +1198,7 @@ impl KilnSubject<'_> {
 
     /// §6.7 rule 4: the function called.
     pub(super) fn callee_of(&self, x: Expression) -> Option<DeclId> {
-        self.call(x).map(|c| self.entity(c.callee))
+        self.call(x).map(|c| c.callee_entity)
     }
 
     /// §6.7 rule 4: the callee's reference.
@@ -1154,20 +1217,22 @@ impl KilnSubject<'_> {
         self.expr_range(e).ok()
     }
 
+    /// Materialises `call_tiers` (also invoked by `ensure_snapshot`).
+    pub(super) fn init_call_tiers(&self) -> &HashMap<Range, [bool; 2]> {
+        self.call_tiers.get_or_init(|| {
+            let mut map: HashMap<Range, [bool; 2]> = HashMap::new();
+            for &n in self.call_index().holder.keys() {
+                if let Some((r, t)) = self.expr(n).and_then(|e| self.expr_tier(e)) {
+                    map.entry(r).or_default()[t as usize] = true;
+                }
+            }
+            map
+        })
+    }
+
     /// The tiers of `r` when it is the extent of a live expression.
     pub(super) fn expression_tiers(&self, r: Range) -> Option<[bool; 2]> {
-        self.call_tiers
-            .get_or_init(|| {
-                let mut map: HashMap<Range, [bool; 2]> = HashMap::new();
-                for &n in self.call_index().holder.keys() {
-                    if let Some((r, t)) = self.expr(n).and_then(|e| self.expr_tier(e)) {
-                        map.entry(r).or_default()[t as usize] = true;
-                    }
-                }
-                map
-            })
-            .get(&r)
-            .copied()
+        self.init_call_tiers().get(&r).copied()
     }
 
     /// §7.4 rule 3 for an expression: its extent; else the outermost macro
@@ -1178,7 +1243,8 @@ impl KilnSubject<'_> {
         if let Ok(r) = self.expr_range(e) {
             return PlaceOf::Own(r);
         }
-        let at = self.first_token(e).unwrap_or_else(|_| self.ast.exprs.get(e).loc());
+        let fallback = self.expr_meta(e).map_or(Loc::INVALID, |m| m.loc);
+        let at = self.first_token(e).unwrap_or(fallback);
         if !at.is_macro() {
             return PlaceOf::Unnamed;
         }
@@ -1196,13 +1262,14 @@ impl KilnSubject<'_> {
     pub(super) fn expression_display(&self, n: u32) -> String {
         let Some(e) = self.expr(n) else { return format!("expression {n}") };
         let what = if self.is_call(n) { "a call" } else { "an expression" };
-        let at = self.first_token(e).unwrap_or_else(|_| self.ast.begin_loc(e));
+        let fallback = self.expr_meta(e).map_or(Loc::INVALID, |m| m.begin_loc);
+        let at = self.first_token(e).unwrap_or(fallback);
         format!("{what} at {}", self.describe_loc(self.sm.expansion_loc(at)))
     }
 
-    /// The `ExprId` numbered `n`.
+    /// The `ExprId` numbered `n` within the unit-finish snapshot.
     pub(super) fn expr(&self, n: u32) -> Option<ExprId> {
-        (n >= 1 && n as usize <= self.ast.exprs.len()).then(|| ExprId::new(n))
+        (n >= 1 && n <= self.expr_limit).then(|| ExprId::new(n))
     }
 }
 
@@ -1297,11 +1364,12 @@ impl KilnSubject<'_> {
             let (f, o) = self.sm.offset_of(l)?;
             Some((self.path(f)?, o))
         };
-        self.call_index()
+        let index = self.call_index();
+        index
             .calls
             .iter()
             .map(|c| {
-                let close = self.ast.exprs.end_loc(c.expr);
+                let close = index.expr_meta.get(&c.expr.index()).and_then(|m| m.end_loc);
                 CallSite {
                     call: Expression(c.expr.index()),
                     close: close.filter(|l| !l.is_macro()).and_then(place),
@@ -1354,7 +1422,7 @@ namespace N { template <class T> int t() { return f(6); } }
             let owned = |_: &[u8]| true;
             let s = KilnSubject::from_snippet(p, &owned).expect("a unit with tables");
             let index = s.call_index();
-            let name = |d: DeclId| String::from_utf8(s.identifier_of(d)).unwrap();
+            let name = |d: DeclId| String::from_utf8(s.view(|v| v.identifier_of(d))).unwrap();
             let holders: Vec<(String, String)> = index
                 .calls
                 .iter()
@@ -1362,7 +1430,7 @@ namespace N { template <class T> int t() { return f(6); } }
                     let arg = c.args[0];
                     let h = s.holder(Expression(c.expr.index())).unwrap();
                     assert_eq!(s.holder(Expression(arg.index())), Some(h));
-                    (format!("{:?}", s.kind(h)), name(h))
+                    (format!("{:?}", s.view(|v| v.kind(h))), name(h))
                 })
                 .collect();
             let want = [

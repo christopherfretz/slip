@@ -34,6 +34,7 @@
 #define __slip_lib_meta_edits 202611L     // replace, groups, reports, declared changes
 #define __slip_lib_meta_scope_lookup 202611L  // lookup(info scope, identifier)
 #define __slip_lib_meta_identifier 202611L    // identifier(name), a piece of code
+#define __slip_lib_meta_values 202611L        // value and constant_value_of (API-V1)
 
 namespace slip {
 inline namespace v0 {
@@ -121,6 +122,18 @@ class group {
  public:
   constexpr group() noexcept = default;
   friend constexpr bool operator==(group, group) noexcept = default;
+};
+
+// A constant value of the subject unit, held by the host (spec/api.md §5.6).
+// A default-constructed value is null ("not a constant").
+class value {
+  __l0::__u64 __h = 0;
+  constexpr explicit value(__l0::__u64 __handle) noexcept : __h(__handle) {}
+  friend struct __access;
+
+ public:
+  constexpr value() noexcept = default;
+  constexpr explicit operator bool() const noexcept { return __h != 0; }
 };
 
 // ---------------------------------------------------------------------------
@@ -223,6 +236,25 @@ consteval info callee_reference_of(info __call);
 consteval std::vector<info> arguments_as_written(info __call);
 
 // ---------------------------------------------------------------------------
+// Constant values (spec/api.md §5.6, §6.8; __slip_lib_meta_values).
+
+consteval value constant(bool);
+consteval value constant(long long);
+consteval value constant(std::string_view);
+consteval bool operator==(value, value);
+consteval bool is_boolean(value);
+consteval bool as_boolean(value);
+consteval bool is_integer(value);
+consteval long long as_integer(value);
+consteval bool is_string(value);
+consteval std::string as_string(value);
+
+// The constant value this expression would have at run time, or null when it
+// is not a constant (or, in the interim before KS5, when evaluation mode
+// could matter).
+consteval value constant_value_of(info __expression);
+
+// ---------------------------------------------------------------------------
 // Code values (spec/api.md §7.1). PROVISIONAL names: __slip_lib_meta_code.
 
 // This literal text.
@@ -293,6 +325,7 @@ struct __access {
   static constexpr info __info(__l0::__u64 __h) noexcept { return info(__h); }
   static constexpr code __code(__l0::__u64 __h) noexcept { return code(__h); }
   static constexpr group __group(__l0::__u64 __h) noexcept { return group(__h); }
+  static constexpr value __value(__l0::__u64 __h) noexcept { return value(__h); }
   static constexpr range __range(__l0::__u64 __file, __l0::__u64 __span) noexcept {
     range __r;
     __r.__f = static_cast<unsigned>(__file);
@@ -303,6 +336,7 @@ struct __access {
   static constexpr __l0::__u64 __raw(info __i) noexcept { return __i.__h; }
   static constexpr __l0::__u64 __raw(code __c) noexcept { return __c.__h; }
   static constexpr __l0::__u64 __raw(group __g) noexcept { return __g.__h; }
+  static constexpr __l0::__u64 __raw(value __v) noexcept { return __v.__h; }
   static constexpr __l0::__u64 __file(range __r) noexcept { return __r.__f; }
   static constexpr __l0::__u64 __span(range __r) noexcept {
     return (static_cast<__l0::__u64>(__r.__lo) << 32) | __r.__hi;
@@ -505,6 +539,60 @@ consteval info callee_reference_of(info __call) {
 
 consteval std::vector<info> arguments_as_written(info __call) {
   return __impl::__infos1(__l0::__op_arguments_as_written, __call);
+}
+
+consteval value constant(bool __b) {
+  return __access::__value(__impl::__v1(__l0::__op_value_bool, __b ? 1ull : 0ull));
+}
+
+consteval value constant(long long __n) {
+  return __access::__value(__impl::__v1(__l0::__op_value_int, static_cast<__l0::__u64>(__n)));
+}
+
+consteval value constant(std::string_view __s) {
+  return __access::__value(__impl::__v(__l0::__op_value_string, nullptr, 0, __s));
+}
+
+consteval bool operator==(value __a, value __b) {
+  if (!__a && !__b) return true;
+  __l0::__u64 __in[2] = {__access::__raw(__a), __access::__raw(__b)};
+  return __impl::__v(__l0::__op_value_equal, __in, 2) != 0;
+}
+
+consteval bool is_boolean(value __v) {
+  if (!__v) return false;
+  return __impl::__v1(__l0::__op_value_kind, __access::__raw(__v)) == __l0::__vkind_bool;
+}
+
+consteval bool as_boolean(value __v) {
+  return __impl::__v1(__l0::__op_value_as_bool, __access::__raw(__v)) != 0;
+}
+
+consteval bool is_integer(value __v) {
+  if (!__v) return false;
+  return __impl::__v1(__l0::__op_value_kind, __access::__raw(__v)) == __l0::__vkind_int;
+}
+
+consteval long long as_integer(value __v) {
+  __l0::__u64 __in[1] = {__access::__raw(__v)};
+  __l0::__u64 __out[1] = {0};
+  __access::__ok(
+      __l0::__call(__l0::__op_value_as_int, __in, 1, nullptr, 0, __out, 1, nullptr, 0));
+  return static_cast<long long>(__out[0]);
+}
+
+consteval bool is_string(value __v) {
+  if (!__v) return false;
+  return __impl::__v1(__l0::__op_value_kind, __access::__raw(__v)) == __l0::__vkind_string;
+}
+
+consteval std::string as_string(value __v) {
+  __l0::__u64 __in[1] = {__access::__raw(__v)};
+  return __impl::__string(__l0::__op_value_as_string, __in, 1);
+}
+
+consteval value constant_value_of(info __expression) {
+  return __access::__value(__impl::__v1(__l0::__op_constant_value_of, __access::__raw(__expression)));
 }
 
 consteval code text(std::string_view __s) {
