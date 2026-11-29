@@ -32,6 +32,7 @@ pub(crate) enum KPiece {
     Copy(Site),
     Spelled { key: Digest, text: Vec<u8> },
     Identifier { text: Vec<u8>, key: Option<Digest> },
+    Dependent { text: Vec<u8>, was: Vec<u8> },
 }
 
 /// One record of a site.
@@ -293,6 +294,7 @@ pub(crate) fn encode(key: &Key, val: &Val) -> Vec<u8> {
                             Some(k) => e.u8(1).digest(k),
                         }
                     }
+                    KPiece::Dependent { text, was } => e.u8(4).bytes(text).bytes(was),
                 };
             }
         }
@@ -417,11 +419,13 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     .get(v as usize)
     .copied()
     // 12 is unlisted (`spec/edits.md` §4.2); `rebuilt` is 13 (WP-118),
-    // `captured_at_instance` is 14 (WP-152).
+    // `captured_at_instance` is 14 (WP-152), `unsupported_role` is 15 (WP-149),
+    // `outcome_only` is 16 (WP-154).
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
         15 => Some(Reason::UnsupportedRole),
+        16 => Some(Reason::OutcomeOnly),
         _ => None,
     })
 }
@@ -477,6 +481,10 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                             1 => Some(w(d.digest())?),
                             _ => return Err(bad("an option tag")),
                         },
+                    },
+                    4 => KPiece::Dependent {
+                        text: w(d.bytes())?.to_vec(),
+                        was: w(d.bytes())?.to_vec(),
                     },
                     _ => return Err(bad("a piece tag")),
                 });
