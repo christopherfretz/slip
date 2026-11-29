@@ -265,6 +265,7 @@ fn overlay_with(c: &Case, set: &EditSet, files: &[(&str, &str, &str)]) -> Overla
                 path: c.tree_path(path),
                 pre: Content { size: pre.len() as u64, content: content_digest(pre.as_bytes()) },
                 post: Content { size: post.len() as u64, content: content_digest(post.as_bytes()) },
+                spans: Vec::new(),
             })
             .collect(),
         spellings,
@@ -4879,6 +4880,7 @@ fn wp178_fr2_variant_both_orders() {
             path: v_tree_a,
             pre: Content { size: v_pre.len() as u64, content: content_digest(v_pre.as_bytes()) },
             post: Content { size: v_post.len() as u64, content: content_digest(v_post.as_bytes()) },
+            spans: Vec::new(),
         }],
         spellings: vec![Obligation { file: 0, lo: 10, hi: 14, key: d(KEY) }],
     };

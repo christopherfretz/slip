@@ -1711,7 +1711,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `verdict`) is not rendered; present and empty is `[]`.
 - `"#<id>"` payloads are always in hex form, even when they are valid UTF-8.
 - `kind` is the four-letter kind; `version` the container's version
-  (`PLAN`, `RUNR`, `OVLY`, `RUNT`: 1; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
+  (`PLAN`, `RUNR`, `RUNT`: 1; `OVLY`: 1 or 2; `SHRD`: 2; `TRFM`: 2 or 3; `DECL`:
   1 to 5; `EDTS`: 3 or 4; `RSLT`: 2 or 3).
 - The run record's `"run"` has `"round"` right after `"phase"` (§9 field
   order).
