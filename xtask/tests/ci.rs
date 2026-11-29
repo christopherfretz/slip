@@ -70,7 +70,7 @@ fn normalise(out: &str) -> Vec<String> {
 #[test]
 fn s2_parse_selects_steps_in_gate_order() {
     let steps = |a: &[&str]| ci::parse_args(&args(a)).map(|o| o.steps);
-    let all = vec!["lint", "fmt", "clippy", "test", "kiln", "transform"];
+    let all = vec!["lint", "fmt", "clippy", "test", "kiln", "transform", "clang-lint"];
     assert_eq!(steps(&[]), Ok(all));
     assert_eq!(steps(&["--quick"]), Ok(vec!["lint", "fmt", "clippy", "test"]));
     assert_eq!(
@@ -78,6 +78,7 @@ fn s2_parse_selects_steps_in_gate_order() {
         Ok(vec!["lint", "test"])
     );
     assert_eq!(steps(&["--step", "kiln"]), Ok(vec!["kiln"]));
+    assert_eq!(steps(&["--step", "clang-lint"]), Ok(vec!["clang-lint"]));
     assert_eq!(steps(&["--quick", "--step", "fmt"]), Ok(vec!["fmt"]));
     assert_eq!(ci::parse_args(&args(&["--keep-going"])).map(|o| o.keep_going), Ok(true));
 }
@@ -85,7 +86,13 @@ fn s2_parse_selects_steps_in_gate_order() {
 // §2: usage errors exit 2 and run nothing.
 #[test]
 fn s2_usage_errors() {
-    for a in [&["--step"][..], &["--step", "nosuch"], &["--quick", "--step", "kiln"], &["--fast"]] {
+    for a in [
+        &["--step"][..],
+        &["--step", "nosuch"],
+        &["--quick", "--step", "kiln"],
+        &["--quick", "--step", "clang-lint"],
+        &["--fast"],
+    ] {
         assert!(ci::parse_args(&args(a)).is_err(), "{a:?}");
         let (code, out, log) = run_binary(a, "", "usage");
         assert_eq!((code, out.as_str(), log.as_str()), (Some(2), "", ""), "{a:?}");
@@ -191,6 +198,8 @@ fn s2_full_gate_order() {
             "==> transform",
             "transform: no transform tests yet (spec/harness.md §6)",
             "transform: ok (Ts)",
+            "==> clang-lint",
+            "clang-lint: ok (Ts)",
             "ci: ok",
         ]
     );
@@ -199,7 +208,8 @@ fn s2_full_gate_order() {
         std::fs::read_to_string(&log).unwrap(),
         format!(
             "fmt --all --check\nclippy --all-targets -- -D warnings\ntest\n\
-             clippy {k} --all-targets -- -D warnings\ntest {k}\n"
+             clippy {k} --all-targets -- -D warnings\ntest {k}\n\
+             xtask transform --clang-lint\n"
         )
     );
 }
@@ -326,5 +336,28 @@ fn s2_transform_step_with_a_test() {
     assert_eq!(
         normalise(&String::from_utf8(out).unwrap()),
         ["==> transform", "transform: FAILED", "ci: FAILED (transform)"]
+    );
+}
+
+// §2 (WP-177 FR1): the `clang-lint` step runs `cargo xtask transform --clang-lint`,
+// and its failure fails the gate.
+#[test]
+fn s2_clang_lint_step() {
+    let (f, cargo, log) = fake("clang-lint-step");
+    let opts = Options { steps: vec!["clang-lint"], keep_going: false };
+    let wrap = wrapped(&f, &cargo, &log, "");
+    let mut out = Vec::new();
+    assert!(ci::run(&opts, f.root(), wrap.as_os_str(), &mut out));
+    assert_eq!(
+        normalise(&String::from_utf8(out).unwrap()),
+        ["==> clang-lint", "clang-lint: ok (Ts)", "ci: ok"]
+    );
+    assert_eq!(std::fs::read_to_string(&log).unwrap(), "xtask transform --clang-lint\n");
+    let wrap = wrapped(&f, &cargo, &log, "--clang-lint");
+    let mut out = Vec::new();
+    assert!(!ci::run(&opts, f.root(), wrap.as_os_str(), &mut out));
+    assert_eq!(
+        normalise(&String::from_utf8(out).unwrap()),
+        ["==> clang-lint", "clang-lint: FAILED", "ci: FAILED (clang-lint)"]
     );
 }

@@ -1,0 +1,1 @@
+refuse(include_split) a.cpp:2:1 pin legacy::inc_mover
