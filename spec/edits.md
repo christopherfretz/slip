@@ -1207,9 +1207,11 @@ the store by `slip_cli` and over a vector by tests.
 ## 6. The edit set
 
 Kind `EDTS`, version 3 or 4, deterministic. One required section `set`
-(id 1), and one optional critical section `insertions` (id 2, WP-174;
+(id 1), and two optional critical sections: `insertions` (id 2, WP-174;
 omitted when empty so edit sets without insertions keep their exact
-bytes and content ids). The **edit set id** is the container's content id.
+bytes and content ids) and `pins` (id 3, WP-193, `migrate.md` §8; omitted
+when empty so edit sets without pin sets keep their exact bytes and
+content ids). The **edit set id** is the container's content id.
 
 ```
 EditSet := scheme:     uv                    1
@@ -1371,6 +1373,7 @@ row's rules and messages).
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
+| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending; every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and

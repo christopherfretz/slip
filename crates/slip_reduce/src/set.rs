@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::edits::{
-    Failure, FailureKind, GroupMember, HostRefusal, InsertStance, MacroSite, Piece, Place, Reason,
-    Report, Severity, Side, SourcePlace, Stance, TokenRange,
+    Failure, FailureKind, GroupMember, HostRefusal, InsertStance, MacroSite, Piece, PinEntry,
+    PinSite, Place, Reason, Report, Severity, Side, SourcePlace, Stance, TokenRange,
 };
 use slip_model::editset::{
     Cause, Edit, EditSet, Exempt, Failed, InsertEdit, InsertRefusal, InsertSite, Refusal, Reported,
@@ -168,6 +168,7 @@ struct InsertSiteRefusal {
     sample: Sample,
     other: Option<Span>,
     other_insert: Option<PSite>,
+    pins: Option<Vec<Digest>>,
 }
 
 /// A refusal of a site made by the table.
@@ -182,6 +183,7 @@ struct SiteRefusal {
     subject: Option<Digest>,
     sample: Sample,
     other: Option<Span>,
+    pins: Option<Vec<Digest>>,
 }
 
 type PPlace = (u32, u64, u64);
@@ -430,7 +432,7 @@ impl Builder {
                 self.sites_unresolved += 1;
                 self.unresolved.push((pid, s.lo, s.hi));
             }
-            Outcome::Rejected { cause, reason, macro_site, sample } => {
+            Outcome::Rejected { cause, reason, macro_site, sample, pins } => {
                 self.refusals.push(SiteRefusal {
                     pid,
                     lo: s.lo,
@@ -441,6 +443,7 @@ impl Builder {
                     subject: out.least_subject,
                     sample,
                     other: None,
+                    pins,
                 });
             }
             Outcome::Nothing => {}
@@ -524,7 +527,7 @@ impl Builder {
                 self.sites_unresolved += 1;
                 self.insert_unresolved.push(psite);
             }
-            InsertOutcome::Rejected { cause, reason, macro_site, sample } => {
+            InsertOutcome::Rejected { cause, reason, macro_site, sample, pins } => {
                 self.insert_refusals.push(InsertSiteRefusal {
                     site: psite,
                     cause,
@@ -534,6 +537,7 @@ impl Builder {
                     sample,
                     other: None,
                     other_insert: None,
+                    pins,
                 });
             }
             InsertOutcome::Nothing => {}
@@ -987,6 +991,7 @@ impl Builder {
                     subject: l.least_subject,
                     sample: r.sample.clone().unwrap_or_else(|| l.val.sample.clone()),
                     other: r.other,
+                    pins: None,
                 });
             } else if l.gone && !parts.indivisible {
                 // Taken down with its group (§5.5): named by a refusal of
@@ -1012,6 +1017,7 @@ impl Builder {
                     subject: l.least_subject,
                     sample: l.val.sample.clone(),
                     other,
+                    pins: None,
                 });
             }
         }
@@ -1027,6 +1033,7 @@ impl Builder {
                     sample: r.sample.clone().unwrap_or_else(|| l.val.sample.clone()),
                     other: r.other,
                     other_insert: None,
+                    pins: None,
                 });
             } else if l.gone && !parts.indivisible {
                 let (other, other_insert) =
@@ -1044,6 +1051,7 @@ impl Builder {
                     sample: l.val.sample.clone(),
                     other,
                     other_insert,
+                    pins: None,
                 });
             }
         }
@@ -1438,6 +1446,26 @@ impl Builder {
         let counters: Vec<Counter> =
             parts.counters.into_iter().map(|(name, value)| Counter { name, value }).collect();
 
+        // Pin sets (EDTS section 3, WP-193): union per site over refusing observers.
+        let mut pin_map: BTreeMap<PinSite, BTreeSet<Digest>> = BTreeMap::new();
+        for r in &site_refusals {
+            if let Some(ps) = &r.pins {
+                let site =
+                    PinSite::Range(Place { file: index[r.pid as usize], lo: r.lo, hi: r.hi });
+                pin_map.entry(site).or_default().extend(ps.iter().copied());
+            }
+        }
+        for r in &insert_site_refusals {
+            if let Some(ps) = &r.pins {
+                let site = PinSite::Insert(isite(r.site));
+                pin_map.entry(site).or_default().extend(ps.iter().copied());
+            }
+        }
+        let pins: Vec<PinEntry> = pin_map
+            .into_iter()
+            .map(|(site, ks)| PinEntry { site, pins: ks.into_iter().collect() })
+            .collect();
+
         EditSet {
             scheme: SCHEME,
             plan: parts.plan,
@@ -1467,6 +1495,7 @@ impl Builder {
                 unresolved: self.insert_unresolved.iter().map(|&s| isite(s)).collect(),
                 refusals: insert_refusals,
             },
+            pins,
         }
     }
 }

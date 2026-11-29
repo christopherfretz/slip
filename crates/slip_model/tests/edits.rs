@@ -599,6 +599,7 @@ fn map_shard(edits: Edits) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 
@@ -669,6 +670,7 @@ fn small() -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 

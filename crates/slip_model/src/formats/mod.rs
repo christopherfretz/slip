@@ -52,6 +52,7 @@ mod negatives;
 mod overlay;
 mod owned_lists;
 mod ownership;
+mod pins;
 mod plan;
 mod rebuilt_use;
 mod relaxed;

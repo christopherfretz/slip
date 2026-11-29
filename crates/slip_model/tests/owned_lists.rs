@@ -81,6 +81,7 @@ fn map_shard(owned_lists: Option<OwnedLists>) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists,
+        pins: None,
     }
 }
 

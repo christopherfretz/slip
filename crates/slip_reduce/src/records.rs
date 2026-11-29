@@ -168,6 +168,9 @@ pub(crate) struct ClaimVal {
     pub sample: Sample,
     /// The observers that made this claim and no other at the site.
     pub single: Sample,
+    /// Pin set from shard section 44 (`pins`), present only on `Refuse` claims
+    /// of shards that carry section 44; unioned across refusing observers (WP-193).
+    pub pins: Option<Vec<Digest>>,
 }
 
 impl ClaimVal {
@@ -180,6 +183,12 @@ impl ClaimVal {
         self.votes = self.votes.saturating_add(other.votes);
         self.sample.join(&other.sample);
         self.single.join(&other.single);
+        self.pins = match (self.pins.take(), &other.pins) {
+            (Some(a), Some(b)) => Some(union(&a, b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b.clone()),
+            (None, None) => None,
+        };
     }
 }
 
@@ -407,6 +416,17 @@ pub(crate) fn encode(key: &Key, val: &Val) -> Vec<u8> {
             e.uv(c.votes);
             sample(&mut e, &c.sample);
             sample(&mut e, &c.single);
+            match &c.pins {
+                None => {
+                    e.u8(0);
+                }
+                Some(pins) => {
+                    e.u8(1).count(pins.len());
+                    for k in pins {
+                        e.digest(k);
+                    }
+                }
+            }
         }
         Val::Sample(s) => sample(&mut e, s),
         Val::Failure(f) => {
@@ -653,6 +673,18 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
             let votes = w(d.uv())?;
             let sample = dsample(&mut d)?;
             let single = dsample(&mut d)?;
+            let pins = match w(d.u8())? {
+                0 => None,
+                1 => {
+                    let pn = w(d.count())?;
+                    let mut ps = Vec::with_capacity(pn);
+                    for _ in 0..pn {
+                        ps.push(w(d.digest())?);
+                    }
+                    Some(ps)
+                }
+                _ => return Err(bad("an option tag")),
+            };
             Val::Claim(ClaimVal {
                 subjects,
                 tiers,
@@ -662,6 +694,7 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                 votes,
                 sample,
                 single,
+                pins,
             })
         }
         2 | 3 | 5 | 6 => Val::Sample(dsample(&mut d)?),

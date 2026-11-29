@@ -42,6 +42,7 @@ fn map_shard(found: Option<Found>) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 

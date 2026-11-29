@@ -1222,6 +1222,7 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 

@@ -426,6 +426,7 @@ mod tests {
             consulted: None,
             relaxed: None,
             owned_lists: None,
+            pins: None,
         }
         .to_bytes()
     }

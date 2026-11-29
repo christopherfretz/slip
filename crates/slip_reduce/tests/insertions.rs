@@ -148,6 +148,7 @@ fn make_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())
@@ -828,6 +829,7 @@ fn declared_refuses_dependent_piece_with_insertions() {
                 unresolved: vec![],
                 refusals: vec![],
             },
+            pins: Vec::new(),
         };
         set.validate().unwrap();
         set

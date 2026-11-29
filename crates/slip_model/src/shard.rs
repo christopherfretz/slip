@@ -5,7 +5,7 @@
 
 use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
-use crate::edits::Edits;
+use crate::edits::{Edits, PinEntry};
 use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
@@ -141,6 +141,11 @@ pub struct Shard {
     /// status `Ok`, present iff the map job carried the run's files (empty
     /// `lists` is valid).
     pub owned_lists: Option<OwnedLists>,
+    /// Section 44: pin sets for each `refuse` claim of `edits`, sorted strictly
+    /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
+    /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
+    /// and non-empty.
+    pub pins: Option<Vec<PinEntry>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

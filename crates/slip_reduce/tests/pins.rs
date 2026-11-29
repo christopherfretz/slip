@@ -1,0 +1,265 @@
+//! Pin-set union in `slip_reduce` (shard section 44 -> EDTS section 3; WP-193).
+
+mod common;
+
+use slip_model::edits::{
+    Claim, Edits, InsertClaim, InsertStance, Piece, PinEntry, PinSite, Place, Reason, Role,
+    SCHEME as EDITS_SCHEME, Side, Stance, Subject, tiers,
+};
+use slip_model::editset::{Cause, InsertSite, SetState};
+use slip_model::transform::{Ownership, Script, Transform, TransformKind};
+use slip_model::{Digest, EditSet, FileRef, Outcome, Phase, Shard, Status};
+use slip_reduce::{Options, Shards, reduce};
+
+fn d(b: u8) -> Digest {
+    Digest([b; 32])
+}
+
+fn file(path: &[u8], size: u64, content: u8) -> FileRef {
+    FileRef { path: path.to_vec(), size, content: d(content) }
+}
+
+fn request() -> (Transform, Digest) {
+    let t = Transform {
+        kind: TransformKind::Script,
+        ownership: Ownership {
+            owned: vec![b"/src".to_vec()],
+            readonly: Vec::new(),
+            rebuilt: Vec::new(),
+        },
+        indivisible: true,
+        rename: None,
+        script: Some(Script {
+            id: d(0xaa),
+            file: b"/src/migrate.cc".to_vec(),
+            options: Vec::new(),
+            steps: 1,
+            bytes: 1,
+            depth: 1,
+        }),
+    };
+    let id = slip_model::hash::content_digest(&t.to_bytes());
+    (t, id)
+}
+
+fn seed(id: Digest, name: &str) -> Subject {
+    Subject { id, rule: None, role: Role::Seed, of: Vec::new(), flags: 0, display: name.to_owned() }
+}
+
+fn refuse(file: u64, lo: u64, hi: u64, reason: Reason, subjects: Vec<Digest>) -> Claim {
+    Claim {
+        file,
+        lo,
+        hi,
+        stance: Stance::Refuse,
+        pieces: Vec::new(),
+        subjects,
+        reason,
+        tiers: tiers::T2,
+        macro_site: None,
+        votes: 1,
+        notes: Vec::new(),
+    }
+}
+
+fn make_shard(
+    obs: Digest,
+    req_id: Digest,
+    files: Vec<FileRef>,
+    subjects: Vec<Subject>,
+    claims: Vec<Claim>,
+    insertions: Vec<InsertClaim>,
+    pins: Option<Vec<PinEntry>>,
+) -> (Digest, Vec<u8>) {
+    let mut edits = Edits {
+        scheme: EDITS_SCHEME,
+        transform: req_id,
+        failure: None,
+        files: files.clone(),
+        subjects,
+        links: Vec::new(),
+        claims,
+        groups: Vec::new(),
+        reports: Vec::new(),
+        changed: Vec::new(),
+        renamed: Vec::new(),
+        instances: Vec::new(),
+        insertions,
+        insert_groups: Vec::new(),
+    };
+    edits.normalise();
+    let shard = Shard {
+        observer: obs,
+        phase: Phase::Map,
+        round: 1,
+        outcome: Outcome { status: Status::Ok, errors: 0, warnings: 0, message: String::new() },
+        inputs: Some(files),
+        counters: Vec::new(),
+        digests: None,
+        verdict: None,
+        edits: Some(edits),
+        binding: None,
+        rule_use: None,
+        spellings: None,
+        names: None,
+        negatives: None,
+        found: None,
+        rebuilt_use: None,
+        surplus: None,
+        existing_use: None,
+        ownership: None,
+        token_use: None,
+        watched_rows: None,
+        facts: None,
+        consulted: None,
+        relaxed: None,
+        owned_lists: None,
+        pins,
+    };
+    let bytes = shard.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), shard);
+    (obs, bytes)
+}
+
+struct VecShards(Vec<(Digest, Vec<u8>)>);
+
+impl Shards for VecShards {
+    fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.0[index].1.clone()))
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn observer(&self, index: usize) -> Digest {
+        self.0[index].0
+    }
+}
+
+#[test]
+fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
+    let (req, req_id) = request();
+    let f = file(b"/src/a.h", 100, 0x11);
+    let k1 = d(0x10);
+    let k2 = d(0x20);
+    let k3 = d(0x30);
+
+    // Observer 1 refuses [10, 20) pinning {k1}, [30, 40) with `pin none`, and insert @50 pinning {k3}.
+    let s1 = make_shard(
+        d(0x01),
+        req_id,
+        vec![f.clone()],
+        vec![seed(k1, "legacy::a()"), seed(k3, "legacy::c()")],
+        vec![
+            refuse(0, 10, 20, Reason::MacroBody, vec![k1]),
+            refuse(0, 30, 40, Reason::Crossing, Vec::new()),
+        ],
+        vec![InsertClaim {
+            file: 0,
+            at: 50,
+            side: Side::Before,
+            rank: 0,
+            stance: InsertStance::Refuse,
+            token: None,
+            pieces: Vec::new(),
+            subjects: vec![k3],
+            reason: Reason::Directive,
+            tiers: tiers::T0,
+            macro_site: None,
+            votes: 1,
+            notes: Vec::new(),
+        }],
+        Some(vec![
+            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k1] },
+            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+                pins: vec![k3],
+            },
+        ]),
+    );
+
+    // Observer 2 refuses [10, 20) pinning {k2}, votes Replace on [30, 40) (overridden by obs 1's refuse).
+    let s2 = make_shard(
+        d(0x02),
+        req_id,
+        vec![f],
+        vec![seed(k2, "legacy::b()")],
+        vec![
+            refuse(0, 10, 20, Reason::MacroBody, vec![k2]),
+            Claim {
+                file: 0,
+                lo: 30,
+                hi: 40,
+                stance: Stance::Replace,
+                pieces: vec![Piece::Identifier { text: b"acme".to_vec(), key: None }],
+                subjects: vec![k2],
+                reason: Reason::None,
+                tiers: tiers::T0,
+                macro_site: None,
+                votes: 1,
+                notes: Vec::new(),
+            },
+        ],
+        Vec::new(),
+        Some(vec![PinEntry {
+            site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+            pins: vec![k2],
+        }]),
+    );
+
+    let dir = common::scratch("pins_union");
+    let shards = VecShards(vec![s1.clone(), s2.clone()]);
+    let reduced = reduce(&req, req_id, d(0x99), 1, &shards, &Options::new(dir.clone())).unwrap();
+    let set = reduced.edits;
+    assert_eq!(set.state, SetState::Refused);
+    assert!(set.refusals.iter().any(|r| r.cause == Cause::SiteRefused && r.lo == 10));
+    assert!(set.refusals.iter().any(|r| r.cause == Cause::SiteRefused && r.lo == 30));
+    assert_eq!(
+        set.pins,
+        vec![
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k1, k2],
+            },
+            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
+                pins: vec![k3],
+            },
+        ]
+    );
+    // Binary round-trip of EDTS with section 3.
+    let bytes = set.to_bytes();
+    assert_eq!(EditSet::from_bytes(&bytes).unwrap(), set);
+
+    // Observer-order independence: reversing shard order yields identical EDTS pins!
+    let dir_rev = common::scratch("pins_union_rev");
+    let shards_rev = VecShards(vec![s2, s1]);
+    let reduced_rev =
+        reduce(&req, req_id, d(0x99), 1, &shards_rev, &Options::new(dir_rev)).unwrap();
+    assert_eq!(reduced_rev.edits.pins, set.pins);
+}
+
+#[test]
+fn reduce_omits_edts_section_3_when_no_shard_has_pins() {
+    let (req, req_id) = request();
+    let f = file(b"/src/a.h", 100, 0x11);
+    let k1 = d(0x10);
+    let s1 = make_shard(
+        d(0x01),
+        req_id,
+        vec![f],
+        vec![seed(k1, "legacy::a()")],
+        vec![refuse(0, 10, 20, Reason::MacroBody, vec![k1])],
+        Vec::new(),
+        None,
+    );
+    let dir = common::scratch("pins_absent");
+    let reduced =
+        reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s1]), &Options::new(dir)).unwrap();
+    assert!(reduced.edits.pins.is_empty());
+    let bytes = reduced.edits.to_bytes();
+    let reader =
+        slip_model::container::Reader::open(&bytes, EditSet::KIND, EditSet::VERSION).unwrap();
+    assert!(reader.section(3).is_none());
+}

@@ -27,6 +27,7 @@ pub(crate) enum Outcome {
         reason: Reason,
         macro_site: Option<MacroSite>,
         sample: Sample,
+        pins: Option<Vec<Digest>>,
     },
     /// Every claim was dropped (§5.2: a `refuse` all of whose subjects are
     /// unselected).
@@ -148,6 +149,7 @@ pub(crate) fn site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&mixed_class),
+            pins: None,
         }
     } else if let Some(r) = refuse {
         Outcome::Rejected {
@@ -155,6 +157,7 @@ pub(crate) fn site(
             reason: r.reason,
             macro_site: r.macro_site,
             sample: count(&refuse_class),
+            pins: r.pins,
         }
     } else if replaces.len() >= 2 {
         let mut m = None;
@@ -166,6 +169,7 @@ pub(crate) fn site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&replace_class),
+            pins: None,
         }
     } else if let Some((pieces, val)) = replaces.pop() {
         if keep.is_empty() {
@@ -176,6 +180,7 @@ pub(crate) fn site(
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
+                pins: None,
             }
         }
     } else if !keep.is_empty() {
@@ -198,10 +203,20 @@ pub(crate) fn site(
 /// What §5.4's table makes of an insertion site (WP-174).
 #[derive(Debug)]
 pub(crate) enum InsertOutcome {
-    Live { token: TokenRange, pieces: Vec<KPiece>, val: ClaimVal },
+    Live {
+        token: TokenRange,
+        pieces: Vec<KPiece>,
+        val: ClaimVal,
+    },
     Kept,
     Unresolved,
-    Rejected { cause: Cause, reason: Reason, macro_site: Option<MacroSite>, sample: Sample },
+    Rejected {
+        cause: Cause,
+        reason: Reason,
+        macro_site: Option<MacroSite>,
+        sample: Sample,
+        pins: Option<Vec<Digest>>,
+    },
     Nothing,
 }
 
@@ -296,6 +311,7 @@ pub(crate) fn insert_site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&mixed_class),
+            pins: None,
         }
     } else if let Some(r) = refuse {
         InsertOutcome::Rejected {
@@ -303,6 +319,7 @@ pub(crate) fn insert_site(
             reason: r.reason,
             macro_site: r.macro_site,
             sample: count(&refuse_class),
+            pins: r.pins,
         }
     } else if inserts.len() >= 2 {
         let mut m = None;
@@ -314,6 +331,7 @@ pub(crate) fn insert_site(
             reason: Reason::None,
             macro_site: m,
             sample: count(&insert_class),
+            pins: None,
         }
     } else if let Some((token, pieces, val)) = inserts.pop() {
         if keep.is_empty() {
@@ -324,6 +342,7 @@ pub(crate) fn insert_site(
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
+                pins: None,
             }
         }
     } else if !keep.is_empty() {

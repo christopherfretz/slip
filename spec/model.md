@@ -353,7 +353,7 @@ whole file. The order of checks is:
    (§8.2), then those of `verdict` (§8.3), then those of `binding`,
    `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
    `negatives`, `found`, `edits`, `ownership`, `token_use`, `watched_rows`,
-   `insertions`, `facts`, `consulted`, `relaxed` and `owned_lists` (§8). Within `digests` and
+   `insertions`, `facts`, `consulted`, `relaxed`, `owned_lists` and `pins` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -442,8 +442,9 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   (§8.9), `token_use: Option<TokenUse>` (`slip_model::token_use`,
   `verify.md` §9.1), `watched_rows: Option<WatchedRows>`
   (`slip_model::watched`, §8.10), `facts: Option<Facts>` (`slip_model::migrate`,
-  `migrate.md` §3) and `consulted: Option<Consulted>` (`slip_model::migrate`,
-  `migrate.md` §6); an absent section is `None`.
+  `migrate.md` §3), `consulted: Option<Consulted>` (`slip_model::migrate`,
+  `migrate.md` §6) and `pins: Option<Vec<PinEntry>>` (`slip_model::edits`,
+  `migrate.md` §8); an absent section is `None`.
 - `Transform` (`slip_model::transform`, kind `TRFM`, `edits.md` §3),
   `EditSet` (`slip_model::editset`, `EDTS`, §6), `Overlay`
   (`slip_model::overlay`, `OVLY`, §7.1), `TransformResult`
@@ -607,6 +608,7 @@ the same bytes.
 | 41 | consulted | no | `Consulted` (`migrate.md` §6.2): basis root digest and consulted entry digests (WP-175); phase `map`, status `ok` |
 | 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
+| 44 | pins | no | `list<PinEntry>` (`migrate.md` §8): refusal pin sets keyed by `PinSite` (`Range` or `Insert`), strictly ascending (WP-193); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -641,11 +643,11 @@ not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
 `insertions`; WP-175 took sections 40 and 41 for `facts` and `consulted`;
 WP-187 took section 42 for `relaxed`; WP-172 took section 43
-for `owned_lists`).
+for `owned_lists`; WP-193 took section 44 for `pins`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
-38 by WP-174, 40 and 41 by WP-175, 42 by WP-187, and 43 by WP-172, without a change of the
+38 by WP-174, 40 and 41 by WP-175, 42 by WP-187, 43 by WP-172, and 44 by WP-193, without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -660,29 +662,29 @@ knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
-An `edits`, `watched_rows`, `facts`, `consulted` or `owned_lists` section
+An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
 `rebuilt_use`, `existing_use`, `ownership`, `token_use` or `relaxed` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
-`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed` and `owned_lists` in a shard whose status is not `ok`,
+`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed`, `owned_lists` and `pins` in a shard whose status is not `ok`,
 `facts` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
-`verify.md` §9.1 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3 and §6.2, checked after those of §8.1 to
+`verify.md` §9.1 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3, §6.2 and §8.2, checked after those of §8.1 to
 §8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
 `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
-`consulted` (41, `migrate.md` §6.2), `relaxed` (42, §8.11), and
-`owned_lists` (43, §8.12), each section's phase and status first. An
-`insertions` section without `edits`, or empty, is `Malformed` at the first
-byte of its payload, JSON path `sections.insertions`.
+`consulted` (41, `migrate.md` §6.2), `relaxed` (42, §8.11),
+`owned_lists` (43, §8.12), and `pins` (44, `migrate.md` §8.2), each section's phase and status first. An
+`insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
+byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42 and 43, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43 and 44, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`

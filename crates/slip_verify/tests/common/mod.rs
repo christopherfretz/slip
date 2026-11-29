@@ -256,6 +256,7 @@ impl Run {
             consulted: None,
             relaxed: None,
             owned_lists: None,
+            pins: None,
         }
     }
 
@@ -424,6 +425,7 @@ pub fn set(f: SetFacts) -> EditSet {
         instances: Vec::new(),
         unresolved_reasons: Vec::new(),
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     };
     let refusal = |cause, file, subject| Refusal {
         cause,

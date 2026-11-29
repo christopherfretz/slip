@@ -14,7 +14,7 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, consulted, digests, edits,
-    existing_use, facts, found, insertions, names, negatives, open, owned_lists, ownership,
+    existing_use, facts, found, insertions, names, negatives, open, owned_lists, ownership, pins,
     read_container, rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict,
     watched,
 };
@@ -43,6 +43,7 @@ const FACTS: u64 = facts::ID;
 const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
 const OWNED_LISTS: u64 = owned_lists::ID;
+const PINS: u64 = pins::SHARD_ID;
 
 use super::MESSAGE_MAX;
 
@@ -76,6 +77,7 @@ enum Loc {
     Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
+    Pins(pins::Loc),
 }
 
 impl Loc {
@@ -105,6 +107,7 @@ impl Loc {
             Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
+            Loc::Pins(l) => l.path(),
         }
     }
 }
@@ -271,11 +274,17 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             return Some((Loc::Relaxed(l), what));
         }
     }
-    // `owned_lists`, id 43 (WP-172): last.
+    // `owned_lists`, id 43 (WP-172).
     if let Some(o) = &s.owned_lists
         && let Some((l, what)) = owned_lists::violation(o, phase, status)
     {
         return Some((Loc::OwnedLists(l), what));
+    }
+    // `pins`, id 44 (WP-193): last.
+    if let Some(p) = &s.pins
+        && let Some((l, what)) = pins::shard_violation(p, phase, status, s.edits.as_ref())
+    {
+        return Some((Loc::Pins(l), what));
     }
     None
 }
@@ -347,6 +356,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
+        (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -397,6 +407,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CONSULTED,
             RELAXED,
             OWNED_LISTS,
+            PINS,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -428,6 +439,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         relaxed,
         owned_lists,
+        pins_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -634,6 +646,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (pins, pins_at) = match pins_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = pins::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -661,6 +681,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         relaxed,
         owned_lists,
+        pins,
     };
     if let Some((l, what)) = violation(&shard) {
         let at = match l {
@@ -743,6 +764,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an owned_lists violation without owned_lists"),
                 |o| o.of(l),
             ),
+            Loc::Pins(l) => pins_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a pins violation without pins"), |o| o.of(l)),
         };
         return Err(malformed(at, what));
     }
@@ -752,7 +776,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 24] = [
+const SECTION_NAMES: [SectionName; 25] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -777,6 +801,7 @@ const SECTION_NAMES: [SectionName; 24] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
+    SectionName { id: PINS, name: "pins", required: false },
 ];
 
 pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
@@ -870,6 +895,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.owned_lists {
         sections.push(("owned_lists", owned_lists::render(x)));
     }
+    if let Some(x) = &s.pins {
+        sections.push(("pins", pins::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, sections, extras)
 }
 
@@ -905,6 +933,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         relaxed,
         owned_lists,
+        pins_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -981,6 +1010,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
     let owned_lists =
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
+    let pins = pins_sec.map(|v| pins::read(v, &sections.key("pins"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -1008,6 +1038,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         relaxed,
         owned_lists,
+        pins,
     };
     if let Some((l, what)) = violation(&shard) {
         return Err(JsonFormError { path: l.path(), message: what.to_owned() });

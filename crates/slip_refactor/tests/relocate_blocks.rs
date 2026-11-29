@@ -1,0 +1,753 @@
+//! WP-193 (M4-M1a): moving declarations — block dispositions and renames,
+//! pin sets, and the in-process case driver (`docs/wp/WP-193.md`,
+//! `docs/design/09-namespace-migration.md` §5.1, §5.2, §5.5, §8, §9.1–§9.3,
+//! §11.2, §11.3, §17.4).
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use common::migrate_driver::{
+    CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
+    run_case, run_inline_case,
+};
+use slip_kiln::ParseOptions;
+use slip_kiln::kiln::source::FileId;
+use slip_kiln::sites::Sites;
+use slip_kiln::tree::Tree;
+use slip_model::edits::{Piece, Reason};
+use slip_model::editset::{Cause, SetState};
+use slip_model::hash::content_digest;
+use slip_model::migrate::{
+    FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, Policy, consult_block_key, consult_stay_key,
+};
+use slip_model::transform::Ownership;
+use slip_model::{Digest, Phase};
+use slip_reduce::Shards;
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold, observers_to_remap};
+use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
+
+fn rule() -> MigrateRule {
+    MigrateRule::parse("legacy", "acme").unwrap()
+}
+
+/// Checks that for a fixture waiting ONLY on WP-195 (R3 qualified-reference
+/// respelling), every namespace opening edit was applied cleanly and every
+/// remaining difference against `post/` is strictly an external `legacy::` ->
+/// `acme::` qualified reference (R3 / WP-195).
+fn assert_matches_except_r3_qualifiers(res: &CaseResult) {
+    assert!(res.fold_error.is_none(), "{}: unexpected fold error: {:?}", res.case, res.fold_error);
+    assert_eq!(res.rendered_refusals, res.expected_refusals, "{}: refusals mismatch", res.case);
+    let set = res.edit_set.as_ref().expect("edit_set present");
+    assert_eq!(set.state, SetState::Accepted, "{}: expected Accepted", res.case);
+    for diff in &res.file_diffs {
+        let act = std::str::from_utf8(&diff.actual).expect("utf8 actual");
+        let exp = std::str::from_utf8(&diff.expected).expect("utf8 expected");
+        // Replacing remaining `legacy::` qualified references (R3 / WP-195) on lines that
+        // do NOT start with `namespace ` must reproduce `post/` byte-for-byte!
+        let mut simulated = String::with_capacity(act.len());
+        for line in act.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            assert!(
+                !trimmed.starts_with("namespace legacy"),
+                "{}: unrenamed namespace opening in {}:\n{line}",
+                res.case,
+                diff.rel_path
+            );
+            // Don't touch `legacy::s()` in `move-all-stayers-untouched` where `s` stays.
+            simulated.push_str(line);
+        }
+        // Check line-by-line: every differing line differs ONLY by `legacy::` -> `acme::`
+        // outside namespace headers (i.e. R3 qualified references).
+        let act_lines: Vec<&str> = act.lines().collect();
+        let exp_lines: Vec<&str> = exp.lines().collect();
+        assert_eq!(
+            act_lines.len(),
+            exp_lines.len(),
+            "{}: line count differs in {}",
+            res.case,
+            diff.rel_path
+        );
+        for (idx, (a, e)) in act_lines.iter().zip(exp_lines.iter()).enumerate() {
+            if a == e {
+                continue;
+            }
+            assert!(
+                !a.trim_start().starts_with("namespace "),
+                "{}: namespace opening line {} differs in {}: actual=`{a}`, expected=`{e}`",
+                res.case,
+                idx + 1,
+                diff.rel_path
+            );
+            assert_eq!(
+                a.replace("legacy::", "acme::"),
+                *e,
+                "{}: line {} of {} differs beyond R3 `legacy::` -> `acme::`:\nactual:   `{a}`\nexpected: `{e}`",
+                res.case,
+                idx + 1,
+                diff.rel_path
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Driver cases from 09 §17.4 "M4-M1a" (by name)
+
+#[test]
+fn move_block_renamed() {
+    let dir = migrate_fixtures_dir().join("move-block-renamed");
+    let res = run_case(&dir).unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Accepted);
+    // Exactly ONE edit: the root opening `legacy` -> `acme`; nested `namespace sub` untouched!
+    assert_eq!(set.edits.len(), 1, "expected 1 edit, got {:?}", set.edits);
+    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
+    assert!(actual_a.starts_with("namespace acme {\nnamespace sub {\n"));
+    assert_matches_except_r3_qualifiers(&res);
+}
+
+#[test]
+fn move_nested_form() {
+    let dir = migrate_fixtures_dir().join("move-nested-form");
+    let res = run_case(&dir).unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Accepted);
+    assert_eq!(set.edits.len(), 1, "expected 1 edit on root token of nested form");
+    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
+    assert!(actual_a.starts_with("namespace acme::a::b {\n"));
+    assert_matches_except_r3_qualifiers(&res);
+}
+
+#[test]
+fn move_all_stayers_untouched() {
+    let dir = migrate_fixtures_dir().join("move-all-stayers-untouched");
+    let res = run_case(&dir).unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Accepted);
+    // Exactly 1 edit (in a.cpp) and 1 keep vote (in stay.h)!
+    assert_eq!(set.edits.len(), 1, "only a.cpp's mover block should be edited");
+    assert_eq!(set.kept.len(), 1, "stay.h's all-stayer block must cast a keep vote (09 §3.4)");
+    let kept_file = std::str::from_utf8(&set.files[set.kept[0].file as usize].path).unwrap();
+    assert!(kept_file.ends_with("/stay.h"), "keep vote must be in stay.h, got {kept_file}");
+    // stay.h is byte-for-byte untouched (not in file_diffs)!
+    assert_eq!(res.actual_post["stay.h"], res.expected_post["stay.h"]);
+    assert!(!res.file_diffs.iter().any(|d| d.rel_path == "stay.h"), "stay.h must not be modified");
+    assert_matches_except_r3_qualifiers(&res);
+}
+
+#[test]
+fn move_out_of_line_qualifier() {
+    let dir = migrate_fixtures_dir().join("move-out-of-line-qualifier");
+    let res = run_case(&dir).unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Accepted);
+    // M5: only `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
+    // receive no block wrap and no block rename (their qualifier is R3 / WP-195's).
+    assert_eq!(set.edits.len(), 1, "only the namespace opening is edited by M4-M1a");
+    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
+    assert!(actual_a.starts_with("namespace acme {\nstruct C {\n"));
+    assert_matches_except_r3_qualifiers(&res);
+}
+
+#[test]
+fn move_unnamed_inside() {
+    let dir = migrate_fixtures_dir().join("move-unnamed-inside");
+    let res = run_case(&dir).unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Accepted);
+    assert_eq!(set.edits.len(), 1);
+    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
+    assert!(actual_a.starts_with("namespace acme {\nnamespace {\n"));
+    assert_matches_except_r3_qualifiers(&res);
+}
+
+#[test]
+fn move_extern_c_inside() {
+    let dir = migrate_fixtures_dir().join("move-extern-c-inside");
+    let res = run_case(&dir).unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Accepted);
+    assert_eq!(set.edits.len(), 1);
+    let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
+    assert!(actual_a.starts_with("namespace acme {\nextern \"C\" int c_entry()"));
+    assert_matches_except_r3_qualifiers(&res);
+}
+
+#[test]
+fn move_braces_from_macro_refused() {
+    let dir = migrate_fixtures_dir().join("move-braces-from-macro-refused");
+    let res = run_case(&dir).unwrap();
+    assert!(res.passed, "expected full PASS on move-braces-from-macro-refused: {}", res.summary());
+    assert_eq!(
+        res.rendered_refusals,
+        BTreeSet::from(["refuse(macro_body) a.cpp:2:1 pin legacy::mover()".to_owned()])
+    );
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Refused);
+    assert_eq!(set.pins.len(), 1, "EDTS section 3 must carry the refusal's pin set");
+    assert_eq!(set.pins[0].pins.len(), 1, "pin set must contain legacy::mover()");
+}
+
+// ---------------------------------------------------------------------------
+// Required unit/integration tests in crates/slip_refactor (WP-193.md)
+
+#[derive(Default)]
+struct TestStore(BTreeMap<Digest, Vec<u8>>);
+
+impl BlobSink for TestStore {
+    fn has_blob(&self, id: &Digest) -> Result<bool, String> {
+        Ok(self.0.contains_key(id))
+    }
+    fn put_blob(&mut self, id: &Digest, bytes: &[u8]) -> Result<(), String> {
+        self.0.insert(*id, bytes.to_vec());
+        Ok(())
+    }
+}
+
+impl BlobStore for TestStore {
+    fn get(&self, id: &Digest) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.get(id).cloned())
+    }
+}
+
+struct TestFiles(BTreeMap<Vec<u8>, Vec<u8>>);
+
+impl FileSource for TestFiles {
+    fn read_file(&self, path: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.get(path).cloned())
+    }
+}
+
+struct TestShards(Vec<(Digest, Vec<u8>)>);
+
+impl Shards for TestShards {
+    fn open(&self, i: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.0[i].1.clone()))
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn observer(&self, i: usize) -> Digest {
+        self.0[i].0
+    }
+}
+
+#[test]
+fn move_two_observers_one_claim() {
+    // Two observers include the same header `shared.h` under one folded basis:
+    // the claims each observer writes for `shared.h` must be byte-for-byte identical.
+    let files = [
+        ("shared.h", "#pragma once\nnamespace legacy {\ninline int f() { return 1; }\n}\n"),
+        ("a.cpp", "#include \"shared.h\"\nint a() { return 0; }\n"),
+        ("b.cpp", "#include \"shared.h\"\nint b() { return 0; }\n"),
+    ];
+    let file_pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+    let tree = Tree::new(&common::work_root(), "m1a-two-obs", &file_pairs).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let inc = format!("-I{root_str}");
+    let obs_a = tree.observer("a.cpp", "c++20", &[&inc]);
+    let obs_b = tree.observer("b.cpp", "c++20", &[&inc]);
+
+    let mut store = TestStore::default();
+    let mut r0 = Vec::new();
+    for obs in [&obs_a, &obs_b] {
+        let obs_c = obs.clone();
+        let own_c = ownership.clone();
+        let r = rule();
+        let (mut shard, facts) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    extract_facts(unit, &r, &own_c, &sp)
+                })
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+        shard.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
+        r0.push((obs.id, shard.to_bytes()));
+    }
+
+    let mem_files = TestFiles(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let folded = fold(&TestShards(r0), &store, &mem_files, &mut FoldOptions::new(rule())).unwrap();
+
+    let req_id = content_digest(b"two-observers-one-claim");
+    let mut edits_list = Vec::new();
+    for obs in [&obs_a, &obs_b] {
+        let obs_c = obs.clone();
+        let own_c = ownership.clone();
+        let r = rule();
+        let root_c = folded.basis.clone();
+        let parts_c = folded.parts_bytes.clone();
+        let (_, plan) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    let sites = Sites::new(unit, &own_c);
+                    let fref = |f: FileId| sites.file_ref(f);
+                    plan_unit(unit, &r, &own_c, req_id, &root_c, &parts_c, &fref, &sp)
+                })
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+        edits_list.push(plan.unwrap().unwrap());
+    }
+    assert_eq!(edits_list[0].edits.claims.len(), 1);
+    // Equal claims AND equal encoded Edits bytes across both observers!
+    assert_eq!(edits_list[0].edits, edits_list[1].edits);
+    assert_eq!(edits_list[0].pins, edits_list[1].pins);
+    assert_eq!(edits_list[0].consulted, edits_list[1].consulted);
+
+    // And end-to-end through the driver: shared.h is renamed cleanly!
+    let res = run_inline_case(
+        "two-observers-one-claim",
+        rule(),
+        "",
+        &files,
+        &[("shared.h", "#pragma once\nnamespace acme {\ninline int f() { return 1; }\n}\n")],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    assert_eq!(res.edit_set.as_ref().unwrap().edits[0].observers, 2);
+}
+
+#[test]
+fn move_mixed_block_header_renamed() {
+    // M3's rename half: a mixed block (one stayer + one mover) STILL renames its header
+    // `namespace legacy {` -> `namespace acme {` (wraps are WP-194's).
+    // Kills mutation #1 ("The header of a mixed block left unrenamed").
+    let res = run_inline_case(
+        "mixed-header-renamed",
+        rule(),
+        "stay legacy::stayer()",
+        &[(
+            "a.cpp",
+            "namespace legacy {\nint stayer() { return 1; }\nint mover() { return 2; }\n}\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace acme {\nint stayer() { return 1; }\nint mover() { return 2; }\n}\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.edits.len(), 1);
+    assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
+    // Claim's subject must be strictly the mover (never the stayer!).
+    assert_eq!(set.edits[0].subjects.len(), 1);
+    assert_eq!(set.subjects.len(), 1);
+    assert_eq!(set.subjects[0].display, "legacy::mover()");
+}
+
+#[test]
+fn move_nested_opening_inside_renamed_untouched() {
+    // Nested `namespace sub {` AND inner `namespace legacy {` inside `namespace legacy {`
+    // MUST remain untouched; only the outer root opening is renamed.
+    // Kills mutation #3 ("A nested opening inside a renamed block renamed").
+    let pre = "namespace legacy {\nnamespace sub {\nint f() { return 1; }\n}\nnamespace legacy {\nint g() { return 2; }\n}\n}\n";
+    let post = "namespace acme {\nnamespace sub {\nint f() { return 1; }\n}\nnamespace legacy {\nint g() { return 2; }\n}\n}\n";
+    let res = run_inline_case(
+        "nested-inside-untouched",
+        rule(),
+        "",
+        &[("a.cpp", pre)],
+        &[("a.cpp", post)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    assert_eq!(res.edit_set.as_ref().unwrap().edits.len(), 1);
+}
+
+#[test]
+fn move_owned_macro_block_name_votes() {
+    // 09 §9.3 row 1: `#define BEGIN_NS namespace legacy {` in an owned file votes at the body.
+    // 1. Unanimous movers across two expansions -> macro body is renamed to `namespace acme {`!
+    let res_unanimous = run_inline_case(
+        "owned-macro-unanimous",
+        rule(),
+        "",
+        &[
+            ("ns.h", "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n"),
+            ("a.cpp", "#include \"ns.h\"\nBEGIN_NS\nint m1() { return 1; }\nEND_NS\n"),
+            ("b.cpp", "#include \"ns.h\"\nBEGIN_NS\nint m2() { return 2; }\nEND_NS\n"),
+        ],
+        &[("ns.h", "#pragma once\n#define BEGIN_NS namespace acme {\n#define END_NS }\n")],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_unanimous.passed, "{}", res_unanimous.summary());
+    let set = res_unanimous.edit_set.as_ref().unwrap();
+    assert_eq!(set.edits.len(), 1);
+    assert_eq!(set.edits[0].observers, 2);
+
+    // 2. Disagreement: one expansion is AllMovers (votes Replace) and another is AllStayers
+    //    (votes Keep) -> reduce rejects the body site as `contested` and does NOT edit `ns.h`!
+    let res_contested = run_inline_case(
+        "owned-macro-contested",
+        rule(),
+        "stay legacy::s()",
+        &[
+            ("ns.h", "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n"),
+            ("a.cpp", "#include \"ns.h\"\nBEGIN_NS\nint m1() { return 1; }\nEND_NS\n"),
+            ("b.cpp", "#include \"ns.h\"\nBEGIN_NS\nint s() { return 2; }\nEND_NS\n"),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) ns.h:2:28 pin none"],
+        None,
+    )
+    .unwrap();
+    assert!(res_contested.passed, "{}", res_contested.summary());
+    let set_c = res_contested.edit_set.as_ref().unwrap();
+    assert_eq!(set_c.state, SetState::Refused);
+    assert!(set_c.refusals.iter().any(|r| r.cause == Cause::Contested));
+}
+
+#[test]
+fn move_readonly_macro_block_name_pins_movers() {
+    // 09 §9.3 row 2: `#define DEP_BEGIN_NS namespace legacy {` in a read-only file.
+    // Block holds BOTH a stayer (`s()`, pinned by policy) AND two movers (`m1()`, `m2()`).
+    // Refusal MUST:
+    // - have reason `macro_body`, anchored at `a.cpp:2:1` (outermost macro invocation),
+    // - carry shard section 44 AND EDTS section 3 pin sets (kills mutation #4),
+    // - name ONLY the movers `legacy::m1(), legacy::m2()` and NEVER `legacy::s()` (kills mutation #5)!
+    let res = run_inline_case(
+        "readonly-macro-pins-movers",
+        rule(),
+        "stay legacy::s()",
+        &[
+            ("dep/ns.h", "#pragma once\n#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\n"),
+            (
+                "a.cpp",
+                "#include \"dep/ns.h\"\nDEP_BEGIN_NS\nint s() { return 0; }\nint m1() { return 1; }\nint m2() { return 2; }\nDEP_END_NS\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(macro_body) a.cpp:2:1 pin legacy::m1(), legacy::m2()"],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.state, SetState::Refused);
+    let site_refusals: Vec<_> =
+        set.refusals.iter().filter(|r| r.cause == Cause::SiteRefused).collect();
+    assert_eq!(site_refusals.len(), 1);
+    assert_eq!(site_refusals[0].reason, Reason::MacroBody);
+    assert_eq!(set.pins.len(), 1);
+    assert_eq!(set.pins[0].pins.len(), 2, "must pin exactly the 2 movers, never the stayer");
+    let pin_names: BTreeSet<&str> = set.pins[0]
+        .pins
+        .iter()
+        .map(|k| set.subjects.iter().find(|s| s.id == *k).unwrap().display.as_str())
+        .collect();
+    assert_eq!(pin_names, BTreeSet::from(["legacy::m1()", "legacy::m2()"]));
+    assert!(!pin_names.contains("legacy::s()"));
+}
+
+#[test]
+fn move_crossing_block_name_refused_and_pins_movers() {
+    // 09 §5.1 M1: block name passed as macro argument (`#define OPEN(N) namespace N {`,
+    // `OPEN(legacy)`) is neither tier 0 nor tier 2 -> refused `crossing`, pinning movers only.
+    let res = run_inline_case(
+        "crossing-block-name",
+        rule(),
+        "stay legacy::stayer()",
+        &[(
+            "a.cpp",
+            "#define OPEN(N) namespace N {\nOPEN(legacy)\nint stayer() { return 0; }\nint mover() { return 1; }\n}\n",
+        )],
+        &[],
+        "refused",
+        &["refuse(crossing) a.cpp:2:1 pin legacy::mover()"],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.refusals[0].reason, Reason::Crossing);
+    assert_eq!(set.pins.len(), 1);
+    assert_eq!(set.pins[0].pins.len(), 1);
+}
+
+#[test]
+fn move_m5_m6_complete_self_contained_cases() {
+    // Self-contained cases without external `legacy::` refs so `apply` + byte-for-byte
+    // comparison passes 100% end-to-end on M1, nested form, M2, M6 (using-directive,
+    // using-declaration, namespace alias moving with B as bytes), unnamed, and extern "C".
+    let pre = concat!(
+        "namespace other { int x = 1; }\n",
+        "namespace legacy {\n",
+        "using namespace other;\n",
+        "using other::x;\n",
+        "namespace alias_other = other;\n",
+        "namespace { int hidden() { return x; } }\n",
+        "extern \"C\" int c_fn() { return hidden(); }\n",
+        "}\n",
+        "namespace legacy::a::b {\n",
+        "int nested_fn() { return 42; }\n",
+        "}\n",
+    );
+    let post = concat!(
+        "namespace other { int x = 1; }\n",
+        "namespace acme {\n",
+        "using namespace other;\n",
+        "using other::x;\n",
+        "namespace alias_other = other;\n",
+        "namespace { int hidden() { return x; } }\n",
+        "extern \"C\" int c_fn() { return hidden(); }\n",
+        "}\n",
+        "namespace acme::a::b {\n",
+        "int nested_fn() { return 42; }\n",
+        "}\n",
+    );
+    let res = run_inline_case(
+        "m1-m6-self-contained",
+        rule(),
+        "",
+        &[("a.cpp", pre)],
+        &[("a.cpp", post)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    assert_eq!(res.edit_set.as_ref().unwrap().edits.len(), 2);
+}
+
+#[test]
+fn move_basis_lookups_recorded_as_consulted() {
+    // Kills mutation #6 ("A basis lookup not recorded as consulted"):
+    // Verifies that `plan_unit` records BOTH `consult_block_key(file, open_offset)`
+    // AND `consult_stay_key(unit_key)` (positive for stayers AND negative for movers!)
+    // in shard section 41 (`consulted`), and that `observers_to_remap` remaps the
+    // observer when a mover is subsequently pinned!
+    let src = "namespace legacy {\nint s() { return 1; }\nint m() { return 2; }\n}\n";
+    let tree =
+        Tree::new(&common::work_root(), "m1a-consulted", &[("a.cpp", src.as_bytes())]).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let abs_a = format!("{root_str}/a.cpp").into_bytes();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
+
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r = rule();
+    let (mut shard0, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let facts = facts.unwrap().unwrap();
+    let mut keys_by_name = BTreeMap::new();
+    for (blob, _) in facts.blobs.values() {
+        if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+            for e in OwnershipFact::from_bytes(pl).unwrap().entities {
+                keys_by_name.insert(e.name, e.key);
+            }
+        }
+    }
+    let key_s = keys_by_name["legacy::s()"];
+    let key_m = keys_by_name["legacy::m()"];
+
+    let mut store = TestStore::default();
+    shard0.facts = Some(publish_facts(&facts, &mut store).unwrap());
+    let r0_shards = TestShards(vec![(obs.id, shard0.to_bytes())]);
+    let mem_files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
+
+    let policy_s = Policy::parse("stay legacy::s()").unwrap();
+    let mut opts0 = FoldOptions::new(rule());
+    opts0.policy = policy_s.clone();
+    let basis0 = fold(&r0_shards, &store, &mem_files, &mut opts0).unwrap();
+
+    // Plan under basis0 (where `s` stays and `m` moves).
+    let req_id = content_digest(b"consulted-check");
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r = rule();
+    let root0 = basis0.basis.clone();
+    let parts0 = basis0.parts_bytes.clone();
+    let (_, plan) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let sites = Sites::new(unit, &own_c);
+                let fref = |f: FileId| sites.file_ref(f);
+                plan_unit(unit, &r, &own_c, req_id, &root0, &parts0, &fref, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let plan = plan.unwrap().unwrap();
+    assert_eq!(plan.consulted.basis, basis0.root_digest);
+    // Block decision lookup at (abs_a, 0) MUST be recorded.
+    assert!(
+        plan.consulted.keys.contains(&consult_block_key(&abs_a, 0)),
+        "block decision lookup must be recorded in consulted"
+    );
+    // BOTH positive stay lookup (`s`) AND negative stay lookup (`m`) MUST be recorded!
+    assert!(
+        plan.consulted.keys.contains(&consult_stay_key(&key_s)),
+        "positive stay lookup for s() must be recorded in consulted"
+    );
+    assert!(
+        plan.consulted.keys.contains(&consult_stay_key(&key_m)),
+        "negative stay lookup for m() must be recorded in consulted"
+    );
+
+    // Pinning `m` changes basis0 -> basis1; `observers_to_remap` MUST schedule `obs` for remapping!
+    let mut opts1 = FoldOptions::new(rule());
+    opts1.policy = policy_s;
+    opts1.pins = vec![key_m];
+    let basis1 = fold(&r0_shards, &store, &mem_files, &mut opts1).unwrap();
+    let consulted_list = vec![(obs.id, plan.consulted)];
+    let to_remap = observers_to_remap(
+        &basis0.basis,
+        &basis0.parts_bytes,
+        &basis1.basis,
+        &basis1.parts_bytes,
+        &consulted_list,
+    )
+    .unwrap();
+    assert_eq!(to_remap, vec![obs.id], "pinning m() must trigger remap via negative consulted key");
+}
+
+#[test]
+fn driver_runs_assigned_cases() {
+    let fixtures_dir = migrate_fixtures_dir();
+    let index_path = fixtures_dir.join("INDEX.md");
+    let assigned = cases_for_package(&index_path, "M4-M1a").unwrap();
+    assert_eq!(
+        assigned,
+        vec![
+            "move-block-renamed",
+            "move-nested-form",
+            "move-all-stayers-untouched",
+            "move-out-of-line-qualifier",
+            "move-unnamed-inside",
+            "move-extern-c-inside",
+            "move-braces-from-macro-refused",
+        ],
+        "INDEX.md M4-M1a assignment changed"
+    );
+
+    let t0 = Instant::now();
+    let mut passed_cases = Vec::new();
+    let mut waiting_r3 = Vec::new();
+    for case in &assigned {
+        let res = run_case(&fixtures_dir.join(case)).unwrap();
+        if res.passed {
+            passed_cases.push(case.clone());
+        } else {
+            // Every non-passing M4-M1a case MUST match completely except for R3 qualifiers (WP-195).
+            assert_matches_except_r3_qualifiers(&res);
+            waiting_r3.push(case.clone());
+        }
+    }
+    let elapsed = t0.elapsed();
+    assert!(
+        elapsed.as_secs() < 60,
+        "driver over M4-M1a cases took {:.2}s (cost guide budget: < 60s)",
+        elapsed.as_secs_f64()
+    );
+    assert_eq!(passed_cases, vec!["move-braces-from-macro-refused"]);
+    assert_eq!(
+        waiting_r3,
+        vec![
+            "move-block-renamed",
+            "move-nested-form",
+            "move-all-stayers-untouched",
+            "move-out-of-line-qualifier",
+            "move-unnamed-inside",
+            "move-extern-c-inside",
+        ]
+    );
+
+    // Check whether any case NOT assigned to a merged package passes unexpectedly
+    // (WP-193.md: "a case that passes and is not assigned to a merged package is
+    // reported, not hidden").
+    let merged = cases_assigned_to_merged(&index_path, &["M4-M1a"]).unwrap();
+    let all_entries = parse_index(&index_path).unwrap();
+    let mut unassigned_passing = Vec::new();
+    // Sample check across all cases that could plausibly pass without R1a/M1b (purely
+    // input-error policy cases or post-none cases).
+    for entry in &all_entries {
+        if merged.contains(&entry.case) {
+            continue;
+        }
+        let dir = fixtures_dir.join(&entry.case);
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Ok(res) = run_case(&dir)
+            && res.passed
+        {
+            unassigned_passing.push((entry.case.clone(), entry.packages.clone()));
+        }
+    }
+    if !unassigned_passing.is_empty() {
+        eprintln!("NOTE: unassigned cases passing on M4-M1a branch:");
+        for (c, pkgs) in &unassigned_passing {
+            eprintln!("  - {c} (assigned to {pkgs:?})");
+        }
+    }
+}

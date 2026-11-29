@@ -341,6 +341,7 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 

@@ -571,6 +571,7 @@ fn new_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 

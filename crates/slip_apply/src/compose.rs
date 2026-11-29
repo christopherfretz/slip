@@ -796,6 +796,7 @@ mod tests {
                 unresolved: vec![],
                 refusals: vec![],
             },
+            pins: Vec::new(),
         };
         let lay = layout(&set).unwrap();
         let files = OneFile(pre.into_bytes());

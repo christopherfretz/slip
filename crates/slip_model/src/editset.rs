@@ -11,6 +11,7 @@ use crate::edits::{
     Failure, GroupMember, Instance, KeyId, MacroSite, Piece, Place, Reason, Report, Side, Subject,
     TokenRange,
 };
+pub use crate::edits::{PinEntry, PinSite};
 use crate::hash::{BASIS_TAG, tagged_digest};
 use crate::keys::Rule;
 use crate::wire::Encoder;
@@ -413,9 +414,17 @@ pub struct EditSet {
     /// Insertion edits, mixed/insertion groups, and insertion site outcomes
     /// (section 2 of `EDTS`, omitted when empty; WP-174).
     pub insertions: SetInsertions,
+    /// Pin sets of the edit set's site refusals, sorted strictly ascending by
+    /// `site` (section 3 of `EDTS`, omitted when empty; WP-193).
+    pub pins: Vec<PinEntry>,
 }
 
 impl EditSet {
+    /// Returns the pin set for refused site `site`, if recorded in section 3 (`pins`).
+    /// `Some(&[])` means `pin none` (`09` §11.3).
+    pub fn pins_of(&self, site: PinSite) -> Option<&[KeyId]> {
+        self.pins.binary_search_by_key(&site, |e| e.site).ok().map(|i| self.pins[i].pins.as_slice())
+    }
     /// The index in `files` of the file at `real_path` (a binary search:
     /// `files` is sorted by path).
     pub fn file_index(&self, real_path: &[u8]) -> Option<u64> {

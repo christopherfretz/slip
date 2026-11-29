@@ -8,6 +8,7 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use crate::editset::InsertSite;
 use crate::keys::Rule;
 use crate::{Digest, FileRef};
 
@@ -277,6 +278,30 @@ pub enum GroupMember {
     Replace(u64),
     /// Index into `Edits::insertions` (or `EditSet::insertions.edits`).
     Insert(u64),
+}
+
+/// Site key of a refusal's pin set (`spec/migrate.md` §8, WP-193).
+///
+/// Ordered `Range` before `Insert`, then by the site's natural order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PinSite {
+    /// A range-claim site `(file, lo, hi)` (`edits.claims` / `EditSet.refusals`).
+    Range(Place),
+    /// An insertion site `(file, at, side, rank)` (`edits.insertions` / `EditSet.insertions.refusals`).
+    Insert(InsertSite),
+}
+
+/// Pin set attached to one refused site (`docs/design/09-namespace-migration.md`
+/// §11.3, `spec/migrate.md` §8; WP-193).
+///
+/// Carried in shard section **44** (`pins`) and edit-set section **EDTS 3** (`pins`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PinEntry {
+    /// The refused site's key.
+    pub site: PinSite,
+    /// Strictly ascending pre-image entity keys (`KeyId`) whose staying would
+    /// cure the refusal; empty means `pin none` (`09` §11.3).
+    pub pins: Vec<KeyId>,
 }
 
 /// How much a report matters (§4.5).

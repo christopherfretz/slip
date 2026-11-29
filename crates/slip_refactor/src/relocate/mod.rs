@@ -5,11 +5,14 @@
 //! [`MigrateRule`] and [`Ownership`]. Nothing here reads a stay set, a policy,
 //! a basis, or another observer, and nothing here writes edit claims.
 
+pub mod blocks;
 mod defined;
 mod existing;
 mod members;
 mod ownership;
 mod primaries;
+
+pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 

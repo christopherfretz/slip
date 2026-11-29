@@ -1138,6 +1138,7 @@ mod tests {
             instances: vec![],
             unresolved_reasons: vec![],
             insertions: crate::editset::SetInsertions::default(),
+            pins: Vec::new(),
         };
         let lay = layout(&set).unwrap();
         let mut spelled = 0usize;

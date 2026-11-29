@@ -113,6 +113,7 @@ fn ok_shard(job: &Job) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        pins: None,
     }
 }
 

@@ -895,6 +895,7 @@ fn verify_shard_with_relaxed(
         consulted: None,
         relaxed,
         owned_lists: None,
+        pins: None,
     };
     shard.validate().expect("valid shard");
     (header, shard, pre_id)
