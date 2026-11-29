@@ -165,9 +165,16 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     name_word(w, s, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
     let ds = decl_list(w, s, n.b, row("ExprNode/UnresolvedLookupExpr.b"));
     let start = s.as_bytes().len();
-    w.write_refs_sorted(s, &ds);
+    let encoded = w.write_refs_sorted_encoded(s, &ds);
     let end = s.as_bytes().len();
-    w.relax_set_candidate(s, crate::relax::CandidateKind::UnresolvedLookup, e, start, end);
+    w.relax_set_candidate(
+        s,
+        crate::relax::CandidateKind::UnresolvedLookup,
+        e,
+        start,
+        end,
+        &encoded,
+    );
 }
 
 /// `DependentScopeDeclRefExpr`: `a` the qualifier, `b` the name.

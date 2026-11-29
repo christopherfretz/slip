@@ -18,6 +18,18 @@ pub struct Content {
     pub content: Digest,
 }
 
+/// One applied edit span of an overlay file (`OVLY` version 2;
+/// `spec/edits.md` §7.1, `docs/design/notes/m4-trusted-base-gaps.md` §4.2;
+/// work package WP-188): the piece's own pre-image and post-image ranges,
+/// never a minimised diff.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct OverlaySpan {
+    pub pre_lo: u64,
+    pub pre_hi: u64,
+    pub post_lo: u64,
+    pub post_hi: u64,
+}
+
 /// A file the overlay replaces (§7.1): `post` equal to `pre` is valid.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OverlayFile {
@@ -25,6 +37,10 @@ pub struct OverlayFile {
     pub path: Vec<u8>,
     pub pre: Content,
     pub post: Content,
+    /// Applied edit spans (`OVLY` version 2): strictly ascending and disjoint
+    /// in both coordinates (`pre_lo <= pre_hi <= pre.size`,
+    /// `post_lo <= post_hi <= post.size`). Empty in version 1.
+    pub spans: Vec<OverlaySpan>,
 }
 
 /// A spelling obligation (`spec/verify.md` §10.1). The derived order is
@@ -65,5 +81,10 @@ impl Overlay {
         let lo = self.spellings.partition_point(|o| o.file < index);
         let hi = self.spellings.partition_point(|o| o.file <= index);
         lo..hi
+    }
+
+    /// Whether any file of this overlay carries applied edit spans (`OVLY` v2).
+    pub fn has_spans(&self) -> bool {
+        self.files.iter().any(|f| !f.spans.is_empty())
     }
 }
