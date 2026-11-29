@@ -229,14 +229,17 @@ mod local;
 pub mod map;
 mod names;
 mod ns_refs;
+mod operands;
 mod order;
 mod other;
 mod own_lists;
 mod own_spelling;
 mod owned;
+mod owned_lists;
 pub mod query;
 pub mod records;
 mod refs;
+pub mod relax;
 mod rule_use;
 pub mod spelling;
 mod stmt;
@@ -256,6 +259,11 @@ pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
 pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{Class, ReadOnly, ReadOnlyFiles};
+pub use relax::{
+    Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
+    RelaxedUnit, SetElem, SetSiteData, SiteDecision, SiteKind, SitePredicate, StringSiteData,
+    encode_marked_content, encode_sel,
+};
 pub use rule_use::{Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
@@ -311,6 +319,11 @@ pub struct Options<'a> {
     pub names: bool,
     /// Fill `Output::rule_use` (`spec/verify.md` §9.1, §9.5).
     pub rule_use: bool,
+    /// Fill `Output::owned_lists` and `Output::owned_unkeyed`
+    /// (`spec/model.md` §8.10, WP-172): run only when `rules` is empty and
+    /// `read_only` is the run's files; inert (`false` reads nothing and
+    /// changes no byte).
+    pub owned_lists: bool,
 }
 
 /// What a walk produces.
@@ -370,6 +383,23 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// Relaxed digest records of determinate units with at least one site
+    /// in the groups this walk gives detail for (`spec/digest.md` §8;
+    /// work package WP-187), sorted by `(class, key, digest)`. Empty when
+    /// `Relax` is not given or no site fires.
+    pub relaxed: Vec<RelaxedUnit>,
+    /// Named fail-closed causes for recording inputs absent from `Relax`
+    /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
+    /// Empty when `Relax` is not given or all recording inputs are present.
+    pub relax_missing: Vec<RelaxMissing>,
+    /// Per-file owned lists under the empty rule table (`spec/model.md` §8.12,
+    /// WP-172), sorted by `file`; empty when `Options::owned_lists` is false
+    /// or `rules` is not empty.
+    pub owned_lists: Vec<slip_model::owned_lists::OwnedList>,
+    /// Owned namespace-parented non-namespace entities whose key could not be
+    /// formed during `Options::owned_lists` collection (`map.owned.unkeyed`);
+    /// 0 when `Options::owned_lists` is false or `rules` is not empty.
+    pub owned_unkeyed: u64,
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note
@@ -497,4 +527,16 @@ pub fn digest(input: &Input<'_>, options: &Options<'_>) -> Output {
 /// which of the keys some entity has. With `kept` empty, [`digest`].
 pub fn digest_kept(input: &Input<'_>, options: &Options<'_>, kept: &[Digest]) -> Output {
     walk::run_kept(input, options, kept, |_, _, o| o)
+}
+
+/// [`digest_kept`] with `Relax` enabled (`spec/digest.md` §8; work package
+/// WP-187). Strict digests, keys, names digests, memos, counters (aside from
+/// non-zero `digest.relax.*`) and causes are byte-identical to [`digest_kept`].
+pub fn digest_relaxed(
+    input: &Input<'_>,
+    options: &Options<'_>,
+    kept: &[Digest],
+    relax: Relax<'_>,
+) -> Output {
+    walk::run_relaxed(input, options, kept, Some(relax), |_, _, o| o)
 }

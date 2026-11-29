@@ -52,6 +52,8 @@ fn shard_with(phase: Phase, status: Status, watched_rows: Option<WatchedRows>) -
         ownership: None,
         token_use: None,
         watched_rows,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 

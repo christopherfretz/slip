@@ -36,7 +36,11 @@ make them fail (§14).
    a written form and that instantiation, mangling or code generation
    reads is therefore in the digest, unless writing it would make one of
    the edits excluded above a difference; the effect of each such field is
-   then written by the rows `digest-kinds.md` names beside it.
+   then written by the rows `digest-kinds.md` names beside it. What an
+   operand inside a written type binds (`decltype(make(x))`, an
+   expression template argument) is not spelling either, though the
+   type or value that holds it is all the unit writes: it is written in
+   the unit's operand unit (§2.4, WP-156).
 3. **Nothing local to a parse.** No arena index, interning order, address or
    hash-map order reaches the digest. Entities are named by keys (§3) or by
    their position inside a unit (§4.3).
@@ -247,6 +251,11 @@ context (a pattern, written as one) and one inside a local type that a
 stream met and could not number (§4.3 "What these rules do not yet
 show": the unit that holds it is indeterminate, unequal to everything).
 It is 0 over every fixture (§13 item 7) and is reported on the corpus.
+Where it is not 0, `<order>` is indeterminate for
+`digest/instantiation-unheld` (WP-156 fix round 5, the coordinator's
+note), and so is its operand unit: a route by which an instantiation has
+no unit fails closed in production too, not only in the tests that read
+the counter.
 
 "Wrote" is exact: a body, a default or an initialiser counts as held
 only when it is written where the unit's own stream is being written
@@ -278,6 +287,9 @@ recorded where the source is parsed, whatever the unit uses, and the
 written-reference, declaration-extent and static-initialization-fact
 tables exist only when a client turns them on, as does the preprocessing
 record, which is the preprocessor's and not the AST's.
+Every digested parse turns the written-reference table on (WP-156 fix
+round 3; §2.4 site 9): it is what the source wrote, the same whatever
+the unit uses.
 
 | State | In the digest as |
 |---|---|
@@ -396,9 +408,47 @@ marked emitted unreferenced, and that one image only has, is a finding
 `spec/landed/digest/WP-153.md` §1 has the programs and what closes
 each; `spec/landed/verify/WP-155.md` has the mark and the rule.
 
-The limit of names is the same, outside any template, for a name in
-an operand that is not dependent and that only a type or a value holds
-(`decltype(n::S::s()) v;`): by §1 rule 2 the operand is spelling.
+**What the operand units close (WP-156).** A name in an operand that
+only a type or a value holds, inside a written type (`decltype`,
+`typeof`, an expression template argument, a `noexcept` operand, the
+written argument list of an alias template specialisation), is written
+in the operand unit of the unit that holds the type (§2.4): outside any
+template (`decltype(n::S::s()) v;`, which §1 rule 2 alone would make
+spelling) and in a declaration an instantiation made (a specialisation's
+substituted return type, parameter types and `noexcept`, a member of an
+instantiated class). Of the shapes above, these are closed where such
+an operand is written: the substituted signature of a specialisation
+that exists, a `noexcept` operand substituted at instantiation (in the
+operand unit of the resolved `exception_spec` unit), and an operand in
+a written type of an instantiated declaration. What stays a limit, by
+name, each pinned by an equal pair whose comment names it
+(`tests/equal/_/limit-operands-*`):
+
+| Limit | Why | Asked of Kiln |
+|---|---|---|
+| a type name alone in an array bound (`int buf[sizeof(X)]`), not substituted by a specialisation | Kiln keeps a constant bound as a value only, for every declarator; the site (3) is reserved. A name in a bound's expression (`sizeof(make(x))`) is a site-9 entry and is written (§2.4, WP-156 fix round 3; a dependent one, in a specialisation, by its own row: fix round 4), and so is a dependent type name a specialisation substituted (its own row, written whatever its slot: fix round 6, `tests/differ/_/operands-array-bound-type-name-in-specialisation`), so the limit narrows to a type name alone that no specialisation substituted | the bound as written (KR9 §5.11) |
+| `explicit(e)` of a function template specialisation | the stored value only; the pattern's own stream walks the written operand | |
+| a template candidate that lost to a non-template | no declaration in the parse: Kiln did not instantiate it (the compatibility level of `docs/wp/WP-155.md`) | whether it deduces there |
+
+An adjusted parameter of an instantiated function (`decltype(T::s())
+q[2]` is `int *`), named a limit by `docs/wp/WP-153.md` (B7.2), is
+closed at the pin: `ParamData::original_ty` keeps the type before
+adjustment after substitution too, and the walk reads it
+(`tests/differ/_/operands-adjusted-parameter`). So is the written type
+of a compound literal of array type (`compound_literal_written`,
+`digest-kinds.md`; `tests/differ/_/operands-expr-holders`).
+
+An operand that writes no reference (`noexcept(true)`, `array<char, 4>`)
+is not written; neither is a deduced type. An instantiation-dependent
+operand is not written as one (its instantiation's is the
+specialisation's, `digest-kinds.md` §4.4), but the holders inside it
+whose own operands are not instantiation-dependent are, each an entry
+(`W2<sizeof(make(x))>` in `decltype(t, W2<sizeof(make(x))>())` of a
+pattern's signature or local, or in the expression argument
+`W2<sizeof(T) + sizeof(Wr<decltype(make(x))>)>`; WP-156 fix round 2,
+X4 to X6). A lambda or statement expression inside such an operand
+fails closed (`operands/dependent-body`): its body is not walked for
+holders.
 
 Nothing is counted for this limit. The AST holds no fact that says a
 satisfaction check or an alias template-id was substituted, and what
@@ -449,6 +499,355 @@ review sketched would read the same missing definition). The rules
 pairs `rules/wp158/friend-two-classes-rev` (equal today: the limit) and
 `friend-twice-one-class-rev` (the collision) and the pitfall row R26
 pin it; each changes when Kiln instantiates the definition.
+
+### 2.4 Operand units
+
+The digest writes a type by its canonical form and a constant by its
+value (§4.2, §7). A name inside an expression that only such a type or
+value holds is then written nowhere:
+
+```cpp
+namespace lib { struct X {}; int make(X); }   // a migration leaves make behind
+template <class T> int make(T);
+lib::X x;
+decltype(make(x)) y;                           // lib::make, or ::make<lib::X>: `int` both times
+template <class T, unsigned long N> struct array {};
+array<char, sizeof(make(x))> a;
+```
+
+Every unit that has such an expression has an **operand unit**
+(WP-156; the design is `spec/landed/digest/WP-153.md` §3.7 as ruled in
+its §13.2): key kind `operands`, parent the unit's key (`Parent::Unit`),
+name `operands`, no discriminator. It is a derived unit, in the derived
+group of its parent's file (none for a parent in the translation unit's
+group), whatever its parent is: a declared or derived entity, a
+specialisation, a content-keyed unit, a resolved unit (`definition`,
+`exception_spec`), a `default_argument` unit. An operand unit has no
+operand unit. Its cause is its parent's (§10), and its own.
+
+**Where the operands are read: the holders of a written type.** A
+declaration's written type (the return type, each parameter's type
+before adjustment, a variable's and a variable template
+specialisation's, a field's, a typedef's and an alias's type, an
+enumeration's fixed underlying type, a base specifier, a friend's
+type); a using-declaration's qualifier; a template head's non-type
+parameter types and default type arguments (a template template
+parameter's head included); the argument list as written of an
+explicit or partial specialisation and of a class's explicit
+instantiation; in an expression, the template arguments and the
+qualifier of a reference to a declaration, of a member expression, of
+a concept-id and of an unresolved or dependent name, and the written
+type of a cast, `sizeof`, `alignof`, `typeid`, a type trait, `new`, a
+compound literal, `__builtin_offsetof`, `__builtin_va_arg`,
+`__builtin_convertvector`, a generic selection, a pseudo-destructor's
+destroyed type, a requires-expression's parameters and type
+requirements; inside a written type, a nested-name-specifier's types,
+and a dependent name's qualifier and arguments. One traversal
+destructures every variant of a written type with every field bound
+(`operands::slots`, Layer S: each field is a slot that is read, a
+denotation, a folded value or plain), and the matches over
+declarations and expressions (`operands.rs` `signature`, `holders`)
+list every kind by name, so a kind or a field Kiln adds fails to
+compile until it is placed; a census (`operands::census::SLOTS`)
+gives every stored written type of Kiln's role tables a row. Inside a written type the
+**operands** are, by site:
+
+| Site | Operand |
+|---|---|
+| 1 | `decltype(e)` |
+| 2 | `typeof(e)` (`__typeof__`) |
+| 3 | reserved: an array bound (a value only at the pin; the limit of §2.3) |
+| 4 | an expression template argument |
+| 5 | reserved: a pack index (absent after substitution at the pin; its names are site-9 entries, §2.4) |
+| 6 | `noexcept(e)` of a function type |
+| 7 | reserved: `explicit(e)`, which the unit's own stream walks |
+| 8 | the written argument list of an alias template specialisation |
+| 9 | a written name no stream walked (below): the reference to its entity |
+| 0 | what Kiln does not keep, indeterminate for its cause |
+
+The walk of a written type reads only what is written: it stops at what
+a name denotes (a typedef's or alias's underlying type, a class), at a
+substituted parameter's replacement (type or non-type), and never reads
+the type of an expression or a type a placeholder deduced (a variable
+declared with `auto` or `decltype(auto)`, and a function with a deduced
+return type, have no written type but the placeholder's
+type-constraint, `Same<decltype(make(x))> auto`: its initialiser or
+body is in its own stream; the type-constraint is read where Kiln keeps
+it, a template parameter's or an undeduced placeholder's; where it
+does not, its names are site-9 entries and trigger T4's, below). An instantiation-dependent alias
+specialisation's list is not written, but an operand in it that is not
+instantiation-dependent is, as is one in a dependent name's qualifier
+or arguments: no pattern's spelling holds it. A holder met inside an operand gives
+its operands as entries of their own, right after the entry that holds
+them (`decltype(sizeof(decltype(make(x))))` is two entries). Where a
+function has parameter declarations, its parameters' operands are read
+from them and not again from its type.
+
+**What is written.** An operand of sites 1, 2, 4 and 6 is written only if
+its walk writes a reference to a declared entity or a selection (a
+callee, a constructor, a conversion, an operator function, a local
+object), or is indeterminate: `noexcept(true)`, `array<char, 4>` and
+`decltype(0)` add nothing. A site-8 list is always written: the name
+that moved shows only in its canonical arguments (`void_t<typename
+T::t>`). An instantiation-dependent operand is not written: a pattern's
+own spellings hold it (`digest-kinds.md` §4.4). A unit with no written
+operand has no operand unit.
+
+**The stream.** Per declaration of the entity, in declaration order (the
+operand unit of a part, and of a unit of no entity's declarations, has
+one group): if the declaration has written operands, their `count` and
+then each; a declaration with none writes nothing. The declaration the
+parent's stream is read from also holds, after its signature's
+operands, those the parent's stream met in what it writes in place (its
+body, its initialiser, its locals, the members of a local class, a
+lambda's parameters), in the walk's order. An entry is `uv` its site,
+then the ordinary walk of the expression (§6), or for site 8 the
+canonical form of each argument. After the entries, the operand unit's
+own-spelling list (`digest-kinds.md` §4.4 "Spellings"). So a transform
+that adds or removes a declaration with a written operand changes the
+operand unit.
+
+**The parent's state.** An operand is written in its parent's state:
+the parent's parameters, locals and local types have the numbers the
+parent's numbering gives them (§4.3: the owner's numbering walks its
+operand entries after its own stream and before its parts), `this` is
+the parent's. A parameter of a function type that no function
+declaration holds (`void (*fp)(int a) noexcept(noexcept(f(a)))`) is
+written by its depth and index (`Ref::param`). The names digest (§9) of
+the entity is fed by the written entries only.
+
+**Site 9: the written names no stream walked** (WP-156 fix round 3,
+the ledger; `spec/landed/digest/WP-156.md` §2.7). Every digested parse
+records Kiln's written-reference table (Kiln `spec/ast.md` §18): an
+entry for each name written in the source, in a macro or not, with
+its entity, its role and the declaration that holds it. An entry takes
+part when it has an entity, is neither dependent nor unresolved, and
+its entity is no namespace or namespace alias. Its unit is the unit
+that holds its holder (for a declarator group's shared entry, each
+declaration's); one the translation unit holds, or a declaration no
+unit holds (a parameter of a function type), belongs to `<order>`.
+
+**A specialisation's own rows** (WP-156 fix round 4, the fourth
+review's WRONG-ANSWER 1). A dependent entry of a pattern takes no part
+itself; what it binds to in each specialisation is Kiln's
+per-specialisation row (Kiln §18.9: the pattern entry, the key and the
+entity), and each such row that has an entity, is not unresolved and
+names no namespace is an entry of the key's unit, with its pattern
+entry's role and location. A row that names nothing (the specialisation
+selected a built-in operator, Kiln's `SPEC_BUILTIN`, or the name is
+unresolved there) is an entry too (WP-156 fix round 5, the coordinator's
+ruling 1b): met by any expression a kept stream of its unit wrote at its
+location that is not instantiation-dependent, otherwise written as `uv
+9`, `uv 0` (the reference's `none`) and `uv 1` for built-in or `uv 2`
+for unresolved, after the unit's entity entries of the same pattern
+entry, built-in first, each once. So a built-in or unresolved use on one
+side against a function on the other is a difference of the operand
+unit. For a class specialisation the row's holder
+is the member instantiated from the pattern entry's holder (or from its
+nearest context that is a member: Kiln's member map), and its unit that
+member's; with none, the class's. A row its unit's stream did not meet
+and no part takes is deferred to the resolved unit `definition` when
+the unit has one (the instantiated body or initialiser,
+`digest-kinds.md` §11.9), which decides it as a part does. Within one
+pattern entry's rows of a unit, the entries are written in their
+entities' mapped key order, each entity once (the rows are recorded in
+instantiation order). So a dependent name in a place no stream of the
+specialisation walks (a bound folded to a value, a `vector_size`, a
+pack index, a `noexcept` operand, a default argument, a requirement
+of a satisfied constraint, an alias template's or a default template
+argument's substitution) is a site-9 entry of the unit that holds it:
+an alias template, a default template argument and a constraint are
+keyed by the template, concept or declaration itself, so their rows
+are entries of its unit (`tests/differ/_/operands-spec-*`; pitfall
+N53).
+
+- **Met**: the entry's name expression (role `Expr`, `Member`,
+  `Operator`, `UdSuffix`, `Concept`, and `Template` for a class
+  template named for argument deduction in an expression) was written
+  by a kept stream of its unit (its own, or an operand entry that is
+  written): a `DeclRefExpr` or `MemberExpr` at the entry's name
+  location with its entity, an operator call's callee, a `new` or
+  `delete` expression's operator function at its qualified name, a
+  `ConceptSpecializationExpr` at the concept's name with its concept,
+  a functional cast, temporary object or unresolved construction whose
+  written type deduces the entity's template, at the name's qualified
+  start (WP-156 fix round 4, ruling 2: a concept-id or a deduced
+  template name alone in a bound, `char a[C<X> ? 1 : 2]`,
+  `int b[sizeof(Wr{1})]`). Nothing more is written. An expanded fold
+  expression's operator call is at the `...`, not at the operator its
+  pattern entry is at: such a specialisation's row is not met and is
+  written (a second record of what the body's stream holds).
+- **Deferred**: its name, with its entity, is under a root a part of
+  the unit walks (the `noexcept` operand of `exception_spec`, a
+  `default_argument` unit's expression), or it is a specialisation's
+  own row and the unit has a `definition` part (above); the part
+  decides it at its own end, met by its stream or written in its
+  operand unit.
+- **Unmet**: written in the unit's operand unit, after its groups, as
+  one more group in table order: `uv 9`, then the reference to the
+  entity, in the unit's state (for a row that names nothing, the
+  reference's `none` and its kind, above). No role, spelling or
+  location is written.
+
+A name that joins no expression (a type or template name, a concept
+name in a declaration's constraint that no expression holds) cannot be
+met; it is written, with every entry of its range, where
+the unit has one of these **triggers** (each read from the AST, with
+no location):
+
+| | Trigger | Entries written |
+|---|---|---|
+| T1 | the unit is a namespace's or `<order>` | every entry |
+| T1b | a class one of whose members its own explicit instantiation names | every entry the class itself holds |
+| T2 | a declaration whose qualified declarator-id (`Redecl` entry) has a qualifier component that is not a namespace, a class that is no specialisation or an enumeration (a template-id, an alias or typedef, a `decltype`) | the declaration's entries through the last of its qualifier's |
+| T3 | the unit read a value Kiln folded (a `_BitInt` width, a vector's count, an address space) | every entry |
+| T4 | a declaration whose type a placeholder deduced, or a unit with a `new`, that holds a concept name | the declaration's entries through its last concept name (for `new`, every entry) |
+| T5 | a friend function template specialisation | every entry it holds, and every entry of the befriending class's unit (a parameter written in the friend's declarator is held by a `ParmVar` of the class, linked to no function: KT1 2.9 (f)) |
+
+In a trigger's range a name of the unit is written by its entity, so
+a transform that changes which names are written there (a typedef
+replaced by its type) changes the operand unit; a rename or a
+relocation does not. T2, T4 and T5's ranges are a holder's, read once
+over the whole table. A specialisation's own row that no join takes is
+written whatever its slot (WP-156 fix round 6, the coordinator's
+ruling 1): which stream would meet a name a specialisation substituted
+is not known, so none is claimed silently (a dependent name in a
+lambda's constrained parameter, or in the requires-clause of a function
+or class template, is in no trigger's range). It is counted under the trigger whose range
+of one of its pattern entry's holders holds the pattern entry (fix
+round 5, the coordinator's ruling 2), else as `unjoined`.
+
+Kiln records no specialisation's row for a dependent type or template
+named in a placeholder's type-constraint (`C<typename T::X> auto v`, a
+deduced return type, a variable template, `T::template Z<int>`): such a
+name is `DEPENDENT` in T4's range of its holder and has no row. What it
+binds to in a specialisation is kept only in the declaration's type as
+written (`DeclArena::written_decl_type`, KT1 2.1), which a later package
+reads. Until then every declaration instantiated from such a holder, or
+from one of its contexts up to its class or namespace (the function
+of a local, a lambda's closure type), fails closed: its operand unit is
+indeterminate for `kiln/placeholder-constraint-spec-rows`
+(`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
+R27).
+
+Kiln records no specialisation's row either for a dependent name in a
+template-head (a non-type parameter's type, its placeholder's
+type-constraint: `template <class T, C<typename T::X> auto V>`,
+`template <class T, decltype(mk(T{})) *P>`) or in a deduction guide's
+explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
+round 7, the sixth review's WA-1). A holder with such an entry,
+`DEPENDENT` and with no row, within one of its own template-heads
+(`<` through `>`: the head of the template it is the pattern of, of
+the template it is, or of the partial specialisation it is) or, for a
+deduction guide, before its name, is a gap holder whether or not a
+placeholder deduced its type. Every declaration instantiated from it
+fails closed as above, for `kiln/template-head-spec-rows`; an alias
+template, which has no instances, fails closed in its own operand
+unit, where the rows of its uses are written
+(`tests/indeterminate/_/operands-template-head-*`, its cause
+`tests/differ/_/operands-template-head-cause`, the control
+`tests/differ/_/operands-template-head-not-dependent-control`;
+pitfall R29). Kiln's K1 (rows for these entries) closes it. A unit
+that is a gap of both kinds takes the placeholder's cause.
+
+**Conservation.** Every entry that takes part is decided by its
+unit's end (or its part's). After the walk, an entry no unit decided
+(its unit was never written, or it is a specialisation's own row
+deferred to a `definition` unit that was never written: the unit has a
+definition, so the name is in no unit) is counted
+(`digest.operands.names.unclaimed`) and makes `<order>`'s operand unit
+indeterminate (`operands/unclaimed-name`); an entry deferred to another
+part never written is counted apart (`digest.operands.names.undemanded`)
+and is no cause. `unclaimed` is 0 on both sides of every fixture of
+the digest's tests (§13 item 9).
+
+**Named limits that fail closed:** `kiln/written-refs-not-recorded`
+(the table is off or not whole: `<order>`'s operand unit);
+`kiln/placeholder-constraint-spec-rows` and
+`kiln/template-head-spec-rows` (above);
+`operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
+read from a module image); `kiln/bit-int-width` (a pattern's
+`_BitInt(e)`, whose width Kiln keeps as a profile); `operands/splice`;
+`operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
+(a site-9 entry naming a local the unit's numbering never met, which
+is not self-contained). A local no numbering met is declared in an
+expression no stream walks; it is **self-contained**, and its entry is
+neither written nor refused (counted in
+`digest.operands.names.self_contained`; WP-156 fix round 4, ruling 3),
+when it is declared in a lambda-expression
+(the innermost closure among it and its contexts) and the entry's
+holder is that closure or inside it, is inside the closure's owner
+(`Ast::closure_owner`, when that is no namespace), or is a context of
+the closure that is no namespace (a specialisation's own row is held by
+its specialisation or member; the instantiated closure of a default
+argument or a member's bound is inside it). A name of a closure's
+entity is inside the lambda-expression, is its call (`[]{ ... }()`),
+or reaches it through an object of a type the closure declares, whose
+write is indeterminate wherever no numbering met it. The names inside
+such an expression that bind outside it are entries as any other. What
+stays refused is a local of an unwalked expression that is no lambda
+(a GNU statement expression, which its
+unit's spelling refuses first: `tests/indeterminate/_/operands-unwalked-local-statement-expression`),
+and a lambda's local named from a holder none of these is. A
+parameter, a requires-expression's among them, is no such local: an
+operand writes it by its depth and index (S6;
+`tests/equal/_/operands-requires-param-bound`).
+
+**Named limits that stay `equal`**, each with a pinned pair
+(`tests/equal/_/limit-operands-*`): a type name alone in an operand
+Kiln does not keep, in a slot no trigger names (the class is closed
+by Kiln, KT1 2.8); a type name alone in an array bound that no
+specialisation substituted (§2.3; a name in a bound's expression is
+unmet and written, a dependent one by its specialisation's own row; a
+type name in a pack index is no longer a limit since WP-156 fix round
+6: a dependent one is its specialisation's own row, written whatever
+its slot, `tests/differ/_/operands-pack-index-type-name`, and another is
+the pattern's, `operands-pack-index-type-name-not-dependent`); a member
+template name after `.template` in an expression no stream walks. A
+concept-id or a deduced class template name alone in a bound is no
+such limit: both are joined (WP-156 fix round 4, ruling 2;
+`tests/differ/_/operands-concept-*`, `operands-ctad-bound`).
+
+**The template-keyed swap** (WP-156 fix round 5, the fifth review's
+note), a named limit that stays `equal` with no pinned pair: the rows of
+an alias template, a concept and a default template argument are keyed
+by the template, concept or declaration itself (Kiln keeps no
+specialisation for them), so its unit writes them as one set per
+pattern entry, each entity once. Two specialisations that exchange what
+a name binds (`D<X>` binding `f` and `D<Y>` binding `g` on one side,
+the other way round on the other) write the same set: the exchange is
+invisible to the template's unit. Each specialisation that has a unit
+of its own (a class's `D<X>`) still writes what its own streams hold.
+Closing it needs Kiln to key such a row by the specialisation's
+arguments (a KT1 item when a transform needs it).
+
+**`noexcept` of a specialisation** (a function whose exception
+specification can be deferred, `digest-kinds.md` §11.2): its operand
+belongs to the operand unit of its resolved unit `exception_spec` only,
+never to the specialisation's own, so a use that resolves the
+specification changes no unit both images have.
+
+**A member template of a class made by instantiation.** Its partly
+substituted signature is in its own key, so a name that moved in it
+would give a unit on each side only. The class's lists write the keys
+of its member templates that are derived units, sorted
+(`digest-kinds.md` §5.5 `members-other`): for a class whose definition
+is its resolved unit `definition` (§2.2), that unit.
+
+**Comparing.** An operand unit is compared as any derived unit: on both
+sides, unequal is a `derived_changed` finding of the operand unit (the
+report shows each side's operands). Its unit's flags have bit 2 set
+(§11). On one side only, with a parent both images have, it is a
+finding too, `derived_changed` of the operand unit (`spec/verify.md` §4
+step 3, WP-156 fix round 5): every binding of a name in an operand to
+an entity that is not built in is written, so a change of binding always
+leaves a unit on at least one side. On one side only with its parent on
+the same side only, it goes with its parent. Replacing an operand with
+its value, and removing a redeclaration that wrote one, are therefore
+refused (`verify.md` §4 step 3's named limit).
+
+The counters are in §12; the key in `digest-kinds.md` §3.1 and §3.2;
+the sites as a class in `digest-kinds.md` §11.11.
 
 ## 3. Keys
 
@@ -1361,6 +1760,167 @@ object is unspecified by the language and is not digested.
   fact is found in every specialisation the translation unit
   instantiates, and in no other.
 
+### 8.1 Relaxed pair digest (`stream'`, `list'`, `RelaxedUnit`)
+
+When a walk is given `Relax` (only in the verify job's step-1 post-image walk
+and step-4 pre-image walk when the declaration contains a namespace rule, and
+in tests; never in the map phase, `slip parse`, `records`, or `query`), it
+computes a second, relaxed digest alongside the strict unit digest without
+changing a single byte of any strict digest, key, names digest, memo, counter
+(other than non-zero `digest.relax.*`), or cause (WP-187).
+
+**Recording inputs and fail-closed causes.** With `Relax`, both step-1 and
+step-4 parses enable Kiln's written-reference table (with pattern nodes and
+per-specialisation rows) and preprocessing record (`PpRecord`). Each missing
+input fails closed with a named cause and increments `digest.relax.no_tables`:
+
+| Cause | Absent input | Effect |
+|---|---|---|
+| `relax/no-written-refs` | written-reference table off or has `unrecorded` sources | no set site admitted (every set candidate gets byte `0`) |
+| `relax/no-pattern-nodes` | pattern-node table absent | no set site admitted |
+| `relax/no-spec-rows` | per-specialisation row table absent | no set site admitted |
+| `relax/no-pp-record` | preprocessing record absent | no string site admitted (every string candidate gets byte `0`) |
+
+**Candidates.** A **candidate** is a position in a unit's stream or fact list
+fixed by node kind alone:
+
+- **(S) Set candidates**:
+  1. `UnresolvedLookupExpr.b` (the found-set `ref*sorted` payload);
+  2. `TemplateTables.oper_lookups` (`by_expr` `ref*sorted` payload immediately
+     after its `opt` presence byte);
+  3. `Fact::Found` and `Fact::Oper` entries in the unit's own fact list
+     (`digest-kinds.md` §4.4 rule 6).
+- **(L) String candidates**:
+  4. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
+     and `string` value; §9).
+
+A candidate counts **only** when its bytes go directly into the unit's own
+stream hashed by `finish(UNIT_TAG)` (full walk, `in_key == 0`,
+`type_nesting == 0`, `spelling_off == 0`, no active profile frame, not
+numbering, `dropped == 0`, not detached, not probing, matching stream identity)
+or it is a `Found` or `Oper` entry of the unit's own fact list. Nested streams
+(type digests, keys, discriminators, constant digests, profile frames,
+candidate streams, sorted sub-streams) never emit site bytes.
+
+**`stream'`, `list'`, and `RelaxedUnit`.** `stream'` is the unit's strict
+stream before the fact list, and `list'` is the unit's fact list, with **one
+site byte immediately before every candidate's payload**:
+
+- `0`: not a site; the strict payload follows unchanged;
+- `1`: a set site (valid only at `(S)` candidates); nothing follows;
+- `2`: a string site (valid only at `(L)` candidates); the marked content
+  follows (`tag StringKind`, element `type` digest without array bound,
+  `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
+  `uv 1, bytes` for a marked run).
+
+`list'` is written when the strict fact list is due **or** at least one
+`Found`/`Oper` entry is a site; otherwise `list'` is empty.
+
+```
+lp(x)      = uv(len(x)), x
+relaxed(U) = H("slip.relaxed.v1",       lp(stream') ‖ lp(list') ‖ lp(sel))
+frame(U)   = H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))
+payload    = H("slip.relaxed.payload.v1", strict_payload_bytes)
+```
+
+`sel` encodes the per-set-site selection rows: `uv set_site_count`, then per
+set site in order `uv row_count` followed by `row_count` sorted, deduplicated
+length-prefixed rows. A determinate unit (`cause == None`, after collisions
+and taints) with at least one site produces a `RelaxedUnit { class, key,
+digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
+order), returned for the groups the walk gives detail for. In WP-187's
+production configuration the site predicate is `false` for every node, so no
+`RelaxedUnit` is emitted and no verdict changes.
+
+**Proof that the relaxed encoding is one-to-one (node kind by node kind).**
+We show that equal `relaxed(U)` digests imply (up to BLAKE3 collision
+resistance) identical digested trees outside the sites, with sites at the exact
+same candidates and of the exact same kinds, and equal `sel`:
+
+1. **Top-level framing (`relaxed` and `frame`).** Every part of `relaxed(U)`
+   (`stream'`, `list'`, `sel`) and `frame(U)` (`stream'`, `list'`) is
+   individually length-prefixed with `uv(len)`. Moving bytes across a boundary
+   between `stream'`, `list'`, and `sel` changes the encoded lengths, so equal
+   `relaxed(U)` implies byte-equal `stream'`, byte-equal `list'`, and
+   byte-equal `sel`.
+2. **Strict prefix-free base.** Every wire primitive (`uv`, `sv`, `bool`,
+   `bytes`, `digest`, `count`, `opt`, `tag`, `flags`, `name`, `ref`) is
+   self-delimiting (`model.md` §2, `digest-kinds.md` §1.3). Every declaration
+   (`DeclKind`), statement (`StmtKind`), expression (`ExprKind`), attribute,
+   and table row is emitted in fixed table order. Back-references emit
+   `tag BACKREF, uv count` (`walk_row::BACKREF`, disjoint from every `ExprKind`
+   and `StmtKind` tag) and stop immediately, so a back-referenced node never
+   introduces a candidate.
+3. **Every non-candidate node kind.** For every `DeclKind`, every `StmtKind`,
+   and every `ExprKind` other than `UnresolvedLookupExpr` and `StringLiteral`
+   (including `PredefinedExpr`, `DeclRefExpr`, `MemberExpr`, casts, operators,
+   literals, calls, dependent names, and lambdas), the node's own rows in
+   `stream'` are byte-for-byte identical to the strict stream and are uniquely
+   decoded in fixed table order. Every child expression or statement is
+   recursively decoded in the same deterministic order.
+4. **`UnresolvedLookupExpr` (candidate S1).** After `tag UnresolvedLookupExpr`,
+   the strict common rows (`value_category`, `object_kind`, `deps`, `ty`),
+   `aux` (`bool` ADL), and `a` (`name`), the decoder deterministically reads
+   one site byte `b`:
+   - `b == 0`: decodes strict `ref*sorted` (`uv count`, then `count`
+     self-delimiting `ref` values);
+   - `b == 1`: decodes zero payload bytes.
+   No other byte is emitted. Because the site byte is **always** present, a
+   strict set's leading `count` (`0` or `1`) can never be read as a site byte.
+   `ColdExprData` and `templ::expr_maps` follow deterministically.
+5. **Expression `TemplateTables.oper_lookups` (candidate S2).** At the end of
+   every non-back-referenced expression, `templ::expr_maps` writes `expr_targs`
+   (`opt` + args), `expr_nns` (`opt` + nns), then `oper_lookups` presence bit
+   `p: bool`:
+   - `p == false`: no candidate follows; `size_of_pack_origin` begins at once.
+   - `p == true`: the decoder deterministically reads one site byte `b`: `0`
+     followed by strict `ref*sorted`, or `1` followed by zero payload bytes;
+     then `size_of_pack_origin` and remaining `expr_maps` rows follow.
+6. **`StringLiteral` (candidate L1).** After `tag StringLiteral` and the prefix
+   common rows (`value_category`, `object_kind`, `deps`), the decoder
+   deterministically reads one site byte `b`:
+   - `b == 0`: decodes the strict literal payload: `ty` (32-byte type digest),
+     `aux` (`tag StringKind`), `a` (`string` = length-prefixed `bytes` +
+     `tag StringEncoding`);
+   - `b == 2`: decodes the self-delimiting marked content: `tag StringKind`,
+     element `type` (32-byte digest), `uv count`, then `count` parts each
+     `uv 0, bytes` or `uv 1, bytes`.
+   Then `ColdExprData` and `templ::expr_maps` follow deterministically.
+7. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
+   unit has no relaxed fact list. Otherwise `list'` begins with `uv count`
+   (`count >= 1`), and each entry begins with its `uv` kind tag:
+   - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
+     site byte `b` (`0` + strict `ref*sorted`, or `1` + zero payload bytes);
+   - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`:
+     followed by their exact self-delimiting strict payloads unchanged.
+8. **Nested streams and grammar-determined states excluded.**
+   - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),
+     constant digest, candidate stream, sorted sub-stream, `dropped`, or `probe`
+     walk writes into a distinct `Stream` (different stream id from the unit's
+     own stream), so it emits no site byte; the outer `stream'` sees only its
+     fixed-size digest or strict bytes.
+   - **Same-stream states determined by grammar position.** `spelling_off`,
+     `profile` (`unit.expr.profile.is_some()`), and `numbering`
+     (`local::numbering_mode`) can suppress site bytes while writing into the
+     same stream. This is sound because each of these states is uniquely
+     determined by grammar position in the stream: `spelling_off` and `profile`
+     are entered and exited only at fixed, tagged profile-expression productions
+     (`expr_dep::profile_expr`), so the decoder knows from enclosing grammar
+     position alone that strict bytes with no site byte appear throughout that
+     sub-production; and `numbering` runs only during the `local::number_all`
+     pre-pass (before any kept unit stream is opened), never inside a kept unit
+     stream. Hence at every byte offset of `stream'` the decoder knows
+     deterministically whether a candidate carries a site byte or raw strict
+     bytes.
+9. **Conclusion and strict-equality corollary.** By structural induction over
+   the prefix-free decode above, two determinate units with equal `stream'` and
+   `list'` have identical trees, types, references, and values at every
+   non-site position, with sites at the exact same candidates and of the same
+   kinds. If in addition every site has equal strict `payload` digests, the
+   strict streams and fact lists are byte-identical (up to BLAKE3 collision
+   resistance), so the strict unit digests cannot differ (`verify.md` §4 step
+   2r treats that contradiction as a `CompareError`).
+
 ## 9. Values that come from names and positions
 
 `__func__`, `__PRETTY_FUNCTION__` and the fields of `std::source_location`
@@ -1602,6 +2162,13 @@ The names digest is never part of a unit's digest, a group's or `tu`:
 no unit digest changes by it. Its mutations and the cases that pin each
 decision are in `spec/landed/verify/WP-112.md`.
 
+**Stringised literal candidate (`Relax`).** Under `Relax` (§8.1), every
+`StringLiteral` written into a unit's own stream is an `(L)` candidate spanning
+its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte `0`
+keeps the strict payload; byte `2` replaces it with marked content carrying the
+literal's `StringKind`, element type without array bound, part count, and
+length-prefixed unmarked stretches (`uv 0`) and marked runs (`uv 1`).
+
 ## 10. Indeterminate units
 
 A unit is **indeterminate** when its digest cannot be trusted to mean what
@@ -1715,7 +2282,8 @@ GroupSum    := class, file, count, indeterminate, digest
 GroupClass  := declared = 0 | derived = 1 | tu = 2
 
 Unit        := key: digest, digest: digest, flags: uv      flags bit 0: indeterminate; bit 1: emitted
-                                                             unreferenced (WP-155, below); other bits must be 0
+                                                             unreferenced (WP-155, below); bit 2: operand
+                                                             unit (WP-156, below); other bits must be 0
 ```
 
 For a determinate group `(class, file)` with non-empty alternates `alts`,
@@ -1804,6 +2372,22 @@ WP-173 (the Kiln pin `040bc36bf`) adds two rows, `ColdDeclData`
 and no existing determinate unit's stream, key or tag changes
 (`spec/landed/digest-kinds/WP-173.md`). `scheme` stays 3 (confirmed by
 the supervisor at the merge).
+WP-156 (§2.4, operand units) adds units (an operand unit, a key of a
+new kind under its parent) and changes existing streams in one place:
+an instantiated class's lists name its member templates that are
+derived units (`digest-kinds.md` §5.5 `members-other`), so the
+definition streams of such classes change (B3). It closes wrong
+equals: a name in an operand that only a type or a value holds bound
+otherwise and every unit compared equal (pitfalls N47, N48). Its fix
+round 5 adds flag bit 2, **operand unit**, set on every unit of key kind
+`Operands` (a function of the key, so no comparison of equal keys can
+differ by it): `spec/verify.md` §4 step 3 reads it to tell a one-sided
+operand unit, a finding unless its parent is on the same side only,
+from any other one-sided derived unit. Unlike bit 1, it is in the group
+digest (`group_digest` drops bit 1 only), so the group digests of every
+group that holds an operand unit change; no unit digest changes. No
+baseline of scheme 3 is recorded since WP-163, so it shares the
+number 3. The supervisor confirms that at the merge.
 
 WP-144 (`Declared.existing` and `Declared.existing_local`, §3.4) adds
 `existing: &'a [Digest]` and `existing_local: &'a [ExistingLocal]` to
@@ -1817,6 +2401,15 @@ under no rule, and with both lists empty no byte changes. The separate
 `ns_refs.rs` per-inclusion alignment (`:563` and `:580`) only moves a
 whole reading toward a part or routes through the dependency view (zero
 existing fixtures changed from a difference to equal).
+
+WP-207 writes a sorted virtual-overrides list into every class's
+definition (`RecordData` after `bases`, and the empty form in the own
+unit of a class in the definition class, `digest-kinds.md` §5.5, §11.9).
+It changes the streams of classes and instantiated classes' `<definition>`
+units, closing wrong equals where an instantiated class's virtual member
+changes whether or what it overrides through a one-sided derived member
+(WA-2). No baseline of scheme 3 is recorded since WP-156, so it shares
+the number 3. The supervisor confirms that at the merge.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -2001,7 +2594,21 @@ comparison of unit sets (`verify.md`).
 | `digest.bytes` | bytes of unit, type and key streams hashed |
 | `digest.indeterminate.<cause>` | indeterminate keys whose first cause is of this kind: `error`, `unsupported`, `unaccounted`, `collision`, `undeclared_local`, `visibility_by_use`, and `pending` while the walk has areas not yet written. Present only when not 0 |
 | `digest.indeterminate.pending.<area>` | of the `pending` ones, by area. Goes with `Cause::Pending` |
+| `digest.operands.units` | operand units (§2.4, WP-156). Present only when not 0, as each `digest.operands` counter |
+| `digest.operands.site.<n>` | written operands of site `n` (1, 2, 4, 6, 8; §2.4), nested ones included; site 9, the written names no stream walked (§2.4 site 9) |
+| `digest.operands.unreferenced` | operands of sites 1, 2, 4 and 6 not written because their walk wrote no reference (§2.4 "What is written") |
+| `digest.operands.dependent` | instantiation-dependent operands, not written |
+| `digest.operands.deduced` | variables declared with a placeholder, whose type is not read (§2.4) |
+| `digest.operands.unkept` | entries that are indeterminate for a named cause (site 0: §2.4 "Named limits that fail closed") |
+| `digest.operands.names.unclaimed` | written-reference entries that take part and that no unit decided (§2.4 "Conservation"); always written, 0 on every fixture of the digest's tests; not 0 makes `<order>`'s operand unit indeterminate (`operands/unclaimed-name`) |
+| `digest.operands.names.undemanded` | entries deferred to a part that was never written (§2.4 "Conservation"), no cause |
+| `digest.operands.names.spec` | site-9 entries that are a specialisation's own rows (Kiln §18.9; §2.4 "A specialisation's own rows"), whatever the reason they are written |
+| `digest.operands.names.self_contained` | site-9 entries not written because their entity is a local declared in the same unwalked expression (§2.4 "Named limits that fail closed") |
+| `digest.operands.names.unmet`, `digest.operands.names.trigger.<t>` | site-9 entries by why they are written: a name a join takes that no stream met (L3), or a name a trigger covers (`t1`, `t1b`, `t2`, `t3`, `t4`, `t5`; `<order>`'s are `t1`); `digest.operands.names.unjoined` and `unjoined.<role>.<holder>`: a specialisation's own row no join takes and no trigger covers (WP-156 fix round 6) |
+| `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
+| `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
+| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187): set sites admitted, string sites admitted, candidates refused by the site predicate, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the
@@ -2083,6 +2690,26 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
+
+8. **Operand sites** (WP-156). The operand sites are a class of their
+   own (`digest-kinds.md` §11.11), listed by name: what a written type
+   holds as an expression. Each holder of §2.4 and each site is a
+   pair test of `crates/slip_digest/tests/differ/_/operands-*` (the name
+   moves, the operand unit differs) and a mutation of the package's
+   handback (the holder skipped, the test fails); a holder that a new
+   Kiln type adds is a row of §11.11 before the walk reads it.
+9. **Every written name is accounted for** (WP-156 fix round 3). The
+   counter `digest.operands.names.unclaimed` (§2.4 "Conservation",
+   §12) is 0 for both sides of every fixture the digest's tests parse
+   (`tests/common`): an entry of Kiln's written-reference table that
+   takes part is met by a stream, deferred to a part, or written at
+   site 9, so a holder the walk does not read costs a duplicate-free
+   entry, not a wrong answer. A unit test
+   (`operands::ledger::tests::sweep_counts_what_no_unit_decided`) shows
+   that the sweep counts what no unit decided. Layer S's census
+   (`operands::census::SLOTS`) gives every stored written type of
+   Kiln's role tables and schema descriptors a row, and its test holds
+   the two together.
 
 ## 14. What the tests must show
 

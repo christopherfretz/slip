@@ -22,3 +22,4 @@ residue: dependent 0, not_compiled 0, not_planned 0; mentions 0
 result <id>
 state not_verified
 finding changed u(): 1 observer(s), first a.cpp: a.cpp:6:18
+finding derived_changed template <class> requires requires (T t) { t.g(); } int pick(type-parameter-0-0)::<operands>: 1 observer(s), first a.cpp: a.cpp:5:5

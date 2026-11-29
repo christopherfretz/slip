@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::declared::{Declared, Token};
-use slip_model::edits::Piece;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::keys::{Rule, RuleTable};
 use slip_model::landings;
@@ -90,8 +89,7 @@ pub fn declared(set: &EditSet, ownership: &Ownership) -> Result<Option<Declared>
     let table = RuleTable::new(rules.into_iter().collect()).map_err(|e| e.to_string())?;
     let changed: BTreeSet<_> = set.changed.iter().filter(|c| c.in_force).map(|c| c.key).collect();
     let files = (!table.is_empty()).then(|| ownership.clone());
-    let has_dependent =
-        set.edits.iter().any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Dependent { .. })));
+    let has_dependent = landings::has_dependent(set);
     let tokens = if has_dependent {
         landings::dependent_landings(set)
             .map_err(|e| e.to_string())?

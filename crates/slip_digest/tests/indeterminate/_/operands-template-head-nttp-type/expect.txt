@@ -1,0 +1,2 @@
+# WP-156 fix round 7 (WA-1): the instance's operand unit fails closed on both sides (`unsupported kiln/template-head-spec-rows`).
+indeterminate nz<n::S, 0>()::<operands>
