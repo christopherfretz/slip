@@ -15,7 +15,7 @@
 //! limits are a parameter ([`Timing`]) rather than a test-only variable.
 //! Left out: the cargo-step `SIGTERM` grace.
 //!
-//! On the first `SIGINT` or `SIGTERM` the cleanup thread: kills every live
+//! On the first `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT` the cleanup thread: kills every live
 //! child's group and waits for them to be reaped (at most [`Timing::reap`],
 //! [`crate::process::kill_live_children`]); returns every pool token
 //! ([`crate::jobserver::release_all`]); runs the caller's callback (a panic
@@ -68,7 +68,8 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 /// The limits in force, for [`exit_interrupted`].
 static TIMING: Mutex<Option<Timing>> = Mutex::new(None);
 
-/// The interrupting signal, once `SIGINT` or `SIGTERM` has arrived.
+/// The interrupting signal, once `SIGINT`, `SIGTERM`, `SIGHUP`, or `SIGQUIT`
+/// has arrived.
 pub fn interrupted() -> Option<i32> {
     match INTERRUPTED.load(Ordering::SeqCst) {
         0 => None,
@@ -81,12 +82,12 @@ pub fn install(on_cleanup: Box<dyn FnOnce() + Send>) -> bool {
     install_with(on_cleanup, Timing::default())
 }
 
-/// Starts catching `SIGINT` and `SIGTERM` (§7). `on_cleanup` is the
-/// caller's part of the cleanup (removing `tmp/` files and the store lock,
-/// writing the run record); it runs after the children are reaped and the
-/// tokens returned. Idempotent: only the first call installs anything, and
-/// later calls drop their callback and return `false`. Also `false` if the
-/// signals cannot be caught (a warning is printed).
+/// Starts catching `SIGINT`, `SIGTERM`, `SIGHUP`, and `SIGQUIT` (§7).
+/// `on_cleanup` is the caller's part of the cleanup (removing `tmp/` files and
+/// the store lock, writing the run record); it runs after the children are
+/// reaped and the tokens returned. Idempotent: only the first call installs
+/// anything, and later calls drop their callback and return `false`. Also
+/// `false` if the signals cannot be caught (a warning is printed).
 pub fn install_with(on_cleanup: Box<dyn FnOnce() + Send>, timing: Timing) -> bool {
     if INSTALLED.swap(true, Ordering::SeqCst) {
         return false;
@@ -102,13 +103,14 @@ fn timing() -> Timing {
 
 #[cfg(unix)]
 fn start(on_cleanup: Box<dyn FnOnce() + Send>, timing: Timing) -> bool {
-    use signal_hook::consts::{SIGINT, SIGTERM};
-    let mut signals = match signal_hook::iterator::Signals::new([SIGINT, SIGTERM]) {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let mut signals = match signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP, SIGQUIT])
+    {
         Ok(s) => s,
         Err(e) => {
             say(format_args!(
-                "slip: warning: cannot catch SIGINT/SIGTERM ({e}); an interrupted run will \
-                 neither kill its children nor return its jobserver tokens"
+                "slip: warning: cannot catch SIGINT/SIGTERM/SIGHUP/SIGQUIT ({e}); an interrupted \
+                 run will neither kill its children nor return its jobserver tokens"
             ));
             return false;
         }
