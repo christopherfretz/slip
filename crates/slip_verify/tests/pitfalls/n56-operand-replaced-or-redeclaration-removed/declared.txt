@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+created acme::<using legacy::make>
+created acme::<shadow legacy::make(int)>

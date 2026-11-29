@@ -1,0 +1,4 @@
+struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct h { int m; }; }; }
+template <class T> struct M { int a[sizeof(typename T::h)]; };
+M<n::S> m;
