@@ -1,0 +1,571 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 10.84s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+skipped (pending): differ/DeclFlags/0-injected
+skipped (pending): differ/DeclNode/LifetimeExtendedTemporary.data
+skipped (pending): differ/DeclNode/flags
+skipped (pending): differ/ExcSpec/DependentNoexcept.0
+skipped (pending): differ/ExprNode/ConstantExpr.b
+skipped (pending): differ/ExprNode/FloatingLiteral.a
+skipped (pending): differ/ExprNode/IntegerLiteral.a-wide
+skipped (pending): differ/ExprNode/StringLiteral.a
+skipped (pending): differ/FieldData/flags-no-unique-address
+skipped (pending): differ/NoexceptValue/Dependent.0
+skipped (pending): differ/Owner/unit
+skipped (pending): differ/TemplateTables/pack_index_origin
+skipped (pending): differ/TemplateTables/pseudo_dtor_first-type
+skipped (pending): differ/TemplateTables/pseudo_dtor_name
+skipped (pending): differ/UnitInfo/imports
+skipped (pending): differ/UnitKind/Header
+skipped (pending): differ/UnitKind/Implementation
+skipped (pending): differ/_/decltype-pseudo-dtor-name
+skipped (pending): differ/_/decltype-pseudo-dtor-param
+skipped (pending): differ/_/dtor-noexcept
+skipped (pending): differ/_/friend-redeclares-member-of-instantiation
+skipped (pending): differ/_/mem-initializer-base-in-template
+skipped (pending): differ/_/mem-initializer-in-template
+skipped (pending): differ/_/mem-initializer-operand-in-template
+skipped (pending): differ/_/module-explicit-def-across-units
+skipped (pending): differ/_/module-import-added
+skipped (pending): differ/_/module-imported-unit-as-main
+skipped (pending): differ/_/name-value-cost-plain-added-earlier
+skipped (pending): differ/_/name-value-local-lambda-pretty-respelled
+skipped (pending): differ/_/name-value-template-lambda-pretty-respelled
+skipped (pending): differ/_/param-attr-nested-declarator
+skipped (pending): differ/_/spelling-prefix-array-bound
+skipped (pending): differ/_/value-pointer-to-union-members
+differ: 2932 run, 33 skipped, 83 failed
+
+thread 'differ' (13033) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+83 of 2932 failed:
+differ/_/zz_n01_generic_assoc: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(_Generic(t, U<T>: 1, default: 2.)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(_Generic(t, U<T>: 1, default: 2.)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(_Generic(t, T: 1, default: 2.)) g(type-parameter-0-0)")]
+
+differ/_/zz_n02_generic_type_ctrl: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(_Generic(U<T>, int: 1, default: 2.)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(_Generic(T, int: 1, default: 2.)) g(type-parameter-0-0)")]
+
+differ/_/zz_n03_choose: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(__builtin_choose_expr(1, (U<T> *)0, 0)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(__builtin_choose_expr(1, (T *)0, 0)) g(type-parameter-0-0)")]
+
+differ/_/zz_n04_stmtexpr_body: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unsupported operands/dependent-body)
+side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_n05_bitint_sig: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(U<T>, int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(U<T>, int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+
+differ/_/zz_n06_bitint_body: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unsupported kiln/bit-int-width)
+side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_n07_bitint_direct: side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+
+differ/_/zz_n08_concept_requires: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> requires C<U<T>> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> requires C<T> void g(type-parameter-0-0)")]
+
+differ/_/zz_n09_concept_noexcept: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+
+differ/_/zz_n10_trait_noexcept: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+
+differ/_/zz_n11_explicit_bool: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> S::S(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("S::S")]
+seen but not expected: [Changed("template <class> S::S(type-parameter-0-0)")]
+
+differ/_/zz_n12_nttp_default: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, int> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class, int> int g(type-parameter-0-0)")]
+
+differ/_/zz_n13_concept_body: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_n14_concept_bitint: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<_BitInt(8 + C<T>)>(1)) g(type-parameter-0-0)::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(static_cast<_BitInt(8 + C<T>)>(1)) g(type-parameter-0-0)")]
+
+differ/_/zz_n15_instdep_nondep_decltype: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype((void)static_cast<U<T> &>(t) , 0) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype((void)static_cast<U<T> &>(t) , 0) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype((void)static_cast<T &>(t) , 0) g(type-parameter-0-0)")]
+
+differ/_/zz_n18_friend_targs: side A: indeterminate S::<friend void (int)>::<operands> (unaccounted spelling/friend-name)
+side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate S::<friend void (int)> (unaccounted spelling/friend-name)
+side A: indeterminate S (unaccounted spelling/friend-name)
+side B: indeterminate S::<friend void (int)>::<operands> (unaccounted spelling/friend-name)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S::<friend void (int)> (unaccounted spelling/friend-name)
+side B: indeterminate S (unaccounted spelling/friend-name)
+expected but not seen: [Changed("S")]
+seen but not expected: []
+
+differ/_/zz_n20_base_spec: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate S (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_n25_atomic_nondep: side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_n26_atomic_dep: side B: indeterminate S::m (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_n27_addrspace_nondep: side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_n28_partial_redecl: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_n29_type_constraint: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, C<U<T>>> void g(type-parameter-0-0, type-parameter-0-1) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class, C<T>> void g(type-parameter-0-0, type-parameter-0-1)")]
+
+differ/_/zz_n30_trailing_requires: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0) requires C<U<T>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0) requires C<T>")]
+
+differ/_/zz_n31_nttp_type: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, type-parameter-0-0 *> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class, type-parameter-0-0 *> void g(type-parameter-0-0)")]
+
+differ/_/zz_n32_redecl_poisoned_second: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)")]
+
+differ/_/zz_n33_redecl_param_second: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(W<type-parameter-0-0>) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(W<type-parameter-0-0>)")]
+
+differ/_/zz_o3_pos1: side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g1")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g1(type-parameter-0-0)"), Changed("template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0)"), Changed("template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0)")]
+
+differ/_/zz_o3_pos2: side B: indeterminate template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g2")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0)")]
+
+differ/_/zz_o3_pos3: side B: indeterminate template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g3")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0)")]
+
+differ/_/zz_o4_poison_both_first: side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g4(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g4(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g4(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g4(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g3")]
+seen but not expected: [Added("template <class> decltype(static_cast<T>(t) + 1) g3(type-parameter-0-0)"), Removed("template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)")]
+
+differ/_/zz_o5_body_after_sig: side B: indeterminate template <class> auto g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> auto g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> auto g(type-parameter-0-0)")]
+
+differ/_/zz_o6_include_order_sugar_second: side A: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+expected but not seen: [Changed("g1")]
+seen but not expected: [Changed("template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))"), Changed("template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))")]
+
+differ/_/zz_o7_include_order_sugar_first: side A: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side A: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g1")]
+seen but not expected: [Changed("template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))"), Changed("template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+
+differ/_/zz_o8_decl_order_noexcept_bitint: side A: indeterminate G::m::<operands> (unsupported kiln/bit-int-width)
+side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))::<operands> (unsupported kiln/bit-int-width)
+side B: indeterminate G::m::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate G::m (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("G::m"), Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+
+differ/_/zz_p02_ccast_unqual_after: side B: indeterminate template <class> decltype((T)t) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype((T)t) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype((T)t) g(type-parameter-0-0)")]
+
+differ/_/zz_p03_new_ctad: expected but not seen: [Changed("g")]
+seen but not expected: [Added("template <class> decltype(...) g(type-parameter-0-0)"), Removed("template <class> decltype(...) g(type-parameter-0-0)")]
+
+differ/_/zz_p10_unqual_sizeof_ccast_after: side B: indeterminate template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)")]
+
+differ/_/zz_p11_fcast_alias_unqual: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(U<T>(t)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(U<T>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(T(t)) g(type-parameter-0-0)")]
+
+differ/_/zz_p12_new_ctad_after: expected but not seen: [Changed("g")]
+seen but not expected: [Added("template <class> decltype(...) g(type-parameter-0-0)"), Removed("template <class> decltype(...) g(type-parameter-0-0)")]
+
+differ/_/zz_p13_scast_unqual_alone: side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)")]
+
+differ/_/zz_p16_unqual_ptr: expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_p17_partial_spec_unqual: side B: indeterminate X<type-parameter-0-0, type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: [Changed("X<type-parameter-0-0, type-parameter-0-0>"), Changed("X<type-parameter-0-0, type-parameter-0-0>::v")]
+
+differ/_/zz_p20_partial_spec_unqual_alias: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate X<type-parameter-0-0, type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("X")]
+seen but not expected: [Changed("X<type-parameter-0-0, type-parameter-0-0>"), Changed("X<type-parameter-0-0, type-parameter-0-0>::v")]
+
+differ/_/zz_p21_body_targ_unqual: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_p22_sig_targ_unqual_profile: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(h<U<T>>(t)) g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(h<U<T>>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(h<T>(t)) g(type-parameter-0-0)")]
+
+differ/_/zz_p27_body_targ_inst: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("g<const int>(int)"), Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_q1_cast_written_ref: side A: indeterminate R (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate R (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T) &>(t)) g(type-parameter-0-0 &)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> decltype(static_cast<typeof_unqual(T) &>(t)) g(type-parameter-0-0 &) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> decltype(static_cast<T &>(t)) g(type-parameter-0-0 &)")]
+
+differ/_/zz_q2_dependent_name: side B: indeterminate template <class> void g(type-parameter-0-0, typename type-parameter-0-0::type *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0, typename type-parameter-0-0::type *)")]
+
+differ/_/zz_q3_pack: side A: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate U (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class...> void g(type-parameter-0-0 *...) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class...> void g(type-parameter-0-0 *...)")]
+
+differ/_/zz_q4_decltype: side B: indeterminate template <class> void g(type-parameter-0-0 &, decltype(t) *) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0 &, decltype(t) *)::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0 &, decltype(t) *)")]
+
+differ/_/zz_q5_dts: side B: indeterminate template <class> void g(type-parameter-0-0, typename type-parameter-0-0::template X<int> *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0, typename type-parameter-0-0::template X<int> *)")]
+
+differ/_/zz_r01_k1_explicit_spec_class: expected but not seen: [Changed("use")]
+seen but not expected: []
+
+differ/_/zz_r02_k1_explicit_spec_var: side B: indeterminate vt<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate vt<_Atomic(int)>::<value> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate <order> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("<order>"), Changed("vt<_Atomic(int)>")]
+
+differ/_/zz_r03_k1_explicit_spec_fn: side B: indeterminate f<_Atomic(int)>() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("use")]
+seen but not expected: [Changed("f<_Atomic(int)>()")]
+
+differ/_/zz_r04_k1_explicit_inst_class: expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_r05_k1_alignas_type_class: side B: indeterminate SA (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_r06_k1_alignas_type_member: side B: indeterminate SM::c (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("SM")]
+seen but not expected: [Changed("SM::c")]
+
+differ/_/zz_r07_k1_noexcept_nondep: side B: indeterminate nx()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate nx() (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_r08_k1_explicit_bool_nondep: side B: indeterminate E::E(int) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("E")]
+seen but not expected: [Changed("E::E(int)")]
+
+differ/_/zz_r09_k1_using_decl_nns: side B: indeterminate D::<using Z<typeof_unqual(_Atomic(int))>::w> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate D (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("D::<using Z<_Atomic(int)>::w>")]
+
+differ/_/zz_r10_k1_conversion_name: side B: indeterminate Conv::operator _Atomic(int)() const (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("Conv")]
+seen but not expected: [Changed("Conv::operator _Atomic(int)() const")]
+
+differ/_/zz_r11_k1_friend_spec: side B: indeterminate Priv::<friend Fr<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate Priv (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("Priv::<friend Fr<_Atomic(int)>>")]
+
+differ/_/zz_r12_k3_using_decl_nns: side B: indeterminate DB (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate DB::<using Bs<typeof_unqual(T)>::foo> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("DB::<using Bs<T>::foo>")]
+
+differ/_/zz_r13_k3_deduction_guide: side B: indeterminate template <class> S<type-parameter-0-0> <deduction guide for S>(type-parameter-0-0 *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("S")]
+seen but not expected: [Changed("template <class> S<type-parameter-0-0> <deduction guide for S>(type-parameter-0-0 *)")]
+
+differ/_/zz_r14_k3_lambda_capture_sig: side A: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0) (undeclared_local)
+side A: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0)::<operands> (undeclared_local)
+side B: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0) (undeclared_local)
+side B: indeterminate template <class> decltype(sel(...())) g(type-parameter-0-0)::<operands> (undeclared_local)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_r15_k3_lambda_capture_body: side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_r16_k3_noexcept_plain_first: side B: indeterminate template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+
+differ/_/zz_r17_k3_fold_bitint: side A: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(Ts, int))))::<operands> (unaccounted spelling/bit-int)
+side A: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(Ts, int)))) (unaccounted spelling/bit-int)
+side B: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(typeof_unqual(Ts), int))))::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class...> void g(_BitInt(8 + (0 + ... + __is_same(typeof_unqual(Ts), int)))) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_r18_k3_bitfield_width: side B: indeterminate BF::m (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("BF")]
+seen but not expected: [Changed("BF::m")]
+
+differ/_/zz_r19_k3_alias_template_use: side B: indeterminate AW (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("AW")]
+
+differ/_/zz_r20_k3_class_scope_spec: side A: indeterminate O::I<type-parameter-0-0> (unaccounted spelling/specialisation-arguments)
+side B: indeterminate O::I<type-parameter-0-0> (unaccounted spelling/specialisation-arguments)
+expected but not seen: [Changed("O")]
+seen but not expected: []
+
+differ/_/zz_r21_k3_friend_dep: side B: indeterminate PrivT (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate PrivT::<friend FrT<type-parameter-0-0>> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: []
+seen but not expected: [Changed("PrivT::<friend FrT<type-parameter-0-0>>")]
+
+differ/_/zz_r22_k3_designated_bitint: side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(T, int)}.n)) (unaccounted spelling/bit-int)
+side A: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(T, int)}.n))::<operands> (unaccounted spelling/bit-int)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(typeof_unqual(T), int)}.n)) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(typeof_unqual(T), int)}.n))::<operands> (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: []
+
+differ/_/zz_r23_k3_stmtexpr_binding: side A: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unsupported operands/dependent-body)
+side B: indeterminate template <class> int g(type-parameter-0-0)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+
+differ/_/zz_r24_k3_nttp_ptr_type: side B: indeterminate template <class, type-parameter-0-0 *> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("g")]
+seen but not expected: [Changed("template <class, type-parameter-0-0 *> void g(type-parameter-0-0)")]
+
+differ/_/zz_r25_k1_explicit_inst_fn: side B: indeterminate f<_Atomic(int)>() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("f<_Atomic(int)>()")]
+
+differ/_/zz_r26_k1_redecl_fn_second: side B: indeterminate h(const _Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("h")]
+seen but not expected: [Changed("h(const _Atomic(int) *)")]
+
+differ/_/zz_r27_k1_redecl_fn_def_second: side B: indeterminate h(const _Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("h")]
+seen but not expected: [Changed("h(const _Atomic(int) *)")]
+
+differ/_/zz_r28_k1_explicit_inst_decl_class: expected but not seen: [Changed("Y")]
+seen but not expected: []
+
+differ/_/zz_r29_k1_member_spec_class: expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_r30_k3_member_spec_in_outer: expected but not seen: [Changed("O")]
+seen but not expected: []
+
+differ/_/zz_r31_k1_explicit_spec_decl_then_def: expected but not seen: [Changed("X")]
+seen but not expected: []
+
+differ/_/zz_r33_k1_explicit_spec_plain_decl_sugar_def: expected but not seen: [Changed("X")]
+seen but not expected: []
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.39s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`
+     Running tests/equal.rs (/build/slip-helper/target-rev-106b/debug/deps/equal-318d2cc2392083ff)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test equal ... FAILED
+
+failures:
+
+---- equal stdout ----
+skipped (pending): equal/_/module-linkage-one-name-two-modules
+skipped (pending): equal/_/name-value-cost-namespace-lambdas-shared-pretty
+skipped (pending): equal/_/name-value-cost-overload-plain-rename
+skipped (pending): equal/_/name-value-cost-shared-plain-rename-other
+skipped (pending): equal/_/name-value-holder-own-lambda
+skipped (pending): equal/_/name-value-immediate-block-function-default-argument
+skipped (pending): equal/_/name-value-immediate-lambda-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-default-argument
+skipped (pending): equal/_/name-value-immediate-local-member-init
+skipped (pending): equal/_/name-value-plain-default-argument-holder
+skipped (pending): equal/_/name-value-template-rename
+skipped (pending): equal/_/static-assert-repeated
+equal: 419 run, 12 skipped, 2 failed
+
+thread 'equal' (38722) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 419 failed:
+equal/TypeOfOperand/Expr: only in A: v::<operands>
+
+equal/TypeOfOperand/Expr.0: differs: v::<operands>
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    equal
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.54s
+
+error: test failed, to rerun pass `-p slip_digest --test equal`
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-106b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.91s
+
+error: 2 targets failed:
+    `-p slip_digest --test differ`
+    `-p slip_digest --test equal`

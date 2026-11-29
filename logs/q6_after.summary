@@ -1,0 +1,9 @@
+head 388a295c kiln 040bc36bf
+build rc=0
+slip_digest --lib rc=0 wall=140.7s test result: ok. 369 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 137.97s 
+slip_digest --test indeterminate rc=0 wall=14.0s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.49s 
+slip_digest --test tables rc=0 wall=2.1s test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s 
+slip_digest --test differ rc=0 wall=19.2s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.79s 
+slip_digest --test equal rc=101 wall=3.6s test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.74s 
+slip_cli --test pitfalls rc=0 wall=59.9s test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 59.03s 
+Q6DONE

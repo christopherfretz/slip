@@ -1,0 +1,79 @@
+    Blocking waiting for file lock on package cache
+    Finished `test` profile [unoptimized] target(s) in 0.93s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_y02: 1 of 2977 directories
+
+thread 'walk' (93919) panicked at kiln/crates/kiln_ast/src/expr.rs:3259:9:
+PackIndexingExpr has no single operand
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: kiln_ast::expr::ExprArena::operand
+   3: kiln_ast::dump::names::AstNames::expr
+   4: <kiln_ast::dump::names::AstNames as kiln_ast::types::print::TypeNames>::write_expr
+   5: kiln_ast::dump::names::<impl kiln_ast::types::print::TypeNames for kiln_ast::ast::Ast>::write_expr
+   6: <slip_digest::names::TypedNull as kiln_ast::types::print::TypeNames>::write_expr
+   7: kiln_ast::types::print::Printer::expr
+   8: kiln_ast::types::print::Printer::profile
+   9: kiln_ast::types::print::Printer::before_kind
+  10: kiln_ast::types::print::Printer::before_node
+  11: kiln_ast::types::print::Printer::before
+  12: kiln_ast::types::print::Printer::print
+  13: kiln_ast::types::print::write_declarator
+  14: kiln_ast::types::print::write_type
+  15: kiln_ast::types::print::print_type
+  16: slip_digest::names::Names::function_template
+  17: slip_digest::names::Names::unit
+  18: slip_digest::names::names::{{closure}}
+  19: core::iter::adapters::map::map_fold::{{closure}}
+  20: <core::slice::iter::Iter<T> as core::iter::traits::iterator::Iterator>::fold
+  21: <core::iter::adapters::map::Map<I,F> as core::iter::traits::iterator::Iterator>::fold
+  22: core::iter::traits::iterator::Iterator::for_each
+  23: alloc::vec::Vec<T,A>::extend_trusted
+  24: <alloc::vec::Vec<T,A> as alloc::vec::spec_extend::SpecExtend<T,I>>::spec_extend
+  25: <alloc::vec::Vec<T> as alloc::vec::spec_from_iter_nested::SpecFromIterNested<T,I>>::from_iter
+  26: <alloc::vec::Vec<T> as alloc::vec::spec_from_iter::SpecFromIter<T,I>>::from_iter
+  27: <alloc::vec::Vec<T> as core::iter::traits::collect::FromIterator<T>>::from_iter
+  28: core::iter::traits::iterator::Iterator::collect
+  29: slip_digest::names::names
+  30: slip_digest::walk::run_relaxed
+  31: slip_digest::walk::run_kept
+  32: slip_digest::walk::run_with
+  33: slip_digest::walk::run
+  34: slip_digest::digest
+  35: differ::common::digest_side_table::{{closure}}::{{closure}}
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+differ: 1 run, 0 skipped, 1 failed
+
+thread 'differ' (93244) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+1 of 1 failed:
+differ/_/zz_y02_k3_pack_index_expr: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: PackIndexingExpr has no single operand
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+   1: core::panicking::panic_fmt
+   2: differ::common::Outcome::finish
+   3: differ::differ
+   4: differ::differ::{{closure}}
+   5: core::ops::function::FnOnce::call_once
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`

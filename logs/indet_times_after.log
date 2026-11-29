@@ -1,0 +1,39 @@
+    Finished `test` profile [unoptimized] target(s) in 0.37s
+     Running tests/indeterminate.rs (/build/slip-helper/target-rev-106b/debug/deps/indeterminate-f5d7c5d15b521103)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+skipped (pending): indeterminate/_/header-unit-import
+skipped (pending): indeterminate/_/lambda-in-dependent-type
+skipped (pending): indeterminate/_/lambda-in-key
+indeterminate: 254 run, 3 skipped, 0 failed
+indeterminate: the twenty slowest directories
+    11946 ms  indeterminate/_/typedef-alignment-bound
+       96 ms  indeterminate/Reflectee/Decl
+       81 ms  indeterminate/Reflectee/Annotation
+       67 ms  indeterminate/_/subst-failed-class-partial-ambiguity-then-explicit-spec
+       61 ms  indeterminate/Reflectee/BaseSpec.1
+       57 ms  indeterminate/Reflectee/Null
+       51 ms  indeterminate/Reflectee/Object.0
+       46 ms  indeterminate/Reflectee/BaseSpec.0
+       44 ms  indeterminate/Reflectee/Object
+       43 ms  indeterminate/_/typeof-unqual-adv-templates
+       42 ms  indeterminate/Reflectee/NamespaceAlias.0
+       41 ms  indeterminate/Reflectee/Template
+       41 ms  indeterminate/Reflectee/Annotation.0
+       37 ms  indeterminate/Reflectee/Template.0
+       37 ms  indeterminate/_/typeof-unqual-sig-targ-profile
+       36 ms  indeterminate/Reflectee/BaseSpec
+       36 ms  indeterminate/Reflectee/FnParam
+       34 ms  indeterminate/_/spelling-templated-block-in-out-of-line-member
+       34 ms  indeterminate/_/typeof-unqual-decltype-static-cast-g-first
+       32 ms  indeterminate/_/typeof-unqual-adv-nesting
+test indeterminate ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.32s
+

@@ -1,0 +1,4 @@
+run 1 rc=0 wall=1.2s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+run 2 rc=0 wall=1.2s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+run 3 rc=0 wall=1.5s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+STRESSDONE

@@ -1,0 +1,7 @@
+BASE: rc=101 fails(2)=['lib:expr_profile::tests::the_bytes_are_a_function_of_kilns_profile', 'lib:own_spelling::tests::a_list_changes_only_the_units_that_write_one']
+F20a: KILLED rc=101 new_fails(2)=['lib:expr_profile::tests::the_bytes_are_pinned', 'lib:types::tests::unreachable_rows_are_written'] gone=[]
+F22b: KILLED rc=101 new_fails(1)=['lib:types::tests::unreachable_rows_are_written'] gone=[]
+Y32: SURVIVED rc=101 new_fails(0)=[] gone=[]
+Y33: SURVIVED rc=101 new_fails(0)=[] gone=[]
+X09: SURVIVED rc=101 new_fails(0)=[] gone=[]
+MUTDONE

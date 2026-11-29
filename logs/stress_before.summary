@@ -1,0 +1,4 @@
+run 1 rc=101 wall=1.0s test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+run 2 rc=101 wall=0.9s test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+run 3 rc=101 wall=0.9s test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+STRESSDONE

@@ -1,0 +1,9 @@
+head c7f60e71 kiln 040bc36bf
+build rc=0
+slip_digest --lib rc=0 wall=68.3s test result: ok. 349 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 66.99s 
+slip_digest --test indeterminate rc=0 wall=3.3s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.97s 
+slip_digest --test tables rc=0 wall=1.5s test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.26s 
+slip_digest --test differ rc=0 wall=9.8s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.47s 
+slip_digest --test equal rc=0 wall=1.9s test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.56s 
+slip_cli --test pitfalls rc=0 wall=30.1s test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.78s 
+Q6DONE

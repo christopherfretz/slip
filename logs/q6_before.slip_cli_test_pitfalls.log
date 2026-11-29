@@ -1,0 +1,79 @@
+    Finished `test` profile [unoptimized] target(s) in 0.21s
+     Running tests/pitfalls.rs (/build/slip-helper/target-rev-106b/debug/deps/pitfalls-2ebf9c76ab37c63e)
+
+running 20 tests
+test mismatch_alone_needs_a_finding_that_is_not_indeterminate ... ok
+test directory_without_row ... ok
+test malformed_expect ... ok
+test outcome_table ... ok
+test malformed_layout ... ok
+test place_absent_is_met_only_when_advisory ... ok
+test place_of_a_step_4_changed_is_the_pre_side ... ok
+test place_one_line_off_in_either_state ... ok
+test row_without_directory ... ok
+test summary_lines ... ok
+test unverifiable_meets_no_line ... ok
+test wp167_compile_isolates_tmp_and_disables_crash_diagnostics ... ok
+test xfail_covers_a_declare_refusal_only_when_it_quotes_it ... ok
+test dep_changed ... ok
+test bad_tree_that_verifies_fails_even_with_xfail ... ok
+test compiler_disagreement_is_an_error ... ok
+test created_line_unresolved_in_a_bad_tree_is_left_out ... ok
+test outcomes_end_to_end_and_pre_2 ... ok
+test wp171_compiler_crash_fails_the_run ... ok
+pitfalls: 98 rows, 399 trees: PASS 385 XFAIL 14 FAIL 0 XPASS 0 ERROR 0 SKIP(T2) 0
+pitfalls: places mandatory
+pitfalls: 9 rows caught only by a failed parse
+  XFAIL e24-qualified-call-drops-a-candidate/good-4: verified / verdict not_verified, mismatch, 1 group(s): [derived_only_pre Tr<lib::X>::r::<definition> @ main.cpp:3]
+  XFAIL e24-qualified-call-drops-a-candidate/good-8: verified / verdict not_verified, mismatch, 1 group(s): [derived_only_post Tr<lib::X>::r::<definition> @ main.cpp:3]
+  XFAIL n29-specialisations-stay/good-5: verified / verdict not_verified, mismatch, 1 group(s): [indeterminate template <class> legacy::wrap::wrap<T>(type-parameter-1-0) @ dep/dep.h:3 (unsupported kiln/pattern-mem-initializers)]
+  XFAIL r16-deduction-guide/good: verified / verdict not_verified, mismatch, 1 group(s): [indeterminate Box::Box<T>(type-parameter-0-0) @ main.cpp:3 (unsupported kiln/pattern-mem-initializers)]
+  XFAIL r25-instantiation-reached-without-call/good: verified / verdict not_verified, mismatch, 1 group(s): [changed w() @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-2: verified / verdict not_verified, mismatch, 1 group(s): [changed w() @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-3: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-4: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-5: verified / verdict not_verified, mismatch, 2 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8] [derived_changed c<X>(X)::<definition> @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-6: verified / verdict not_verified, mismatch, 2 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8] [derived_changed c<X>(X)::<definition> @ main.cpp:8]
+  XFAIL r25-instantiation-reached-without-call/good-7: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:9]
+  XFAIL r25-instantiation-reached-without-call/good-8: verified / verdict not_verified, mismatch, 1 group(s): [changed template <class> int c(type-parameter-0-0) @ main.cpp:8]
+  XFAIL r26-friend-definition-not-instantiated/good: verified / verdict not_verified, mismatch, 1 group(s): [changed B::friend fr(X, D *) @ main.cpp:8]
+  XFAIL r26-friend-definition-not-instantiated/good-2: verified / verdict not_verified, mismatch, 1 group(s): [changed B::friend fr(X, D *) @ main.cpp:9]
+pitfalls: note e12-inserted-shadow/bad: declared line 1 left out (no unit in this tree): created inner::spare()
+pitfalls: note n05-operator-from-dependency/bad: declared line 2 left out (no unit in this tree): created acme::<using legacy::operator==>
+pitfalls: note n05-operator-from-dependency/bad: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> bool legacy::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)>
+pitfalls: note n05-operator-from-dependency/bad-2: declared line 2 left out (no unit in this tree): created acme::<using legacy::operator==>
+pitfalls: note n05-operator-from-dependency/bad-2: declared line 3 left out (no unit in this tree): created acme::<shadow template <class> bool legacy::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)>
+pitfalls: note n09-namespace-alias/bad: declared line 2 left out (no unit in this tree): created A
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::Mine>
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::Mine>
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::Mine>
+pitfalls: note n16-dependency-macro-spells-legacy/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::Mine>
+pitfalls: note n17-stringised-name/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::Mine>
+pitfalls: note n22-existing-destination-entity/bad: declared line 1 left out (no unit in this tree): relocate legacy::g() => acme :: =
+pitfalls: note n32-dependency-using-directive/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::make(int)>
+pitfalls: note n32-dependency-using-directive/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::make(int)>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 2 left out (no unit in this tree): created legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::make(int)>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 4 left out (no unit in this tree): kept legacy::<using acme::make>
+pitfalls: note n32-dependency-using-directive/bad-2: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::make(int)>
+pitfalls: note n37-dependency-call-macro/bad: declared line 2 left out (no unit in this tree): created legacy::<using acme::run>
+pitfalls: note n37-dependency-call-macro/bad: declared line 3 left out (no unit in this tree): created legacy::<shadow acme::run(int)>
+pitfalls: note n37-dependency-call-macro/bad: declared line 4 left out (no unit in this tree): kept legacy::<using acme::run>
+pitfalls: note n37-dependency-call-macro/bad: declared line 5 left out (no unit in this tree): kept legacy::<shadow acme::run(int)>
+pitfalls: note n38-c-function-in-destination/bad-2: declared line 3 left out (no unit in this tree): relocate legacy::Mine => acme :: =
+pitfalls: note n40-dependent-call-in-moved-template/bad: declared line 2 left out (no unit in this tree): created acme::<using legacy::helper>
+pitfalls: note n40-dependent-call-in-moved-template/bad: declared line 3 left out (no unit in this tree): created acme::<shadow legacy::helper(int)>
+pitfalls: note n40-dependent-call-in-moved-template/bad-2: declared line 2 left out (no unit in this tree): created acme::<using legacy::helper>
+pitfalls: note n40-dependent-call-in-moved-template/bad-2: declared line 3 left out (no unit in this tree): created acme::<shadow legacy::helper(int)>
+pitfalls: note r06-token-pasted-name/bad: declared line 1 left out (no unit in this tree): relocate app::audio_init() => app :: sound_init
+pitfalls: note r14-cleanup-attribute/bad: declared line 1 left out (no unit in this tree): relocate app::release(int *) => app :: drop
+pitfalls: wall 29.773 s
+test pitfalls ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.78s
+

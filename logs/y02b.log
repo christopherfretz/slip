@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized] target(s) in 0.83s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_y02: 2 of 2978 directories
+differ: 2 run, 0 skipped, 2 failed
+
+thread 'differ' (10839) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+2 of 2 failed:
+differ/_/zz_y02b_k3_pack_index_in_body: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, class...> int f(type-parameter-0-1...)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, class...> int f(type-parameter-0-1...) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class, class...> int f(type-parameter-0-1...)")]
+
+differ/_/zz_y02k_kiln_pack_index_name: a differ test needs at least one line in expect.txt besides `indeterminate`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`

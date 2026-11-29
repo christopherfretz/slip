@@ -1,0 +1,37 @@
+    Finished `test` profile [unoptimized] target(s) in 0.26s
+     Running tests/tables.rs (/build/slip-helper/target-rev-106b/debug/deps/tables-9ef0b0a68c4c9d7e)
+
+running 30 tests
+test unit::descriptors ... ok
+test unit::generator_golden ... ok
+test unit::s1_1_descriptor_kinds ... ok
+test unit::s1_1_duplicate_short_name ... ok
+test unit::s1_1_wrong_pin ... ok
+test unit::s1_2_bad_rows_are_errors ... ok
+test extra_registrations_are_current ... ok
+test unit::s1_2_fact_row_and_own_row ... ok
+test unit::s1_2_field_row_that_does_not_exist ... ok
+test unit::s1_2_field_without_row ... ok
+test unit::s1_2_in_row_without_encoding ... ok
+test grammar ... ok
+test unit::s1_2_kind_prefix_not_a_variant ... ok
+test unit::s1_2_out_row_with_encoding ... ok
+test unit::s1_3_encodings ... ok
+test unit::s1_4_as_names_no_variant ... ok
+test unit::s1_4_base_ranges_disjoint ... ok
+test unit::s1_3_enum_names_no_table ... ok
+test unit::s1_4_retired_row_names_nothing ... ok
+test unit::s1_4_tag_out_of_step ... ok
+test summary ... ok
+test unit::s1_5_ratchet ... ok
+test unit::s1_7_the_walks_rows ... ok
+test unit::s1_the_small_file_is_clean ... ok
+test unit::snake_case ... ok
+test unpinned_only_when_blessing ... ok
+test against_kiln ... ok
+test generated_file_is_current ... ok
+test recorded_pins_are_current ... ok
+test rows_against_tests ... ok
+
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+

@@ -1,0 +1,124 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-106b/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.65s
+     Running tests/differ.rs (/build/slip-helper/target-rev-106b/debug/deps/differ-fe3d92d2fe448dfd)
+
+running 7 tests
+test common::header_tests::wp038_header_line_of_side ... ok
+test common::header_tests::wp038_header_line_outside_block ... ok
+test common::header_tests::wp038_misspelt_header_lines ... ok
+test common::header_tests::wp048_module_header_lines ... ok
+test common::header_tests::wp038_header_lines ... ok
+test common::header_tests::wp038_header_lines_by_side ... ok
+test differ ... FAILED
+
+failures:
+
+---- differ stdout ----
+SLIP_DIGEST_ONLY=zz_y: 13 of 2978 directories
+
+thread 'walk' (37029) panicked at kiln/crates/kiln_ast/src/expr.rs:3259:9:
+PackIndexingExpr has no single operand
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+differ: 13 run, 0 skipped, 13 failed
+
+thread 'differ' (36581) panicked at crates/slip_digest/tests/common/mod.rs:1093:13:
+13 of 13 failed:
+differ/_/zz_y02b_k3_pack_index_in_body: side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, class...> int f(type-parameter-0-1...)::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class, class...> int f(type-parameter-0-1...) (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class, class...> int f(type-parameter-0-1...)")]
+
+differ/_/zz_y02k_kiln_pack_index_name: side A (`kiln -std=c++20 -fsyntax-only`): the callback panicked: PackIndexingExpr has no single operand
+
+differ/_/zz_y05_k3_local_struct_in_stmtexpr_bound: side A: indeterminate template <class> int f()::<operands> (unsupported operands/dependent-body)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> int f()")]
+
+differ/_/zz_y06_k3_lambda_return_in_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y08_k3_if_cond_in_lambda_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y11_k3_var_init_in_lambda_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y12_k3_bitfield_in_stmtexpr_bound: side A: indeterminate template <class> int f()::<operands> (unsupported operands/dependent-body)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: [Changed("template <class> int f()")]
+
+differ/_/zz_y13_k3_local_base_in_stmtexpr_bound: side A: indeterminate template <class> int f()::<operands> (unaccounted spelling/full)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (unaccounted spelling/full)
+side B: indeterminate template <class> int f()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y15_k3_lambda_tparam_default_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y17_k3_capture_init_bound: side A: indeterminate template <class> int f()::<operands> (undeclared_local)
+side A: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side A: indeterminate template <class> int f() (undeclared_local)
+side B: indeterminate template <class> int f()::<operands> (undeclared_local)
+side B: indeterminate UQ (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate template <class> int f() (undeclared_local)
+expected but not seen: [Changed("f")]
+seen but not expected: []
+
+differ/_/zz_y30_k1_qualifier_in_noexcept: side B: indeterminate nx()::<operands> (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate nx() (unaccounted TypeView/TypeOf.unqual)
+expected but not seen: [Changed("nx")]
+seen but not expected: [Changed("nx()")]
+
+differ/_/zz_y35_k1_typeof_unqual_expr_atomic: side B: indeterminate v (unaccounted TypeView/TypeOf.unqual)
+side B: indeterminate v::<operands> (unaccounted TypeView/TypeOf.unqual)
+
+differ/_/zz_y44_k1_array_bound_qualifier: expected but not seen: [Changed("a")]
+seen but not expected: []
+
+
+failures:
+    differ
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+error: test failed, to rerun pass `-p slip_digest --test differ`

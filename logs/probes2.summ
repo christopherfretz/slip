@@ -1,0 +1,323 @@
+zz_n01_generic_assoc: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> decltype(_Generic(t, U<T>: 1, default: 2.)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(_Generic(t, T: 1, default: 2.)) g(type-parameter-0-0)")]
+zz_n02_generic_type_ctrl: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> decltype(_Generic(U<T>, int: 1, default: 2.)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(_Generic(T, int: 1, default: 2.)) g(type-parameter-0-0)")]
+zz_n03_choose: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> decltype(__builtin_choose_expr(1, (U<T> *)0, 0)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(__builtin_choose_expr(1, (T *)0, 0)) g(type-parameter-0-0)")]
+zz_n04_stmtexpr_body: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+zz_n05_bitint_sig: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(U<T>, int))) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+zz_n06_bitint_body: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+zz_n07_bitint_direct: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+zz_n08_concept_requires: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> requires C<U<T>> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> requires C<T> void g(type-parameter-0-0)")]
+zz_n09_concept_noexcept: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+zz_n10_trait_noexcept: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+zz_n11_explicit_bool: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> S::S(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("S::S")]
+     seen but not expected: [Changed("template <class> S::S(type-parameter-0-0)")]
+zz_n12_nttp_default: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class, int> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class, int> int g(type-parameter-0-0)")]
+zz_n13_concept_body: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+zz_n14_concept_bitint: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: template <class> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<_BitInt(8 + C<T>)>(1)) g(type-parameter-0-0)")]
+zz_n15_instdep_nondep_decltype: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> decltype((void)static_cast<U<T> &>(t) , 0) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype((void)static_cast<T &>(t) , 0) g(type-parameter-0-0)")]
+zz_n18_friend_targs: B-indet-main=3 B-indet-ops=0 A-indet=4
+    Bi: S::<friend void (int)>::<operands> (unaccounted spelling/friend-name)
+    Bi: S::<friend void (int)> (unaccounted spelling/friend-name)
+    Bi: S (unaccounted spelling/friend-name)
+     expected but not seen: [Changed("S")]
+     seen but not expected: []
+zz_n20_base_spec: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: S (unaccounted TypeView/TypeOf.unqual)
+zz_n25_atomic_nondep: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: v (unaccounted TypeView/TypeOf.unqual)
+zz_n26_atomic_dep: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: S::m (unaccounted TypeView/TypeOf.unqual)
+zz_n27_addrspace_nondep: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: v (unaccounted TypeView/TypeOf.unqual)
+zz_n28_partial_redecl: B-indet-main=0 B-indet-ops=0 A-indet=1
+     expected but not seen: [Changed("X")]
+     seen but not expected: []
+zz_n29_type_constraint: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class, C<U<T>>> void g(type-parameter-0-0, type-parameter-0-1) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class, C<T>> void g(type-parameter-0-0, type-parameter-0-1)")]
+zz_n30_trailing_requires: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> void g(type-parameter-0-0) requires C<U<T>> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0) requires C<T>")]
+zz_n31_nttp_type: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class, type-parameter-0-0 *> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class, type-parameter-0-0 *> void g(type-parameter-0-0)")]
+zz_n32_redecl_poisoned_second: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)")]
+zz_n33_redecl_param_second: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> void g(W<type-parameter-0-0>) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(W<type-parameter-0-0>)")]
+zz_o3_pos1: B-indet-main=3 B-indet-ops=3 A-indet=0
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g1")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g1(type-parameter-0-0)"), Changed("template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0)"), Changed("template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0)")]
+zz_o3_pos2: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g2")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g2(type-parameter-0-0)")]
+zz_o3_pos3: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g3")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g3(type-parameter-0-0)")]
+zz_o4_poison_both_first: B-indet-main=3 B-indet-ops=3 A-indet=8
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g4(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g3")]
+     seen but not expected: [Added("template <class> decltype(static_cast<T>(t) + 1) g3(type-parameter-0-0)"), Removed("template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)")]
+zz_o5_body_after_sig: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> auto g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> auto g(type-parameter-0-0)")]
+zz_o6_include_order_sugar_second: B-indet-main=0 B-indet-ops=2 A-indet=4
+     expected but not seen: [Changed("g1")]
+     seen but not expected: [Changed("template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))"), Changed("template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int)))")]
+zz_o7_include_order_sugar_first: B-indet-main=2 B-indet-ops=2 A-indet=2
+    Bi: template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g1")]
+     seen but not expected: [Changed("template <class> void g1(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))"), Changed("template <class> void g2(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+zz_o8_decl_order_noexcept_bitint: B-indet-main=2 B-indet-ops=2 A-indet=2
+    Bi: template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(typeof_unqual(T), int))) (unaccounted TypeView/TypeOf.unqual)
+    Bi: G::m (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("G::m"), Changed("template <class> void g(type-parameter-0-0, _BitInt(8 + __is_same(T, int)))")]
+zz_p02_ccast_unqual_after: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> decltype((T)t) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype((T)t) g(type-parameter-0-0)")]
+zz_p03_new_ctad: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Added("template <class> decltype(...) g(type-parameter-0-0)"), Removed("template <class> decltype(...) g(type-parameter-0-0)")]
+zz_p10_unqual_sizeof_ccast_after: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)")]
+zz_p11_fcast_alias_unqual: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> decltype(U<T>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(T(t)) g(type-parameter-0-0)")]
+zz_p12_new_ctad_after: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Added("template <class> decltype(...) g(type-parameter-0-0)"), Removed("template <class> decltype(...) g(type-parameter-0-0)")]
+zz_p13_scast_unqual_alone: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> decltype(static_cast<typeof_unqual(T)>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T>(t)) g(type-parameter-0-0)")]
+zz_p16_unqual_ptr: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("g")]
+     seen but not expected: []
+zz_p17_partial_spec_unqual: B-indet-main=3 B-indet-ops=0 A-indet=0
+    Bi: X<type-parameter-0-0, type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<type-parameter-0-0, type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<type-parameter-0-0, type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("X")]
+     seen but not expected: [Changed("X<type-parameter-0-0, type-parameter-0-0>"), Changed("X<type-parameter-0-0, type-parameter-0-0>::v")]
+zz_p20_partial_spec_unqual_alias: B-indet-main=3 B-indet-ops=0 A-indet=1
+    Bi: X<type-parameter-0-0, type-parameter-0-0> (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<type-parameter-0-0, type-parameter-0-0>::v (unaccounted TypeView/TypeOf.unqual)
+    Bi: X<type-parameter-0-0, type-parameter-0-0>::v::<value> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("X")]
+     seen but not expected: [Changed("X<type-parameter-0-0, type-parameter-0-0>"), Changed("X<type-parameter-0-0, type-parameter-0-0>::v")]
+zz_p21_body_targ_unqual: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+zz_p22_sig_targ_unqual_profile: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> decltype(h<U<T>>(t)) g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(h<T>(t)) g(type-parameter-0-0)")]
+zz_p27_body_targ_inst: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("g<const int>(int)"), Changed("template <class> int g(type-parameter-0-0)")]
+zz_q1_cast_written_ref: B-indet-main=2 B-indet-ops=1 A-indet=1
+    Bi: R (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class> decltype(static_cast<typeof_unqual(T) &>(t)) g(type-parameter-0-0 &) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> decltype(static_cast<T &>(t)) g(type-parameter-0-0 &)")]
+zz_q2_dependent_name: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class> void g(type-parameter-0-0, typename type-parameter-0-0::type *) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0, typename type-parameter-0-0::type *)")]
+zz_q3_pack: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: template <class...> void g(type-parameter-0-0 *...) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class...> void g(type-parameter-0-0 *...)")]
+zz_q4_decltype: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> void g(type-parameter-0-0 &, decltype(t) *) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0 &, decltype(t) *)")]
+zz_q5_dts: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class> void g(type-parameter-0-0, typename type-parameter-0-0::template X<int> *) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0, typename type-parameter-0-0::template X<int> *)")]
+zz_r01_k1_explicit_spec_class: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("use")]
+     seen but not expected: []
+zz_r02_k1_explicit_spec_var: B-indet-main=3 B-indet-ops=0 A-indet=0
+    Bi: vt<_Atomic(int)> (unaccounted TypeView/TypeOf.unqual)
+    Bi: vt<_Atomic(int)>::<value> (unaccounted TypeView/TypeOf.unqual)
+    Bi: <order> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("<order>"), Changed("vt<_Atomic(int)>")]
+zz_r03_k1_explicit_spec_fn: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: f<_Atomic(int)>() (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("use")]
+     seen but not expected: [Changed("f<_Atomic(int)>()")]
+zz_r04_k1_explicit_inst_class: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("Y")]
+     seen but not expected: []
+zz_r05_k1_alignas_type_class: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: SA (unaccounted TypeView/TypeOf.unqual)
+zz_r06_k1_alignas_type_member: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: SM::c (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("SM")]
+     seen but not expected: [Changed("SM::c")]
+zz_r07_k1_noexcept_nondep: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: nx() (unaccounted TypeView/TypeOf.unqual)
+zz_r08_k1_explicit_bool_nondep: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: E::E(int) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("E")]
+     seen but not expected: [Changed("E::E(int)")]
+zz_r09_k1_using_decl_nns: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: D::<using Z<typeof_unqual(_Atomic(int))>::w> (unaccounted TypeView/TypeOf.unqual)
+    Bi: D (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: []
+     seen but not expected: [Changed("D::<using Z<_Atomic(int)>::w>")]
+zz_r10_k1_conversion_name: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: Conv::operator _Atomic(int)() const (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("Conv")]
+     seen but not expected: [Changed("Conv::operator _Atomic(int)() const")]
+zz_r11_k1_friend_spec: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: Priv::<friend Fr<_Atomic(int)>> (unaccounted TypeView/TypeOf.unqual)
+    Bi: Priv (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: []
+     seen but not expected: [Changed("Priv::<friend Fr<_Atomic(int)>>")]
+zz_r12_k3_using_decl_nns: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: DB (unaccounted TypeView/TypeOf.unqual)
+    Bi: DB::<using Bs<typeof_unqual(T)>::foo> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: []
+     seen but not expected: [Changed("DB::<using Bs<T>::foo>")]
+zz_r13_k3_deduction_guide: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class> S<type-parameter-0-0> <deduction guide for S>(type-parameter-0-0 *) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("S")]
+     seen but not expected: [Changed("template <class> S<type-parameter-0-0> <deduction guide for S>(type-parameter-0-0 *)")]
+zz_r14_k3_lambda_capture_sig: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: template <class> decltype(sel(...())) g(type-parameter-0-0) (undeclared_local)
+     expected but not seen: [Changed("g")]
+     seen but not expected: []
+zz_r15_k3_lambda_capture_body: B-indet-main=1 B-indet-ops=1 A-indet=0
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+zz_r16_k3_noexcept_plain_first: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> void g(type-parameter-0-0)")]
+zz_r17_k3_fold_bitint: B-indet-main=2 B-indet-ops=0 A-indet=2
+    Bi: template <class...> void g(_BitInt(8 + (0 + ... + __is_same(typeof_unqual(Ts), int))))::<operands> (unaccounted TypeView/TypeOf.unqual)
+    Bi: template <class...> void g(_BitInt(8 + (0 + ... + __is_same(typeof_unqual(Ts), int)))) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: []
+zz_r18_k3_bitfield_width: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: BF::m (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("BF")]
+     seen but not expected: [Changed("BF::m")]
+zz_r19_k3_alias_template_use: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: []
+     seen but not expected: [Changed("AW")]
+zz_r20_k3_class_scope_spec: B-indet-main=1 B-indet-ops=0 A-indet=1
+    Bi: O::I<type-parameter-0-0> (unaccounted spelling/specialisation-arguments)
+     expected but not seen: [Changed("O")]
+     seen but not expected: []
+zz_r21_k3_friend_dep: B-indet-main=2 B-indet-ops=0 A-indet=0
+    Bi: PrivT (unaccounted TypeView/TypeOf.unqual)
+    Bi: PrivT::<friend FrT<type-parameter-0-0>> (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: []
+     seen but not expected: [Changed("PrivT::<friend FrT<type-parameter-0-0>>")]
+zz_r22_k3_designated_bitint: B-indet-main=1 B-indet-ops=1 A-indet=2
+    Bi: template <class> void g(type-parameter-0-0, _BitInt(8 + Agg{__is_same(typeof_unqual(T), int)}.n)) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: []
+zz_r23_k3_stmtexpr_binding: B-indet-main=1 B-indet-ops=1 A-indet=1
+    Bi: template <class> int g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class> int g(type-parameter-0-0)")]
+zz_r24_k3_nttp_ptr_type: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: template <class, type-parameter-0-0 *> void g(type-parameter-0-0) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("g")]
+     seen but not expected: [Changed("template <class, type-parameter-0-0 *> void g(type-parameter-0-0)")]
+zz_r25_k1_explicit_inst_fn: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: f<_Atomic(int)>() (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("f")]
+     seen but not expected: [Changed("f<_Atomic(int)>()")]
+zz_r26_k1_redecl_fn_second: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: h(const _Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("h")]
+     seen but not expected: [Changed("h(const _Atomic(int) *)")]
+zz_r27_k1_redecl_fn_def_second: B-indet-main=1 B-indet-ops=0 A-indet=0
+    Bi: h(const _Atomic(int) *) (unaccounted TypeView/TypeOf.unqual)
+     expected but not seen: [Changed("h")]
+     seen but not expected: [Changed("h(const _Atomic(int) *)")]
+zz_r28_k1_explicit_inst_decl_class: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("Y")]
+     seen but not expected: []
+zz_r29_k1_member_spec_class: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("X")]
+     seen but not expected: []
+zz_r30_k3_member_spec_in_outer: B-indet-main=0 B-indet-ops=0 A-indet=0
+     expected but not seen: [Changed("O")]
+     seen but not expected: []
+     equal/TypeOfOperand/Expr: only in A: v::<operands>
+     equal/TypeOfOperand/Expr.0: differs: v::<operands>
