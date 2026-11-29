@@ -1,0 +1,22 @@
+=== reduce_lib start 11:25:39
+=== reduce_lib exit 0 11:25:41
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+=== reduce_existing start 11:25:41
+=== reduce_existing exit 0 11:25:43
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+=== digest_lib start 11:25:43
+=== digest_lib exit 0 11:26:37
+test result: ok. 368 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 41.97s
+=== digest_rules start 11:26:37
+=== digest_rules exit 0 11:26:58
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.64s
+=== cli_enumerate start 11:26:58
+=== cli_enumerate exit 0 11:27:03
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+=== cli_lib start 11:27:03
+=== cli_lib exit 0 11:27:09
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+=== model_formats start 11:27:09
+=== model_formats exit 0 11:27:11
+test result: ok. 48 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+ALLDONE

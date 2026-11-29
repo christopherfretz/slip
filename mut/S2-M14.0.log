@@ -1,0 +1,57 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 11.71s
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-172s2/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_staleness_guard ... FAILED
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+failures:
+
+---- wp172_item10_staleness_guard stdout ----
+
+thread 'wp172_item10_staleness_guard' (29746) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: verify stale: expected exit 3, got Some(0)
+stdout:
+plan a5dd464ea5b85167ffe6d7da6cc07955e4aa80a3c3b413618e09730eccfc5377
+round 1
+declared 03b5efd48acaf38d5781faa9010be9d5c9d69237b4e1f7af0b8d5314433addd7 rules 36467981c14b552ee56bfa9f374c66503e291938db89fe957cd15f8190b5fce7
+image /build/slip-helper/zz-172s2/slip_cli/enumerate.29738.18ec90f61f063543/slip-cli-wp172-s2-29738-5-stale/pre => /build/slip-helper/zz-172s2/slip_cli/enumerate.29738.18ec90f61f063543/slip-cli-wp172-s2-29738-5-stale/post
+selected 1 of 1
+observer verified 1
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption existing 46a0f3dcaac6a692 observers 1
+agreement rules 1 stale 0 unused 0
+ownership observers 1 of 1 conflicts 0 unkeyable 0
+wall 0.023
+peak_rss 26148864 /build/slip-helper/zz-172s2/slip_cli/enumerate.29738.18ec90f61f063543/slip-cli-wp172-s2-29738-5-stale/pre/a.cpp
+run /build/slip-helper/zz-172s2/slip_cli/enumerate.29738.18ec90f61f063543/slip-cli-wp172-s2-29738-5-stale/store/runs/a5dd464ea5b85167ffe6d7da6cc07955e4aa80a3c3b413618e09730eccfc5377/verify.1.1795969738339739220.run
+verdict verified
+
+stderr:
+
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item10_staleness_guard
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`

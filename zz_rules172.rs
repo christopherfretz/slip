@@ -1,0 +1,3030 @@
+//! Mapped keys under rules (`spec/digest.md` §3.4, `spec/verify.md` §2.1,
+//! §9.1; WP-103): one directory per case under `tests/rules/<group>/<case>/`.
+//!
+//! A case is a pre-image `a.cpp` (digested with no rule), a post-image
+//! `b.cpp` (digested under the case's table), `rules.txt` (the table, in
+//! the form `common/rules.rs` defines; absent: no rule) and `expect.txt`.
+//! Any other file is a header both sides see.
+//!
+//! # `expect.txt`
+//!
+//! The lines of `spec/digest.md` §14.1 and the directive `exact derived`,
+//! read as a pair test reads them, and one more form:
+//!
+//! - No line: the case is **equal**: the two sides' `Digests` are equal
+//!   (detail `all`), as a must-equal pair's are, and no unit of either is
+//!   indeterminate for a cause other than `Pending`.
+//! - Otherwise the case **differs**, exactly as the lines say: over
+//!   declared and `tu` units, the keys that differ are the `changed`,
+//!   `added` and `removed` lines; the units of either side that are
+//!   indeterminate for a cause other than `Pending` are the
+//!   `indeterminate` lines (by the name the side gives them), and their
+//!   keys are left out of the other lines (an indeterminate unit is
+//!   unequal to everything, `spec/digest.md` §10); the `derived-*` lines
+//!   are as in a `differ` pair (§14.1 rule 3).
+//! - `use <n> via <v> direct <d> [kept_via <k>]`: the rule of line `<n>`
+//!   of `rules.txt` counts `via(r) = v`, `direct(r) = d` and `kept_via(r)
+//!   = k` (0 when the word is absent) in the post-image
+//!   (`spec/verify.md` §9.1, §9.2). Not a line of §14.1: it is read here
+//!   and says nothing of equality. The counts are the walk's
+//!   (`Output::rule_use`, WP-069, WP-111; `tests/rule_use.rs` has the
+//!   cases of §9.1 itself).
+//! - `collisions <n>`: the post-image's counter `digest.collisions`
+//!   (`spec/digest.md` §12) is `n`. Without the line it must be 0.
+//! - `refused <text>`: the table cannot be made: the resolver or
+//!   `RuleTable::new` refuses it with a message that contains `<text>`
+//!   (a rule `Rule::refusal` refuses, `spec/verify.md` §2.1); and the
+//!   same table made without the refusal keys nothing: every unit of the
+//!   post-image under it but the order unit is indeterminate. A table
+//!   `RuleTable::new` itself refuses (two rules that produce one key,
+//!   `spec/verify.md` §2.1, WP-111 review F1) cannot be made without the
+//!   refusal: that it is not made is the check. Nothing else is checked.
+//! - `made <name>`, `fixed T <name>`, `fixed M <name>` (WP-146 stage 1):
+//!   the post-image's lists of ownership (`Output::made`, `Output::fixed`,
+//!   `own_lists.rs`), by the name each entry gives; `lists empty` says
+//!   both are empty. Optional: with no such line the lists are not
+//!   checked; with one, they are exactly the lines given, in the lists'
+//!   order (made, then fixed, each by its entries' order: key first), not
+//!   sorted by the runner. A made entry with no post-image key (`Made::post`
+//!   `None`) is `made <name> no-post`. Whatever `expect.txt` says, each
+//!   list must be strictly ascending. On a mismatch, and under
+//!   `SLIP_DIGEST_DUMP`, the runner prints the lists the walk gave.
+//!
+//! # `kept.txt` (WP-111)
+//!
+//! `Declared.kept` (`spec/verify.md` §2.3, §9.2): one display name per
+//! line (`#` starts a comment), each the name of exactly one record of the
+//! post-image under the table and the case's ownership, as `slip declare`
+//! resolves a `kept` line; their keys are walked as `kept`. The walk must
+//! then say every one of them is seen (`Output::kept`). Absent: `kept` is
+//! empty.
+//!
+//! # What every case also checks
+//!
+//! - The post-image digested under the table twice gives the same
+//!   `Output` (item 11), and digested with `rule_use` off the same
+//!   `Output` but for an empty `rule_use` (`spec/verify.md` §9.5). (A table made from the lines in another order
+//!   is not a second check of the walk: `RuleTable::new` sorts its rules,
+//!   and under `spec/verify.md` §2.3 the order of `relocate` lines is not
+//!   free.)
+//! - Every record of the post-image under the table has a `Key` whose id
+//!   is its `KeyId` (`records` is `Ok`: `spec/digest.md` §4.4).
+//!
+//! # Ownership (WP-110, `spec/verify.md` §2.1)
+//!
+//! - `readonly.txt`: the case's read-only files, one name per line (`#`
+//!   starts a comment): a header of the case, or `main.cpp` for the main
+//!   file of both sides (the runner parses `a.cpp`, `b.cpp` and `t.cpp`
+//!   as `main.cpp`, so those names, the runner's own files and a name
+//!   that is no file are refused). The post-image is then digested with those files
+//!   read-only, as the verify job gives them (`ReadOnlyFiles` over an
+//!   `Ownership` in subject paths, the case's directory as the root
+//!   `/case`), and judged by `expect.txt`; and with every file owned,
+//!   judged by `expect-owned.txt`, which such a case must have: the pair
+//!   shows what ownership changes.
+//! - A case without `readonly.txt` is digested with every file owned and
+//!   judged by `expect.txt`, as before WP-110.
+//! - Every case not refused: under its table with every file read-only,
+//!   the post-image's digests are those under no rule (every key is the
+//!   key of the empty table, rule 1 and rule 2 together).
+//! - Every case, under each of its ownerships: `key_agreement` holds (a
+//!   key the walk memoised for a reference is the key the entity gets
+//!   alone, in a fresh walk, in another order).
+//!
+//! # Rebuilt files (WP-118, `spec/verify.md` §2.1)
+//!
+//! - `rebuilt.txt`: the case's rebuilt files, in the form of
+//!   `readonly.txt` and with its refusals; a name in both files is
+//!   refused. Such a case is digested (1) with its `readonly.txt` files
+//!   read-only and its `rebuilt.txt` files rebuilt, judged by
+//!   `expect.txt`; (2) with the `rebuilt.txt` files read-only as well,
+//!   judged by `expect-undeclared.txt`; (3) with every file owned, judged
+//!   by `expect-owned.txt`. Both files are required.
+//! - P1: with the `rebuilt.txt` files owned and the rest as (1), the
+//!   digests and the rule use equal (1)'s, unless the case has
+//!   `expect-as-owned.txt`, which then judges that ownership (an entity
+//!   with C language linkage declared in a rebuilt file, R2.2).
+//! - `relied <file>…` (the entries relied on, in `rebuilt.txt`'s sorted
+//!   order, one line) and `declares <file> rule <n> mapped <m> left <l>
+//!   [left_kept <k>]` (`<n>` the rule's line in `rules.txt`, as in `use`)
+//!   are lines of `expect.txt`, checked in every case that has
+//!   `rebuilt.txt` against the walk's `Output::rebuilt`: no line means
+//!   none, and a line the walk does not give, or a row with no line, fails
+//!   the case. The other files of such a case, and every case without
+//!   `rebuilt.txt`, give none.
+//! - P2: every case that has `readonly.txt` and no `rebuilt.txt` is
+//!   digested once more with its `readonly.txt` files rebuilt: the
+//!   digests and the rule use equal the run with every file owned, unless
+//!   the case has `rebuilt-differs.txt`, whose first line is the reason
+//!   (it must name C language linkage) and whose other lines judge that
+//!   run in `expect.txt`'s form.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use common::rules::{Line, Table, read, table};
+use common::{Digested, Expect, Side};
+use slip_digest::records::{Record, records};
+use slip_digest::{Cause, Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles, RebuiltOutput};
+use slip_model::digests::GroupClass;
+use slip_model::keys::RuleTable;
+use slip_model::transform::Ownership;
+
+/// Which files of a case's post-image are read-only.
+#[derive(Clone, Debug)]
+enum Own {
+    /// Every file owned (WP-103's behaviour).
+    All,
+    /// The files of `readonly.txt`.
+    Listed(Vec<String>),
+    /// WP-118: the files of `readonly` read-only, those of `rebuilt`
+    /// rebuilt, the rest owned.
+    Rebuilt { readonly: Vec<String>, rebuilt: Vec<String> },
+}
+
+/// The files of a case that are the runner's, not the parse's sources.
+const CONTROL: &[&str] = &[
+    "expect.txt",
+    "expect-owned.txt",
+    "rules.txt",
+    "readonly.txt",
+    "relocate.txt",
+    "kept.txt",
+    "existing.txt",
+    "enumerate.txt",
+    "rebuilt.txt",
+    "expect-undeclared.txt",
+    "expect-as-owned.txt",
+    "rebuilt-differs.txt",
+];
+
+/// `readonly.txt` (absent: `None`): each line a header of the case or
+/// `main.cpp` (the main file of both sides).
+fn readonly_of(dir: &Path) -> Result<Option<Vec<String>>, String> {
+    listed_of(dir, "readonly.txt")
+}
+
+/// `rebuilt.txt` (absent: `None`), in the form of `readonly.txt` (WP-118).
+fn rebuilt_of(dir: &Path) -> Result<Option<Vec<String>>, String> {
+    listed_of(dir, "rebuilt.txt")
+}
+
+/// A list of the case's files, `file` (absent: `None`): each line a
+/// header of the case or `main.cpp` (the main file of both sides).
+fn listed_of(dir: &Path, file: &str) -> Result<Option<Vec<String>>, String> {
+    let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
+        return Ok(None);
+    };
+    let mut out = Vec::new();
+    for (n, l) in text.lines().enumerate() {
+        let l = l.split('#').next().unwrap_or("").trim();
+        if l.is_empty() {
+            continue;
+        }
+        // The runner parses each side's main file (`a.cpp`, `b.cpp`, or
+        // `t.cpp`) as `main.cpp`: that is the name that makes it
+        // read-only. A line that names no file the parse has is refused:
+        // it would have no effect.
+        if matches!(l, "a.cpp" | "b.cpp" | "t.cpp") {
+            return Err(format!(
+                "{file}:{}: `{l}` is parsed as `main.cpp`; name `main.cpp` for the main \
+                 file of both sides",
+                n + 1
+            ));
+        }
+        if CONTROL.contains(&l) || (l != "main.cpp" && !dir.join(l).is_file()) {
+            return Err(format!("{file}:{}: `{l}` is no file the case parses", n + 1));
+        }
+        out.push(l.to_owned());
+    }
+    if out.is_empty() {
+        return Err(format!("{file} names no file"));
+    }
+    out.sort();
+    out.dedup();
+    Ok(Some(out))
+}
+
+/// The case's subject root.
+const ROOT: &str = "/case";
+
+/// The read-only files of `input` as the verify job decides them
+/// (`ReadOnlyFiles::new`): an `Ownership` in subject paths, the case's
+/// files under [`ROOT`], the listed ones read-only; a buffer that is no
+/// file has the empty path.
+fn listed_files(input: &Input<'_>, listed: &[String], rebuilt: &[String]) -> ReadOnlyFiles {
+    let paths = |l: &[String]| {
+        let mut v: Vec<Vec<u8>> = l.iter().map(|n| format!("{ROOT}/{n}").into_bytes()).collect();
+        v.sort();
+        v
+    };
+    let (readonly, rebuilt) = (paths(listed), paths(rebuilt));
+    let o = Ownership { owned: vec![ROOT.as_bytes().to_vec()], readonly, rebuilt };
+    let subject = |f| {
+        let p = (input.subject_path)(f);
+        if p.is_empty() { p } else { [format!("{ROOT}/").as_bytes(), &p].concat() }
+    };
+    ReadOnlyFiles::new(Some(&o), input.sm, &subject)
+}
+
+/// Runs `f` with the `ReadOnly` of `own` over `input`.
+fn with_own<R>(input: &Input<'_>, own: &Own, f: impl FnOnce(ReadOnly<'_>) -> R) -> R {
+    match own {
+        Own::All => f(ReadOnly::NO_FILE),
+        Own::Listed(l) => {
+            let files = listed_files(input, l, &[]);
+            f(ReadOnly::files(&files))
+        }
+        Own::Rebuilt { readonly, rebuilt } => {
+            let files = listed_files(input, readonly, rebuilt);
+            f(ReadOnly::files(&files))
+        }
+    }
+}
+
+/// The rebuilt files of `own`, sorted (the order of `Ownership.rebuilt`).
+fn rebuilt_names(own: &Own) -> &[String] {
+    match own {
+        Own::Rebuilt { rebuilt, .. } => rebuilt,
+        Own::All | Own::Listed(_) => &[],
+    }
+}
+
+/// The `relied` and `declares` lines of `r` (WP-118), as `expect.txt`
+/// writes them: the entries by their names in `own`'s rebuilt list, the
+/// files by their names in the case, the rules by their lines in
+/// `rules.txt`.
+fn rebuilt_lines(t: &Table, own: &Own, r: &RebuiltOutput) -> Result<BTreeSet<String>, String> {
+    let names = rebuilt_names(own);
+    let mut out = BTreeSet::new();
+    if !r.relied.is_empty() {
+        let mut words = Vec::new();
+        for &i in &r.relied {
+            let n = names.get(i as usize).ok_or_else(|| format!("relied: no entry {i}"))?;
+            words.push(n.clone());
+        }
+        out.insert(format!("relied {}", words.join(" ")));
+    }
+    if !r.declares.windows(2).all(|w| (&w[0].file, w[0].rule) < (&w[1].file, w[1].rule)) {
+        return Err(format!("declares is not strictly ascending: {:?}", r.declares));
+    }
+    for d in &r.declares {
+        if d.mapped == 0 && d.left == 0 && d.left_kept == 0 {
+            return Err(format!("a declares row counts nothing: {d:?}"));
+        }
+        let file = String::from_utf8_lossy(&d.file).into_owned();
+        let rule =
+            t.table.rules().get(d.rule).ok_or_else(|| format!("declares: no rule {}", d.rule))?;
+        let line = t
+            .rules
+            .iter()
+            .find(|(_, x)| x == rule)
+            .map(|(l, _)| *l)
+            .ok_or_else(|| format!("declares: rule {} is on no line", d.rule))?;
+        let kept =
+            if d.left_kept > 0 { format!(" left_kept {}", d.left_kept) } else { String::new() };
+        out.insert(format!(
+            "declares {file} rule {line} mapped {} left {}{kept}",
+            d.mapped, d.left
+        ));
+    }
+    Ok(out)
+}
+
+/// What a case's `expect.txt` says.
+struct Expected {
+    lines: BTreeSet<Expect>,
+    exact: bool,
+    /// `use` lines: the rule's line, `via`, `direct`, `kept_via`.
+    uses: Vec<Count>,
+    /// `collisions <n>` (absent: 0).
+    collisions: u64,
+    /// `refused <text>`.
+    refused: Option<String>,
+    /// The `made` and `fixed` lines, in their order; `lists empty` is an
+    /// empty list; `None` when there is no such line.
+    lists: Option<Vec<String>>,
+    /// The `relied` and `declares` lines (WP-118), their words joined by
+    /// one space.
+    rebuilt: BTreeSet<String>,
+    /// `alternate <written> => <alt>` lines (WP-143): every alternate step 1a
+    /// takes against the pre-image.
+    alternates: BTreeSet<String>,
+    /// `opening <namespace>` lines (WP-143 F3): expected missing owned-opening notes.
+    openings: BTreeSet<String>,
+    /// `surplus <rule_line> <count>` lines (WP-143 Item 5), optional.
+    surplus: Vec<(usize, u64)>,
+}
+
+fn expected(dir: &Path, file: &str) -> Result<Expected, String> {
+    let text = std::fs::read_to_string(dir.join(file)).unwrap_or_default();
+    expected_text(&text, file)
+}
+
+fn parse_wp143_line(
+    l: &str,
+    file: &str,
+    n: usize,
+    alternates: &mut BTreeSet<String>,
+    openings: &mut BTreeSet<String>,
+    surplus: &mut Vec<(usize, u64)>,
+) -> Result<bool, String> {
+    if let Some(rest) = l.strip_prefix("alternate ") {
+        if !rest.contains(" => ") {
+            return Err(format!("{file}:{n}: `{l}` is not `alternate <written> => <alt>`"));
+        }
+        alternates.insert(rest.trim().to_owned());
+        return Ok(true);
+    }
+    if let Some(ns) = l.strip_prefix("opening ") {
+        openings.insert(ns.trim().to_owned());
+        return Ok(true);
+    }
+    if let Some(rest) = l.strip_prefix("surplus ") {
+        let w: Vec<&str> = rest.split_whitespace().collect();
+        let parsed = match w.as_slice() {
+            [line, count] => line.parse::<usize>().ok().zip(count.parse::<u64>().ok()),
+            _ => None,
+        };
+        surplus
+            .push(parsed.ok_or_else(|| {
+                format!("{file}:{n}: `{l}` is not `surplus <rule_line> <count>`")
+            })?);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn parse_rebuilt_line(
+    l: &str,
+    file: &str,
+    n: usize,
+    rebuilt: &mut BTreeSet<String>,
+) -> Result<bool, String> {
+    if !l.starts_with("relied ") && !l.starts_with("declares ") {
+        return Ok(false);
+    }
+    let w: Vec<&str> = l.split_whitespace().collect();
+    let ok = match w.as_slice() {
+        ["relied", _, ..] => true,
+        ["declares", _, "rule", rule, "mapped", mapped, "left", left, rest @ ..] => {
+            [rule, mapped, left].iter().all(|v| v.parse::<u64>().is_ok())
+                && match rest {
+                    [] => true,
+                    ["left_kept", kept] => kept.parse::<u64>().is_ok_and(|k| k > 0),
+                    _ => false,
+                }
+        }
+        _ => false,
+    };
+    if !ok {
+        return Err(format!(
+            "{file}:{n}: `{l}` is not `relied <file>…` or `declares <file> rule <n> \
+             mapped <n> left <n> [left_kept <n>]`"
+        ));
+    }
+    if !rebuilt.insert(w.join(" ")) {
+        return Err(format!("{file}:{n}: `{l}` is given twice"));
+    }
+    Ok(true)
+}
+
+fn expected_text(text: &str, file: &str) -> Result<Expected, String> {
+    let (lines, exact, own) = common::expect_text(text, |l| {
+        l.starts_with("use ")
+            || l.starts_with("collisions ")
+            || l.starts_with("refused ")
+            || l.starts_with("made ")
+            || l.starts_with("fixed ")
+            || l == "lists empty"
+            || l.starts_with("relied ")
+            || l.starts_with("declares ")
+            || l.starts_with("alternate ")
+            || l.starts_with("opening ")
+            || l.starts_with("surplus ")
+    })?;
+    let mut rebuilt = BTreeSet::new();
+    let mut alternates = BTreeSet::new();
+    let mut openings = BTreeSet::new();
+    let mut surplus = Vec::new();
+    let mut uses = Vec::new();
+    let (mut collisions, mut refused) = (0, None);
+    let mut lists: Option<Vec<String>> = None;
+    for (n, l) in own {
+        if parse_wp143_line(&l, file, n, &mut alternates, &mut openings, &mut surplus)? {
+            continue;
+        }
+        if l == "lists empty" {
+            lists.get_or_insert_with(Vec::new);
+            continue;
+        }
+        if parse_rebuilt_line(&l, file, n, &mut rebuilt)? {
+            continue;
+        }
+        if l.starts_with("made ") || l.starts_with("fixed ") {
+            let ok =
+                l.starts_with("made ") || l.starts_with("fixed T ") || l.starts_with("fixed M ");
+            if !ok {
+                return Err(format!(
+                    "{file}:{n}: `{l}` is not `fixed T <name>` or `fixed M <name>`"
+                ));
+            }
+            lists.get_or_insert_with(Vec::new).push(l.trim().to_owned());
+            continue;
+        }
+        if let Some(c) = l.strip_prefix("collisions ") {
+            collisions = c
+                .trim()
+                .parse()
+                .map_err(|_| format!("expect.txt:{n}: `{l}` is not `collisions <n>`"))?;
+            continue;
+        }
+        if let Some(t) = l.strip_prefix("refused ") {
+            refused = Some(t.trim().to_owned());
+            continue;
+        }
+        let w: Vec<&str> = l.split_whitespace().collect();
+        let parsed =
+            match w.as_slice() {
+                ["use", line, "via", v, "direct", d, rest @ ..] => {
+                    let k = match rest {
+                        [] => Some(0),
+                        ["kept_via", k] => k.parse().ok(),
+                        _ => None,
+                    };
+                    line.parse().ok().zip(v.parse().ok()).zip(d.parse().ok()).zip(k).map(
+                        |(((line, via), direct), kept_via)| Count { line, via, direct, kept_via },
+                    )
+                }
+                _ => None,
+            };
+        uses.push(parsed.ok_or_else(|| {
+            format!("expect.txt:{n}: `{l}` is not `use <line> via <n> direct <n> [kept_via <n>]`")
+        })?);
+    }
+    Ok(Expected {
+        lines,
+        exact,
+        uses,
+        collisions,
+        refused,
+        lists,
+        rebuilt,
+        alternates,
+        openings,
+        surplus,
+    })
+}
+
+/// The lines of `rules.txt` (absent: none).
+fn lines_of(dir: &Path) -> Result<Vec<(usize, Line)>, String> {
+    match std::fs::read_to_string(dir.join("rules.txt")) {
+        Ok(text) => read(&text),
+        Err(_) => Ok(Vec::new()),
+    }
+}
+
+/// One `use` line: the rule's line in `rules.txt` and its three counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Count {
+    line: usize,
+    via: u64,
+    direct: u64,
+    kept_via: u64,
+}
+
+/// `kept.txt` (absent: none): the display names, in order.
+fn kept_names(dir: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(dir.join("kept.txt")).unwrap_or_default();
+    text.lines()
+        .map(|l| l.split('#').next().unwrap_or("").trim())
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The keys of `names` among `recs`, ascending: each the name of exactly
+/// one record.
+fn kept_keys(names: &[String], recs: &[Record]) -> Result<Vec<slip_model::Digest>, String> {
+    let mut out = Vec::new();
+    for n in names {
+        let ids: BTreeSet<_> = recs.iter().filter(|r| &r.name == n).map(|r| r.id).collect();
+        match ids.len() {
+            1 => out.extend(ids),
+            0 => return Err(format!("kept.txt: `{n}` names no record of the post-image")),
+            _ => return Err(format!("kept.txt: `{n}` names {} keys", ids.len())),
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+/// `existing.txt` (WP-144, absent: both empty): one entry per line (`#`
+/// starts a comment). `<name>` resolves in the pre-image's records (`pre`);
+/// `post <name>` resolves in the post-image's unruled records (`plain`,
+/// for cases like `moved-listed-by-mistake` or `collision-observer-moved`
+/// where the listed key is not declared in this observer's pre-image).
+/// `<name> @ <file>` (or `post <name> @ <file>`) produces an
+/// `ExistingLocal` entry for `<file>`.
+fn existing_of(
+    dir: &Path,
+    pre: &[Record],
+    plain: &[Record],
+) -> Result<(Vec<slip_model::Digest>, Vec<slip_model::declared::ExistingLocal>), String> {
+    let Ok(text) = std::fs::read_to_string(dir.join("existing.txt")) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let resolve_key =
+        |src: &[Record], which: &str, name: &str| -> Result<slip_model::Digest, String> {
+            let ids: BTreeSet<_> = src.iter().filter(|r| r.name == name).map(|r| r.id).collect();
+            match ids.len() {
+                1 => Ok(*ids.iter().next().unwrap()),
+                0 => Err(format!("existing.txt: `{name}` names no record of {which}")),
+                _ => Err(format!("existing.txt: `{name}` names {} keys in {which}", ids.len())),
+            }
+        };
+    let mut existing = Vec::new();
+    let mut local = Vec::new();
+    for line in text.lines() {
+        let l = line.split('#').next().unwrap_or("").trim();
+        if l.is_empty() {
+            continue;
+        }
+        let (src, which, rest) = match l.strip_prefix("post ") {
+            Some(r) => (plain, "the unruled post-image", r.trim()),
+            None => (pre, "the pre-image", l),
+        };
+        if let Some((name, file)) = rest.split_once(" @ ") {
+            let key = resolve_key(src, which, name.trim())?;
+            local.push(slip_model::declared::ExistingLocal {
+                key,
+                file: file.trim().as_bytes().to_vec(),
+            });
+        } else {
+            existing.push(resolve_key(src, which, rest)?);
+        }
+    }
+    existing.sort();
+    existing.dedup();
+    local.sort();
+    local.dedup();
+    Ok((existing, local))
+}
+
+fn digest_under(
+    input: &Input<'_>,
+    rules: &RuleTable,
+    read_only: ReadOnly<'_>,
+    existing: &[slip_model::Digest],
+    existing_local: &[slip_model::declared::ExistingLocal],
+) -> Output {
+    digest_with(input, rules, read_only, existing, existing_local, false, &[])
+}
+
+fn digest_with(
+    input: &Input<'_>,
+    rules: &RuleTable,
+    read_only: ReadOnly<'_>,
+    existing: &[slip_model::Digest],
+    existing_local: &[slip_model::declared::ExistingLocal],
+    rule_use: bool,
+    kept: &[slip_model::Digest],
+) -> Output {
+    slip_digest::digest_kept(
+        input,
+        &Options {
+            rules,
+            read_only,
+            existing,
+            existing_local,
+            detail: Detail::All,
+            names: true,
+            rule_use,
+            owned_lists: false,
+        },
+        kept,
+    )
+}
+
+/// What the post-image gives, from one parse.
+struct Post {
+    table: Table,
+    digested: Digested,
+    /// The counts of each `use` line's rule.
+    uses: Vec<Count>,
+    /// The post-image under no rule, when the table is not empty.
+    unruled: Option<Output>,
+    /// The walk's `relied` and `declares` lines (WP-118).
+    rebuilt: BTreeSet<String>,
+}
+
+/// The counts of the rule of line `n` in the walk's `rule_use` (0 for a
+/// rule with no `Use`).
+fn rule_use(out: &Output, t: &Table, n: usize) -> Result<Count, String> {
+    let Some((_, rule)) = t.rules.iter().find(|(l, _)| *l == n) else {
+        return Err(format!("`use {n}`: no rule on line {n} of rules.txt"));
+    };
+    let index = t.table.rules().iter().position(|r| r == rule).map(|i| i as u64);
+    let u = out.rule_use.iter().find(|u| Some(u.rule) == index);
+    Ok(Count {
+        line: n,
+        via: u.map_or(0, |u| u.via),
+        direct: u.map_or(0, |u| u.direct),
+        kept_via: u.map_or(0, |u| u.kept_via),
+    })
+}
+
+/// The table of a case whose `expect.txt` says `refused <text>`: it must
+/// be refused, with `<text>` in the message. And the same table made
+/// without the refusal (as a container may hold it, `Rule::refusal`)
+/// must key nothing: every unit of the post-image under it but the
+/// order unit is indeterminate, under the table as a `Declared` container
+/// writes and reads it.
+fn refused_side(dir: &Path, pre: &[Record], text: &str) -> Result<(), String> {
+    let lines = lines_of(dir)?;
+    common::with_side(dir, Side::B, |input| -> Result<(), String> {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        match table(&lines, pre, &plain) {
+            Ok(t) => return Err(format!("the table is not refused: {:#?}", t.table.rules())),
+            Err(e) if e.contains(text) => {}
+            Err(e) => return Err(format!("refused, but not with `{text}`: {e}")),
+        }
+        let kept = match common::rules::table_with(&lines, pre, &plain, false) {
+            Ok(t) => t,
+            // No door makes it (`RuleTable::new`, and `from_sorted` behind a
+            // container: `crates/slip_model/tests/keys.rs`).
+            Err(e) if e.contains("not a table") => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if kept.table.refused().is_none() {
+            return Err("the table made without the refusal holds no refused rule".into());
+        }
+        // Through the container end to end, as `slip verify` reads it: a
+        // `Declared` holding the table (and, as it must, the run's files),
+        // written and read back.
+        let declared = slip_model::declared::Declared::new(
+            kept.table.rules().to_vec(),
+            vec![],
+            vec![],
+            vec![],
+        )
+        .map_err(|e| format!("the container refuses the table: {e}"))?
+        .with_files(Some(Ownership {
+            owned: vec![ROOT.as_bytes().to_vec()],
+            readonly: vec![],
+            rebuilt: Vec::new(),
+        }));
+        let read = slip_model::declared::Declared::from_bytes(&declared.to_bytes())
+            .map_err(|e| format!("the container cannot be read: {e}"))?;
+        if read.rules().refused().is_none() {
+            return Err("the table read from the container holds no refused rule".into());
+        }
+        let d = common::digested(digest_under(input, read.rules(), ReadOnly::NO_FILE, &[], &[]));
+        let keyed: Vec<&str> = d
+            .units
+            .values()
+            .flatten()
+            .filter(|u| u.flags & 1 == 0 && u.name != "<order>")
+            .map(|u| u.name.as_str())
+            .collect();
+        if !keyed.is_empty() {
+            return Err(format!("units keyed under a refused table: {keyed:?}"));
+        }
+        Ok(())
+    })?
+}
+
+/// The post-image under the case's table with the files of `own`
+/// read-only; and, once per case (`properties`), the two properties of
+/// the head of this file.
+fn post_side(
+    dir: &Path,
+    pre: &[Record],
+    uses: &[Count],
+    own: &Own,
+    properties: bool,
+) -> Result<Post, String> {
+    let lines = lines_of(dir)?;
+    common::with_side(dir, Side::B, |input| -> Result<Post, String> {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        let t = table(&lines, pre, &plain)?;
+        let (existing, existing_local) = existing_of(dir, pre, &plain)?;
+        with_own(input, own, move |ro| -> Result<Post, String> {
+            let recs = records(input, &t.table, ro, &existing, &existing_local)
+                .map_err(|e| format!("records under the table: {e}"))?;
+            let kept = kept_keys(&kept_names(dir), &recs)?;
+            let first = digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept);
+            if digest_with(input, &t.table, ro, &existing, &existing_local, true, &kept) != first {
+                return Err("the post-image under its table: two walks differ".into());
+            }
+            if first.kept != (0..kept.len() as u64).collect::<Vec<_>>() {
+                return Err(format!("kept: {} keys, the walk saw {:?}", kept.len(), first.kept));
+            }
+            if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
+                // WP-146's inertness check: every field the walk gave
+                // before its lists, in full (not the lists themselves).
+                let o = &first;
+                eprintln!("=== {} post {own:?}", common::rel(dir));
+                eprintln!("  digests {:?}", o.digests);
+                eprintln!("  counters {:?}", o.counters);
+                eprintln!("  causes {:?}", o.causes);
+                eprintln!("  names {:?}", o.names);
+                eprintln!("  rule_use {:?}", o.rule_use);
+                eprintln!("  kept {:?}", o.kept);
+                eprintln!("  name_strings {:?}", o.name_strings);
+            }
+            let off = digest_under(input, &t.table, ro, &existing, &existing_local);
+            let cleared = Output {
+                rule_use: Vec::new(),
+                kept: Vec::new(),
+                made: Vec::new(),
+                fixed: Vec::new(),
+                rebuilt: RebuiltOutput::default(),
+                namespace_surplus: Vec::new(),
+                existing_use: slip_model::ExistingUse::default(),
+                ..first.clone()
+            };
+            if !off.rule_use.is_empty()
+                || !off.kept.is_empty()
+                || !off.made.is_empty()
+                || !off.fixed.is_empty()
+                || off.rebuilt != RebuiltOutput::default()
+                || !off.namespace_surplus.is_empty()
+                || !off.existing_use.is_empty()
+                || cleared != off
+            {
+                return Err("the post-image under its table: rule_use on and off differ".into());
+            }
+            slip_digest::records::key_agreement(input, &t.table, ro, &existing, &existing_local)
+                .map_err(|e| format!("key agreement ({own:?}): {e}"))?;
+            let mut got = Vec::new();
+            for c in uses {
+                got.push(rule_use(&first, &t, c.line)?);
+            }
+            let unruled = (!t.table.is_empty())
+                .then(|| digest_under(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]));
+            if properties && let Some(u) = &unruled {
+                // Every file read-only: every key is the empty table's.
+                let none =
+                    digest_under(input, &t.table, ReadOnly::EVERY_FILE, &existing, &existing_local);
+                if none.digests != u.digests || none.causes != u.causes {
+                    return Err(
+                        "every file read-only: the digests are not those under no rule".into()
+                    );
+                }
+                slip_digest::records::key_agreement(
+                    input,
+                    &t.table,
+                    ReadOnly::EVERY_FILE,
+                    &existing,
+                    &existing_local,
+                )
+                .map_err(|e| format!("key agreement (every file read-only): {e}"))?;
+            }
+            let rebuilt = rebuilt_lines(&t, own, &first.rebuilt)?;
+            Ok(Post { table: t, digested: common::digested(first), uses: got, unruled, rebuilt })
+        })
+    })?
+}
+
+/// The names of the units of `d` indeterminate for a cause other than
+/// `Pending`, and their keys. A key of several units (a collision) has
+/// every name the side gives its units.
+fn hard(d: &Digested) -> (BTreeSet<String>, BTreeSet<slip_model::Digest>) {
+    let (mut names, mut keys) = (BTreeSet::new(), BTreeSet::new());
+    for (k, v) in &d.units {
+        if v.iter().any(|u| u.flags & 1 != 0 && !matches!(u.cause, Some(Cause::Pending(_)) | None))
+        {
+            keys.insert(*k);
+            names.extend(d.output.names.iter().filter(|(x, _)| x == k).map(|(_, n)| n.clone()));
+        }
+    }
+    (names, keys)
+}
+
+fn declared(d: &Digested, key: &slip_model::Digest) -> Vec<(GroupClass, slip_model::Digest, u64)> {
+    d.units
+        .get(key)
+        .into_iter()
+        .flatten()
+        .filter(|u| u.class != GroupClass::Derived)
+        .map(|u| (u.class, u.digest, u.flags))
+        .collect()
+}
+
+/// Declared and `tu` units of `b` after step 1a (`spec/verify.md` §4,
+/// WP-143) against `a`, grouped by key: `(class, digest, flags)` sorted.
+/// Delegates directly to `slip_verify::apply_step1a` (single implementation).
+fn declared_after_step1a(
+    a: &Digested,
+    b: &Digested,
+) -> std::collections::BTreeMap<slip_model::Digest, Vec<(GroupClass, slip_model::Digest, u64)>> {
+    let alts = b.output.digests.alt.as_ref().map_or(&[][..], |x| x.alternates.as_slice());
+    let mut out: std::collections::BTreeMap<
+        slip_model::Digest,
+        Vec<(GroupClass, slip_model::Digest, u64)>,
+    > = std::collections::BTreeMap::new();
+    for g in &b.output.digests.groups {
+        if g.class == GroupClass::Derived {
+            continue;
+        }
+        let q_units = g.units.as_deref().unwrap_or(&[]);
+        let p_units = a
+            .output
+            .digests
+            .groups
+            .binary_search_by(|pg| (pg.class, pg.file.as_slice()).cmp(&(g.class, &g.file)))
+            .ok()
+            .and_then(|i| a.output.digests.groups[i].units.as_deref())
+            .unwrap_or(&[]);
+        let lo = alts.partition_point(|x| (x.class, x.file.as_slice()) < (g.class, &g.file));
+        let hi =
+            lo + alts[lo..].partition_point(|x| (x.class, x.file.as_slice()) == (g.class, &g.file));
+        let after = slip_verify::apply_step1a(p_units, q_units, &alts[lo..hi]);
+        for u in after {
+            out.entry(u.key).or_default().push((g.class, u.digest, u.flags));
+        }
+    }
+    for v in out.values_mut() {
+        v.sort_unstable();
+    }
+    out
+}
+
+/// Checks `slip_verify::at_sums` and `compare_groups_with_alternates` agree
+/// over `G` and over all groups on `(a, b)` (WP-143 exactness on real C++).
+fn check_verify_exactness(a: &Digested, b: &Digested) -> Result<(), String> {
+    let pre = &a.output.digests;
+    let post = &b.output.digests;
+    slip_verify::comparable(pre, post).map_err(|e| format!("comparable: {e}"))?;
+    let pre_all: Vec<&_> = pre.groups.iter().collect();
+    let post_all: Vec<&_> = post.groups.iter().collect();
+    let alts = post.alt.as_ref().map_or(&[][..], |x| x.alternates.as_slice());
+    let ex = slip_verify::Exemptions::none();
+    let full = slip_verify::compare_groups_with_alternates(&pre_all, &post_all, alts, &ex)
+        .map_err(|e| format!("compare_groups_with_alternates(all): {e}"))?;
+    match slip_verify::at_sums(pre, post) {
+        slip_verify::AtSums::Equal => {
+            if !full.findings.is_empty() || full.only_pre != 0 || full.only_post != 0 {
+                return Err(format!(
+                    "at_sums returned Equal, but full comparison gave findings={:?}, only_pre={}, only_post={}",
+                    full.findings, full.only_pre, full.only_post
+                ));
+            }
+        }
+        slip_verify::AtSums::Differing(g) => {
+            if g.is_empty() {
+                return Err("at_sums returned empty Differing(G)".into());
+            }
+            let in_g = |grp: &&slip_model::digests::Group| {
+                g.binary_search_by(|(c, f)| (*c, f.as_slice()).cmp(&(grp.class, &grp.file))).is_ok()
+            };
+            let pre_g: Vec<&_> = pre.groups.iter().filter(in_g).collect();
+            let post_g: Vec<&_> = post.groups.iter().filter(in_g).collect();
+            let restricted =
+                slip_verify::compare_groups_with_alternates(&pre_g, &post_g, alts, &ex)
+                    .map_err(|e| format!("compare_groups_with_alternates(G): {e}"))?;
+            if restricted != full {
+                return Err(format!(
+                    "at_sums restriction to G disagreed with full comparison:\n  restricted={restricted:?}\n  full={full:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn judge_equal_case(
+    e: &Expected,
+    a: &Digested,
+    b: &Digested,
+    alt_problems: Vec<String>,
+) -> Result<(), String> {
+    if e.exact {
+        return Err("`exact derived` in an equal case".into());
+    }
+    let (ia, _) = hard(a);
+    let (ib, _) = hard(b);
+    let mut problems: Vec<String> =
+        ia.iter().map(|n| format!("side A: indeterminate {n}")).collect();
+    problems.extend(ib.iter().map(|n| format!("side B: indeterminate {n}")));
+    problems.extend(alt_problems);
+    if b.output.digests.alt.is_none() {
+        if let Err(p) = common::pairs::judge_equal(a, b) {
+            problems.push(p);
+        }
+    } else {
+        let pre_all: Vec<&_> = a.output.digests.groups.iter().collect();
+        let post_all: Vec<&_> = b.output.digests.groups.iter().collect();
+        let alts = b.output.digests.alt.as_ref().map_or(&[][..], |x| x.alternates.as_slice());
+        let cmp = slip_verify::compare_groups_with_alternates(
+            &pre_all,
+            &post_all,
+            alts,
+            &slip_verify::Exemptions::none(),
+        )
+        .map_err(|err| format!("compare_groups_with_alternates: {err}"))?;
+        if !cmp.findings.is_empty() || cmp.only_pre != 0 || cmp.only_post != 0 {
+            let names: Vec<String> = cmp
+                .findings
+                .iter()
+                .map(|f| {
+                    let nm = f.key.map_or_else(
+                        || "-".to_owned(),
+                        |k| if a.units.contains_key(&k) { a.name(&k) } else { b.name(&k) },
+                    );
+                    format!("{:?} {nm}", f.kind)
+                })
+                .collect();
+            problems.push(format!(
+                "expected equal after step 1a, got findings={names:?}, only_pre={}, only_post={}",
+                cmp.only_pre, cmp.only_post
+            ));
+        }
+    }
+    problems.extend(common::pairs::judge_names(&e.lines, a, b, true));
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// The judgment of a case (the head of this file).
+fn judge(e: &Expected, a: &Digested, b: &Digested) -> Result<(), String> {
+    check_verify_exactness(a, b)?;
+    let taken: BTreeSet<String> =
+        slip_verify::taken_alternates(&a.output.digests, &b.output.digests)
+            .into_iter()
+            .map(|t| format!("{} => {}", b.name(&t.written_key), a.name(&t.alt_key)))
+            .collect();
+    let mut alt_problems = Vec::new();
+    if taken != e.alternates {
+        let missing: Vec<_> = e.alternates.difference(&taken).collect();
+        let extra: Vec<_> = taken.difference(&e.alternates).collect();
+        alt_problems.push(format!(
+            "alternates taken: expected but not taken: {missing:?}; taken but not expected: {extra:?}"
+        ));
+    }
+    let lines = common::pairs::without_names(&e.lines);
+    if lines.is_empty() {
+        return judge_equal_case(e, a, b, alt_problems);
+    }
+    let (ia, ka) = hard(a);
+    let (ib, kb) = hard(b);
+    let indet: BTreeSet<_> = ka.union(&kb).copied().collect();
+    let mut got: BTreeSet<Expect> = ia.union(&ib).cloned().map(Expect::Indeterminate).collect();
+    let db_after = declared_after_step1a(a, b);
+    let keys: BTreeSet<_> =
+        a.units.keys().chain(b.units.keys()).chain(db_after.keys()).copied().collect();
+    for k in keys.iter().filter(|k| !indet.contains(k)) {
+        let mut da = declared(a, k);
+        da.sort_unstable();
+        let db = db_after.get(k).cloned().unwrap_or_default();
+        let name = if a.units.contains_key(k) { a.name(k) } else { b.name(k) };
+        match (da.is_empty(), db.is_empty()) {
+            (true, true) => {}
+            (false, true) => {
+                got.insert(Expect::Removed(name));
+            }
+            (true, false) => {
+                got.insert(Expect::Added(name));
+            }
+            (false, false) => {
+                if da != db {
+                    got.insert(Expect::Changed(name));
+                }
+            }
+        }
+    }
+    let skipped: BTreeSet<String> = ia.union(&ib).cloned().collect();
+    let dd: BTreeSet<Expect> = common::derived_differences(a, b)
+        .into_iter()
+        .filter(|x| !skipped.contains(x.name()))
+        .collect();
+    if e.exact {
+        got.extend(dd);
+    } else {
+        for line in lines.iter().filter(|l| l.is_derived()) {
+            let n = line.name().to_owned();
+            let holds = match line {
+                Expect::DerivedAdded(_) | Expect::DerivedRemoved(_) => dd.contains(line),
+                _ => [
+                    Expect::DerivedAdded(n.clone()),
+                    Expect::DerivedRemoved(n.clone()),
+                    Expect::DerivedChanged(n),
+                ]
+                .iter()
+                .any(|x| dd.contains(x)),
+            };
+            if holds {
+                got.insert(line.clone());
+            }
+        }
+    }
+    let mut problems = common::pairs::judge_names(&e.lines, a, b, false);
+    problems.extend(alt_problems);
+    if got != lines {
+        let missing: Vec<String> = lines.difference(&got).map(Expect::line).collect();
+        let extra: Vec<String> = got.difference(&lines).map(Expect::line).collect();
+        problems
+            .push(format!("expected but not seen: {missing:?}\nseen but not expected: {extra:?}"));
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// One case: its table, its two sides, the judgment and the counts, under
+/// each of its ownerships (`readonly.txt`: the listed files read-only by
+/// `expect.txt`, every file owned by `expect-owned.txt`; else every file
+/// owned by `expect.txt`).
+fn case(dir: &Path) -> Result<(), String> {
+    let (pre, a) = common::with_side(dir, Side::A, |input| {
+        let recs = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]);
+        (recs, digest_under(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]))
+    })?;
+    let pre = pre.map_err(|x| format!("records of the pre-image: {x}"))?;
+    let a = common::digested(a);
+    let (readonly, rebuilt) = (readonly_of(dir)?, rebuilt_of(dir)?);
+    for f in ["expect-undeclared.txt", "expect-as-owned.txt"] {
+        if rebuilt.is_none() && dir.join(f).is_file() {
+            return Err(format!("{f} in a case without rebuilt.txt"));
+        }
+    }
+    if (readonly.is_none() || rebuilt.is_some()) && dir.join("rebuilt-differs.txt").is_file() {
+        return Err(
+            "rebuilt-differs.txt in a case without readonly.txt, or with rebuilt.txt".into()
+        );
+    }
+    let runs: Vec<(Own, &str)> = match (&readonly, &rebuilt) {
+        (None, None) => vec![(Own::All, "expect.txt")],
+        (Some(l), None) => {
+            if !dir.join("expect-owned.txt").is_file() {
+                return Err("a case with readonly.txt has an expect-owned.txt".into());
+            }
+            vec![(Own::Listed(l.clone()), "expect.txt"), (Own::All, "expect-owned.txt")]
+        }
+        (ro, Some(b)) => {
+            let ro = ro.clone().unwrap_or_default();
+            if let Some(n) = b.iter().find(|n| ro.contains(n)) {
+                return Err(format!("`{n}` is in readonly.txt and in rebuilt.txt"));
+            }
+            for f in ["expect-undeclared.txt", "expect-owned.txt"] {
+                if !dir.join(f).is_file() {
+                    return Err(format!("a case with rebuilt.txt has an {f}"));
+                }
+            }
+            let mut both = ro.clone();
+            both.extend(b.iter().cloned());
+            both.sort();
+            vec![
+                (Own::Rebuilt { readonly: ro, rebuilt: b.clone() }, "expect.txt"),
+                (Own::Listed(both), "expect-undeclared.txt"),
+                (Own::All, "expect-owned.txt"),
+            ]
+        }
+    };
+    let mut problems = Vec::new();
+    for (i, (own, file)) in runs.iter().enumerate() {
+        let e = expected(dir, file)?;
+        if let Some(text) = &e.refused {
+            return refused_side(dir, &pre, text);
+        }
+        if let Err(p) = one(dir, &pre, &a, &e, own, i == 0) {
+            problems.push(format!("[{file}, {own:?}] {p}"));
+        }
+    }
+    if let Err(p) = rebuilt_properties(dir, &pre, &a, readonly, rebuilt) {
+        problems.push(p);
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// P1 and P2 of the head of this file (WP-118 R3.3): moving the rebuilt
+/// files to owned, or the read-only files to rebuilt, changes no digest
+/// and no rule use, unless the case says why it does.
+fn rebuilt_properties(
+    dir: &Path,
+    pre: &[Record],
+    a: &Digested,
+    readonly: Option<Vec<String>>,
+    rebuilt: Option<Vec<String>>,
+) -> Result<(), String> {
+    // The digests and the rule use of `own`'s run.
+    let run = |own: &Own| -> Result<Output, String> {
+        post_side(dir, pre, &[], own, false).map(|p| p.digested.output)
+    };
+    let same = |x: &Output, y: &Output| {
+        x.digests == y.digests && x.causes == y.causes && x.rule_use == y.rule_use
+    };
+    match (readonly, rebuilt) {
+        (ro, Some(b)) => {
+            let ro = ro.unwrap_or_default();
+            let declared = Own::Rebuilt { readonly: ro.clone(), rebuilt: b };
+            let as_owned = Own::Rebuilt { readonly: ro, rebuilt: Vec::new() };
+            if dir.join("expect-as-owned.txt").is_file() {
+                let e = expected(dir, "expect-as-owned.txt")?;
+                return one(dir, pre, a, &e, &as_owned, false)
+                    .map_err(|p| format!("[expect-as-owned.txt, {as_owned:?}] {p}"));
+            }
+            if !same(&run(&declared)?, &run(&as_owned)?) {
+                return Err(format!(
+                    "P1: the rebuilt files read as owned change the digests or the rule use \
+                     ({as_owned:?}); a case where that is right has expect-as-owned.txt"
+                ));
+            }
+            Ok(())
+        }
+        (Some(ro), None) => {
+            let as_rebuilt = Own::Rebuilt { readonly: Vec::new(), rebuilt: ro };
+            if let Ok(text) = std::fs::read_to_string(dir.join("rebuilt-differs.txt")) {
+                let (reason, rest) = text.split_once('\n').unwrap_or((&text, ""));
+                if !reason.contains("C language linkage") {
+                    return Err(format!(
+                        "rebuilt-differs.txt: the first line names no C language linkage: \
+                         `{reason}`"
+                    ));
+                }
+                let e = expected_text(rest, "rebuilt-differs.txt")?;
+                return one(dir, pre, a, &e, &as_rebuilt, false)
+                    .map_err(|p| format!("[rebuilt-differs.txt, {as_rebuilt:?}] {p}"));
+            }
+            if !same(&run(&as_rebuilt)?, &run(&Own::All)?) {
+                return Err(format!(
+                    "P2: the read-only files read as rebuilt do not give the digests or the \
+                     rule use of every file owned ({as_rebuilt:?}); a case where that is right \
+                     has rebuilt-differs.txt"
+                ));
+            }
+            Ok(())
+        }
+        (None, None) => Ok(()),
+    }
+}
+
+fn check_openings_and_surplus(e: &Expected, post: &Post, problems: &mut Vec<String>) {
+    if !e.openings.is_empty() {
+        let got_openings: BTreeSet<String> = post
+            .digested
+            .output
+            .namespace_openings
+            .iter()
+            .map(|o| {
+                assert!(
+                    o.note().contains("add an owned opening `namespace "),
+                    "F3 note should tell user to add the owned opening: {}",
+                    o.note()
+                );
+                o.namespace.clone()
+            })
+            .collect();
+        if got_openings != e.openings {
+            problems.push(format!("openings: expected {:?}, got {:?}", e.openings, got_openings));
+        }
+    }
+    for &(line, want) in &e.surplus {
+        let Some((_, rule)) = post.table.rules.iter().find(|(l, _)| *l == line) else {
+            problems.push(format!("`surplus {line}`: no rule on line {line} of rules.txt"));
+            continue;
+        };
+        let idx = post.table.table.rules().iter().position(|r| r == rule).map(|i| i as u64);
+        let got = post
+            .digested
+            .output
+            .namespace_surplus
+            .iter()
+            .find(|s| Some(s.rule) == idx)
+            .map_or(0, |s| s.references);
+        if got != want {
+            problems.push(format!("surplus {line}: expected {want}, got {got}"));
+        }
+    }
+}
+
+/// One ownership of a case, judged by `e`.
+fn one(
+    dir: &Path,
+    pre: &[Record],
+    a: &Digested,
+    e: &Expected,
+    own: &Own,
+    properties: bool,
+) -> Result<(), String> {
+    let post = post_side(dir, pre, &e.uses, own, properties)?;
+    let mut problems = Vec::new();
+    let collisions = post
+        .digested
+        .output
+        .counters
+        .iter()
+        .find(|c| c.name == "digest.collisions")
+        .map_or(0, |c| c.value);
+    if collisions != e.collisions {
+        problems.push(format!("digest.collisions is {collisions}, expected {}", e.collisions));
+    }
+    if let Err(p) = judge(e, a, &post.digested) {
+        problems.push(p);
+    }
+    check_openings_and_surplus(e, &post, &mut problems);
+    // An equal case under rules that would be equal without them shows
+    // nothing of the rules, unless `rules.txt` says so (`# vacuous`).
+    let vacuous_ok = std::fs::read_to_string(dir.join("rules.txt"))
+        .is_ok_and(|t| t.lines().any(|l| l.trim() == "# vacuous"));
+    if e.lines.is_empty()
+        && !vacuous_ok
+        && post.unruled.as_ref().is_some_and(|u| u.digests == a.output.digests)
+    {
+        problems.push("vacuous: the post-image without its rules is equal already".into());
+    }
+    // WP-118: the `relied` and `declares` lines, in every run (no line
+    // means none).
+    if post.rebuilt != e.rebuilt {
+        let missing: Vec<&String> = e.rebuilt.difference(&post.rebuilt).collect();
+        let extra: Vec<&String> = post.rebuilt.difference(&e.rebuilt).collect();
+        problems.push(format!(
+            "rebuilt lines: expected but not given: {missing:?}; given but not expected: {extra:?}"
+        ));
+    }
+    for (w, g) in e.uses.iter().zip(&post.uses) {
+        if w != g {
+            problems.push(format!(
+                "use {}: expected via {} direct {} kept_via {}, counted via {} direct {} \
+                 kept_via {}",
+                w.line, w.via, w.direct, w.kept_via, g.via, g.direct, g.kept_via
+            ));
+        }
+    }
+    let lists = list_lines(&post.digested.output);
+    let o = &post.digested.output;
+    if !o.made.windows(2).all(|w| w[0] < w[1]) || !o.fixed.windows(2).all(|w| w[0] < w[1]) {
+        problems.push("the lists are not strictly ascending".into());
+    }
+    if let Some(want) = &e.lists
+        && *want != lists
+    {
+        problems.push(format!(
+            "lists: expected\n  {}\nthe walk gave\n  {}",
+            if want.is_empty() { "lists empty".to_owned() } else { want.join("\n  ") },
+            if lists.is_empty() { "lists empty".to_owned() } else { lists.join("\n  ") }
+        ));
+    }
+    if std::env::var_os("SLIP_DIGEST_DUMP").is_some() {
+        for l in &lists {
+            eprintln!("  lists {} {own:?}: {l}", common::rel(dir));
+        }
+        eprintln!("--- {}: {} rules, {own:?}", common::rel(dir), post.table.rules.len());
+        for (n, r) in &post.table.rules {
+            eprintln!("  line {n}: {r:?}");
+        }
+        for (side, d) in [("A", a), ("B", &post.digested)] {
+            for (k, v) in &d.units {
+                for u in v {
+                    eprintln!(
+                        "  {side} {:?} {} {:?} flags={} {:?}",
+                        u.class,
+                        u.name,
+                        &k.0[..4],
+                        u.flags,
+                        u.cause
+                    );
+                }
+            }
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
+}
+
+/// The lists of ownership of `o` as `expect.txt` writes them (`made
+/// <name>`, `made <name> no-post`, `fixed T|M <name>`), in their order.
+fn list_lines(o: &Output) -> Vec<String> {
+    let mut out: Vec<String> = o
+        .made
+        .iter()
+        .map(|m| {
+            if m.post.is_some() {
+                format!("made {}", m.name)
+            } else {
+                format!("made {} no-post", m.name)
+            }
+        })
+        .collect();
+    out.extend(o.fixed.iter().map(|f| {
+        let t = match f.as_ {
+            slip_digest::FixedAs::T => "T",
+            slip_digest::FixedAs::M => "M",
+            slip_digest::FixedAs::Unkeyable => "U",
+        };
+        format!("fixed {t} {}", f.name)
+    }));
+    out
+}
+
+/// Every case of `tests/rules/`.
+#[test]
+fn rules() {
+    common::run_all("rules", case);
+}
+
+/// The post-image's output of case `dir` under its own ownership (the
+/// listed files read-only if it has `readonly.txt`, else every file
+/// owned): the observer the case stands for.
+fn observer(dir: &Path) -> Output {
+    let pre = common::with_side(dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let own = match readonly_of(dir).unwrap() {
+        Some(l) => Own::Listed(l),
+        None => Own::All,
+    };
+    post_side(dir, &pre, &[], &own, false).unwrap().digested.output
+}
+
+fn observers_dir(name: &str) -> std::path::PathBuf {
+    common::manifest().join("tests/rules/observers").join(name)
+}
+
+/// WP-118 A7 (R3.3): the same entity has the same key in an ordinary
+/// observer and a unity observer (its main file rebuilt): `Mine`'s key id
+/// under the rules is one over the two. With the glue undeclared
+/// (read-only) the unity observer keeps `Mine` unmapped: another id. (The
+/// precompiled-header observer, `-include` of a rebuilt file, needs a real
+/// parse: the snippet front end refuses `-include`; `slip_cli`'s
+/// `tests/rebuilt.rs` has it.)
+#[test]
+fn wp118_a7_one_key() {
+    let key = |case: &str, undeclared: bool| -> slip_model::Digest {
+        let dir = observers_dir(case);
+        let pre = common::with_side(&dir, Side::A, |input| {
+            records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+        })
+        .unwrap()
+        .unwrap();
+        let rebuilt = rebuilt_of(&dir).unwrap().unwrap_or_default();
+        let own = if undeclared {
+            Own::Listed(rebuilt)
+        } else {
+            Own::Rebuilt { readonly: Vec::new(), rebuilt }
+        };
+        let o = post_side(&dir, &pre, &[], &own, false).unwrap().digested.output;
+        let ids: BTreeSet<_> =
+            o.names.iter().filter(|(_, n)| n == "acme::Mine").map(|(k, _)| *k).collect();
+        assert_eq!(ids.len(), 1, "{case}: {ids:?}");
+        ids.into_iter().next().unwrap()
+    };
+    let cases = ["wp118-a7-ordinary", "wp118-a7-unity"];
+    let declared: BTreeSet<_> = cases.iter().map(|c| key(c, false)).collect();
+    assert_eq!(declared.len(), 1, "one key id over the observers");
+    let ordinary = key(cases[0], true);
+    assert_eq!(ordinary, key(cases[0], false));
+    for c in &cases[1..] {
+        assert_ne!(key(c, true), ordinary, "{c}: undeclared glue keeps Mine unmapped");
+    }
+}
+
+/// WP-146 stage 1: every entry of the lists of some cases, in full and in
+/// the lists' order: its rule (made), its test (fixed), its name and its
+/// place. In `places` the fixed entry `old::f()` is at its first
+/// declaration in a read-only file (d.h, before e.h), not at its first
+/// declaration (in the owned main file); in `f1-rename-x` the two made
+/// entries have two rules.
+#[test]
+fn wp146_list_entries() {
+    let place = |f: &[u8], l: u64, c: u64| format!("{}:{l}:{c}", String::from_utf8_lossy(f));
+    let mut got = Vec::new();
+    for case in ENTRIES_CASES {
+        let o = observer(&observers_dir(case));
+        for m in &o.made {
+            got.push(format!(
+                "{case}: made {} rule {} {}",
+                m.name,
+                m.rule,
+                place(&m.file, m.line, m.column)
+            ));
+        }
+        for f in &o.fixed {
+            got.push(format!(
+                "{case}: fixed {} {:?} {}",
+                f.name,
+                f.as_,
+                place(&f.file, f.line, f.column)
+            ));
+        }
+    }
+    assert_eq!(got, ENTRIES, "\n{}", got.join("\n"));
+
+    // WP-150 stage 2 (additive `Fixed.through`): S9's owned header entered
+    // through a read-only includer names that includer; direct read-only
+    // declarations (S1) and dependency-macro declarations (S18) leave it empty.
+    let s9 = observer(&observers_dir("s9-u0"));
+    assert_eq!(s9.fixed.len(), 1);
+    assert!(
+        s9.fixed[0].through.ends_with(b"ro_inc.h"),
+        "expected ro_inc.h, got {:?}",
+        String::from_utf8_lossy(&s9.fixed[0].through)
+    );
+    for case in ["s1-u0", "s18-dep-macro"] {
+        let o = observer(&observers_dir(case));
+        assert!(!o.fixed.is_empty(), "{case}");
+        for f in &o.fixed {
+            assert!(
+                f.through.is_empty(),
+                "{case}: unexpected through {:?}",
+                String::from_utf8_lossy(&f.through)
+            );
+        }
+    }
+}
+
+fn fixed_through_entries(
+    files: &[(&str, &str)],
+    readonly: &[&str],
+) -> Vec<(String, String, String)> {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+
+    let rules = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"fresh".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"old".to_vec()),
+    }])
+    .unwrap();
+    let snippet =
+        slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let ownership = Ownership {
+        owned: vec![b"/s".to_vec()],
+        readonly: readonly.iter().map(|r| format!("/s/{r}").into_bytes()).collect(),
+        rebuilt: Vec::new(),
+    };
+    let (out, errors) = slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
+        let paths: Vec<Vec<u8>> = p
+            .sm
+            .file_ids()
+            .map(|f| p.path(f).map(|s: &str| format!("/s/{s}").into_bytes()).unwrap_or_default())
+            .collect();
+        let (ast, sm) = (p.ast, p.sm);
+        let out = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(slip_digest::STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    let subject_path = |file: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                        paths.get(file.index()).cloned().unwrap_or_default()
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), sm, &subject_path);
+                    let input = Input { ast, sm, subject_path: &subject_path };
+                    let options = Options {
+                        rules: &rules,
+                        read_only: ReadOnly::files(&ro),
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: false,
+                        rule_use: true,
+                        owned_lists: false,
+                    };
+                    slip_digest::digest(&input, &options)
+                })
+                .expect("walk thread")
+                .join()
+                .unwrap_or_else(|payload| std::panic::resume_unwind(payload))
+        });
+        (out, p.errors)
+    })
+    .expect("snippet parses");
+    assert_eq!(errors, 0, "snippet had errors");
+    let strip = |b: &[u8]| {
+        let s = String::from_utf8_lossy(b);
+        s.strip_prefix("/s/").unwrap_or(&s).to_owned()
+    };
+    out.fixed.into_iter().map(|f| (f.name, strip(&f.file), strip(&f.through))).collect()
+}
+
+/// WP-150 stage 2 fix round 1 (SF1 #1-#5): `Fixed.through` include-chain rules:
+/// 1. Unguarded owned header reached through two read-only chains gives the
+///    first read-only includer, and flips when the include order is reversed.
+/// 2. A read-only file included through another read-only file gives empty `through`.
+/// 3. Nested read-only includers (`dep/outer.h -> dep/inner.h -> own/...`,
+///    including through an intermediate owned header) give the nearest
+///    read-only includer (`dep/inner.h`).
+/// 4. With `#pragma once`, the first read-only chain wins (both orders).
+/// 5. `through` is taken from the fixed entry's own declaration (`first_read_only`),
+///    not the entity's first declaration (`representative`).
+#[test]
+fn wp150_stage2_fixed_through_chains() {
+    let want = |name: &str, file: &str, through: &str| {
+        vec![(name.to_owned(), file.to_owned(), through.to_owned())]
+    };
+    let r1 = "#include \"../own/h.h\"\n";
+    let r2 = "#include \"../own/h.h\"\n";
+    let m12 = "#include \"dep/r1.h\"\n#include \"dep/r2.h\"\nint a = fresh::f(1);\n";
+    let m21 = "#include \"dep/r2.h\"\n#include \"dep/r1.h\"\nint a = fresh::f(1);\n";
+
+    // 1. Unguarded owned header reached through two read-only chains (both orders).
+    let unguarded = "namespace fresh { int f(int); }\n";
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", unguarded), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m12)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", unguarded), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m21)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r2.h"),
+    );
+
+    // 2. Read-only file included through a read-only file gives empty `through`.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("dep/inner.h", "namespace old { int h(int); }\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = old::h(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("old::h(int)", "dep/inner.h", ""),
+    );
+
+    // 3. Nested read-only includers give the nearest read-only includer
+    //    (both directly and across an intermediate owned header).
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "namespace fresh { int g(int); }\n"),
+                ("dep/inner.h", "#include \"../own/h.h\"\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = fresh::g(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::g(int)", "own/h.h", "dep/inner.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/leaf.h", "namespace fresh { int g(int); }\n"),
+                ("own/mid.h", "#include \"leaf.h\"\n"),
+                ("dep/inner.h", "#include \"../own/mid.h\"\n"),
+                ("dep/outer.h", "#include \"inner.h\"\n"),
+                ("main.cpp", "#include \"dep/outer.h\"\nint r = fresh::g(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::g(int)", "own/leaf.h", "dep/inner.h"),
+    );
+
+    // 4. With `#pragma once`, the first chain wins (both orders).
+    let once_hdr = "#pragma once\nnamespace fresh { int f(int); }\n";
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", once_hdr), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m12)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+    assert_eq!(
+        fixed_through_entries(
+            &[("own/h.h", once_hdr), ("dep/r1.h", r1), ("dep/r2.h", r2), ("main.cpp", m21)],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r2.h"),
+    );
+
+    // 5. `through` is taken from the fixed entry's own declaration (`first_read_only`),
+    //    not the entity's first declaration (`representative` in owned `own/fwd.h`).
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/fwd.h", "namespace fresh { int f(int); }\n"),
+                ("own/via.h", "namespace fresh { int f(int); }\n"),
+                ("dep/ro.h", "#include \"../own/via.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/fwd.h\"\n#include \"dep/ro.h\"\nint a = fresh::f(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/via.h", "dep/ro.h"),
+    );
+}
+
+/// WP-144 (§3(b), section 34): on `existing/shared-detail`, the staying
+/// namespaces `acme` and `acme::detail` keep their own units under their
+/// own names, their moved parts are named `legacy (the moved part of acme)`
+/// and `legacy::detail (the moved part of acme::detail)`, and
+/// `Output::existing_use` records the matched entry.
+#[test]
+fn wp144_shared_detail_view_name_and_existing_use() {
+    let dir = common::manifest().join("tests/rules/existing/shared-detail");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let o = post_side(&dir, &pre, &[], &Own::All, false).unwrap().digested.output;
+    let names: BTreeSet<&str> = o.names.iter().map(|(_, n)| n.as_str()).collect();
+    for want in [
+        "acme",
+        "legacy (the moved part of acme)",
+        "acme::detail",
+        "legacy::detail (the moved part of acme::detail)",
+    ] {
+        assert!(names.contains(want), "missing `{want}` in {names:?}");
+    }
+    assert_eq!(o.existing_use, slip_model::ExistingUse { existing: vec![0], local: Vec::new() });
+    // Existing program-wide entities appear as WP-146 `fixed` `M` entries.
+    assert!(
+        o.fixed.iter().any(|f| f.name == "acme::detail::x()" && f.as_ == slip_digest::FixedAs::M),
+        "expected fixed M for acme::detail::x(), got: {:?}",
+        o.fixed
+    );
+}
+
+/// WP-172 S1: on `existing/hidden-friend-of-existing-template-instances-listed`
+/// the instantiated friends `acme::hf(acme::S<int>)` and `acme::operator==`
+/// are existing through `acme::S`, the class template whose instantiation
+/// declared them, and not through their own entries: `existing_use` holds
+/// the entries of `acme::S` and `acme::si` alone. The friends' entries are
+/// unused (the report lists them, and no verdict changes, `spec/verify.md`
+/// §9.2), as no list carries such an entity (Probe P3 leaves them out).
+#[test]
+fn wp172_instantiated_friend_entries_unused() {
+    let dir = common::manifest()
+        .join("tests/rules/existing/hidden-friend-of-existing-template-instances-listed");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let plain = common::with_side(&dir, Side::B, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let (existing, _) = existing_of(&dir, &pre, &plain).unwrap();
+    assert_eq!(existing.len(), 4, "{existing:?}");
+    let index = |name: &str| {
+        let id = pre.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}")).id;
+        existing.binary_search(&id).unwrap() as u64
+    };
+    let mut want = vec![index("acme::S"), index("acme::si")];
+    want.sort_unstable();
+    let o = post_side(&dir, &pre, &[], &Own::All, false).unwrap().digested.output;
+    assert_eq!(o.existing_use, slip_model::ExistingUse { existing: want, local: Vec::new() });
+}
+
+/// WP-144 M1: a dep-opened namespace listed whole in `existing` (even with no
+/// owned members of its own) sets `stays` (propagating to `acme`, naming its
+/// view unit `legacy (the moved part of acme)`) and records `existing_use`.
+#[test]
+fn wp144_dep_opened_listed_namespace_stays_and_existing_use() {
+    let dir = common::manifest().join("tests/rules/existing/whole-namespace-dep-opened-dep-only");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let ro = readonly_of(&dir).unwrap().expect("readonly.txt");
+    let o = post_side(&dir, &pre, &[], &Own::Listed(ro), false).unwrap().digested.output;
+    let names: BTreeSet<&str> = o.names.iter().map(|(_, n)| n.as_str()).collect();
+    assert!(
+        names.contains("legacy (the moved part of acme)"),
+        "expected `(the moved part of acme)` in {names:?}"
+    );
+    assert!(
+        !names.iter().any(|n| n.contains("legacy::newlib")),
+        "no mapped view unit for listed acme::newlib: {names:?}"
+    );
+    assert_eq!(o.existing_use, slip_model::ExistingUse { existing: vec![0], local: Vec::new() });
+}
+
+/// WP-144 SF1: a probe abort on a using-directive (`using namespace n1::...::n205;`
+/// with `existing_local` non-empty and `existing` empty so Pass 1 does not warm
+/// `n1..n205`, making `probe_u(d)` abort at `DEPTH_LIMIT` while `d`'s real key
+/// forms cleanly):
+/// - (A) When `acme`'s classification (`stays`) depends on the directive, the
+///   directive, `acme`, and clean `acme::g()` are indeterminate (not `other`).
+/// - (B) When `acme` is cleanly decided (`existing_local` `acme::s()` and clean
+///   `acme::g()`), ONLY the directive is indeterminate — `acme`, `acme::s()`,
+///   `acme::g()`, and `ok()` are clean.
+/// - (C) When `acme` is cleanly decided and an R1 lookup `acme::sym(t)` routes
+///   through the aborted directive, `call_r1(T)` absorbs `dir_cause` via `route`
+///   while `acme`, `acme::s()`, `acme::g()`, and `ok()` remain clean.
+#[test]
+#[allow(clippy::too_many_lines, reason = "3-case using-directive probe-abort propagation test")]
+fn wp144_probe_abort_on_using_directive() {
+    use slip_model::declared::ExistingLocal;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use std::fmt::Write as _;
+
+    let mut deep_ns = String::new();
+    let mut target = String::new();
+    for i in 1..=205 {
+        writeln!(deep_ns, "namespace n{i} {{").unwrap();
+        if i > 1 {
+            target.push_str("::");
+        }
+        write!(target, "n{i}").unwrap();
+    }
+    writeln!(deep_ns, "int sym(int); int sym(double);").unwrap();
+    for _ in 1..=205 {
+        deep_ns.push_str("}\n");
+    }
+
+    let rule = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).unwrap();
+
+    let run_case = |src: &str, existing_local_name: &str| -> BTreeSet<String> {
+        let src = src.to_owned();
+        let existing_local_name = existing_local_name.to_owned();
+        let table = table.clone();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let files = [("main.cpp", src.as_str())];
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &files,
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                // With the written-reference table, as every digested
+                // parse (WP-156): without it `<order>`'s operand unit is
+                // `kiln/written-refs-not-recorded`.
+                slip_kiln::snippet::parse_with_tables(
+                    &snippet,
+                    &slip_kiln::snippet::Extra::default(),
+                    |p| {
+                        let path =
+                            |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let plain =
+                            records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                                .unwrap();
+                        let key = plain
+                            .iter()
+                            .find(|r| r.name == existing_local_name)
+                            .unwrap_or_else(|| panic!("missing {existing_local_name}"))
+                            .id;
+                        let local = vec![ExistingLocal { key, file: b"main.cpp".to_vec() }];
+                        let out = digest_under(&input, &table, ReadOnly::NO_FILE, &[], &local);
+                        let d = common::digested(out);
+                        let (indet, _) = hard(&d);
+                        indet
+                    },
+                )
+                .expect("snippet parses")
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    // (A) `acme` has no clean existing member (`other::s()` is in `existing_local`):
+    // `acme`'s `stays` depends on the aborted directive.
+    let src_a = format!(
+        "{deep_ns}\
+         namespace other {{ static int s() {{ return 1; }} }}\n\
+         namespace acme {{\n\
+           using namespace {target};\n\
+           int g() {{ return 2; }}\n\
+         }}\n\
+         int ok() {{ return other::s(); }}\n"
+    );
+    let indet_a = run_case(&src_a, "other::s()");
+    assert!(
+        indet_a.iter().any(|n| n.starts_with("acme::<using_directive ")),
+        "A: expected directive indeterminate, got: {indet_a:?}"
+    );
+    assert!(
+        indet_a.contains("acme") && indet_a.contains("acme::g()"),
+        "A: expected acme and acme::g() indeterminate, got: {indet_a:?}"
+    );
+    assert!(
+        !indet_a.contains("other") && !indet_a.contains("other::s()") && !indet_a.contains("ok()"),
+        "A: unrelated units must not be indeterminate, got: {indet_a:?}"
+    );
+
+    // (B) `acme` is cleanly decided (`acme::s()` in `existing_local`, clean `acme::g()`),
+    // no R1 lookup through the directive: ONLY the directive is indeterminate.
+    let src_b = format!(
+        "{deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {target};\n\
+         }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_b = run_case(&src_b, "acme::s()");
+    assert_eq!(indet_b.len(), 1, "B: expected ONLY directive indeterminate, got: {indet_b:?}");
+    assert!(
+        indet_b.iter().next().unwrap().starts_with("acme::<using_directive "),
+        "B: expected directive indeterminate, got: {indet_b:?}"
+    );
+
+    // (C) `acme` is cleanly decided, WITH an R1 lookup `acme::sym(t)` routed through the
+    // aborted directive: directive AND `call_r1` are indeterminate, `acme`/`s`/`g`/`ok` are not.
+    let src_c = format!(
+        "{deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_c = run_case(&src_c, "acme::s()");
+    assert_eq!(indet_c.len(), 2, "C: expected directive + call_r1 indeterminate, got: {indet_c:?}");
+    assert!(
+        indet_c.iter().any(|n| n.starts_with("acme::<using_directive ")),
+        "C: expected directive indeterminate, got: {indet_c:?}"
+    );
+    assert!(
+        indet_c.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "C: expected call_r1 indeterminate via route dir_cause, got: {indet_c:?}"
+    );
+}
+
+/// WP-144 3rd-review N6 & N12 (fail-open mutations on `dirs` / `route`):
+/// - (1) Clean owned directive into `target`, followed by an aborted owned
+///   directive into `n1::...::n205` (which re-exports `target`, so both reach
+///   `target`): `clean[1]` is true while `clean[0]` is false, so `route` must
+///   still return `dir_cause` (kills N12: `clean[0] && clean[1]` ->
+///   `clean[0] || clean[1]`).
+/// - (2) Aborted owned directive into `n1::...::n205` BEFORE `m1..m205` warm
+///   `probe_memos.views`, followed by a clean owned directive to the SAME
+///   `n1::...::n205` AFTER `m1..m205`: `record_dir` hits the existing slot
+///   `(n205, true, Some(TOO_DEEP))` with `dir_cause = None` and must keep
+///   `Some(TOO_DEEP)` (kills `slot.2 = dir_cause`).
+/// - (3) Clean read-only directive (`dep.h`, view `false`) + aborted owned
+///   directive (`main.cpp`, view `true`): `clean[0]` is true while `clean[1]`
+///   is false, so `route` must still return `dir_cause` (kills N12 and kills
+///   setting `clean[own]` when `cause.is_some()`).
+/// - (4) Clean read-only directive (`dep.h`, view `false`, `clean[0] = true`)
+///   and clean owned directive to `target` (`clean[1] = true`) plus aborted owned
+///   directive to `n1::...::n205` (which re-exports `target`): both views are
+///   cleanly routed, so `call_r1` is NOT indeterminate (kills dropping
+///   `if clean[0] && clean[1] { None }`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "4-case directive merging and route-cause test")]
+fn wp144_probe_abort_clean_and_aborted_directives() {
+    use slip_model::declared::ExistingLocal;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use std::fmt::Write as _;
+
+    let mut deep_ns = String::new();
+    let mut deep_target = String::new();
+    for i in 1..=205 {
+        writeln!(deep_ns, "namespace n{i} {{").unwrap();
+        if i > 1 {
+            deep_target.push_str("::");
+        }
+        write!(deep_target, "n{i}").unwrap();
+    }
+    writeln!(deep_ns, "using namespace ::target;").unwrap();
+    for _ in 1..=205 {
+        deep_ns.push_str("}\n");
+    }
+
+    // Reopenings of `n1..n205` with local `static` members to warm
+    // `probe_memos.views` in ascending order during Pass 2.
+    let mut warm_deep = String::new();
+    for i in 1..=205 {
+        for j in 1..=i {
+            write!(warm_deep, "namespace n{j} {{ ").unwrap();
+        }
+        write!(warm_deep, "static int w{i}() {{ return {i}; }}").unwrap();
+        for _ in 1..=i {
+            warm_deep.push_str(" }");
+        }
+        warm_deep.push('\n');
+    }
+
+    let rule = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).unwrap();
+
+    let run_case = |dep_h: Option<String>, main_cpp: String| -> BTreeSet<String> {
+        let table = table.clone();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut files: Vec<(&str, &str)> = Vec::new();
+                if let Some(ref h) = dep_h {
+                    files.push(("dep.h", h.as_str()));
+                }
+                files.push(("main.cpp", main_cpp.as_str()));
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &files,
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                // With the written-reference table, as every digested parse
+                // (WP-156): without it `<order>::<operands>` is
+                // `kiln/written-refs-not-recorded`.
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let plain =
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                            .unwrap();
+                    let key =
+                        plain.iter().find(|r| r.name == "acme::s()").expect("missing acme::s()").id;
+                    let local = vec![ExistingLocal { key, file: b"main.cpp".to_vec() }];
+                    let own = if dep_h.is_some() {
+                        Own::Listed(vec!["dep.h".to_owned()])
+                    } else {
+                        Own::All
+                    };
+                    with_own(&input, &own, |ro| {
+                        let out = digest_under(&input, &table, ro, &[], &local);
+                        let d = common::digested(out);
+                        let (indet, _) = hard(&d);
+                        indet
+                    })
+                })
+                .expect("snippet parses")
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    // (1) Clean owned directive into `target` (`clean[1] = true`), followed by
+    // aborted owned directive into `n1::...::n205` (which re-exports `target`):
+    // kills N12 (`clean[0] && clean[1]` -> `clean[0] || clean[1]`).
+    let src_1 = format!(
+        "namespace target {{ int sym(int); int sym(double); }}\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace target;\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_1 = run_case(None, src_1);
+    assert!(
+        indet_1.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "1 (N12): expected call_r1 indeterminate, got: {indet_1:?}"
+    );
+    assert!(
+        !indet_1.contains("acme") && !indet_1.contains("ok()"),
+        "1 (N12): acme and ok() must stay clean, got: {indet_1:?}"
+    );
+
+    // (2) Aborted owned directive to `n1::...::n205` BEFORE `warm_deep`, then
+    // clean owned directive to the SAME `n1::...::n205` AFTER `warm_deep`:
+    // hits the same `(n205, true)` slot in `dirs[acme]` with `Some(TOO_DEEP)`
+    // then `None` (kills overwriting `slot.2 = dir_cause`).
+    let src_2 = format!(
+        "namespace target {{ int sym(int); int sym(double); }}\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         {warm_deep}\
+         namespace acme {{\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_2 = run_case(None, src_2);
+    assert!(
+        indet_2.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "2 (N6 reverse): expected call_r1 indeterminate, got: {indet_2:?}"
+    );
+
+    // (3) Clean read-only directive (`dep.h`, `clean[0] = true`) + aborted
+    // owned directive (`main.cpp`, view `true`): kills N12 (`clean[0] || clean[1]`)
+    // and kills setting `clean[own]` unconditionally when `cause.is_some()`.
+    let dep_3 = "namespace target { int sym(int); int sym(double); }\n\
+                 namespace acme { using namespace target; }\n"
+        .to_owned();
+    let src_3 = format!(
+        "#include \"dep.h\"\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_3 = run_case(Some(dep_3.clone()), src_3);
+    assert!(
+        indet_3.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "3 (N12 ro+aborted): expected call_r1 indeterminate, got: {indet_3:?}"
+    );
+
+    // (4) Clean read-only directive (`clean[0] = true`) + clean owned directive
+    // to `target` (`clean[1] = true`) + aborted owned directive to `deep_target`:
+    // both views are cleanly routed -> `call_r1` is NOT indeterminate!
+    let src_4 = format!(
+        "#include \"dep.h\"\n\
+         {deep_ns}\
+         namespace acme {{\n\
+           static int s() {{ return 1; }}\n\
+           int g() {{ return 2; }}\n\
+           using namespace target;\n\
+           using namespace {deep_target};\n\
+         }}\n\
+         template <class T> int call_r1(T t) {{ return acme::sym(t); }}\n\
+         int ok() {{ return acme::s() + acme::g(); }}\n"
+    );
+    let indet_4 = run_case(Some(dep_3), src_4);
+    assert!(
+        !indet_4.contains("template <class> int call_r1(type-parameter-0-0)"),
+        "4 (both clean): expected call_r1 CLEAN, got: {indet_4:?}"
+    );
+}
+
+/// WP-144 3rd-review E, K, M: a namespace nested >200 deep inside unnamed
+/// namespaces (so `probe_memos.views` stays cold during `ns_table` Pass 1 and
+/// `listed_res(target)` genuinely hits `DEPTH_LIMIT`):
+/// - (1) Unlisted `acme` containing 201 unnamed -> `namespace target {}`, with
+///   `relocate legacy => :: acme`, `relocate acme => :: modern`, and R2
+///   `r2_user::<using_directive modern>`: `target`'s `listed_cause` propagates
+///   upward via `stays_cause` (making `acme` indeterminate, kills E / `stays_cause`)
+///   and via `holds0_cause` (making `r2_user::<using_directive modern>`
+///   indeterminate via `ByKey::key_causes`, kills K / `holds0_cause`).
+/// - (2) `acme` opened in `dep.h` with clean `acme::x()` existing, NO clean
+///   mapped member, and 201 unnamed -> `namespace target { extern "C" void cf(); }`:
+///   `n_cause` on the C-linkage decl sets `target.holds1_cause`, propagating
+///   upward to `acme` so `legacy (the moved part of acme)` is indeterminate.
+/// - (3) `dep.h` opens 201 unnamed -> `namespace target {}` (`target.owned == false`,
+///   so `own_view_cause == None`), while `other::y()` is in `existing`:
+///   forward walk warms `w.keys` for `u1..u201`, so `target`'s own key forms
+///   cleanly EXCEPT for `i.listed_cause` at `ns_refs.rs:828` (kills M).
+/// - (4) `acme` itself IS listed in `existing` (`acme` at depth 1) with 201
+///   unnamed -> `namespace target { int g() { return 1; } }`: `p_listed` clears
+///   `direct_cause` in `listed_res`, so `acme` and `target` are NOT indeterminate.
+#[test]
+#[allow(clippy::too_many_lines, reason = "4-case 200-deep listed namespace probe-abort test")]
+fn wp144_probe_abort_deep_namespace_listed() {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+    use std::fmt::Write as _;
+
+    let make_deep = |inner: &str| -> String {
+        let mut s = String::new();
+        for _ in 0..201 {
+            s.push_str("namespace {\n");
+        }
+        writeln!(s, "namespace target {{ {inner} }}").unwrap();
+        for _ in 0..201 {
+            s.push_str("}\n");
+        }
+        s
+    };
+
+    let rule_acme = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let rule_modern = Rule {
+        kind: KeyKind::Namespace,
+        parent: Parent::Root,
+        name: Name::Identifier(b"modern".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"acme".to_vec()),
+    };
+
+    let run_deep = |dep_h: Option<String>,
+                    main_cpp: String,
+                    rules: RuleTable,
+                    existing_name: &str|
+     -> BTreeSet<String> {
+        let existing_name = existing_name.to_owned();
+        std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut files: Vec<(&str, &str)> = Vec::new();
+                if let Some(ref h) = dep_h {
+                    files.push(("dep.h", h.as_str()));
+                }
+                files.push(("main.cpp", main_cpp.as_str()));
+                let snippet = slip_kiln::snippet::Snippet {
+                    files: &files,
+                    main: "main.cpp",
+                    include: &[""],
+                    std: "c++20",
+                };
+                // With the written-reference table, as every digested parse
+                // (WP-156): without it `<order>::<operands>` is
+                // `kiln/written-refs-not-recorded`.
+                let extra = slip_kiln::snippet::Extra::default();
+                slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+                    let path =
+                        |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let plain =
+                        records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+                            .unwrap();
+                    let key = plain
+                        .iter()
+                        .find(|r| r.name == existing_name)
+                        .unwrap_or_else(|| panic!("missing {existing_name}"))
+                        .id;
+                    let own = if dep_h.is_some() {
+                        Own::Listed(vec!["dep.h".to_owned()])
+                    } else {
+                        Own::All
+                    };
+                    with_own(&input, &own, |ro| {
+                        let out = digest_under(&input, &rules, ro, &[key], &[]);
+                        let d = common::digested(out);
+                        let (indet, _) = hard(&d);
+                        indet
+                    })
+                })
+                .expect("snippet parses")
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+
+    // (1) Unlisted `acme` -> 201 unnamed -> `target {}`: kills dropping `listed_cause`
+    // in `stays_cause` (`acme`) and in `holds0_cause` (`r2_user::<using_directive modern>`).
+    let table_both = RuleTable::new(vec![rule_acme.clone(), rule_modern]).unwrap();
+    let src_1 = format!(
+        "namespace other {{ int y() {{ return 1; }} }}\n\
+         namespace acme {{\n{}\n}}\n\
+         namespace modern {{ int m() {{ return 4; }} }}\n\
+         namespace r2_user {{ using namespace modern; }}\n",
+        make_deep("")
+    );
+    let indet_1 = run_deep(None, src_1, table_both, "other::y()");
+    assert!(indet_1.contains("acme"), "1 (stays_cause): expected acme indeterminate: {indet_1:?}");
+    assert!(
+        indet_1.contains("r2_user::<using_directive modern>"),
+        "1 (holds0_cause): expected r2_user directive indeterminate: {indet_1:?}"
+    );
+    assert!(
+        !indet_1.contains("other")
+            && !indet_1.contains("modern")
+            && !indet_1.contains("modern::m()"),
+        "1: unrelated units must stay clean: {indet_1:?}"
+    );
+
+    // (2) C-linkage decl inside 201-deep `target` sets `holds1_cause` via `n_cause`
+    // (`ns_refs.rs:758`, killing fr2's K). A prior global `extern "C" void cf();`
+    // ensures `representative(cf)` is outside the unnamed namespaces so
+    // `in_c_linkage(cf)` is genuinely `true` and Pass 2 takes the C-linkage arm.
+    let table_one = RuleTable::new(vec![rule_acme]).unwrap();
+    let dep_2 = "namespace acme { struct Dep {}; }\n".to_owned();
+    let src_2 = format!(
+        "#include \"dep.h\"\n\
+         extern \"C\" void cf();\n\
+         namespace acme {{\n\
+           int x() {{ return 1; }}\n\
+           {}\n\
+         }}\n",
+        make_deep("extern \"C\" void cf();")
+    );
+    let indet_2 = run_deep(Some(dep_2), src_2, table_one.clone(), "acme::x()");
+    assert!(
+        indet_2.contains("legacy (the moved part of acme)"),
+        "2 (C-linkage holds1_cause): expected mapped view unit indeterminate: {indet_2:?}"
+    );
+    assert!(
+        !indet_2.contains("acme") && !indet_2.contains("acme::x()"),
+        "2: acme and acme::x() must stay clean: {indet_2:?}"
+    );
+
+    // (3) Read-only 201-deep `target` (`owned == false`, so `own_view_cause == None`):
+    // forward walk warms `u1..u201`, so `target` is indeterminate SOLELY via `i.listed_cause`
+    // in `ns_refs.rs:828`.
+    let dep_3 = make_deep("");
+    let src_3 = "#include \"dep.h\"\n\
+                 namespace other { int y() { return 1; } }\n\
+                 namespace acme { int g() { return 2; } }\n"
+        .to_owned();
+    let indet_3 = run_deep(Some(dep_3), src_3, table_one.clone(), "other::y()");
+    assert!(
+        indet_3.iter().any(|n| n.ends_with("::target")),
+        "3 (listed_cause -> probe_cause): expected ::target indeterminate: {indet_3:?}"
+    );
+    assert!(
+        !indet_3.contains("acme") && !indet_3.contains("acme::g()"),
+        "3: acme and acme::g() must stay clean: {indet_3:?}"
+    );
+
+    // (4) Listed `acme` enclosing 201 unnamed -> `target`: `p_listed` clears `direct_cause`,
+    // so `acme`, `target`, and `g` are NOT indeterminate.
+    let src_4 = format!("namespace acme {{\n{}\n}}\n", make_deep("int g() { return 1; }"));
+    let indet_4 = run_deep(None, src_4, table_one, "acme");
+    assert!(
+        indet_4.is_empty(),
+        "4 (listed ancestor clears direct_cause): expected NO indeterminate units, got: {indet_4:?}"
+    );
+}
+
+/// WP-144 3rd-review S1 & N1: on `existing/probe-abort-r1-direct-member`,
+/// `o`'s own key (via `query::Keys`) is clean in the unruled pre-image and
+/// `Indeterminate` in the post-image solely because `route()`'s direct-member
+/// arm calls `entity_view_res(x)` and merges `x`'s probe cause into
+/// `route_cause` (also exercising `query::Keys`'s eager depth-0 `ns_table`
+/// build for N1 when a non-namespace declaration is queried first).
+#[test]
+fn wp144_s1_route_direct_member_key_is_indeterminate() {
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::names::DeclNameView;
+
+    let dir = common::manifest().join("tests/rules/existing/probe-abort-r1-direct-member");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        let mut keys = slip_digest::query::Keys::new(input);
+        let o = input
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = input.ast.decls.get(d);
+                n.kind() == DeclKind::FunctionTemplate
+                    && matches!(input.ast.names.view(n.name()), DeclNameView::Identifier(s) if input.ast.symbols().as_str(s) == "o")
+            })
+            .expect("o in pre-image");
+        assert!(keys.key_id(o).is_ok(), "o's key in pre-image must be clean");
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let lines = lines_of(&dir).unwrap();
+    common::with_side(&dir, Side::B, |input| {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let t = table(&lines, &pre, &plain).unwrap();
+        let (existing, existing_local) = existing_of(&dir, &pre, &plain).unwrap();
+        let ro_list = readonly_of(&dir).unwrap().expect("readonly.txt");
+        with_own(input, &Own::Listed(ro_list), |ro| {
+            let mut keys =
+                slip_digest::query::Keys::with_rules(input, &t.table, ro, &existing, &existing_local);
+            let o = input
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let n = input.ast.decls.get(d);
+                    n.kind() == DeclKind::FunctionTemplate
+                        && matches!(input.ast.names.view(n.name()), DeclNameView::Identifier(s) if input.ast.symbols().as_str(s) == "o")
+                })
+                .expect("o in post-image");
+            assert!(
+                matches!(keys.key_id(o), Err(slip_digest::query::NoKey::Indeterminate(_))),
+                "S1: o's key in post-image must be indeterminate via route() direct-member cause, got: {:?}",
+                keys.key_id(o)
+            );
+        });
+    })
+    .unwrap();
+}
+
+const ENTRIES_CASES: &[&str] = &["places", "f1-rename-x"];
+const ENTRIES: &[&str] = &[
+    "places: made fresh::C rule 0 main.cpp:5:26",
+    "places: made fresh::inner2::Z rule 0 main.cpp:5:69",
+    "places: fixed old::f() T d.h:1:22",
+    "places: fixed old::inner::Y T d.h:2:42",
+    "f1-rename-x: made fresh::D2 rule 1 main.cpp:1:26",
+    "f1-rename-x: made fresh::k rule 0 main.cpp:1:45",
+];
+
+/// WP-146 ruling 2, F1: a made entity whose post-image key cannot be
+/// formed. `tests/own_lists/deep-no-post` (outside `tests/rules/`: the
+/// runner's key agreement refuses a key the walk formed only through its
+/// memo) nests `fresh::X` 205 namespaces deep. The walk keys each level
+/// as it reaches it, so `X`'s own key is formed; its key in the dependency
+/// view climbs every level at once, past the depth limit (200): the entry
+/// is in `made` with `post` `None`, not dropped.
+#[test]
+fn wp146_made_without_post() {
+    let dir = common::manifest().join("tests/own_lists/deep-no-post");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let lines = lines_of(&dir).unwrap();
+    let made = common::with_side(&dir, Side::B, |input| {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let t = table(&lines, &pre, &plain).unwrap();
+        digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[]).made
+    })
+    .unwrap();
+    let got: Vec<(String, bool)> = made
+        .iter()
+        .map(|m| (m.name.rsplit("::").next().unwrap_or("").to_owned(), m.post.is_some()))
+        .collect();
+    assert_eq!(got, [("X".to_owned(), false)], "{made:?}");
+}
+
+/// WP-150 stage 3, item 9: a dependency entity whose as-if-owned (or chain)
+/// key cannot be formed is never silently dropped — it is emitted as
+/// `FixedAs::Unkeyable` so Stage 3 reports it and fails closed.
+/// Uses the same 205-deep namespace fixture `tests/own_lists/deep-no-post`,
+/// walked with every file read-only (`ReadOnly::EVERY_FILE`).
+#[test]
+fn wp150_fixed_unkeyable() {
+    let dir = common::manifest().join("tests/own_lists/deep-no-post");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let lines = lines_of(&dir).unwrap();
+    let fixed = common::with_side(&dir, Side::B, |input| {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
+        let t = table(&lines, &pre, &plain).unwrap();
+        digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[]).fixed
+    })
+    .unwrap();
+    let got: Vec<(String, slip_digest::FixedAs)> = fixed
+        .iter()
+        .map(|f| (f.name.rsplit("::").next().unwrap_or("").to_owned(), f.as_))
+        .collect();
+    assert_eq!(got, [("X".to_owned(), slip_digest::FixedAs::Unkeyable)], "{fixed:?}");
+}
+
+/// One row of [`wp146_joins`]: the keys stage 3's join reads, by shape.
+enum Join {
+    /// T: the made entry (case, name)'s `key` is the fixed T entry (case,
+    /// name)'s key.
+    T(&'static str, &'static str, &'static str, &'static str),
+    /// M: the made entry's `post` is the fixed M entry's key.
+    M(&'static str, &'static str, &'static str, &'static str),
+    /// No join: no key of either case's made entries (`key` or `post`) is
+    /// the key of a fixed entry of the other.
+    No(&'static str, &'static str),
+}
+
+/// WP-146 ruling 2, F2: per shape, the keys the join of stage 3 reads
+/// (`made.key == fixed.key` for T, `made.post == fixed.key` for M), over
+/// the observers cases. A helper standing for the join, not stage 3.
+#[test]
+fn wp146_joins() {
+    use std::collections::HashMap;
+    let mut outs: HashMap<&str, Output> = HashMap::new();
+    let mut get = |c: &'static str| -> Output {
+        outs.entry(c).or_insert_with(|| observer(&observers_dir(c))).clone()
+    };
+    let mut problems = Vec::new();
+    for row in JOINS {
+        match *row {
+            Join::T(x, made, y, fixed) | Join::M(x, made, y, fixed) => {
+                let m_out = get(x);
+                let f_out = get(y);
+                let (want_as, label) = match row {
+                    Join::T(..) => (slip_digest::FixedAs::T, "T"),
+                    _ => (slip_digest::FixedAs::M, "M"),
+                };
+                let Some(m) = m_out.made.iter().find(|m| m.name == made) else {
+                    problems.push(format!("{x}: no made {made}"));
+                    continue;
+                };
+                let Some(f) = f_out.fixed.iter().find(|f| f.name == fixed && f.as_ == want_as)
+                else {
+                    problems.push(format!("{y}: no fixed {label} {fixed}"));
+                    continue;
+                };
+                let joined = match want_as {
+                    slip_digest::FixedAs::T => m.key == f.key,
+                    slip_digest::FixedAs::M => m.post == Some(f.key),
+                    slip_digest::FixedAs::Unkeyable => false,
+                };
+                if !joined {
+                    problems
+                        .push(format!("{x} made {made} and {y} fixed {label} {fixed}: no join"));
+                }
+            }
+            Join::No(a, b) => {
+                let (oa, ob) = (get(a), get(b));
+                for (p, q, pn, qn) in [(&oa, &ob, a, b), (&ob, &oa, b, a)] {
+                    for m in &p.made {
+                        for f in &q.fixed {
+                            if f.key == m.key || Some(f.key) == m.post {
+                                problems.push(format!(
+                                    "{pn} made {} and {qn} fixed {:?} {}: a join",
+                                    m.name, f.as_, f.name
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
+const JOINS: &[Join] = &[
+    Join::T("s1-u1", "fresh::hook(int)", "s1-u0", "old::hook(int)"),
+    Join::T("s2-u1", "fresh::W", "s2-u0", "old::W"),
+    Join::T("s3-u1", "fresh::level", "s3-u0", "old::level"),
+    Join::T("s4-u1", "fresh::conv", "s4-u0", "old::conv"),
+    Join::No("s5-u1", "s5-u0"),
+    Join::T("s6-u1", "fresh::twice(int)", "s6-u0", "old::twice(int)"),
+    Join::T("s6-u0-both", "fresh::twice(int)", "s6-u0-both", "old::twice(int)"),
+    Join::T("s7-u1", "fresh::box", "s7-u0", "old::box"),
+    Join::T("s7-u1", "fresh::box", "s7-h-u1", "old::box"),
+    Join::No("s7-h-u1", "s7-h-u1"),
+    Join::T("s8-u1", "fresh::peek(const old::D &)", "s8-u0", "old::peek(const old::D &)"),
+    Join::No("s8-u1", "s8-u1"),
+    Join::M("s9-u1", "fresh::g(int)", "s9-u0", "fresh::g(int)"),
+    Join::M("s10-u1", "fresh::g(int)", "s10-u0", "fresh::g(int)"),
+    Join::M("s10-own-key-u1", "fresh::g(int)", "s10-own-key-u0", "fresh::g(int)"),
+    Join::No("s11-u0", "s11-u1"),
+    Join::No("s11-u0", "s11-u0"),
+    Join::No("s12-u2", "s1-u0"),
+    Join::No("s12-u2", "s1-u1"),
+    Join::No("s13-u0", "s13-u1"),
+    Join::No("s13-u0", "s13-u0"),
+    Join::No("s14-u1", "s14-u0"),
+    Join::No("s15-u0", "s15-u0"),
+    Join::No("s16-u0", "s16-u0"),
+    Join::No("s17-direct-first", "s17-direct-first"),
+    Join::M("s17-direct-first", "fresh::UserData", "s17-through-first", "fresh::UserData"),
+    Join::M("s18-own-macro", "fresh::Thing", "s18-dep-macro", "fresh::Thing"),
+    Join::No("s19-u0", "s19-u1"),
+    Join::No("s20-u0", "s20-u1"),
+    Join::T("s21-u1", "fresh::id_t", "s21-u0", "old::id_t"),
+    Join::T("s22-u1", "fresh::peek(old::D<int> &)", "s22-u0", "old::peek(old::D<int> &)"),
+    Join::No("s22-u1", "s22-u1"),
+    Join::T("s23-u1", "fresh::hook(int)", "s23-u0", "old::hook(int)"),
+    Join::No("places", "places"),
+    // Ruling 2, F1: a correct edit, renamed while moved onto a name a
+    // dependency already has in the target (or moved to the root): two
+    // entities before and after, no join.
+    Join::No("f1-rename-x", "f1-rename-y"),
+    Join::No("f1-root-x", "f1-root-y"),
+];
+
+/// The reader of `rules.txt` (`common/rules.rs`): every form, and the
+/// errors of the text.
+/// WP-110 (the re-check): `readonly.txt` refuses a line that would have
+/// no effect, with a message; `main.cpp` and a header are accepted.
+#[test]
+fn readonly_txt_refuses_lines_with_no_effect() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rules-readonly-txt");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in [("a.cpp", ""), ("b.cpp", ""), ("dep.h", ""), ("rules.txt", "")] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let with = |lines: &str| {
+        std::fs::write(dir.join("readonly.txt"), lines).unwrap();
+        readonly_of(&dir)
+    };
+    assert_eq!(
+        with("dep.h\nmain.cpp # both mains\n"),
+        Ok(Some(vec!["dep.h".into(), "main.cpp".into()]))
+    );
+    for (line, says) in [
+        ("b.cpp", "is parsed as `main.cpp`"),
+        ("a.cpp", "is parsed as `main.cpp`"),
+        ("t.cpp", "is parsed as `main.cpp`"),
+        ("rules.txt", "is no file the case parses"),
+        ("nothere.h", "is no file the case parses"),
+    ] {
+        let e = with(&format!("dep.h\n{line}\n")).unwrap_err();
+        assert!(e.starts_with("readonly.txt:2: ") && e.contains(says), "{line}: {e}");
+    }
+    assert_eq!(with("# nothing\n"), Err("readonly.txt names no file".into()));
+}
+
+#[test]
+fn rules_txt_forms() {
+    use common::rules::{DiscRef, Entity, Image, NameRef, ParentRef};
+    let ent =
+        |k: Option<slip_model::keys::KeyKind>, t: &str| Entity { kind: k, text: t.to_owned() };
+    let text = "# a comment\n\n  relocate acme => :: legacy\nrelocate [function] a::f(int) => b :: =\n\
+                rule function | mapped b | id g | disc-of pre a::f(int) | pre a | name-of pre a::f(int)\n\
+                rule class | root | name-of post (anonymous struct for Q) | none | c_linkage | id P\n";
+    let got = read(text).expect("the text reads");
+    assert_eq!(got.len(), 4);
+    assert_eq!(
+        got[0],
+        (
+            3,
+            Line::Relocate { entity: ent(None, "acme"), parent: None, name: Some("legacy".into()) }
+        )
+    );
+    assert_eq!(
+        got[1],
+        (
+            4,
+            Line::Relocate {
+                entity: ent(Some(slip_model::keys::KeyKind::Function), "a::f(int)"),
+                parent: Some(ent(None, "b")),
+                name: None
+            }
+        )
+    );
+    assert_eq!(
+        got[2].1,
+        Line::Rule {
+            kind: slip_model::keys::KeyKind::Function,
+            parent: ParentRef::Mapped(ent(None, "b")),
+            name: NameRef::Id("g".into()),
+            disc: DiscRef::Of(Image::Pre, ent(None, "a::f(int)")),
+            to_parent: ParentRef::Of(Image::Pre, ent(None, "a")),
+            to_name: NameRef::Of(Image::Pre, ent(None, "a::f(int)")),
+        }
+    );
+    assert_eq!(
+        got[3].1,
+        Line::Rule {
+            kind: slip_model::keys::KeyKind::Class,
+            parent: ParentRef::Root,
+            name: NameRef::Of(Image::Post, ent(None, "(anonymous struct for Q)")),
+            disc: DiscRef::None,
+            to_parent: ParentRef::CLinkage,
+            to_name: NameRef::Id("P".into()),
+        }
+    );
+    for bad in [
+        "move a => :: b",
+        "relocate a :: b",
+        "relocate a => b",
+        "relocate a => :: 1b",
+        "relocate [nokind] a => :: b",
+        "relocate => :: b",
+        "rule function | root | id f | none | root",
+        "rule nokind | root | id f | none | root | id g",
+        "rule function | elsewhere a | id f | none | root | id g",
+        "rule function | root | id 1f | none | root | id g",
+        "rule function | root | id f | some | root | id g",
+    ] {
+        assert!(read(bad).is_err(), "{bad}");
+    }
+}
+
+/// Runs `slip_reduce::existing` on a single observer's pre-image `OwnedList`s.
+fn enumerate_pre_lists(
+    lists: &[slip_model::owned_lists::OwnedList],
+    rules: &RuleTable,
+    members_only: bool,
+) -> slip_reduce::existing::Enumerated {
+    let mut sp = slip_reduce::existing::Spaces::new();
+    for (i, list) in lists.iter().enumerate() {
+        let id = slip_model::hash::content_digest(&i.to_le_bytes());
+        sp.add(&id, list).expect("pre-image owned list is valid");
+    }
+    let amend = slip_reduce::existing::Amend { members_only, ..Default::default() };
+    let decided = sp.decide(rules, &amend).expect("decide succeeds");
+    let mut sel = slip_reduce::existing::Selected::new();
+    for list in lists {
+        decided.select(list, &mut sel);
+    }
+    decided.finish(vec![sel])
+}
+
+/// Coverage comparison between hand-written `existing.txt` and generated
+/// enumeration over the pre-image's owned lists (WP-172 item 9).
+#[allow(clippy::too_many_lines, reason = "compares wide, local, and whole-space coverage")]
+fn compare_existing_coverage(
+    lists: &[slip_model::owned_lists::OwnedList],
+    hand_ex: &[slip_model::Digest],
+    hand_loc: &[slip_model::declared::ExistingLocal],
+    gen_ex: &[slip_model::Digest],
+    gen_loc: &[slip_model::declared::ExistingLocal],
+    pre_recs: &[Record],
+    plain_recs: &[Record],
+) -> Vec<String> {
+    use slip_model::Digest;
+    use slip_model::keys::{Name, Parent};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    // Build space map and candidate tables from `lists`.
+    let mut spaces: HashMap<Digest, (Parent, Name)> = HashMap::new();
+    let mut wide_cands: BTreeMap<Digest, (Digest, String)> = BTreeMap::new();
+    let mut local_cands: BTreeMap<Digest, (Digest, String, BTreeSet<Vec<u8>>)> = BTreeMap::new();
+    let mut space_has_cand: HashSet<Digest> = HashSet::new();
+
+    for list in lists {
+        for sp in &list.spaces {
+            let sid = sp.space.id();
+            spaces.entry(sid).or_insert_with(|| (sp.space.parent, sp.space.name.clone()));
+            for e in &sp.wide {
+                wide_cands.entry(e.key).or_insert_with(|| (sid, e.name.clone()));
+                space_has_cand.insert(sid);
+            }
+            for e in &sp.local {
+                let entry = local_cands
+                    .entry(e.key)
+                    .or_insert_with(|| (sid, e.name.clone(), BTreeSet::new()));
+                entry.2.insert(list.file.clone());
+                space_has_cand.insert(sid);
+            }
+        }
+    }
+
+    // Propagate `space_has_cand` up to ancestor spaces.
+    let mut space_subtree_has_cand: HashSet<Digest> = space_has_cand.clone();
+    for &sid in &space_has_cand {
+        let mut cur = sid;
+        while let Some(&(Parent::Unit(p), _)) = spaces.get(&cur) {
+            space_subtree_has_cand.insert(p);
+            cur = p;
+        }
+    }
+
+    // Helper: is space `sid` listed (directly or through a named ancestor)?
+    let space_listed = |sid: Digest, ex: &HashSet<Digest>| -> bool {
+        let mut cur = sid;
+        loop {
+            let Some((parent, name)) = spaces.get(&cur) else { return false };
+            if *name != Name::Anonymous && ex.contains(&cur) {
+                return true;
+            }
+            match *parent {
+                Parent::Unit(p) => cur = p,
+                _ => return false,
+            }
+        }
+    };
+
+    let hand_ex_set: HashSet<Digest> = hand_ex.iter().copied().collect();
+    let hand_loc_set: HashSet<(Digest, Vec<u8>)> =
+        hand_loc.iter().map(|e| (e.key, e.file.clone())).collect();
+    let gen_ex_set: HashSet<Digest> = gen_ex.iter().copied().collect();
+    let gen_loc_set: HashSet<(Digest, Vec<u8>)> =
+        gen_loc.iter().map(|e| (e.key, e.file.clone())).collect();
+
+    let name_of = |k: Digest| -> String {
+        pre_recs
+            .iter()
+            .chain(plain_recs.iter())
+            .find(|r| r.id == k)
+            .map_or_else(|| k.to_string()[..16].to_owned(), |r| r.name.clone())
+    };
+
+    let mut diffs = Vec::new();
+
+    // 1. Pre-image wide candidates.
+    for (&k, (sid, name)) in &wide_cands {
+        let in_hand = space_listed(*sid, &hand_ex_set) || hand_ex_set.contains(&k);
+        let in_gen = space_listed(*sid, &gen_ex_set) || gen_ex_set.contains(&k);
+        if in_gen && !in_hand {
+            diffs.push(format!("+wide {name}"));
+        } else if in_hand && !in_gen {
+            diffs.push(format!("-wide {name}"));
+        }
+    }
+
+    // 2. Pre-image local candidates.
+    for (&k, (sid, name, files)) in &local_cands {
+        let in_hand = space_listed(*sid, &hand_ex_set)
+            || files.iter().all(|f| hand_loc_set.contains(&(k, f.clone())));
+        let in_gen = space_listed(*sid, &gen_ex_set)
+            || files.iter().all(|f| gen_loc_set.contains(&(k, f.clone())));
+        if in_gen && !in_hand {
+            diffs.push(format!("+local {name}"));
+        } else if in_hand && !in_gen {
+            diffs.push(format!("-local {name}"));
+        }
+    }
+
+    // 3. Hand entries that cover something outside pre-image candidates (or mismatch class/file).
+    for &k in hand_ex {
+        if let Some((sid, _)) = wide_cands.get(&k) {
+            if !space_listed(*sid, &gen_ex_set) && !gen_ex_set.contains(&k) {
+                // Already reported in (1) as `-wide`.
+            }
+        } else if spaces.contains_key(&k) {
+            // Hand lists a space whole: if `gen` did not also list it whole
+            // (e.g. W3 expanded it to members because a moved namespace maps to
+            // it, or it is empty and omitted), report the whole-space diff.
+            if !space_listed(k, &gen_ex_set) {
+                if space_subtree_has_cand.contains(&k) {
+                    diffs.push(format!("-whole {}", name_of(k)));
+                } else {
+                    diffs.push(format!("-space {}", name_of(k)));
+                }
+            }
+        } else {
+            // Key not a wide candidate and not a space (e.g. `post` key, local key in
+            // `existing`, instantiated friend, or dependency/unopened namespace).
+            if !gen_ex_set.contains(&k) {
+                diffs.push(format!("-extra-key {}", name_of(k)));
+            }
+        }
+    }
+    for gl in hand_loc {
+        let covered_by_gen = gen_loc_set.contains(&(gl.key, gl.file.clone()))
+            || local_cands.get(&gl.key).is_some_and(|(sid, _, files)| {
+                files.contains(&gl.file) && space_listed(*sid, &gen_ex_set)
+            });
+        if !covered_by_gen {
+            diffs.push(format!(
+                "-extra-local {} @ {}",
+                name_of(gl.key),
+                String::from_utf8_lossy(&gl.file)
+            ));
+        }
+    }
+
+    // 4. Empty whole space in `gen` that `hand` did not list.
+    for &k in gen_ex {
+        if spaces.contains_key(&k)
+            && !space_subtree_has_cand.contains(&k)
+            && !space_listed(k, &hand_ex_set)
+        {
+            diffs.push(format!("+space {}", name_of(k)));
+        }
+    }
+
+    diffs.sort();
+    diffs.dedup();
+    diffs
+}
+
+/// WP-172 item 9: compares the generated enumeration (default and
+/// `members_only`) against `existing.txt` across every fixture under
+/// `crates/slip_digest/tests/rules/existing/`, verifies each fixture's
+/// `enumerate.txt`, and re-runs every `same` fixture with both generated lists
+/// in place of `existing.txt` against `expect.txt`.
+#[allow(clippy::too_many_lines, reason = "sweeps every rules/existing fixture end-to-end")]
+#[test]
+fn wp172_item9_enumerate_existing_fixtures() {
+    let dirs: Vec<std::path::PathBuf> = common::dirs("rules")
+        .into_iter()
+        .filter(|d| common::rel(d).starts_with("rules/existing/"))
+        .collect();
+    assert!(!dirs.is_empty(), "no rules/existing fixtures found");
+
+    let inspect = std::env::var_os("WP172_INSPECT_ITEM9").is_some();
+    let mut failures = Vec::new();
+
+    for dir in &dirs {
+        let rel = common::rel(dir);
+        let res = (|| -> Result<(), String> {
+            let own = match (readonly_of(dir)?, rebuilt_of(dir)?) {
+                (None, None) => Own::All,
+                (Some(ro), None) => Own::Listed(ro),
+                (ro, Some(rb)) => Own::Rebuilt { readonly: ro.unwrap_or_default(), rebuilt: rb },
+            };
+            let exp = expected(dir, "expect.txt")?;
+            let lines = lines_of(dir)?;
+
+            // Side A: pre-image records, digests, and owned lists under `own`.
+            let (pre_recs, pre_digested, pre_lists) =
+                common::with_side(dir, Side::A, |input| -> Result<_, String> {
+                    let empty = RuleTable::empty();
+                    let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                    let pre_dig = common::digested(digest_under(
+                        input,
+                        &empty,
+                        ReadOnly::EVERY_FILE,
+                        &[],
+                        &[],
+                    ));
+                    let pre_out = with_own(input, &own, |ro| {
+                        slip_digest::digest(
+                            input,
+                            &Options {
+                                rules: &empty,
+                                read_only: ro,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: Detail::All,
+                                names: false,
+                                rule_use: false,
+                                owned_lists: true,
+                            },
+                        )
+                    });
+                    Ok((pre_recs, pre_dig, pre_out.owned_lists))
+                })??;
+
+            // Side B: resolve table & `existing.txt`, enumerate, compare, and re-run if `same`.
+            common::with_side(dir, Side::B, |input| -> Result<(), String> {
+                let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+                let t = table(&lines, &pre_recs, &plain)?;
+                let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
+
+                let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);
+                let gen_mem = enumerate_pre_lists(&pre_lists, &t.table, true);
+
+                // Invariant: default and members-only must cover identical pre-image candidates.
+                let def_vs_mem = compare_existing_coverage(
+                    &pre_lists,
+                    &gen_mem.existing,
+                    &gen_mem.existing_local,
+                    &gen_def.existing,
+                    &gen_def.existing_local,
+                    &pre_recs,
+                    &plain,
+                );
+                // Only empty opened whole spaces can differ between default and members-only.
+                let non_empty_space_diffs: Vec<&String> =
+                    def_vs_mem.iter().filter(|d| !d.starts_with("+space ")).collect();
+                if !non_empty_space_diffs.is_empty() {
+                    return Err(format!(
+                        "default vs members-only disagreed on candidates: {non_empty_space_diffs:?}"
+                    ));
+                }
+
+                let diffs = compare_existing_coverage(
+                    &pre_lists,
+                    &hand_ex,
+                    &hand_loc,
+                    &gen_def.existing,
+                    &gen_def.existing_local,
+                    &pre_recs,
+                    &plain,
+                );
+
+                if inspect {
+                    if diffs.is_empty() {
+                        eprintln!("ITEM9 SAME: {rel}");
+                    } else {
+                        eprintln!("ITEM9 DIFFERS: {rel} -> {}", diffs.join("; "));
+                    }
+                    return Ok(());
+                }
+
+                let enum_path = dir.join("enumerate.txt");
+                let enum_text = std::fs::read_to_string(&enum_path)
+                    .map_err(|e| format!("missing enumerate.txt ({e}); actual diffs: {diffs:?}"))?;
+                let non_empty: Vec<&str> = enum_text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty() && !l.starts_with('#'))
+                    .collect();
+                if non_empty.is_empty() {
+                    return Err("enumerate.txt is empty".into());
+                }
+                let first = non_empty[0];
+                if first == "same" {
+                    if !diffs.is_empty() {
+                        return Err(format!(
+                            "enumerate.txt says `same`, but coverage differs: {diffs:?}"
+                        ));
+                    }
+                    // Re-run Side B with `gen_def` in place of `existing.txt`, and
+                    // also with `gen_mem` whenever no empty-opened whole space was
+                    // omitted by `--members-only` (W6).
+                    let mut modes: Vec<(
+                        &str,
+                        &[slip_model::Digest],
+                        &[slip_model::declared::ExistingLocal],
+                    )> = vec![(
+                        "default",
+                        gen_def.existing.as_slice(),
+                        gen_def.existing_local.as_slice(),
+                    )];
+                    if def_vs_mem.is_empty() {
+                        modes.push((
+                            "members-only",
+                            gen_mem.existing.as_slice(),
+                            gen_mem.existing_local.as_slice(),
+                        ));
+                    }
+                    for (mode, ex, ex_loc) in modes {
+                        with_own(input, &own, |ro| -> Result<(), String> {
+                            let recs = records(input, &t.table, ro, ex, ex_loc)
+                                .map_err(|e| format!("{mode}: records: {e}"))?;
+                            let kept = kept_keys(&kept_names(dir), &recs)?;
+                            let out = digest_with(input, &t.table, ro, ex, ex_loc, true, &kept);
+                            let post_dig = common::digested(out);
+                            judge(&exp, &pre_digested, &post_dig)
+                                .map_err(|e| format!("{mode}: expect.txt mismatch:\n{e}"))?;
+                            for c in &exp.uses {
+                                let got = rule_use(&post_dig.output, &t, c.line)?;
+                                if got != *c {
+                                    return Err(format!(
+                                        "{mode}: rule {} use mismatch: got {got:?}, want {c:?}",
+                                        c.line
+                                    ));
+                                }
+                            }
+                            Ok(())
+                        })?;
+                    }
+                } else if let Some(_reason) = first.strip_prefix("differs: ") {
+                    if diffs.is_empty() {
+                        return Err("enumerate.txt says `differs`, but coverage is `same`".into());
+                    }
+                    let want_diffs: Vec<String> =
+                        non_empty[1..].iter().map(|s| (*s).to_owned()).collect();
+                    if want_diffs != diffs {
+                        return Err(format!(
+                            "enumerate.txt differs list mismatch:\n  got:  {diffs:?}\n  want: {want_diffs:?}"
+                        ));
+                    }
+                } else {
+                    return Err(format!(
+                        "enumerate.txt first line must be `same` or `differs: <reason>`, got `{first}`"
+                    ));
+                }
+                Ok(())
+            })?
+        })();
+        if let Err(e) = res {
+            failures.push(format!("{rel}: {e}"));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {} rules/existing fixtures failed item 9:\n\n{}",
+        failures.len(),
+        dirs.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// zz probe (review of WP-172 Stage 2): every rules/existing fixture with the
+/// generated list (default and members-only) in place of existing.txt; says
+/// whether expect.txt still holds, and whether the result is `equal`.
+#[test]
+fn zz_item9_all_with_generated() {
+    let dirs: Vec<std::path::PathBuf> = common::dirs("rules")
+        .into_iter()
+        .filter(|d| common::rel(d).starts_with("rules/existing/"))
+        .collect();
+    let empty_exp = expected_text("", "zz").unwrap();
+    for dir in &dirs {
+        let rel = common::rel(dir);
+        let first = std::fs::read_to_string(dir.join("enumerate.txt")).unwrap_or_default();
+        let first = first.lines().next().unwrap_or("").to_owned();
+        let res = (|| -> Result<String, String> {
+            let own = match (readonly_of(dir)?, rebuilt_of(dir)?) {
+                (None, None) => Own::All,
+                (Some(ro), None) => Own::Listed(ro),
+                (ro, Some(rb)) => Own::Rebuilt { readonly: ro.unwrap_or_default(), rebuilt: rb },
+            };
+            let exp = expected(dir, "expect.txt")?;
+            let lines = lines_of(dir)?;
+            let (pre_recs, pre_digested, pre_lists) =
+                common::with_side(dir, Side::A, |input| -> Result<_, String> {
+                    let empty = RuleTable::empty();
+                    let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                    let pre_dig = common::digested(digest_under(input, &empty, ReadOnly::EVERY_FILE, &[], &[]));
+                    let pre_out = with_own(input, &own, |ro| {
+                        slip_digest::digest(input, &Options { rules: &empty, read_only: ro, existing: &[], existing_local: &[], detail: Detail::All, names: false, rule_use: false, owned_lists: true })
+                    });
+                    Ok((pre_recs, pre_dig, pre_out.owned_lists))
+                })??;
+            common::with_side(dir, Side::B, |input| -> Result<String, String> {
+                let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+                let t = table(&lines, &pre_recs, &plain)?;
+                let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);
+                let gen_mem = enumerate_pre_lists(&pre_lists, &t.table, true);
+                let mut out = String::new();
+                for (mode, g) in [("def", &gen_def), ("mem", &gen_mem)] {
+                    let r = with_own(input, &own, |ro| -> Result<String, String> {
+                        let recs = records(input, &t.table, ro, &g.existing, &g.existing_local).map_err(|e| format!("records: {e}"))?;
+                        let kept = kept_keys(&kept_names(dir), &recs)?;
+                        let o = digest_with(input, &t.table, ro, &g.existing, &g.existing_local, true, &kept);
+                        let post_dig = common::digested(o);
+                        let vs_exp = match judge(&exp, &pre_digested, &post_dig) { Ok(()) => "EXP-OK".to_owned(), Err(e) => format!("EXP-FAIL[{}]", e.replace('\n', " | ")) };
+                        let vs_eq = match judge(&empty_exp, &pre_digested, &post_dig) { Ok(()) => "EQUAL".to_owned(), Err(e) => format!("FINDING[{}]", e.replace('\n', " | ")) };
+                        Ok(format!("{mode}: {vs_exp} {vs_eq} ex={} loc={}", g.existing.len(), g.existing_local.len()))
+                    })?;
+                    out.push_str(&r);
+                    out.push_str(" ;; ");
+                }
+                Ok(out)
+            })?
+        })();
+        match res {
+            Ok(s) => eprintln!("ZZ {rel} <{first}> {s}"),
+            Err(e) => eprintln!("ZZ {rel} <{first}> ERROR {e}"),
+        }
+    }
+}

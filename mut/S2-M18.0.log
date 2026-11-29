@@ -1,0 +1,23 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 6.97s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172s2/debug/deps/slip_cli-918428108da2eae0)
+
+running 2 tests
+test worker::tests::wp172_owned_for_map_selects_script_not_rename ... ok
+test worker::tests::wp172_failed_publish_owned_lists_does_not_cache ... FAILED
+
+failures:
+
+---- worker::tests::wp172_failed_publish_owned_lists_does_not_cache stdout ----
+
+thread 'worker::tests::wp172_failed_publish_owned_lists_does_not_cache' (60359) panicked at crates/slip_cli/src/worker.rs:898:9:
+incomplete owned lists must not publish partial blobs
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    worker::tests::wp172_failed_publish_owned_lists_does_not_cache
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 30 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_cli --lib`

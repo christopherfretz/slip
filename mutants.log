@@ -1,0 +1,30 @@
+S2-M1: killed by -p slip_reduce --test existing: wp172_item7_deep_chain_climbing_and_sorted_outputs, wp172_item7_unlisted_climbing_and_review, wp172_item7_states_and_w1_to_w6, wp172_item7_v_gt_1_union_and_order_independence, wp172_item7_w4_and_produced_key_exclusion
+S2-M2: killed by -p slip_reduce --test existing: wp172_item7_deep_chain_climbing_and_sorted_outputs
+S2-M3: killed by -p slip_reduce --test existing: wp172_item7_deep_chain_climbing_and_sorted_outputs, wp172_item7_v_gt_1_union_and_order_independence
+S2-M4: killed by -p slip_reduce --test existing: wp172_item7_states_and_w1_to_w6
+S2-M5: killed by -p slip_reduce --test existing: wp172_item7_w4_and_produced_key_exclusion
+S2-M6: killed by -p slip_reduce --test existing: wp172_item7_given_normal_form, wp172_item7_deep_chain_climbing_and_sorted_outputs, wp172_item7_states_and_w1_to_w6
+S2-M7: killed by -p slip_reduce --test existing: wp172_item7_w4_and_produced_key_exclusion
+S2-M8: killed by -p slip_reduce --test existing: wp172_item7_v_gt_1_union_and_order_independence
+S2-M9: killed by -p slip_reduce --test existing: wp172_item7_unlisted_climbing_and_review
+S2-M10: killed by -p slip_cli --test enumerate: wp172_item10_every_input_error_writes_nothing
+S2-M11: killed by -p slip_cli --test enumerate: wp172_item10_every_input_error_writes_nothing
+S2-M12: killed by -p slip_cli --test enumerate: wp172_item10_every_input_error_writes_nothing
+S2-M13: COMPILE ERROR (-p slip_cli --test enumerate)
+S2-M14: killed by -p slip_cli --test enumerate: wp172_item10_staleness_guard
+S2-M15a: killed by -p slip_reduce --test existing: wp172_item7_deep_chain_climbing_and_sorted_outputs
+S2-M15b: killed by -p slip_reduce --test existing: wp172_item7_deep_chain_climbing_and_sorted_outputs, wp172_item7_given_normal_form, wp172_item7_unlisted_climbing_and_review, wp172_item7_v_gt_1_union_and_order_independence, wp172_item7_w4_and_produced_key_exclusion, wp172_item7_states_and_w1_to_w6
+S2-M16: killed by -p slip_digest --lib owned_lists: owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes
+S2-M17: killed by -p slip_cli --test enumerate: wp172_item10_incomplete_owned_lists_fail_closed
+S2-M18: killed by -p slip_cli --lib wp172: worker::tests::wp172_failed_publish_owned_lists_does_not_cache
+R-M1 normal form keeps hand key seen under whole: killed by -p slip_reduce --test existing: wp172_item7_given_normal_form
+R-M2 unlisted climbs one level only: SURVIVED
+R-M3 undecodable staleness record ignored: killed by -p slip_cli --test enumerate: wp172_item10_staleness_guard
+R-M4 abort delta not drained: killed by -p slip_digest --lib owned_lists: owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes
+R-M5 cycle delta not drained: killed by -p slip_digest --lib owned_lists: owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes
+R-M6 nested unlisted/members does not block whole parent: killed by -p slip_reduce --test existing: wp172_item7_unlisted_climbing_and_review
+R-M7 unlisted entity's parent not added to members: killed by -p slip_cli --test enumerate: wp172_item10_amendments_unlisted_and_skipped_shards
+R-M8 W4 checks n only, not m(n): killed by -p slip_reduce --test existing: wp172_item7_w4_and_produced_key_exclusion
+MUTANTS DONE
+S2-M13: killed by -p slip_cli --test enumerate: wp172_item10_wp144_collision_across_observers_is_not_verified, wp172_item10_amendments_unlisted_and_skipped_shards
+MUTANTS DONE

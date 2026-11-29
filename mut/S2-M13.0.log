@@ -1,0 +1,68 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+warning: unnecessary qualification
+    --> crates/slip_cli/src/declare.rs:1612:14
+     |
+1612 |             &slip_model::Plan { observers: run.observers.clone(), ..run.plan.clone() },
+     |              ^^^^^^^^^^^^^^^^
+     |
+     = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+     |
+1612 -             &slip_model::Plan { observers: run.observers.clone(), ..run.plan.clone() },
+1612 +             &Plan { observers: run.observers.clone(), ..run.plan.clone() },
+     |
+
+warning: `slip_cli` (lib) generated 1 warning (run `cargo fix --lib -p slip_cli` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 11.55s
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-172s2/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... FAILED
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... FAILED
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+failures:
+
+---- wp172_item10_wp144_collision_across_observers_is_not_verified stdout ----
+
+thread 'wp172_item10_wp144_collision_across_observers_is_not_verified' (47249) panicked at crates/slip_cli/tests/enumerate.rs:185:5:
+declared 8b4613db4c41f6365793bbb43814c29057673542e3469122eca6aabf399eaf5a
+rules 9bac9f19621f5d602657cb4719df5c46117567f90e6b8d01e78bf6b31f8db103 1
+changed 0
+created 0
+removed 0
+kept 0
+enumerated 0 0 0 from 1 lists of 1 observers, 0 without an ok map shard
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp172_item10_amendments_unlisted_and_skipped_shards stdout ----
+
+thread 'wp172_item10_amendments_unlisted_and_skipped_shards' (47242) panicked at crates/slip_cli/tests/enumerate.rs:1563:5:
+expected 2 skipped observers:
+declared 191c0c6b2d4c5d9d8294671af0fb43ff7a2ffb033a1e2e4eebef7f5262c64037
+rules 31c57163cbf24a0f775e9da0117c823a6c8101e44d725d27a59ec85462bacc41 1
+changed 0
+created 1
+removed 5
+kept 0
+existing 2
+existing_local 0
+enumerated 0 2 0 from 1 lists of 1 observers, 0 without an ok map shard
+
+
+
+failures:
+    wp172_item10_amendments_unlisted_and_skipped_shards
+    wp172_item10_wp144_collision_across_observers_is_not_verified
+
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`

@@ -1,0 +1,9 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 5.40s
+     Running tests/rules.rs (/build/slip-helper/target-rev-172s2/debug/deps/rules-a4dc3969f1103edb)
+
+running 1 test
+test wp172_item9_enumerate_existing_fixtures ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 22 filtered out; finished in 3.65s
+

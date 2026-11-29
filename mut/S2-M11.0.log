@@ -1,0 +1,45 @@
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 12.50s
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-172s2/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_every_input_error_writes_nothing ... FAILED
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+
+failures:
+
+---- wp172_item10_every_input_error_writes_nothing stdout ----
+
+thread 'wp172_item10_every_input_error_writes_nothing' (9684) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: missing blob: expected exit 3, got Some(0)
+stdout:
+declared 18ca218f548462b9f4abd53811dbdf816d999845929f7c88a50bacc5ebed9c99
+rules 60dba4bb50cb051eb1ba50d44ba6fc7459c56b6a53b556d793e4f012fa1a9c45 1
+changed 0
+created 0
+removed 0
+kept 0
+existing 1
+existing_local 0
+enumerated 0 1 0 from 2 lists of 2 observers, 0 without an ok map shard
+
+stderr:
+
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item10_every_input_error_writes_nothing
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`

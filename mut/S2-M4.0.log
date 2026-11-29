@@ -1,0 +1,30 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 5.89s
+     Running tests/existing.rs (/build/slip-helper/target-rev-172s2/debug/deps/existing-bb00452d6da64f94)
+
+running 7 tests
+test wp172_item7_errors ... ok
+test wp172_item7_given_normal_form ... ok
+test wp172_item7_deep_chain_climbing_and_sorted_outputs ... ok
+test wp172_item7_w4_and_produced_key_exclusion ... ok
+test wp172_item7_states_and_w1_to_w6 ... FAILED
+test wp172_item7_unlisted_climbing_and_review ... ok
+test wp172_item7_v_gt_1_union_and_order_independence ... ok
+
+failures:
+
+---- wp172_item7_states_and_w1_to_w6 stdout ----
+
+thread 'wp172_item7_states_and_w1_to_w6' (75457) panicked at crates/slip_reduce/tests/existing.rs:180:5:
+assertion `left == right` failed
+  left: [Digest(811cf3bb30058885c3de8611d2c3cb9c8bc7c1237e3c51ca327c8fcc44b668f7), Digest(a7768b7acae7a468803663d02fe7060c115701b53688585659f2e4d396b8916a), Digest(a951c0e25a9ace5f7bdf42d9df5453aa6620a4c9e58d468cd8c1ce8ca38073ef), Digest(abda4c8f6711dc7a0af834a7d2af851ce65ad7ad2b752a606619c9ce6c6ddb85)]
+ right: [Digest(811cf3bb30058885c3de8611d2c3cb9c8bc7c1237e3c51ca327c8fcc44b668f7), Digest(a951c0e25a9ace5f7bdf42d9df5453aa6620a4c9e58d468cd8c1ce8ca38073ef), Digest(abda4c8f6711dc7a0af834a7d2af851ce65ad7ad2b752a606619c9ce6c6ddb85), Digest(b12a6c4fc6f9f6f23e196951f1a0caa24f68883efe3c7b3f4371f1abb50f5793), Digest(caaa173d8eb2490f14cb2cc6799088edfacf55daa8689548c29269edb485c671)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item7_states_and_w1_to_w6
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_reduce --test existing`

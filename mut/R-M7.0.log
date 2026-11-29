@@ -1,0 +1,50 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_digest)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_script)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_refactor)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+warning: variable does not need to be mutable
+    --> crates/slip_cli/src/declare.rs:1607:13
+     |
+1607 |         let mut effective_members: BTreeSet<Digest> = resolved.members.iter().copied().collect();
+     |             ----^^^^^^^^^^^^^^^^^
+     |             |
+     |             help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `slip_cli` (lib) generated 1 warning (run `cargo fix --lib -p slip_cli` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 22.37s
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-172s2/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... FAILED
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+failures:
+
+---- wp172_item10_amendments_unlisted_and_skipped_shards stdout ----
+
+thread 'wp172_item10_amendments_unlisted_and_skipped_shards' (57246) panicked at crates/slip_cli/tests/enumerate.rs:1570:5:
+source ef2b9e4ca7b1b30bb07b46efffe5fee3f8c634090b729c4b3df9e6a1b986c876 files 09720a588d439824516ac3a6692d8dfb6d27076caf0f1b57ae6e948e25e5580e observers 1 lists 1
+entity 358bed9ae4c68cad acme::keep_me() /build/slip-helper/zz-172s2/slip_cli/enumerate.57238.18ec911afa5e4bd5/slip-cli-wp172-s2-57238-0-amend/pre/a.cpp:3:5
+whole a951c0e25a9ace5f acme::newlib 0 2
+unlisted ad861c71bb820d5b acme::sub
+unlisted 46a0f3dcaac6a692 acme::x()
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item10_amendments_unlisted_and_skipped_shards
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`

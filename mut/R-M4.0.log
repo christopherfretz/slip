@@ -1,0 +1,27 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_digest)
+    Finished `test` profile [unoptimized] target(s) in 13.98s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172s2/debug/deps/slip_digest-390313c6fb8ae802)
+
+running 3 tests
+test owned_lists::tests::counts_unkeyed_owned_member ... ok
+test owned_lists::tests::restores_walk_bytes ... ok
+test owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes ... FAILED
+
+failures:
+
+---- owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes stdout ----
+
+thread 'owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes' (87528) panicked at crates/slip_digest/src/owned_lists.rs:593:13:
+assertion failed: causes.contains(&crate::Cause::Unaccounted("owned_lists/abort"))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes' (87528) panicked at crates/slip_digest/src/owned_lists.rs:601:13:
+called `Result::unwrap()` on an `Err` value: "the callback panicked: assertion failed: causes.contains(&crate::Cause::Unaccounted(\"owned_lists/abort\"))"
+
+
+failures:
+    owned_lists::tests::captures_post_output_taints_and_aborts_into_owned_causes
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 369 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_digest --lib`

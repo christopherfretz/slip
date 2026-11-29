@@ -1,0 +1,32 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 3.89s
+     Running tests/existing.rs (/build/slip-helper/target-rev-172s2/debug/deps/existing-bb00452d6da64f94)
+
+running 7 tests
+test wp172_item7_errors ... ok
+test wp172_item7_deep_chain_climbing_and_sorted_outputs ... ok
+test wp172_item7_unlisted_climbing_and_review ... ok
+test wp172_item7_w4_and_produced_key_exclusion ... ok
+test wp172_item7_given_normal_form ... FAILED
+test wp172_item7_v_gt_1_union_and_order_independence ... ok
+test wp172_item7_states_and_w1_to_w6 ... ok
+
+failures:
+
+---- wp172_item7_given_normal_form stdout ----
+
+thread 'wp172_item7_given_normal_form' (65653) panicked at crates/slip_reduce/tests/existing.rs:421:5:
+assertion `left == right` failed
+  left: [Digest(04b64ac09e5755ea6388ee7bea58bc37344ee9f98b5fcefcd1848d1faf7ad6d2), Digest(511104f7c5bd9ba9973cb1e67b42d1aa3b6b51d17a6ad89a3520e87736230909), Digest(eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee)]
+ right: [Digest(511104f7c5bd9ba9973cb1e67b42d1aa3b6b51d17a6ad89a3520e87736230909), Digest(eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item7_given_normal_form
+
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p slip_reduce --test existing`

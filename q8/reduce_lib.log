@@ -1,0 +1,14 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 1.65s
+     Running unittests src/lib.rs (/build/slip-helper/target-rev-172s2/debug/deps/slip_reduce-f4492ad17e26be5c)
+
+running 6 tests
+test geometry::tests::least_sharing_agrees_with_every_pair ... ok
+test geometry::tests::parents_agree_with_every_pair ... ok
+test geometry::tests::effect_agrees_with_a_fixpoint ... ok
+test geometry::tests::least_crossing_agrees_with_every_pair ... ok
+test geometry::tests::cyclic_agrees_with_a_closure ... ok
+test runs::tests::the_levels_computed_are_the_levels_made ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+

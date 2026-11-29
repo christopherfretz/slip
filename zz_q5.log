@@ -1,0 +1,12 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 1.79s
+     Running tests/zz_q5.rs (/build/slip-helper/target-rev-172s2/debug/deps/zz_q5-58736a0a9a8b2711)
+
+running 1 test
+zz_q5: 1872 comparisons
+test zz_q5_function_of_the_set ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.06s
+

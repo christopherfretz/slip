@@ -1,0 +1,44 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 15.17s
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-172s2/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_every_input_error_writes_nothing ... FAILED
+test wp172_item10_incomplete_owned_lists_fail_closed ... ok
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+
+failures:
+
+---- wp172_item10_every_input_error_writes_nothing stdout ----
+
+thread 'wp172_item10_every_input_error_writes_nothing' (93168) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: no section 43: expected exit 3, got Some(0)
+stdout:
+declared e54f162f1c8f57cc5ab04eb174dddc923d8fea512433e321bfae4172791dfb46
+rules a355f0f0724bfb275bc2ab819281678a62f725f3715d46663af28c3e2b3c36a1 1
+changed 0
+created 0
+removed 0
+kept 0
+enumerated 0 0 0 from 0 lists of 2 observers, 0 without an ok map shard
+
+stderr:
+
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item10_every_input_error_writes_nothing
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`

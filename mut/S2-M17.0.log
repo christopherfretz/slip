@@ -1,0 +1,51 @@
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_digest)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_refactor)
+   Compiling slip_script v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_script)
+   Compiling slip_cli v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_cli)
+    Finished `test` profile [unoptimized] target(s) in 21.07s
+     Running tests/enumerate.rs (/build/slip-helper/target-rev-172s2/debug/deps/enumerate-7f8ce909914357e7)
+
+running 9 tests
+test wp172_item10_incomplete_owned_lists_fail_closed ... FAILED
+test wp172_item10_shared_detail_beside_newlib_and_members_amendment ... ok
+test wp172_item10_wp144_collision_across_observers_is_not_verified ... ok
+test wp172_item10_wp144_static_twin_is_verified ... ok
+test wp172_item10_null_move_and_adversarial_cpp_variants ... ok
+test wp172_item10_staleness_guard ... ok
+test wp172_item10_amendments_unlisted_and_skipped_shards ... ok
+test wp172_item10_v_gt_1_and_determinism ... ok
+test wp172_item10_every_input_error_writes_nothing ... ok
+
+failures:
+
+---- wp172_item10_incomplete_owned_lists_fail_closed stdout ----
+
+thread 'wp172_item10_incomplete_owned_lists_fail_closed' (53265) panicked at crates/slip_cli/tests/enumerate.rs:108:5:
+assertion `left == right` failed: declare incomplete_cause: expected exit 3, got Some(0)
+stdout:
+declared 0ceb69816db957348ba510eca32e422350607413480afe63b4aac74676d76d65
+rules bf76c4b5b1c7a535e16d932d28cd10f0fce5f43cb8194371e51f31547516997a 1
+changed 0
+created 0
+removed 0
+kept 0
+existing 1
+existing_local 0
+enumerated 0 1 0 from 1 lists of 1 observers, 0 without an ok map shard
+
+stderr:
+
+  left: Some(0)
+ right: Some(3)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    wp172_item10_incomplete_owned_lists_fail_closed
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+
+error: test failed, to rerun pass `-p slip_cli --test enumerate`

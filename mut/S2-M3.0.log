@@ -1,0 +1,38 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-172s2/crates/slip_reduce)
+    Finished `test` profile [unoptimized] target(s) in 3.64s
+     Running tests/existing.rs (/build/slip-helper/target-rev-172s2/debug/deps/existing-bb00452d6da64f94)
+
+running 7 tests
+test wp172_item7_errors ... ok
+test wp172_item7_given_normal_form ... ok
+test wp172_item7_deep_chain_climbing_and_sorted_outputs ... FAILED
+test wp172_item7_v_gt_1_union_and_order_independence ... FAILED
+test wp172_item7_unlisted_climbing_and_review ... ok
+test wp172_item7_w4_and_produced_key_exclusion ... ok
+test wp172_item7_states_and_w1_to_w6 ... ok
+
+failures:
+
+---- wp172_item7_deep_chain_climbing_and_sorted_outputs stdout ----
+
+thread 'wp172_item7_deep_chain_climbing_and_sorted_outputs' (66093) panicked at crates/slip_reduce/tests/existing.rs:659:5:
+assertion `left == right` failed
+  left: [Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8)]
+ right: [Digest(4cd2ba08952f27e88edaf4d5f31c6660f03aba05d404609ae5ae9f782e696383), Digest(58c3ea8001a50b73abb01ead074e335c39296ecae5c1a0015f1164d95d824c8c), Digest(a951c0e25a9ace5f7bdf42d9df5453aa6620a4c9e58d468cd8c1ce8ca38073ef)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- wp172_item7_v_gt_1_union_and_order_independence stdout ----
+
+thread 'wp172_item7_v_gt_1_union_and_order_independence' (66098) panicked at crates/slip_reduce/tests/existing.rs:516:5:
+assertion `left == right` failed
+  left: [Digest(fc1b29dc5bdbba22f3de4b4b9bf36ce86b96f6d2d579ac3905177bd5aeb2d8f8)]
+ right: [Digest(07fb41a3204381a4c60749b7979d7fb4c950bba82d4bb0f4a3d528052ee87908), Digest(5057f88014993fce6e220edc902e757b6491e3d56aa61d1d1bd0858829f8cca4), Digest(5f3433ae4fe48f9cae37a3dbd7910f42f1c659002959292a555f97ad4906ba1e), Digest(7db687f05d69fcc249801ee3863e853cb8294617fda179436c242892f31ca553), Digest(c810b9b82caf4413b215e3dfa7258bf22c7dae295f8e7abce37038bae25c0332)]
+
+
+failures:
+    wp172_item7_deep_chain_climbing_and_sorted_outputs
+    wp172_item7_v_gt_1_union_and_order_independence
+
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p slip_reduce --test existing`
