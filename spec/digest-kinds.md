@@ -1612,7 +1612,10 @@ The rest of profile mode:
      spellings without changing the defining declaration's. For any
      templated entity with multiple non-implicit, non-instantiated
      declarations in `Walk::redecls(e)` (`!IMPLICIT && !made_by_instantiation`,
-     pinned by `differ/_/spelling-redecl-nested-class-tmpl`),
+     pinned by the unit test
+     `reach::tests::s1_q4g_redecl_skips_instantiated_member_template`; the
+     pair `differ/_/spelling-redecl-nested-class-tmpl` exercises it but
+     passes without the filter too),
      `own_spelling::redecl_spellings` reads each redeclaration's
      written signature (`ty`, parameter `original_ty`, `own_proto`
      exception specification, template head `requires`/parameter constraints,
@@ -1626,7 +1629,15 @@ The rest of profile mode:
      and drops the definition's `TemplateParamList` and `args_as_written`
      (`kiln_sema/src/templ/spec.rs:632-656`); pinned as `# pending`
      (`# needs: kiln`) in `differ/_/spelling-redecl-partial-spec-{requires,args}`
-     with no Slip workaround. Under the opt-in reach net
+     with no Slip workaround. This is a wrong answer, not only a gap: with
+     the reach net off, `use()` in `differ/_/spelling-redecl-partial-spec-requires`
+     stays `equal` (Kiln takes the forward declaration's `requires` for
+     the definition's, so `P<long*>::v` is 1 on both sides where clang
+     gives 0 on side B) until Kiln #2 (Kiln WP-3714, fixed by Kiln #972) is
+     pinned. With the net on, `P<T*>` is refused (the definition's dropped
+     `requires` is unreached) but `use()` is still `equal`: Kiln
+     instantiates the wrong specialisation, a front-end answer no digest
+     can correct. Under the opt-in reach net
      (`Options::reach_net`, `reach.rs`), `UnitLocator` locates strictly
      by exact `decl_extents` (including explicit instantiations' own written
      extents): any unit (templated or non-templated) whose exact extent holds

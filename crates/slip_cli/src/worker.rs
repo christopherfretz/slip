@@ -578,6 +578,15 @@ mod tests {
 
     use super::{checked_edits, map_observer};
 
+    /// The directory test files go under: `SLIP_TEST_ROOT` when set and not
+    /// empty (the host's build volume), else the system temporary directory
+    /// (WP-122 FR3 N3).
+    fn test_root() -> PathBuf {
+        std::env::var_os("SLIP_TEST_ROOT")
+            .filter(|v| !v.is_empty())
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+    }
+
     /// Writes `files` to a directory of its own and returns the map shard
     /// of `argv` there.
     fn map_in(
@@ -586,7 +595,7 @@ mod tests {
         argv: &[&str],
     ) -> Result<slip_model::Shard, String> {
         let dir: PathBuf =
-            std::env::temp_dir().join(format!("slip-cli-map-{}-{name}", std::process::id()));
+            test_root().join(format!("slip-cli-map-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = std::fs::canonicalize(&dir).unwrap();
@@ -783,7 +792,7 @@ template <class T> struct P;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
-        let root = std::env::temp_dir().join(format!("slip-worker-m1-{}", std::process::id()));
+        let root = test_root().join(format!("slip-worker-m1-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("a.cpp"), src).unwrap();
@@ -847,7 +856,7 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*>;
 template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 int use() { return hdr_a() + hdr_b(); }
 ";
-        let root = std::env::temp_dir().join(format!("slip-worker-m1-adv-{}", std::process::id()));
+        let root = test_root().join(format!("slip-worker-m1-adv-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("hdr.h"), hdr).unwrap();
@@ -938,9 +947,7 @@ int use() { return hdr_a() + hdr_b(); }
         use slip_model::keys::{Key, KeyKind, Name, Parent};
         use slip_model::owned_lists::{OwnedList, Space};
 
-        let root = std::env::var_os("SLIP_TEST_ROOT")
-            .map_or_else(std::env::temp_dir, PathBuf::from)
-            .join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
+        let root = test_root().join(format!("slip-cli-wp172-pub-fail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let store = Store::open(&root, Access::Exclusive).unwrap();
         // Replace `<store>/blobs` with a regular file so `publish_blob` fails

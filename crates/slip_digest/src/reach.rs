@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::{
     AnnId, ArgListId, Ast, DeclId, ExprId, LambdaId, ListId, NnsId, QualType, StmtId,
     TemplateParamListId, TypeId,
 };
-use slip_kiln::kiln::source::{FileId, Loc};
+use slip_kiln::kiln::source::Loc;
 use slip_model::Digest;
 
 use crate::demand::Property;
@@ -635,7 +635,8 @@ struct RawUnreached {
 
 /// Reached `CXXFoldExpr` span record for [`Construct::FoldExpansionCopy`].
 struct ReachedFold {
-    file: FileId,
+    /// The inclusion ([`inclusion_pos`]) holding the fold.
+    file: u32,
     lo: u32,
     hi: u32,
     op_aux: u8,
@@ -664,9 +665,9 @@ fn index_reached(w: &Walk<'_>, reach: &ReachBits) -> (ReachedAtLoc, Vec<ReachedF
         reached_at_loc.entry(loc).or_default().push((e, k));
         if k == ExprKind::CXXFoldExpr
             && let Some(oper_set) = ast.templates.oper_lookups.set_of(e)
-            && let Some((f1, lo)) = w.sm.offset_of(w.sm.expansion_loc(loc))
+            && let Some((f1, lo)) = inclusion_pos(w.sm, loc)
             && let Some(end) = ast.exprs.end_loc(e)
-            && let Some((f2, hi)) = w.sm.offset_of(w.sm.expansion_loc(end))
+            && let Some((f2, hi)) = inclusion_pos(w.sm, end)
             && f1 == f2
         {
             reached_folds.push(ReachedFold { file: f1, lo, hi, op_aux: n.aux(), oper_set });
@@ -1969,7 +1970,7 @@ fn is_fold_expansion_copy(
         return false;
     }
     let Some(oper_set) = w.ast.templates.oper_lookups.set_of(e) else { return false };
-    let Some((file, off)) = w.sm.offset_of(w.sm.expansion_loc(loc)) else { return false };
+    let Some((file, off)) = inclusion_pos(w.sm, loc) else { return false };
     reached_folds.iter().any(|f| {
         f.file == file && f.lo <= off && off <= f.hi && f.op_aux == op_aux && f.oper_set == oper_set
     })
@@ -2032,14 +2033,16 @@ fn summarize_parents(
 /// no `decl_extents` rows; kept alongside `Construct::FailedSubstitution` for
 /// completeness until Kiln records expression origin metadata (For Kiln #1).
 struct FailedSubstSpans {
-    by_file: BTreeMap<FileId, Vec<(u32, u32)>>,
+    /// Per inclusion ([`inclusion_pos`], WP-122 FR3: never one file's
+    /// inclusions conflated).
+    by_file: BTreeMap<u32, Vec<(u32, u32)>>,
 }
 
 impl FailedSubstSpans {
     fn build(w: &Walk<'_>) -> Self {
         let ast = w.ast;
         let sm = w.sm;
-        let mut by_file: BTreeMap<FileId, Vec<(u32, u32)>> = BTreeMap::new();
+        let mut by_file: BTreeMap<u32, Vec<(u32, u32)>> = BTreeMap::new();
         if ast.decls.cold.subst_failed.is_empty() || !ast.decl_extents.is_on() {
             return Self { by_file };
         }
@@ -2048,10 +2051,9 @@ impl FailedSubstSpans {
                 continue;
             }
             for ext in ast.decl_extents.rows_of(d) {
-                if let (Some((f1, lo)), Some((f2, hi))) = (
-                    sm.offset_of(sm.expansion_loc(ext.full.lo)),
-                    sm.offset_of(sm.expansion_loc(ext.full.hi)),
-                ) && f1 == f2
+                if let (Some((f1, lo)), Some((f2, hi))) =
+                    (inclusion_pos(sm, ext.full.lo), inclusion_pos(sm, ext.full.hi))
+                    && f1 == f2
                 {
                     by_file.entry(f1).or_default().push((lo, hi));
                 }
@@ -2064,7 +2066,7 @@ impl FailedSubstSpans {
         if self.by_file.is_empty() {
             return false;
         }
-        let Some((file, off)) = w.sm.offset_of(w.sm.expansion_loc(loc)) else { return false };
+        let Some((file, off)) = inclusion_pos(w.sm, loc) else { return false };
         self.by_file
             .get(&file)
             .is_some_and(|rows| rows.iter().any(|&(lo, hi)| lo <= off && off <= hi))
@@ -2101,6 +2103,11 @@ struct UnitLocator {
     by_file: BTreeMap<u32, Vec<FileSpan>>,
     /// Per macro expansion `base`: `(lo_raw, hi_raw, LocateHit)`.
     by_macro: HashMap<Loc, Vec<FileSpan>>,
+    /// Some extent could not be recorded ([`record_locator_span`] returned
+    /// `false`): no node can be placed with confidence, so [`Self::unit_at`]
+    /// places none and every unaccounted node refuses the translation unit
+    /// (WP-122 FR3 MF3).
+    broken: bool,
 }
 
 impl UnitLocator {
@@ -2108,7 +2115,7 @@ impl UnitLocator {
         let ast = w.ast;
         let sm = w.sm;
         if !ast.decl_extents.is_on() {
-            return Self { by_file: BTreeMap::new(), by_macro: HashMap::new() };
+            return Self { by_file: BTreeMap::new(), by_macro: HashMap::new(), broken: false };
         }
         let mut main_by_entity: HashMap<DeclId, usize> = HashMap::new();
         let mut def_by_entity: HashMap<DeclId, usize> = HashMap::new();
@@ -2123,6 +2130,7 @@ impl UnitLocator {
 
         let mut by_file: BTreeMap<u32, Vec<FileSpan>> = BTreeMap::new();
         let mut by_macro: HashMap<Loc, Vec<FileSpan>> = HashMap::new();
+        let mut broken = false;
 
         for d in ast.decls.ids() {
             let n = ast.decls.get(d);
@@ -2151,7 +2159,7 @@ impl UnitLocator {
                 let mut has_extent_row = false;
                 for ext in ast.decl_extents.rows_of(d) {
                     has_extent_row = true;
-                    record_locator_span(
+                    broken |= !record_locator_span(
                         sm,
                         ext.full.lo,
                         ext.full.hi,
@@ -2161,7 +2169,7 @@ impl UnitLocator {
                     );
                 }
                 if has_extent_row && let Some((lb, rb)) = function_body_locs(ast, d) {
-                    record_locator_span(
+                    broken |= !record_locator_span(
                         sm,
                         lb,
                         rb,
@@ -2177,7 +2185,7 @@ impl UnitLocator {
             let mut has_extent_row = false;
             for ext in ast.decl_extents.rows_of(d) {
                 has_extent_row = true;
-                record_locator_span(
+                broken |= !record_locator_span(
                     sm,
                     ext.full.lo,
                     ext.full.hi,
@@ -2189,7 +2197,7 @@ impl UnitLocator {
 
             if has_extent_row && let Some((lb, rb)) = function_body_locs(ast, d) {
                 let target_idx = def_idx.unwrap_or(main_idx);
-                record_locator_span(
+                broken |= !record_locator_span(
                     sm,
                     lb,
                     rb,
@@ -2206,7 +2214,7 @@ impl UnitLocator {
         for rows in by_macro.values_mut() {
             rows.sort_by_key(|&(lo, hi, _)| (lo, hi.saturating_sub(lo)));
         }
-        Self { by_file, by_macro }
+        Self { by_file, by_macro, broken }
     }
 
     fn unit_at_exact(&self, w: &Walk<'_>, loc: Loc) -> Option<LocateHit> {
@@ -2216,6 +2224,9 @@ impl UnitLocator {
     }
 
     fn unit_at(&self, w: &Walk<'_>, loc: Loc) -> Option<(DeclId, usize)> {
+        if self.broken {
+            return None;
+        }
         let sm = w.sm;
         let mut cur = loc;
         for _ in 0..64 {
@@ -2325,18 +2336,24 @@ fn include_chain(
 }
 
 /// Records the span `lo..=hi` of one extent as locator rows (WP-122 FR3,
-/// MF3). A span inside one macro expansion is a `by_macro` row; a span in
-/// one inclusion is one row. A span whose ends lie in different inclusions
-/// (a head in an included file and a tail after the `#include`, a body that
-/// ends in another file) is a piece per inclusion along the include chain:
-/// from `lo` to the end of each inclusion below the common one, the common
-/// inclusion from its `lo` side position to its `hi` side position, and
-/// from the start of each inclusion below the common one to `hi`. A file
-/// the span includes wholly is located through its `#include` in a piece.
-/// When the pieces cannot be computed (an unknown position, no common
-/// inclusion, ends out of order), each end's inclusion gets a
-/// [`LocateHit::Skipped`] row from that end outward, so a node there fails
-/// closed for the translation unit: never nothing.
+/// MF3); `false` when it cannot. A span inside one macro expansion is a
+/// `by_macro` row; a span in one inclusion is one row. A span whose ends lie
+/// in different inclusions (a head in an included file and a tail after the
+/// `#include`, a body that ends in another file) is a piece per inclusion
+/// along the include chain: from `lo` to the end of each inclusion below the
+/// common one, the common inclusion from its `lo` side position to its `hi`
+/// side position, and from the start of each inclusion below the common one
+/// to `hi`. A file the span includes wholly is located through its
+/// `#include` in a piece. The pieces below the common inclusion matter when
+/// an enclosing extent starts or ends in the same file (a namespace opened
+/// in the header): they are tighter than its piece. When the pieces cannot
+/// be computed (an end with no file position, an include chain deeper than
+/// [`include_chain`]'s bound, no common inclusion, ends out of order)
+/// nothing is recorded and the result is `false`: the caller marks the
+/// locator [`UnitLocator::broken`], which places no node, so any unaccounted
+/// node refuses the whole translation unit. A `Skipped` row would not do:
+/// a tighter enclosing row (the namespace) would win over it.
+#[must_use]
 fn record_locator_span(
     sm: &slip_kiln::kiln::source::SourceManager,
     lo: Loc,
@@ -2344,41 +2361,30 @@ fn record_locator_span(
     hit: LocateHit,
     by_file: &mut BTreeMap<u32, Vec<FileSpan>>,
     by_macro: &mut HashMap<Loc, Vec<FileSpan>>,
-) {
+) -> bool {
     if let Some((base, lo_raw, hi_raw)) = common_macro_span(sm, lo, hi) {
         by_macro.entry(base).or_default().push((lo_raw, hi_raw, hit));
-        return;
+        return true;
     }
     let (Some(lo_chain), Some(hi_chain)) = (include_chain(sm, lo), include_chain(sm, hi)) else {
-        // An end with no file position: neither end can be placed.
-        for end in [lo, hi] {
-            if let Some((base, off)) = inclusion_pos(sm, end) {
-                by_file.entry(base).or_default().push((off, off, LocateHit::Skipped));
-            }
-        }
-        return;
+        return false;
     };
     let common = lo_chain.iter().enumerate().find_map(|(i, &(base, _))| {
         hi_chain.iter().position(|&(b, _)| b == base).map(|j| (i, j))
     });
-    match common {
-        Some((i, j)) if lo_chain[i].1 <= hi_chain[j].1 => {
-            for &(base, pos) in &lo_chain[..i] {
-                by_file.entry(base).or_default().push((pos, u32::MAX, hit));
-            }
-            let (base, lo_pos) = lo_chain[i];
-            by_file.entry(base).or_default().push((lo_pos, hi_chain[j].1, hit));
-            for &(base, pos) in &hi_chain[..j] {
-                by_file.entry(base).or_default().push((0, pos, hit));
-            }
-        }
-        _ => {
-            let (lo_base, lo_pos) = lo_chain[0];
-            by_file.entry(lo_base).or_default().push((lo_pos, u32::MAX, LocateHit::Skipped));
-            let (hi_base, hi_pos) = hi_chain[0];
-            by_file.entry(hi_base).or_default().push((0, hi_pos, LocateHit::Skipped));
-        }
+    let Some((i, j)) = common else { return false };
+    if lo_chain[i].1 > hi_chain[j].1 {
+        return false;
     }
+    for &(base, pos) in &lo_chain[..i] {
+        by_file.entry(base).or_default().push((pos, u32::MAX, hit));
+    }
+    let (base, lo_pos) = lo_chain[i];
+    by_file.entry(base).or_default().push((lo_pos, hi_chain[j].1, hit));
+    for &(base, pos) in &hi_chain[..j] {
+        by_file.entry(base).or_default().push((0, pos, hit));
+    }
+    true
 }
 
 fn function_body_locs(ast: &Ast, d: DeclId) -> Option<(Loc, Loc)> {
@@ -3101,10 +3107,9 @@ template<class A, class B> struct Use {
                 .expect("expanded BinaryOperator with set1");
             let bin_node = ast.exprs.get(bin);
             let f1_node = ast.exprs.get(f1_expr);
-            let (file, lo) = w.sm.offset_of(w.sm.expansion_loc(f1_node.loc())).expect("fold lo");
-            let (_, hi) =
-                w.sm.offset_of(w.sm.expansion_loc(ast.exprs.end_loc(f1_expr).expect("fold end")))
-                    .expect("fold hi");
+            let (file, lo) = inclusion_pos(w.sm, f1_node.loc()).expect("fold lo");
+            let (_, hi) = inclusion_pos(w.sm, ast.exprs.end_loc(f1_expr).expect("fold end"))
+                .expect("fold hi");
 
             let matching = ReachedFold { file, lo, hi, op_aux: f1_node.aux(), oper_set: set1 };
             let wrong_set = ReachedFold { file, lo, hi, op_aux: f1_node.aux(), oper_set: set2 };
@@ -4704,8 +4709,12 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
         let macro_head = format!(
             "{pre}#define HEAD template <class T> {req}\nnamespace ns {{\n#include \"m.inc\"\nstruct S;\n}}\n{post}"
         );
+        let opened = format!("{pre}#include \"open.inc\"\nstruct S;\n}}\n{post}");
+        let closed = format!("{pre}namespace ns {{\ntemplate <class T>\n#include \"close.inc\"\n{post}");
         let b_inc = format!("{req}\n");
         let c_inc = format!("{req} struct S;\n");
+        let open_inc = format!("namespace ns {{\ntemplate <class T> {req}\n");
+        let close_inc = format!("{req} struct S;\n}}\n");
         let cases: Vec<(&str, Vec<(&str, &str)>)> = vec![
             ("two files", vec![("main.cpp", &two), ("head.inc", "template <class T>\n")]),
             (
@@ -4721,6 +4730,11 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 vec![("main.cpp", &siblings), ("a.inc", "template <class T>\n"), ("c.inc", &c_inc)],
             ),
             ("macro in include", vec![("main.cpp", &macro_head), ("m.inc", "HEAD\n")]),
+            // The pieces below the common inclusion: a namespace opened in
+            // the header holding the head, or closed in the header holding
+            // the tail, has a wider piece there than `ns::S`'s.
+            ("namespace opened in the head's file", vec![("main.cpp", &opened), ("open.inc", &open_inc)]),
+            ("namespace closed in the tail's file", vec![("main.cpp", &closed), ("close.inc", &close_inc)]),
         ];
         for (what, files) in &cases {
             parse_files_and_tables(files, |input| {
@@ -4897,6 +4911,53 @@ int y = C<int>().m(1);\n";
         parse_and_tables(src, |input| {
             let on = crate::digest(input, &opts(&rules, true));
             assert!(on.causes.is_empty(), "with extents nothing refused: {:?}", on.causes);
+        });
+    }
+
+    // FR3 MF3, the fallback: an extent whose include chain is deeper than
+    // `include_chain`'s bound cannot be recorded a piece per inclusion, so
+    // the locator is broken and places no node: with Rule 13 off the net
+    // refuses every unit (never only the enclosing `ns`); with Rule 13 on
+    // nothing is unaccounted and nothing is refused.
+    #[test]
+    fn fr3_mf3_unrecordable_extent_breaks_the_locator() {
+        let depth = 66;
+        let names: Vec<String> = (1..=depth).map(|i| format!("l{i}.inc")).collect();
+        let mut texts: Vec<String> = (1..depth).map(|i| format!("#include \"l{}.inc\"\n", i + 1)).collect();
+        texts.push("template <class T>\n".to_owned());
+        let main = "#define B 1\nint f(int);\n#ifdef B\nchar f(long);\n#endif\n\
+namespace ns {\n#include \"l1.inc\"\nrequires (sizeof(f(T())) == 1) struct S;\n}\n\
+#ifndef B\nchar f(long);\n#endif\n\
+namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n}\n";
+        let mut files: Vec<(&str, &str)> = vec![("main.cpp", main)];
+        files.extend(names.iter().map(String::as_str).zip(texts.iter().map(String::as_str)));
+        parse_files_and_tables(&files, |input| {
+            let located = located_lookups(input);
+            assert!(located.iter().all(Option::is_none), "broken locator places nothing: {located:?}");
+            let rules = RuleTable::empty();
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
+            let on = crate::digest(input, &opts(&rules, true));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+            let refused = refused_names(&on, SPELLING_UNREACHED);
+            assert_eq!(refused.len(), on.names.len(), "TU-wide refusal: {refused:?}");
+            let on13 = crate::digest(input, &opts(&rules, true));
+            assert!(refused_names(&on13, SPELLING_UNREACHED).is_empty(), "Rule 13 on");
+        });
+    }
+
+    // FR3: a pattern's body lookup is located to the template, not to an
+    // explicit instantiation of it, whose instantiated body has the
+    // pattern's locations.
+    #[test]
+    fn fr3_explicit_instantiation_body_does_not_take_pattern_lookups() {
+        let src = "int q(int);\ntemplate <class T> int h(T t) { return q(t) + 1; }\n\
+template int h<int>(int);\n";
+        parse_and_tables(src, |input| {
+            let located = located_lookups(input);
+            assert!(!located.is_empty());
+            for l in &located {
+                assert_eq!(l.as_deref(), Some("template <class> int h(type-parameter-0-0)"), "{located:?}");
+            }
         });
     }
 }
