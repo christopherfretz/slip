@@ -212,33 +212,183 @@ pub fn const_value_to_eval(
 }
 
 /// Convert an [`AssumedValue`] to [`EvalValue`] typed for a target expression
-/// type `ty` (when an expression node is overridden by a root assumption).
-pub fn assumed_to_eval(ast: &Ast, v: &AssumedValue, ty: QualType) -> Option<EvalValue> {
-    match v {
-        AssumedValue::Bool(b) => Some(EvalValue::Bool(*b)),
-        AssumedValue::Signed(n) => {
-            if let Some((signed, width)) = int_type_layout(ast, ty) {
-                Some(EvalValue::Int {
-                    signed,
-                    width,
-                    bits: mask_bits(i128::from(*n) as u128, width),
-                })
-            } else {
-                Some(EvalValue::Int { signed: true, width: 64, bits: i128::from(*n) as u128 })
+/// type `ty`, validating BOTH value kind and target-type range (`08` §7.2
+/// rule 6, WP-186 FR1 W2/S2). Returns `Err(reason)` if the assumed value has
+/// the wrong kind or is out of range for `ty` — NEVER silently masks or
+/// reinterprets!
+#[allow(clippy::too_many_lines)]
+pub fn assumed_to_eval_checked(
+    ast: &Ast,
+    v: &AssumedValue,
+    mut ty: QualType,
+) -> Result<EvalValue, String> {
+    // Strip reference if caller passed a function prototype's reference return type.
+    if let TypeView::LValueRef(inner) | TypeView::RValueRef(inner) = ast.types.canonical_view(ty) {
+        ty = inner;
+    }
+    match ast.types.canonical_view(ty) {
+        TypeView::Builtin(BuiltinType::Bool) => match v {
+            AssumedValue::Bool(b) => Ok(EvalValue::Bool(*b)),
+            _ => Err(format!("expected bool value for `bool` type, got {v:?}")),
+        },
+        TypeView::Builtin(BuiltinType::NullPtr) => match v {
+            AssumedValue::NullPtr => Ok(EvalValue::NullPtr),
+            _ => Err(format!("expected nullptr value for `std::nullptr_t`, got {v:?}")),
+        },
+        TypeView::Builtin(b) if builtin_float_format(ast, b).is_some() => {
+            let expected_fmt = builtin_float_format(ast, b).unwrap();
+            match v {
+                AssumedValue::Float { format, bits } => {
+                    if *format != expected_fmt {
+                        return Err(format!(
+                            "float format mismatch: type `{}` uses {}, got {}",
+                            b.name(),
+                            expected_fmt.name(),
+                            format.name()
+                        ));
+                    }
+                    if (*bits & !format.value_mask()) != 0 {
+                        return Err("float value has non-zero padding bits".to_owned());
+                    }
+                    Ok(EvalValue::Float { format: *format, bits: *bits })
+                }
+                _ => Err(format!("expected float value for `{}` type, got {v:?}", b.name())),
             }
         }
-        AssumedValue::Unsigned(n) => {
-            if let Some((signed, width)) = int_type_layout(ast, ty) {
-                Some(EvalValue::Int { signed, width, bits: mask_bits(u128::from(*n), width) })
-            } else {
-                Some(EvalValue::Int { signed: false, width: 64, bits: u128::from(*n) })
+        _ => {
+            let Some((signed, width)) = int_type_layout(ast, ty) else {
+                return Err(format!(
+                    "type `{}` is not a supported scalar non-pointer type for a root assumption",
+                    type_display(ast, ty)
+                ));
+            };
+            match v {
+                AssumedValue::Signed(n) => {
+                    let val = i128::from(*n);
+                    if signed {
+                        let (min_v, max_v) = signed_int_bounds(width);
+                        if val < min_v || val > max_v {
+                            return Err(format!(
+                                "signed value {n} is out of range [{min_v}, {max_v}] for `{}`",
+                                type_display(ast, ty)
+                            ));
+                        }
+                        Ok(EvalValue::Int {
+                            signed: true,
+                            width,
+                            bits: mask_bits(val as u128, width),
+                        })
+                    } else {
+                        if val < 0 {
+                            return Err(format!(
+                                "negative value {n} is out of range for unsigned type `{}`",
+                                type_display(ast, ty)
+                            ));
+                        }
+                        let unsigned_val = val as u128;
+                        let max_u = unsigned_int_max(width);
+                        if unsigned_val > max_u {
+                            return Err(format!(
+                                "value {n} exceeds maximum {max_u} for unsigned type `{}`",
+                                type_display(ast, ty)
+                            ));
+                        }
+                        Ok(EvalValue::Int {
+                            signed: false,
+                            width,
+                            bits: mask_bits(unsigned_val, width),
+                        })
+                    }
+                }
+                AssumedValue::Unsigned(n) => {
+                    let uval = u128::from(*n);
+                    if signed {
+                        let (_, max_v) = signed_int_bounds(width);
+                        if uval > max_v as u128 {
+                            return Err(format!(
+                                "unsigned value {n} exceeds maximum {max_v} for signed type `{}`",
+                                type_display(ast, ty)
+                            ));
+                        }
+                        Ok(EvalValue::Int { signed: true, width, bits: mask_bits(uval, width) })
+                    } else {
+                        let max_u = unsigned_int_max(width);
+                        if uval > max_u {
+                            return Err(format!(
+                                "unsigned value {n} exceeds maximum {max_u} for unsigned type `{}`",
+                                type_display(ast, ty)
+                            ));
+                        }
+                        Ok(EvalValue::Int { signed: false, width, bits: mask_bits(uval, width) })
+                    }
+                }
+                _ => Err(format!(
+                    "value kind mismatch: expected integer for `{}`, got {v:?}",
+                    type_display(ast, ty)
+                )),
             }
         }
-        AssumedValue::Float { format, bits } => {
-            Some(EvalValue::Float { format: *format, bits: *bits & format.value_mask() })
+    }
+}
+
+fn signed_int_bounds(width: u32) -> (i128, i128) {
+    if width == 0 {
+        (0, 0)
+    } else if width >= 128 {
+        (i128::MIN, i128::MAX)
+    } else {
+        let half = 1i128 << (width - 1);
+        (-half, half - 1)
+    }
+}
+
+fn unsigned_int_max(width: u32) -> u128 {
+    if width == 0 {
+        0
+    } else if width >= 128 {
+        u128::MAX
+    } else {
+        (1u128 << width) - 1
+    }
+}
+
+/// Target floating-point format tag for floating-point builtin `b`.
+pub fn builtin_float_format(ast: &Ast, b: BuiltinType) -> Option<FloatFormatTag> {
+    let target = ast.types.target();
+    match b {
+        BuiltinType::Half | BuiltinType::Float16 => Some(FloatFormatTag::Half),
+        BuiltinType::BFloat16 => Some(FloatFormatTag::BFloat16),
+        BuiltinType::Float | BuiltinType::Float32 => Some(FloatFormatTag::Float),
+        BuiltinType::Double | BuiltinType::Float64 | BuiltinType::Float32x => {
+            Some(FloatFormatTag::Double)
         }
-        AssumedValue::NullPtr => Some(EvalValue::NullPtr),
-        AssumedValue::Bytes(b) => Some(EvalValue::Bytes(b.clone())),
+        BuiltinType::LongDouble | BuiltinType::Float64x => float_format_to_tag(target.long_double),
+        BuiltinType::Float128 | BuiltinType::StdFloat128 => Some(FloatFormatTag::Quad),
+        _ => None,
+    }
+}
+
+/// True if `ty` (canonical) is a floating-point builtin type.
+pub fn is_floating_type(ast: &Ast, ty: QualType) -> bool {
+    matches!(
+        ast.types.canonical_view(ty),
+        TypeView::Builtin(b) if builtin_float_format(ast, b).is_some()
+    )
+}
+
+/// Human-readable display of a type for diagnostics / findings.
+pub fn type_display(ast: &Ast, ty: QualType) -> String {
+    if let Ok(k) = scalar_non_pointer_type(ast, ty) {
+        return k.display();
+    }
+    match ast.types.canonical_view(ty) {
+        TypeView::Builtin(b) => b.name().to_owned(),
+        TypeView::Pointer(_) => "pointer".to_owned(),
+        TypeView::MemberPointer { .. } => "member-pointer".to_owned(),
+        TypeView::Record(d) => qualified_decl_name(ast, ast.first(d)),
+        TypeView::LValueRef(inner) => format!("{}&", type_display(ast, inner)),
+        TypeView::RValueRef(inner) => format!("{}&&", type_display(ast, inner)),
+        other => format!("{other:?}"),
     }
 }
 

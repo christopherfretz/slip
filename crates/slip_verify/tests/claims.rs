@@ -79,6 +79,7 @@ fn match_assumed_sites_rejects_non_root_site() {
     let shape = RootShape::new("flag", vec![]);
     let roots = vec![RootSiteReport {
         place: BytePlace::new(b"a.cpp", 10, 16),
+        expr_id: 0,
         shape: shape.clone(),
         value: AssumedValue::Bool(true),
         dropped_calls: vec![],

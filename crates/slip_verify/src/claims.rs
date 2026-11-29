@@ -32,6 +32,12 @@ pub struct DroppedCall {
 pub struct RootSiteReport {
     /// Byte range of the root call expression in the pre-image file.
     pub place: BytePlace,
+    /// Raw 1-based Kiln `ExprId` of the matched `CallExpr` /
+    /// `CXXMemberCallExpr` (0 when constructed without a Kiln AST in pure unit
+    /// tests). Keying overrides by this exact call node prevents implicit
+    /// conversions wrapping the call (e.g. `IntegralToBoolean`) from masking
+    /// the callee's return type (WP-186 FR1 W2).
+    pub expr_id: u32,
     /// The declared root assumption shape matched at this site.
     pub shape: RootShape,
     /// The assumed value declared for `shape`.
@@ -94,6 +100,13 @@ pub enum FindingReason {
     /// A claim assumed a value at a place that is NOT a root site found by the
     /// checker (`08` §9.3 rule 4).
     AssumedSiteNotARoot { shape: RootShape },
+    /// More than one canonical `FunctionDecl` in the translation unit has the
+    /// root shape's spelled qualified name (overloads, anonymous-namespace
+    /// functions, template specialisations, or instances of member templates).
+    AmbiguousRootCallee { callee: String, count: usize },
+    /// The declared root assumption value is of the wrong kind or out of range
+    /// for the callee's return type (`08` §7.2 rule 6); never masked.
+    InvalidRootValue { shape: RootShape, callee_type: String, detail: String },
     /// The claimed expression evaluated to a different value than the claim
     /// asserted (e.g. `constant(e)` got a different value, `decided(c)` got
     /// the opposite bool, `neutral(x)` got the absorbing value, or `same_value`
@@ -122,6 +135,19 @@ impl fmt::Display for FindingReason {
             }
             FindingReason::AssumedSiteNotARoot { shape } => {
                 write!(f, "assumed site for `{}` is not a matching root site", shape.callee)
+            }
+            FindingReason::AmbiguousRootCallee { callee, count } => {
+                write!(
+                    f,
+                    "root callee `{callee}` is ambiguous ({count} canonical function declarations in TU)"
+                )
+            }
+            FindingReason::InvalidRootValue { shape, callee_type, detail } => {
+                write!(
+                    f,
+                    "root value for `{}` is invalid for return type `{callee_type}`: {detail}",
+                    shape.callee
+                )
             }
             FindingReason::ValueMismatch { expected, actual } => {
                 write!(f, "expected {expected}, evaluated to {actual}")
@@ -169,6 +195,9 @@ pub enum NotProvedReason {
     CoroutineInDroppedPart { kind: &'static str },
     /// Dropped extent holds a macro invocation (`08` §9.3 rule 7).
     MacroInDroppedExtent { macro_name: String },
+    /// Internal evaluator error (e.g. a caught panic inside Kiln's
+    /// `Oven::try_fold`). Always fails closed as `NotProved`.
+    InternalError { detail: String },
 }
 
 impl fmt::Display for NotProvedReason {
@@ -187,6 +216,7 @@ impl fmt::Display for NotProvedReason {
             NotProvedReason::MacroInDroppedExtent { macro_name } => {
                 write!(f, "macro `{macro_name}` in dropped extent")
             }
+            NotProvedReason::InternalError { detail } => write!(f, "internal error: {detail}"),
         }
     }
 }

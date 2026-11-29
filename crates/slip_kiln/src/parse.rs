@@ -329,12 +329,15 @@ pub struct Unit<'r> {
     buffers: &'r [(FileId, usize)],
     inputs: &'r [FileRef],
     errors: u32,
+    /// Command-line floating-point options (`kiln_parse::ParseOptions::fp`).
+    fp: crate::kiln::ast::fp::FpOptions,
 }
 
 impl<'r> Unit<'r> {
     /// The unit of a parsed snippet (`snippet::Parsed::unit`): no
     /// preprocessing record, no lookups, no inputs (so [`Unit::real_path`] is `None`
     /// for every buffer).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn of_snippet(
         ast: &'r Ast,
         sm: &'r SourceManager,
@@ -343,6 +346,7 @@ impl<'r> Unit<'r> {
         lex: LexOptions,
         main_file: FileId,
         errors: u32,
+        fp: crate::kiln::ast::fp::FpOptions,
     ) -> Unit<'r> {
         Unit {
             ast,
@@ -357,6 +361,7 @@ impl<'r> Unit<'r> {
             buffers: &[],
             inputs: &[],
             errors,
+            fp,
         }
     }
 
@@ -378,6 +383,22 @@ impl<'r> Unit<'r> {
     /// The constant evaluator's state.
     pub fn oven(&self) -> &'r Oven {
         self.oven
+    }
+
+    /// The translation unit's command-line floating-point options
+    /// (`kiln_parse::ParseOptions::fp`).
+    pub fn fp_options(&self) -> crate::kiln::ast::fp::FpOptions {
+        self.fp
+    }
+
+    /// Effective translation-unit `FLT_EVAL_METHOD` (`0` = `source`,
+    /// `1` = `double`, `2` = `extended`).
+    pub fn flt_eval_method(&self) -> i32 {
+        match self.fp.eval {
+            crate::kiln::ast::fp::FpEval::Source => 0,
+            crate::kiln::ast::fp::FpEval::Double => 1,
+            crate::kiln::ast::fp::FpEval::Extended => 2,
+        }
     }
 
     /// The preprocessing record (each macro definition, each expansion
@@ -677,6 +698,7 @@ fn parse_observer_hooked<R: Send>(
             buffers: &buffers,
             inputs: &inputs,
             errors: fe.diags.error_count(),
+            fp: fe.parse_options.fp,
         };
         let value = f(&unit);
         Ok((inputs, Tally { tokens: fe.tokens, respelled }, value))

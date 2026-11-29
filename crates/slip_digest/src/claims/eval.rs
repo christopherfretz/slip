@@ -24,19 +24,22 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, VarEvalState};
+use slip_kiln::kiln::ast::decl::{DeclKind, Defaulted, DefinitionBits, VarEvalState};
 use slip_kiln::kiln::ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
+use slip_kiln::kiln::ast::fp::{FpEval, FpExcept, FpOptions, FpRound};
 use slip_kiln::kiln::ast::stmt::{IfKind, StmtKind};
-use slip_kiln::kiln::ast::{DeclId, ExprId, StmtId};
+use slip_kiln::kiln::ast::types::TypeView;
+use slip_kiln::kiln::ast::{DeclId, ExprId, QualType, StmtId};
 use slip_kiln::kiln::pp::ExpFlags;
 use slip_kiln::kiln::source::Loc;
 use slip_verify::claims::{ConfigDep, ConfigDepKind};
 
 use super::repr::{
-    EvalValue, const_value_to_eval, int_type_layout, mask_bits, qualified_decl_name, sign_extend,
+    EvalValue, const_value_to_eval, int_type_layout, is_floating_type, mask_bits,
+    qualified_decl_name, sign_extend,
 };
 use super::roots::resolve_call_callee;
-use super::{Checker, ModeSafety};
+use super::{Checker, ModeSafety, ParentNode};
 
 /// Why [`eval_expr`] could not produce a value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,17 +50,20 @@ pub enum EvalErr {
     ModeDependent(String),
     /// Expression is not evaluable under the trusted base's evaluator.
     NotEvaluable(String),
+    /// Caught internal error (e.g. a Kiln `Oven::try_fold` panic).
+    InternalError(String),
 }
 
 impl EvalErr {
     pub fn message(self) -> String {
         match self {
-            EvalErr::ModeDependent(s) | EvalErr::NotEvaluable(s) => s,
+            EvalErr::ModeDependent(s) | EvalErr::NotEvaluable(s) | EvalErr::InternalError(s) => s,
         }
     }
 }
 
 const MAX_DEPTH: usize = 512;
+const MAX_CALL_DEPTH: usize = 64;
 
 /// Evaluate `expr` under `overrides`, recording consulted root sites in
 /// `used_roots` and configuration-dependent constants read in `config_deps`.
@@ -68,16 +74,401 @@ pub(crate) fn eval_expr(
     used_roots: &mut HashSet<ExprId>,
     config_deps: &mut Vec<ConfigDep>,
 ) -> Result<EvalValue, EvalErr> {
-    eval_expr_inner(checker, expr, overrides, used_roots, config_deps, 0)
+    let override_ancestors = compute_override_ancestors(checker, overrides);
+    eval_expr_inner(checker, expr, overrides, &override_ancestors, used_roots, config_deps, true, 0)
 }
 
-#[allow(clippy::too_many_lines)]
-fn eval_expr_inner(
+/// Evaluate `expr` using ONLY the trusted base's structural evaluator (Kiln's
+/// `Oven::try_fold` delegation disabled), for `fold_differential` independent
+/// value verification (WP-186 FR1 M2).
+pub(crate) fn eval_expr_structural_only(
     checker: &mut Checker<'_>,
     expr: ExprId,
     overrides: &HashMap<ExprId, EvalValue>,
     used_roots: &mut HashSet<ExprId>,
     config_deps: &mut Vec<ConfigDep>,
+) -> Result<EvalValue, EvalErr> {
+    let override_ancestors = compute_override_ancestors(checker, overrides);
+    eval_expr_inner(
+        checker,
+        expr,
+        overrides,
+        &override_ancestors,
+        used_roots,
+        config_deps,
+        false,
+        0,
+    )
+}
+
+/// Precompute the set of expression nodes that are either an override or an
+/// ancestor of an override (eliminates quadratic subtree rescans, N4).
+fn compute_override_ancestors(
+    checker: &mut Checker<'_>,
+    overrides: &HashMap<ExprId, EvalValue>,
+) -> HashSet<ExprId> {
+    if overrides.is_empty() {
+        return HashSet::new();
+    }
+    checker.ensure_index();
+    let mut anc = HashSet::with_capacity(overrides.len() * 4);
+    for &start in overrides.keys() {
+        let mut cur = start;
+        for _ in 0..MAX_DEPTH {
+            if !anc.insert(cur) {
+                break;
+            }
+            match checker.expr_parent.get(&cur).copied() {
+                Some(ParentNode::Expr(p)) => cur = p,
+                _ => break,
+            }
+        }
+    }
+    anc
+}
+
+/// Returns `Some(reason)` if floating-point operations must be refused under
+/// `opts` / `flt_eval_method` (WP-186 FR1 W4 / N6):
+/// - `#pragma STDC FENV_ACCESS ON`
+/// - `-frounding-math`
+/// - strict/trapping FP exception behaviour (`exceptions() != Ignore`)
+/// - non-default rounding mode (`rounding() != Nearest`)
+/// - `FLT_EVAL_METHOD != 0` (`eval != Source` or target `flt_eval_method != 0`).
+pub(crate) fn fp_env_unsafe(opts: FpOptions, flt_eval_method: i32) -> Option<&'static str> {
+    if flt_eval_method != 0 || opts.eval != FpEval::Source {
+        return Some("floating-point operation refused when FLT_EVAL_METHOD != 0");
+    }
+    if opts.fenv_access {
+        return Some("floating-point operation refused under FENV_ACCESS ON");
+    }
+    if opts.rounding_math {
+        return Some("floating-point operation refused under -frounding-math");
+    }
+    if opts.exceptions() != FpExcept::Ignore {
+        return Some("floating-point operation refused under non-ignore FP exception behavior");
+    }
+    if opts.rounding() != FpRound::Nearest {
+        return Some("floating-point operation refused under non-default FP rounding mode");
+    }
+    None
+}
+
+/// True if expression `root` (or any visible callee body it invokes) performs
+/// a floating-point operation (binary/unary op on float, float conversion cast,
+/// directed-rounded literal, or call with floating-point types/operations).
+fn expr_contains_fp_op(ast: &Ast, root: ExprId) -> bool {
+    let mut seen_fns = HashSet::new();
+    expr_contains_fp_op_inner(ast, root, &mut seen_fns, 0)
+}
+
+fn expr_contains_fp_op_inner(
+    ast: &Ast,
+    root: ExprId,
+    seen_fns: &mut HashSet<DeclId>,
+    depth: usize,
+) -> bool {
+    if depth >= MAX_CALL_DEPTH {
+        return true;
+    }
+    let mut stack = vec![root];
+    let mut seen = HashSet::new();
+    let mut kids = Vec::new();
+    while let Some(e) = stack.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        let node = ast.exprs.get(e);
+        let kind = node.kind();
+        let ty = node.ty();
+        if ast.exprs.fp_round(e).is_some() {
+            return true;
+        }
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+
+        match kind {
+            ExprKind::BinaryOperator | ExprKind::CompoundAssignOperator => {
+                if is_floating_type(ast, ty)
+                    || kids.iter().any(|&k| is_floating_type(ast, ast.exprs.get(k).ty()))
+                {
+                    return true;
+                }
+            }
+            ExprKind::UnaryOperator => {
+                let op = ast.exprs.unary_op(e);
+                if op != UnaryOp::AddrOf
+                    && (is_floating_type(ast, ty)
+                        || kids.iter().any(|&k| is_floating_type(ast, ast.exprs.get(k).ty())))
+                {
+                    return true;
+                }
+            }
+            ExprKind::ImplicitCastExpr
+            | ExprKind::CStyleCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXFunctionalCastExpr => {
+                let ck = ast.exprs.cast_kind(e);
+                if matches!(
+                    ck,
+                    CastKind::FloatingCast
+                        | CastKind::IntegralToFloating
+                        | CastKind::FloatingToIntegral
+                        | CastKind::FloatingToBoolean
+                        | CastKind::FloatingComplexCast
+                        | CastKind::FloatingRealToComplex
+                        | CastKind::FloatingComplexToReal
+                        | CastKind::FloatingComplexToBoolean
+                        | CastKind::FloatingComplexToIntegralComplex
+                        | CastKind::IntegralComplexToFloatingComplex
+                ) {
+                    return true;
+                }
+            }
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
+                if is_floating_type(ast, ty)
+                    || kids.iter().any(|&k| is_floating_type(ast, ast.exprs.get(k).ty()))
+                {
+                    return true;
+                }
+                if let Some(callee) = resolve_call_callee(ast, e)
+                    && callee_body_has_fp_op(ast, callee, seen_fns, depth + 1)
+                {
+                    return true;
+                }
+            }
+            ExprKind::CXXDefaultArgExpr => {
+                if let Some(da) = ast.default_arg_expr(e) {
+                    stack.push(da);
+                }
+            }
+            ExprKind::CXXDefaultInitExpr => {
+                if let Some(di) = ast.default_init_expr(e) {
+                    stack.push(di);
+                }
+            }
+            _ => {}
+        }
+        stack.extend_from_slice(&kids);
+    }
+    false
+}
+
+fn callee_body_has_fp_op(
+    ast: &Ast,
+    callee: DeclId,
+    seen_fns: &mut HashSet<DeclId>,
+    depth: usize,
+) -> bool {
+    if depth >= MAX_CALL_DEPTH {
+        return true;
+    }
+    let first = ast.first(callee);
+    if !seen_fns.insert(first) {
+        return false;
+    }
+    let def = ast.definition(first).unwrap_or(first);
+    for ci in ast.ctor_inits(def) {
+        if expr_contains_fp_op_inner(ast, ci.init, seen_fns, depth + 1) {
+            return true;
+        }
+    }
+    let Some(body) = ast.decls.function(def).and_then(|f| f.body) else {
+        return false;
+    };
+    let mut sstack = vec![body];
+    while let Some(s) = sstack.pop() {
+        match ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(c) = d.cond
+                    && expr_contains_fp_op_inner(ast, c, seen_fns, depth + 1)
+                {
+                    return true;
+                }
+                if let Some(t) = d.then {
+                    sstack.push(t);
+                }
+                if let Some(el) = d.els {
+                    sstack.push(el);
+                }
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let d = ast.stmts.loop_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(c) = d.cond
+                    && expr_contains_fp_op_inner(ast, c, seen_fns, depth + 1)
+                {
+                    return true;
+                }
+                if let Some(inc) = d.inc
+                    && expr_contains_fp_op_inner(ast, inc, seen_fns, depth + 1)
+                {
+                    return true;
+                }
+                if let Some(b) = d.body {
+                    sstack.push(b);
+                }
+            }
+            StmtKind::ExprStmt => {
+                if expr_contains_fp_op_inner(ast, ast.stmts.expr_stmt_expr(s), seen_fns, depth + 1)
+                {
+                    return true;
+                }
+            }
+            StmtKind::ReturnStmt => {
+                if let Some(v) = ast.stmts.return_value(s)
+                    && expr_contains_fp_op_inner(ast, v, seen_fns, depth + 1)
+                {
+                    return true;
+                }
+            }
+            StmtKind::DeclStmt => {
+                for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                    if ast.decls.get(d).kind() == DeclKind::Var
+                        && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+                        && expr_contains_fp_op_inner(ast, init, seen_fns, depth + 1)
+                    {
+                        return true;
+                    }
+                }
+            }
+            StmtKind::SwitchStmt => {
+                let d = ast.stmts.switch_data(s);
+                if expr_contains_fp_op_inner(ast, d.cond, seen_fns, depth + 1) {
+                    return true;
+                }
+                sstack.push(d.body);
+            }
+            StmtKind::CaseStmt => sstack.push(ast.stmts.case_data(s).sub),
+            StmtKind::DefaultStmt => sstack.push(ast.stmts.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => sstack.push(ast.stmts.sub_stmt(s)),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Check whether `expr` (or any callee body it calls) runs an FP operation
+/// under an unsafe FP environment (W4 / N6).
+fn check_fp_env_for_expr(checker: &mut Checker<'_>, expr: ExprId) -> Result<(), EvalErr> {
+    if !expr_contains_fp_op(checker.unit.ast, expr) {
+        return Ok(());
+    }
+    let opts = checker.effective_fp_options(expr);
+    if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
+        return Err(EvalErr::NotEvaluable(reason.to_owned()));
+    }
+    // Also check if any compound stmt inside a called function has an unsafe FP pragma.
+    if checker.unit.ast.stmts.any_env_dependent_fp(checker.unit.fp) {
+        // Conservatively check whether any callee body called by `expr` has an
+        // unsafe `CompoundStmt` / `init_fp`.
+        let mut seen = HashSet::new();
+        if subtree_calls_unsafe_fp_callee(checker, expr, &mut seen) {
+            return Err(EvalErr::NotEvaluable(
+                "callee performs floating-point operation under unsafe FP environment".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn subtree_calls_unsafe_fp_callee(
+    checker: &Checker<'_>,
+    root: ExprId,
+    seen_fns: &mut HashSet<DeclId>,
+) -> bool {
+    let ast = checker.unit.ast;
+    let base = checker.unit.fp;
+    let flt_eval = checker.unit.flt_eval_method;
+    let mut stack = vec![root];
+    let mut seen = HashSet::new();
+    let mut kids = Vec::new();
+    while let Some(e) = stack.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        let kind = ast.exprs.get(e).kind();
+        if matches!(
+            kind,
+            ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
+        ) && let Some(callee) = resolve_call_callee(ast, e)
+        {
+            let first = ast.first(callee);
+            if seen_fns.insert(first) {
+                let def = ast.definition(first).unwrap_or(first);
+                if fp_env_unsafe(ast.init_fp(def).apply(base), flt_eval).is_some() {
+                    return true;
+                }
+                if let Some(body) = ast.decls.function(def).and_then(|f| f.body)
+                    && stmt_has_unsafe_fp_scope(ast, body, base, flt_eval)
+                {
+                    return true;
+                }
+            }
+        }
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        stack.extend_from_slice(&kids);
+    }
+    false
+}
+
+fn stmt_has_unsafe_fp_scope(ast: &Ast, root: StmtId, base: FpOptions, flt_eval: i32) -> bool {
+    let mut sstack = vec![root];
+    while let Some(s) = sstack.pop() {
+        match ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                if fp_env_unsafe(ast.stmts.compound_fp(s).apply(base), flt_eval).is_some() {
+                    return true;
+                }
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                if let Some(t) = d.then {
+                    sstack.push(t);
+                }
+                if let Some(el) = d.els {
+                    sstack.push(el);
+                }
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                if let Some(b) = ast.stmts.loop_data(s).body {
+                    sstack.push(b);
+                }
+            }
+            StmtKind::SwitchStmt => sstack.push(ast.stmts.switch_data(s).body),
+            StmtKind::CaseStmt => sstack.push(ast.stmts.case_data(s).sub),
+            StmtKind::DefaultStmt => sstack.push(ast.stmts.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => sstack.push(ast.stmts.sub_stmt(s)),
+            StmtKind::CXXTryStmt => {
+                sstack.push(ast.stmts.try_block(s));
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)));
+            }
+            StmtKind::CXXCatchStmt => sstack.push(ast.stmts.catch_block(s)),
+            _ => {}
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn eval_expr_inner(
+    checker: &mut Checker<'_>,
+    expr: ExprId,
+    overrides: &HashMap<ExprId, EvalValue>,
+    override_ancestors: &HashSet<ExprId>,
+    used_roots: &mut HashSet<ExprId>,
+    config_deps: &mut Vec<ConfigDep>,
+    allow_kiln_fold: bool,
     depth: usize,
 ) -> Result<EvalValue, EvalErr> {
     if depth >= MAX_DEPTH {
@@ -90,24 +481,27 @@ fn eval_expr_inner(
         return Ok(v.clone());
     }
 
-    // 2. If the subtree holds NO override, check mode-independence first.
-    //    If mode-independent, delegate to Kiln's plain non-manifest fold
-    //    (`Oven::try_fold`), and record any configuration-dependent constants
-    //    referenced in this subtree.
-    let has_override =
-        !overrides.is_empty() && subtree_has_override(checker.unit.ast, expr, overrides);
-    if !has_override {
+    // 2. If the subtree holds NO override and Kiln fold delegation is enabled,
+    //    check FP environment safety (W4) and mode-independence (S1) first.
+    //    If both hold, delegate to Kiln's plain non-manifest fold
+    //    (`Oven::try_fold`, wrapped in `catch_unwind` per M1).
+    let has_override = override_ancestors.contains(&expr);
+    if allow_kiln_fold && !has_override {
         match expr_mode_independent(checker, expr) {
             Ok(()) => {
-                // Collect configuration-dependence marks for constants read in
-                // this mode-independent subtree.
-                if let Some(val) = checker.kiln_try_fold_eval(expr) {
-                    collect_config_deps_in_expr(checker, expr, config_deps);
-                    return Ok(val);
+                check_fp_env_for_expr(checker, expr)?;
+                match checker.kiln_try_fold_eval(expr) {
+                    Ok(Some(val)) => {
+                        collect_config_deps_in_expr(checker, expr, config_deps);
+                        return Ok(val);
+                    }
+                    Ok(None) => {
+                        // Fall through to structural evaluator for forms Kiln's
+                        // scalar fold doesn't return as scalar (e.g. string
+                        // literals for root argument matching).
+                    }
+                    Err(diag) => return Err(EvalErr::InternalError(diag)),
                 }
-                // Fall through to structural evaluator for forms Kiln's scalar
-                // fold doesn't return as scalar (e.g. string literals for root
-                // argument matching).
             }
             Err(reason) => {
                 // Mode may matter: NEVER call Kiln's plain fold on this node!
@@ -134,7 +528,8 @@ fn eval_expr_inner(
         }
     }
 
-    // 3. Structural evaluator (handles overrides and built-in short-circuiting).
+    // 3. Structural evaluator (handles overrides, built-in short-circuiting,
+    //    and structural-only differential verification).
     let ast = checker.unit.ast;
     let node = ast.exprs.get(expr);
     let kind = node.kind();
@@ -149,7 +544,16 @@ fn eval_expr_inner(
                 .exprs
                 .first_child(expr, &ast.lists)
                 .ok_or_else(|| EvalErr::NotEvaluable(format!("missing child in {kind:?}")))?;
-            eval_expr_inner(checker, inner, overrides, used_roots, config_deps, depth + 1)
+            eval_expr_inner(
+                checker,
+                inner,
+                overrides,
+                override_ancestors,
+                used_roots,
+                config_deps,
+                allow_kiln_fold,
+                depth + 1,
+            )
         }
 
         ExprKind::CXXBoolLiteralExpr => Ok(EvalValue::Bool(ast.exprs.bool_value(expr))),
@@ -177,6 +581,12 @@ fn eval_expr_inner(
         }
 
         ExprKind::FloatingLiteral => {
+            if ast.exprs.fp_round(expr).is_some() {
+                let opts = checker.effective_fp_options(expr);
+                if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
+                    return Err(EvalErr::NotEvaluable(reason.to_owned()));
+                }
+            }
             let cid = ast.exprs.literal_const(expr).ok_or_else(|| {
                 EvalErr::NotEvaluable("floating literal without value".to_owned())
             })?;
@@ -201,13 +611,34 @@ fn eval_expr_inner(
                     let cid = ast.decls.enumerator(def).and_then(|e| e.value).ok_or_else(|| {
                         EvalErr::NotEvaluable("unevaluated enumerator".to_owned())
                     })?;
-                    let v = const_value_to_eval(ast, &checker.consts, cid).ok_or_else(|| {
-                        EvalErr::NotEvaluable("unsupported enumerator value".to_owned())
-                    })?;
+                    let mut v =
+                        const_value_to_eval(ast, &checker.consts, cid).ok_or_else(|| {
+                            EvalErr::NotEvaluable("unsupported enumerator value".to_owned())
+                        })?;
+                    if let (
+                        EvalValue::Int { signed: src_s, width: src_w, bits },
+                        Some((dst_s, dst_w)),
+                    ) = (&v, int_type_layout(ast, ty))
+                    {
+                        let m = mask_bits(*bits, *src_w);
+                        let coerced = if *src_s {
+                            mask_bits(sign_extend(m, *src_w) as u128, dst_w)
+                        } else {
+                            mask_bits(m, dst_w)
+                        };
+                        v = EvalValue::Int { signed: dst_s, width: dst_w, bits: coerced };
+                    }
                     collect_config_deps_for_decl(checker, def, config_deps);
                     Ok(v)
                 }
                 DeclKind::Var => {
+                    // N2: Reading `VarEvalState::Value` relies on
+                    // `-fkiln-static-init-facts` being off. Refuse if ever on!
+                    if ast.static_init_facts {
+                        return Err(EvalErr::NotEvaluable(
+                            "static-init-facts mode is not supported by claims checker".to_owned(),
+                        ));
+                    }
                     if ast
                         .types
                         .effective_quals(ty)
@@ -255,7 +686,16 @@ fn eval_expr_inner(
                     {
                         return Err(EvalErr::NotEvaluable("volatile lvalue read".to_owned()));
                     }
-                    eval_expr_inner(checker, sub, overrides, used_roots, config_deps, depth + 1)
+                    eval_expr_inner(
+                        checker,
+                        sub,
+                        overrides,
+                        override_ancestors,
+                        used_roots,
+                        config_deps,
+                        allow_kiln_fold,
+                        depth + 1,
+                    )
                 }
                 CastKind::ArrayToPointerDecay => {
                     // Preserve `Bytes` from string literals for root-argument matching.
@@ -263,8 +703,10 @@ fn eval_expr_inner(
                         checker,
                         sub,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     match v {
@@ -273,12 +715,20 @@ fn eval_expr_inner(
                     }
                 }
                 CastKind::IntegralToBoolean | CastKind::FloatingToBoolean => {
+                    if ck == CastKind::FloatingToBoolean {
+                        let opts = checker.effective_fp_options(expr);
+                        if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
+                            return Err(EvalErr::NotEvaluable(reason.to_owned()));
+                        }
+                    }
                     let v = eval_expr_inner(
                         checker,
                         sub,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let b = v.as_bool().ok_or_else(|| {
@@ -291,8 +741,10 @@ fn eval_expr_inner(
                         checker,
                         sub,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let (signed, width) = int_type_layout(ast, ty).ok_or_else(|| {
@@ -332,7 +784,16 @@ fn eval_expr_inner(
                 .exprs
                 .first_child(expr, &ast.lists)
                 .ok_or_else(|| EvalErr::NotEvaluable("missing unary operand".to_owned()))?;
-            let v = eval_expr_inner(checker, sub, overrides, used_roots, config_deps, depth + 1)?;
+            let v = eval_expr_inner(
+                checker,
+                sub,
+                overrides,
+                override_ancestors,
+                used_roots,
+                config_deps,
+                allow_kiln_fold,
+                depth + 1,
+            )?;
             match op {
                 UnaryOp::LNot => {
                     let b = v.as_bool().ok_or_else(|| {
@@ -340,7 +801,15 @@ fn eval_expr_inner(
                     })?;
                     Ok(EvalValue::Bool(!b))
                 }
-                UnaryOp::Plus => Ok(v),
+                UnaryOp::Plus => {
+                    if matches!(v, EvalValue::Float { .. }) {
+                        let opts = checker.effective_fp_options(expr);
+                        if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
+                            return Err(EvalErr::NotEvaluable(reason.to_owned()));
+                        }
+                    }
+                    Ok(v)
+                }
                 UnaryOp::Minus => match v {
                     EvalValue::Int { signed: true, width, bits } => {
                         let sv = sign_extend(mask_bits(bits, width), width);
@@ -362,6 +831,10 @@ fn eval_expr_inner(
                         bits: mask_bits(bits.wrapping_neg(), width),
                     }),
                     EvalValue::Float { format, bits } => {
+                        let opts = checker.effective_fp_options(expr);
+                        if let Some(reason) = fp_env_unsafe(opts, checker.unit.flt_eval_method) {
+                            return Err(EvalErr::NotEvaluable(reason.to_owned()));
+                        }
                         let sign_bit = 1u128 << (format.value_bits() - 1);
                         Ok(EvalValue::Float {
                             format,
@@ -398,8 +871,10 @@ fn eval_expr_inner(
                         checker,
                         lhs,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let lb = lv
@@ -412,8 +887,10 @@ fn eval_expr_inner(
                         checker,
                         rhs,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let rb = rv
@@ -426,8 +903,10 @@ fn eval_expr_inner(
                         checker,
                         lhs,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let lb = lv
@@ -440,8 +919,10 @@ fn eval_expr_inner(
                         checker,
                         rhs,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let rb = rv
@@ -459,16 +940,20 @@ fn eval_expr_inner(
                         checker,
                         lhs,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     let rv = eval_expr_inner(
                         checker,
                         rhs,
                         overrides,
+                        override_ancestors,
                         used_roots,
                         config_deps,
+                        allow_kiln_fold,
                         depth + 1,
                     )?;
                     eval_comparison(op, &lv, &rv)
@@ -487,12 +972,30 @@ fn eval_expr_inner(
                 .first_child(expr, &ast.lists)
                 .ok_or_else(|| EvalErr::NotEvaluable("missing condition in `?:`".to_owned()))?;
             let [then_e, else_e] = ast.exprs.cond_arms(expr);
-            let cv = eval_expr_inner(checker, cond, overrides, used_roots, config_deps, depth + 1)?;
+            let cv = eval_expr_inner(
+                checker,
+                cond,
+                overrides,
+                override_ancestors,
+                used_roots,
+                config_deps,
+                allow_kiln_fold,
+                depth + 1,
+            )?;
             let cb = cv
                 .as_bool()
                 .ok_or_else(|| EvalErr::NotEvaluable("non-bool condition in `?:`".to_owned()))?;
             let arm = if cb { then_e } else { else_e };
-            eval_expr_inner(checker, arm, overrides, used_roots, config_deps, depth + 1)
+            eval_expr_inner(
+                checker,
+                arm,
+                overrides,
+                override_ancestors,
+                used_roots,
+                config_deps,
+                allow_kiln_fold,
+                depth + 1,
+            )
         }
 
         // Everything else (overloaded ops, un-overridden calls, etc.): never guess!
@@ -500,7 +1003,11 @@ fn eval_expr_inner(
     }
 }
 
-fn eval_comparison(op: BinaryOp, lv: &EvalValue, rv: &EvalValue) -> Result<EvalValue, EvalErr> {
+pub(crate) fn eval_comparison(
+    op: BinaryOp,
+    lv: &EvalValue,
+    rv: &EvalValue,
+) -> Result<EvalValue, EvalErr> {
     use std::cmp::Ordering;
     let ord = match (lv, rv) {
         (EvalValue::Bool(a), EvalValue::Bool(b)) => Some(a.cmp(b)),
@@ -515,15 +1022,15 @@ fn eval_comparison(op: BinaryOp, lv: &EvalValue, rv: &EvalValue) -> Result<EvalV
             let (a, b) = (lv.as_u128(), rv.as_u128());
             a.zip(b).map(|(x, y)| x.cmp(&y))
         }
-        (EvalValue::Int { .. }, EvalValue::Int { .. }) => {
-            // Mixed signedness (e.g. from an override); compare exact mathematical values.
-            match (lv.as_i128(), rv.as_i128()) {
-                (Some(a), Some(b)) => Some(a.cmp(&b)),
-                _ => match (lv.as_u128(), rv.as_u128()) {
-                    (Some(a), Some(b)) => Some(a.cmp(&b)),
-                    _ => None,
-                },
-            }
+        // S3: Mixed signedness MUST return `NotEvaluable` (never silently
+        // compare mathematically, which disagrees with C++ usual arithmetic
+        // conversions like `-1 < 1u`).
+        (EvalValue::Int { signed: true, .. }, EvalValue::Int { signed: false, .. })
+        | (EvalValue::Int { signed: false, .. }, EvalValue::Int { signed: true, .. }) => {
+            return Err(EvalErr::NotEvaluable(format!(
+                "mixed-signedness comparison `{}` is not structurally evaluated",
+                op.spelling()
+            )));
         }
         _ => None,
     };
@@ -545,39 +1052,25 @@ fn eval_comparison(op: BinaryOp, lv: &EvalValue, rv: &EvalValue) -> Result<EvalV
     Ok(EvalValue::Bool(res))
 }
 
-/// True if `expr` or any descendant expression is in `overrides`.
-fn subtree_has_override(ast: &Ast, expr: ExprId, overrides: &HashMap<ExprId, EvalValue>) -> bool {
-    let mut stack = vec![expr];
-    let mut kids = Vec::new();
-    let mut seen = HashSet::new();
-    while let Some(e) = stack.pop() {
-        if overrides.contains_key(&e) {
-            return true;
-        }
-        if !seen.insert(e) {
-            continue;
-        }
-        kids.clear();
-        ast.exprs.children_into(e, &ast.lists, &mut kids);
-        stack.extend_from_slice(&kids);
-    }
-    false
-}
-
 // ---------------------------------------------------------------------------
 // Mode-independence check (no `is_constant_evaluated`, no `if consteval`,
 // transitively across visible function bodies, memoised per function).
 
 pub(crate) fn expr_mode_independent(checker: &mut Checker<'_>, expr: ExprId) -> Result<(), String> {
     let mut visiting = HashSet::new();
-    expr_mode_independent_inner(checker, expr, &mut visiting)
+    expr_mode_independent_inner(checker, expr, &mut visiting, 0)
 }
 
+#[allow(clippy::too_many_lines)]
 fn expr_mode_independent_inner(
     checker: &mut Checker<'_>,
     root: ExprId,
     visiting: &mut HashSet<DeclId>,
+    call_depth: usize,
 ) -> Result<(), String> {
+    if call_depth >= MAX_CALL_DEPTH {
+        return Err("call chain depth limit in mode-independence scan".to_owned());
+    }
     let mut stack = vec![root];
     let mut seen = HashSet::new();
     let mut kids = Vec::new();
@@ -587,7 +1080,9 @@ fn expr_mode_independent_inner(
             continue;
         }
         let ast = checker.unit.ast;
-        let kind = ast.exprs.get(e).kind();
+        let node = ast.exprs.get(e);
+        let kind = node.kind();
+        let ty = node.ty();
 
         match kind {
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
@@ -596,11 +1091,47 @@ fn expr_mode_independent_inner(
                         "indirect or unresolved call cannot be proved mode-independent".to_owned()
                     );
                 };
-                check_callee_mode_safe(checker, callee, visiting)?;
+                check_callee_mode_safe(checker, callee, visiting, call_depth + 1)?;
+                // Return value and parameter temporaries may run destructors.
+                check_type_dtor_mode_safe(checker, ty, visiting, call_depth + 1)?;
             }
-            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+            ExprKind::CXXConstructExpr
+            | ExprKind::CXXTemporaryObjectExpr
+            | ExprKind::CXXInheritedCtorInitExpr => {
                 let ctor = ast.exprs.constructor(e);
-                check_callee_mode_safe(checker, ctor, visiting)?;
+                check_callee_mode_safe(checker, ctor, visiting, call_depth + 1)?;
+                check_type_dtor_mode_safe(checker, ty, visiting, call_depth + 1)?;
+            }
+            ExprKind::CXXDefaultArgExpr => {
+                let Some(arg_expr) = ast.default_arg_expr(e) else {
+                    return Err("default argument expression is not visible".to_owned());
+                };
+                stack.push(arg_expr);
+                check_type_dtor_mode_safe(checker, ty, visiting, call_depth + 1)?;
+            }
+            ExprKind::CXXDefaultInitExpr => {
+                let Some(init_expr) = ast.default_init_expr(e) else {
+                    return Err("default member initializer expression is not visible".to_owned());
+                };
+                stack.push(init_expr);
+                check_type_dtor_mode_safe(checker, ty, visiting, call_depth + 1)?;
+            }
+            ExprKind::CXXBindTemporaryExpr | ExprKind::MaterializeTemporaryExpr => {
+                check_type_dtor_mode_safe(checker, ty, visiting, call_depth + 1)?;
+            }
+            ExprKind::InitListExpr => {
+                // Aggregate initialisation may run NSDMIs and bind temporaries
+                // with destructors.
+                check_type_dtor_mode_safe(checker, ty, visiting, call_depth + 1)?;
+                check_record_nsdmis_mode_safe(checker, ty, visiting, call_depth + 1)?;
+            }
+            ExprKind::CXXDeleteExpr => {
+                if let Some(op) = ast.exprs.first_child(e, &ast.lists)
+                    && let TypeView::Pointer(pointee) =
+                        ast.types.canonical_view(ast.exprs.get(op).ty())
+                {
+                    check_type_dtor_mode_safe(checker, pointee, visiting, call_depth + 1)?;
+                }
             }
             ExprKind::CXXRewrittenBinaryOperator => {
                 let sem = ast.exprs.rewritten_semantic(e);
@@ -611,29 +1142,16 @@ fn expr_mode_independent_inner(
                 let Some(callee) = resolve_call_callee(ast, e) else {
                     return Err("user-defined literal callee unresolved".to_owned());
                 };
-                check_callee_mode_safe(checker, callee, visiting)?;
-            }
-            ExprKind::ImplicitCastExpr
-            | ExprKind::CStyleCastExpr
-            | ExprKind::CXXStaticCastExpr
-            | ExprKind::CXXFunctionalCastExpr => {
-                if matches!(
-                    ast.exprs.cast_kind(e),
-                    CastKind::UserDefinedConversion | CastKind::ConstructorConversion
-                ) {
-                    // Inner child holds the actual call / construct expr; also
-                    // checked when we visit children.
-                }
+                check_callee_mode_safe(checker, callee, visiting, call_depth + 1)?;
             }
             ExprKind::StmtExpr => {
-                let stmt = StmtId::new(ast.exprs.get(e).a());
-                stmt_mode_independent_inner(checker, stmt, visiting)?;
+                // W5: fail closed on GNU statement expressions.
+                return Err("GNU statement expression cannot be proved mode-independent".to_owned());
             }
-            ExprKind::LambdaExpr => {
-                // Creating a lambda does not run its body; calling it goes
-                // through CXXOperatorCallExpr above.
-                continue;
-            }
+            // Note: `ExprKind::LambdaExpr` falls through to `_` so creating a
+            // lambda does not scan its body (calls go through
+            // `CXXOperatorCallExpr`), while capture initialisers are still
+            // visited via `children_into` below.
             _ => {}
         }
 
@@ -644,11 +1162,108 @@ fn expr_mode_independent_inner(
     Ok(())
 }
 
+/// Check that destroying an object of type `ty` (including arrays of records)
+/// does not run any destructor (or member/base destructor) that depends on
+/// `is_constant_evaluated` / `if consteval` (WP-186 FR1 S1).
+fn check_type_dtor_mode_safe(
+    checker: &mut Checker<'_>,
+    mut ty: QualType,
+    visiting: &mut HashSet<DeclId>,
+    call_depth: usize,
+) -> Result<(), String> {
+    if call_depth >= MAX_CALL_DEPTH {
+        return Err("destructor chain depth limit in mode-independence scan".to_owned());
+    }
+    let ast = checker.unit.ast;
+    loop {
+        match ast.types.canonical_view(ty) {
+            TypeView::ConstantArray(a) => ty = a.elem,
+            TypeView::Record(rec) => {
+                let rdef = ast.definition(rec).unwrap_or_else(|| ast.first(rec));
+                if ast
+                    .decls
+                    .record(rdef)
+                    .is_some_and(|r| r.defn.contains(DefinitionBits::TRIVIAL_DTOR))
+                {
+                    return Ok(());
+                }
+                if let Some(dtor) = ast.destructor(rdef) {
+                    check_callee_mode_safe(checker, dtor, visiting, call_depth + 1)?;
+                }
+                check_record_subobject_dtors_mode_safe(checker, rdef, visiting, call_depth + 1)?;
+                return Ok(());
+            }
+            _ => return Ok(()),
+        }
+    }
+}
+
+fn check_record_subobject_dtors_mode_safe(
+    checker: &mut Checker<'_>,
+    rdef: DeclId,
+    visiting: &mut HashSet<DeclId>,
+    call_depth: usize,
+) -> Result<(), String> {
+    let ast = checker.unit.ast;
+    let field_tys: Vec<QualType> = ast
+        .decls
+        .members(rdef)
+        .filter(|&m| ast.decls.get(m).kind() == DeclKind::Field)
+        .filter_map(|m| ast.decls.get(m).ty())
+        .collect();
+    let base_tys: Vec<QualType> = ast.decls.bases(rdef, &ast.lists).map(|b| b.ty).collect();
+    for fty in field_tys {
+        check_type_dtor_mode_safe(checker, fty, visiting, call_depth + 1)?;
+    }
+    for bty in base_tys {
+        check_type_dtor_mode_safe(checker, bty, visiting, call_depth + 1)?;
+    }
+    Ok(())
+}
+
+fn check_record_nsdmis_mode_safe(
+    checker: &mut Checker<'_>,
+    mut ty: QualType,
+    visiting: &mut HashSet<DeclId>,
+    call_depth: usize,
+) -> Result<(), String> {
+    if call_depth >= MAX_CALL_DEPTH {
+        return Err("NSDMI chain depth limit in mode-independence scan".to_owned());
+    }
+    let ast = checker.unit.ast;
+    while let TypeView::ConstantArray(a) = ast.types.canonical_view(ty) {
+        ty = a.elem;
+    }
+    let TypeView::Record(rec) = ast.types.canonical_view(ty) else {
+        return Ok(());
+    };
+    let rdef = ast.definition(rec).unwrap_or_else(|| ast.first(rec));
+    let inits: Vec<ExprId> = ast
+        .decls
+        .members(rdef)
+        .filter(|&m| ast.decls.get(m).kind() == DeclKind::Field)
+        .filter_map(|m| ast.decls.field(m).and_then(|f| f.init))
+        .collect();
+    for init in inits {
+        expr_mode_independent_inner(checker, init, visiting, call_depth + 1)?;
+    }
+    let base_tys: Vec<QualType> = ast.decls.bases(rdef, &ast.lists).map(|b| b.ty).collect();
+    for bty in base_tys {
+        check_record_nsdmis_mode_safe(checker, bty, visiting, call_depth + 1)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
 fn check_callee_mode_safe(
     checker: &mut Checker<'_>,
     callee: DeclId,
     visiting: &mut HashSet<DeclId>,
+    call_depth: usize,
 ) -> Result<(), String> {
+    if call_depth >= MAX_CALL_DEPTH {
+        return Err("call chain depth limit in mode-independence scan".to_owned());
+    }
     let ast = checker.unit.ast;
     let first = ast.first(callee);
     let qname = qualified_decl_name(ast, first);
@@ -670,6 +1285,7 @@ fn check_callee_mode_safe(
 
     // Virtual calls cannot be resolved statically without guessing -> conservative.
     let def = ast.definition(first).unwrap_or(first);
+    let dk = ast.decls.get(def).kind();
     let Some(fdata) = ast.decls.function(def) else {
         checker.mode_memo.insert(first, ModeSafety::Dependent);
         return Err(format!("callee `{qname}` has no function data"));
@@ -679,32 +1295,87 @@ fn check_callee_mode_safe(
         return Err(format!("virtual call to `{qname}` cannot be proved mode-independent"));
     }
 
-    // Trivial defaulted special members have no `if consteval` / `is_constant_evaluated`.
-    if fdata.body.is_none() {
-        if fdata.spec.is_trivial() {
-            checker.mode_memo.insert(first, ModeSafety::Safe);
-            return Ok(());
-        }
-        // Check if it's a pure compiler builtin (other than is_constant_evaluated).
-        // Conservative: any function without a visible body is treated as mode-dependent
-        // (WP-186 STOP rule: "Deciding 'the mode cannot matter' would need a guess
-        // about a body (not visible, virtual, through a pointer): that is 'not evaluable'").
-        checker.mode_memo.insert(first, ModeSafety::Dependent);
-        return Err(format!("body of `{qname}` is not visible"));
-    }
-
     // Guard against recursion: if already visiting this function in the current
     // DFS stack, don't loop forever.
     if !visiting.insert(first) {
         return Ok(());
     }
-    let body = fdata.body.unwrap();
-    let res = stmt_mode_independent_inner(checker, body, visiting);
+
+    let res = (|| -> Result<(), String> {
+        let ast = checker.unit.ast;
+
+        // S1: Inherited constructor -> scan the inherited base constructor!
+        if let Some(inherited) =
+            ast.decls.inherited_ctor(def).or_else(|| ast.decls.inherited_ctor(first))
+        {
+            check_callee_mode_safe(checker, inherited, visiting, call_depth + 1)?;
+        }
+
+        // S1: Constructor mem-initialisers (explicit, implicit base/member,
+        // NSDMI `CXXDefaultInitExpr`, and delegating constructor calls!).
+        let ctor_inits: Vec<ExprId> = ast.ctor_inits(def).map(|ci| ci.init).collect();
+        for init in ctor_inits {
+            expr_mode_independent_inner(checker, init, visiting, call_depth + 1)?;
+        }
+
+        // S1: For constructors, also scan any field NSDMIs on the owning record
+        // (covers implicitly-defaulted constructors whose mem-initialisers were
+        // not eagerly materialised).
+        if dk == DeclKind::CXXConstructor
+            && let Some(rec) = ast.decls.get(def).ctx()
+        {
+            let rdef = ast.definition(rec).unwrap_or_else(|| ast.first(rec));
+            let nsdmis: Vec<ExprId> = ast
+                .decls
+                .members(rdef)
+                .filter(|&m| ast.decls.get(m).kind() == DeclKind::Field)
+                .filter_map(|m| ast.decls.field(m).and_then(|f| f.init))
+                .collect();
+            for init in nsdmis {
+                expr_mode_independent_inner(checker, init, visiting, call_depth + 1)?;
+            }
+        }
+
+        // S1: For destructors, implicitly destroys every non-static member and
+        // base subobject AFTER running its body!
+        if dk == DeclKind::CXXDestructor
+            && let Some(rec) = ast.decls.get(def).ctx()
+        {
+            let rdef = ast.definition(rec).unwrap_or_else(|| ast.first(rec));
+            check_record_subobject_dtors_mode_safe(checker, rdef, visiting, call_depth + 1)?;
+        }
+
+        // Scan parameter destructors (parameters are destroyed when the callee returns).
+        let param_tys: Vec<QualType> = checker
+            .unit
+            .ast
+            .lists
+            .iter::<DeclId>(fdata.params)
+            .filter_map(|p| checker.unit.ast.decls.get(p).ty())
+            .collect();
+        for pty in param_tys {
+            check_type_dtor_mode_safe(checker, pty, visiting, call_depth + 1)?;
+        }
+
+        if let Some(body) = fdata.body {
+            stmt_mode_independent_inner(checker, body, visiting, call_depth + 1)?;
+            Ok(())
+        } else if fdata.spec.is_trivial()
+            || (fdata.spec.defaulted() != Defaulted::No
+                && matches!(dk, DeclKind::CXXConstructor | DeclKind::CXXDestructor))
+            || checker.unit.ast.decls.inherited_ctor(def).is_some()
+            || checker.unit.ast.decls.inherited_ctor(first).is_some()
+        {
+            Ok(())
+        } else {
+            // Conservative: any non-trivial non-defaulted function without a
+            // visible body is treated as mode-dependent (WP-186 STOP rule).
+            Err(format!("body of `{qname}` is not visible"))
+        }
+    })();
+
     visiting.remove(&first);
 
-    // Only cache when we're at the root of an SCC or when `Dependent` (a
-    // `Dependent` result is always exact; for `Safe`, if `visiting` is empty
-    // it's globally exact!).
     match &res {
         Ok(()) if visiting.is_empty() => {
             checker.mode_memo.insert(first, ModeSafety::Safe);
@@ -722,6 +1393,7 @@ fn stmt_mode_independent_inner(
     checker: &mut Checker<'_>,
     root: StmtId,
     visiting: &mut HashSet<DeclId>,
+    call_depth: usize,
 ) -> Result<(), String> {
     let mut stack = vec![root];
     while let Some(s) = stack.pop() {
@@ -742,13 +1414,16 @@ fn stmt_mode_independent_inner(
                 if let Some(init) = d.init {
                     stack.push(init);
                 }
-                if let Some(cv) = d.cond_var
-                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
-                {
-                    expr_mode_independent_inner(checker, init, visiting)?;
+                if let Some(cv) = d.cond_var {
+                    if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
+                        expr_mode_independent_inner(checker, init, visiting, call_depth)?;
+                    }
+                    if let Some(vty) = checker.unit.ast.decls.get(cv).ty() {
+                        check_type_dtor_mode_safe(checker, vty, visiting, call_depth)?;
+                    }
                 }
                 if let Some(c) = d.cond {
-                    expr_mode_independent_inner(checker, c, visiting)?;
+                    expr_mode_independent_inner(checker, c, visiting, call_depth)?;
                 }
                 if let Some(t) = d.then {
                     stack.push(t);
@@ -762,16 +1437,19 @@ fn stmt_mode_independent_inner(
                 if let Some(init) = d.init {
                     stack.push(init);
                 }
-                if let Some(cv) = d.cond_var
-                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
-                {
-                    expr_mode_independent_inner(checker, init, visiting)?;
+                if let Some(cv) = d.cond_var {
+                    if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
+                        expr_mode_independent_inner(checker, init, visiting, call_depth)?;
+                    }
+                    if let Some(vty) = checker.unit.ast.decls.get(cv).ty() {
+                        check_type_dtor_mode_safe(checker, vty, visiting, call_depth)?;
+                    }
                 }
                 if let Some(c) = d.cond {
-                    expr_mode_independent_inner(checker, c, visiting)?;
+                    expr_mode_independent_inner(checker, c, visiting, call_depth)?;
                 }
                 if let Some(inc) = d.inc {
-                    expr_mode_independent_inner(checker, inc, visiting)?;
+                    expr_mode_independent_inner(checker, inc, visiting, call_depth)?;
                 }
                 if let Some(b) = d.body {
                     stack.push(b);
@@ -782,19 +1460,22 @@ fn stmt_mode_independent_inner(
                 if let Some(init) = d.init {
                     stack.push(init);
                 }
-                if let Some(cv) = d.cond_var
-                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
-                {
-                    expr_mode_independent_inner(checker, init, visiting)?;
+                if let Some(cv) = d.cond_var {
+                    if let Some(init) = ast.decls.var(cv).and_then(|v| v.init) {
+                        expr_mode_independent_inner(checker, init, visiting, call_depth)?;
+                    }
+                    if let Some(vty) = checker.unit.ast.decls.get(cv).ty() {
+                        check_type_dtor_mode_safe(checker, vty, visiting, call_depth)?;
+                    }
                 }
-                expr_mode_independent_inner(checker, d.cond, visiting)?;
+                expr_mode_independent_inner(checker, d.cond, visiting, call_depth)?;
                 stack.push(d.body);
             }
             StmtKind::CaseStmt => {
                 let d = *ast.stmts.case_data(s);
-                expr_mode_independent_inner(checker, d.lhs, visiting)?;
+                expr_mode_independent_inner(checker, d.lhs, visiting, call_depth)?;
                 if let Some(r) = d.rhs {
-                    expr_mode_independent_inner(checker, r, visiting)?;
+                    expr_mode_independent_inner(checker, r, visiting, call_depth)?;
                 }
                 stack.push(d.sub);
             }
@@ -806,21 +1487,25 @@ fn stmt_mode_independent_inner(
             }
             StmtKind::ExprStmt => {
                 let e = ast.stmts.expr_stmt_expr(s);
-                expr_mode_independent_inner(checker, e, visiting)?;
+                expr_mode_independent_inner(checker, e, visiting, call_depth)?;
             }
             StmtKind::ReturnStmt => {
                 if let Some(e) = ast.stmts.return_value(s) {
-                    expr_mode_independent_inner(checker, e, visiting)?;
+                    expr_mode_independent_inner(checker, e, visiting, call_depth)?;
                 }
             }
             StmtKind::DeclStmt => {
                 let decls: Vec<DeclId> =
                     ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)).collect();
                 for d in decls {
-                    if ast.decls.get(d).kind() == DeclKind::Var
-                        && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
-                    {
-                        expr_mode_independent_inner(checker, init, visiting)?;
+                    if checker.unit.ast.decls.get(d).kind() == DeclKind::Var {
+                        if let Some(init) = checker.unit.ast.decls.var(d).and_then(|v| v.init) {
+                            expr_mode_independent_inner(checker, init, visiting, call_depth)?;
+                        }
+                        // S1: Local variables run their destructors on scope exit!
+                        if let Some(vty) = checker.unit.ast.decls.get(d).ty() {
+                            check_type_dtor_mode_safe(checker, vty, visiting, call_depth)?;
+                        }
                     }
                 }
             }
@@ -838,11 +1523,19 @@ fn stmt_mode_independent_inner(
                 if let Some(init) = d.init {
                     stack.push(init);
                 }
+                for vd in [Some(d.range), d.begin, d.end, Some(d.loop_var)].into_iter().flatten() {
+                    if let Some(init) = checker.unit.ast.decls.var(vd).and_then(|v| v.init) {
+                        expr_mode_independent_inner(checker, init, visiting, call_depth)?;
+                    }
+                    if let Some(vty) = checker.unit.ast.decls.get(vd).ty() {
+                        check_type_dtor_mode_safe(checker, vty, visiting, call_depth)?;
+                    }
+                }
                 if let Some(c) = d.cond {
-                    expr_mode_independent_inner(checker, c, visiting)?;
+                    expr_mode_independent_inner(checker, c, visiting, call_depth)?;
                 }
                 if let Some(inc) = d.inc {
-                    expr_mode_independent_inner(checker, inc, visiting)?;
+                    expr_mode_independent_inner(checker, inc, visiting, call_depth)?;
                 }
                 stack.push(d.body);
             }
@@ -1049,4 +1742,36 @@ pub(crate) fn exp_overlaps_file_range(
         .filter(|&(f, _)| f == file)
         .map_or(elo.saturating_add(1), |(_, o)| o);
     elo < hi && ehi > lo
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// S3: mixed-signedness structural comparisons MUST return `NotEvaluable`
+    /// (never compare by mathematical value, which disagrees with C++ `-1 < 1u`).
+    #[test]
+    fn mixed_signedness_comparison_is_not_evaluable() {
+        let neg_one = EvalValue::Int { signed: true, width: 32, bits: u128::from((-1i32) as u32) };
+        let pos_one_u = EvalValue::Int { signed: false, width: 32, bits: 1 };
+        for op in
+            [BinaryOp::EQ, BinaryOp::NE, BinaryOp::LT, BinaryOp::GT, BinaryOp::LE, BinaryOp::GE]
+        {
+            assert!(
+                matches!(eval_comparison(op, &neg_one, &pos_one_u), Err(EvalErr::NotEvaluable(_))),
+                "signed vs unsigned `{}` must be NotEvaluable",
+                op.spelling()
+            );
+            assert!(
+                matches!(eval_comparison(op, &pos_one_u, &neg_one), Err(EvalErr::NotEvaluable(_))),
+                "unsigned vs signed `{}` must be NotEvaluable",
+                op.spelling()
+            );
+        }
+        // Same-signedness comparisons still succeed.
+        let pos_one_s = EvalValue::Int { signed: true, width: 32, bits: 1 };
+        assert_eq!(eval_comparison(BinaryOp::LT, &neg_one, &pos_one_s), Ok(EvalValue::Bool(true)));
+        let max_u = EvalValue::Int { signed: false, width: 32, bits: u128::from(u32::MAX) };
+        assert_eq!(eval_comparison(BinaryOp::LT, &max_u, &pos_one_u), Ok(EvalValue::Bool(false)));
+    }
 }

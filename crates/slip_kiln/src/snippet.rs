@@ -393,6 +393,7 @@ fn parse_on<R>(
             done.lex,
             done.main_file,
             done.errors,
+            lang.parse_options().fp,
         ),
     };
     catch_unwind(AssertUnwindSafe(|| f(&parsed)))
@@ -1505,8 +1506,10 @@ fn front_end_with_pp_record<R>(
         warnings,
         diagnostics,
         paths: &paths,
-        unit: crate::Unit::of_snippet(&tu.ast, &sm, &tu.oven, &interner, lex, main_file, errors)
-            .with_pp_record(pp.record()),
+        unit: crate::Unit::of_snippet(
+            &tu.ast, &sm, &tu.oven, &interner, lex, main_file, errors, popts.fp,
+        )
+        .with_pp_record(pp.record()),
     };
     catch_unwind(AssertUnwindSafe(|| f(&parsed)))
         .map_err(|payload| format!("the callback panicked: {}", text_of(&*payload)))

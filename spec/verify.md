@@ -4119,12 +4119,22 @@ a `Finding`.
 
 ### 11.3 Root-site discovery
 
-The trusted base finds every `CallExpr` / `CXXMemberCallExpr` whose resolved
-callee matches `shape.callee` and whose arguments evaluate under **no**
-overrides to `shape.args`. Each `RootSiteReport` lists the root site's `place`,
-`shape`, `value`, and every call inside its argument expressions (and receiver
-expression for member calls), because those calls are dropped with the root
-site (`08` §9.3 rule 4).
+The trusted base finds every non-templated, statically dispatched `CallExpr` /
+`CXXMemberCallExpr` whose resolved canonical callee is uniquely named
+`shape.callee` in the translation unit (not in an anonymous namespace, and with
+exactly one canonical `FunctionDecl` of that qualified name across overloads,
+anonymous-namespace functions, template specialisations, and member-template
+instances) and whose arguments evaluate under **no** overrides to `shape.args`.
+Virtually dispatched calls are never root sites. When more than one canonical
+`FunctionDecl` in the translation unit shares `shape.callee`, claiming an
+assumed site for that callee reports `Finding(AmbiguousRootCallee)`. Each
+`RootSiteReport` lists the matched `CallExpr`'s `expr_id`, its `place`, `shape`,
+`value`, and every call inside its argument expressions (and receiver expression
+for member calls), because those calls are dropped with the root site (`08`
+§9.3 rule 4). When constructing an override value at a root site, the assumed
+value is typed by the callee's return type (with surrounding conversions applied
+by the evaluator); an out-of-range or wrong-kind assumed value is a
+`Finding(InvalidRootValue)` (`08` §7.2 rule 6).
 
 ### 11.4 Trusted-base evaluator and side-effect check
 
@@ -4132,28 +4142,38 @@ site (`08` §9.3 rule 4).
   `std::is_constant_evaluated()` / `__builtin_is_constant_evaluated()` and
   `if consteval` / `if !consteval` are NEVER folded to the compile-time answer.
   Kiln's plain non-manifest fold (`Oven::try_fold`) is called ONLY on subtrees
-  holding no root override AND proved mode-independent (no call, or only direct
-  non-virtual/final calls whose visible bodies transitively hold no
-  `is_constant_evaluated` and no `if consteval`, memoised per canonical
-  function). Elsewhere the evaluator structurally folds `!`, built-in `&&`,
-  `||`, `?:` (short-circuiting built-ins ONLY; NEVER overloaded
-  `CXXOperatorCallExpr`), `==`, `!=`, integer/enum comparisons, unary
+  holding no root override AND proved mode-independent (scanning direct calls,
+  mem-initialisers, default member initialisers, default arguments, destructors,
+  and delegated/inherited constructors, memoised per canonical function with
+  bounded call depth). Every `Oven::try_fold` call is wrapped in
+  `std::panic::catch_unwind`; any panic maps to `NotProved(InternalError)` with
+  an internal-error diagnostic. Floating-point operations return `NotEvaluable`
+  under `FENV_ACCESS ON`, `-frounding-math`, strict/trapping FP exceptions,
+  directed/dynamic rounding, or `FLT_EVAL_METHOD != 0`. Mixed-signedness
+  comparisons without an explicit conversion return `NotEvaluable`, and
+  `-fkiln-static-init-facts` is refused. Elsewhere the evaluator structurally
+  folds `!`, built-in `&&`, `||`, `?:` (short-circuiting built-ins ONLY; NEVER
+  overloaded `CXXOperatorCallExpr`), `==`, `!=`, integer/enum comparisons, unary
   `+`/`-`/`~`, parens, safe casts, literals, enumerators, and constant
   variables, and returns `NotEvaluable` everywhere else without guessing.
 - **Conservative side-effect check (`08` §7.2 rule 4):** walks Kiln's full AST
   including implicit nodes. Any call (constructor, conversion function,
   overloaded operator, user-defined literal), non-trivial temporary
   destructor, assignment, increment/decrement, `new`, `delete`, `throw`,
-  volatile read, lambda, coroutine operator, `StmtExpr`, `AtomicExpr`,
-  `VAArgExpr`, or unclassified expression is an effect. A verified root site
-  itself is not an effect (its calls-in-arguments are reported in §11.3).
+  volatile read, lambda, coroutine operator, GNU `StmtExpr` (even inside
+  short-circuited arms), `AtomicExpr`, `VAArgExpr`, or unclassified expression
+  is an effect. A verified root site itself is not an effect (its
+  calls-in-arguments are reported in §11.3).
 
 ### 11.5 Per-kind checks and outcomes
 
 Every claim returns one of `Proved(ProvedClaim)`, `Finding { reason, place }`,
-or `NotProved { reason, place }`. `NotEvaluable`, side effects, disallowed
-shapes, reachable labels, coroutine operators, and macros in dropped extents
-are ALWAYS `NotProved` (NEVER `Finding` and NEVER `Proved`).
+or `NotProved { reason, place }`. Any claim whose place lies inside a templated
+context (template pattern, specialisation, member template, or generic lambda)
+returns `NotProved`. `NotEvaluable`, side effects, disallowed shapes, GNU
+`StmtExpr` in any kept or dropped body/operand, reachable labels, coroutine
+operators, internal errors, and macros in dropped extents are ALWAYS
+`NotProved` (NEVER `Finding` and NEVER `Proved`).
 
 - **`neutral(x)`:** the parent in the pre-image AST MUST be a built-in `&&` or
   `||` (`BinaryOperator`, never `CXXOperatorCallExpr`); an operator mismatch

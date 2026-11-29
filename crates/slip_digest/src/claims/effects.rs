@@ -15,10 +15,11 @@
 use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::DefinitionBits;
+use slip_kiln::kiln::ast::decl::{DeclKind, DefinitionBits};
 use slip_kiln::kiln::ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
+use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::{Quals, TypeView};
-use slip_kiln::kiln::ast::{ExprId, QualType};
+use slip_kiln::kiln::ast::{DeclId, ExprId, QualType, StmtId};
 
 use super::Checker;
 use super::repr::EvalValue;
@@ -31,7 +32,192 @@ pub(crate) fn find_side_effect(
     root_sites: &HashSet<ExprId>,
     overrides: &HashMap<ExprId, EvalValue>,
 ) -> Option<String> {
+    // W5: fail closed whenever an expression contains ANY GNU statement
+    // expression (even inside a short-circuited operand).
+    if expr_contains_stmt_expr(checker.unit.ast, expr) {
+        return Some("GNU statement expression".to_owned());
+    }
     find_side_effect_inner(checker, expr, root_sites, overrides, 0)
+}
+
+/// True if expression `root` contains ANY `ExprKind::StmtExpr` anywhere in its
+/// AST subtree (including inside nested statements/declarations/lambdas;
+/// WP-186 FR1 W5).
+pub(crate) fn expr_contains_stmt_expr(ast: &Ast, root: ExprId) -> bool {
+    let mut stack = vec![root];
+    let mut seen = HashSet::new();
+    let mut kids = Vec::new();
+    while let Some(e) = stack.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        if ast.exprs.get(e).kind() == ExprKind::StmtExpr {
+            return true;
+        }
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        stack.extend_from_slice(&kids);
+    }
+    false
+}
+
+/// True if statement `root` contains ANY `ExprKind::StmtExpr` anywhere inside
+/// any nested statement, expression, declaration initialiser, condition, or
+/// loop header (WP-186 FR1 W5).
+#[allow(clippy::too_many_lines)]
+pub(crate) fn stmt_contains_stmt_expr(ast: &Ast, root: StmtId) -> bool {
+    let mut sstack = vec![root];
+    while let Some(s) = sstack.pop() {
+        match ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(cv) = d.cond_var
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    && expr_contains_stmt_expr(ast, init)
+                {
+                    return true;
+                }
+                if let Some(c) = d.cond
+                    && expr_contains_stmt_expr(ast, c)
+                {
+                    return true;
+                }
+                if let Some(t) = d.then {
+                    sstack.push(t);
+                }
+                if let Some(el) = d.els {
+                    sstack.push(el);
+                }
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let d = ast.stmts.loop_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(cv) = d.cond_var
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    && expr_contains_stmt_expr(ast, init)
+                {
+                    return true;
+                }
+                if let Some(c) = d.cond
+                    && expr_contains_stmt_expr(ast, c)
+                {
+                    return true;
+                }
+                if let Some(inc) = d.inc
+                    && expr_contains_stmt_expr(ast, inc)
+                {
+                    return true;
+                }
+                if let Some(b) = d.body {
+                    sstack.push(b);
+                }
+            }
+            StmtKind::SwitchStmt => {
+                let d = ast.stmts.switch_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(cv) = d.cond_var
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    && expr_contains_stmt_expr(ast, init)
+                {
+                    return true;
+                }
+                if expr_contains_stmt_expr(ast, d.cond) {
+                    return true;
+                }
+                sstack.push(d.body);
+            }
+            StmtKind::CaseStmt => {
+                let d = ast.stmts.case_data(s);
+                if expr_contains_stmt_expr(ast, d.lhs) {
+                    return true;
+                }
+                if let Some(r) = d.rhs
+                    && expr_contains_stmt_expr(ast, r)
+                {
+                    return true;
+                }
+                sstack.push(d.sub);
+            }
+            StmtKind::DefaultStmt => sstack.push(ast.stmts.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => sstack.push(ast.stmts.sub_stmt(s)),
+            StmtKind::ExprStmt => {
+                if expr_contains_stmt_expr(ast, ast.stmts.expr_stmt_expr(s)) {
+                    return true;
+                }
+            }
+            StmtKind::ReturnStmt => {
+                if let Some(v) = ast.stmts.return_value(s)
+                    && expr_contains_stmt_expr(ast, v)
+                {
+                    return true;
+                }
+            }
+            StmtKind::CoreturnStmt => {
+                if let Some(v) = ast.stmts.coreturn_operand(s)
+                    && expr_contains_stmt_expr(ast, v)
+                {
+                    return true;
+                }
+            }
+            StmtKind::DeclStmt => {
+                for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                    if ast.decls.get(d).kind() == DeclKind::Var
+                        && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+                        && expr_contains_stmt_expr(ast, init)
+                    {
+                        return true;
+                    }
+                }
+            }
+            StmtKind::CXXTryStmt => {
+                sstack.push(ast.stmts.try_block(s));
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)));
+            }
+            StmtKind::CXXCatchStmt => sstack.push(ast.stmts.catch_block(s)),
+            StmtKind::CoroutineBodyStmt => sstack.push(ast.stmts.coroutine_body(s).body),
+            StmtKind::CXXForRangeStmt => {
+                let d = ast.stmts.range_for_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                for vd in [Some(d.range), d.begin, d.end, Some(d.loop_var)].into_iter().flatten() {
+                    if let Some(init) = ast.decls.var(vd).and_then(|v| v.init)
+                        && expr_contains_stmt_expr(ast, init)
+                    {
+                        return true;
+                    }
+                }
+                if let Some(c) = d.cond
+                    && expr_contains_stmt_expr(ast, c)
+                {
+                    return true;
+                }
+                if let Some(inc) = d.inc
+                    && expr_contains_stmt_expr(ast, inc)
+                {
+                    return true;
+                }
+                sstack.push(d.body);
+            }
+            StmtKind::IndirectGotoStmt => {
+                if expr_contains_stmt_expr(ast, ast.stmts.indirect_goto_target(s)) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 const MAX_DEPTH: usize = 1024;

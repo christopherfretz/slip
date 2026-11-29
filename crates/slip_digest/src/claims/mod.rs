@@ -17,8 +17,9 @@ use std::collections::{HashMap, HashSet};
 
 use slip_kiln::kiln::ast::consts::ConstStore;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::expr::{ExprDeps, ExprKind};
 use slip_kiln::kiln::ast::expr_extent::WrittenExtents;
+use slip_kiln::kiln::ast::fp::FpOptions;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::types::RecordLayout;
 use slip_kiln::kiln::ast::{Ast, ConstValueId, DeclId, ExprId, StmtId};
@@ -42,6 +43,8 @@ pub struct ClaimUnit<'a> {
     pub tokens: Tokens<'a>,
     pub pp_record: Option<&'a PpRecord>,
     pub cxx_year: u32,
+    pub fp: FpOptions,
+    pub flt_eval_method: i32,
     pub file_path: Box<dyn Fn(FileId) -> Vec<u8> + 'a>,
 }
 
@@ -49,6 +52,8 @@ impl std::fmt::Debug for ClaimUnit<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ClaimUnit")
             .field("cxx_year", &self.cxx_year)
+            .field("fp", &self.fp)
+            .field("flt_eval_method", &self.flt_eval_method)
             .field("has_pp_record", &self.pp_record.is_some())
             .finish_non_exhaustive()
     }
@@ -63,6 +68,8 @@ impl<'a> ClaimUnit<'a> {
             tokens: unit.tokens(),
             pp_record: unit.pp_record(),
             cxx_year: unit.oven().cxx_year(),
+            fp: unit.fp_options(),
+            flt_eval_method: unit.flt_eval_method(),
             file_path: Box::new(file_path),
         }
     }
@@ -75,6 +82,14 @@ impl<'a> ClaimUnit<'a> {
                 |p| p.as_bytes().to_vec(),
             )
         })
+    }
+
+    /// Override the unit's `FLT_EVAL_METHOD` (used in tests to verify refusal
+    /// on targets with `FLT_EVAL_METHOD != 0`).
+    #[must_use]
+    pub fn with_flt_eval_method(mut self, flt_eval_method: i32) -> Self {
+        self.flt_eval_method = flt_eval_method;
+        self
     }
 
     /// Map a pair of token start locations `(first, last)` into a [`BytePlace`].
@@ -115,8 +130,14 @@ pub struct Checker<'a> {
     pub(crate) mode_memo: HashMap<DeclId, ModeSafety>,
     index_built: bool,
     pub(crate) expr_parent: HashMap<ExprId, ParentNode>,
+    pub(crate) stmt_parent: HashMap<StmtId, StmtId>,
+    pub(crate) expr_enclosing_decl: HashMap<ExprId, DeclId>,
+    pub(crate) templated_exprs: HashSet<ExprId>,
     pub(crate) place_to_exprs: HashMap<BytePlace, Vec<ExprId>>,
     pub(crate) stmt_extents: HashMap<StmtId, (Loc, Loc)>,
+    pub(crate) diagnostics: Vec<String>,
+    has_file_scope_fp_pragma: Option<bool>,
+    skip_fold_preconditions: bool,
 }
 
 impl std::fmt::Debug for Checker<'_> {
@@ -124,6 +145,7 @@ impl std::fmt::Debug for Checker<'_> {
         f.debug_struct("Checker")
             .field("unit", &self.unit)
             .field("index_built", &self.index_built)
+            .field("diagnostics", &self.diagnostics.len())
             .finish_non_exhaustive()
     }
 }
@@ -146,9 +168,35 @@ impl<'a> Checker<'a> {
             mode_memo: HashMap::new(),
             index_built: false,
             expr_parent: HashMap::new(),
+            stmt_parent: HashMap::new(),
+            expr_enclosing_decl: HashMap::new(),
+            templated_exprs: HashSet::new(),
             place_to_exprs: HashMap::new(),
             stmt_extents: HashMap::new(),
+            diagnostics: Vec::new(),
+            has_file_scope_fp_pragma: None,
+            skip_fold_preconditions: false,
         }
+    }
+
+    /// Internal-error diagnostics recorded by the checker (e.g. any caught
+    /// Kiln `Oven::try_fold` panic).
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
+    }
+
+    /// Drain and return recorded internal-error diagnostics.
+    pub fn take_diagnostics(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.diagnostics)
+    }
+
+    /// Test-only switch that bypasses `can_safely_try_fold` preconditions so
+    /// tests can directly verify that `catch_unwind` around `Oven::try_fold`
+    /// traps Kiln panics and maps them to `NotProved(InternalError)` + a
+    /// diagnostic.
+    #[doc(hidden)]
+    pub fn set_skip_fold_preconditions_for_test(&mut self, skip: bool) {
+        self.skip_fold_preconditions = skip;
     }
 
     /// Find every root site matching `declared.assumptions()` in this unit
@@ -178,7 +226,7 @@ impl<'a> Checker<'a> {
         let mut typed_overrides = HashMap::with_capacity(overrides.len());
         for (&e, v) in overrides {
             let ty = self.unit.ast.exprs.get(e).ty();
-            if let Some(ev) = repr::assumed_to_eval(self.unit.ast, v, ty) {
+            if let Ok(ev) = repr::assumed_to_eval_checked(self.unit.ast, v, ty) {
                 typed_overrides.insert(e, ev);
             }
         }
@@ -189,15 +237,40 @@ impl<'a> Checker<'a> {
         val.to_diff().ok_or_else(|| "non-scalar value".to_owned())
     }
 
+    /// Structural-only differential hook (WP-186 FR1 M2): evaluates `expr`
+    /// using ONLY the trusted base's structural evaluator (Kiln's `try_fold`
+    /// delegation disabled), so `fold_differential` independently verifies
+    /// structural values against Kiln's plain fold.
+    pub fn eval_structural_for_differential<S: std::hash::BuildHasher>(
+        &mut self,
+        expr: ExprId,
+        overrides: &HashMap<ExprId, AssumedValue, S>,
+    ) -> Result<DiffValue, String> {
+        let mut typed_overrides = HashMap::with_capacity(overrides.len());
+        for (&e, v) in overrides {
+            let ty = self.unit.ast.exprs.get(e).ty();
+            if let Ok(ev) = repr::assumed_to_eval_checked(self.unit.ast, v, ty) {
+                typed_overrides.insert(e, ev);
+            }
+        }
+        let mut used = HashSet::new();
+        let mut deps = Vec::new();
+        let val =
+            eval::eval_expr_structural_only(self, expr, &typed_overrides, &mut used, &mut deps)
+                .map_err(eval::EvalErr::message)?;
+        val.to_diff().ok_or_else(|| "non-scalar value".to_owned())
+    }
+
     /// Kiln's plain non-manifest fold (`Oven::try_fold`) converted to
     /// [`DiffValue`], for `fold-differential` comparison against
     /// [`Self::eval_for_differential`].
     pub fn kiln_plain_fold(&mut self, expr: ExprId) -> Option<DiffValue> {
-        self.kiln_try_fold_eval(expr)?.to_diff()
+        self.kiln_try_fold_eval(expr).ok()??.to_diff()
     }
 
     /// Whether `expr` is provably independent of `is_constant_evaluated()` /
-    /// `if consteval` (transitively over visible function bodies).
+    /// `if consteval` (transitively over visible function bodies, mem-inits,
+    /// NSDMIs, default arguments, destructors, and inherited/delegated ctors).
     pub fn is_mode_independent(&mut self, expr: ExprId) -> bool {
         eval::expr_mode_independent(self, expr).is_ok()
     }
@@ -221,28 +294,157 @@ impl<'a> Checker<'a> {
 
     /// Run Kiln's `Oven::try_fold` (non-manifest) on `expr` using our cloned
     /// `ConstStore`, after verifying Oven's preconditions on an immutable
-    /// finished `&Ast` (scalar non-pointer type, non-dependent/non-error,
-    /// supported prvalue/glvalue kind, and every referenced record already
-    /// laid out in `ast.layouts`).
-    pub(crate) fn kiln_try_fold_raw(&mut self, expr: ExprId) -> Option<ConstValueId> {
-        if !can_safely_try_fold(self.unit.ast, expr) {
-            return None;
+    /// finished `&Ast`, and wrapped in `std::panic::catch_unwind` (WP-186 FR1
+    /// M1). Returns `Err(diagnostic)` if Kiln panicked (never lets a panic
+    /// escape).
+    pub(crate) fn kiln_try_fold_raw(
+        &mut self,
+        expr: ExprId,
+    ) -> Result<Option<ConstValueId>, String> {
+        if !self.skip_fold_preconditions && !can_safely_try_fold(self.unit.ast, expr) {
+            return Ok(None);
         }
-        let mut bridge = ReadOnlyBridge {
-            ast: self.unit.ast,
-            sm: self.unit.sm,
-            consts: &mut self.consts,
-            cxx_year: self.unit.cxx_year,
+        let ast = self.unit.ast;
+        let sm = self.unit.sm;
+        let cxx_year = self.unit.cxx_year;
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut bridge = ReadOnlyBridge { ast, sm, consts: &mut self.consts, cxx_year };
+            self.oven.try_fold(&mut bridge, expr)
+        }));
+        match res {
+            Ok(val) => Ok(val),
+            Err(payload) => {
+                // Reinitialise Oven so later checks on this Checker never observe
+                // partially-mutated state after an unwind.
+                let mut fresh_oven = Oven::new(Budget::default());
+                fresh_oven.set_cxx_year(cxx_year);
+                self.oven = fresh_oven;
+                let msg = slip_kiln::session::panic_message(payload.as_ref());
+                let diag = format!("Kiln Oven::try_fold panicked on {expr:?}: {msg}");
+                self.diagnostics.push(diag.clone());
+                Err(diag)
+            }
+        }
+    }
+
+    pub(crate) fn kiln_try_fold_eval(&mut self, expr: ExprId) -> Result<Option<EvalValue>, String> {
+        let Some(id) = self.kiln_try_fold_raw(expr)? else {
+            return Ok(None);
         };
-        self.oven.try_fold(&mut bridge, expr)
+        Ok(repr::const_value_to_eval(self.unit.ast, &self.consts, id))
     }
 
-    pub(crate) fn kiln_try_fold_eval(&mut self, expr: ExprId) -> Option<EvalValue> {
-        let id = self.kiln_try_fold_raw(expr)?;
-        repr::const_value_to_eval(self.unit.ast, &self.consts, id)
+    /// True if `expr` lies inside any template pattern or template
+    /// instantiation/specialisation (WP-186 FR1 W1).
+    pub(crate) fn is_expr_in_template(&mut self, e: ExprId) -> bool {
+        self.ensure_index();
+        self.templated_exprs.contains(&e)
+            || self
+                .unit
+                .ast
+                .exprs
+                .get(e)
+                .deps()
+                .intersects(ExprDeps::TYPE | ExprDeps::VALUE | ExprDeps::INSTANTIATION)
     }
 
-    /// Lazily build `expr_parent`, `place_to_exprs`, and `stmt_extents`.
+    /// True if `place` matches ANY expression inside a template pattern or
+    /// template instantiation/specialisation (WP-186 FR1 W1).
+    pub(crate) fn is_place_in_template(&mut self, place: &BytePlace) -> bool {
+        self.ensure_index();
+        let Some(cands) = self.place_to_exprs.get(place) else {
+            return false;
+        };
+        let ast = self.unit.ast;
+        cands.iter().any(|&e| {
+            self.templated_exprs.contains(&e)
+                || ast
+                    .exprs
+                    .get(e)
+                    .deps()
+                    .intersects(ExprDeps::TYPE | ExprDeps::VALUE | ExprDeps::INSTANTIATION)
+        })
+    }
+
+    /// Effective [`FpOptions`] in effect for `expr` (combining command-line
+    /// `unit.fp` with the innermost enclosing `CompoundStmt`'s `compound_fp`,
+    /// or `init_fp` / `default_arg_fp` for non-compound initialisers, plus
+    /// file-scope pragma fallback for namespace-scope variable initialisers).
+    pub(crate) fn effective_fp_options(&mut self, expr: ExprId) -> FpOptions {
+        self.ensure_index();
+        let ast = self.unit.ast;
+        let base = self.unit.fp;
+
+        // Walk up `expr_parent` to find an enclosing `StmtId`, if any.
+        let mut cur_e = expr;
+        let mut enclosing_stmt = None;
+        for _ in 0..256 {
+            match self.expr_parent.get(&cur_e).copied() {
+                Some(ParentNode::Expr(p)) => cur_e = p,
+                Some(ParentNode::Stmt(s)) => {
+                    enclosing_stmt = Some(s);
+                    break;
+                }
+                None => break,
+            }
+        }
+
+        if let Some(mut s) = enclosing_stmt {
+            for _ in 0..256 {
+                if ast.stmts.get(s).kind() == StmtKind::CompoundStmt {
+                    return ast.stmts.compound_fp(s).apply(base);
+                }
+                if let Some(&p) = self.stmt_parent.get(&s) {
+                    s = p;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        // Not inside a CompoundStmt: check enclosing decl's `init_fp` /
+        // `default_arg_fp` (mem-inits, NSDMIs, default args).
+        if let Some(&d) = self.expr_enclosing_decl.get(&expr) {
+            let ov = if ast.decls.get(d).kind() == DeclKind::ParmVar {
+                ast.default_arg_fp(d)
+            } else {
+                ast.init_fp(d)
+            };
+            if !ov.is_empty() {
+                return ov.apply(base);
+            }
+        }
+
+        // Fallback for namespace-scope variable initialisers where Kiln does
+        // not attach `init_fp` to `Var`: if any source buffer contains a
+        // file-scope FP pragma, conservatively treat FP as env-dependent.
+        let mut opts = base;
+        if self.unit_has_fp_pragma_in_source() {
+            opts.fenv_access = true;
+        }
+        opts
+    }
+
+    fn unit_has_fp_pragma_in_source(&mut self) -> bool {
+        if let Some(cached) = self.has_file_scope_fp_pragma {
+            return cached;
+        }
+        let sm = self.unit.sm;
+        let found = sm.file_ids().any(|fid| {
+            let text = sm.text(fid);
+            text.contains("FENV_ACCESS")
+                || text.contains("FENV_ROUND")
+                || text.contains("float_control")
+                || text.contains("eval_method")
+                || (text.contains("clang") && text.contains("exceptions"))
+        });
+        self.has_file_scope_fp_pragma = Some(found);
+        found
+    }
+
+    /// Lazily build `expr_parent`, `stmt_parent`, `expr_enclosing_decl`,
+    /// `templated_exprs`, `place_to_exprs`, and `stmt_extents`.
+    #[allow(clippy::too_many_lines)]
     pub(crate) fn ensure_index(&mut self) {
         if self.index_built {
             return;
@@ -264,7 +466,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        // 2. Statement -> direct child expression parent edges + statement bounds.
+        // 2. Statement -> child statement/expression parent edges + statement bounds.
         for i in 1..=ast.stmts.len() {
             let s = StmtId::new(i as u32);
             let node = ast.stmts.get(s);
@@ -272,24 +474,77 @@ impl<'a> Checker<'a> {
                 self.stmt_extents.insert(s, bounds);
             }
             match node.kind() {
+                StmtKind::CompoundStmt => {
+                    for child in ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)) {
+                        self.stmt_parent.insert(child, s);
+                    }
+                }
                 StmtKind::IfStmt => {
                     let data = ast.stmts.if_data(s);
+                    if let Some(init) = data.init {
+                        self.stmt_parent.insert(init, s);
+                    }
+                    if let Some(cv) = data.cond_var
+                        && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    {
+                        self.expr_parent.insert(init, ParentNode::Stmt(s));
+                    }
                     if let Some(cond) = data.cond {
                         self.expr_parent.insert(cond, ParentNode::Stmt(s));
+                    }
+                    if let Some(then) = data.then {
+                        self.stmt_parent.insert(then, s);
+                    }
+                    if let Some(els) = data.els {
+                        self.stmt_parent.insert(els, s);
                     }
                 }
                 StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
                     let data = ast.stmts.loop_data(s);
+                    if let Some(init) = data.init {
+                        self.stmt_parent.insert(init, s);
+                    }
+                    if let Some(cv) = data.cond_var
+                        && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    {
+                        self.expr_parent.insert(init, ParentNode::Stmt(s));
+                    }
                     if let Some(cond) = data.cond {
                         self.expr_parent.insert(cond, ParentNode::Stmt(s));
                     }
                     if let Some(inc) = data.inc {
                         self.expr_parent.insert(inc, ParentNode::Stmt(s));
                     }
+                    if let Some(body) = data.body {
+                        self.stmt_parent.insert(body, s);
+                    }
                 }
                 StmtKind::SwitchStmt => {
                     let data = ast.stmts.switch_data(s);
+                    if let Some(init) = data.init {
+                        self.stmt_parent.insert(init, s);
+                    }
+                    if let Some(cv) = data.cond_var
+                        && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                    {
+                        self.expr_parent.insert(init, ParentNode::Stmt(s));
+                    }
                     self.expr_parent.insert(data.cond, ParentNode::Stmt(s));
+                    self.stmt_parent.insert(data.body, s);
+                }
+                StmtKind::CaseStmt => {
+                    let data = ast.stmts.case_data(s);
+                    self.expr_parent.insert(data.lhs, ParentNode::Stmt(s));
+                    if let Some(rhs) = data.rhs {
+                        self.expr_parent.insert(rhs, ParentNode::Stmt(s));
+                    }
+                    self.stmt_parent.insert(data.sub, s);
+                }
+                StmtKind::DefaultStmt => {
+                    self.stmt_parent.insert(ast.stmts.default_sub(s), s);
+                }
+                StmtKind::LabelStmt | StmtKind::AttributedStmt => {
+                    self.stmt_parent.insert(ast.stmts.sub_stmt(s), s);
                 }
                 StmtKind::ExprStmt => {
                     self.expr_parent.insert(ast.stmts.expr_stmt_expr(s), ParentNode::Stmt(s));
@@ -302,6 +557,141 @@ impl<'a> Checker<'a> {
                 StmtKind::CoreturnStmt => {
                     if let Some(v) = ast.stmts.coreturn_operand(s) {
                         self.expr_parent.insert(v, ParentNode::Stmt(s));
+                    }
+                }
+                StmtKind::DeclStmt => {
+                    for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                        if ast.decls.get(d).kind() == DeclKind::Var
+                            && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+                        {
+                            self.expr_parent.insert(init, ParentNode::Stmt(s));
+                        }
+                    }
+                }
+                StmtKind::CXXTryStmt => {
+                    self.stmt_parent.insert(ast.stmts.try_block(s), s);
+                    for h in ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)) {
+                        self.stmt_parent.insert(h, s);
+                    }
+                }
+                StmtKind::CXXCatchStmt => {
+                    self.stmt_parent.insert(ast.stmts.catch_block(s), s);
+                }
+                StmtKind::CoroutineBodyStmt => {
+                    self.stmt_parent.insert(ast.stmts.coroutine_body(s).body, s);
+                }
+                StmtKind::CXXForRangeStmt => {
+                    let data = ast.stmts.range_for_data(s);
+                    if let Some(init) = data.init {
+                        self.stmt_parent.insert(init, s);
+                    }
+                    if let Some(cond) = data.cond {
+                        self.expr_parent.insert(cond, ParentNode::Stmt(s));
+                    }
+                    if let Some(inc) = data.inc {
+                        self.expr_parent.insert(inc, ParentNode::Stmt(s));
+                    }
+                    self.stmt_parent.insert(data.body, s);
+                }
+                _ => {}
+            }
+        }
+
+        // 3. Walk declarations to record enclosing decls (for `init_fp` /
+        //    `default_arg_fp`) and tag every expression inside a templated
+        //    declaration (pattern or any instantiation/specialisation, W1).
+        for i in 1..=ast.decls.len() {
+            let d = DeclId::new(i as u32);
+            let in_tmpl = is_decl_in_template(ast, d);
+            let dk = ast.decls.get(d).kind();
+            match dk {
+                DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+                | DeclKind::CXXConversion
+                | DeclKind::CXXDeductionGuide => {
+                    if let Some(f) = ast.decls.function(d) {
+                        if let Some(body) = f.body {
+                            index_stmt_exprs(
+                                ast,
+                                body,
+                                d,
+                                in_tmpl,
+                                &mut self.expr_enclosing_decl,
+                                &mut self.templated_exprs,
+                            );
+                        }
+                        for ci in ast.ctor_inits(d) {
+                            index_expr_tree(
+                                ast,
+                                ci.init,
+                                d,
+                                in_tmpl,
+                                &mut self.expr_enclosing_decl,
+                                &mut self.templated_exprs,
+                            );
+                        }
+                    }
+                }
+                DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+                    if let Some(init) = ast.decls.var(d).and_then(|v| v.init) {
+                        index_expr_tree(
+                            ast,
+                            init,
+                            d,
+                            in_tmpl,
+                            &mut self.expr_enclosing_decl,
+                            &mut self.templated_exprs,
+                        );
+                    }
+                }
+                DeclKind::Field => {
+                    if let Some(fd) = ast.decls.field(d) {
+                        if let Some(init) = fd.init {
+                            index_expr_tree(
+                                ast,
+                                init,
+                                d,
+                                in_tmpl,
+                                &mut self.expr_enclosing_decl,
+                                &mut self.templated_exprs,
+                            );
+                        }
+                        if let Some(bw) = fd.bit_width {
+                            index_expr_tree(
+                                ast,
+                                bw,
+                                d,
+                                in_tmpl,
+                                &mut self.expr_enclosing_decl,
+                                &mut self.templated_exprs,
+                            );
+                        }
+                    }
+                }
+                DeclKind::ParmVar => {
+                    if let Some(da) = ast.decls.param(d).and_then(|p| p.default_arg) {
+                        index_expr_tree(
+                            ast,
+                            da,
+                            d,
+                            in_tmpl,
+                            &mut self.expr_enclosing_decl,
+                            &mut self.templated_exprs,
+                        );
+                    }
+                }
+                DeclKind::EnumConstant => {
+                    if let Some(init) = ast.decls.enumerator(d).and_then(|e| e.init) {
+                        index_expr_tree(
+                            ast,
+                            init,
+                            d,
+                            in_tmpl,
+                            &mut self.expr_enclosing_decl,
+                            &mut self.templated_exprs,
+                        );
                     }
                 }
                 _ => {}
@@ -662,10 +1052,41 @@ fn can_safely_try_fold(ast: &Ast, root: ExprId) -> bool {
             | ExprKind::SubstNonTypeTemplateParmPackExpr
             | ExprKind::ArrayInitIndexExpr
             | ExprKind::CXXDefaultArgExpr
-            | ExprKind::CXXDefaultInitExpr => return false,
+            | ExprKind::CXXDefaultInitExpr
+            | ExprKind::ExtVectorElementExpr => return false,
+            ExprKind::DeclRefExpr => {
+                let d = ast.exprs.decl(e);
+                let def = ast.definition(d).unwrap_or_else(|| ast.first(d));
+                match ast.decls.get(def).kind() {
+                    DeclKind::NonTypeTemplateParm | DeclKind::Binding => return false,
+                    DeclKind::EnumConstant
+                        if ast.decls.enumerator(def).and_then(|en| en.value).is_none() =>
+                    {
+                        return false;
+                    }
+                    _ => {}
+                }
+            }
+            ExprKind::ImplicitCastExpr
+            | ExprKind::CStyleCastExpr
+            | ExprKind::CXXStaticCastExpr
+            | ExprKind::CXXFunctionalCastExpr
+                if ast.exprs.cast_kind(e)
+                    == slip_kiln::kiln::ast::expr::CastKind::BooleanToSignedIntegral =>
+            {
+                return false;
+            }
             ExprKind::MemberExpr => {
                 // `MemberExpr` accessing a non-static member requires the
-                // base record to have a cached layout in `ast.layouts`.
+                // base record AND the member's owning record to have a cached
+                // layout in `ast.layouts`.
+                let md = ast.exprs.decl(e);
+                if matches!(ast.decls.get(md).kind(), DeclKind::Field | DeclKind::IndirectField)
+                    && let Some(owner) = ast.decls.get(md).ctx()
+                    && ast.layouts.get(ast.first(owner)).is_none()
+                {
+                    return false;
+                }
                 if let Some(base) = ast.exprs.first_child(e, &ast.lists) {
                     let bty = ast.exprs.get(base).ty();
                     let rec_ty = match ast.types.canonical_view(bty) {
@@ -693,15 +1114,260 @@ fn can_safely_try_fold(ast: &Ast, root: ExprId) -> bool {
             _ => {}
         }
         // Any record-typed subexpression touched by the Oven needs a cached
-        // layout on an immutable `&Ast`.
-        if let TypeView::Record(d) = ast.types.canonical_view(n.ty())
-            && ast.layouts.get(ast.first(d)).is_none()
-        {
-            return false;
+        // layout on an immutable `&Ast`; `_BitInt` and vector types hit
+        // unimplemented Oven scalar conversions.
+        match ast.types.canonical_view(n.ty()) {
+            TypeView::Record(d) if ast.layouts.get(ast.first(d)).is_none() => return false,
+            TypeView::BitInt { .. }
+            | TypeView::Vector { .. }
+            | TypeView::DependentVector { .. } => return false,
+            _ => {}
         }
         kids.clear();
         ast.exprs.children_into(e, &ast.lists, &mut kids);
         stack.extend_from_slice(&kids);
     }
     true
+}
+
+/// True if declaration `d` is a template pattern, a template instantiation /
+/// specialisation (implicit, explicit, or partial), a member of a template
+/// pattern or specialisation, or lexically nested inside any of the above
+/// (including local classes and lambdas inside a templated context; WP-186
+/// FR1 W1).
+pub(crate) fn is_decl_in_template(ast: &Ast, d: DeclId) -> bool {
+    let mut cur = Some(d);
+    for _ in 0..128 {
+        let Some(id) = cur else {
+            break;
+        };
+        let node = ast.decls.get(id);
+        let kind = node.kind();
+        if kind == DeclKind::TranslationUnit {
+            break;
+        }
+        if matches!(
+            kind,
+            DeclKind::FunctionTemplate
+                | DeclKind::ClassTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::Concept
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::VarTemplateSpecialization
+                | DeclKind::VarTemplatePartialSpecialization
+                | DeclKind::FriendTemplate
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+        ) {
+            return true;
+        }
+        if ast.decls.function(id).is_some_and(|f| !f.templ.is_none())
+            || ast.decls.record(id).is_some_and(|r| !r.templ.is_none())
+            || ast.decls.var(id).is_some_and(|v| !v.templ.is_none())
+            || ast.instantiated_from(id).is_some()
+        {
+            return true;
+        }
+        if let Some(&owner) = ast.decls.cold.closure_owner.get(id)
+            && owner != id
+        {
+            cur = Some(owner);
+            continue;
+        }
+        cur = node.ctx();
+    }
+    false
+}
+
+/// Walk all statements and expressions rooted at `root_stmt` inside `owner`,
+/// recording `expr_enclosing_decl` and (when `in_tmpl`) `templated_exprs`.
+#[allow(clippy::too_many_lines)]
+fn index_stmt_exprs(
+    ast: &Ast,
+    root_stmt: StmtId,
+    owner: DeclId,
+    in_tmpl: bool,
+    expr_enclosing_decl: &mut HashMap<ExprId, DeclId>,
+    templated_exprs: &mut HashSet<ExprId>,
+) {
+    let mut sstack = vec![root_stmt];
+    while let Some(s) = sstack.pop() {
+        match ast.stmts.get(s).kind() {
+            StmtKind::CompoundStmt => {
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+            }
+            StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(cv) = d.cond_var
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    index_expr_tree(
+                        ast,
+                        init,
+                        owner,
+                        in_tmpl,
+                        expr_enclosing_decl,
+                        templated_exprs,
+                    );
+                }
+                if let Some(c) = d.cond {
+                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+                if let Some(t) = d.then {
+                    sstack.push(t);
+                }
+                if let Some(el) = d.els {
+                    sstack.push(el);
+                }
+            }
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let d = ast.stmts.loop_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(cv) = d.cond_var
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    index_expr_tree(
+                        ast,
+                        init,
+                        owner,
+                        in_tmpl,
+                        expr_enclosing_decl,
+                        templated_exprs,
+                    );
+                }
+                if let Some(c) = d.cond {
+                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+                if let Some(inc) = d.inc {
+                    index_expr_tree(ast, inc, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+                if let Some(b) = d.body {
+                    sstack.push(b);
+                }
+            }
+            StmtKind::SwitchStmt => {
+                let d = ast.stmts.switch_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(cv) = d.cond_var
+                    && let Some(init) = ast.decls.var(cv).and_then(|v| v.init)
+                {
+                    index_expr_tree(
+                        ast,
+                        init,
+                        owner,
+                        in_tmpl,
+                        expr_enclosing_decl,
+                        templated_exprs,
+                    );
+                }
+                index_expr_tree(ast, d.cond, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                sstack.push(d.body);
+            }
+            StmtKind::CaseStmt => {
+                let d = ast.stmts.case_data(s);
+                index_expr_tree(ast, d.lhs, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                if let Some(r) = d.rhs {
+                    index_expr_tree(ast, r, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+                sstack.push(d.sub);
+            }
+            StmtKind::DefaultStmt => sstack.push(ast.stmts.default_sub(s)),
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => sstack.push(ast.stmts.sub_stmt(s)),
+            StmtKind::ExprStmt => {
+                index_expr_tree(
+                    ast,
+                    ast.stmts.expr_stmt_expr(s),
+                    owner,
+                    in_tmpl,
+                    expr_enclosing_decl,
+                    templated_exprs,
+                );
+            }
+            StmtKind::ReturnStmt => {
+                if let Some(v) = ast.stmts.return_value(s) {
+                    index_expr_tree(ast, v, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+            }
+            StmtKind::CoreturnStmt => {
+                if let Some(v) = ast.stmts.coreturn_operand(s) {
+                    index_expr_tree(ast, v, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+            }
+            StmtKind::DeclStmt => {
+                for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                    if ast.decls.get(d).kind() == DeclKind::Var
+                        && let Some(init) = ast.decls.var(d).and_then(|v| v.init)
+                    {
+                        index_expr_tree(
+                            ast,
+                            init,
+                            owner,
+                            in_tmpl,
+                            expr_enclosing_decl,
+                            templated_exprs,
+                        );
+                    }
+                }
+            }
+            StmtKind::CXXTryStmt => {
+                sstack.push(ast.stmts.try_block(s));
+                sstack.extend(ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)));
+            }
+            StmtKind::CXXCatchStmt => sstack.push(ast.stmts.catch_block(s)),
+            StmtKind::CoroutineBodyStmt => sstack.push(ast.stmts.coroutine_body(s).body),
+            StmtKind::CXXForRangeStmt => {
+                let d = ast.stmts.range_for_data(s);
+                if let Some(init) = d.init {
+                    sstack.push(init);
+                }
+                if let Some(c) = d.cond {
+                    index_expr_tree(ast, c, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+                if let Some(inc) = d.inc {
+                    index_expr_tree(ast, inc, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+                }
+                sstack.push(d.body);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn index_expr_tree(
+    ast: &Ast,
+    root_expr: ExprId,
+    owner: DeclId,
+    in_tmpl: bool,
+    expr_enclosing_decl: &mut HashMap<ExprId, DeclId>,
+    templated_exprs: &mut HashSet<ExprId>,
+) {
+    let mut estack = vec![root_expr];
+    let mut seen = HashSet::new();
+    let mut kids = Vec::new();
+    while let Some(e) = estack.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        expr_enclosing_decl.entry(e).or_insert(owner);
+        if in_tmpl {
+            templated_exprs.insert(e);
+        }
+        if ast.exprs.get(e).kind() == ExprKind::StmtExpr {
+            let st = StmtId::new(ast.exprs.get(e).a());
+            index_stmt_exprs(ast, st, owner, in_tmpl, expr_enclosing_decl, templated_exprs);
+        }
+        kids.clear();
+        ast.exprs.children_into(e, &ast.lists, &mut kids);
+        estack.extend_from_slice(&kids);
+    }
 }

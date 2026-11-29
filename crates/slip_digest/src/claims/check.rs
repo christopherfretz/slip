@@ -20,20 +20,22 @@ use slip_verify::claims::{
     match_assumed_sites, validate_claim_assumptions,
 };
 
-use super::effects::find_side_effect;
+use super::effects::{expr_contains_stmt_expr, find_side_effect, stmt_contains_stmt_expr};
 use super::eval::{EvalErr, eval_expr, exp_overlaps_file_range};
 use super::repr::{
-    EvalValue, assumed_to_eval, is_integral_or_enum_type, matches_assumed_value,
-    qualified_decl_name, same_value_repr, scalar_non_pointer_type,
+    EvalValue, assumed_to_eval_checked, is_integral_or_enum_type, matches_assumed_value,
+    qualified_decl_name, same_value_repr, scalar_non_pointer_type, type_display,
 };
+use super::roots::canonical_function_counts;
 use super::{Checker, ParentNode, peel_implicit_wrappers};
 
 /// Check one [`TypedClaim`] against `declared` (and `post` for `same_value`).
+#[allow(clippy::too_many_lines)]
 pub fn check_claim(
     checker: &mut Checker<'_>,
     claim: &TypedClaim,
     declared: &Declared,
-    post: Option<&mut Checker<'_>>,
+    mut post: Option<&mut Checker<'_>>,
 ) -> ClaimOutcome {
     // Step 1: Every assumption named by the claim MUST be declared in `Declared`
     // with the exact same value.
@@ -42,7 +44,60 @@ pub fn check_claim(
         return ClaimOutcome::Finding { reason, place };
     }
 
-    // Step 2: Find every root site in this unit ourselves (`08` §9.3 rule 4)
+    // Step 1b (W1): Fail closed (`NotProved`) on ANY claim place or assumed
+    // root site inside a templated context (template pattern OR any
+    // instantiation/specialisation).
+    if checker.is_place_in_template(&claim.place) {
+        return ClaimOutcome::NotProved {
+            reason: NotProvedReason::DisallowedShape {
+                detail: "claim place is inside a template".to_owned(),
+            },
+            place: claim.place.clone(),
+        };
+    }
+    for site in &claim.assumed {
+        if checker.is_place_in_template(&site.place) {
+            return ClaimOutcome::NotProved {
+                reason: NotProvedReason::DisallowedShape {
+                    detail: "assumed root site is inside a template".to_owned(),
+                },
+                place: site.place.clone(),
+            };
+        }
+    }
+    if let ClaimKind::SameValue { landed } = &claim.kind
+        && let Some(p) = post.as_deref_mut()
+        && p.is_place_in_template(landed)
+    {
+        return ClaimOutcome::NotProved {
+            reason: NotProvedReason::DisallowedShape {
+                detail: "landed place is inside a template".to_owned(),
+            },
+            place: landed.clone(),
+        };
+    }
+
+    // Step 2a (W3): Report `Finding::AmbiguousRootCallee` whenever more than
+    // one canonical `FunctionDecl` in the TU has an assumed root's spelled
+    // qualified name (counting overloads, anonymous-namespace functions,
+    // template specialisations, and instances of member templates).
+    if !claim.assumed.is_empty() {
+        let fn_counts = canonical_function_counts(checker.unit.ast);
+        for site in &claim.assumed {
+            let count = fn_counts.get(&site.shape.callee).copied().unwrap_or(0);
+            if count > 1 {
+                return ClaimOutcome::Finding {
+                    reason: FindingReason::AmbiguousRootCallee {
+                        callee: site.shape.callee.clone(),
+                        count,
+                    },
+                    place: site.place.clone(),
+                };
+            }
+        }
+    }
+
+    // Step 2b: Find every root site in this unit ourselves (`08` §9.3 rule 4)
     // and verify every assumed site in the claim is one of the sites we found!
     let all_roots = checker.find_root_sites(declared);
     let matched_roots = match match_assumed_sites(&claim.assumed, &all_roots) {
@@ -54,27 +109,35 @@ pub fn check_claim(
     };
 
     // Build `ExprId -> EvalValue` override map and `root_sites` set from the
-    // trusted-base-verified root sites ONLY.
+    // trusted-base-verified root sites ONLY, keyed by the exact matched
+    // `CallExpr` / `CXXMemberCallExpr` `ExprId` (W2) and validated against
+    // the callee's return type (`08` §7.2 rule 6, W2/S2)!
     checker.ensure_index();
     let mut overrides: HashMap<ExprId, EvalValue> = HashMap::with_capacity(matched_roots.len());
     let mut root_exprs: HashSet<ExprId> = HashSet::with_capacity(matched_roots.len());
     let mut expr_to_report: HashMap<ExprId, RootSiteReport> =
         HashMap::with_capacity(matched_roots.len());
     for root in matched_roots {
-        let Some(expr_id) = checker.resolve_expr_at(&root.place) else {
+        if root.expr_id == 0 {
             return ClaimOutcome::Finding {
                 reason: FindingReason::AssumedSiteNotARoot { shape: root.shape.clone() },
                 place: root.place.clone(),
             };
-        };
-        let ty = checker.unit.ast.exprs.get(expr_id).ty();
-        let Some(ev) = assumed_to_eval(checker.unit.ast, &root.value, ty) else {
-            return ClaimOutcome::NotProved {
-                reason: NotProvedReason::NotEvaluable {
-                    detail: "assumed value cannot be typed at root site".to_owned(),
-                },
-                place: root.place.clone(),
-            };
+        }
+        let expr_id = ExprId::new(root.expr_id);
+        let call_ty = checker.unit.ast.exprs.get(expr_id).ty();
+        let ev = match assumed_to_eval_checked(checker.unit.ast, &root.value, call_ty) {
+            Ok(ev) => ev,
+            Err(detail) => {
+                return ClaimOutcome::Finding {
+                    reason: FindingReason::InvalidRootValue {
+                        shape: root.shape.clone(),
+                        callee_type: type_display(checker.unit.ast, call_ty),
+                        detail,
+                    },
+                    place: root.place.clone(),
+                };
+            }
         };
         overrides.insert(expr_id, ev);
         root_exprs.insert(expr_id);
@@ -257,6 +320,12 @@ fn check_neutral(
                 };
             }
         },
+        Err(EvalErr::InternalError(detail)) => {
+            return ClaimOutcome::NotProved {
+                reason: NotProvedReason::InternalError { detail },
+                place: claim_place.clone(),
+            };
+        }
         Err(EvalErr::ModeDependent(detail)) => {
             return ClaimOutcome::NotProved {
                 reason: NotProvedReason::NotEvaluable { detail },
@@ -281,6 +350,18 @@ fn check_neutral(
     if let Some(eff) = find_side_effect(checker, operand_child, root_exprs, overrides) {
         return ClaimOutcome::NotProved {
             reason: NotProvedReason::SideEffect { detail: eff },
+            place: claim_place.clone(),
+        };
+    }
+
+    // W5: fail closed if either dropped or kept operand holds any StmtExpr.
+    if expr_contains_stmt_expr(checker.unit.ast, operand_child)
+        || expr_contains_stmt_expr(checker.unit.ast, kept_expr)
+    {
+        return ClaimOutcome::NotProved {
+            reason: NotProvedReason::DisallowedShape {
+                detail: "logical operand contains a GNU statement expression".to_owned(),
+            },
             place: claim_place.clone(),
         };
     }
@@ -321,6 +402,7 @@ fn find_logical_parent(checker: &Checker<'_>, mut e: ExprId) -> Option<(ExprId, 
                 if matches!(
                     pk,
                     ExprKind::ImplicitCastExpr
+                        | ExprKind::ParenExpr
                         | ExprKind::ExprWithCleanups
                         | ExprKind::MaterializeTemporaryExpr
                 ) {
@@ -368,9 +450,12 @@ fn check_decided(
 
     let ast = checker.unit.ast;
     // Validate allowed construct shape & claimed boolean direction.
-    let (kept_place, untaken_stmt, untaken_expr, dropped_ranges): (
+    #[allow(clippy::type_complexity)]
+    let (kept_place, taken_stmt, untaken_stmt, taken_expr, untaken_expr, dropped_ranges): (
         Option<BytePlace>,
         Option<StmtId>,
+        Option<StmtId>,
+        Option<ExprId>,
         Option<ExprId>,
         Vec<BytePlace>,
     ) = match parent {
@@ -423,7 +508,7 @@ fn check_decided(
                     _ => {}
                 }
             }
-            (kept, untaken, None, drops)
+            (kept, taken, untaken, None, None, drops)
         }
         DecidedParent::CondOp(op_e) => {
             let [then_e, else_e] = ast.exprs.cond_arms(op_e);
@@ -443,7 +528,7 @@ fn check_decided(
                     drops.push(BytePlace::new(whole.file.clone(), kp.hi, whole.hi));
                 }
             }
-            (kept, None, Some(untaken), drops)
+            (kept, None, None, Some(taken), Some(untaken), drops)
         }
         DecidedParent::While(s) => {
             let d = *ast.stmts.loop_data(s);
@@ -469,7 +554,7 @@ fn check_decided(
             if let Some(whole) = checker.stmt_place(s) {
                 drops.push(whole);
             }
-            (None, d.body, None, drops)
+            (None, None, d.body, None, None, drops)
         }
         DecidedParent::For(s) => {
             let d = *ast.stmts.loop_data(s);
@@ -502,7 +587,7 @@ fn check_decided(
             if let Some(whole) = checker.stmt_place(s) {
                 drops.push(whole);
             }
-            (None, d.body, d.inc, drops)
+            (None, None, d.body, None, d.inc, drops)
         }
         DecidedParent::DoWhile(s) => {
             let d = *ast.stmts.loop_data(s);
@@ -515,7 +600,8 @@ fn check_decided(
                     place: claim_place.clone(),
                 };
             }
-            // Body must hold no `break` or `continue` bound to this `do`/`while`.
+            // Body must hold no `break` or `continue` bound to this `do`/`while`
+            // (and no GNU `StmtExpr`, W5).
             if let Some(body) = d.body
                 && let Some(kw) = body_has_bound_break_or_continue(ast, body)
             {
@@ -538,7 +624,7 @@ fn check_decided(
                     drops.push(BytePlace::new(whole.file.clone(), kp.hi, whole.hi));
                 }
             }
-            (kept, None, None, drops)
+            (kept, d.body, None, None, None, drops)
         }
     };
 
@@ -567,6 +653,12 @@ fn check_decided(
                 };
             }
         },
+        Err(EvalErr::InternalError(detail)) => {
+            return ClaimOutcome::NotProved {
+                reason: NotProvedReason::InternalError { detail },
+                place: claim_place.clone(),
+            };
+        }
         Err(EvalErr::ModeDependent(detail)) => {
             return ClaimOutcome::NotProved {
                 reason: NotProvedReason::NotEvaluable { detail },
@@ -595,10 +687,22 @@ fn check_decided(
         };
     }
 
-    // Check untaken branch for reachable labels (`LabelStmt`, or `CaseStmt` /
-    // `DefaultStmt` of an enclosing `switch`) and coroutine operators
-    // (`co_await`, `co_yield`, `co_return`).
+    // W5: Fail closed if ANY dropped OR kept body/arm/condition contains a GNU
+    // statement expression (`StmtExpr`).
     let ast = checker.unit.ast;
+    if expr_contains_stmt_expr(ast, cond_expr)
+        || untaken_stmt.is_some_and(|st| stmt_contains_stmt_expr(ast, st))
+        || taken_stmt.is_some_and(|st| stmt_contains_stmt_expr(ast, st))
+        || untaken_expr.is_some_and(|e| expr_contains_stmt_expr(ast, e))
+        || taken_expr.is_some_and(|e| expr_contains_stmt_expr(ast, e))
+    {
+        return ClaimOutcome::NotProved {
+            reason: NotProvedReason::DisallowedShape {
+                detail: "dropped or kept body contains a GNU statement expression".to_owned(),
+            },
+            place: claim_place.clone(),
+        };
+    }
     if let Some(st) = untaken_stmt {
         if let Some(label) = find_reachable_label_in_stmt(ast, st) {
             return ClaimOutcome::NotProved {
@@ -678,6 +782,7 @@ fn find_decided_parent(checker: &Checker<'_>, mut e: ExprId) -> Option<(DecidedP
                 if matches!(
                     pk,
                     ExprKind::ImplicitCastExpr
+                        | ExprKind::ParenExpr
                         | ExprKind::ExprWithCleanups
                         | ExprKind::MaterializeTemporaryExpr
                 ) {
@@ -717,6 +822,12 @@ fn check_constant(
                     place: claim_place.clone(),
                 };
             }
+        }
+        Err(EvalErr::InternalError(detail)) => {
+            return ClaimOutcome::NotProved {
+                reason: NotProvedReason::InternalError { detail },
+                place: claim_place.clone(),
+            };
         }
         Err(EvalErr::ModeDependent(detail)) => {
             return ClaimOutcome::NotProved {
@@ -830,11 +941,8 @@ fn check_same_value(
     // 2. The landed expression MUST be usable in constant expressions
     //    (`constexpr` variable, enumerator, or `const` non-volatile integral
     //    or enumeration variable with a constant initialiser).
-    if let Err(detail) = check_usable_in_constant_expressions(post, post_raw_expr) {
-        return ClaimOutcome::NotProved {
-            reason: NotProvedReason::DisallowedShape { detail },
-            place: landed_place.clone(),
-        };
+    if let Err(reason) = check_usable_in_constant_expressions(post, post_raw_expr) {
+        return ClaimOutcome::NotProved { reason, place: landed_place.clone() };
     }
 
     // 3. Evaluate BOTH pre-image and post-image expressions and check no side
@@ -843,6 +951,12 @@ fn check_same_value(
     let mut config_deps = Vec::new();
     let pre_val = match eval_expr(pre, pre_expr, overrides, &mut used_roots, &mut config_deps) {
         Ok(v) => v,
+        Err(EvalErr::InternalError(detail)) => {
+            return ClaimOutcome::NotProved {
+                reason: NotProvedReason::InternalError { detail },
+                place: claim_place.clone(),
+            };
+        }
         Err(e) => {
             return ClaimOutcome::NotProved {
                 reason: NotProvedReason::NotEvaluable { detail: e.message() },
@@ -857,6 +971,12 @@ fn check_same_value(
     let post_val =
         match eval_expr(post, post_expr, &empty_overrides, &mut post_used, &mut post_deps) {
             Ok(v) => v,
+            Err(EvalErr::InternalError(detail)) => {
+                return ClaimOutcome::NotProved {
+                    reason: NotProvedReason::InternalError { detail },
+                    place: landed_place.clone(),
+                };
+            }
             Err(e) => {
                 return ClaimOutcome::NotProved {
                     reason: NotProvedReason::NotEvaluable { detail: e.message() },
@@ -910,15 +1030,16 @@ fn check_same_value(
 fn check_usable_in_constant_expressions(
     post: &mut Checker<'_>,
     expr: ExprId,
-) -> Result<(), String> {
+) -> Result<(), NotProvedReason> {
+    let disallowed = |detail: String| NotProvedReason::DisallowedShape { detail };
     let ast = post.unit.ast;
     let node = ast.exprs.get(expr);
     let target_decl: DeclId = match node.kind() {
         ExprKind::DeclRefExpr | ExprKind::MemberExpr => ast.exprs.decl(expr),
         other => {
-            return Err(format!(
+            return Err(disallowed(format!(
                 "landed expression `{other:?}` is not a named constant usable in constant expressions"
-            ));
+            )));
         }
     };
     let def = ast.definition(target_decl).unwrap_or_else(|| ast.first(target_decl));
@@ -926,49 +1047,56 @@ fn check_usable_in_constant_expressions(
     match decl_node.kind() {
         DeclKind::EnumConstant => Ok(()),
         DeclKind::Var => {
-            let var_ty = decl_node.ty().ok_or_else(|| "landed variable has no type".to_owned())?;
+            let var_ty = decl_node
+                .ty()
+                .ok_or_else(|| disallowed("landed variable has no type".to_owned()))?;
             let quals = ast.types.effective_quals(var_ty);
             if quals.contains(Quals::VOLATILE) {
-                return Err("landed variable is volatile".to_owned());
+                return Err(disallowed("landed variable is volatile".to_owned()));
             }
-            let var =
-                ast.decls.var(def).ok_or_else(|| "landed variable has no VarData".to_owned())?;
+            let var = ast
+                .decls
+                .var(def)
+                .ok_or_else(|| disallowed("landed variable has no VarData".to_owned()))?;
             let is_constexpr = var.spec.is_constexpr();
             let is_const_integral_or_enum =
                 quals.contains(Quals::CONST) && is_integral_or_enum_type(ast, var_ty);
             if !is_constexpr && !is_const_integral_or_enum {
-                return Err(format!(
+                return Err(disallowed(format!(
                     "landed variable `{}` is neither `constexpr` nor a `const` integral/enumeration variable",
                     qualified_decl_name(ast, def)
-                ));
+                )));
             }
             // Must have a constant initialiser (NOT dynamic initialisation like
             // `const int kAnswer = compute();`).
             let init = var.init.ok_or_else(|| {
-                format!("landed variable `{}` has no initialiser", qualified_decl_name(ast, def))
+                disallowed(format!(
+                    "landed variable `{}` has no initialiser",
+                    qualified_decl_name(ast, def)
+                ))
             })?;
             match var.eval.state() {
                 VarEvalState::Value(_) => Ok(()),
-                VarEvalState::NotConstant => Err(format!(
+                VarEvalState::NotConstant => Err(disallowed(format!(
                     "landed variable `{}` is dynamically initialised (not usable in constant expressions)",
                     qualified_decl_name(ast, def)
-                )),
+                ))),
                 VarEvalState::NotEvaluated | VarEvalState::Evaluating => {
-                    // Verify via Kiln's constant fold on the initialiser.
-                    if post.kiln_try_fold_raw(init).is_some() {
-                        Ok(())
-                    } else {
-                        Err(format!(
+                    // Verify via Kiln's constant fold on the initialiser (M1 catch_unwind!).
+                    match post.kiln_try_fold_raw(init) {
+                        Ok(Some(_)) => Ok(()),
+                        Ok(None) => Err(disallowed(format!(
                             "landed variable `{}` does not have a constant initialiser",
-                            qualified_decl_name(ast, def)
-                        ))
+                            qualified_decl_name(post.unit.ast, def)
+                        ))),
+                        Err(detail) => Err(NotProvedReason::InternalError { detail }),
                     }
                 }
             }
         }
-        other => Err(format!(
+        other => Err(disallowed(format!(
             "landed declaration kind `{other:?}` is not usable in constant expressions"
-        )),
+        ))),
     }
 }
 
@@ -976,13 +1104,17 @@ fn check_usable_in_constant_expressions(
 // Untaken branch scans: reachable labels, `break`/`continue`, coroutines, macros.
 
 /// True if a `do`/`while` body contains a `break` or `continue` bound to THIS
-/// `do`/`while` loop:
+/// `do`/`while` loop, OR any GNU statement expression (`StmtExpr`, W5):
 /// - `break` binds to the innermost enclosing loop OR `switch` (so do NOT
 ///   descend into nested loops or nested `switch` for `break`).
 /// - `continue` binds to the innermost enclosing loop ONLY (so DO descend into
 ///   nested `switch`, do NOT descend into nested loops).
 /// - Neither crosses lambda/local-class function boundaries.
+/// - Any `StmtExpr` anywhere in `body` fails closed immediately (W5).
 fn body_has_bound_break_or_continue(ast: &Ast, body: StmtId) -> Option<&'static str> {
+    if stmt_contains_stmt_expr(ast, body) {
+        return Some("statement expression");
+    }
     // `(stmt, inside_switch)`: when `inside_switch`, `break` belongs to the
     // switch, not the enclosing `do`/`while`, while `continue` still binds to
     // the enclosing `do`/`while`.
@@ -1033,12 +1165,17 @@ fn body_has_bound_break_or_continue(ast: &Ast, body: StmtId) -> Option<&'static 
     None
 }
 
-/// Find any label inside `stmt` that is reachable from outside `stmt`:
+/// Find any label inside `stmt` that is reachable from outside `stmt`, OR any
+/// GNU statement expression (`StmtExpr`, W5):
 /// - Any `StmtKind::LabelStmt` anywhere in `stmt` (except inside nested
 ///   lambdas/local class methods, which are separate functions).
 /// - Any `StmtKind::CaseStmt` or `StmtKind::DefaultStmt` NOT inside a nested
 ///   `StmtKind::SwitchStmt` (so it belongs to an enclosing `switch`!).
+/// - Any `ExprKind::StmtExpr` anywhere in `stmt` fails closed immediately (W5).
 fn find_reachable_label_in_stmt(ast: &Ast, root: StmtId) -> Option<String> {
+    if stmt_contains_stmt_expr(ast, root) {
+        return Some("<stmt-expr>".to_owned());
+    }
     // `(stmt, inside_nested_switch)`
     let mut stack = vec![(root, false)];
     while let Some((s, in_nested_switch)) = stack.pop() {
