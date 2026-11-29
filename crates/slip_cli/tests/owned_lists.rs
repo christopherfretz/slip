@@ -518,6 +518,7 @@ fn wp172_map_task_files_errors_and_cache() {
 /// run and the same owned directory, keeps its list.
 #[test]
 fn wp106_fr4_k1_tu_owned_lists_are_incomplete() {
+    const K1: &str = "map.owned.cause.unaccounted.typeview.typeof_unqual_k1_tu";
     let fx = Fixture::new("k1-tu");
     fx.write(
         "src/k1.cpp",
@@ -548,7 +549,6 @@ fn wp106_fr4_k1_tu_owned_lists_are_incomplete() {
     let store = Store::open(&store_path, Access::Shared).unwrap();
     let plan = read_plan(&store, &plan_id);
     assert_eq!(plan.observers.len(), 2);
-    const K1: &str = "map.owned.cause.unaccounted.typeview.typeof_unqual_k1_tu";
     let mut seen = BTreeSet::new();
     for obs in &plan.observers {
         let main = String::from_utf8_lossy(&obs.main.path).into_owned();
