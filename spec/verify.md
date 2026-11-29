@@ -853,12 +853,15 @@ rules:
 A line whose entity is not a namespace and is a dependency entity in a
 selected observer is `DependencyEntity` (a named namespace opened by both
 a dependency and owned code may be listed whole to list its owned part,
-§2.1). A named namespace matched by or enclosing a `relocate` line's rule
-(mapping its parent chain through the file's rules, or lying above a
-rule's target or `to_parent` chain: listing the target or an enclosing
-namespace whole would block the rule), an unnamed namespace, a
-non-namespace entity whose key's parent is not a namespace (such as a
-class member, which follows its enclosing entity's key), an entity that is
+§2.1). A named namespace matched by a `relocate` line's rule (mapping its
+parent chain through the file's rules) or enclosing (or equal to) a rule's
+target parent chain (where moved entities arrive; a rule whose matched
+entity merely lies under the listed namespace and moves elsewhere is
+accepted, because the rule still applies to that entity and the
+namespace's remaining members are existing), an unnamed namespace, a
+non-namespace entity whose key's parent is not a namespace (a class
+member, an enumerator, a global-scope entity, a C-linkage entity, or a
+builtin: the walk never asks `existing` about them), an entity that is
 local in some pre-images and program-wide in others, a local entity with a
 declaration in no file (or a non-canonical path), and any `existing` line
 in a file without a namespace rule (`existing without a namespace rule`)

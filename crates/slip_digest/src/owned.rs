@@ -464,6 +464,22 @@ impl Walk<'_> {
         }
     }
 
+    /// Merges any previously recorded top-level probe-abort cause for `e`
+    /// when `!ans` (so a later memo warm-up cannot drop an earlier abort
+    /// cause) and records `cause` at top level or during `ns_table` build.
+    fn finish_probe_cause(&mut self, e: DeclId, ans: bool, cause: Option<Cause>) -> Option<Cause> {
+        if ans {
+            return None;
+        }
+        let cause = cause.or_else(|| self.existing_state.probe_causes.get(&e).copied());
+        if let Some(c) = cause
+            && (self.ns_refs.building || self.depth == 0)
+        {
+            self.existing_state.probe_causes.entry(e).or_insert(c);
+        }
+        cause
+    }
+
     /// `listed(n)` (WP-144 amendment 4, M1): for any named namespace `n`
     /// (owned or not), `U(n)` is in `existing`, or the namespace it is
     /// keyed under is listed. An unnamed namespace is listed only through
@@ -520,11 +536,7 @@ impl Walk<'_> {
             (false, direct_cause)
         };
         self.existing_state.listed_in_progress.remove(&n);
-        if let Some(c) = cause
-            && (self.ns_refs.building || self.depth == 0)
-        {
-            self.existing_state.probe_causes.entry(n).or_insert(c);
-        }
+        let cause = self.finish_probe_cause(n, ans, cause);
         if self.existing_state.cycles == cycles && self.aborts == aborts {
             self.existing_state.listed.insert(n, (ans, cause));
         }
@@ -628,11 +640,7 @@ impl Walk<'_> {
             (false, n_cause)
         };
         self.existing_state.in_progress.remove(&e);
-        if let Some(c) = cause
-            && (self.ns_refs.building || self.depth == 0)
-        {
-            self.existing_state.probe_causes.entry(e).or_insert(c);
-        }
+        let cause = self.finish_probe_cause(e, ans, cause);
         if self.existing_state.cycles == cycles && self.aborts == aborts {
             self.existing_state.memo.insert(e, (ans, cause));
         }

@@ -669,9 +669,11 @@ fn admitted(
 }
 
 /// Whether namespace `k` (from the pre-images) is matched by a rule in
-/// `table`, or encloses a rule's target or `to_parent` chain, mapping its
-/// parent chain through `table` as a post-image namespace's parent is mapped
-/// (`spec/verify.md` §2.3, WP-144).
+/// `table` (mapping its parent chain through `table` as a post-image
+/// namespace's parent is mapped) or encloses (or equals) a rule's target
+/// parent chain (`target_parents`, where moved entities arrive;
+/// `spec/verify.md` §2.3, WP-144). A rule whose matched entity merely lies
+/// under `k` and moves elsewhere does not land in `k` and is accepted.
 fn namespace_matched_by_rule(
     k: &Key,
     pre: &Index<'_>,
@@ -685,18 +687,17 @@ fn namespace_matched_by_rule(
     let mut probes = Vec::new();
     let mapped_parent = map_parent(k.parent, pre, table, &mut probes);
     let probe = Key { parent: mapped_parent, ..k.clone() };
-    if table.map_traced(probe.clone()).1.is_some() {
+    if table.map_traced(probe).1.is_some() {
         return true;
     }
     let k_id = k.id();
-    let probe_id = probe.id();
     let under = |mut p: Parent| -> bool {
         for _ in 0..PARENT_LIMIT {
             let Parent::Unit(id) = p else { return false };
-            if id == k_id || id == probe_id {
+            if id == k_id {
                 return true;
             }
-            let Some(pk) = post.keys.get(&id).or_else(|| pre.keys.get(&id)) else {
+            let Some(pk) = post.keys.get(&id) else {
                 return false;
             };
             p = pk.parent;
@@ -704,12 +705,11 @@ fn namespace_matched_by_rule(
         false
     };
     target_parents.iter().copied().any(under)
-        || table.rules().iter().any(|r| under(r.parent) || under(r.to_parent))
 }
 
 /// Checks every `existing` namespace recorded so far against `table`,
 /// returning `Refused` at the earliest offending line if a `relocate`
-/// line's rule matches it or lies under it.
+/// line's rule matches it or targets a parent under it.
 fn check_existing_namespaces(
     existing_ns: &[(u64, String, Key)],
     pre: &Index<'_>,
@@ -723,7 +723,7 @@ fn check_existing_namespaces(
                 *n,
                 ErrorKind::Refused,
                 format!(
-                    "namespace `{text}` is matched by or encloses a `relocate` rule and cannot be listed whole in `existing`"
+                    "namespace `{text}` is matched by a `relocate` rule or encloses a rule's target and cannot be listed whole in `existing`"
                 ),
             ));
         }
@@ -855,19 +855,37 @@ fn resolve_existing(
         ));
     }
     if k.kind != KeyKind::Namespace {
-        let non_ns_parent = match k.parent {
-            Parent::Unit(pid) => pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace),
-            Parent::Root | Parent::CLinkage | Parent::Builtin => false,
-        };
-        if non_ns_parent || k.kind == KeyKind::Field {
-            return Err(error(
-                n,
-                ErrorKind::Refused,
-                format!(
-                    "`{}` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead",
-                    e.text
-                ),
-            ));
+        match k.parent {
+            Parent::Unit(pid) => {
+                if pre.keys.get(&pid).is_some_and(|pk| pk.kind != KeyKind::Namespace) {
+                    return Err(error(
+                        n,
+                        ErrorKind::Refused,
+                        format!(
+                            "`{}` is not a direct member of a namespace (it follows its enclosing entity's key): list the enclosing namespace member in `existing` instead",
+                            e.text
+                        ),
+                    ));
+                }
+            }
+            Parent::Root | Parent::CLinkage | Parent::Builtin => {
+                let why = match k.parent {
+                    Parent::Root => "is at global scope (not in a namespace)",
+                    Parent::CLinkage => {
+                        "has C language linkage (its key's parent is C linkage, not a namespace)"
+                    }
+                    Parent::Builtin => "is a builtin (not in a namespace)",
+                    Parent::Unit(_) => unreachable!(),
+                };
+                return Err(error(
+                    n,
+                    ErrorKind::Refused,
+                    format!(
+                        "`{}` {why}: it is never mapped by a namespace rule and cannot be listed in `existing`",
+                        e.text
+                    ),
+                ));
+            }
         }
     }
     if k.kind == KeyKind::Namespace {
@@ -899,8 +917,8 @@ fn build_table(rules: &[Rule], n: u64) -> Result<RuleTable, LineError> {
 
 /// Final `existing` checks after all `relocate` lines have been read:
 /// at least one namespace rule must exist (unless a namespace `relocate`
-/// line itself failed earlier), and no `relocate` rule may match or lie
-/// under a listed namespace.
+/// line itself failed earlier), and no `relocate` rule may match or target
+/// a parent under a listed namespace.
 fn finish_existing(
     existing: &ExistingState,
     pre: &Index<'_>,
