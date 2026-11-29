@@ -1,9 +1,14 @@
 //! `slip_kiln::ParseOptions::written` changes nothing the digest reads
-//! (work package WP-067, fix round 1; `spec/model.md` §8.4): over a unit
-//! with standard headers, macros, templates, default arguments and an
-//! inheriting constructor, the declaration arena, the shard and the
-//! `slip_digest::digest` output are the same with the written-reference
-//! and declaration-extent tables recorded and without them.
+//! but the ledger's cause (work package WP-067, fix round 1;
+//! `spec/model.md` §8.4; WP-156 fix round 3, L0): over a unit with
+//! standard headers, macros, templates, default arguments and an
+//! inheriting constructor, the declaration arena and the shard are the
+//! same with the written-reference and declaration-extent tables recorded
+//! and without them, and the `slip_digest::digest` output without them
+//! differs from the output with them in operand units alone: the site-9
+//! entries of the ledger are written with the table (WP-156 fix round 3,
+//! L5), and without it the operand unit of `<order>` is indeterminate
+//! with `kiln/written-refs-not-recorded`.
 //!
 //! The parse is the production one (`parse_observer_with`), in a tree
 //! under the work root (`common::work_root()`); `slip_kiln`'s own test of this
@@ -35,7 +40,7 @@ v.push_back(\"x\"); Der d(1); return M(b.t); }
 ";
 
 #[test]
-fn wp067_written_changes_no_digest() {
+fn wp067_written_changes_only_the_ledger_cause() {
     let dir = common::work_root().join("written-on-off");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -94,8 +99,75 @@ fn wp067_written_changes_no_digest() {
     assert!(off_decls > 10_000, "the standard headers were parsed: {off_decls}");
     assert_eq!(on_decls, off_decls, "the declaration arena");
     assert_eq!(on_shard.to_bytes(), off_shard.to_bytes(), "the shard");
-    assert!(on_digest == off_digest, "the digest output differs");
+    // Every unit that is no operand unit is the same with and without the
+    // table, but the units the site-9 entries' references demand (L5: a
+    // written name's entity has its unit), which only the table adds.
+    let (on_plain, off_plain) = (plain(&on_digest), plain(&off_digest));
+    let name = |k: [u8; 32]| {
+        on_digest.names.iter().find(|(n, _)| n.0 == k).map_or_else(String::new, |(_, s)| s.clone())
+    };
+    let lost: Vec<_> = off_plain.iter().filter(|u| !on_plain.contains(u)).collect();
+    assert!(lost.is_empty(), "every unit without the table is the same with it: {lost:?}");
+    // WP-156 fix round 4 (ruling 1): the satisfaction of `assignable_from`
+    // for `std::vector<bool>`'s iterators has its own rows (Kiln §18.9),
+    // site-9 entries of the concept's operand unit, which name the
+    // implicit assignment operators.
+    let mut added: Vec<String> =
+        on_plain.iter().filter(|u| !off_plain.contains(u)).map(|u| name(u.0)).collect();
+    added.sort();
+    assert_eq!(
+        added,
+        [
+            "__builtin_va_list",
+            "std::_Bit_const_iterator::operator=(const std::_Bit_const_iterator &)",
+            "std::_Bit_const_iterator::operator=(const std::_Bit_const_iterator &)::<exception_spec>",
+            "std::_Bit_const_iterator::operator=(std::_Bit_const_iterator &&)",
+            "std::_Bit_const_iterator::operator=(std::_Bit_const_iterator &&)::<exception_spec>",
+            "std::_Bit_iterator::operator=(const std::_Bit_iterator &)",
+            "std::_Bit_iterator::operator=(const std::_Bit_iterator &)::<exception_spec>",
+            "std::_Bit_iterator::operator=(std::_Bit_iterator &&)",
+            "std::_Bit_iterator::operator=(std::_Bit_iterator &&)::<exception_spec>",
+        ],
+        "the units only a site-9 entry demands"
+    );
+    let order: Vec<_> =
+        off_digest.names.iter().filter(|(_, s)| s == "<order>::<operands>").collect();
+    assert_eq!(order.len(), 1, "the operand unit of `<order>` without the table");
+    let not_recorded = slip_digest::Cause::Unsupported("kiln/written-refs-not-recorded");
+    assert!(
+        off_digest.causes.iter().any(|(k, c)| *k == order[0].0 && *c == not_recorded),
+        "the ledger's cause: {:?}",
+        off_digest.causes
+    );
+    assert!(on_digest.causes.iter().all(|(_, c)| *c != not_recorded), "{:?}", on_digest.causes);
+    assert!(
+        on_digest
+            .names
+            .iter()
+            .filter(|(_, s)| !s.ends_with("::<operands>") && !added.contains(s))
+            .all(|n| off_digest.names.contains(n)),
+        "the names"
+    );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The (key, digest) of every unit of `o` that is no operand unit. The
+/// operand units: with the table, the ledger's site-9 entries (WP-156
+/// fix round 3, L5); without it, none of those, and the operand unit of
+/// `<order>` with the ledger's cause (L0).
+fn plain(o: &slip_digest::Output) -> Vec<([u8; 32], [u8; 32])> {
+    let operands =
+        |k: [u8; 32]| o.names.iter().any(|(n, s)| n.0 == k && s.ends_with("::<operands>"));
+    let mut v: Vec<([u8; 32], [u8; 32])> = o
+        .digests
+        .groups
+        .iter()
+        .flat_map(|g| g.units.iter().flatten())
+        .map(|u| (u.key.0, u.digest.0))
+        .filter(|u| !operands(u.0))
+        .collect();
+    v.sort_unstable();
+    v
 }
 
 // spec/harness.md §11.5: this crate's work directories follow the rule.

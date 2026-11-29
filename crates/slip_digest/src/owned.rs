@@ -383,12 +383,13 @@ impl Walk<'_> {
     /// Whether non-namespace entity `e` of key kind `kind` is program-wide
     /// (WP-144 amendment 1, shared with `own_lists.rs` `candidate` less
     /// its deduction-guide clause): not a namespace, not repeatable, not a
-    /// part (`resolved`/`default_argument`), not internal linkage, not in
+    /// part (`resolved`/`default_argument`) or an operand unit (WP-156),
+    /// not internal linkage, not in
     /// or under an unnamed namespace.
     pub(crate) fn is_program_wide(&self, e: DeclId, kind: KeyKind) -> bool {
         if kind == KeyKind::Namespace
             || crate::units::repeatable(kind)
-            || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument)
+            || matches!(kind, KeyKind::Resolved | KeyKind::DefaultArgument | KeyKind::Operands)
         {
             return false;
         }

@@ -229,6 +229,7 @@ mod local;
 pub mod map;
 mod names;
 mod ns_refs;
+mod operands;
 mod order;
 mod other;
 mod own_lists;
