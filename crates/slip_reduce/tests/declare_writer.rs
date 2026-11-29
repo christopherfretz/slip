@@ -241,7 +241,7 @@ fn fold_with(b: &Built, extra: Vec<Reason>) -> FoldOutput {
 fn body(text: &str) -> String {
     let mut lines = text.lines();
     assert!(lines.next().unwrap().starts_with("# slip declare lines of the migration basis "));
-    lines.map(|l| format!("{l}\n")).collect()
+    lines.flat_map(|l| [l, "\n"]).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -462,9 +462,10 @@ fn declared_as_dependency_everywhere_is_none() {
     assert_eq!(body(&lines.text), "relocate legacy => :: acme\n");
     assert_eq!(lines.declared_as(EntityRef::Key(dk)), None);
     assert_eq!(lines.declared_as(EntityRef::Key(d(99))), None);
-    let legacy = match slip_model::migrate::namespace_parent(&[b"legacy".to_vec()]) {
-        slip_model::keys::Parent::Unit(id) => id,
-        _ => unreachable!(),
+    let slip_model::keys::Parent::Unit(legacy) =
+        slip_model::migrate::namespace_parent(&[b"legacy".to_vec()])
+    else {
+        unreachable!()
     };
     assert_eq!(
         lines.declared_as(EntityRef::Key(legacy)).unwrap().declaration,
@@ -575,7 +576,8 @@ fn part_and_names_mismatch_refused() {
         ],
         ..FileFacts::default()
     };
-    let b = build(&[&[one.clone()], &[one]]);
+    let row = std::slice::from_ref(&one);
+    let b = build(&[row, row]);
     let out = fold_with(&b, vec![Reason { keys: vec![k], reason: StayReason::S3Policy }]);
     let names = entity_names(&b.shards, &b.store).unwrap();
 

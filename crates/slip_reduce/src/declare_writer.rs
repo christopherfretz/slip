@@ -794,11 +794,10 @@ pub fn write(
         .and_then(|d| d.with_existing(basis.residents.existing.clone(), existing_local))
         .map_err(|e| WriteError::Declared(e.to_string()))?
         .with_files(Some(files.clone()));
-    declared.validate().map_err(|e| WriteError::Declared(e.to_string()))?;
+    declared.validate().map_err(|e| WriteError::Declared(e.clone()))?;
 
-    let from_key = match namespace_parent(&rule.from) {
-        slip_model::keys::Parent::Unit(id) => id,
-        _ => unreachable!("a non-empty path names a namespace"),
+    let slip_model::keys::Parent::Unit(from_key) = namespace_parent(&rule.from) else {
+        unreachable!("a non-empty path names a namespace")
     };
     let mut text = String::new();
     for l in &lines {

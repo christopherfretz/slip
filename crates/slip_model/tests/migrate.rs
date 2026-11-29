@@ -259,7 +259,6 @@ fn fact_blob_round_trip_and_unknown_future_kind_admitted() {
     assert_eq!(back.row(8), Some(future.payload.as_slice()));
 }
 
-#[allow(clippy::too_many_lines, reason = "one guard per reader rule, listed together")]
 /// WP-197 (D0): fact kind 7 round-trips, and its keys must be dependency entries of
 /// the same blob's kind 1 row, in the same list.
 #[test]
@@ -322,6 +321,7 @@ fn only_by_inclusion_fact_round_trip_and_guards() {
     bad(OnlyByInclusionFact { entities: vec![d(1)], local: vec![] }, false);
 }
 
+#[allow(clippy::too_many_lines, reason = "one guard per reader rule, listed together")]
 #[test]
 fn fact_blob_and_payload_reader_guards() {
     // Unsupported format version.

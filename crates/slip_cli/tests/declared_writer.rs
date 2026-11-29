@@ -25,7 +25,6 @@ use slip_digest::{ReadOnly, ReadOnlyFiles};
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, Task};
 use slip_kiln::ParseOptions;
-use slip_kiln::kiln::source::FileId;
 use slip_model::declared::Declared;
 use slip_model::formats::content_id;
 use slip_model::keys::RuleTable;
@@ -174,9 +173,8 @@ impl Run {
                 opts.pp_record = true;
                 opts.written = true;
                 slip_kiln::parse_observer_with(&obs, Phase::Map, 1, opts, |unit| {
-                    let subject_path = |f: FileId| -> Vec<u8> {
-                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-                    };
+                    let subject_path =
+                        |f| -> Vec<u8> { unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec) };
                     extract_facts(unit, &r, &own, &subject_path)
                 })
             })
@@ -429,7 +427,7 @@ impl Run {
 fn body(text: &str) -> String {
     let mut lines = text.lines();
     assert!(lines.next().unwrap().starts_with("# slip declare lines of the migration basis "));
-    lines.map(|l| format!("{l}\n")).collect()
+    lines.flat_map(|l| [l, "\n"]).collect()
 }
 
 /// `lines.declared` with `kept` replaced.
@@ -841,11 +839,15 @@ fn one_file(name: &str, pre: &str, post: &str, policy: &str, pins: &[&str]) -> V
 
 const VERIFIED: &str = "run: Verified stale 0 unused 0";
 
+/// A name variant: its label, pre and post sources, policy, pins and the
+/// body of the lines it writes.
+type NameCase<'a> = (&'a str, &'a str, &'a str, &'a str, &'a [&'a str], &'a str);
+
 #[test]
 fn variant_names_operators_udl_template_ids_anonymous() {
     // Names that need care in the text: operators, a literal operator, a
     // template id, an unnamed namespace, a function template's name.
-    let cases: &[(&str, &str, &str, &str, &[&str], &str)] = &[
+    let cases: &[NameCase] = &[
         (
             "operator",
             "namespace legacy { struct S {}; bool operator==(const S &, const S &); struct Mv {}; }\n",
@@ -1034,31 +1036,32 @@ fn variant_resident_collides_with_mover_in_one_view() {
     // collide only in a program that sees both (S5, given by the test). Not
     // pinned, the writer refuses; pinned (S5's consequence), both are listed
     // and the run verifies.
-    let a = "namespace acme { struct W { int a; }; }\nint ua() { return sizeof(acme::W); }\n";
-    let b = "namespace legacy { struct W { int b; }; }\nint ub() { return sizeof(legacy::W); }\n";
+    let src_a = "namespace acme { struct W { int a; }; }\nint ua() { return sizeof(acme::W); }\n";
+    let src_b =
+        "namespace legacy { struct W { int b; }; }\nint ub() { return sizeof(legacy::W); }\n";
     let b_post_moved =
         "namespace acme { struct W { int b; }; }\nint ub() { return sizeof(acme::W); }\n";
     let run = Run::new(
         "resident-collides-one-view",
-        &[("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", src_a), ("b.cpp", src_b)],
         &[("b.cpp", b_post_moved)],
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let (m, r) = (run.key("legacy::W"), run.key("acme::W"));
-    let c = [slip_reduce::declare_writer::Collision { mover: m, resident: r }];
+    let col = [slip_reduce::declare_writer::Collision { mover: m, resident: r }];
     let out = run.fold_with("");
-    let err = run.lines(&out, Collisions::Checked(&c)).unwrap_err();
+    let err = run.lines(&out, Collisions::Checked(&col)).unwrap_err();
     assert_eq!(err, WriteError::ResidentCollidesWithMover { mover: m, resident: r });
 
-    let b_post_kept = b;
+    let b_post_kept = src_b;
     let run = Run::new(
         "resident-collides-one-view-pinned",
-        &[("a.cpp", a), ("b.cpp", b)],
+        &[("a.cpp", src_a), ("b.cpp", src_b)],
         &[("b.cpp", b_post_kept)],
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let out = run.fold_opts("", vec![m], Vec::new());
-    let lines = run.lines(&out, Collisions::Checked(&c)).unwrap();
+    let lines = run.lines(&out, Collisions::Checked(&col)).unwrap();
     assert_eq!(lines.declared, run.read_back(&lines.text).unwrap());
     assert_eq!(body(&lines.text), "relocate legacy => :: acme\nkept legacy::W\nexisting acme::W\n");
     let (summary, verdict) = run.verify(&lines.declared);
