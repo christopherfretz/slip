@@ -312,6 +312,7 @@ fn wp172_item10_wp144_static_twin_is_verified() {
 /// `acme::newlib` becomes ONE whole entry (covering `acme::newlib::sub` too),
 /// while `acme::detail` gets per-member entries because `legacy::detail` exists
 /// in owned code (W3). Also exercises `members acme::newlib` amendment (item 10.6).
+#[allow(clippy::too_many_lines, reason = "end-to-end parse, declare, and verify test")]
 #[test]
 fn wp172_item10_shared_detail_beside_newlib_and_members_amendment() {
     let fx = Fixture::new("shared-newlib");
@@ -395,7 +396,7 @@ fn wp172_item10_shared_detail_beside_newlib_and_members_amendment() {
         fx.write("decl_m.txt", "relocate legacy => :: acme\nenumerate\nmembers acme::newlib\n");
     let decl_m = fx.path("out_m.decl");
     let review_m = fx.path("review_m.txt");
-    let dec_m = fx.slip(&[
+    let run_m = fx.slip(&[
         "declare",
         "--plan",
         &plan_id.to_string(),
@@ -414,7 +415,7 @@ fn wp172_item10_shared_detail_beside_newlib_and_members_amendment() {
         "--store",
         s(&store),
     ]);
-    assert_code(&dec_m, 0, "declare members");
+    assert_code(&run_m, 0, "declare members");
     let rev_m = std::fs::read_to_string(&review_m).unwrap();
     assert!(!rev_m.contains("acme::newlib 1 2"), "{rev_m}");
     assert!(rev_m.contains("acme::newlib::nx()"), "{rev_m}");
@@ -440,10 +441,10 @@ fn wp172_item10_shared_detail_beside_newlib_and_members_amendment() {
 /// built by fields where the source tree has NO `legacy` anywhere, and through
 /// `slip declare`), BOTH default and `--members-only`, verified with zero unused
 /// existing entries in section 34 (`existing_use`).
-/// Also sweeps adversarial C++ constructs: `#include` + macro expansion, templates
-/// + instantiated hidden friends, unnamed & inline namespaces, nested namespaces,
-/// `static`, `const`, `using`, `static_assert`, read-only dependency, and rebuilt
-/// generated header.
+/// Also sweeps adversarial C++ constructs: `#include` and macro expansion,
+/// templates and instantiated hidden friends, unnamed and inline namespaces,
+/// nested namespaces, `static`, `const`, `using`, `static_assert`, read-only
+/// dependency, and rebuilt generated header.
 #[allow(clippy::too_many_lines, reason = "comprehensive null-move + adversarial C++ sweep")]
 #[test]
 fn wp172_item10_null_move_and_adversarial_cpp_variants() {
@@ -632,8 +633,10 @@ fn wp172_item10_null_move_and_adversarial_cpp_variants() {
 /// - `slip parse --owned -j 1` vs `-j 8`
 /// - plan observers in normal order vs reversed order
 /// - `slip declare -j 1` vs `-j 8`
-/// AND verifies that BOTH observers verify (`Verified`)!
-/// (Kills mutation "the union taken from the first observer that names a file"!)
+///
+/// Verifies that both observers verify (`Verified`). Kills mutation "the union
+/// taken from the first observer that names a file".
+#[allow(clippy::too_many_lines, reason = "multi-combo v>1 determinism test")]
 #[test]
 fn wp172_item10_v_gt_1_and_determinism() {
     let fx = Fixture::new("determinism");
@@ -785,12 +788,12 @@ fn wp172_item10_v_gt_1_and_determinism() {
 
     let (d_j1, r_j1) = run_combo("fwd_j1_j1", &db_fwd, "1", "1");
     let (d_j8, r_j8) = run_combo("fwd_j8_j8", &db_fwd, "8", "8");
-    let (d_rev, r_rev) = run_combo("rev_j1_j8", &db_rev, "1", "8");
+    let (decl_rev, rev_body) = run_combo("rev_j1_j8", &db_rev, "1", "8");
 
     assert_eq!(d_j1, d_j8, "DECL differed between -j1 and -j8");
-    assert_eq!(d_j1, d_rev, "DECL differed with reversed observer order");
+    assert_eq!(d_j1, decl_rev, "DECL differed with reversed observer order");
     assert_eq!(r_j1, r_j8, "review body differed between -j1 and -j8");
-    assert_eq!(r_j1, r_rev, "review body differed with reversed observer order");
+    assert_eq!(r_j1, rev_body, "review body differed with reversed observer order");
 
     // Also test same store with `slip declare -j 1` vs `-j 8`: even the `source`
     // line of `--existing-list` is 100% byte-for-byte identical!
@@ -1153,8 +1156,8 @@ fn wp172_item10_every_input_error_writes_nothing() {
     assert_nothing_written(&st_sch, &out_sc, &rev_sc);
 
     // 5e. Corrupt map shard bytes on disk -> status 3, nothing written!
-    let (st_sh, pid, pl) = make_owned_store("corrupt_shard");
-    let st = Store::open(&st_sh, Access::Shared).unwrap();
+    let (st_corrupt, pid, pl) = make_owned_store("corrupt_shard");
+    let st = Store::open(&st_corrupt, Access::Shared).unwrap();
     let obs_b = &pl.observers[1];
     std::fs::write(st.shard_path(&pid, Phase::Map, 0, &obs_b.id), b"corrupt shard").unwrap();
     let out_cs = fx.path("cs.decl");
@@ -1172,10 +1175,10 @@ fn wp172_item10_every_input_error_writes_nothing() {
         "--owned",
         s(&src),
         "--store",
-        s(&st_sh),
+        s(&st_corrupt),
     ]);
     assert_code(&r, 3, "corrupt shard");
-    assert_nothing_written(&st_sh, &out_cs, &rev_cs);
+    assert_nothing_written(&st_corrupt, &out_cs, &rev_cs);
 }
 
 /// WP-172 item 10.5: Staleness guard (`<store>/existing/<declared id>`).
@@ -1186,6 +1189,7 @@ fn wp172_item10_every_input_error_writes_nothing() {
 /// - Re-run `slip declare` -> `slip verify`: OK (status 0).
 /// - Hand-written `DECL` (no record in `existing/`) -> `slip verify`: OK even
 ///   after another `slip parse`.
+#[allow(clippy::too_many_lines, reason = "end-to-end staleness guard lifecycle test")]
 #[test]
 fn wp172_item10_staleness_guard() {
     let fx = Fixture::new("stale");
@@ -1399,6 +1403,7 @@ fn wp172_item10_staleness_guard() {
 
 /// WP-172 item 10.6: Amendments (`unlisted`, `members`, `existing` normal form,
 /// `created`/`kept` threaded after enumeration, and skipped non-ok/unparsed shards).
+#[allow(clippy::too_many_lines, reason = "end-to-end amendments and full-plan selection test")]
 #[test]
 fn wp172_item10_amendments_unlisted_and_skipped_shards() {
     let fx = Fixture::new("amend");
@@ -1643,6 +1648,7 @@ fn wp172_item10_amendments_unlisted_and_skipped_shards() {
 /// fail `slip declare` closed (status 3) and write NOTHING.
 #[test]
 fn wp172_item10_incomplete_owned_lists_fail_closed() {
+    type IncompleteCase<'a> = (&'a str, &'a [(&'a str, u64)], &'a str);
     let fx = Fixture::new("incomplete_owned");
     fx.write(
         "src/a.cpp",
@@ -1652,18 +1658,18 @@ fn wp172_item10_incomplete_owned_lists_fail_closed() {
     let src = fx.path("src");
     let text = fx.write("decl.txt", "relocate legacy => :: acme\nenumerate\n");
 
-    let cases: &[(&str, Vec<(&str, u64)>, &str)] = &[
+    let cases: &[IncompleteCase<'_>] = &[
         (
             "incomplete_cause",
-            vec![
+            &[
                 ("map.owned.incomplete", 1),
                 ("map.owned.cause.unaccounted.owned.missing_inclusions", 1),
                 ("map.owned.cause.unaccounted.owned.skipped_group", 1),
             ],
             "owned.missing_inclusions",
         ),
-        ("unkeyed_only", vec![("map.owned.unkeyed", 1)], "1 unkeyed"),
-        ("incomplete_flag_only", vec![("map.owned.incomplete", 1)], "incomplete"),
+        ("unkeyed_only", &[("map.owned.unkeyed", 1)], "1 unkeyed"),
+        ("incomplete_flag_only", &[("map.owned.incomplete", 1)], "incomplete"),
     ];
 
     for (tag, extra_counters, want_substr) in cases {
@@ -1678,7 +1684,7 @@ fn wp172_item10_incomplete_owned_lists_fail_closed() {
         let mut sh =
             Shard::from_bytes(&st.read_shard(&plan_id, Phase::Map, 0, &obs.id).unwrap().unwrap())
                 .unwrap();
-        for &(name, value) in extra_counters {
+        for &(name, value) in *extra_counters {
             if let Some(c) = sh.counters.iter_mut().find(|c| c.name == name) {
                 c.value = value;
             } else {

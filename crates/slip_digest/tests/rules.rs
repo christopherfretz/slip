@@ -2614,6 +2614,7 @@ fn enumerate_pre_lists(
 
 /// Coverage comparison between hand-written `existing.txt` and generated
 /// enumeration over the pre-image's owned lists (WP-172 item 9).
+#[allow(clippy::too_many_lines, reason = "compares wide, local, and whole-space coverage")]
 fn compare_existing_coverage(
     lists: &[slip_model::owned_lists::OwnedList],
     hand_ex: &[slip_model::Digest],
@@ -2688,7 +2689,7 @@ fn compare_existing_coverage(
             .iter()
             .chain(plain_recs.iter())
             .find(|r| r.id == k)
-            .map_or_else(|| format!("{}", &k.to_string()[..16]), |r| r.name.clone())
+            .map_or_else(|| k.to_string()[..16].to_owned(), |r| r.name.clone())
     };
 
     let mut diffs = Vec::new();

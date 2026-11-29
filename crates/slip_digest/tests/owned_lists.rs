@@ -139,6 +139,7 @@ fn format_lists(lists: &[OwnedList], unkeyed: u64) -> String {
     if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) }
 }
 
+#[allow(clippy::too_many_lines, reason = "runs and compares plain and owned-lists walks")]
 fn run_case(dir: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, &mut files);

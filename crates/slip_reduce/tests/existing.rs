@@ -73,6 +73,7 @@ fn run_enum(lists: &[(Digest, OwnedList)], rules: &RuleTable, amend: &Amend<'_>)
 
 /// W1..W6, deep namespace chains, shared vs born-new namespaces, unnamed
 /// namespaces, `plain` spaces, and `covered` dropping.
+#[allow(clippy::too_many_lines, reason = "sweeps W1-W6 and every Space state")]
 #[test]
 fn wp172_item7_states_and_w1_to_w6() {
     let legacy = ns(Parent::Root, "legacy");
@@ -171,7 +172,7 @@ fn wp172_item7_states_and_w1_to_w6() {
     // - `acme::newlib`: Whole (nested `sub` is Covered -> dropped!)
     // - `acme::unopened`: Members (W1: opened == false) -> k_unopened_u
     // - `acme::(anonymous)`: Members (W1: anonymous) -> (k_anon_a, /src/a.cpp)
-    let res = run_enum(&[l1.clone()], &rules, &Amend::default());
+    let res = run_enum(std::slice::from_ref(&l1), &rules, &Amend::default());
 
     let mut want_existing =
         vec![k_acme_x, k_detail_d, acme_detail_impl.id(), acme_newlib.id(), k_unopened_u];
@@ -205,7 +206,7 @@ fn wp172_item7_states_and_w1_to_w6() {
     // W5 (`members` on `acme::newlib`): expands `acme::newlib` to `k_newlib_n`,
     // while its child `acme::newlib::sub` becomes Whole on its own!
     let res_m = run_enum(
-        &[l1.clone()],
+        std::slice::from_ref(&l1),
         &rules,
         &Amend { members: &[acme_newlib.id()], ..Amend::default() },
     );
@@ -278,7 +279,7 @@ fn wp172_item7_w4_and_produced_key_exclusion() {
     let rules_leave =
         RuleTable::new(vec![relocate_ns(Parent::Root, "legacy", Parent::Root, "acme"), r_leave])
             .unwrap();
-    let res_a = run_enum(&[list.clone()], &rules_leave, &Amend::default());
+    let res_a = run_enum(std::slice::from_ref(&list), &rules_leave, &Amend::default());
     let mut want_a = vec![acme_clean.id(), k_stay.id()];
     want_a.sort();
     assert_eq!(res_a.existing, want_a);
@@ -317,7 +318,7 @@ fn wp172_item7_unlisted_climbing_and_review() {
     let k_x = fn_key(&acme, "x", 1).id();
     let k_y = fn_key(&acme, "y", 2).id();
     let k_deep = fn_key(&acme_sub_deep, "d", 3).id();
-    let k_keep = fn_key(&acme_keep, "k", 4).id();
+    let k_stay = fn_key(&acme_keep, "k", 4).id();
 
     let list = make_list(
         "/src/a.cpp",
@@ -338,7 +339,7 @@ fn wp172_item7_unlisted_climbing_and_review() {
             Space {
                 space: acme_keep.clone(),
                 opened: true,
-                wide: vec![entry(k_keep, 4, 1, "acme::keep::k()")],
+                wide: vec![entry(k_stay, 4, 1, "acme::keep::k()")],
                 local: vec![],
             },
         ],
@@ -350,7 +351,7 @@ fn wp172_item7_unlisted_climbing_and_review() {
     // Unlisting `acme::sub` climbs to `acme::sub::deep` (suppresses `k_deep`),
     // and unlisting `k_x` drops `k_x`; `k_y` and `acme::keep` remain.
     let res = run_enum(
-        &[list.clone()],
+        std::slice::from_ref(&list),
         &rules,
         &Amend { unlisted: &[acme_sub.id(), k_x], ..Amend::default() },
     );
@@ -430,6 +431,7 @@ fn wp172_item7_given_normal_form() {
 /// divergence, plus same wide entity declared in two files, plus same key as
 /// wide in one observer and local in another): order-independent across all
 /// permutations and split/merge partitions.
+#[allow(clippy::too_many_lines, reason = "tests all 6 permutations of a 3-blob v>1 union")]
 #[test]
 fn wp172_item7_v_gt_1_union_and_order_independence() {
     let acme = ns(Parent::Root, "acme");

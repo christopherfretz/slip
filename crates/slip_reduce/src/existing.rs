@@ -391,9 +391,9 @@ impl Spaces {
             };
             let probe = Key { parent: mapped_parent, ..info.key.clone() };
             let (mapped_key, matched_rule) = rules.map_traced(probe);
-            let mid = mapped_key.id();
-            m_id.insert(sid, mid);
-            moved.insert(sid, mid != sid);
+            let mapped_id = mapped_key.id();
+            m_id.insert(sid, mapped_id);
+            moved.insert(sid, mapped_id != sid);
             matched.insert(sid, matched_rule.is_some());
         }
 
@@ -837,9 +837,8 @@ impl Decided {
 
         // 4. Union with hand-written `existing` lines, in normal form.
         for &k in &self.given_sorted {
-            match self.states.get(&k) {
-                Some(State::Whole | State::Covered) => continue,
-                _ => {}
+            if matches!(self.states.get(&k), Some(State::Whole | State::Covered)) {
+                continue;
             }
             if merged.covered_given.contains(&k) {
                 continue;
