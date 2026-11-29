@@ -152,6 +152,17 @@ impl Walk<'_> {
 
     /// `ref*sorted`: sorted by encoded bytes, duplicates removed.
     pub(crate) fn write_refs_sorted(&mut self, s: &mut Stream, ds: &[DeclId]) {
+        let _ = self.write_refs_sorted_encoded(s, ds);
+    }
+
+    /// `ref*sorted`, returning the deduplicated, sorted encoded `ref` byte
+    /// vectors (used by relaxed set sites so `SetElem.ref_bytes` is taken from
+    /// the walk's own encoding rather than from a predicate; WP-187 N-a).
+    pub(crate) fn write_refs_sorted_encoded(
+        &mut self,
+        s: &mut Stream,
+        ds: &[DeclId],
+    ) -> Vec<Vec<u8>> {
         let mut encoded: Vec<Vec<u8>> = Vec::with_capacity(ds.len());
         for &d in ds {
             let mut one = Stream::new();
@@ -165,5 +176,6 @@ impl Walk<'_> {
         for e in &encoded {
             s.raw(e);
         }
+        encoded
     }
 }

@@ -1900,16 +1900,27 @@ same candidates and of the exact same kinds, and equal `sel`:
      own stream), so it emits no site byte; the outer `stream'` sees only its
      fixed-size digest or strict bytes.
    - **Same-stream states determined by grammar position.** `spelling_off`,
-     `profile` (`unit.expr.profile.is_some()`), and `numbering`
-     (`local::numbering_mode`) can suppress site bytes while writing into the
-     same stream. This is sound because each of these states is uniquely
-     determined by grammar position in the stream: `spelling_off` and `profile`
-     are entered and exited only at fixed, tagged profile-expression productions
-     (`expr_dep::profile_expr`), so the decoder knows from enclosing grammar
-     position alone that strict bytes with no site byte appear throughout that
-     sub-production; and `numbering` runs only during the `local::number_all`
-     pre-pass (before any kept unit stream is opened), never inside a kept unit
-     stream. Hence at every byte offset of `stream'` the decoder knows
+     `profile` (`unit.expr.profile.is_some()`), `detached`
+     (`unit.local.detached`), and `numbering` (`local::numbering_mode`) can
+     suppress site bytes while writing into the same stream. This is sound
+     because each of these states is uniquely determined by grammar position in
+     the stream:
+     - `spelling_off` is raised and lowered only around fixed, grammar-determined
+       canonical sub-productions: canonical profile expressions and
+       requires-clauses (`expr_dep::profile_expr`, `expr_dep.rs:442`, `:475`),
+       canonical nested-name-specifiers (`Walk::write_written_nns`,
+       `types.rs:748`), canonical template argument lists (`Walk::write_args`,
+       `types.rs:829`), template-parameter default canonical writes
+       (`templ::decl_maps`, `templ.rs:609`), and own-spelling profile writes
+       (`own_spelling.rs:864`, `:887`, which also write into fresh streams);
+     - `profile` is entered and exited only at `expr_dep::profile_expr`;
+     - `detached` (`local::detached`) is entered and exited only when walking
+       dependent expressions inside types (`Walk::write_type_expr`,
+       `types.rs:929`, `:931`, which also runs under `type_nesting > 0` in a
+       type stream);
+     - `numbering` runs only during the `local::number_all` pre-pass (before
+       any kept unit stream is opened), never inside a kept unit stream.
+     Hence at every byte offset of `stream'` the decoder knows
      deterministically whether a candidate carries a site byte or raw strict
      bytes.
 9. **Conclusion and strict-equality corollary.** By structural induction over

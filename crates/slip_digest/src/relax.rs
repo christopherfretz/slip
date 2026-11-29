@@ -199,6 +199,10 @@ pub struct Candidate<'a> {
     /// The exact strict payload bytes that follow byte `0` (or that byte `1`/`2`
     /// replace).
     pub strict_payload: &'a [u8],
+    /// For set candidates: the deduplicated, sorted `write_ref` byte encodings
+    /// produced by `Walk::write_refs_sorted_encoded` (empty for `StringLiteral`
+    /// and empty sets; WP-187 N-a).
+    pub encoded_refs: &'a [Vec<u8>],
     pub ast: &'a Ast,
     pub sm: &'a SourceManager,
     pub pp_record: Option<&'a PpRecord>,
@@ -211,9 +215,22 @@ impl std::fmt::Debug for Candidate<'_> {
             .field("expr", &self.expr)
             .field("decayed", &self.decayed)
             .field("strict_payload_len", &self.strict_payload.len())
+            .field("encoded_refs_len", &self.encoded_refs.len())
             .field("pp_record", &self.pp_record.is_some())
             .finish_non_exhaustive()
     }
+}
+
+/// Per-element metadata supplied by a set-site predicate, parallel to
+/// [`Candidate::encoded_refs`] (`m4-trusted-base-gaps.md` §3.1; WP-187 N-a).
+///
+/// The walk takes each element's `ref_bytes` directly from `write_refs_sorted`
+/// rather than from the predicate, so no predicate can re-split the payload
+/// bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SetElemMeta {
+    pub key: Option<Digest>,
+    pub scoped: u64,
 }
 
 /// Per-set-site data returned by a site predicate.
@@ -222,7 +239,10 @@ pub struct SetSiteData {
     pub keep: bool,
     pub rows: u64,
     pub hider: bool,
-    pub elems: Vec<SetElem>,
+    /// Per-element `(key, scoped)` metadata, parallel to
+    /// [`Candidate::encoded_refs`]. Must match `encoded_refs.len()` (else the
+    /// candidate fails closed as `NotAdmitted`).
+    pub elem_meta: Vec<SetElemMeta>,
     /// Encoded selection rows for `sel` (§3.2); sorted and deduplicated when
     /// building `sel`.
     pub sel_rows: Vec<Vec<u8>>,
@@ -586,6 +606,7 @@ impl Walk<'_> {
         expr: ExprId,
         decayed: bool,
         strict_payload: &[u8],
+        encoded_refs: &[Vec<u8>],
     ) -> SiteDecision {
         let Some(state) = &mut self.relax else {
             return SiteDecision::NotSite;
@@ -617,6 +638,7 @@ impl Walk<'_> {
             expr,
             decayed,
             strict_payload,
+            encoded_refs,
             ast: self.ast,
             sm: self.sm,
             pp_record: state.config.tables.pp_record,
@@ -624,9 +646,13 @@ impl Walk<'_> {
         let decision = pred(&cand);
         match decision {
             SiteDecision::NotSite => SiteDecision::NotSite,
-            SiteDecision::Set(mut data) if kind.is_set() => {
-                data.elems.sort();
-                data.elems.dedup();
+            SiteDecision::Set(data) if kind.is_set() => {
+                // WP-187 N-a: `elem_meta` must align 1-to-1 with the walk's
+                // `write_refs_sorted` encoding; otherwise fail closed.
+                if data.elem_meta.len() != encoded_refs.len() {
+                    state.sites_not_admitted += 1;
+                    return SiteDecision::NotAdmitted;
+                }
                 state.sites_sets += 1;
                 SiteDecision::Set(data)
             }
@@ -642,6 +668,21 @@ impl Walk<'_> {
         }
     }
 
+    /// Zips `encoded_refs` from `write_refs_sorted_encoded` with `elem_meta`
+    /// into sorted `SetElem` records (`WP-187` N-a).
+    fn build_set_elems(encoded_refs: &[Vec<u8>], elem_meta: &[SetElemMeta]) -> Vec<SetElem> {
+        debug_assert_eq!(encoded_refs.len(), elem_meta.len());
+        encoded_refs
+            .iter()
+            .zip(elem_meta)
+            .map(|(ref_bytes, meta)| SetElem {
+                ref_bytes: ref_bytes.clone(),
+                key: meta.key,
+                scoped: meta.scoped,
+            })
+            .collect()
+    }
+
     /// Records a set candidate (`UnresolvedLookupExpr.b` or `oper_lookups`)
     /// whose strict payload occupies `s.as_bytes()[start..end]`.
     pub(crate) fn relax_set_candidate(
@@ -651,15 +692,17 @@ impl Walk<'_> {
         expr: ExprId,
         start: usize,
         end: usize,
+        encoded_refs: &[Vec<u8>],
     ) {
         if !self.relax_in_unit_stream(s) {
             return;
         }
         let strict_payload = &s.as_bytes()[start..end];
-        let decision = self.eval_candidate(kind, expr, false, strict_payload);
+        let decision = self.eval_candidate(kind, expr, false, strict_payload, encoded_refs);
         match decision {
             SiteDecision::Set(data) => {
                 let payload = payload_digest(strict_payload);
+                let elems = Self::build_set_elems(encoded_refs, &data.elem_meta);
                 let Some(ur) = &mut self.unit.relax else { return };
                 ur.has_stream_site = true;
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Set });
@@ -669,7 +712,7 @@ impl Walk<'_> {
                     keep: data.keep,
                     rows: data.rows,
                     hider: data.hider,
-                    elems: data.elems,
+                    elems,
                     marks: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);
@@ -697,7 +740,7 @@ impl Walk<'_> {
         let strict_payload = &s.as_bytes()[start..end];
         let can_decay = decayed && self.by_value == 0;
         let decision =
-            self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload);
+            self.eval_candidate(CandidateKind::StringLiteral, expr, can_decay, strict_payload, &[]);
         match decision {
             SiteDecision::String(data) => {
                 let payload = payload_digest(strict_payload);
@@ -739,14 +782,16 @@ impl Walk<'_> {
         kind: CandidateKind,
         expr: ExprId,
         strict_payload: &[u8],
+        encoded_refs: &[Vec<u8>],
     ) -> bool {
         if self.unit.relax.as_ref().is_none_or(|ur| ur.stream_id() != s.id()) {
             return false;
         }
-        let decision = self.eval_candidate(kind, expr, false, strict_payload);
+        let decision = self.eval_candidate(kind, expr, false, strict_payload, encoded_refs);
         match decision {
             SiteDecision::Set(data) => {
                 let payload = payload_digest(strict_payload);
+                let elems = Self::build_set_elems(encoded_refs, &data.elem_meta);
                 let Some(ur) = &mut self.unit.relax else { return false };
                 ur.sites.push(RelaxedSite {
                     kind: SiteKind::Set,
@@ -754,7 +799,7 @@ impl Walk<'_> {
                     keep: data.keep,
                     rows: data.rows,
                     hider: data.hider,
-                    elems: data.elems,
+                    elems,
                     marks: Vec::new(),
                 });
                 ur.set_sels.push(data.sel_rows);

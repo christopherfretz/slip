@@ -129,6 +129,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -187,6 +188,7 @@ fn step_2r_rejects_multiplicity_two() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -262,6 +264,7 @@ fn step_2r_no_site_diff_and_keep_refusal() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -323,6 +326,7 @@ fn step_2r_hider_and_created_refusal() {
         pre: &ru_pre_h,
         post: &ru_post_h,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -406,6 +410,7 @@ fn zz_step_2r_with_alternate_for_key() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -448,6 +453,152 @@ fn zz_step_2r_with_alternate_for_key() {
     assert_eq!(cmp2.findings[0].kind, FindingKind::Changed);
 }
 
+/// **WP-187 Merge V case** (kills mutant B2: passing `&[]` for `alt_keys` at
+/// step 2r's `V` call site in `compare_derived`): a derived unit whose key is
+/// named by an alternate (`written_key == k` or `alt_key == k`) MUST be
+/// refused by step 2r.
+#[test]
+fn step_2r_derived_key_named_by_alternate_refused() {
+    let k = 0x33;
+    let pre = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x10)]);
+    let post = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x11)]);
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let ru_pre = vec![relaxed_unit(
+        GroupClass::Derived,
+        k,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre])],
+    )];
+    let ru_post = vec![relaxed_unit(
+        GroupClass::Derived,
+        k,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_post])],
+    )];
+    let holds = |_: u64| true;
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        pre_alternates: &[],
+        has_namespace_rule: true,
+        namespace_rule_used: true,
+        claim_holds: &holds,
+    };
+
+    // Baseline without alternates: accepted in V.
+    let ok = compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(ok.accepted.len(), 1);
+    assert!(ok.findings.is_empty());
+
+    // Alternate naming `written_key == k`: refused in V (kills B2).
+    let alt_written = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(k),
+        written_digest: d(0x11),
+        alt_key: d(0x77),
+        alt_digest: d(0x88),
+    };
+    let cmp1 =
+        compare_groups_full(&[&pre], &[&post], &[alt_written], &Exemptions::none(), Some(&cx))
+            .unwrap();
+    assert!(cmp1.accepted.is_empty(), "alternate with written_key == k must refuse in V");
+    assert_eq!(cmp1.findings.len(), 1);
+    assert_eq!(cmp1.findings[0].kind, FindingKind::DerivedChanged);
+
+    // Alternate naming `alt_key == k`: refused in V (kills B2).
+    let alt_target = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(0x77),
+        written_digest: d(0x88),
+        alt_key: d(k),
+        alt_digest: d(0x99),
+    };
+    let cmp2 =
+        compare_groups_full(&[&pre], &[&post], &[alt_target], &Exemptions::none(), Some(&cx))
+            .unwrap();
+    assert!(cmp2.accepted.is_empty(), "alternate with alt_key == k must refuse in V");
+    assert_eq!(cmp2.findings.len(), 1);
+    assert_eq!(cmp2.findings[0].kind, FindingKind::DerivedChanged);
+}
+
+/// **WP-187 Merge N-b**: "neither image has an alternate for k" checks
+/// `pre_alternates` as well as post alternates, in both `D` and `V`.
+#[test]
+fn step_2r_pre_image_alternate_refused() {
+    let k = 0x44;
+    let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
+    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let holds = |_: u64| true;
+
+    let alt_written = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(k),
+        written_digest: d(0x10),
+        alt_key: d(0x88),
+        alt_digest: d(0x99),
+    };
+    let alt_target = Alternate {
+        class: GroupClass::Tu,
+        file: Vec::new(),
+        written_key: d(0x88),
+        written_digest: d(0x99),
+        alt_key: d(k),
+        alt_digest: d(0x10),
+    };
+
+    for (class, want_kind) in [
+        (GroupClass::Declared, FindingKind::Changed),
+        (GroupClass::Derived, FindingKind::DerivedChanged),
+    ] {
+        let pre = group(class, b"/a.h", vec![u(k, 0x10)]);
+        let post = group(class, b"/a.h", vec![u(k, 0x11)]);
+        let ru_pre = vec![relaxed_unit(
+            class,
+            k,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, false, vec![e_pre.clone()])],
+        )];
+        let ru_post = vec![relaxed_unit(
+            class,
+            k,
+            0x11,
+            b"sp",
+            vec![set_site(false, 1, false, vec![e_post.clone()])],
+        )];
+
+        // Baseline without pre alternates: accepted.
+        let cx_ok = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            pre_alternates: &[],
+            has_namespace_rule: true,
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        };
+        let ok =
+            compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx_ok)).unwrap();
+        assert_eq!(ok.accepted.len(), 1);
+
+        // Pre alternate naming `k` (either written_key or alt_key): refused.
+        for pre_alt in [&alt_written, &alt_target] {
+            let pre_alts = [pre_alt.clone()];
+            let cx = RelaxedContext { pre_alternates: &pre_alts, ..cx_ok };
+            let cmp = compare_groups_full(&[&pre], &[&post], &[], &Exemptions::none(), Some(&cx))
+                .unwrap();
+            assert!(cmp.accepted.is_empty(), "pre alternate must refuse step 2r in {class:?}");
+            assert_eq!(cmp.findings.len(), 1);
+            assert_eq!(cmp.findings[0].kind, want_kind);
+        }
+    }
+}
+
 /// **MF2** (`compare.rs:881`): a keyless (`key: None`) differing element MUST
 /// refuse, never be treated as "not in created".
 #[test]
@@ -474,6 +625,7 @@ fn step_2r_refuses_keyless_differing_element() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -509,6 +661,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -589,6 +742,7 @@ fn step_2r_kills_m6_class_mismatch() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -615,6 +769,7 @@ fn step_2r_kills_m7_marks_mismatch_and_empty() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -666,6 +821,7 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         pre: &ru_pre,
         post: &ru_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: false,
         claim_holds: &holds,
     };
@@ -716,6 +872,7 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
         pre: &dup_pre,
         post: &one_post,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };
@@ -765,6 +922,7 @@ fn step_2r_populates_and_clips_accepted_name() {
         pre: &pre_v,
         post: &post_v,
         has_namespace_rule: true,
+        pre_alternates: &[],
         namespace_rule_used: true,
         claim_holds: &holds,
     };

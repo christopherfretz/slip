@@ -363,12 +363,12 @@ fn write_set_fact(
 ) {
     s.uv(tag);
     let start = s.as_bytes().len();
-    w.write_refs_sorted(s, ds);
+    let encoded = w.write_refs_sorted_encoded(s, ds);
     let end = s.as_bytes().len();
     if let Some(lp) = list_prime {
         lp.uv(tag);
         let strict = &s.as_bytes()[start..end];
-        if w.relax_fact_candidate(s, kind, expr, strict) {
+        if w.relax_fact_candidate(s, kind, expr, strict, &encoded) {
             lp.u8(1);
             *has_list_site = true;
         } else {
@@ -389,12 +389,20 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
     let mut any_site = false;
     for f in facts {
         let hit = match *f {
-            Fact::Found(expr, _) => {
-                w.relax_fact_candidate(s, crate::relax::CandidateKind::FactFound, expr, EMPTY_SET)
-            }
-            Fact::Oper(expr, _) => {
-                w.relax_fact_candidate(s, crate::relax::CandidateKind::FactOper, expr, EMPTY_SET)
-            }
+            Fact::Found(expr, _) => w.relax_fact_candidate(
+                s,
+                crate::relax::CandidateKind::FactFound,
+                expr,
+                EMPTY_SET,
+                &[],
+            ),
+            Fact::Oper(expr, _) => w.relax_fact_candidate(
+                s,
+                crate::relax::CandidateKind::FactOper,
+                expr,
+                EMPTY_SET,
+                &[],
+            ),
             Fact::Chosen(_) | Fact::Alias(_) | Fact::Profile(_) | Fact::Round(_, _) => false,
         };
         any_site |= hit;
