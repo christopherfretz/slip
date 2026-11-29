@@ -12,15 +12,15 @@ use slip_model::migrate::{
     BarrierKind, BasisLookup, BasisPartLoader, BlockDisposition, BlockRefusalKind, Consulted,
     DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FactBlob, FactRow, Facts,
     LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OwnershipEntry, OwnershipFact, Policy, PrimariesFact, PrimaryLink, StayReason,
+    OwnershipEntry, OwnershipFact, Policy, PrimariesFact, PrimaryLink, StayReason, UnkeyedUnit,
     UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
 use slip_reduce::fold::{
-    BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldRule,
-    NoFiles, ObserverError, check_ties, fold, observers_to_remap, verify_basis,
+    BasisCheckOutcome, BasisStale, FileSource, FoldContext, FoldError, FoldOptions, FoldOutput,
+    FoldRule, NoFiles, ObserverError, check_ties, fold, observers_to_remap, verify_basis,
     verify_basis_with_prior,
 };
 
@@ -3752,4 +3752,84 @@ fn fold_sfi2_member_follows_its_unit() {
     // itself, which no members fact records.
     let err = fold_with(&[], Vec::new(), "stay legacy::au\n").unwrap_err();
     assert!(matches!(err, FoldError::UnitUnknown { key, .. } if key == k_member), "{err:?}");
+}
+
+/// WP-175 FR10: an opening whose `unkeyed` list is non-empty keeps its root's name. The
+/// root refuses `unkeyed_unit` at its bounds pinning its subtree movers, whatever its
+/// disposition (`AllMovers`, `Mixed`), and no block of it has runs; with no mover the
+/// root is kept whole (also `Mixed` for a skipped group). Each fold notes the unit and
+/// counts the root; another root of the same file is unaffected.
+#[test]
+fn fold_fr10_unkeyed_unit_pins_its_root() {
+    let (k_a, k_b, k_in, k_c) = (d(1), d(2), d(3), d(4));
+    let blob = |store: &mut BTreeMap<Digest, Vec<u8>>, skipped: bool| {
+        let mut nested = opening_at(&["legacy", "in"], 29, 43, 75, &[(51, 71, k_in)], false);
+        nested.unkeyed = vec![UnkeyedUnit {
+            lo: 44,
+            hi: 50,
+            name: "legacy::in::rf".to_owned(),
+            cause: "indeterminate: unaccounted key/cycle".to_owned(),
+        }];
+        x_blob(
+            store,
+            vec![
+                opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a), (91, 103, k_b)], skipped),
+                nested,
+                opening_at(&["legacy"], 120, 138, 160, &[(140, 150, k_c)], false),
+            ],
+        )
+    };
+    let mut store = BTreeMap::new();
+    let plain = blob(&mut store, false);
+    let skipped = blob(&mut store, true);
+    let shards_of =
+        |b: Digest| VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b])))] };
+    let files = blank_x(170);
+    let note = "block /src/x.h@0..111: refuse(unkeyed_unit): `legacy::in::rf` at 44..50 has no \
+                unit key (indeterminate: unaccounted key/cycle); the block keeps its name";
+    let refusals = |out: &FoldOutput| -> Vec<(u64, u64, BlockRefusalKind, Vec<Digest>)> {
+        let fp = out.file_parts.get(b"/src/x.h".as_slice()).unwrap();
+        assert!(fp.blocks[..2].iter().all(|b| b.runs.is_empty()), "no wrap in the root: {fp:?}");
+        assert!(fp.blocks[2].refusals.is_empty(), "the other root is unaffected: {fp:?}");
+        assert!(fp.blocks[1].refusals.is_empty(), "{fp:?}");
+        fp.blocks[0].refusals.iter().map(|r| (r.lo, r.hi, r.kind, r.pins.clone())).collect()
+    };
+    let disps = |out: &FoldOutput| -> Vec<BlockDisposition> {
+        out.file_parts[b"/src/x.h".as_slice()].blocks.iter().map(|b| b.disposition).collect()
+    };
+    let uku = BlockRefusalKind::UnkeyedUnit;
+    for (pins, want) in [
+        // `AllMovers`: every subtree mover pinned.
+        (vec![], vec![(0, 111, uku, vec![k_a, k_b, k_in])]),
+        // `Mixed` (a stayer by pin): the remaining movers pinned.
+        (vec![k_a], vec![(0, 111, uku, vec![k_b, k_in])]),
+        (vec![k_in], vec![(0, 111, uku, vec![k_a, k_b])]),
+        // Converged: no mover, nothing to refuse, kept whole.
+        (vec![k_a, k_b, k_in], vec![]),
+    ] {
+        let mut opts = FoldOptions::new(rule());
+        opts.pins.clone_from(&pins);
+        let out = fold(&shards_of(plain), &store, &files, &mut opts).unwrap();
+        assert_eq!(refusals(&out), want, "pins {pins:?}");
+        assert_eq!(out.unkeyed_blocks, 1);
+        assert_eq!(out.notes, vec![note.to_owned()]);
+        let d = disps(&out);
+        assert_eq!(d[2], BlockDisposition::AllMovers, "{d:?}");
+        if want.is_empty() {
+            assert_eq!(d[..2], [BlockDisposition::AllStayers; 2], "{d:?}");
+        }
+    }
+    // A skipped group and no mover: `Mixed` would rename the root; it is kept whole.
+    let mut opts = FoldOptions::new(rule());
+    opts.pins = vec![k_a, k_b, k_in];
+    let out = fold(&shards_of(skipped), &store, &files, &mut opts).unwrap();
+    assert_eq!(refusals(&out), vec![]);
+    assert_eq!(disps(&out)[..2], [BlockDisposition::AllStayers; 2]);
+    assert_eq!(out.unkeyed_blocks, 1);
+    // No `unkeyed` entry: no note, no count.
+    let mut store2 = BTreeMap::new();
+    let none =
+        x_blob(&mut store2, vec![opening_at(&["legacy"], 0, 18, 110, &[(20, 28, k_a)], false)]);
+    let out = fold(&shards_of(none), &store2, &files, &mut FoldOptions::new(rule())).unwrap();
+    assert!(out.notes.is_empty() && out.unkeyed_blocks == 0, "{:?}", out.notes);
 }
