@@ -1,0 +1,302 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 6.77s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-a8a98131ad9f974d)
+
+running 27 tests
+test render_mf1_one_text_two_readings_across_observers ... render mf1_one_text_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mf1_second_inclusion_empty ... render mf1_pragma_once: 1 round(s), refusals per round [[]]
+render mf1_guard: 1 round(s), refusals per round [[]]
+ok
+test render_mf1_twice_included_macro_header ... render mf1_twice_macro: 2 round(s), refusals per round [[MacroBody], []]
+ok
+test render_mf1_variants ... render mf1_three_0: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_three_1: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_three_2: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_three_3: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_three_4: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_three_5: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_second_header_0: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_second_header_1: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_ifdef_0: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_ifdef_1: 2 round(s), refusals per round [[MacroBody], []]
+render mf1_header_ifdef_0: 1 round(s), refusals per round [[]]
+render mf1_header_ifdef_1: 1 round(s), refusals per round [[]]
+ok
+test render_mf1_wb1_file_scope_and_nested_views ... render wb1: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mf1_wb2_s1_member_either_order ... render wb2_d_first: 2 round(s), refusals per round [[MacroBody], []]
+render wb2_d_second: 2 round(s), refusals per round [[MacroBody], []]
+ok
+test render_mf2_views_outside_from ... render mf2_other: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_inline: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_unnamed: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_two_deep: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_readonly_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_only_other: 1 round(s), refusals per round [[]]
+ok
+test render_mf3_outside_opening ... render mf3_spec_stay: 1 round(s), refusals per round [[]]
+render mf3_spec_move: 1 round(s), refusals per round [[]]
+render mf3_fn_spec_s2: 1 round(s), refusals per round [[]]
+render mf3_fn_spec_stay: 1 round(s), refusals per round [[]]
+render mf3_fn_spec_move: 1 round(s), refusals per round [[]]
+render mf3_member_stay: 1 round(s), refusals per round [[]]
+render mf3_member_move: 1 round(s), refusals per round [[]]
+render mf3_var_stay: 1 round(s), refusals per round [[]]
+render mf3_var_move: 1 round(s), refusals per round [[]]
+ok
+test render_mfe1_ifdef_nested_both_pinned ... ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_both_pinned: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_ifdef_nested_policy ... ZZI MFE1 file=x.h root=0 root_movers=2
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_policy: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_macro_ns_open_s1 ... ZZI MFE1 file=x.h root=17 root_movers=1
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_macro_s1_macro: 2 round(s), refusals per round [[IncludeSplit], []]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_macro_s1_ifdef: 2 round(s), refusals per round [[IncludeSplit], []]
+ZZI MFE1 file=x.h root=17 root_movers=1
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_macro_s1_inline_macro: 2 round(s), refusals per round [[IncludeSplit], []]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_macro_s1_inline_ifdef: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_one_tu_twice_ns_open ... ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_one_tu_inline: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_variants_function_like_macro ... render mfe1_fnmacro_before_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=3
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_fnmacro_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_fnmacro_after_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=1
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_fnmacro_inside_s1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_fnmacro_before_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=2
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_fnmacro_inside_s2_two_tus: 2 round(s), refusals per round [[IncludeSplit, MacroBody], []]
+render mfe1_fnmacro_after_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_fnmacro_inside_s2_one_tu: 1 round(s), refusals per round [[]]
+render mfe1_fnmacro_before_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=3
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_fnmacro_inside_policy_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_fnmacro_after_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=1
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_fnmacro_inside_policy_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_variants_if ... render mfe1_if_before_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_if_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_if_after_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_if_inside_s1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_if_before_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=2
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_if_inside_s2_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_if_after_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_if_inside_s2_one_tu: 1 round(s), refusals per round [[]]
+render mfe1_if_before_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_if_inside_policy_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_if_after_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_if_inside_policy_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_variants_ifdef ... render mfe1_ifdef_before_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_ifdef_after_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_inside_s1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_ifdef_before_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=2
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_inside_s2_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_ifdef_after_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_inside_s2_one_tu: 1 round(s), refusals per round [[]]
+render mfe1_ifdef_before_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_inside_policy_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_ifdef_after_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_ifdef_inside_policy_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_variants_inline_one_reading ... render mfe1_absl_before_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=3
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_absl_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_absl_after_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=1
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_absl_inside_s1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_absl_before_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=2
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_absl_inside_s2_two_tus: 2 round(s), refusals per round [[IncludeSplit, MacroBody], []]
+render mfe1_absl_after_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_absl_inside_s2_one_tu: 1 round(s), refusals per round [[]]
+render mfe1_absl_before_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=2
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_absl_inside_policy_two_tus: 2 round(s), refusals per round [[IncludeSplit, MacroBody], []]
+render mfe1_absl_after_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=17 root_movers=0
+ZZI SFE1 file=x.h block=17 root=17 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_absl_inside_policy_one_tu: 1 round(s), refusals per round [[]]
+ok
+test render_mfe1_variants_renamed ... render mfe1_renamed_before_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_renamed_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_renamed_after_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_renamed_inside_s1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_renamed_before_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=2
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_renamed_inside_s2_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_renamed_after_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_renamed_inside_s2_one_tu: 1 round(s), refusals per round [[]]
+render mfe1_renamed_before_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_renamed_inside_policy_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_renamed_after_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_renamed_inside_policy_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_mfe1_variants_two_levels ... render mfe1_twolevel_before_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_twolevel_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_twolevel_after_s1_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_twolevel_inside_s1_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_twolevel_before_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=2
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_twolevel_inside_s2_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_twolevel_after_s2_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_twolevel_inside_s2_one_tu: 1 round(s), refusals per round [[]]
+render mfe1_twolevel_before_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=3
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_twolevel_inside_policy_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_twolevel_after_policy_two_tus: 1 round(s), refusals per round [[]]
+ZZI MFE1 file=x.h root=0 root_movers=1
+ZZI MFE1 file=x.h root=0 root_movers=0
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render mfe1_twolevel_inside_policy_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_sf1_macro_member_explicit_instantiation ... render sf1_d7: 2 round(s), refusals per round [[MacroBody], []]
+ok
+test render_sf1_two_level_member_explicit_instantiation ... render sf1_d8: 1 round(s), refusals per round [[]]
+ok
+test render_sfe1_empty_inclusion_other_view ... ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render sfe1_emptyfs_other_mover: 1 round(s), refusals per round [[]]
+render sfe1_moverfs_other_empty: 2 round(s), refusals per round [[IncludeSplit], []]
+ok
+test render_sfe1_empty_namespace_two_views ... ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render sfe1_empty_ns: 1 round(s), refusals per round [[]]
+ok
+test render_sfe1_guard_inside_namespace_both_orders ... ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render sfe1_guard_in_fs_then_other: 2 round(s), refusals per round [[IncludeSplit], []]
+ZZI SFE1 file=x.h block=0 root=0 block_movers=0 root_movers=0 kind=IncludeSplit
+render sfe1_guard_in_other_then_fs: 1 round(s), refusals per round [[]]
+ok
+test render_sfe2_friend_in_outside_specialisation ... render sfe2_out_spec_friend_s2: 1 round(s), refusals per round [[]]
+render sfe2_out_spec_friend_stay: 1 round(s), refusals per round [[]]
+ok
+test render_wb4_friend_redeclared_declared_only ... render wb4_friend2: 1 round(s), refusals per round [[]]
+ok
+test render_wb4_friend_then_namespace_definition ... render wb4_friend_class_pinned: 1 round(s), refusals per round [[]]
+render wb4_friend_fn_pinned: 1 round(s), refusals per round [[]]
+render wb4_friend_none_pinned: 1 round(s), refusals per round [[]]
+ok
+test render_wb4_variants ... render wb4_class_template: 1 round(s), refusals per round [[]]
+render wb4_two_classes: 1 round(s), refusals per round [[]]
+render wb4_other_tu_pin_class: 1 round(s), refusals per round [[]]
+render wb4_other_tu_free: 1 round(s), refusals per round [[]]
+render wb4_friend_class_pin_bar: 1 round(s), refusals per round [[]]
+render wb4_friend_class_pin_mine: 1 round(s), refusals per round [[]]
+render wb4_friend_class_alone: 1 round(s), refusals per round [[]]
+render wb4_friend_fn_template: 1 round(s), refusals per round [[]]
+render wb4_friend_class_template: 1 round(s), refusals per round [[]]
+ok
+
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.45s
+

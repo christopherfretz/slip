@@ -1,0 +1,396 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+warning: unnecessary qualification
+   --> crates/slip_refactor/tests/zz_probe_175f.rs:493:20
+    |
+493 |         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/f/images").join(tag);
+    |                    ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+    |
+493 -         let keep = std::path::Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/f/images").join(tag);
+493 +         let keep = Path::new("/Volumes/AgentWork/slip-helper/.build/review-175/f/images").join(tag);
+    |
+
+warning: `slip_refactor` (test "zz_probe_175f") generated 1 warning (run `cargo fix --test "zz_probe_175f" -p slip_refactor` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 2.80s
+     Running tests/zz_probe_175f.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175f-15d55da0a81384ef)
+
+running 1 test
+test zzf_wf1_cross_file_opening ... render zzf_wf1_unconditional_s2_inside: 2 round(s), refusals per round [[IncludeSplit], []]
+
+thread 'zzf_wf1_cross_file_opening' (94458) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:509:9:
+zzf_wf1_unconditional_s2_inside: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/a.cpp:2:7: error: no type named 'Y' in namespace 'legacy::v2'; did you mean 'legacy::legacy::Y'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |       ^~~~~~~~~~~~~
+      |       legacy::legacy::Y
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/x.h:9:8: note: 'legacy::legacy::Y' declared here
+    9 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/a.cpp:2:40: error: no member named 'w' in namespace 'legacy::v2'; did you mean 'legacy::legacy::w'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |                                        ^~~~~~~~~~~~~
+      |                                        legacy::legacy::w
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/x.h:10:5: note: 'legacy::legacy::w' declared here
+   10 | int w();
+      |     ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/a.cpp:3:8: error: no type named 'Z' in namespace 'acme'; did you mean 'legacy::Z'?
+    3 | int fz(acme::Z &z) { return z.v; }
+      |        ^~~~~~~
+      |        legacy::Z
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/x.h:14:8: note: 'legacy::Z' declared here
+   14 | struct Z { int v; };
+      |        ^
+3 errors generated.
+
+--- open.h
+namespace v2 {
+
+--- close.h
+}
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+#include "open.h"
+} namespace acme { 
+
+
+} namespace legacy { 
+struct Y { int v; };
+int w();
+} namespace acme { 
+
+#include "close.h"
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+int fz(acme::Z &z) { return z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 Mixed runs=[(19, 36), (37, 66)]
+a.cpp@110 AllMovers runs=[]
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+PROBE zzf_wf1_unconditional_s2_inside: FAILED
+zzf_wf1_unconditional_s2_inside: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/a.cpp:2:7: error: no type named 'Y' in namespace 'legacy::v2'; did you mean 'legacy::legacy::Y'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |       ^~~~~~~~~~~~~
+      |       legacy::legacy::Y
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/x.h:9:8: note: 'legacy::legacy::Y' declared here
+    9 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/a.cpp:2:40: error: no member named 'w' in namespace 'legacy::v2'; did you mean 'legacy::legacy::w'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |                                        ^~~~~~~~~~~~~
+      |                                        legacy::legacy::w
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/x.h:10:5: note: 'legacy::legacy::w' declared here
+   10 | int w();
+      |     ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/a.cpp:3:8: error: no type named 'Z' in namespace 'acme'; did you mean 'legacy::Z'?
+    3 | int fz(acme::Z &z) { return z.v; }
+      |        ^~~~~~~
+      |        legacy::Z
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_s2_inside-94442-0/zz_post/x.h:14:8: note: 'legacy::Z' declared here
+   14 | struct Z { int v; };
+      |        ^
+3 errors generated.
+
+--- open.h
+namespace v2 {
+
+--- close.h
+}
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+#include "open.h"
+} namespace acme { 
+
+
+} namespace legacy { 
+struct Y { int v; };
+int w();
+} namespace acme { 
+
+#include "close.h"
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+int fz(acme::Z &z) { return z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 Mixed runs=[(19, 36), (37, 66)]
+a.cpp@110 AllMovers runs=[]
+
+RAW zzf_wf1_unconditional_s2_inside:
+view a.cpp@110: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+members a.cpp@110..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@129..144"] barriers=[]
+members x.h@0..108 path=["legacy"] inc=false skipped=false ["legacy::v2::w()@19..36", "legacy::v2::Y@19..36", "legacy::v2::Y@37..57", "legacy::v2::w()@58..66", "legacy::Z@86..106"] barriers=[(19, 36, Include), (67, 85, Include)]
+stay legacy::v2::w() [S2DeclaredOnly]
+block a.cpp@110 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(58, 66)] refusals=[(IncludeSplit, 19, 36, ["legacy::v2::Y"])]
+
+render zzf_wf1_unconditional_policy_y: 1 round(s), refusals per round [[]]
+
+thread 'zzf_wf1_cross_file_opening' (94458) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:509:9:
+zzf_wf1_unconditional_policy_y: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/a.cpp:2:7: error: no type named 'Y' in namespace 'legacy::v2'; did you mean 'legacy::legacy::Y'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |       ^~~~~~~~~~~~~
+      |       legacy::legacy::Y
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/x.h:9:8: note: 'legacy::legacy::Y' declared here
+    9 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/a.cpp:2:40: error: no member named 'w' in namespace 'legacy::v2'; did you mean 'legacy::legacy::w'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |                                        ^~~~~~~~~~~~~
+      |                                        legacy::legacy::w
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/x.h:10:5: note: 'legacy::legacy::w' declared here
+   10 | int w();
+      |     ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/a.cpp:3:8: error: no type named 'Z' in namespace 'acme'; did you mean 'legacy::Z'?
+    3 | int fz(acme::Z &z) { return z.v; }
+      |        ^~~~~~~
+      |        legacy::Z
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/x.h:14:8: note: 'legacy::Z' declared here
+   14 | struct Z { int v; };
+      |        ^
+3 errors generated.
+
+--- open.h
+namespace v2 {
+
+--- close.h
+}
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+#include "open.h"
+} namespace acme { 
+
+
+} namespace legacy { 
+struct Y { int v; };
+int w();
+} namespace acme { 
+
+#include "close.h"
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+int fz(acme::Z &z) { return z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::v2::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 36), (37, 66)]
+a.cpp@110 AllMovers runs=[]
+
+PROBE zzf_wf1_unconditional_policy_y: FAILED
+zzf_wf1_unconditional_policy_y: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/a.cpp:2:7: error: no type named 'Y' in namespace 'legacy::v2'; did you mean 'legacy::legacy::Y'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |       ^~~~~~~~~~~~~
+      |       legacy::legacy::Y
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/x.h:9:8: note: 'legacy::legacy::Y' declared here
+    9 | struct Y { int v; };
+      |        ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/a.cpp:2:40: error: no member named 'w' in namespace 'legacy::v2'; did you mean 'legacy::legacy::w'?
+    2 | int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+      |                                        ^~~~~~~~~~~~~
+      |                                        legacy::legacy::w
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/x.h:10:5: note: 'legacy::legacy::w' declared here
+   10 | int w();
+      |     ^
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/a.cpp:3:8: error: no type named 'Z' in namespace 'acme'; did you mean 'legacy::Z'?
+    3 | int fz(acme::Z &z) { return z.v; }
+      |        ^~~~~~~
+      |        legacy::Z
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_unconditional_policy_y-94442-2/zz_post/x.h:14:8: note: 'legacy::Z' declared here
+   14 | struct Z { int v; };
+      |        ^
+3 errors generated.
+
+--- open.h
+namespace v2 {
+
+--- close.h
+}
+
+--- x.h
+namespace acme {
+
+} namespace legacy { 
+#include "open.h"
+} namespace acme { 
+
+
+} namespace legacy { 
+struct Y { int v; };
+int w();
+} namespace acme { 
+
+#include "close.h"
+struct Z { int v; };
+}
+
+--- a.cpp
+#include "x.h"
+int f(legacy::v2::Y &y) { return y.v + legacy::v2::w(); }
+int fz(acme::Z &z) { return z.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::v2::Y [S3Policy]
+round 1: []
+x.h@0 Mixed runs=[(19, 36), (37, 66)]
+a.cpp@110 AllMovers runs=[]
+
+RAW zzf_wf1_unconditional_policy_y:
+view a.cpp@110: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+members a.cpp@110..146 path=["legacy"] inc=false skipped=false ["legacy::Mine@129..144"] barriers=[]
+members x.h@0..108 path=["legacy"] inc=false skipped=false ["legacy::v2::w()@19..36", "legacy::v2::Y@19..36", "legacy::v2::Y@37..57", "legacy::v2::w()@58..66", "legacy::Z@86..106"] barriers=[(19, 36, Include), (67, 85, Include)]
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::v2::Y [S3Policy]
+block a.cpp@110 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[(19, 36), (37, 66)] refusals=[]
+
+render zzf_wf1_unconditional_policy_z: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zzf_wf1_unconditional_policy_z: OK
+stay legacy::v2::w() [S2DeclaredOnly]
+stay legacy::Z [S3Policy]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+a.cpp@110 AllMovers runs=[]
+
+render zzf_wf1_root_by_headers_no_stayer: 1 round(s), refusals per round [[]]
+
+thread 'zzf_wf1_cross_file_opening' (94458) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:509:9:
+zzf_wf1_root_by_headers_no_stayer: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_root_by_headers_no_stayer-94442-5/zz_post/a.cpp:2:7: error: use of undeclared identifier 'acme'
+    2 | int f(acme::Y &y) { return y.v; }
+      |       ^
+1 error generated.
+
+--- begin.h
+namespace legacy {
+
+--- end.h
+}
+
+--- x.h
+#include "begin.h"
+struct Y { int v; };
+#include "end.h"
+
+--- a.cpp
+#include "x.h"
+int f(acme::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+round 1: []
+a.cpp@51 AllMovers runs=[]
+
+PROBE zzf_wf1_root_by_headers_no_stayer: FAILED
+zzf_wf1_root_by_headers_no_stayer: the post image of a.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/zz_probe_175f.94442.18ec8d8ff6118923/zzf_wf1_root_by_headers_no_stayer-94442-5/zz_post/a.cpp:2:7: error: use of undeclared identifier 'acme'
+    2 | int f(acme::Y &y) { return y.v; }
+      |       ^
+1 error generated.
+
+--- begin.h
+namespace legacy {
+
+--- end.h
+}
+
+--- x.h
+#include "begin.h"
+struct Y { int v; };
+#include "end.h"
+
+--- a.cpp
+#include "x.h"
+int f(acme::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+round 1: []
+a.cpp@51 AllMovers runs=[]
+
+RAW zzf_wf1_root_by_headers_no_stayer:
+view a.cpp@51: {([[108, 101, 103, 97, 99, 121]], false)}
+members a.cpp@51..87 path=["legacy"] inc=false skipped=false ["legacy::Mine@70..85"] barriers=[]
+block a.cpp@51 AllMovers runs=[] refusals=[]
+
+
+thread 'zzf_wf1_cross_file_opening' (94458) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:444:33:
+zzf_wf1_root_by_headers_s2: fold: fold: unit_unknown: owned stay-set unit legacy::w() (7e1c37d52a9b04c24b28bca2e5f963b3ae443f674b787c56301f88e01be54922) is not in any members fact
+PROBE zzf_wf1_root_by_headers_s2: FAILED
+zzf_wf1_root_by_headers_s2: fold: fold: unit_unknown: owned stay-set unit legacy::w() (7e1c37d52a9b04c24b28bca2e5f963b3ae443f674b787c56301f88e01be54922) is not in any members fact
+RAW zzf_wf1_root_by_headers_s2:
+view a.cpp@65: {([[108, 101, 103, 97, 99, 121]], false)}
+members a.cpp@65..101 path=["legacy"] inc=false skipped=false ["legacy::Mine@84..99"] barriers=[]
+FOLD ERROR fold: unit_unknown: owned stay-set unit legacy::w() (7e1c37d52a9b04c24b28bca2e5f963b3ae443f674b787c56301f88e01be54922) is not in any members fact
+
+SUMMARY wf1: 5 cases, failed ["zzf_wf1_unconditional_s2_inside", "zzf_wf1_unconditional_policy_y", "zzf_wf1_root_by_headers_no_stayer", "zzf_wf1_root_by_headers_s2"]
+
+thread 'zzf_wf1_cross_file_opening' (94458) panicked at crates/slip_refactor/tests/zz_probe_175f.rs:626:5:
+wf1: failed ["zzf_wf1_unconditional_s2_inside", "zzf_wf1_unconditional_policy_y", "zzf_wf1_root_by_headers_no_stayer", "zzf_wf1_root_by_headers_s2"]
+FAILED
+
+failures:
+
+failures:
+    zzf_wf1_cross_file_opening
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.29s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175f`

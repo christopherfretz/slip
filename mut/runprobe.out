@@ -1,0 +1,11 @@
+applied H1_check2_only_member_stays
+H1_check2_only_member_stays probe-done
+applied H2_span_check_all_readings_stay
+H2_span_check_all_readings_stay probe-done
+applied H6_innermost_no_ancestor_walk
+H6_innermost_no_ancestor_walk probe-done
+applied G2_merge_drops_skipped_group
+G2_merge_drops_skipped_group probe-done
+applied G3_tie_template_pattern_not_mapped
+G3_tie_template_pattern_not_mapped probe-done
+PROBEDONE

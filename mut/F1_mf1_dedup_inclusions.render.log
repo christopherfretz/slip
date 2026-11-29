@@ -1,0 +1,484 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 6.19s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-a8a98131ad9f974d)
+
+running 27 tests
+test render_mf1_variants ... FAILED
+test render_mf1_twice_included_macro_header ... FAILED
+test render_mf1_wb1_file_scope_and_nested_views ... FAILED
+test render_mf1_wb2_s1_member_either_order ... FAILED
+test render_mfe1_one_tu_twice_ns_open ... FAILED
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_mfe1_ifdef_nested_policy ... ok
+test render_mfe1_ifdef_nested_both_pinned ... ok
+test render_mfe1_macro_ns_open_s1 ... ok
+test render_mf3_outside_opening ... ok
+test render_mfe1_variants_function_like_macro ... FAILED
+test render_mfe1_variants_ifdef ... FAILED
+test render_mfe1_variants_inline_one_reading ... FAILED
+test render_mfe1_variants_if ... FAILED
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_sfe1_empty_inclusion_other_view ... FAILED
+test render_sfe1_empty_namespace_two_views ... FAILED
+test render_sfe1_guard_inside_namespace_both_orders ... FAILED
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_mf2_views_outside_from ... FAILED
+test render_sfe2_friend_in_outside_specialisation ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mfe1_variants_two_levels ... FAILED
+test render_wb4_variants ... ok
+test render_mfe1_variants_renamed ... ok
+
+failures:
+
+---- render_mf1_variants stdout ----
+
+thread 'render_mf1_variants' (11928) panicked at crates/slip_refactor/tests/relocate_render.rs:443:33:
+mf1_three_0: fold: fold: unit_unknown: owned stay-set unit legacy::sfn() (b762648c66e9648fb87e89fd6ee4c17ea776fd1a5acd998f59069cbd4355d1e4) is not in any members fact
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- render_mf1_twice_included_macro_header stdout ----
+
+thread 'render_mf1_twice_included_macro_header' (11927) panicked at crates/slip_refactor/tests/relocate_render.rs:443:33:
+mf1_twice_macro: fold: fold: unit_unknown: owned stay-set unit legacy::sfn() (b762648c66e9648fb87e89fd6ee4c17ea776fd1a5acd998f59069cbd4355d1e4) is not in any members fact
+
+---- render_mf1_wb1_file_scope_and_nested_views stdout ----
+render wb1: 1 round(s), refusals per round [[]]
+
+thread 'render_mf1_wb1_file_scope_and_nested_views' (11930) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+wb1: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/wb1-11895-1/zz_post/m.cpp:6:7: error: no type named 'Y' in namespace 'acme'
+    6 | acme::Y g1;
+      | ~~~~~~^
+1 error generated.
+
+--- x.h
+namespace legacy {
+struct Y {};
+}
+
+--- m.cpp
+#include "x.h"
+namespace acme {
+#include "x.h"
+struct Mine { ::acme::legacy::Y a; };
+}
+acme::Y g1;
+acme::legacy::Y g2;
+acme::Mine g3;
+
+round 1: []
+x.h@0 AllMovers runs=[]
+m.cpp@15 AllMovers runs=[]
+
+
+---- render_mf1_wb2_s1_member_either_order stdout ----
+render wb2_d_first: 1 round(s), refusals per round [[]]
+
+thread 'render_mf1_wb2_s1_member_either_order' (11931) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+wb2_d_first: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/wb2_d_first-11895-3/zz_post/m.cpp:7:31: error: member access into incomplete type 'legacy::D'
+    7 | int f(legacy::D &d) { return d.v; }
+      |                               ^
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/wb2_d_first-11895-3/zz_post/dep/d.h:2:8: note: forward declaration of 'legacy::D'
+    2 | struct D;
+      |        ^
+1 error generated.
+
+--- dep/d.h
+namespace legacy {
+struct D;
+}
+
+--- x.h
+namespace acme {
+DECL
+}
+
+--- m.cpp
+#include "d.h"
+#define DECL struct D { int v; };
+#include "x.h"
+#undef DECL
+#define DECL struct Y {};
+#include "x.h"
+int f(legacy::D &d) { return d.v; }
+acme::Y gy;
+
+stay legacy::D [S1Dependency]
+round 1: []
+x.h@0 AllMovers runs=[]
+
+
+---- render_mfe1_one_tu_twice_ns_open stdout ----
+render mfe1_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_one_tu_twice_ns_open' (12913) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mfe1_one_tu: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_one_tu-11895-12/zz_post/m.cpp:10:31: error: member access into incomplete type 'legacy::Y'
+   10 | int f(legacy::Y &y) { return y.v; }
+      |                               ^
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_one_tu-11895-12/zz_post/dep/d.h:2:8: note: forward declaration of 'legacy::Y'
+    2 | struct Y;
+      |        ^
+1 error generated.
+
+--- dep/d.h
+namespace legacy {
+struct Y;
+}
+
+--- x.h
+namespace acme {
+NS_OPEN
+struct Y { int v; };
+NS_CLOSE
+}
+
+--- m.cpp
+#include "d.h"
+#define NS_OPEN
+#define NS_CLOSE
+#include "x.h"
+#undef NS_OPEN
+#undef NS_CLOSE
+#define NS_OPEN namespace inner {
+#define NS_CLOSE }
+#include "x.h"
+int f(legacy::Y &y) { return y.v; }
+int g(acme::inner::Y &y) { return y.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::Y [S1Dependency]
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@19 AllMovers runs=[]
+m.cpp@241 AllMovers runs=[]
+
+
+---- render_mfe1_variants_function_like_macro stdout ----
+render mfe1_fnmacro_before_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_fnmacro_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_fnmacro_after_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_fnmacro_inside_s1_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_function_like_macro' (13681) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mfe1_fnmacro_inside_s1_one_tu: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_fnmacro_inside_s1_one_tu-11895-41/zz_post/m.cpp:5:36: error: member access into incomplete type 'legacy::In'
+    5 | int u_InA(legacy::In &x) { return x.v; }
+      |                                    ^
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_fnmacro_inside_s1_one_tu-11895-41/zz_post/dep/d.h:1:27: note: forward declaration of 'legacy::In'
+    1 | namespace legacy { struct In; }
+      |                           ^
+1 error generated.
+
+--- x.h
+#include "cfg.h"
+namespace acme {
+NS_OPEN(v2)
+struct In { int v; };
+NS_CLOSE(v2)
+}
+
+--- cfg.h
+#undef NS_OPEN
+#undef NS_CLOSE
+#ifdef V2
+#define NS_OPEN(n) namespace n {
+#define NS_CLOSE(n) }
+#else
+#define NS_OPEN(n)
+#define NS_CLOSE(n)
+#endif
+
+--- dep/d.h
+namespace legacy { struct In; }
+
+--- m.cpp
+#include "d.h"
+#include "x.h"
+#define V2
+#include "x.h"
+int u_InA(legacy::In &x) { return x.v; }
+int u_InB(acme::v2::In &x) { return x.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::In [S1Dependency]
+round 1: []
+x.h@17 AllMovers runs=[]
+x.h@36 AllMovers runs=[]
+m.cpp@142 AllMovers runs=[]
+
+
+---- render_mfe1_variants_ifdef stdout ----
+render mfe1_ifdef_before_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_ifdef_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_ifdef_after_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_ifdef_inside_s1_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_ifdef' (13722) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mfe1_ifdef_inside_s1_one_tu: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_ifdef_inside_s1_one_tu-11895-44/zz_post/m.cpp:5:36: error: member access into incomplete type 'legacy::In'
+    5 | int u_InA(legacy::In &x) { return x.v; }
+      |                                    ^
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_ifdef_inside_s1_one_tu-11895-44/zz_post/dep/d.h:1:27: note: forward declaration of 'legacy::In'
+    1 | namespace legacy { struct In; }
+      |                           ^
+1 error generated.
+
+--- x.h
+namespace acme {
+#ifdef V2
+namespace v2 {
+#endif
+struct In { int v; };
+#ifdef V2
+}
+#endif
+}
+
+--- dep/d.h
+namespace legacy { struct In; }
+
+--- m.cpp
+#include "d.h"
+#include "x.h"
+#define V2
+#include "x.h"
+int u_InA(legacy::In &x) { return x.v; }
+int u_InB(acme::v2::In &x) { return x.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::In [S1Dependency]
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@29 AllMovers runs=[]
+m.cpp@142 AllMovers runs=[]
+
+
+---- render_mfe1_variants_inline_one_reading stdout ----
+render mfe1_absl_before_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_absl_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_absl_after_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_absl_inside_s1_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_inline_one_reading' (13736) panicked at crates/slip_refactor/tests/relocate_render.rs:1560:13:
+mfe1_absl_inside_s1_one_tu: stay 40e573eded8ac9cb2e946e40ad1d849e92fe4e9b5424ce3a5fa45e72a354d7ce [S1Dependency]
+round 1: []
+x.h@17 AllMovers runs=[]
+x.h@36 AllMovers runs=[]
+m.cpp@56 AllMovers runs=[]
+
+
+---- render_mfe1_variants_if stdout ----
+render mfe1_if_before_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_if_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_if_after_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_if_inside_s1_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_if' (13711) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mfe1_if_inside_s1_one_tu: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_if_inside_s1_one_tu-11895-46/zz_post/m.cpp:7:36: error: member access into incomplete type 'legacy::In'
+    7 | int u_InA(legacy::In &x) { return x.v; }
+      |                                    ^
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_if_inside_s1_one_tu-11895-46/zz_post/dep/d.h:1:27: note: forward declaration of 'legacy::In'
+    1 | namespace legacy { struct In; }
+      |                           ^
+1 error generated.
+
+--- x.h
+namespace acme {
+#if V2
+namespace v2 {
+#endif
+struct In { int v; };
+#if V2
+}
+#endif
+}
+
+--- dep/d.h
+namespace legacy { struct In; }
+
+--- m.cpp
+#include "d.h"
+#define V2 0
+#include "x.h"
+#undef V2
+#define V2 1
+#include "x.h"
+int u_InA(legacy::In &x) { return x.v; }
+int u_InB(acme::v2::In &x) { return x.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::In [S1Dependency]
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@26 AllMovers runs=[]
+m.cpp@167 AllMovers runs=[]
+
+
+---- render_sfe1_empty_inclusion_other_view stdout ----
+render sfe1_emptyfs_other_mover: 1 round(s), refusals per round [[]]
+
+thread 'render_sfe1_empty_inclusion_other_view' (20668) panicked at crates/slip_refactor/tests/relocate_render.rs:1635:9:
+sfe1_emptyfs_other_mover: round 1: []
+m.cpp@102 AllMovers runs=[]
+
+
+---- render_sfe1_empty_namespace_two_views stdout ----
+render sfe1_empty_ns: 1 round(s), refusals per round [[]]
+
+thread 'render_sfe1_empty_namespace_two_views' (20897) panicked at crates/slip_refactor/tests/relocate_render.rs:1658:5:
+round 1: []
+m.cpp@50 AllMovers runs=[]
+
+
+---- render_sfe1_guard_inside_namespace_both_orders stdout ----
+render sfe1_guard_in_fs_then_other: 1 round(s), refusals per round [[]]
+
+thread 'render_sfe1_guard_inside_namespace_both_orders' (21063) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+sfe1_guard_in_fs_then_other: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/sfe1_guard_in_fs_then_other-11895-54/zz_post/m.cpp:5:1: error: use of undeclared identifier 'acme'
+    5 | acme::Y g1;
+      | ^
+1 error generated.
+
+--- x.h
+namespace legacy {
+#ifndef X_H
+#define X_H
+struct Y {};
+#endif
+}
+
+--- m.cpp
+#include "x.h"
+namespace other {
+#include "x.h"
+}
+acme::Y g1;
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+round 1: []
+m.cpp@64 AllMovers runs=[]
+
+
+---- render_mf2_views_outside_from stdout ----
+render mf2_other: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_inline: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_unnamed: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_two_deep: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_readonly_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render mf2_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mf2_views_outside_from' (11932) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mf2_one_tu: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mf2_one_tu-11895-57/zz_post/m.cpp:5:1: error: use of undeclared identifier 'acme'
+    5 | acme::Y g1;
+      | ^
+1 error generated.
+
+--- x.h
+namespace legacy {
+struct Y {};
+}
+
+--- m.cpp
+#include "x.h"
+namespace other {
+#include "x.h"
+}
+acme::Y g1;
+other::legacy::Y g2;
+
+round 1: []
+
+
+---- render_mfe1_variants_two_levels stdout ----
+render mfe1_twolevel_before_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_twolevel_inside_s1_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render mfe1_twolevel_after_s1_two_tus: 1 round(s), refusals per round [[]]
+render mfe1_twolevel_inside_s1_one_tu: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_two_levels' (20079) panicked at crates/slip_refactor/tests/relocate_render.rs:500:9:
+mfe1_twolevel_inside_s1_one_tu: the post image of m.cpp does not compile:
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_twolevel_inside_s1_one_tu-11895-70/zz_post/m.cpp:5:36: error: member access into incomplete type 'legacy::In'
+    5 | int u_InA(legacy::In &x) { return x.v; }
+      |                                    ^
+/build/slip-helper/zz-175f/slip_refactor/relocate_render.11895.18ec8da32447647c/mfe1_twolevel_inside_s1_one_tu-11895-70/zz_post/dep/d.h:1:27: note: forward declaration of 'legacy::In'
+    1 | namespace legacy { struct In; }
+      |                           ^
+1 error generated.
+
+--- x.h
+namespace acme {
+#ifdef V2
+namespace v2 { namespace v3 {
+#endif
+struct In { int v; };
+#ifdef V2
+} }
+#endif
+}
+
+--- dep/d.h
+namespace legacy { struct In; }
+
+--- m.cpp
+#include "d.h"
+#include "x.h"
+#define V2
+#include "x.h"
+int u_InA(legacy::In &x) { return x.v; }
+int u_InB(acme::v2::v3::In &x) { return x.v; }
+namespace acme {
+struct Mine {};
+}
+acme::Mine gm;
+
+stay legacy::In [S1Dependency]
+round 1: []
+x.h@0 AllMovers runs=[]
+x.h@29 AllMovers runs=[]
+x.h@44 AllMovers runs=[]
+m.cpp@146 AllMovers runs=[]
+
+
+
+failures:
+    render_mf1_twice_included_macro_header
+    render_mf1_variants
+    render_mf1_wb1_file_scope_and_nested_views
+    render_mf1_wb2_s1_member_either_order
+    render_mf2_views_outside_from
+    render_mfe1_one_tu_twice_ns_open
+    render_mfe1_variants_function_like_macro
+    render_mfe1_variants_if
+    render_mfe1_variants_ifdef
+    render_mfe1_variants_inline_one_reading
+    render_mfe1_variants_two_levels
+    render_sfe1_empty_inclusion_other_view
+    render_sfe1_empty_namespace_two_views
+    render_sfe1_guard_inside_namespace_both_orders
+
+test result: FAILED. 13 passed; 14 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_render`

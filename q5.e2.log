@@ -1,0 +1,109 @@
+   Compiling slip_reduce v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_reduce)
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 7.17s
+     Running tests/relocate_render.rs (/build/slip-helper/target-rev-175c/debug/deps/relocate_render-a8a98131ad9f974d)
+
+running 27 tests
+test render_mf1_wb1_file_scope_and_nested_views ... ok
+test render_mf1_twice_included_macro_header ... ok
+test render_mfe1_ifdef_nested_both_pinned ... FAILED
+test render_mfe1_ifdef_nested_policy ... FAILED
+test render_mfe1_macro_ns_open_s1 ... FAILED
+test render_mfe1_one_tu_twice_ns_open ... FAILED
+test render_mf1_wb2_s1_member_either_order ... ok
+test render_mf1_one_text_two_readings_across_observers ... ok
+test render_mf1_second_inclusion_empty ... ok
+test render_mfe1_variants_if ... FAILED
+test render_mfe1_variants_function_like_macro ... FAILED
+test render_mfe1_variants_ifdef ... FAILED
+test render_mfe1_variants_inline_one_reading ... FAILED
+test render_sf1_macro_member_explicit_instantiation ... ok
+test render_mfe1_variants_renamed ... FAILED
+test render_sf1_two_level_member_explicit_instantiation ... ok
+test render_sfe1_empty_namespace_two_views ... ok
+test render_mfe1_variants_two_levels ... FAILED
+test render_sfe1_empty_inclusion_other_view ... ok
+test render_wb4_friend_redeclared_declared_only ... ok
+test render_sfe1_guard_inside_namespace_both_orders ... ok
+test render_sfe2_friend_in_outside_specialisation ... ok
+test render_wb4_friend_then_namespace_definition ... ok
+test render_mf3_outside_opening ... ok
+test render_mf2_views_outside_from ... ok
+test render_mf1_variants ... ok
+test render_wb4_variants ... ok
+
+failures:
+
+---- render_mfe1_ifdef_nested_both_pinned stdout ----
+
+thread 'render_mfe1_ifdef_nested_both_pinned' (7458) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_both_pinned: runs at 0 under a root refused at 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- render_mfe1_ifdef_nested_policy stdout ----
+
+thread 'render_mfe1_ifdef_nested_policy' (7479) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_ifdef_policy: runs at 0 under a root refused at 0
+
+---- render_mfe1_macro_ns_open_s1 stdout ----
+
+thread 'render_mfe1_macro_ns_open_s1' (7498) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_macro_s1_macro: runs at 17 under a root refused at 17
+
+---- render_mfe1_one_tu_twice_ns_open stdout ----
+
+thread 'render_mfe1_one_tu_twice_ns_open' (7522) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_one_tu: runs at 0 under a root refused at 0
+
+---- render_mfe1_variants_if stdout ----
+render mfe1_if_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_if' (7568) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_if_inside_s1_two_tus: runs at 0 under a root refused at 0
+
+---- render_mfe1_variants_function_like_macro stdout ----
+render mfe1_fnmacro_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_function_like_macro' (7549) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_fnmacro_inside_s1_two_tus: runs at 17 under a root refused at 17
+
+---- render_mfe1_variants_ifdef stdout ----
+render mfe1_ifdef_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_ifdef' (7686) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_ifdef_inside_s1_two_tus: runs at 0 under a root refused at 0
+
+---- render_mfe1_variants_inline_one_reading stdout ----
+render mfe1_absl_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_inline_one_reading' (7767) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_absl_inside_s1_two_tus: runs at 17 under a root refused at 17
+
+---- render_mfe1_variants_renamed stdout ----
+render mfe1_renamed_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_renamed' (7858) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_renamed_inside_s1_two_tus: runs at 76 under a root refused at 0
+
+---- render_mfe1_variants_two_levels stdout ----
+render mfe1_twolevel_before_s1_two_tus: 1 round(s), refusals per round [[]]
+
+thread 'render_mfe1_variants_two_levels' (8150) panicked at crates/slip_refactor/tests/relocate_render.rs:473:21:
+mfe1_twolevel_inside_s1_two_tus: runs at 0 under a root refused at 0
+
+
+failures:
+    render_mfe1_ifdef_nested_both_pinned
+    render_mfe1_ifdef_nested_policy
+    render_mfe1_macro_ns_open_s1
+    render_mfe1_one_tu_twice_ns_open
+    render_mfe1_variants_function_like_macro
+    render_mfe1_variants_if
+    render_mfe1_variants_ifdef
+    render_mfe1_variants_inline_one_reading
+    render_mfe1_variants_renamed
+    render_mfe1_variants_two_levels
+
+test result: FAILED. 17 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
+
+error: test failed, to rerun pass `-p slip_refactor --test relocate_render`

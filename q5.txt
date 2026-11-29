@@ -1,0 +1,17 @@
+q5 baseline exit 0
+q5 with E2 exit 101
+    render_mfe1_ifdef_nested_both_pinned
+    render_mfe1_ifdef_nested_policy
+    render_mfe1_macro_ns_open_s1
+    render_mfe1_one_tu_twice_ns_open
+    render_mfe1_variants_function_like_macro
+    render_mfe1_variants_if
+    render_mfe1_variants_ifdef
+    render_mfe1_variants_inline_one_reading
+    render_mfe1_variants_renamed
+    render_mfe1_variants_two_levels
+instr render exit 0
+instr probe exit 101
+?? crates/slip_refactor/tests/zz_probe_175e.rs
+?? crates/slip_refactor/tests/zz_probe_175f.rs
+Q5DONE

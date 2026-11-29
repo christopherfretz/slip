@@ -1,0 +1,569 @@
+   Compiling slip_refactor v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/rev-175c/crates/slip_refactor)
+    Finished `test` profile [unoptimized] target(s) in 3.78s
+     Running tests/zz_probe_175e.rs (/build/slip-helper/target-rev-175c/debug/deps/zz_probe_175e-4785f01b1ed3096e)
+
+running 21 tests
+render zze_dotdot_view: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_macro_inc_one_tu: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_begin_owned: 2 round(s), refusals per round [[MacroBody], []]
+PROBE zze_emptyfs_other_mover:
+view m.cpp@102: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+m.cpp@102 AllMovers refusals=[]
+x.h@0 AllStayers refusals=[]
+
+render zze_empty_first: 1 round(s), refusals per round [[]]
+render zze_once_fs_then_other: 1 round(s), refusals per round [[]]
+render zze_two_declarators: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zze_nested_both_pinned:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@29: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["legacy::Y@51..71", "legacy::Z@91..103"] barriers=[(19, 28, Directive), (28, 44, SkippedGroup), (44, 50, Directive), (72, 81, Directive), (81, 84, SkippedGroup), (84, 90, Directive)]
+members x.h@0 path=["legacy"] inc=false skipped=false ["legacy::Z@91..103"] barriers=[(19, 28, Directive), (84, 90, Directive)]
+members x.h@29 path=["legacy", "v2"] inc=false skipped=false ["legacy::v2::Y@51..71"] barriers=[(44, 50, Directive), (72, 81, Directive)]
+stay legacy::Y [S3Policy]
+stay legacy::v2::Y [S3Policy]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 105, ["legacy::Z"])]
+block x.h@29 Mixed runs=[] refusals=[]
+
+render zze_emptyfs_other_mover: 1 round(s), refusals per round [[]]
+render zze_nested_both_pinned: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_dotdot_view:
+view m.cpp@92: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@92 AllMovers runs=[]
+
+test zze_q1_dotdot_alias_view ... ok
+PROBE zze_nested_macro_ns views:
+view m.cpp@241: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@19: {([[108, 101, 103, 97, 99, 121], [105, 110, 110, 101, 114]], false)}
+
+PROBE zze_begin_owned:
+stay legacy::Y [S6Pin]
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: MacroBody, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@16 AllStayers runs=[]
+
+PROBE zze_macro_inc_one_tu:
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@99 AllMovers runs=[]
+
+render zze_nested_macro_ns: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_begin_dep: 2 round(s), refusals per round [[MacroBody], []]
+render zze_macro_inc_dep_macro: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_two_declarators:
+stay legacy::a [S3Policy]
+stay legacy::b [S6Pin]
+round 1: [Seen { file: "h.h", kind: IncludeSplit, pins: [Digest(aea09b387088fa717ba60f5858d7e7f419a49c6cabe184c168709c09d08b1d92)] }]
+round 2: []
+h.h@0 Mixed runs=[(19, 28)]
+
+PROBE zze_empty_first:
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@81 AllMovers runs=[]
+
+PROBE zze_once_fs_then_other: OK
+round 1: []
+x.h@13 AllMovers runs=[]
+m.cpp@64 AllMovers runs=[]
+
+render zze_empty_second: 1 round(s), refusals per round [[]]
+PROBE zze_emptyfs_other_mover rounds:
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@102 AllMovers runs=[]
+
+render zze_once_other_then_fs: 1 round(s), refusals per round [[]]
+render zze_struct_and_var: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_moverfs_other_empty:
+view m.cpp@102: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+m.cpp@102 AllMovers refusals=[]
+x.h@0 AllMovers refusals=[(IncludeSplit, 1)]
+
+render zze_moverfs_other_empty: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_nested_macro_ns:
+stay legacy::Y [S1Dependency]
+stay legacy::inner::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(b8d682a2a9402cd94801772e271015935e06c8cbbb6ab797e75987c26d0e419c)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@19 AllStayers runs=[]
+m.cpp@241 AllMovers runs=[]
+
+PROBE zze_inline_macro_ns views:
+view m.cpp@248: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@19: {([[108, 101, 103, 97, 99, 121], [105, 110, 110, 101, 114]], false)}
+
+PROBE zze_begin_dep:
+stay legacy::Y [S6Pin]
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: [Seen { file: "x.h", kind: MacroBody, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@16 AllStayers runs=[]
+
+test zze_begin_end_macro_root ... ok
+render zze_nested_policy
+thread 'zze_q1_one_text_nested_ns_macro_escape' (10841) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:444:33:
+zze_inline_macro_ns: fold: observer /build/slip-helper/zz-175f/slip_refactor/zz_probe_175e.10597.18ec8d79cf679d56/zze_inline_macro_ns-10597-20/m.cpp has errors: m.cpp:10:15: reference to 'Y' is ambiguous
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+: 2 round(s), refusals per round [[test zze_q1_one_text_nested_ns_macro_escape ... FAILEDIncludeSplit]
+, []]
+PROBE zze_macro_inc_dep_macro:
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@96 AllMovers runs=[]
+
+PROBE zze_empty_secondtest zze_q1_macro_include_other_view ... ok:
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@81 AllMovers runs=[]
+
+
+test zze_q1_empty_inclusion_stayer_either_order ... ok
+PROBE zze_struct_and_var:
+stay legacy::S [S3Policy]
+stay legacy::s [S6Pin]
+round 1: [Seen { file: "h.h", kind: IncludeSplit, pins: [Digest(ed4ecb913d2d4acba33e1b573f113d72ff2f9d96a56afb79984208d55961e02f)] }]
+round 2: []
+h.h@0 Mixed runs=[(19, 41)]
+
+PROBE zze_once_other_then_fs: OK
+round 1: []
+m.cpp@71 AllMovers runs=[]
+
+render zze_symlink_once: 1 round(s), refusals per round [[]]
+render zze_symlink_view: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zze_nested_two_tus_macro:
+view b.cpp@55: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@17: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@36: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@17 path=["legacy"] inc=false skipped=false ["?@44..64"] barriers=[]
+members b.cpp@55 path=["legacy"] inc=false skipped=false ["legacy::Mine@74..89"] barriers=[]
+members x.h@17 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@36 path=["legacy", "v2"] inc=false skipped=false ["legacy::Y@44..64"] barriers=[]
+stay ? [S1Dependency]
+block b.cpp@55 AllMovers runs=[] refusals=[]
+block x.h@17 Mixed runs=[] refusals=[(IncludeSplit, 17, 75, ["legacy::Y"])]
+block x.h@36 AllMovers runs=[] refusals=[]
+
+render zze_typedef_struct: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_moverfs_other_empty rounds:
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@102 AllMovers runs=[]
+
+PROBE zze_nested_both_pinned:
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S3Policy]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+
+test zze_q1_empty_inclusion_other_view ... ok
+render zze_once_two_tustest zze_q1_one_text_nested_ns_both_pinned ... : 2ok
+ round(s), refusals per round [[IncludeSplit], []]
+render zze_nested_two_tus_macro: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_three_0: 2
+thread 'zze_q1_one_text_nested_ns_two_tus' (11117) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:225:18:
+no single entity named `legacy::v2::Y`; entities: ["legacy::Mine", "legacy::Y"]
+ round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_nested_two_tus_macro: FAILED
+render zze_incdir_view: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zze_nested_two_tus_ifdef:
+view b.cpp@55: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@29: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["?@58..78"] barriers=[(19, 28, Directive), (28, 51, SkippedGroup), (51, 57, Directive), (79, 88, Directive), (88, 91, SkippedGroup), (91, 97, Directive)]
+members b.cpp@55 path=["legacy"] inc=false skipped=false ["legacy::Mine@74..89"] barriers=[]
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[(19, 28, Directive), (91, 97, Directive)]
+members x.h@29 path=["legacy", "v2"] inc=false skipped=false ["legacy::Y@58..78"] barriers=[(51, 57, Directive), (79, 88, Directive)]
+stay ? [S1Dependency]
+block b.cpp@55 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 99, ["legacy::Y"])]
+block x.h@29 AllMovers runs=[] refusals=[]
+
+render zze_nested_two_tus_ifdef: 2 round(s), refusals per round [[IncludeSplit], []]
+
+thread 'zze_q1_one_text_nested_ns_two_tus' (11117) panicked at crates/slip_refactor/tests/zz_probe_175e.rs:225:18:
+no single entity named `legacy::v2::Y`; entities: ["legacy::Mine", "legacy::Y"]
+PROBE zze_nested_two_tus_ifdef: FAILED
+RAW zze_nested_two_tus_macro_noninline:
+view b.cpp@55: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@17: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@36: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@17 path=["legacy"] inc=false skipped=false ["legacy::Y@44..64"] barriers=[]
+members b.cpp@55 path=["legacy"] inc=false skipped=false ["legacy::Mine@74..89"] barriers=[]
+members x.h@17 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@36 path=["legacy", "v2"] inc=false skipped=false ["legacy::v2::Y@44..64"] barriers=[]
+stay legacy::Y [S1Dependency]
+block b.cpp@55 AllMovers runs=[] refusals=[]
+block x.h@17 Mixed runs=[] refusals=[(IncludeSplit, 17, 75, ["legacy::v2::Y"])]
+block x.h@36 AllMovers runs=[] refusals=[]
+
+PROBE zze_symlink_once:
+view m.cpp@44: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@13: {([[108, 101, 103, 97, 99, 121]], false)}
+
+round 1: []
+x.h@13 AllMovers runs=[]
+m.cpp@44 AllMovers runs=[]
+
+test zze_q1_symlink_pragma_once ... ok
+render zze_nested_two_tus_macro_noninline: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_symlink_view:
+view m.cpp@85: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@85 AllMovers runs=[]
+
+test zze_q1_symlink_view ... ok
+render zze_chain_pin_a: 1 round(s), refusals per round [[]]
+PROBE zze_typedef_struct:
+stay legacy::T0 [S6Pin]
+stay legacy::T1 [S3Policy]
+round 1: [Seen { file: "h.h", kind: IncludeSplit, pins: [Digest(2421958aa745afe7c1b6cd73c6919e9a97020e41b7050b57d7f464cbfe4e4161)] }]
+round 2: []
+h.h@0 Mixed runs=[(19, 51)]
+
+test zze_q1_one_text_guard_valid_inputs ... ok
+render zze_tie_ab: 1 round(s), refusals per round [[]]
+render zze_out_spec_friend_s2: 1 round(s), refusals per round [[]]
+PROBE zze_three_0: OK
+render zze_three_1: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_nested_policy:
+stay legacy::Y [S3Policy]
+stay legacy::Z [S6Pin]
+stay legacy::v2::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(80d92edf38f57ca71cce2bb516c8ca182bb2ed4660abb16bd301e44d5f4b9516), Digest(88cc5eb9579c99523d5a77f4944a3b29fd33727d4a88292885d85e76e32c8a59)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+x.h@29 AllStayers runs=[]
+
+test zze_q1_one_text_nested_ns_policy ... ok
+render zze_out_local_class_stay: 1 round(s), refusals per round [[]]
+PROBE zze_chain_pin_a: stays A..E,Other = [true, true, true, true, true, false]
+stay legacy::E [S7Primary]
+stay legacy::B [S7Primary]
+stay legacy::C [S7Primary]
+stay legacy::D [S7Primary]
+stay legacy::A [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 151)]
+
+PROBE zze_once_two_tus: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@13 AllStayers runs=[]
+b.cpp@29 AllMovers runs=[]
+
+PROBE zze_out_spec_friend_s2:
+stay legacy::fp(legacy::P<int>) [S7Primary]
+stay legacy::P<int> [S2DeclaredOnly]
+stay legacy::P [S7Primary]
+round 1: []
+h.h@0 Mixed runs=[(19, 50)]
+
+render zze_chain_pin_e: 1 round(s), refusals per round [[]]
+render zze_guard_out_fs_then_other: 1 round(s), refusals per round [[]]
+PROBE zze_incdir_view:
+view a.cpp@29: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+a.cpp@29 AllMovers runs=[]
+
+test zze_q1_symlinked_include_dir_two_tus ... ok
+PROBE zze_q4: FR3 bytes -> Err(Error { kind: Truncated, offset: 52, what: "uv" })
+PROBE zze_three_1test zze_q4_fr3_members_bytes ... ok: OK
+
+render zze_out_spec_friend_stay: 1 round(s), refusals per round [[]]
+RAW zzr_guard_in_fs_then_other:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["legacy::Y@43..55"] barriers=[(19, 30, Directive), (30, 56, SkippedGroup), (31, 31, Directive), (56, 62, Directive)]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 64, ["legacy::Y"])]
+
+render zze_three_2: 2 round(s), refusals per round [[IncludeSplit], []]
+RAW zzr_guard_in_other_then_fs:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=true [] barriers=[(19, 30, Directive), (30, 56, SkippedGroup), (31, 31, Directive), (56, 62, Directive)]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllStayers runs=[] refusals=[]
+
+RAW zzr_emptyfs_other_mover:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllStayers runs=[] refusals=[]
+
+RAW zzr_moverfs_other_empty:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false ["legacy::Y@19..23"] barriers=[(19, 23, MacroExpansion)]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 25, ["legacy::Y"])]
+
+RAW zzr_empty_ns_two_views:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllStayers runs=[] refusals=[]
+
+RAW zzr_using_only_two_views:
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false), ([[111, 116, 104, 101, 114], [108, 101, 103, 97, 99, 121]], true)}
+members x.h@0 path=["legacy"] inc=false skipped=false ["legacy::T@19..33"] barriers=[]
+members x.h@0 path=["other", "legacy"] inc=true skipped=false [] barriers=[]
+block x.h@0 AllMovers runs=[] refusals=[(IncludeSplit, 0, 35, ["legacy::T"])]
+
+test zze_raw_dumps ... ok
+PROBE zze_nested_two_tus_macro_noninline: OK
+PROBE zze_out_local_class_stay: OK
+stay legacy::C [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 41)]
+
+render zze_out_local_class_move: 1 round(s), refusals per round [[]]
+RAW zze_nested_two_tus_ifdef_noninline:
+view b.cpp@55: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@0: {([[108, 101, 103, 97, 99, 121]], false)}
+view x.h@29: {([[108, 101, 103, 97, 99, 121], [118, 50]], false)}
+members x.h@0 path=["legacy"] inc=false skipped=true ["legacy::Y@51..71"] barriers=[(19, 28, Directive), (28, 44, SkippedGroup), (44, 50, Directive), (72, 81, Directive), (81, 84, SkippedGroup), (84, 90, Directive)]
+members x.h@0 path=["legacy"] inc=false skipped=false [] barriers=[(19, 28, Directive), (84, 90, Directive)]
+members x.h@29 path=["legacy", "v2"] inc=false skipped=false ["legacy::v2::Y@51..71"] barriers=[(44, 50, Directive), (72, 81, Directive)]
+members b.cpp@55 path=["legacy"] inc=false skipped=false ["legacy::Mine@74..89"] barriers=[]
+stay legacy::Y [S1Dependency]
+block b.cpp@55 AllMovers runs=[] refusals=[]
+block x.h@0 Mixed runs=[] refusals=[(IncludeSplit, 0, 92, ["legacy::v2::Y"])]
+block x.h@29 AllMovers runs=[] refusals=[]
+
+PROBE zze_chain_pin_e: stays A..E,Other = [true, true, true, true, true, false]
+stay legacy::E [S3Policy]
+stay legacy::B [S7Primary]
+stay legacy::C [S7Primary]
+stay legacy::D [S7Primary]
+stay legacy::A [S7Primary]
+round 1: []
+h.h@0 Mixed runs=[(19, 151)]
+
+render zze_tie_ab: 1 round(s), refusals per round [[]]
+render zze_nested_two_tus_ifdef_noninline: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_out_spec_friend_stay:
+stay legacy::fp(legacy::P<int>) [S7Primary]
+stay legacy::P<int> [S2DeclaredOnly]
+stay legacy::P [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 50)]
+
+test zze_q3_friend_in_outside_specialisation ... ok
+render zze_chain_none: 1 round(s), refusals per round [[]]
+PROBE zze_three_2: OK
+render zze_three_3: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_guard_out_fs_then_other: OK
+round 1: []
+x.h@24 AllMovers runs=[]
+m.cpp@64 AllMovers runs=[]
+
+render zze_guard_out_other_then_fs: 1 round(s), refusals per round [[]]
+PROBE zze_out_local_class_move: OK
+round 1: []
+h.h@0 AllMovers runs=[]
+
+render zze_out_lambda_var_stay: 1 round(s), refusals per round [[]]
+PROBE zze_chain_none: stays A..E,Other = [false, false, false, false, false, false]
+round 1: []
+h.h@0 AllMovers runs=[]
+
+test zze_q2_friend_class_chain ... ok
+PROBE zze_three_3: OK
+PROBE zze_guard_out_other_then_fs: OK
+round 1: []
+m.cpp@71 AllMovers runs=[]
+
+render zze_three_4: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_guard_out_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_out_lambda_var_stay: OK
+stay legacy::v [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 32)]
+
+PROBE zze_nested_two_tus_ifdef_noninline: OK
+test zze_q1_one_text_nested_ns_two_tus ... ok
+render zze_out_lambda_var_move: 1 round(s), refusals per round [[]]
+render zze_tie_ab: 1 round(s), refusals per round [[]]
+PROBE zze_three_4: OK
+render zze_three_5: 2 round(s), refusals per round [[IncludeSplit], []]
+PROBE zze_out_lambda_var_move: OK
+round 1: []
+h.h@0 AllMovers runs=[]
+
+render zze_in_block_local_entities_mixed: 1 round(s), refusals per round [[]]
+PROBE zze_guard_out_two_tus: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@24 AllStayers runs=[]
+b.cpp@29 AllMovers runs=[]
+
+PROBE zze_three_5: OK
+test zze_q1_three_contexts_six_orders ... ok
+render zze_guard_in_fs_then_other: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_tie_ba: 1 round(s), refusals per round [[]]
+PROBE zze_in_block_local_entities_mixed: OK
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+h.h@0 Mixed runs=[(139, 150)]
+
+render zze_unnamed_in_legacy_mixed: 1 round(s), refusals per round [[]]
+PROBE zze_guard_in_fs_then_other: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+m.cpp@64 AllMovers runs=[]
+
+render zze_guard_in_other_then_fs: 1 round(s), refusals per round [[]]
+PROBE zze_unnamed_in_legacy_mixed: OK
+stay legacy::sfn() [S2DeclaredOnly]
+round 1: []
+h.h@0 Mixed runs=[(80, 91)]
+h.h@19 AllMovers runs=[]
+
+render zze_out_extern_cpp: 1 round(s), refusals per round [[]]
+PROBE zze_guard_in_other_then_fs: OK
+round 1: []
+x.h@0 AllStayers runs=[]
+m.cpp@71 AllMovers runs=[]
+
+render zze_guard_in_two_tus: 2 round(s), refusals per round [[IncludeSplit], []]
+render zze_tie_ba: 1 round(s), refusals per round [[]]
+PROBE zze_out_extern_cpp: OK
+stay legacy::C [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 41)]
+
+render zze_out_fn_template_local: 1 round(s), refusals per round [[]]
+PROBE zze_out_fn_template_local: OK
+stay legacy::tf [S3Policy]
+round 1: []
+h.h@0 Mixed runs=[(19, 48)]
+
+render zze_out_dep_class_member_def: 1 round(s), refusals per round [[]]
+PROBE zze_guard_in_two_tus: OK
+stay legacy::Y [S6Pin]
+round 1: [Seen { file: "x.h", kind: IncludeSplit, pins: [Digest(606aec6f846e86d6ab026bb5beb715704a021330dd92ef1893d032ecd6c9c904)] }]
+round 2: []
+x.h@0 AllStayers runs=[]
+b.cpp@29 AllMovers runs=[]
+
+test zze_q1_once_guard_other_namespace ... ok
+render zze_tie_ba: 1 round(s), refusals per round [[]]
+PROBE zze_out_dep_class_member_def: OK
+stay legacy::R [S1Dependency]
+round 1: []
+c.cpp@77 AllMovers runs=[]
+
+test zze_q3_outside_shapes ... ok
+PROBE zze_tie_order: [
+    (
+        "stay legacy::Bar\n",
+        true,
+        true,
+        false,
+        [
+            S7Primary,
+        ],
+        [
+            S3Policy,
+        ],
+    ),
+    (
+        "stay legacy::Mine\n",
+        true,
+        true,
+        false,
+        [
+            S3Policy,
+        ],
+        [
+            S7Primary,
+        ],
+    ),
+    (
+        "",
+        false,
+        false,
+        false,
+        [],
+        [],
+    ),
+    (
+        "stay legacy::Bar\n",
+        true,
+        true,
+        false,
+        [
+            S7Primary,
+        ],
+        [
+            S3Policy,
+        ],
+    ),
+    (
+        "stay legacy::Mine\n",
+        true,
+        true,
+        false,
+        [
+            S3Policy,
+        ],
+        [
+            S7Primary,
+        ],
+    ),
+    (
+        "",
+        false,
+        false,
+        false,
+        [],
+        [],
+    ),
+]
+test zze_q2_tie_order_independent ... ok
+
+failures:
+
+failures:
+    zze_q1_one_text_nested_ns_macro_escape
+
+test result: FAILED. 20 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.13s
+
+error: test failed, to rerun pass `-p slip_refactor --test zz_probe_175e`

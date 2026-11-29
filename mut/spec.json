@@ -1,0 +1,266 @@
+{
+ "F1_mf1_dedup_inclusions": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "edits": [
+   [
+    "    let mut deduped: BTreeMap<(Loc, u64), OpeningCandidate> = BTreeMap::new();",
+    "    let mut deduped: BTreeMap<(FileId, u64), OpeningCandidate> = BTreeMap::new();"
+   ],
+   [
+    "        let key = (cand.incl, cand.open_offset);",
+    "        let key = (cand.file, cand.open_offset);"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "F2_mf2_drop_views_outside_from": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "edits": [
+   [
+    "        if !under_from && !enclosing_namespace_in_other_file(ast, sm, d) {",
+    "        if !under_from {"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "F3_wb4_drop_tie": {
+  "file": "crates/slip_refactor/src/relocate/primaries.rs",
+  "edits": [
+   [
+    "    for (friend, class, file) in &ties.links {",
+    "    for (friend, class, file) in ties.links.iter().take(0) {"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "F4_mf3_drop_outside_status": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "edits": [
+   [
+    "                    outside_by_file.entry(path).or_default().insert(key);",
+    "                    let _ = (path, key);"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "F5_mf1_drop_one_text_guard": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "edits": [
+   [
+    "                        if stayer_spans.contains(&sp)\n",
+    "                        if false && stayer_spans.contains(&sp)\n"
+   ]
+  ],
+  "tests": "reduce,render,refactor"
+ },
+ "F6_note_s7_reason_echo": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "edits": [
+   [
+    "                    if !stay_set.contains_key(&dep) {",
+    "                    if !stay_set.get(&dep).is_some_and(|rs| rs.contains(&StayReason::S7Primary)) {"
+   ]
+  ],
+  "tests": "reduce,render,refactor"
+ },
+ "F7_mf2_keep_blocks_never_under_from": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "edits": [
+   [
+    "                .filter(|(_, a)| a.views.iter().any(|(p, _)| p.starts_with(&options.rule.from)))\n",
+    "                .filter(|_| true)\n"
+   ]
+  ],
+  "tests": "reduce,render,refactor"
+ },
+ "F8_mf3_friend_template_unmapped": {
+  "file": "crates/slip_refactor/src/relocate/defined.rs",
+  "edits": [
+   [
+    "            && let Some(class) = hidden_friend_template_class(ast, unit_decl)\n",
+    "            && let Some(class) = hidden_friend_template_class(ast, unit_decl).filter(|_| false)\n"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "F9_mf1_views_merged_by_offset": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "edits": [
+   [
+    "        let key = (cand.open_offset, cand.ns_path.clone(), cand.in_included_root);\n        match by_file",
+    "        let key = (cand.open_offset, Vec::new(), false);\n        match by_file"
+   ]
+  ],
+  "tests": "render,refactor,reduce"
+ },
+ "G1_merge_drops_later_inclusion_members": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "std::mem::take(&mut op.members).into_iter().chain(st.members_set).collect();",
+    "std::mem::take(&mut op.members).into_iter().collect();"
+   ]
+  ]
+ },
+ "G2_merge_drops_skipped_group": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "op.has_skipped_group |= has_skipped_group;",
+    "let _ = has_skipped_group;"
+   ]
+  ]
+ },
+ "G3_tie_template_pattern_not_mapped": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "let target = ast.described_template(d).unwrap_or(d);",
+    "let target = d;"
+   ]
+  ]
+ },
+ "G4_outside_only_explicit_inst": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "DeclKind::TranslationUnit => return true,",
+    "DeclKind::TranslationUnit => return false,"
+   ]
+  ]
+ },
+ "G5_outside_tie_extension_dropped": {
+  "file": "crates/slip_refactor/src/relocate/members.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "for keys_here in outside_by_file.values_mut() {",
+    "for keys_here in outside_by_file.values_mut().take(0) {"
+   ]
+  ]
+ },
+ "G6_block_needs_every_view_under_from": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    ".filter(|(_, a)| a.views.iter().any(|(p, _)| p.starts_with(&options.rule.from)))",
+    ".filter(|(_, a)| a.views.iter().all(|(p, _)| p.starts_with(&options.rule.from)))"
+   ]
+  ]
+ },
+ "G7_tie_functions_only": {
+  "file": "crates/slip_refactor/src/relocate/mod.rs",
+  "tests": "render,refactor,reduce",
+  "edits": [
+   [
+    "let target = ast.described_template(d).unwrap_or(d);\n",
+    "let target = ast.described_template(d).unwrap_or(d);\n        if ast.decls.record(target).is_some() || ast.decls.get(target).kind() == DeclKind::ClassTemplate {\n            continue;\n        }\n"
+   ]
+  ]
+ },
+ "E1_cross_block_check_removed": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "    let n = ordered.len();\n    let mut flagged = vec![false; n];\n",
+    "    let n = ordered.len();\n    let mut flagged = vec![false; n];\n    if true {\n        return flagged;\n    }\n"
+   ]
+  ]
+ },
+ "E2_block_refused_not_set_along_chain": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "                    for b in 0..n {\n                        if root_of[b] == r {\n                            block_refused[b] = true;\n                        }\n                    }\n",
+    ""
+   ]
+  ]
+ },
+ "E3_sfe1_no_mover_rule_removed": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "                        keep_whole[r] = true;\n",
+    ""
+   ]
+  ]
+ },
+ "E4_sfe3_check_removed": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "    for (primary, dependents) in primary_to_dependents {\n        let p = stays(primary);",
+    "    for (primary, dependents) in primary_to_dependents.iter().take(0) {\n        let p = stays(primary);"
+   ]
+  ]
+ },
+ "H1_check2_only_member_stays": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "                && (st || total_stayers[c] > 0)\n",
+    "                && st\n"
+   ]
+  ]
+ },
+ "H2_span_check_all_readings_stay": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "            e.1 |= st;\n",
+    "            e.1 = if e.0.len() == 1 { st } else { e.1 && st };\n"
+   ]
+  ]
+ },
+ "H3_sfe1_not_for_included_views": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "*lo == open_offset && *hi == acc.close_offset && pins.is_empty()",
+    "*lo == open_offset && *hi == acc.close_offset && pins.is_empty() && !acc.views.iter().any(|(_, inc)| *inc)"
+   ]
+  ]
+ },
+ "H4_check_ties_one_direction": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "            if stays(dependent) != p {",
+    "            if p && !stays(dependent) {"
+   ]
+  ]
+ },
+ "H5_keep_whole_root_only": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "                if keep_whole[root_of[i]] {",
+    "                if keep_whole[i] {"
+   ]
+  ]
+ },
+ "H6_innermost_no_ancestor_walk": {
+  "file": "crates/slip_reduce/src/fold.rs",
+  "tests": "reduce,render,refactor",
+  "edits": [
+   [
+    "            k = enclosing[k]?;\n",
+    "            let _ = enclosing[k]?;\n            return None;\n"
+   ]
+  ]
+ }
+}
