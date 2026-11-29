@@ -33,6 +33,7 @@ pub(crate) enum UnitClass {
 
 /// A unit as written, before grouping.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Written {
     /// The entity (its first declaration); `None` for the order unit.
     pub entity: Option<DeclId>,
@@ -77,6 +78,10 @@ pub(crate) struct Written {
     /// unit emits unreferenced (`emitted.rs`, WP-155): `Unit::EMITTED`,
     /// part of no digest.
     pub emitted: bool,
+    /// Whether this unit's stream is templated under WP-041's stream predicate
+    /// (templated declaration chain OR generic lambda walked in the stream;
+    /// `reach.rs`, WP-122).
+    pub templated_stream: bool,
     /// For an operand unit (`operands.rs`, WP-156), its parent's key
     /// kind, which names it (`names::names`); `None` for every other
     /// unit. An operand unit's `owner` is its parent's key, and its
@@ -812,12 +817,13 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
     let content = matches!(info(w.ast.decls.get(e).kind()).role, Role::Content(_));
     let outside = !content && outside_only(w, e);
     let read = if outside { canonical_decl(w, e) } else { w.representative(e) };
-    let (hashed, emits, relaxed) = if content {
+    let (hashed, emits, stream_templated, relaxed) = if content {
         let h = w.content_hash(e);
         w.pending_operands = w.content_operands.get(&e).copied().flatten();
         (
             h,
             w.content_emits.get(&e).cloned().unwrap_or_default(),
+            w.content_templated.contains(&e) || crate::own_spelling::templated_decl_chain(w, e),
             w.content_relaxed.get(&e).cloned(),
         )
     } else {
@@ -836,6 +842,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         crate::own_spelling::write_unit_list(w, &mut s);
         let relaxed = w.relax_finish(&s);
         let emits = std::mem::take(&mut w.unit.emits);
+        let stream_generic = w.unit.has_templated_stream;
         // The unit's stream ends before its operand unit's begins (an
         // armed stream module records one stream at a time, `trace.rs`).
         let h = s.finish(UNIT_TAG);
@@ -844,7 +851,10 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         w.unit = saved;
         #[cfg(test)]
         tests::count_read(e);
-        (w.hashed(h), emits, relaxed)
+        let templated = stream_generic
+            || crate::own_spelling::templated_decl_chain(w, from)
+            || crate::own_spelling::templated_decl_chain(w, e);
+        (w.hashed(h), emits, templated, relaxed)
     };
     let (key, kind, key_cause) = match w.key(e) {
         KeyRes::Key { id, kind, cause } => (id, kind, cause),
@@ -898,6 +908,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         stays: false,
         denotes: None,
         emitted,
+        templated_stream: stream_templated,
         operands: None,
         relaxed,
         alternates: Vec::new(),
@@ -1150,6 +1161,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        templated_stream: false,
         operands: None,
         relaxed: None,
         alternates: Vec::new(),
@@ -1850,6 +1862,7 @@ mod tests {
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let t = std::time::Instant::now();
@@ -1987,6 +2000,7 @@ mod tests {
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             crate::digest(&input, &options)
@@ -2311,6 +2325,7 @@ CB<lib::X> cb;
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: false,
                             };
                             crate::digest(&input, &options)
@@ -2667,6 +2682,7 @@ CB<lib::X> cb;
                                         detail: crate::Detail::All,
                                         names: true,
                                         rule_use: false,
+                                        reach_net: false,
                                         owned_lists: false,
                                     };
                                     crate::digest(&input, &options)

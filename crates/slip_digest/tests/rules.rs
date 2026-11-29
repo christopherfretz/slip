@@ -603,6 +603,7 @@ fn digest_with(
             detail: Detail::All,
             names: true,
             rule_use,
+            reach_net: false,
             owned_lists: false,
         },
         kept,
@@ -1482,6 +1483,7 @@ fn fixed_through_entries(
                         detail: Detail::All,
                         names: false,
                         rule_use: true,
+                        reach_net: false,
                         owned_lists: false,
                     };
                     slip_digest::digest(&input, &options)
@@ -2823,6 +2825,7 @@ fn wp172_item9_enumerate_existing_fixtures() {
                                 detail: Detail::All,
                                 names: false,
                                 rule_use: false,
+                                reach_net: false,
                                 owned_lists: true,
                             },
                         )

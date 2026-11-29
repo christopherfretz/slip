@@ -237,6 +237,7 @@ mod own_spelling;
 mod owned;
 mod owned_lists;
 pub mod query;
+pub mod reach;
 pub mod records;
 mod refs;
 pub mod relax;
@@ -296,6 +297,10 @@ pub enum Detail<'a> {
 
 /// How to walk.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches (names, rule use, the reach net, owned lists), set one at a time"
+)]
 pub struct Options<'a> {
     pub rules: &'a slip_model::keys::RuleTable,
     /// Which files of the image are read-only (`spec/verify.md` §2.1):
@@ -320,6 +325,18 @@ pub struct Options<'a> {
     pub names: bool,
     /// Fill `Output::rule_use` (`spec/verify.md` §9.1, §9.5).
     pub rule_use: bool,
+    /// Enable the reach net (`reach.rs`, WP-122): record every expression node
+    /// the walk writes or reads, and make any templated unit whose extent holds
+    /// an unreached audited node in no accounted class indeterminate with
+    /// `Cause::Unaccounted("spelling/unreached")`. Off by default.
+    ///
+    /// Requires the parse's `decl_extents` and written-reference tables
+    /// (Kiln's `decl_extents` and `written_refs`, both turned on by
+    /// `slip_kiln`'s `ParseOptions::written`): without `decl_extents` no node
+    /// can be placed in a unit, and every unit is refused with
+    /// `Cause::Unaccounted("reach/no-extents")` (`reach::REACH_NO_EXTENTS`,
+    /// WP-122 FR3 SF4).
+    pub reach_net: bool,
     /// Fill `Output::owned_lists` and `Output::owned_unkeyed`
     /// (`spec/model.md` §8.10, WP-172): run only when `rules` is empty and
     /// `read_only` is the run's files; inert (`false` reads nothing and

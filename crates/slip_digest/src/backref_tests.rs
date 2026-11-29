@@ -45,6 +45,7 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                             detail: Detail::All,
                             names: true,
                             rule_use: false,
+                            reach_net: false,
                             owned_lists: false,
                         },
                     );

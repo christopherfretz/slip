@@ -213,6 +213,7 @@ fn write_part(
     crate::own_spelling::write_unit_list(w, &mut stream);
     let relaxed = w.relax_finish(&stream);
     let emits = std::mem::take(&mut w.unit.emits);
+    let stream_generic = w.unit.has_templated_stream;
     // The part's stream ends before its operand unit's begins (an armed
     // stream module records one stream at a time, `trace.rs`).
     let finished = stream.finish(UNIT_TAG);
@@ -268,6 +269,7 @@ fn write_part(
         stays: false,
         denotes: None,
         emitted,
+        templated_stream: owner.templated_stream || stream_generic,
         operands: None,
         relaxed,
         alternates: Vec::new(),
@@ -1220,6 +1222,7 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         stays: false,
         denotes: None,
         emitted: false,
+        templated_stream: crate::own_spelling::templated_decl_chain(w, e),
         operands: None,
         relaxed: None,
         alternates: Vec::new(),
@@ -1455,6 +1458,7 @@ mod tests {
                     detail: crate::Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let o = crate::digest(&input, &options);

@@ -793,6 +793,7 @@ fn collisions(
         detail: Detail::None,
         names: true,
         rule_use: false,
+        reach_net: false,
         owned_lists: false,
     };
     crate::walk::run_with(input, &options, |w, written, output| {
@@ -887,6 +888,7 @@ mod tests {
                     detail: Detail::None,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
