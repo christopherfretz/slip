@@ -1,0 +1,3 @@
+exact derived
+# WP-156 fix round 6 (k3): `typename T::X` in a function template's trailing requires-clause; the specialisation's row is joined by no mark and in no trigger slot, and is written as `unjoined` (under the template, which the requires-clause's operand unit belongs to).
+derived-changed template <class> int fb() requires C<int, typename T::X>::<operands>

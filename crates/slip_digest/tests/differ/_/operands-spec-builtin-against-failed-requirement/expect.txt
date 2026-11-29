@@ -1,0 +1,8 @@
+exact derived
+added E
+removed E
+removed e0
+added <static_assert>
+removed <static_assert>
+# `Add<E>`'s row of `+` names nothing (`builtin`) on side A; side B has no row.
+derived-removed Add::<operands>

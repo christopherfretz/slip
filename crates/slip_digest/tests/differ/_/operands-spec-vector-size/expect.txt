@@ -1,0 +1,5 @@
+# WP-156 fix round 4 (ruling 1).
+exact derived
+removed lib::make(lib::X)
+derived-changed VD<lib::X>::v::<operands>
+derived-added make<lib::X>(lib::X)
