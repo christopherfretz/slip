@@ -238,6 +238,8 @@ fn edit_set(plan: Digest, counters: Vec<Counter>) -> EditSet {
         unparsed: Vec::new(),
         counters,
         instances: Vec::new(),
+        unresolved_reasons: Vec::new(),
+        insertions: slip_model::editset::SetInsertions::default(),
     }
 }
 
@@ -451,6 +453,7 @@ impl World {
                 hi: 1,
                 line: 1,
                 column: 1,
+                reasons: 0,
             }]
         } else {
             Vec::new()
@@ -473,6 +476,7 @@ impl World {
             spellings: result::Spellings { obligations: 0, passed: 0, failed: Vec::new() },
             residue,
             exempt: Vec::new(),
+            tokens: result::Tokens::default(),
         };
         let res_id = st.publish_object(Object::Result, &res.to_bytes()).unwrap();
         let phase = |phase: Phase, started: u64, rss: u64| {
@@ -513,6 +517,10 @@ impl World {
                             surplus: None,
                             existing_use: None,
                             ownership: None,
+                            token_use: None,
+                            watched_rows: None,
+                            relaxed: None,
+                            owned_lists: None,
                         };
                         let sh_bytes = sh.to_bytes();
                         let sh_id = id(&sh_bytes);
@@ -673,6 +681,10 @@ impl World {
                 surplus: None,
                 existing_use: None,
                 ownership: None,
+                token_use: None,
+                watched_rows: None,
+                relaxed: None,
+                owned_lists: None,
             };
             let bytes = sh.to_bytes();
             let sid = id(&bytes);
@@ -1779,6 +1791,10 @@ fn s6_5_coverage_lists_at_most_ten() {
             surplus: None,
             existing_use: None,
             ownership: None,
+            token_use: None,
+            watched_rows: None,
+            relaxed: None,
+            owned_lists: None,
         };
         let bytes = sh.to_bytes();
         let sid = id(&bytes);
@@ -2077,6 +2093,10 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 

@@ -164,7 +164,10 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
     s.bool(n.aux & 1 != 0);
     name_word(w, s, n.a, row("ExprNode/UnresolvedLookupExpr.a"));
     let ds = decl_list(w, s, n.b, row("ExprNode/UnresolvedLookupExpr.b"));
+    let start = s.as_bytes().len();
     w.write_refs_sorted(s, &ds);
+    let end = s.as_bytes().len();
+    w.relax_set_candidate(s, crate::relax::CandidateKind::UnresolvedLookup, e, start, end);
 }
 
 /// `DependentScopeDeclRefExpr`: `a` the qualifier, `b` the name.
@@ -217,7 +220,7 @@ pub(crate) fn subst_non_type_template_parm_pack_expr(w: &mut Walk<'_>, s: &mut S
 /// `Ref::param` of a function parameter: its function-scope depth and
 /// position (`ParamData`), what Kiln's profile and the Itanium mangling
 /// read; `Ref::none` and `cause` without its `ParamData`.
-fn param_ref(w: &Walk<'_>, s: &mut Stream, d: DeclId, cause: Cause) {
+pub(crate) fn param_ref(w: &Walk<'_>, s: &mut Stream, d: DeclId, cause: Cause) {
     match w.ast.decls.param(d) {
         Some(p) => {
             s.uv(REF_PARAM).uv(u64::from(p.scope_depth())).uv(u64::from(p.index));

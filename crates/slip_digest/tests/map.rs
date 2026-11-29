@@ -14,11 +14,12 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use slip_digest::map::{cause_word, counters, map_unit, with_input};
+use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
 use slip_digest::{Area, Cause, Detail, Options, Output, STACK_SIZE};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::digests::{Digests, GroupClass, SCHEME};
 use slip_model::keys::RuleTable;
+use slip_model::transform::Ownership;
 use slip_model::{
     Command, Counter, Digest, FileRef, Language, Observer, Origin, Phase, Shard, Status,
 };
@@ -67,6 +68,14 @@ impl Drop for Fixture {
     }
 }
 
+/// The options of every digested parse: the written-reference table
+/// recorded (WP-156 fix round 3, L0).
+fn written() -> ParseOptions<'static> {
+    let mut o = ParseOptions::default();
+    o.written = true;
+    o
+}
+
 fn bytes(p: &Path) -> Vec<u8> {
     p.to_str().unwrap().as_bytes().to_vec()
 }
@@ -90,11 +99,11 @@ fn walk(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        owned_lists: false,
     };
-    let (shard, walked) = parse_observer_with(o, Phase::Map, 0, ParseOptions::default(), |unit| {
-        map_unit(unit, &options, subject)
-    })
-    .expect("parse_observer_with");
+    let (shard, walked) =
+        parse_observer_with(o, Phase::Map, 0, written(), |unit| map_unit(unit, &options, subject))
+            .expect("parse_observer_with");
     (shard, walked.flatten())
 }
 
@@ -111,12 +120,12 @@ fn map_shard(o: &Observer) -> Result<Shard, String> {
         detail: Detail::None,
         names: false,
         rule_use: false,
+        owned_lists: false,
     };
     let identity = |p: &[u8]| p.to_vec();
-    let (mut shard, walked) =
-        parse_observer_with(o, Phase::Map, 0, ParseOptions::default(), |unit| {
-            map_unit(unit, &options, &identity)
-        })?;
+    let (mut shard, walked) = parse_observer_with(o, Phase::Map, 0, written(), |unit| {
+        map_unit(unit, &options, &identity)
+    })?;
     if let Some(output) = walked.flatten().transpose()?
         && shard.outcome.status == Status::Ok
     {
@@ -161,7 +170,7 @@ fn s8_5_subject_paths_of_inputs_and_predefines() {
     );
     let o = f.observer(&["c++", "-std=c++17", "-DM=1", "main.cpp"]);
     let identity = |p: &[u8]| p.to_vec();
-    let (shard, seen) = parse_observer_with(&o, Phase::Map, 0, ParseOptions::default(), |unit| {
+    let (shard, seen) = parse_observer_with(&o, Phase::Map, 0, written(), |unit| {
         with_input(unit, &identity, |input| {
             let sm = input.sm;
             sm.file_ids()
@@ -236,12 +245,11 @@ fn s8_5_too_little_stack_is_err() {
     f.write("main.cpp", "int x;\n");
     let small = f.observer(&["c++", "-fkiln-stack-size=16M", "main.cpp"]);
     let identity = |p: &[u8]| p.to_vec();
-    let (shard, seen) =
-        parse_observer_with(&small, Phase::Map, 0, ParseOptions::default(), |unit| {
-            let left = unit.stack_remaining();
-            (left, with_input(unit, &identity, |_| -> u8 { panic!("f is not called") }))
-        })
-        .unwrap();
+    let (shard, seen) = parse_observer_with(&small, Phase::Map, 0, written(), |unit| {
+        let left = unit.stack_remaining();
+        (left, with_input(unit, &identity, |_| -> u8 { panic!("f is not called") }))
+    })
+    .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     let (left, result) = seen.unwrap();
     let left = left.expect("the front end's thread has a guard");
@@ -320,6 +328,10 @@ fn s8_5_cause_counters() {
         fixed: Vec::new(),
         rebuilt: slip_digest::RebuiltOutput::default(),
         existing_use: slip_model::ExistingUse::default(),
+        relaxed: Vec::new(),
+        relax_missing: Vec::new(),
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
     };
     let got: Vec<(String, u64)> =
         counters(&output).into_iter().map(|c| (c.name, c.value)).collect();
@@ -369,9 +381,18 @@ fn s8_5_cause_word() {
 /// from the tables, which the pair tests reach).
 fn literal_texts() -> Vec<String> {
     let mut out = Vec::new();
-    let src = common::manifest().join("src");
-    let mut files: Vec<PathBuf> =
-        std::fs::read_dir(&src).unwrap().flatten().map(|e| e.path()).collect();
+    // `src/` and its module directories (`src/operands/`, WP-156).
+    let mut dirs = vec![common::manifest().join("src")];
+    let mut files: Vec<PathBuf> = Vec::new();
+    while let Some(dir) = dirs.pop() {
+        for path in std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
     files.sort();
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
@@ -665,7 +686,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
     f.write("main.cpp", "int g();\nint g() { return 1; }\nint k = g();\n");
     let o = f.observer(&["c++", "main.cpp"]);
     let identity = |p: &[u8]| p.to_vec();
-    let (_, walked) = parse_observer_with(&o, Phase::Map, 0, ParseOptions::default(), |unit| {
+    let (_, walked) = parse_observer_with(&o, Phase::Map, 0, written(), |unit| {
         // The rule that undoes `f` renamed to `g`: its discriminator is g's.
         let recs = with_input(unit, &identity, |input| {
             slip_digest::records::records(
@@ -698,6 +719,7 @@ fn s9_5_map_unit_passes_rule_use_through() {
             detail: Detail::None,
             names: false,
             rule_use: true,
+            owned_lists: false,
         };
         let off = Options { rule_use: false, ..on };
         (map_unit(unit, &on, &identity), map_unit(unit, &off, &identity))
@@ -719,5 +741,84 @@ fn s9_5_map_unit_passes_rule_use_through() {
             ..on
         },
         off
+    );
+}
+
+// WP-172 N4: under `--owned`, `map_unit_owned` classifies every buffer in the
+// source manager without recording `with_input`'s "not an input" error. A
+// buffer that is not an input (not named `<…>`) and holds no declaration must
+// not fail the job, whereas a declaration lying in a non-input buffer still
+// fails with `a declaration lies in …, which is not an input`.
+#[test]
+fn wp172_map_unit_owned_non_input_buffer_without_decl_succeeds() {
+    let f = Fixture::new("owned-non-input");
+    f.write("host.cpp", "int ok = 0;\n");
+    let host = f.observer(&["c++", "-std=c++20", "host.cpp"]);
+    let ownership =
+        Ownership { owned: vec![bytes(&f.root)], readonly: Vec::new(), rebuilt: Vec::new() };
+    let identity = |p: &[u8]| p.to_vec();
+
+    // Run on `parse_observer_with`'s front-end thread so Kiln's stack guard is
+    // installed, and inspect snippet units (whose `real_path` is `None` for
+    // every buffer, so `"empty.cpp"` / `"has_decl.cpp"` are non-input buffers
+    // whose names do not start with `<`).
+    let (shard, res) =
+        parse_observer_with(&host, Phase::Map, 0, ParseOptions::default(), |_host_unit| {
+            let empty_snip = slip_kiln::snippet::Snippet {
+                files: &[("empty.cpp", "// no declarations\n")],
+                main: "empty.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            let empty_res = slip_kiln::snippet::parse(&empty_snip, |p| {
+                let u = p.unit();
+                let rules = RuleTable::empty();
+                let plain = map_unit(
+                    u,
+                    &Options {
+                        rules: &rules,
+                        read_only: slip_digest::ReadOnly::EVERY_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::None,
+                        names: false,
+                        rule_use: false,
+                        owned_lists: false,
+                    },
+                    &identity,
+                );
+                let owned = map_unit_owned(u, &ownership, &identity);
+                (plain, owned)
+            })
+            .unwrap();
+
+            let decl_snip = slip_kiln::snippet::Snippet {
+                files: &[("has_decl.cpp", "namespace ns { int x = 1; }\n")],
+                main: "has_decl.cpp",
+                include: &[""],
+                std: "c++20",
+            };
+            let decl_res = slip_kiln::snippet::parse(&decl_snip, |p| {
+                map_unit_owned(p.unit(), &ownership, &identity)
+            })
+            .unwrap();
+
+            (empty_res, decl_res)
+        })
+        .unwrap();
+
+    assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+    let ((plain_empty, owned_empty), decl_res) = res.unwrap();
+    let plain_out = plain_empty.unwrap().expect("plain walk succeeds on empty non-input buffer");
+    let owned_out = owned_empty
+        .unwrap()
+        .expect("map_unit_owned must not fail on a non-input buffer that holds no declaration");
+    assert!(owned_out.owned_lists.is_empty());
+    assert_eq!(owned_out, plain_out);
+
+    let err = decl_res.unwrap().expect_err("declaration in a non-input buffer must still fail");
+    assert!(
+        err.contains("a declaration lies in has_decl.cpp, which is not an input"),
+        "unexpected error: {err}"
     );
 }

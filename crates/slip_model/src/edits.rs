@@ -88,7 +88,7 @@ pub enum Stance {
     Unresolved = 3,
 }
 
-/// A part of a replacement (§4.2, `spec/api.md` §7.1). Tags 0, 1, 2, 3.
+/// A part of a replacement (§4.2, `spec/api.md` §7.1). Tags 0, 1, 2, 3, 4.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Piece {
     /// Its bytes; not empty.
@@ -103,9 +103,16 @@ pub enum Piece {
     /// to `text`, meant to denote that entity (`spec/api.md` §7.2). Added
     /// by WP-132.
     Identifier { text: Vec<u8>, key: Option<KeyId> },
+    /// `text`, one plain identifier (`spec/api.md` §6.1 rule 1), written as
+    /// a dependent name that was spelled `was` (another plain identifier,
+    /// `text != was`). Carries no key and gives no spelled-entity obligation;
+    /// each landing derives a declared token (`spec/landed/edits/WP-154.md`
+    /// §5.2). Added by WP-154.
+    Dependent { text: Vec<u8>, was: Vec<u8> },
 }
 
-/// Why a claim refuses (§2.3, §4.2); `None` unless the stance is `Refuse`.
+/// Why a claim refuses (§2.3, §4.2), or why an `unresolved` claim was left
+/// (`OutcomeOnly`). `None` for `Replace` and `Keep`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Reason {
     None = 0,
@@ -139,6 +146,10 @@ pub enum Reason {
     /// table does not serve for that target kind (§9.3, §9.5). Added by
     /// WP-149, without a change of version.
     UnsupportedRole = 15,
+    /// A dependent name whose rows all bind a subject, of which some row has
+    /// no witness in this observer (`spec/landed/edits/WP-154.md` §5.2). The
+    /// one reason a claim of stance `unresolved` may carry. Added by WP-154.
+    OutcomeOnly = 16,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.
@@ -184,6 +195,88 @@ pub struct Claim {
     pub votes: u64,
     /// Shown beside the edit in reports; sorted, no two equal.
     pub notes: Vec<Vec<u8>>,
+}
+
+/// Which neighbouring token an insertion binds to (`spec/edits.md` §4.2,
+/// `docs/design/09-namespace-migration.md` §5.4).
+///
+/// Ordered `After` before `Before`: at one offset, insertions bound to the
+/// token before the offset are written before those bound to the token
+/// after it (§7.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Side {
+    /// Binds to a token ending at or before `at`.
+    After = 0,
+    /// Binds to a token starting at or after `at`.
+    Before = 1,
+}
+
+/// What an insertion claim says at its insertion site (§4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum InsertStance {
+    /// Write `pieces` at `at`.
+    Insert = 0,
+    /// No insertion may land at this site.
+    Keep = 1,
+    /// An insertion would be needed here and cannot be made.
+    Refuse = 2,
+    /// This observer cannot tell.
+    Unresolved = 3,
+}
+
+/// The byte range `[lo, hi)` of the token an insertion binds to, in the
+/// insertion's file (`lo < hi <=` the file's size; §4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TokenRange {
+    pub lo: u64,
+    pub hi: u64,
+}
+
+/// A claim at an insertion site `(file, at, side, rank)` (§4.2, WP-174).
+///
+/// Stored in the shard's `insertions` section (id 38, `spec/model.md` §8)
+/// alongside `edits` (id 32) so that shards without insertions keep their
+/// exact bytes and content ids.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InsertClaim {
+    /// Index into `Edits::files`.
+    pub file: u64,
+    /// File byte offset (`lo = hi = at <=` the file's size).
+    pub at: u64,
+    /// Which neighbouring token the text binds to.
+    pub side: Side,
+    /// Order among insertions at one `(file, at, side)`.
+    pub rank: u32,
+    pub stance: InsertStance,
+    /// The bound token's range in `file`; present iff `stance == Insert`.
+    /// When `side == Before`: `at <= token.lo`; when `side == After`:
+    /// `token.hi <= at`.
+    pub token: Option<TokenRange>,
+    /// The inserted text; non-empty for `Insert`, empty for other stances.
+    pub pieces: Vec<Piece>,
+    /// The subjects this claim serves; sorted, no two equal.
+    pub subjects: Vec<KeyId>,
+    /// `Reason::None` unless `stance == Refuse`.
+    pub reason: Reason,
+    /// [`tiers`]: tier 0 alone (`tiers::T0`) for `Insert`, `Keep` and
+    /// `Unresolved`; any valid tier bits for `Refuse`.
+    pub tiers: u64,
+    /// Absent if `tiers` is bit 0 alone. `macro` in the spec.
+    pub macro_site: Option<MacroSite>,
+    /// Times this observer derived the claim; at least 1.
+    pub votes: u64,
+    /// Shown beside the edit in reports; sorted, no two equal.
+    pub notes: Vec<Vec<u8>>,
+}
+
+/// One member of an atomic group that involves an insertion (§4.4, WP-174):
+/// either a `replace` claim/edit or an `insert` claim/edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GroupMember {
+    /// Index into `Edits::claims` (or `EditSet::edits`).
+    Replace(u64),
+    /// Index into `Edits::insertions` (or `EditSet::insertions.edits`).
+    Insert(u64),
 }
 
 /// How much a report matters (§4.5).
@@ -308,6 +401,14 @@ pub struct Edits {
     /// Sorted, no two equal (§4.5). Added by WP-139: the section's id is
     /// 32 since (`spec/model.md` §8).
     pub instances: Vec<Instance>,
+    /// Insertion claims, sorted by [`InsertClaim::cmp_key`], no two equal in
+    /// it (§4.2, WP-174). Serialised in shard section 38 (`insertions`) when
+    /// non-empty, leaving section 32 unchanged for shards without insertions.
+    pub insertions: Vec<InsertClaim>,
+    /// Atomic groups of two or more claims that include at least one
+    /// insertion (§4.4, WP-174). Pure `replace` groups stay in `groups`.
+    /// Serialised in shard section 38 (`insertions`).
+    pub insert_groups: Vec<Vec<GroupMember>>,
 }
 
 impl Piece {
@@ -318,6 +419,7 @@ impl Piece {
             Piece::Copy(_) => 1,
             Piece::Spelled { .. } => 2,
             Piece::Identifier { .. } => 3,
+            Piece::Dependent { .. } => 4,
         }
     }
 
@@ -331,6 +433,9 @@ impl Piece {
             }
             (Piece::Identifier { text: ta, key: ka }, Piece::Identifier { text: tb, key: kb }) => {
                 ta.cmp(tb).then_with(|| ka.map(|k| *k.as_bytes()).cmp(&kb.map(|k| *k.as_bytes())))
+            }
+            (Piece::Dependent { text: ta, was: wa }, Piece::Dependent { text: tb, was: wb }) => {
+                ta.cmp(tb).then_with(|| wa.cmp(wb))
             }
             _ => self.tag().cmp(&other.tag()),
         }
@@ -373,40 +478,112 @@ impl Claim {
     }
 }
 
-/// §4.4: `groups` through `moved` (old claim index to new), joined where
-/// they share a member, groups of fewer than two members dropped, sorted.
-fn join_groups(groups: &[Vec<u64>], moved: &[u64]) -> Vec<Vec<u64>> {
-    let mut parent: BTreeMap<u64, u64> = BTreeMap::new();
-    for g in groups {
-        let members: Vec<u64> = g
-            .iter()
-            .map(|&m| usize::try_from(m).ok().and_then(|i| moved.get(i)).copied().unwrap_or(m))
-            .collect();
+impl InsertClaim {
+    /// The sort key of §4.2, `(file, at, side, rank, stance, token, pieces)`,
+    /// as an `Ordering`.
+    pub fn cmp_key(&self, other: &InsertClaim) -> Ordering {
+        (self.file, self.at, self.side, self.rank, self.stance, self.token)
+            .cmp(&(other.file, other.at, other.side, other.rank, other.stance, other.token))
+            .then_with(|| {
+                for (a, b) in self.pieces.iter().zip(&other.pieces) {
+                    match a.cmp_key(b) {
+                        Ordering::Equal => {}
+                        o => return o,
+                    }
+                }
+                self.pieces.len().cmp(&other.pieces.len())
+            })
+    }
+
+    /// §4.3: another derivation equal in the sort key joined into this one.
+    fn join(&mut self, other: InsertClaim) {
+        self.votes = self.votes.saturating_add(other.votes);
+        self.tiers |= other.tiers;
+        self.macro_site = match (self.macro_site.take(), other.macro_site) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.reason = match (self.reason, other.reason) {
+            (Reason::None, r) | (r, Reason::None) => r,
+            (a, b) => a.min(b),
+        };
+        self.subjects.extend(other.subjects);
+        sort_unique(&mut self.subjects);
+        self.notes.extend(other.notes);
+        sort_unique(&mut self.notes);
+    }
+}
+
+/// §4.4: `groups` (pure replace) and `insert_groups` (mixed/insert) through
+/// `moved_replace` and `moved_insert` (old claim index to new), joined where
+/// they share a member, groups of fewer than two members dropped, split back
+/// into pure replace groups and groups holding at least one insert, sorted.
+fn join_all_groups(
+    groups: &[Vec<u64>],
+    insert_groups: &[Vec<GroupMember>],
+    moved_replace: &[u64],
+    moved_insert: &[u64],
+) -> (Vec<Vec<u64>>, Vec<Vec<GroupMember>>) {
+    let map_member = |m: GroupMember| match m {
+        GroupMember::Replace(i) => GroupMember::Replace(
+            usize::try_from(i).ok().and_then(|k| moved_replace.get(k)).copied().unwrap_or(i),
+        ),
+        GroupMember::Insert(i) => GroupMember::Insert(
+            usize::try_from(i).ok().and_then(|k| moved_insert.get(k)).copied().unwrap_or(i),
+        ),
+    };
+    let mut parent: BTreeMap<GroupMember, GroupMember> = BTreeMap::new();
+    let mut add_group = |members: Vec<GroupMember>| {
         for &m in &members {
             parent.entry(m).or_insert(m);
         }
         if let Some((&first, rest)) = members.split_first() {
             for &m in rest {
-                let (a, b) = (root(&mut parent, first), root(&mut parent, m));
+                let (a, b) = (root_member(&mut parent, first), root_member(&mut parent, m));
                 if a != b {
                     parent.insert(a.max(b), a.min(b));
                 }
             }
         }
+    };
+    for g in groups {
+        add_group(g.iter().map(|&m| map_member(GroupMember::Replace(m))).collect());
     }
-    let mut sets: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-    let members: Vec<u64> = parent.keys().copied().collect();
+    for g in insert_groups {
+        add_group(g.iter().map(|&m| map_member(m)).collect());
+    }
+    let mut sets: BTreeMap<GroupMember, Vec<GroupMember>> = BTreeMap::new();
+    let members: Vec<GroupMember> = parent.keys().copied().collect();
     for m in members {
-        let r = root(&mut parent, m);
+        let r = root_member(&mut parent, m);
         sets.entry(r).or_default().push(m);
     }
-    let mut groups: Vec<Vec<u64>> = sets.into_values().filter(|g| g.len() >= 2).collect();
-    groups.sort();
-    groups
+    let mut pure = Vec::new();
+    let mut mixed = Vec::new();
+    for g in sets.into_values() {
+        if g.len() < 2 {
+            continue;
+        }
+        if g.iter().any(|m| matches!(m, GroupMember::Insert(_))) {
+            mixed.push(g);
+        } else {
+            pure.push(
+                g.into_iter()
+                    .map(|m| match m {
+                        GroupMember::Replace(i) => i,
+                        GroupMember::Insert(_) => unreachable!("checked above"),
+                    })
+                    .collect(),
+            );
+        }
+    }
+    pure.sort();
+    mixed.sort();
+    (pure, mixed)
 }
 
 /// The root of `x`'s set, compressing `x`'s own link.
-fn root(parent: &mut BTreeMap<u64, u64>, x: u64) -> u64 {
+fn root_member(parent: &mut BTreeMap<GroupMember, GroupMember>, x: GroupMember) -> GroupMember {
     let mut r = x;
     while let Some(&p) = parent.get(&r) {
         if p == r {
@@ -429,6 +606,12 @@ fn rule_order(a: &Rule, b: &Rule) -> Ordering {
 }
 
 impl Edits {
+    /// Whether this section carries any insertion claims or insertion groups
+    /// (written to shard section 38 when true).
+    pub fn has_insertions(&self) -> bool {
+        !self.insertions.is_empty() || !self.insert_groups.is_empty()
+    }
+
     /// What a producer calls before it hands the section over. Sorts
     /// every list in its order; joins claims equal in the sort key as
     /// §4.3 says (votes summed, tiers or-ed, the least `MacroSite`, the
@@ -445,6 +628,7 @@ impl Edits {
     /// cannot repair is left for [`crate::Shard::validate`] to name: two
     /// files with one path and different contents, two different subjects
     /// with one id, two rules with one match and different targets.
+    #[allow(clippy::too_many_lines)]
     pub fn normalise(&mut self) {
         // Files, and every index into them.
         let mut order: Vec<usize> = (0..self.files.len()).collect();
@@ -467,6 +651,14 @@ impl Edits {
             }
         };
         for c in &mut self.claims {
+            remap(&mut c.file);
+            for p in &mut c.pieces {
+                if let Piece::Copy(place) = p {
+                    remap(&mut place.file);
+                }
+            }
+        }
+        for c in &mut self.insertions {
             remap(&mut c.file);
             for p in &mut c.pieces {
                 if let Piece::Copy(place) = p {
@@ -528,9 +720,35 @@ impl Edits {
         }
         self.claims = joined;
 
+        // Insertion claims (§4.2, §4.3), remembering where each one went.
+        let insertions = std::mem::take(&mut self.insertions);
+        let mut iorder: Vec<(usize, InsertClaim)> = insertions.into_iter().enumerate().collect();
+        for (_, c) in &mut iorder {
+            sort_unique(&mut c.subjects);
+            sort_unique(&mut c.notes);
+        }
+        iorder.sort_by(|a, b| a.1.cmp_key(&b.1).then(a.0.cmp(&b.0)));
+        let mut imoved = vec![0u64; iorder.len()];
+        let mut ijoined: Vec<InsertClaim> = Vec::with_capacity(iorder.len());
+        for (old, c) in iorder {
+            match ijoined.last_mut() {
+                Some(last) if last.cmp_key(&c) == Ordering::Equal => last.join(c),
+                _ => ijoined.push(c),
+            }
+            imoved[old] = (ijoined.len() - 1) as u64;
+        }
+        self.insertions = ijoined;
+
         // Groups (§4.4): through the new indices, joined where they share
         // a member, groups of one dropped.
-        self.groups = join_groups(&std::mem::take(&mut self.groups), &moved);
+        let (pure, mixed) = join_all_groups(
+            &std::mem::take(&mut self.groups),
+            &std::mem::take(&mut self.insert_groups),
+            &moved,
+            &imoved,
+        );
+        self.groups = pure;
+        self.insert_groups = mixed;
 
         // Reports, declarations, rules.
         sort_unique(&mut self.reports);

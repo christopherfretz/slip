@@ -36,6 +36,7 @@ use slip_model::names::NameNote;
 use slip_model::verdict::{Finding, FindingKind, Site, Verdict, VerdictKind, Where};
 use slip_model::{Binding, Digest, Overlay, Phase, Shard, Status};
 
+use crate::ownership::{ConflictKind, OwnershipFoldResult, UnkeyableKind};
 use crate::spelling::{Fold, Outcome};
 
 /// The report's format name (§7.1).
@@ -371,14 +372,23 @@ pub use slip_model::result::RunVerdict;
 /// [`RunVerdict`]: the result (`spec/edits.md` §8.5) stores it.
 pub use slip_model::result::Stale;
 
-/// §9.3: the verdict of the states, with the two conditions over all
-/// observers. `NotVerified` if `states` is, or if `stale` (stale pairs) or
-/// `obligations_not_passed` is not 0: a stale observer and a failed
-/// obligation are facts about the post-image, like a `mismatch`, and make
-/// the run not verified also when other observers are `unverifiable` or
-/// `failed`. Else `states`.
-pub fn combine(states: RunVerdict, stale: usize, obligations_not_passed: usize) -> RunVerdict {
-    if states == RunVerdict::NotVerified || stale != 0 || obligations_not_passed != 0 {
+/// §9.3, §9.6: the verdict of the states, with the three conditions over all
+/// observers. `NotVerified` if `states` is, or if `stale` (stale pairs),
+/// `obligations_not_passed`, or `ownership_conflicts` (ownership conflicts plus
+/// unkeyable entries, WP-150 stage 3) is not 0: each is a fact about the
+/// post-image, like a `mismatch`, and makes the run not verified also when
+/// other observers are `unverifiable` or `failed`. Else `states`.
+pub fn combine(
+    states: RunVerdict,
+    stale: usize,
+    obligations_not_passed: usize,
+    ownership_conflicts: usize,
+) -> RunVerdict {
+    if states == RunVerdict::NotVerified
+        || stale != 0
+        || obligations_not_passed != 0
+        || ownership_conflicts != 0
+    {
         RunVerdict::NotVerified
     } else {
         states
@@ -492,12 +502,25 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
+/// Fold check configuration for section 42 (`relaxed`, `spec/verify.md` §9.3,
+/// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
+#[derive(Clone, Debug)]
+struct RelaxedFold {
+    /// Per rule index: whether the rule is a namespace rule (`KeyKind::Namespace`).
+    namespace_rules: Vec<bool>,
+    /// Whether `Declared.rules` contains at least one namespace rule.
+    has_namespace_rule: bool,
+    /// Whether the image is an overlay with spans (`OVLY` v2; false on v1).
+    overlay_has_spans: bool,
+}
+
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
 pub struct Report {
     header: Header,
     /// The number of rules of `Declared.rules`.
     rules: usize,
+    relaxed_fold: RelaxedFold,
     /// Per rule: whether some folded shard of this run used it (§9.2).
     used_rules: Vec<bool>,
     /// How many observers' `rule_use` was folded: those `verified` or
@@ -574,6 +597,9 @@ pub struct Report {
     /// panicking).
     unmarked_invalid_observers: u64,
     unmarked_invalid_decls: u64,
+    /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
+    /// stage 3), attached by the caller after folding section 35 blobs.
+    ownership: Option<OwnershipFoldResult>,
 }
 
 impl Report {
@@ -586,12 +612,24 @@ impl Report {
             .map(|&k| (k, 0))
             .collect();
         let rules = declared.rules().rules().len();
+        let namespace_rules: Vec<bool> = declared
+            .rules()
+            .rules()
+            .iter()
+            .map(|r| r.kind == slip_model::keys::KeyKind::Namespace)
+            .collect();
+        let has_namespace_rule = namespace_rules.iter().any(|&b| b);
         let entries = declared.files().map(|f| f.rebuilt.clone()).unwrap_or_default();
         let rebuilt =
             RebuiltFold { relied: vec![0; entries.len()], entries, ..RebuiltFold::default() };
         Report {
             header,
             rules,
+            relaxed_fold: RelaxedFold {
+                namespace_rules,
+                has_namespace_rule,
+                overlay_has_spans: false,
+            },
             used_rules: vec![false; rules],
             rule_use_folded: 0,
             kept: declared.kept().to_vec(),
@@ -629,6 +667,7 @@ impl Report {
             existing_local_seen: vec![0; declared.existing_local().len()],
             unmarked_invalid_observers: 0,
             unmarked_invalid_decls: 0,
+            ownership: None,
         }
     }
 
@@ -725,8 +764,111 @@ impl Report {
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
-    fn has_rules(&self) -> bool {
+    pub fn has_rules(&self) -> bool {
         self.rules != 0
+    }
+
+    /// Pure read-only preview of whether `verify` would be accepted by this
+    /// report as an `ok` verify shard of this run carrying section 35
+    /// (`spec/verify.md` §9.3, §9.6; WP-150 stage 3).
+    ///
+    /// Returns:
+    /// - `None` if the run has no rules, or `verify` is absent, not `ok`, or
+    ///   would be refused by [`Self::ours`], `judge`, or the overlay's
+    ///   `spellings` check: the caller must neither read nor fold its section
+    ///   35 list ids;
+    /// - `Some(true)` if the shard would be accepted as `Verified` or
+    ///   `Mismatch`: the caller must validate its blobs (failing the observer
+    ///   via [`Self::add_failed_at`] if any is missing, corrupt, or invalid)
+    ///   and fold its entries;
+    /// - `Some(false)` if the shard would be accepted as `Unverifiable`: the
+    ///   caller must validate its blobs (failing closed if any is bad) but
+    ///   must NOT fold its entries, matching `rule_use` and `spellings`
+    ///   (§9.3, §10.6).
+    pub fn preview_ownership(
+        &self,
+        observer: &Digest,
+        verify: Option<&Shard>,
+        map: Option<MapShard>,
+    ) -> Option<bool> {
+        if !self.has_rules() {
+            return None;
+        }
+        let s = verify?;
+        if self.ours(s, observer).is_err() {
+            return None;
+        }
+        let judged = judge(Some(s), map);
+        judged.verdict?;
+        if let (Some(o), Some(section)) = (&self.overlay, &s.spellings)
+            && !o.fold.is_empty()
+        {
+            let inputs = s.inputs.as_deref().unwrap_or(&[]);
+            if o.fold.check(inputs, section).is_err() {
+                return None;
+            }
+        }
+        Some(matches!(judged.state, State::Verified | State::Mismatch))
+    }
+
+    /// Records an observer at plan position `position` as `Failed` with
+    /// `reason`, without reading any of its shard's sections (used when one
+    /// of its section 35 `OwnershipList` blobs is missing, fails its hash
+    /// check, or does not decode: `spec/verify.md` §9.6, WP-150 stage 3).
+    ///
+    /// # Panics
+    ///
+    /// As [`Report::add_at`].
+    pub fn add_failed_at(&mut self, position: u64, observer: &Digest, main: &[u8], reason: String) {
+        assert!(
+            position < self.header.plan_observers,
+            "Report::add_failed_at: position {position} is not in the plan of {}",
+            self.header.plan_observers
+        );
+        assert!(
+            !self.positions.contains(&position),
+            "Report::add_failed_at: position {position} added twice"
+        );
+        assert!(
+            !self.observers.contains(observer),
+            "Report::add_failed_at: an observer added twice"
+        );
+        self.positions.insert(position);
+        self.observers.insert(*observer);
+        self.selected += 1;
+        self.stale_flat = OnceCell::new();
+        self.outcomes = OnceCell::new();
+        self.states[State::Failed.index()] += 1;
+        self.all_good = false;
+        self.not_verified.insert(
+            position,
+            NotVerified {
+                observer: *observer,
+                main: main.to_vec(),
+                state: State::Failed,
+                message: reason,
+                findings: 0,
+                indeterminate: 0,
+                listed: 0,
+            },
+        );
+    }
+
+    /// Attaches the cross-observer ownership fold result (`spec/verify.md`
+    /// §9.6, WP-150 stage 3) to this report.
+    ///
+    /// # Panics
+    ///
+    /// If the run has no rules: a defect of the caller.
+    pub fn set_ownership(&mut self, result: OwnershipFoldResult) {
+        assert!(self.has_rules(), "Report::set_ownership in a run without rules");
+        self.ownership = Some(result);
+    }
+
+    /// The cross-observer ownership fold result attached via
+    /// [`Report::set_ownership`], if any.
+    pub fn ownership(&self) -> Option<&OwnershipFoldResult> {
+        self.ownership.as_ref()
     }
 
     /// Whether the run's image is an overlay with at least one obligation.
@@ -885,6 +1027,58 @@ impl Report {
                 }
                 _ => {}
             }
+            // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
+            // section 42 (`relaxed`) fold checks.
+            if let Some(relaxed) = &s.relaxed {
+                self.check_relaxed(s, relaxed)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_relaxed(
+        &self,
+        s: &Shard,
+        relaxed: &[slip_model::relaxed::Accepted],
+    ) -> Result<(), String> {
+        if relaxed.iter().any(|a| a.changed.is_empty() && a.strings == 0) {
+            return Err("the shard's relaxed section has an entry with no changed set site and \
+                 strings is 0"
+                .to_owned());
+        }
+        let any_changed = relaxed.iter().any(|a| !a.changed.is_empty());
+        let any_strings = relaxed.iter().any(|a| a.strings > 0);
+        if !self.relaxed_fold.has_namespace_rule {
+            if any_strings {
+                return Err("the shard's relaxed section has strings > 0 and the declaration has \
+                     no namespace rule"
+                    .to_owned());
+            }
+            return Err(
+                "the shard has a relaxed section and the declaration has no namespace rule"
+                    .to_owned(),
+            );
+        }
+        if any_changed {
+            let ns_used = s.rule_use.as_ref().is_some_and(|ru| {
+                ru.uses.iter().any(|u| {
+                    usize::try_from(u.rule)
+                        .ok()
+                        .and_then(|i| self.relaxed_fold.namespace_rules.get(i).copied())
+                        .unwrap_or(false)
+                        && (u.via > 0 || u.direct > 0 || u.kept_via > 0)
+                })
+            });
+            if !ns_used {
+                return Err("the shard's relaxed section has changed set sites without a used \
+                     namespace rule"
+                    .to_owned());
+            }
+        }
+        if any_strings && !self.relaxed_fold.overlay_has_spans {
+            return Err("the shard's relaxed section has strings > 0 and the image is not an \
+                 overlay with spans"
+                .to_owned());
         }
         Ok(())
     }
@@ -1375,9 +1569,9 @@ impl Report {
         }
     }
 
-    /// The run's verdict over the observers added so far (§7, §9.3):
-    /// [`combine`] of the states' verdict, the stale pairs and the
-    /// obligations that did not pass.
+    /// The run's verdict over the observers added so far (§7, §9.3, §9.6):
+    /// [`combine`] of the states' verdict, the stale pairs, the obligations
+    /// that did not pass, and the ownership conflicts + unkeyable entries.
     pub fn verdict(&self) -> RunVerdict {
         let states = if self.any_bad {
             RunVerdict::NotVerified
@@ -1387,7 +1581,8 @@ impl Report {
             RunVerdict::Incomplete
         };
         let not_passed = self.spellings().iter().filter(|o| !o.passed()).count();
-        combine(states, self.stale_count, not_passed)
+        let ownership = self.ownership.as_ref().map_or(0, OwnershipFoldResult::issue_count);
+        combine(states, self.stale_count, not_passed, ownership)
     }
 
     /// Every stale pair (§9.2), sorted by `(rule, plan position)`.
@@ -1590,6 +1785,9 @@ impl Report {
         }
         if self.has_rules() {
             members.push(("agreement", self.agreement_json()));
+        }
+        if let Some(o) = &self.ownership {
+            members.push(("ownership", ownership_json(o)));
         }
         if self.has_rebuilt() {
             members.push(("rebuilt", self.rebuilt_json()));
@@ -1988,6 +2186,7 @@ impl Report {
         }
         self.names_text(&mut out);
         self.agreement_text(&mut out);
+        self.ownership_text(&mut out);
         self.rebuilt_text(&mut out);
         self.spellings_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
@@ -2059,6 +2258,112 @@ impl Report {
                     self.rule_use_folded, self.selected
                 );
             }
+        }
+    }
+
+    /// The `ownership` lines of §9.6 (conflicts and unkeyable entries, without
+    /// the summary header), for `slip check` / `slip rename` detail output.
+    pub fn ownership_lines(&self) -> String {
+        let mut out = String::new();
+        self.ownership_detail_lines(&mut out);
+        out
+    }
+
+    /// The lines of §9.6, when an ownership fold result is attached.
+    fn ownership_text(&self, out: &mut String) {
+        let Some(o) = &self.ownership else { return };
+        let _ = writeln!(
+            out,
+            "ownership observers {} of {} conflicts {} unkeyable {}",
+            o.folded_observers, self.selected, o.total_conflicts, o.total_unkeyable
+        );
+        self.ownership_detail_lines(out);
+    }
+
+    fn ownership_detail_lines(&self, out: &mut String) {
+        let Some(o) = &self.ownership else { return };
+        let shown_conflicts = o.conflicts.len().min(TEXT_MAX);
+        for c in o.conflicts.iter().take(TEXT_MAX) {
+            let made_place = place_text(&c.made_file, c.made_line, c.made_column);
+            let fixed_place = place_text(&c.fixed_file, c.fixed_line, c.fixed_column);
+            let through = if c.fixed_through.is_empty() {
+                String::new()
+            } else {
+                format!(" through {}", path(&c.fixed_through))
+            };
+            line(
+                out,
+                &format!(
+                    "ownership {} {} {} made {made_place} rule {} observers {} first {} \
+                     fixed {fixed_place}{through} observers {} first {}",
+                    c.kind.name(),
+                    short(&c.key),
+                    text(&c.name),
+                    c.made_rule,
+                    c.made_observers,
+                    path(&c.made_first_main),
+                    c.fixed_observers,
+                    path(&c.fixed_first_main),
+                ),
+                &[],
+            );
+            let advice = match c.kind {
+                ConflictKind::Split => {
+                    "the dependency still declares the old name: keep it with `kept`, or move \
+                     the dependency's declaration as part of the edit"
+                }
+                ConflictKind::Merge => {
+                    "the moved entity lands on one a dependency already declares (or entered \
+                     through a read-only file): rename it as it moves, or keep it with `kept`"
+                }
+            };
+            let _ = writeln!(out, "  says {advice}");
+        }
+        if o.total_conflicts > shown_conflicts as u64 {
+            let _ = writeln!(
+                out,
+                "ownership: {} more conflict(s) (see the report)",
+                o.total_conflicts - shown_conflicts as u64
+            );
+        }
+        let shown_unkeyable = o.unkeyable.len().min(TEXT_MAX);
+        for u in o.unkeyable.iter().take(TEXT_MAX) {
+            let at = place_text(&u.file, u.line, u.column);
+            let rule_part = u.rule.map_or_else(String::new, |r| format!(" rule {r}"));
+            let through_part = if u.through.is_empty() {
+                String::new()
+            } else {
+                format!(" through {}", path(&u.through))
+            };
+            let name_part =
+                if u.name.is_empty() { String::new() } else { format!(" {}", text(&u.name)) };
+            let _ = writeln!(
+                out,
+                "ownership unkeyable {} {}{name_part} {at}{rule_part}{through_part} observers {} \
+                 first {}",
+                u.kind.name(),
+                short(&u.key),
+                u.observers,
+                path(&u.first_main),
+            );
+            let advice = match u.kind {
+                UnkeyableKind::Made => {
+                    "its post-image key could not be formed, so the ownership fold cannot check \
+                     it for a merge (fail closed)"
+                }
+                UnkeyableKind::Fixed => {
+                    "its as-if-owned key could not be formed, so the ownership fold cannot check \
+                     it for agreement (fail closed)"
+                }
+            };
+            let _ = writeln!(out, "  says {advice}");
+        }
+        if o.total_unkeyable > shown_unkeyable as u64 {
+            let _ = writeln!(
+                out,
+                "ownership: {} more unkeyable (see the report)",
+                o.total_unkeyable - shown_unkeyable as u64
+            );
         }
     }
 
@@ -2281,4 +2586,84 @@ fn site_json(s: &Site) -> Value {
 
 fn where_json(w: &Where) -> Value {
     obj(vec![("pre", site_json(&w.pre)), ("post", site_json(&w.post))])
+}
+
+/// `file:line:col`, or `-` when `file` is empty.
+fn place_text(file: &[u8], line_no: u64, col: u64) -> String {
+    if file.is_empty() {
+        "-".to_owned()
+    } else if line_no == 0 {
+        path(file)
+    } else {
+        format!("{}:{line_no}:{col}", path(file))
+    }
+}
+
+/// §9.6 `ownership` JSON member (`slip.verify.v1`).
+fn ownership_json(o: &OwnershipFoldResult) -> Value {
+    let conflicts = o
+        .conflicts
+        .iter()
+        .map(|c| {
+            obj(vec![
+                ("kind", Value::Str(c.kind.name().to_owned())),
+                ("key", digest(&c.key)),
+                ("name", Value::Str(c.name.clone())),
+                (
+                    "made",
+                    obj(vec![
+                        ("file", bytes(&c.made_file)),
+                        ("line", uv(c.made_line)),
+                        ("column", uv(c.made_column)),
+                        ("rule", uv(c.made_rule)),
+                        ("observers", uv(c.made_observers)),
+                        ("first_position", uv(c.made_first)),
+                        ("first", bytes(&c.made_first_main)),
+                    ]),
+                ),
+                (
+                    "fixed",
+                    obj(vec![
+                        ("file", bytes(&c.fixed_file)),
+                        ("through", bytes(&c.fixed_through)),
+                        ("line", uv(c.fixed_line)),
+                        ("column", uv(c.fixed_column)),
+                        ("observers", uv(c.fixed_observers)),
+                        ("first_position", uv(c.fixed_first)),
+                        ("first", bytes(&c.fixed_first_main)),
+                    ]),
+                ),
+            ])
+        })
+        .collect();
+    let unkeyable = o
+        .unkeyable
+        .iter()
+        .map(|u| {
+            obj(vec![
+                ("kind", Value::Str(u.kind.name().to_owned())),
+                ("key", digest(&u.key)),
+                ("name", Value::Str(u.name.clone())),
+                ("file", bytes(&u.file)),
+                ("through", bytes(&u.through)),
+                ("rule", u.rule.map_or(Value::Null, uv)),
+                ("line", uv(u.line)),
+                ("column", uv(u.column)),
+                ("observers", uv(u.observers)),
+                ("first_position", uv(u.first)),
+                ("first", bytes(&u.first_main)),
+            ])
+        })
+        .collect();
+    obj(vec![
+        ("observers", uv(o.folded_observers)),
+        (
+            "conflicts",
+            obj(vec![("total", uv(o.total_conflicts)), ("listed", Value::Array(conflicts))]),
+        ),
+        (
+            "unkeyable",
+            obj(vec![("total", uv(o.total_unkeyable)), ("listed", Value::Array(unkeyable))]),
+        ),
+    ])
 }

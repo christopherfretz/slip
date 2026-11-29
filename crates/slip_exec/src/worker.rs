@@ -19,9 +19,9 @@ use slip_model::{Digest, Observer, Phase, Shard};
 
 use crate::store::{Access, Store};
 
-/// The protocol version sent in `Ready`: 2 since M2, which added
-/// [`Job::transform`] and [`Job::post`] (§5.2 "Protocol 2").
-pub const PROTOCOL: u64 = 2;
+/// The protocol version sent in `Ready`: 3 since WP-172, which added
+/// [`Job::files`] after [`Job::post`] (§5.2 "Protocol 3").
+pub const PROTOCOL: u64 = 3;
 
 /// The largest frame either side accepts (64 MiB).
 pub const FRAME_MAX: usize = 64 << 20;
@@ -41,6 +41,9 @@ pub struct Job {
     pub transform: Option<Digest>,
     /// Every verify job: the round's parameters (§5.2).
     pub post: Option<Post>,
+    /// A map job with the run's files (WP-172, §5.2): the content id of an
+    /// encoded `Ownership` blob (version 3 form) in the job's store.
+    pub files: Option<Digest>,
 }
 
 /// A verify job's parameters (§5.2, `spec/verify.md` §5.2).
@@ -129,6 +132,14 @@ impl ToWorker {
                         encode_post(post, &mut e);
                     }
                 }
+                match &job.files {
+                    None => {
+                        e.u8(0);
+                    }
+                    Some(f) => {
+                        e.u8(1).digest(f);
+                    }
+                }
             }
             ToWorker::Exit => {
                 e.uv(2);
@@ -150,6 +161,7 @@ impl ToWorker {
                 let observer = decode_observer(&mut d)?;
                 let transform = decode_opt(&mut d, Decoder::digest)?;
                 let post = decode_opt(&mut d, decode_post)?;
+                let files = decode_opt(&mut d, Decoder::digest)?;
                 ToWorker::Job(Box::new(Job {
                     store,
                     plan,
@@ -158,6 +170,7 @@ impl ToWorker {
                     observer,
                     transform,
                     post,
+                    files,
                 }))
             }
             2 => ToWorker::Exit,

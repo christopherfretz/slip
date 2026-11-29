@@ -34,6 +34,10 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         surplus: None,
         existing_use: None,
         ownership: None,
+        token_use: None,
+        watched_rows: None,
+        relaxed: None,
+        owned_lists: None,
     }
 }
 

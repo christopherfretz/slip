@@ -1,0 +1,4 @@
+exact derived
+# The row is the member's (`f`, the parameter's context), not the class's.
+derived-changed G<legacy::Y>::f(char (&)[4])::<operands>
+derived-removed legacy::make<legacy::Y>(legacy::Y *)

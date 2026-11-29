@@ -8,5 +8,8 @@ added acme::h(int)
 removed u(acme::Dep *)
 added u(acme::Dep *)
 changed template <class> int call_r1(type-parameter-0-0)
+# WP-156 (the merge, fix round 5): `f`'s operand unit is indeterminate with `f`'s cause (an operand unit inherits its parent's).
 indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) acme::f(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)
+indeterminate template <class> decltype(...() , t.size()) legacy::f(type-parameter-0-0)::<operands>

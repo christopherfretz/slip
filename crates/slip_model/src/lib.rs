@@ -20,17 +20,22 @@ pub mod formats;
 pub mod hash;
 pub mod json;
 pub mod keys;
+pub mod landings;
 pub mod names;
 pub mod overlay;
+pub mod owned_lists;
 pub mod ownership;
 mod plan;
+pub mod relaxed;
 pub mod result;
 mod run;
 mod shard;
 pub mod spellings;
+pub mod token_use;
 pub mod transform;
 pub mod transform_run;
 pub mod verdict;
+pub mod watched;
 pub mod wire;
 
 pub use agreement::{Binding, ExistingUse, RebuiltUse, RuleUse};
@@ -38,6 +43,7 @@ pub use digest::Digest;
 pub use edits::{Claim, Edits, Piece, Place};
 pub use editset::EditSet;
 pub use overlay::Overlay;
+pub use owned_lists::{OwnedList, OwnedLists};
 pub use ownership::OwnershipList;
 pub use plan::{
     Command, Configuration, EnvVar, Excluded, FileRef, Language, Observer, Origin, Plan, Reason,
@@ -46,5 +52,7 @@ pub use result::TransformResult;
 pub use run::{End, Job, Run, RunRecord};
 pub use shard::{Counter, Found, FoundPlace, Outcome, Phase, Shard, Status};
 pub use spellings::Spellings;
+pub use token_use::TokenUse;
 pub use transform::Transform;
 pub use transform_run::TransformRun;
+pub use watched::WatchedRows;

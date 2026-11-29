@@ -576,6 +576,7 @@ fn key_names_eval(p: &slip_kiln::snippet::Evaluated<'_, '_, '_>) -> BTreeMap<Dig
                         detail: slip_digest::Detail::None,
                         names: true,
                         rule_use: false,
+                        owned_lists: false,
                     };
                     slip_digest::digest(&input, &options).names
                 })

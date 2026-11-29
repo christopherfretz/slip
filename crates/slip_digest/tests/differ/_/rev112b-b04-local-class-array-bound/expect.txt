@@ -1,1 +1,2 @@
 changed f()
+# WP-156 fix round 4 (ruling 3): `L::m`, a local of the lambda inside the unwalked array bound, is named from inside that lambda, so it is self-contained: not written and no refusal (fix round 3 refused it, `operands/unwalked-local`). `lg`, which binds outside, is a site-9 entry as before.

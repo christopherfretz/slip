@@ -38,6 +38,7 @@ fn units_of(input: &Input<'_>) -> BTreeMap<String, U> {
             detail: crate::Detail::All,
             names: true,
             rule_use: false,
+            owned_lists: false,
         },
     );
     let mut digests = BTreeMap::new();
@@ -64,7 +65,7 @@ fn units(src: &str) -> BTreeMap<String, U> {
         include: &[""],
         std: "c++26",
     };
-    slip_kiln::snippet::parse(&snippet, |p| {
+    slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{src}\n{}", p.diagnostics);
         let path = |_| Vec::new();
         let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
@@ -145,17 +146,18 @@ fn the_set_is_written_sorted_and_without_duplicates() {
             super::write_unit_list(w, &mut s);
             s.as_bytes().to_vec()
         };
-        let one = bytes(w, Fact::Found(vec![fs[0], fs[1]]));
-        let other = bytes(w, Fact::Found(vec![fs[1], fs[0], fs[1]]));
+        let dummy = ExprId::new(1);
+        let one = bytes(w, Fact::Found(dummy, vec![fs[0], fs[1]]));
+        let other = bytes(w, Fact::Found(dummy, vec![fs[1], fs[0], fs[1]]));
         assert_eq!(one, other);
-        let fewer = bytes(w, Fact::Found(vec![fs[1]]));
+        let fewer = bytes(w, Fact::Found(dummy, vec![fs[1]]));
         assert_ne!(one, fewer);
         // The kind tag is in the bytes: a found set and an operator set
         // of the same declarations differ.
-        assert_ne!(one, bytes(w, Fact::Oper(vec![fs[0], fs[1]])));
+        assert_ne!(one, bytes(w, Fact::Oper(dummy, vec![fs[0], fs[1]])));
         // A list that is not due writes nothing.
         let mut s = Stream::new();
-        w.unit.facts = vec![Fact::Found(Vec::new())];
+        w.unit.facts = vec![Fact::Found(dummy, Vec::new())];
         w.unit.facts_due = false;
         super::write_unit_list(w, &mut s);
         assert!(s.as_bytes().is_empty());
@@ -215,10 +217,15 @@ fn a_list_changes_only_the_units_that_write_one() {
         // A content-keyed unit's key is its digest (`spec/digest.md`
         // §3.3): its list moves it, and the units that hold the key
         // change with it. No other key moves.
+        // An operand unit's key holds its parent's (WP-156), so it moves
+        // with a content-keyed parent.
         let moved: BTreeSet<String> = with
             .iter()
             .filter(|(name, u)| without.get(*name).is_none_or(|v| v.key != u.key))
             .map(|(name, _)| name.clone())
+            .filter(|name| {
+                !name.strip_suffix("::<operands>").is_some_and(|p| content_listed.contains(p))
+            })
             .collect();
         assert_eq!(with.len(), without.len(), "{}", dir.display());
         assert_eq!(
@@ -417,7 +424,7 @@ fn a_fold_in_an_alias_holds_its_oper_set_and_is_determinate() {
         super::left_out_of_type(w, &mut s, under, None);
         assert_eq!(s.cause(), None);
         assert!(
-            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(ds) if !ds.is_empty())),
+            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(_, ds) if !ds.is_empty())),
             "{:?}",
             w.unit.facts
         );
@@ -735,6 +742,6 @@ fn a_use_through_an_alias_lists_the_alias() {
         let under = w.ast.decls.typedef(member).expect("M").underlying;
         w.unit = crate::walk::UnitState::default();
         super::left_out_of_type(w, &mut Stream::new(), under, None);
-        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(ds)] if ds.len() == 1));
+        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(_, ds)] if ds.len() == 1));
     });
 }
