@@ -844,10 +844,41 @@ moves a key away from the pre-image's (a finding):
   member, a specialisation, a member of an instantiation, a local entity,
   a part, an entity with C language linkage) is not asked: it follows the
   key it is keyed under.
+- **Made by instantiation** (WP-172). An owned entity every declaration
+  of which was made by instantiation (`templ::made_by_instantiation`: a
+  hidden friend Kiln declares in an implicit or explicit instantiation of
+  a class template, `friend int hf(S) {...}` in `S<int>`) is keyed under
+  its namespace, of which it is a member ([namespace.memdef]/3; the
+  criterion is how it was declared, not whether lookup finds it there:
+  a hidden friend of a non-template class, and a friend also declared in
+  source, are matched by their own keys above). No declaration in source
+  writes it, so no list names it (WP-172's owned lists leave it out, and
+  an entry for one matches nothing and is reported unused, §9.2). Unless
+  a namespace around it is listed (below), it is **existing iff, for
+  every declaration of it, the class that declaration was instantiated
+  in is existing**: climbing from the
+  declaration's lexical class, out of each class specialisation to its
+  template and out of each member class to the class around it, the
+  first class or class template keyed directly under a namespace
+  (`Walk::instantiating_class`: `S` for `S<int>`; `Outer` for
+  `Outer<int>::Inner` and `Outer<int>::Inner<long>`; `C` for
+  `C::N<int>`). Its members are keyed under its key at any depth, so a
+  rule reaches the class it was instantiated in only through that
+  class, and the friend is in that class's namespace. A friend of a moved
+  template is moved with it, one of an existing template stays with it,
+  and one that a moved template declares too is moved. When no class
+  specialisation lies on the climb, or a context that is no class is
+  reached first, it is not existing (failing closed). An explicit
+  specialisation's own friends are written in source: candidates, listed
+  or not, never existing through the template
+  (`rules/existing/hidden-friend-*`, `rules/existing/guard-*`).
 - **The probe key `U(e)`** (`digest.md` §3.4 "Probe writing"). The key
   compared with the lists is formed without consulting `ns_table` or R1
   and R2: `e`'s key formed as a dependency entity's (namespace parents in
-  the unmapped view, no rule applied to `e`'s own key), in probe writing,
+  the unmapped view, no rule applied to `e`'s own key, nor asked of it:
+  for a member instantiated from a pattern, the pattern's name with no
+  check of a rule on `e`, so the probe never asks whether `e` is existing
+  while computing that answer, WP-172 S2), in probe writing,
   where any namespace named is written by its unmapped view key and any
   entity mentioned is written by its own key in probe writing. When
   either existing list is non-empty and the probe for a candidate entity
@@ -4084,7 +4115,8 @@ Obligation := file: uv        index into the overlay's `files`
 
 The bytes `[lo, hi)` of the post-image file are the text of one spelled
 piece, or of one identifier piece with a key (`api.md` §7.2 rule 6;
-WP-132), of one accepted edit, and `key` is the `KeyId` the piece
+WP-132), of one accepted edit — whether a replacement or an insertion
+(`spec/edits.md` §4.2, §7.1; WP-174) — and `key` is the `KeyId` the piece
 carries. The two are one obligation: nothing below tells them apart.
 Apply derives the range when it composes the post-image
 (`spec/edits.md` §7.1). The obligations of a run are the `spellings`

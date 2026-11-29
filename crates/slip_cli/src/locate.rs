@@ -145,6 +145,7 @@ pub fn take(
         detail: Detail::All,
         names: true,
         rule_use: false,
+        owned_lists: false,
     };
     let run = trace(input, &options, keys);
     let wanted = |k: &Digest| keys.binary_search(k).is_ok();

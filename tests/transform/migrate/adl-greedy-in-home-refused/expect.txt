@@ -1,0 +1,1 @@
+refuse(adl_captured) a.cpp:8:10 pin legacy::process(const lib::Vec<legacy::T> &)

@@ -602,6 +602,7 @@ fn digest_with(
             detail: Detail::All,
             names: true,
             rule_use,
+            owned_lists: false,
         },
         kept,
     )
@@ -1485,6 +1486,7 @@ fn fixed_through_entries(
                         detail: Detail::All,
                         names: false,
                         rule_use: true,
+                        owned_lists: false,
                     };
                     slip_digest::digest(&input, &options)
                 })
@@ -1647,6 +1649,39 @@ fn wp144_shared_detail_view_name_and_existing_use() {
         "expected fixed M for acme::detail::x(), got: {:?}",
         o.fixed
     );
+}
+
+/// WP-172 S1: on `existing/hidden-friend-of-existing-template-instances-listed`
+/// the instantiated friends `acme::hf(acme::S<int>)` and `acme::operator==`
+/// are existing through `acme::S`, the class template whose instantiation
+/// declared them, and not through their own entries: `existing_use` holds
+/// the entries of `acme::S` and `acme::si` alone. The friends' entries are
+/// unused (the report lists them, and no verdict changes, `spec/verify.md`
+/// §9.2), as no list carries such an entity (Probe P3 leaves them out).
+#[test]
+fn wp172_instantiated_friend_entries_unused() {
+    let dir = common::manifest()
+        .join("tests/rules/existing/hidden-friend-of-existing-template-instances-listed");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let plain = common::with_side(&dir, Side::B, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let (existing, _) = existing_of(&dir, &pre, &plain).unwrap();
+    assert_eq!(existing.len(), 4, "{existing:?}");
+    let index = |name: &str| {
+        let id = pre.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}")).id;
+        existing.binary_search(&id).unwrap() as u64
+    };
+    let mut want = vec![index("acme::S"), index("acme::si")];
+    want.sort_unstable();
+    let o = post_side(&dir, &pre, &[], &Own::All, false).unwrap().digested.output;
+    assert_eq!(o.existing_use, slip_model::ExistingUse { existing: want, local: Vec::new() });
 }
 
 /// WP-144 M1: a dep-opened namespace listed whole in `existing` (even with no
@@ -2642,6 +2677,7 @@ fn skipped_unmatched_indeterminate() {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                owned_lists: false,
             };
             let pre_files = [("main.cpp", pre_src), ("own.h", own_h), ("dep.h", dep_h)];
             let pre_snip =
@@ -2691,6 +2727,7 @@ fn skipped_unmatched_indeterminate() {
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
+                        owned_lists: false,
                     };
                     digest(
                         &Input { ast: p.ast, sm: p.sm, subject_path: &post_subj, inclusions },
@@ -2843,6 +2880,7 @@ fn skipped_unmatched_indeterminate() {
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
+                    owned_lists: false,
                 };
                 let tr_out = digest(
                     &Input {
@@ -2981,6 +3019,7 @@ fn wp180_symlink_and_path_spelling_match() {
                 detail: Detail::All,
                 names: true,
                 rule_use: true,
+                owned_lists: false,
             };
             slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
         })
@@ -3058,6 +3097,7 @@ fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
+                    owned_lists: false,
                 };
                 let out = slip_digest::digest(
                     &Input {
@@ -3151,6 +3191,7 @@ fn wp180_m1_zz_p13_xmacro_both_orders() {
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
+                        owned_lists: false,
                     };
                     let out = slip_digest::digest(
                         &Input {
@@ -3288,6 +3329,7 @@ fn wp180_snippet_digest(files: &[(&str, &str)], readonly: &[&str]) -> (Output, s
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
+                    owned_lists: false,
                 };
                 slip_digest::digest(
                     &Input {
@@ -3543,6 +3585,7 @@ fn wp180_disk_digest(
             detail: Detail::All,
             names: true,
             rule_use: true,
+            owned_lists: false,
         };
         slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
     })
@@ -3693,6 +3736,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
+                        owned_lists: false,
                     };
                     slip_digest::digest(
                         &Input {
@@ -4688,6 +4732,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                     detail: Detail::All,
                     names: true,
                     rule_use: true,
+                    owned_lists: false,
                 };
                 let out = slip_digest::digest(
                     &Input {
@@ -4938,6 +4983,7 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
             detail: Detail::All,
             names: true,
             rule_use: true,
+            owned_lists: false,
         };
         let t = std::time::Instant::now();
         slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest");

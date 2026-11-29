@@ -165,6 +165,7 @@ fn walk_observer(
                 detail: Detail::All,
                 names: true,
                 rule_use: true,
+                owned_lists: false,
             };
             slip_digest::map::map_unit(unit, &options, &identity)
         } else {
@@ -176,6 +177,7 @@ fn walk_observer(
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                owned_lists: false,
             };
             slip_digest::map::map_unit(unit, &options, &identity)
         };

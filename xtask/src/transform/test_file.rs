@@ -342,7 +342,7 @@ pub fn parse_test(dir: &Path) -> Result<Test, String> {
     };
     check_post(&parsed, &pre)?;
     if parsed.area == "migrate" && parsed.expect {
-        check_migrate_expect(&dir.join("expect.txt"))?;
+        check_migrate_expect(&dir.join("expect.txt"), parsed.state)?;
     }
     Ok(parsed)
 }
@@ -781,9 +781,11 @@ impl Directives {
 /// Checks that every line of a `migrate` fixture's `expect.txt` is one of the
 /// two normative report lines: `state <state>` or
 /// `refuse(<reason>) <file>:<l>:<c> pin <e1>, <e2>|none`.
-fn check_migrate_expect(path: &Path) -> Result<(), String> {
+/// When `state` is `refused`, at least one `refuse(` line is required.
+fn check_migrate_expect(path: &Path, state: Expected) -> Result<(), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("expect.txt: {e}"))?;
     let text = String::from_utf8(bytes).map_err(|_| "expect.txt: not UTF-8".to_owned())?;
+    let mut has_refuse = false;
     for (i, line) in text.lines().enumerate() {
         if !is_normative_migrate_line(line) {
             return Err(format!(
@@ -792,6 +794,15 @@ fn check_migrate_expect(path: &Path) -> Result<(), String> {
                 i + 1
             ));
         }
+        if line.starts_with("refuse(") {
+            has_refuse = true;
+        }
+    }
+    if state == Expected::Refused && !has_refuse {
+        return Err(
+            "expect.txt: `state: refused` requires at least one `refuse(` line in area `migrate`"
+                .to_owned(),
+        );
     }
     Ok(())
 }

@@ -42,6 +42,7 @@ fn unit_of(label: &str, source: &str, name: &str) -> (Digest, bool, u64) {
                             detail: Detail::All,
                             names: true,
                             rule_use: false,
+                            owned_lists: false,
                         };
                         let o = slip_digest::digest(&input, &options);
                         let key = o

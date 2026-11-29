@@ -127,6 +127,7 @@ impl Tree {
             observer: observer.clone(),
             transform: None,
             post: None,
+            files: None,
         }
     }
 
@@ -835,6 +836,7 @@ fn synthetic_shard_with(
         token_use: None,
         watched_rows: None,
         relaxed: None,
+        owned_lists: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

@@ -1,0 +1,1 @@
+refuse(using_captured) a.cpp:10:1 pin legacy::f(legacy::B)

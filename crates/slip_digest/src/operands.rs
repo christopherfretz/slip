@@ -2425,6 +2425,7 @@ mod tests {
                                 detail: crate::Detail::All,
                                 names: true,
                                 rule_use: false,
+                                owned_lists: false,
                             };
                             let out = crate::digest(&input, &options);
                             out.counters.iter().map(|c| (c.name.clone(), c.value)).collect()

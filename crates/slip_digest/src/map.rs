@@ -26,8 +26,10 @@ use std::collections::BTreeMap;
 use slip_kiln::Unit;
 use slip_kiln::kiln::source::FileId;
 use slip_model::Counter;
+use slip_model::keys::RuleTable;
+use slip_model::transform::Ownership;
 
-use crate::{Cause, Input, Options, Output, STACK_SIZE, digest};
+use crate::{Cause, Detail, Input, Options, Output, ReadOnly, ReadOnlyFiles, STACK_SIZE, digest};
 
 /// The walk over a finished unit. `subject` maps the real path of an
 /// input to its subject path (`spec/verify.md` §5.1); the identity for the
@@ -57,6 +59,40 @@ pub fn map_unit(
     subject: &dyn Fn(&[u8]) -> Vec<u8>,
 ) -> Option<Result<Output, String>> {
     (unit.errors() == 0).then(|| digest_unit(unit, options, subject))
+}
+
+/// [`map_unit`] with `Options::owned_lists` enabled under `ownership`
+/// (`spec/model.md` §8.10, WP-172): walks under the empty rule table, detail
+/// `None`, `names: false`, `rule_use: false`, `read_only` from `ownership`,
+/// and `owned_lists: true`.
+pub fn map_unit_owned(
+    unit: &Unit<'_>,
+    ownership: &Ownership,
+    subject: &dyn Fn(&[u8]) -> Vec<u8>,
+) -> Option<Result<Output, String>> {
+    (unit.errors() == 0).then(|| {
+        with_input(unit, subject, |input| {
+            let rules = RuleTable::empty();
+            // Classify every buffer without touching `input.subject_path`: a
+            // buffer that is not an input and holds no declaration must not
+            // record `with_input`'s "a declaration lies in ..., which is not an
+            // input" error.
+            let classify_path =
+                |file: FileId| -> Vec<u8> { unit.real_path(file).map(subject).unwrap_or_default() };
+            let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
+            let options = Options {
+                rules: &rules,
+                read_only: ReadOnly::files(&ro),
+                existing: &[],
+                existing_local: &[],
+                detail: Detail::None,
+                names: false,
+                rule_use: false,
+                owned_lists: true,
+            };
+            digest(input, &options)
+        })
+    })
 }
 
 /// Calls `f` on the [`Input`] of a finished unit, after the checks of

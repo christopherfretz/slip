@@ -1,0 +1,8 @@
+file /case/main.cpp
+  space ns opened
+    wide ns::sd 4:11
+    wide ns::si 3:8
+    wide ns::use() 5:6
+file /case/s.h
+  space ns opened
+    wide ns::S 3:8

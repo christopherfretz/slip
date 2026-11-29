@@ -494,6 +494,7 @@ fn digest_side_table(dir: &Path, side: Side, tables: &Tables<'_>) -> Result<Dige
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                owned_lists: false,
             };
             Ok::<_, String>(slip_digest::digest(&input, &options))
         });

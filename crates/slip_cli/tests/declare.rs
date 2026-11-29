@@ -870,6 +870,7 @@ fn digest_of(source: &str, rules: &RuleTable) -> Output {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                owned_lists: false,
             },
         )
     })
@@ -1795,6 +1796,7 @@ fn digest_files(
                 detail: Detail::All,
                 names: true,
                 rule_use,
+                owned_lists: false,
             },
         )
     })

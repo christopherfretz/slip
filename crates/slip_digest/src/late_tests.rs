@@ -130,6 +130,7 @@ mod tests {
                         detail: Detail::All,
                         names: true,
                         rule_use: true,
+                        owned_lists: false,
                     },
                 ));
             }
