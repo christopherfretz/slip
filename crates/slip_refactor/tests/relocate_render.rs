@@ -2228,3 +2228,522 @@ fn render_mff1_member_specialisations_are_not_units() {
         assert_eq!(r.stays("legacy::S"), !moves, "{tag}: {}", r.summary());
     }
 }
+
+// ===================================================================================
+// FR7 (re-check g): every declaration under `--from` in an owned file is a member at
+// its own span, or at a home span behind a barrier, or `outside`, or the extract fails
+// closed (`spec/migrate.md` §2.2). MF-G1: every construct whose text spans inclusions
+// (a namespace, a linkage block, a class, a specialisation) is a foreign row. MF-G2:
+// every opening of an owned file not under `--from` is a view. SF-G1: linkage blocks
+// inside the root hold members. SF-G2: the extract's per-TU completeness check.
+
+const MINE7: &str = "namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n";
+
+/// A foreign construct's root stays whole: refused `include_split` in round 1, every
+/// block of `x.h` stays, the main file's own opening moves.
+fn foreign_kept_whole(tag: &str, r: &Done) {
+    assert!(r.refused(0, "x.h", IS), "{tag}: {}", r.summary());
+    assert!(all_stay(r, "x.h") && !r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+}
+
+/// WG1: the five linkage forms spanning two headers inside the root (`extern "C++"` and
+/// `extern "C"` holding a stayer, holding a nested opening, around the root at file
+/// scope), and WG2: an explicit specialisation whose body spans two headers.
+#[test]
+fn render_mfg1_wg1_wg2_constructs_across_headers() {
+    let lopen_close = |open: &'static str| [("lopen.h", open), ("lclose.h", "}\n")];
+    // The re-check's minimal WG1: `stay legacy::Q`, Q and Y in a cross-file `extern "C++"`.
+    let x = (
+        "x.h",
+        "namespace legacy {\n#include \"lopen.h\"\nstruct Y { int v; };\nstruct Q { int v; };\n\
+         #include \"lclose.h\"\n}\n",
+    );
+    let a = (
+        "a.cpp",
+        "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Q) &q) { return y.v + q.v; }\n\
+         namespace legacy {\nstruct Mine {};\n}\n$(legacy::Mine) gm;\n",
+    );
+    for (lk, open) in [("cxx", "extern \"C++\" {\n"), ("c", "extern \"C\" {\n")] {
+        let [o, c] = lopen_close(open);
+        for (t, pol) in [("none", ""), ("stay_q", "stay legacy::Q\n")] {
+            let tag = format!("mfg1_wg1_{lk}_minimal_{t}");
+            let r = run(&tag, &[o, c, x, a], &one("a.cpp"), pol);
+            foreign_kept_whole(&tag, &r);
+            assert!(r.stays("legacy::Y") && r.stays("legacy::Q"), "{tag}: {}", r.summary());
+        }
+        // Holding a nested opening.
+        // `w` (S2) only in the C++ form: the harness names no entity of C linkage.
+        let (w, use_w) = if lk == "cxx" { ("int w();\n", " + $(legacy::v2::w)()") } else { ("", "") };
+        let x3 = format!(
+            "namespace legacy {{\nstruct A {{ int v; }};\n#include \"lopen.h\"\nnamespace v2 {{\n\
+             struct Y {{ int v; }};\n{w}}}\n#include \"lclose.h\"\nstruct Z {{ int v; }};\n}}\n"
+        );
+        let a3 = format!(
+            "#include \"x.h\"\nint f($(legacy::v2::Y) &y) {{ return y.v{use_w}; }}\n\
+             int fa($(legacy::A) &a) {{ return a.v; }}\nint fz($(legacy::Z) &z) {{ return z.v; }}\n{MINE7}"
+        );
+        for (t, pol) in [("none", ""), ("stay_a", "stay legacy::A\n")] {
+            let tag = format!("mfg1_wg1_{lk}_holds_nested_{t}");
+            let r = run(&tag, &[o, c, ("x.h", &x3), ("a.cpp", &a3)], &one("a.cpp"), pol);
+            foreign_kept_whole(&tag, &r);
+        }
+    }
+    // Around the root at file scope (`extern "C++"`: the C form cannot name its members).
+    let x2 = (
+        "x.h",
+        "#include \"lopen.h\"\nnamespace legacy {\nstruct A { int v; };\nstruct Y { int v; };\nint w();\n}\n\
+         #include \"lclose.h\"\n",
+    );
+    let a2 = format!(
+        "#include \"x.h\"\nint f($(legacy::Y) &y) {{ return y.v + $(legacy::w)(); }}\n\
+         int fa($(legacy::A) &a) {{ return a.v; }}\n{MINE7}"
+    );
+    let [o, c] = lopen_close("extern \"C++\" {\n");
+    for (t, pol) in [("none", ""), ("stay_a", "stay legacy::A\n")] {
+        let tag = format!("mfg1_wg1_cxx_around_root_{t}");
+        let r = run(&tag, &[o, c, x2, ("a.cpp", &a2)], &one("a.cpp"), pol);
+        assert!(stays_every(&r, "legacy::w"), "{tag}: {}", r.summary());
+    }
+    // A class body spanning files.
+    let x4 = (
+        "x.h",
+        "namespace legacy {\nstruct A { int v; };\n#include \"sopen.h\"\nint v;\n#include \"sclose.h\"\n\
+         int w();\nstruct Z { int v; };\n}\n",
+    );
+    let a4 = format!(
+        "#include \"x.h\"\nint f($(legacy::S) &s) {{ return s.v + $(legacy::w)(); }}\n\
+         int fa($(legacy::A) &a) {{ return a.v; }}\nint fz($(legacy::Z) &z) {{ return z.v; }}\n{MINE7}"
+    );
+    for (t, pol) in [("none", ""), ("stay_a", "stay legacy::A\n"), ("stay_s", "stay legacy::S\n")] {
+        let tag = format!("mfg1_wg1_class_across_files_{t}");
+        let r = run(
+            &tag,
+            &[("sopen.h", "struct S {\n"), ("sclose.h", "};\n"), x4, ("a.cpp", &a4)],
+            &one("a.cpp"),
+            pol,
+        );
+        foreign_kept_whole(&tag, &r);
+    }
+    // WG2: an explicit specialisation's body across two headers in `y.h`'s root.
+    let xs = ("x.h", "namespace legacy {\ntemplate <class T> struct P { T v; };\n}\n");
+    let ys = (
+        "y.h",
+        "#include \"x.h\"\nnamespace legacy {\nint w();\n#include \"sopen.h\"\nint v;\n#include \"sclose.h\"\n}\n",
+    );
+    let so = ("sopen.h", "template <> struct P<int> {\n");
+    let sc = ("sclose.h", "};\n");
+    let a = (
+        "a.cpp",
+        "#include \"y.h\"\nint u() { return $(legacy::P)<int>{}.v + $(legacy::w)(); }\n",
+    );
+    let r = run("mfg1_wg2_minimal", &[xs, ys, so, sc, a], &one("a.cpp"), "");
+    assert!(all_stay(&r, "y.h") && r.stays("legacy::P"), "{}", r.summary());
+    let a = format!(
+        "#include \"y.h\"\nint u() {{ return $(legacy::P)<int>{{}}.v + $(legacy::P)<long>{{}}.v + \
+         $(legacy::w)(); }}\n{MINE7}"
+    );
+    let r = run("mfg1_wg2_spec_body_across_files", &[xs, ys, so, sc, ("a.cpp", &a)], &one("a.cpp"), "");
+    assert!(all_stay(&r, "y.h") && !r.stays("legacy::Mine"), "{}", r.summary());
+}
+
+/// MF-G1's variants: six constructs (a namespace, `extern "C"`, `extern "C++"`, a class,
+/// an explicit and a partial specialisation) opened and closed by two headers, or opened
+/// in `x.h` and closed in a `.inc`, with no policy and a stayer inside, before and after
+/// the construct, in one TU and in two. The root stays whole every time.
+#[test]
+fn render_mfg1_variants() {
+    // (name, prelude, open, content, close, uses, the policy staying a unit inside)
+    let constructs: &[(&str, &str, &str, &str, &str, &str, &str)] = &[
+        (
+            "ns",
+            "",
+            "namespace v2 {\n",
+            "struct In { int v; };\nstruct Q { int v; };\n",
+            "}\n",
+            "int fi($(legacy::v2::In) &i, $(legacy::v2::Q) &q) { return i.v + q.v; }\n",
+            "stay legacy::v2::Q\n",
+        ),
+        (
+            "c",
+            "",
+            "extern \"C\" {\n",
+            "struct In { int v; };\nstruct Q { int v; };\n",
+            "}\n",
+            "int fi($(legacy::In) &i, $(legacy::Q) &q) { return i.v + q.v; }\n",
+            "stay legacy::Q\n",
+        ),
+        (
+            "cxx",
+            "",
+            "extern \"C++\" {\n",
+            "struct In { int v; };\nstruct Q { int v; };\n",
+            "}\n",
+            "int fi($(legacy::In) &i, $(legacy::Q) &q) { return i.v + q.v; }\n",
+            "stay legacy::Q\n",
+        ),
+        (
+            "class",
+            "",
+            "struct S {\n",
+            "int v;\nint get() const { return v; }\n",
+            "};\n",
+            "int fi($(legacy::S) &s) { return s.get(); }\n",
+            "stay legacy::S\n",
+        ),
+        (
+            "spec",
+            "template <class T> struct P { T v; };\n",
+            "template <> struct P<int> {\n",
+            "int v;\nint get() const { return v; }\n",
+            "};\n",
+            "int fi() { return $(legacy::P)<int>{}.get() + $(legacy::P)<long>{}.v; }\n",
+            "stay legacy::P\n",
+        ),
+        (
+            "partial",
+            "template <class T> struct P { T v; };\n",
+            "template <class T> struct P<T*> {\n",
+            "T *p;\nint get() const { return 7; }\n",
+            "};\n",
+            "int fi() { return $(legacy::P)<int*>{}.get() + $(legacy::P)<long>{}.v; }\n",
+            "stay legacy::P\n",
+        ),
+    ];
+    let tail = "int fb($(legacy::B) &b) { return b.v; }\nint fa($(legacy::A) &a) { return a.v; }\n";
+    for &(cn, pre, open, content, close, uses, inside) in constructs {
+        for form in ["headers", "inc"] {
+            let (x, extra): (String, Vec<(&str, String)>) = if form == "headers" {
+                (
+                    format!(
+                        "namespace legacy {{\n{pre}struct B {{ int v; }};\n#include \"open.h\"\n{content}\
+                         #include \"close.h\"\nstruct A {{ int v; }};\n}}\n"
+                    ),
+                    vec![("open.h", open.to_owned()), ("close.h", close.to_owned())],
+                )
+            } else {
+                (
+                    format!(
+                        "namespace legacy {{\n{pre}struct B {{ int v; }};\n{open}#include \"body.inc\"\n\
+                         struct A {{ int v; }};\n}}\n"
+                    ),
+                    vec![("body.inc", format!("{content}{close}"))],
+                )
+            };
+            let a = format!("#include \"x.h\"\n{uses}{tail}{MINE7}");
+            let b = format!("#include \"x.h\"\nnamespace bns {{\n{uses}{tail}}}\n");
+            for (pn, pol) in
+                [("none", ""), ("inside", inside), ("before", "stay legacy::B\n"), ("after", "stay legacy::A\n")]
+            {
+                for tus in [1, 2] {
+                    let tag = format!("mfg1_{cn}_{form}_{pn}_{tus}tu");
+                    let mut files: Vec<(&str, &str)> = extra.iter().map(|(p, s)| (*p, s.as_str())).collect();
+                    files.push(("x.h", &x));
+                    files.push(("a.cpp", &a));
+                    let obs = if tus == 1 {
+                        one("a.cpp")
+                    } else {
+                        files.push(("b.cpp", &b));
+                        two_tus(&[], &[])
+                    };
+                    let r = run(&tag, &files, &obs, pol);
+                    foreign_kept_whole(&tag, &r);
+                    assert!(r.stays("legacy::A") && r.stays("legacy::B"), "{tag}: {}", r.summary());
+                }
+            }
+        }
+    }
+}
+
+/// WG3: `namespace legacy` enclosed by `namespace other` in one reading only (`#ifdef O`
+/// in the same file; the macro form; one TU including `x.h` twice). Each opening of an
+/// owned file not under `--from` is a view, so the readings disagree and the block stays.
+#[test]
+fn render_mfg2_wg3_open_point() {
+    let x = (
+        "x.h",
+        "#ifdef O\nnamespace other {\n#endif\nnamespace legacy {\nstruct Y { int v; };\n}\n#ifdef O\n}\n#endif\n",
+    );
+    let a = format!("#include \"x.h\"\nint f($(legacy::Y) &y) {{ return y.v; }}\n{MINE7}");
+    let b = ("b.cpp", "#include \"x.h\"\nint g(other::legacy::Y &y) { return y.v; }\n");
+    let r = run("mfg2_wg3_minimal", &[x, ("a.cpp", &a), b], &two_tus(&[], &["-DO"]), "");
+    assert!(r.stays("legacy::Y") && all_stay(&r, "x.h") && !r.stays("legacy::Mine"), "{}", r.summary());
+    let xm = (
+        "x.h",
+        "#ifdef O\n#define OTHER_BEGIN namespace other {\n#define OTHER_END }\n#else\n#define OTHER_BEGIN\n\
+         #define OTHER_END\n#endif\nOTHER_BEGIN\nnamespace legacy {\nstruct Y { int v; };\n}\nOTHER_END\n",
+    );
+    let r = run("mfg2_wg3_macro", &[xm, ("a.cpp", &a), b], &two_tus(&[], &["-DO"]), "");
+    assert!(r.stays("legacy::Y") && all_stay(&r, "x.h"), "{}", r.summary());
+    let m = format!(
+        "#include \"x.h\"\n#define O\n#include \"x.h\"\nint f($(legacy::Y) &y, other::legacy::Y &oy) \
+         {{ return y.v + oy.v; }}\n{MINE7}"
+    );
+    let r = run("mfg2_wg3_one_tu_twice", &[x, ("a.cpp", &m)], &one("a.cpp"), "");
+    assert!(r.stays("legacy::Y") && all_stay(&r, "x.h"), "{}", r.summary());
+}
+
+/// MF-G2's variants: the encloser written by `#ifdef`, `#if`, a function-like and an
+/// object-like macro, each with no policy, an S1 and an S2 stayer and a policy stayer,
+/// in two TUs and (but `#if`) in one TU including `x.h` in both readings; and beyond the
+/// ruling, the root itself present in one reading only (`namespace detail` alone in the
+/// other: its path holds no `legacy`).
+#[test]
+fn render_mfg2_variants() {
+    let forms: &[(&str, &str, &str, &[&str], &[&str])] = &[
+        ("ifdef", "#ifdef O\nnamespace other {\n#endif\n", "#ifdef O\n}\n#endif\n", &[], &["-DO"]),
+        ("if", "#if USE_O\nnamespace other {\n#endif\n", "#if USE_O\n}\n#endif\n", &["-DUSE_O=0"], &["-DUSE_O=1"]),
+        (
+            "fnmacro",
+            "#ifdef O\n#define BEGIN_NS(n) namespace n {\n#define END_NS(n) }\n#else\n#define BEGIN_NS(n)\n\
+             #define END_NS(n)\n#endif\nBEGIN_NS(other)\n",
+            "END_NS(other)\n",
+            &[],
+            &["-DO"],
+        ),
+        (
+            "objmacro",
+            "#ifdef O\n#define OTHER_BEGIN namespace other {\n#define OTHER_END }\n#else\n#define OTHER_BEGIN\n\
+             #define OTHER_END\n#endif\nOTHER_BEGIN\n",
+            "OTHER_END\n",
+            &[],
+            &["-DO"],
+        ),
+    ];
+    let dep = ("dep/d.h", "namespace legacy {\nstruct D;\n}\n");
+    for &(fname, before, after, aa, ba) in forms {
+        for pn in ["none", "s1", "s2", "policy"] {
+            let s1 = if pn == "s1" { "struct D { int v; };\n" } else { "" };
+            let s2 = if pn == "s2" { "int w();\n" } else { "" };
+            let pol = if pn == "policy" { "stay legacy::Z\n" } else { "" };
+            let x = format!(
+                "{before}namespace legacy {{\nstruct Y {{ int v; }};\n{s1}{s2}struct Z {{ int v; }};\n}}\n{after}"
+            );
+            let inc_dep = if pn == "s1" { "#include \"d.h\"\n" } else { "" };
+            let use_w_a = if pn == "s2" { " + $(legacy::w)()" } else { "" };
+            let use_w_b = if pn == "s2" { " + other::legacy::w()" } else { "" };
+            let use_d = if pn == "s1" { "int fd($(legacy::D) &d) { return d.v; }\n" } else { "" };
+            let a = format!(
+                "{inc_dep}#include \"x.h\"\nint f($(legacy::Y) &y) {{ return y.v{use_w_a}; }}\n\
+                 int fz($(legacy::Z) &z) {{ return z.v; }}\n{use_d}{MINE7}"
+            );
+            let b = format!(
+                "{inc_dep}#include \"x.h\"\nint g(other::legacy::Y &y) {{ return y.v{use_w_b}; }}\n\
+                 int gz(other::legacy::Z &z) {{ return z.v; }}\n"
+            );
+            let tag = format!("mfg2_{fname}_{pn}_2tu");
+            let mut files: Vec<(&str, &str)> = vec![("x.h", &x), ("a.cpp", &a), ("b.cpp", &b)];
+            if pn == "s1" {
+                files.push(dep);
+            }
+            let r = run(&tag, &files, &[("a.cpp", aa), ("b.cpp", ba)], pol);
+            assert!(r.stays("legacy::Y") && all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+            assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+            if fname == "if" {
+                continue;
+            }
+            let def = if fname == "ifdef" {
+                "#define O\n"
+            } else {
+                "#undef BEGIN_NS\n#undef END_NS\n#undef OTHER_BEGIN\n#undef OTHER_END\n#define O\n"
+            };
+            let m = format!(
+                "{inc_dep}#include \"x.h\"\n{def}#include \"x.h\"\nint f($(legacy::Y) &y, other::legacy::Y &oy) \
+                 {{ return y.v + oy.v{use_w_a}{use_w_b}; }}\nint fz($(legacy::Z) &z) {{ return z.v; }}\n\
+                 {use_d}{MINE7}"
+            );
+            let tag = format!("mfg2_{fname}_{pn}_twice");
+            let mut files: Vec<(&str, &str)> = vec![("x.h", &x), ("a.cpp", &m)];
+            if pn == "s1" {
+                files.push(dep);
+            }
+            let r = run(&tag, &files, &one("a.cpp"), pol);
+            assert!(r.stays("legacy::Y") && all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+        }
+    }
+    for pn in ["none", "s2", "policy"] {
+        let s2 = if pn == "s2" { "int w();\n" } else { "" };
+        let pol = if pn == "policy" { "stay legacy::detail::Z\n" } else { "" };
+        let x = format!(
+            "#ifdef O\nnamespace legacy {{\n#endif\nnamespace detail {{\nstruct Y {{ int v; }};\n{s2}\
+             struct Z {{ int v; }};\n}}\n#ifdef O\n}}\n#endif\n"
+        );
+        let use_w_a = if pn == "s2" { " + detail::w()" } else { "" };
+        let use_w_b = if pn == "s2" { " + $(legacy::detail::w)()" } else { "" };
+        let a = format!(
+            "#include \"x.h\"\nint f(detail::Y &y) {{ return y.v{use_w_a}; }}\nint fz(detail::Z &z) \
+             {{ return z.v; }}\n{MINE7}"
+        );
+        let b = format!(
+            "#include \"x.h\"\nint g($(legacy::detail::Y) &y) {{ return y.v{use_w_b}; }}\n\
+             int gz($(legacy::detail::Z) &z) {{ return z.v; }}\n"
+        );
+        let tag = format!("mfg2_conditional_root_{pn}_2tu");
+        let r = run(&tag, &[("x.h", &x), ("a.cpp", &a), ("b.cpp", &b)], &two_tus(&[], &["-DO"]), pol);
+        assert!(r.stays("legacy::detail::Y") && all_stay(&r, "x.h"), "{tag}: {}", r.summary());
+    }
+}
+
+/// SF-G1 (WG4): linkage specifications inside the root are members of its opening,
+/// recorded at the block's span (one text: a stayer inside pins the block's other
+/// units). Braced `extern "C"` / `extern "C++"` with movers only, a stayer inside, before
+/// and outside, an S2 stayer inside, holding a nested opening, written in an included
+/// header; unbraced on a function and a variable; the libc++abi `cxa_guard.cpp` shape.
+#[test]
+fn render_sfg1_linkage_blocks_in_the_root() {
+    let a = ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v; }\n");
+    for (lk, open) in [("cxx", "extern \"C++\" {\n"), ("c", "extern \"C\" {\n")] {
+        // The re-check's WG4 forms.
+        let x = format!("namespace legacy {{\n{open}struct Y {{ int v; }};\n}}\nstruct Z {{ int v; }};\n}}\n");
+        let r = run(&format!("sfg1_wg4_braced_{lk}_movers"), &[("x.h", &x), a], &one("a.cpp"), "");
+        assert!(!r.stays("legacy::Y") && !r.stays("legacy::Z"), "{lk}: {}", r.summary());
+        let az = ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) { return y.v + z.v; }\n");
+        let r = run(&format!("sfg1_wg4_braced_{lk}_stay_z"), &[("x.h", &x), az], &one("a.cpp"), "stay legacy::Z\n");
+        assert!(!r.stays("legacy::Y") && r.stays("legacy::Z"), "{lk}: {}", r.summary());
+
+        let x = format!(
+            "namespace legacy {{\nstruct B {{ int v; }};\n{open}struct Y {{ int v; }};\nstruct Q {{ int v; }};\n}}\n\
+             struct Z {{ int v; }};\n}}\n"
+        );
+        let a = format!(
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Q) &q) {{ return y.v + q.v; }}\n\
+             int fb($(legacy::B) &b, $(legacy::Z) &z) {{ return b.v + z.v; }}\n{MINE7}"
+        );
+        // (policy, Y and Q stay, B stays, Z stays)
+        for (pn, pol, yq, b, z) in [
+            ("movers", "", false, false, false),
+            ("stay_inside", "stay legacy::Q\n", true, false, false),
+            ("stay_outside", "stay legacy::Z\n", false, false, true),
+            ("stay_before", "stay legacy::B\n", false, true, false),
+        ] {
+            let tag = format!("sfg1_braced_{lk}_{pn}");
+            let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), pol);
+            assert_eq!(r.stays("legacy::Y"), yq, "{tag}: {}", r.summary());
+            assert_eq!(r.stays("legacy::Q"), yq, "{tag}: {}", r.summary());
+            assert_eq!(r.stays("legacy::B"), b, "{tag}: {}", r.summary());
+            assert_eq!(r.stays("legacy::Z"), z, "{tag}: {}", r.summary());
+            assert!(!r.stays("legacy::Mine"), "{tag}: {}", r.summary());
+        }
+        let x = format!("namespace legacy {{\n{open}struct Y {{ int v; }};\nint w();\n}}\nstruct Z {{ int v; }};\n}}\n");
+        let a = format!("#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n{MINE7}");
+        let tag = format!("sfg1_braced_{lk}_s2_inside");
+        let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), "");
+        assert!(r.stays("legacy::Y") && !r.stays("legacy::Z"), "{tag}: {}", r.summary());
+
+        let x = format!(
+            "namespace legacy {{\nstruct B {{ int v; }};\n{open}namespace v2 {{\nstruct Y {{ int v; }};\n}}\n}}\n\
+             struct Z {{ int v; }};\n}}\n"
+        );
+        let a = format!(
+            "#include \"x.h\"\nint f($(legacy::v2::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n\
+             int fb($(legacy::B) &b) {{ return b.v; }}\n{MINE7}"
+        );
+        for (pn, pol) in [("movers", ""), ("stay_inside", "stay legacy::v2::Y\n"), ("stay_outside", "stay legacy::Z\n")] {
+            let tag = format!("sfg1_nested_{lk}_{pn}");
+            let r = run(&tag, &[("x.h", &x), ("a.cpp", &a)], &one("a.cpp"), pol);
+            assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
+        }
+
+        let x = "namespace legacy {\nstruct B { int v; };\n#include \"blk.h\"\nstruct Z { int v; };\n}\n";
+        let blk = format!("{open}struct Y {{ int v; }};\n}}\n");
+        let a = format!(
+            "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::Z) &z) {{ return y.v + z.v; }}\n\
+             int fb($(legacy::B) &b) {{ return b.v; }}\n{MINE7}"
+        );
+        for (pn, pol) in [("movers", ""), ("stay_inside", "stay legacy::Y\n"), ("stay_outside", "stay legacy::Z\n")] {
+            let tag = format!("sfg1_included_{lk}_{pn}");
+            let r = run(&tag, &[("blk.h", &blk), ("x.h", x), ("a.cpp", &a)], &one("a.cpp"), pol);
+            assert!(!r.stays("legacy::B"), "{tag}: {}", r.summary());
+        }
+    }
+    // Unbraced, on a function (the re-check's `extern "C++" inline int cf()`) and a variable.
+    let r = run(
+        "sfg1_wg4_unbraced_cxx_fn_def",
+        &[
+            ("x.h", "namespace legacy {\nextern \"C++\" inline int cf() { return 1; }\nstruct Y { int v; };\n}\n"),
+            ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::cf)(); }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(!r.stays("legacy::Y") && !r.stays("legacy::cf"), "{}", r.summary());
+    let a = "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::user)(); }\n";
+    for (lk, l) in [("c", "\"C\""), ("cxx", "\"C++\"")] {
+        let x = format!(
+            "namespace legacy {{\nextern {l} inline int cf() {{ return 1; }}\nextern {l} int cv;\nint cv = 2;\n\
+             int user() {{ return cf() + cv; }}\nstruct Y {{ int v; }};\n}}\n"
+        );
+        for (pn, pol) in [("movers", ""), ("stay_y", "stay legacy::Y\n")] {
+            let tag = format!("sfg1_unbraced_{lk}_{pn}");
+            let r = run(&tag, &[("x.h", &x), ("a.cpp", a)], &one("a.cpp"), pol);
+            assert_eq!(r.stays("legacy::Y"), pn == "stay_y", "{tag}: {}", r.summary());
+            assert!(!r.stays("legacy::user"), "{tag}: {}", r.summary());
+        }
+    }
+    let g = (
+        "guard.h",
+        "#define FUNC_VIS __attribute__((visibility(\"default\")))\nnamespace legacy {\nnamespace {\n\
+         struct GuardObject { int *g; int acquire() { return *g == 0; } };\n}\nstruct Keep { int v; };\n\
+         extern \"C\" {\nFUNC_VIS int lg_guard_acquire(int *raw) { return GuardObject{raw}.acquire(); }\n\
+         FUNC_VIS void lg_guard_release(int *raw) { *raw = 1; }\n} // extern \"C\"\n} // namespace legacy\n",
+    );
+    let a = (
+        "a.cpp",
+        "extern \"C\" int lg_guard_acquire(int *);\nextern \"C\" void lg_guard_release(int *);\n\
+         #include \"guard.h\"\nint u($(legacy::Keep) &k) { int g = 0; if (lg_guard_acquire(&g)) \
+         lg_guard_release(&g); return k.v + g; }\n",
+    );
+    for (pn, pol) in [("none", ""), ("stay_keep", "stay legacy::Keep\n")] {
+        let tag = format!("sfg1_cxa_guard_{pn}");
+        let r = run(&tag, &[g, a], &one("a.cpp"), pol);
+        assert_eq!(r.stays("legacy::Keep"), pn == "stay_keep", "{tag}: {}", r.summary());
+    }
+}
+
+/// SF-G2: an owned header included inside a read-only file's `namespace legacy` writes
+/// `legacy::Y` in an owned file, inside no opening of an owned file: the extract's
+/// completeness check fails closed (`unit_unknown`). A block-scope `extern` declaration
+/// is no unit of its own (`is_unit == false`; its unit is the function): `legacy::x`,
+/// declared only, keeps its unit `g` (S2) with it.
+#[test]
+fn render_sfg2_completeness_fails_closed() {
+    let e = fold_error(
+        "sfg2_owned_in_read_only_opening",
+        &[
+            ("dep/w.h", "namespace legacy {\n#include \"y.h\"\n}\n"),
+            ("y.h", "struct Y { int v; };\n"),
+            ("a.cpp", "#include \"dep/w.h\"\nint f(legacy::Y &y) { return y.v; }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(e.starts_with("extract: ") && e.contains("unit_unknown: unit legacy::Y"), "{e}");
+    assert!(e.contains("recorded as no member of any opening"), "{e}");
+    let r = run(
+        "sfg2_block_extern",
+        &[
+            ("x.h", "namespace legacy {\nint g() { extern int x; return x; }\nstruct Y { int v; };\n}\n"),
+            ("a.cpp", "#include \"x.h\"\nint f($(legacy::Y) &y) { return y.v + $(legacy::g)(); }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert_eq!(r.reasons("legacy::g"), [StayReason::S2DeclaredOnly], "{}", r.summary());
+    assert!(!r.stays("legacy::Y"), "{}", r.summary());
+}
+
+/// SF-G3 (R1): the `namespace NAME` keyword alone in a header (`kw.h` = `namespace
+/// detail`), its braces in the includer: with `stay legacy::detail::Q` the opening's
+/// units are recorded at a home span behind a barrier and the root stays whole.
+#[test]
+fn render_sfg3_keyword_in_header() {
+    let a = (
+        "a.cpp",
+        "#include \"x.h\"\nint f($(legacy::Y) &y, $(legacy::detail::Q) &q) { return y.v + q.v; }\n",
+    );
+    let x = ("x.h", "namespace legacy {\n#include \"kw.h\"\n{\nstruct Q { int v; };\n}\nstruct Y { int v; };\n}\n");
+    for (t, pol) in [("none", ""), ("stay_q", "stay legacy::detail::Q\n"), ("stay_y", "stay legacy::Y\n")] {
+        let tag = format!("sfg3_kw_nested_{t}");
+        let r = run(&tag, &[("kw.h", "namespace detail\n"), x, a], &one("a.cpp"), pol);
+        assert!(all_stay(&r, "x.h") && r.stays("legacy::Y"), "{tag}: {}", r.summary());
+    }
+}
