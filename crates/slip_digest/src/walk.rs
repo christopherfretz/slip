@@ -277,6 +277,12 @@ pub(crate) struct Walk<'a> {
     /// `templ::template_parm_info`, canonical template-parameter types, and
     /// profile/ref references are written relative to `base` (WP-126 FR2).
     pub head_depth_base: Option<u32>,
+    /// While a friend class template's own head is written in key form in
+    /// a stream that keeps its names (`own_spelling::write_friend_heads_key`,
+    /// WP-126 fix round 3): the names its profiles write meet the friend's
+    /// rows of the ledger (`operands::mark_node`), as the unit form's
+    /// expression walk does (`operands::mark`).
+    pub head_claims: bool,
     pub depth: u32,
     /// The levels of statement and expression recursion entered
     /// ([`Walk::enter_node`]).
@@ -428,6 +434,7 @@ pub(crate) struct TypeState {
     spelling_off: u32,
     head_key_mode: u32,
     head_depth_base: Option<u32>,
+    head_claims: bool,
     abort_memo: HashMap<(u32, bool), (TypeRef, bool)>,
 }
 
@@ -497,6 +504,7 @@ impl<'a> Walk<'a> {
             in_key: 0,
             head_key_mode: 0,
             head_depth_base: None,
+            head_claims: false,
             depth: 0,
             node_depth: 0,
             aborts: 0,
@@ -677,6 +685,7 @@ impl<'a> Walk<'a> {
             spelling_off: std::mem::take(&mut self.spelling_off),
             head_key_mode: std::mem::take(&mut self.head_key_mode),
             head_depth_base: self.head_depth_base.take(),
+            head_claims: std::mem::take(&mut self.head_claims),
             abort_memo: std::mem::take(&mut self.abort_memo),
         }
     }
@@ -688,6 +697,7 @@ impl<'a> Walk<'a> {
         self.spelling_off = t.spelling_off;
         self.head_key_mode = t.head_key_mode;
         self.head_depth_base = t.head_depth_base;
+        self.head_claims = t.head_claims;
         self.abort_memo = t.abort_memo;
     }
 

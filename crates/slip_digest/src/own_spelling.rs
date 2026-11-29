@@ -1301,6 +1301,11 @@ fn write_unresolved_friend_form(
 fn write_friend_heads_key(w: &mut Walk<'_>, s: &mut Stream, head_list: &[TemplateParamListId]) {
     let saved_base = w.head_depth_base;
     let saved_key_mode = w.head_key_mode;
+    let saved_claims = w.head_claims;
+    // The names the head's profiles write are the friend's (its rows of
+    // the ledger, `operands::ledger::FriendHeads`), met where they are
+    // written (WP-126 fix round 3, MF1).
+    w.head_claims = crate::operands::collecting(w);
     w.head_depth_base = head_list.first().map(|&h| u32::from(w.ast.templates.param_list(h).depth));
     w.head_key_mode += 1;
     s.count(head_list.len());
@@ -1308,6 +1313,7 @@ fn write_friend_heads_key(w: &mut Walk<'_>, s: &mut Stream, head_list: &[Templat
         crate::templ::template_head(w, s, head);
     }
     w.head_key_mode = saved_key_mode;
+    w.head_claims = saved_claims;
     w.head_depth_base = saved_base;
 }
 

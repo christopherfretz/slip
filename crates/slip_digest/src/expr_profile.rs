@@ -496,6 +496,7 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, stack: &mut Vec<P>) {
     let aux = n.aux();
     let id = ExprId::try_new;
     let mark = stack.len();
+    crate::operands::mark_in_head(w, e);
     if may_round_here(w, e) {
         raise_unlisted(w);
     }

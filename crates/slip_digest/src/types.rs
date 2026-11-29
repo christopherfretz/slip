@@ -105,7 +105,15 @@ impl Walk<'_> {
         let c = self.ast.types.canonical(q);
         let raw = c.to_raw();
         let unit_key = u64::from(raw) | (u64::from(no_exc) << 32);
-        let use_memo = self.head_depth_base.is_none();
+        // A friend class template's head writes template parameter depths
+        // relative to its own (`Walk::head_depth_base`, WP-126 fix round
+        // 2): a type that holds a template parameter is written there
+        // without the memos. A type that holds none (neither dependent
+        // nor instantiation-dependent, its canonical form) writes no depth,
+        // so the memos serve it as anywhere (fix round 3, SF1: a reused
+        // non-dependent type was otherwise written once per use).
+        let use_memo = self.head_depth_base.is_none()
+            || !self.ast.types.flags(c.ty()).intersects(TypeFlags::DEPENDENT_INSTANTIATION);
         if use_memo {
             let memo = if no_exc { &self.type_memo_no_exc } else { &self.type_memo };
             if let Some(&t) = memo.get(&raw) {

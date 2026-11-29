@@ -1,0 +1,2 @@
+operands N::X
+operands N::S::<friend N::X>
