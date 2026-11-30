@@ -11,9 +11,9 @@ use super::merkle::{
 };
 use super::wire::{LIMITS, Limits, decode_limited};
 use super::{
-    ByteRange, EntityTree, Hole, MAX_DECODE_DEPTH, MerkleT, NodeFlags, RelExtent, Spine, SpineBody,
-    SpineMerkle, SpineNode, TreeError, TreeNode, check, holed_at_places, holed_from_spine,
-    locate_in_spine, locate_in_tree, spine, take_work,
+    ByteRange, EntityTree, Hole, MAX_DECODE_DEPTH, MerkleT, NodeFlags, RelExtent, Sl2, Spine,
+    SpineBody, SpineMerkle, SpineNode, TreeError, TreeNode, check, holed_at_places,
+    holed_from_spine, locate_in_spine, locate_in_tree, spine, take_work,
 };
 
 const W: NodeFlags = NodeFlags(NodeFlags::WRITTEN);
@@ -706,4 +706,173 @@ fn rule_g_a_scanned_extent_bounds_no_hole() {
         Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 0, end: 3 })
     );
     assert_eq!(locate_in_spine(&list_spine(&mid, &[0, 2]), run), locate_in_tree(&mid, run));
+}
+
+/// Tie rule 4 (§15.5): a range that two children cover (here overlapping
+/// extents) is refused, in the tree and on a pruned spine whose list's
+/// children are expanded (fix round 6, class A: the spine's own check of the
+/// rule had no test; without it the last covering child was taken).
+#[test]
+fn tie_rule_4_two_covering_children_refuse_on_a_pruned_spine() {
+    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+    let t = entity(node(
+        6,
+        W,
+        Some(ext(0, 40)),
+        vec![node(
+            5,
+            list,
+            Some(ext(10, 20)),
+            vec![
+                node(7, W, Some(ext(10, 16)), vec![]),
+                node(8, W, Some(ext(11, 15)), vec![]),
+                node(9, W, Some(ext(17, 18)), vec![]),
+            ],
+        )],
+    ));
+    let sp = list_spine(&t, &[0, 1, 2]);
+    let two = ByteRange::new(11, 4);
+    assert_eq!(locate_in_tree(&t, two), Err(TreeError::Unaligned));
+    assert_eq!(locate_in_spine(&sp, two), Err(TreeError::Unaligned));
+    // A range one child covers is its hole, in both.
+    let one = ByteRange::new(17, 1);
+    let want = Ok(Hole::Node { path: super::NodePath(vec![0, 2]) });
+    assert_eq!(locate_in_tree(&t, one), want);
+    assert_eq!(locate_in_spine(&sp, one), want);
+}
+
+/// Tie rule 1 (§15.5): an implicit node is never a hole, even for a range
+/// equal to its extent, in the tree and on a pruned spine (fix round 6,
+/// class A: the rule had no test of its own; an implicit node usually has
+/// no extent, or a written child that covers it).
+#[test]
+fn tie_rule_1_an_implicit_node_is_never_a_hole() {
+    let implicit = NodeFlags(0);
+    let t = entity(node(
+        6,
+        W,
+        Some(ext(0, 40)),
+        vec![node(5, implicit, Some(ext(10, 20)), vec![]), node(4, W, Some(ext(22, 30)), vec![])],
+    ));
+    let sp = Spine {
+        places: Vec::new(),
+        ident: t.ident,
+        body: SpineBody::Pruned(spine_node_of(&t.root, &[0, 1])),
+    };
+    assert_eq!(check(&sp, t.t_root, t.a_root), Ok(()));
+    for r in [ByteRange::new(10, 10), ByteRange::new(12, 3)] {
+        assert_eq!(locate_in_tree(&t, r), Err(TreeError::Unaligned), "{r:?}");
+        assert_eq!(locate_in_spine(&sp, r), Err(TreeError::Unaligned), "{r:?} spine");
+    }
+    // The written sibling's exact extent is its hole.
+    let want = Ok(Hole::Node { path: super::NodePath(vec![1]) });
+    assert_eq!(locate_in_tree(&t, ByteRange::new(22, 8)), want);
+    assert_eq!(locate_in_spine(&sp, ByteRange::new(22, 8)), want);
+}
+
+/// A run's end read from a pruned block (§15.5 rule (e) on a spine): the
+/// block's last index need not be the run's last touched child, so the
+/// spine refuses (`SpineTooShallow`; `spine()` expands a run's end
+/// children). Here the last child has no extent: the tree's run ends before
+/// it, the pruned block's end would take it in. Fix round 6, class A: the
+/// two checks (the end's exactness, and a pruned block holding an end) each
+/// cover the other, so neither alone has a test; this kills the pair.
+#[test]
+fn a_run_end_inside_a_pruned_block_is_too_shallow() {
+    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+    let t = entity(node(
+        6,
+        W,
+        Some(ext(0, 40)),
+        vec![node(
+            5,
+            list,
+            Some(ext(10, 20)),
+            vec![
+                node(7, W, Some(ext(11, 12)), vec![]),
+                node(8, W, Some(ext(14, 15)), vec![]),
+                node(9, W, None, vec![]),
+            ],
+        )],
+    ));
+    let r = ByteRange::new(11, 4);
+    let want = Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 0, end: 2 });
+    assert_eq!(locate_in_tree(&t, r), want);
+    assert_eq!(locate_in_spine(&list_spine(&t, &[0, 1, 2]), r), want);
+    assert_eq!(locate_in_spine(&list_spine(&t, &[0]), r), Err(TreeError::SpineTooShallow));
+}
+
+/// `check` refuses a spine whose Merkle split is not the canonical one
+/// (`left = total / 2`), by name, before the roots are compared. A list's
+/// `t` is a product of matrices, the same for any split, so only the split
+/// check and the `a` root (a hash over the split) refuse it. Fix round 6,
+/// class A: the split check had no test of its own.
+#[test]
+fn check_refuses_a_non_canonical_merkle_split() {
+    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+    let t = entity(node(
+        6,
+        W,
+        Some(ext(0, 40)),
+        vec![node(
+            5,
+            list,
+            Some(ext(10, 20)),
+            vec![
+                node(7, W, Some(ext(11, 12)), vec![]),
+                node(8, W, Some(ext(14, 15)), vec![]),
+                node(9, W, Some(ext(17, 18)), vec![]),
+            ],
+        )],
+    ));
+    let mut sp = list_spine(&t, &[0, 1, 2]);
+    let leaf = |i: usize| {
+        Box::new(SpineMerkle::Leaf(Box::new(spine_node_of(&t.root.children[0].children[i], &[]))))
+    };
+    let SpineBody::Pruned(root) = &mut sp.body else { panic!("pruned") };
+    let Some(SpineMerkle::Leaf(l)) = root.children.as_deref_mut() else { panic!("leaf") };
+    l.children = Some(Box::new(SpineMerkle::Branch {
+        left: Box::new(SpineMerkle::Branch { left: leaf(0), right: leaf(1) }),
+        right: leaf(2),
+    }));
+    assert_eq!(
+        check(&sp, t.t_root, t.a_root),
+        Err(TreeError::Malformed("non-canonical balanced merkle split"))
+    );
+}
+
+/// `check` refuses a pruned list block whose matrix is not in `SL_2` (a
+/// hand-built spine; decode refuses one too), by name. Any matrix that gave
+/// the honest product would be in `SL_2`, so the roots refuse it as well.
+/// Fix round 6, class A: the check had no test of its own.
+#[test]
+fn check_refuses_an_invalid_sl2_matrix() {
+    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+    let t = entity(node(
+        6,
+        W,
+        Some(ext(0, 40)),
+        vec![node(
+            5,
+            list,
+            Some(ext(10, 20)),
+            vec![
+                node(7, W, Some(ext(11, 12)), vec![]),
+                node(8, W, Some(ext(14, 15)), vec![]),
+                node(9, W, Some(ext(17, 18)), vec![]),
+            ],
+        )],
+    ));
+    let mut sp = list_spine(&t, &[0]);
+    let SpineBody::Pruned(root) = &mut sp.body else { panic!("pruned") };
+    let Some(SpineMerkle::Leaf(l)) = root.children.as_deref_mut() else { panic!("leaf") };
+    let Some(SpineMerkle::Branch { right, .. }) = l.children.as_deref_mut() else {
+        panic!("branch")
+    };
+    let SpineMerkle::Pruned { t: mt, .. } = &mut **right else { panic!("pruned block") };
+    *mt = MerkleT::Sl2(Sl2 { a: 2, b: 0, c: 0, d: 2 });
+    assert_eq!(
+        check(&sp, t.t_root, t.a_root),
+        Err(TreeError::Malformed("invalid SL_2 matrix in spine"))
+    );
 }

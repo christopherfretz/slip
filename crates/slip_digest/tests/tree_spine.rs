@@ -6633,6 +6633,13 @@ fn sf_f1_the_verdict_refuses_mispaired_sides() {
             mis(Mispair::Kind),
             "definitions as entities"
         );
+        // The definition's flat sides with the entity trees: the flat
+        // side's kind (the trees are of the place's kind).
+        assert_eq!(
+            edit_verdict(&d(&ta, dsa), &d(&tb, dsb)),
+            mis(Mispair::Kind),
+            "definition flat sides with the entity trees"
+        );
         // A definition side whose tree is the entity's tree.
         let (wpa, wpb) = (d(&ta, dsa), d(&tb, dsb));
         assert_eq!(
@@ -6910,4 +6917,62 @@ fn sf_f1_a_trees_image_is_the_image_id_of_its_input() {
     assert!(!tb.is_empty() && tb.iter().all(|&t| t == b));
     let fa = flat_trees(src);
     assert!(fa.iter().all(|(_, t, _, s, _)| s.image() == a && t.image == a));
+}
+
+/// §15.5 rule (g) (fix round 6) on real trees: a `goto`'s extent (its
+/// label and `;` are found by a byte scan) is never a hole, nor a run's
+/// end; a gap in a constructor's initialiser list (its extent is the union
+/// of its initialisers', whose closing brackets are scanned) is refused.
+/// The neighbouring ranges Kiln bounds stay holes.
+#[test]
+fn rule_g_a_gotos_extent_and_a_ctor_init_lists_gaps_are_never_holes() {
+    on_walk_stack(|| {
+        let src = "void h();\nvoid f() { h(); goto out; out: return; }\n";
+        let t = tree_of_fn(src, "f");
+        for r in [rel_range_of(src, &t, "goto out;"), rel_range_of(src, &t, "h(); goto out;")] {
+            assert_eq!(locate_in_tree(&t, r), Err(TreeError::Unaligned), "{r:?}");
+            assert_eq!(holed_at_places(&t, &[r]), Err(TreeError::Unaligned), "{r:?}");
+            let sp = spine(&t, &[t.root.extent.unwrap().range()]).unwrap();
+            assert!(locate_in_spine(&sp, r).is_err(), "{r:?} via the spine");
+        }
+        assert!(locate_in_tree(&t, rel_range_of_nth(src, &t, "h()", 1)).is_ok());
+
+        let src = "struct S { int m; int n; S() : m(1), n(2) {} };\n";
+        let t = parse_cpp(src, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
+        let gap = ByteRange::new(rel_range_of(src, &t, "n(2)").offset, 0);
+        assert_eq!(locate_in_tree(&t, gap), Err(TreeError::Unaligned));
+        assert_eq!(holed_at_places(&t, &[gap]), Err(TreeError::Unaligned));
+        let sp = spine(&t, &[t.root.extent.unwrap().range()]).unwrap();
+        assert!(locate_in_spine(&sp, gap).is_err(), "via the spine");
+        // A run over both initialisers ends at a scanned bracket: refused;
+        // the argument `2` is a hole.
+        let run = rel_range_of(src, &t, "m(1), n(2)");
+        assert_eq!(locate_in_tree(&t, run), Err(TreeError::Unaligned));
+        assert!(locate_in_tree(&t, rel_range_of(src, &t, "2")).is_ok());
+    });
+}
+
+/// Fix round 6, `specs_end` (§15.1): a declarator group's shared prefix is
+/// folded into its statement from the first declarator only. So a hole
+/// over a later declarator hides that declarator's own facts and nothing
+/// else (an edit of its derivation aligns), while an edit of the first
+/// declarator's own facts reads as a difference (the fold takes them,
+/// fail-closed). Folding every declarator would refuse the first.
+#[test]
+fn specs_end_a_later_declarators_hole_hides_only_its_own_facts() {
+    on_walk_stack(|| {
+        let holed_of = |src: &str, place: &str| {
+            let t = tree_of_fn(src, "h");
+            let r = rel_range_of(src, &t, place);
+            (t.t_root, holed_at_places(&t, &[r]).unwrap())
+        };
+        let a = "void h() { int a = 1, b = 2; }\n";
+        let (ta, ha) = holed_of(a, "b = 2");
+        let (tb, hb) = holed_of("void h() { int a = 1, *b = 0; }\n", "*b = 0");
+        assert_ne!(ta, tb);
+        assert_eq!(ha, hb, "a later declarator's hole");
+        let (_, ha) = holed_of(a, "a = 1");
+        let (_, hb) = holed_of("void h() { int *a = 0, b = 2; }\n", "*a = 0");
+        assert_ne!(ha, hb, "the first declarator's own facts are the group's");
+    });
 }
