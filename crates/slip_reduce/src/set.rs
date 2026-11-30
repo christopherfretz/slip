@@ -11,8 +11,8 @@ use slip_model::edits::{
     PinSite, Place, Reason, Report, Severity, Side, SourcePlace, Stance, TokenRange,
 };
 use slip_model::editset::{
-    Cause, Edit, EditSet, Exempt, Failed, InsertEdit, InsertRefusal, InsertSite, Refusal, Reported,
-    SCHEME, Seen, SetInsertions, SetState,
+    Cause, Edit, EditSet, Exempt, FIRST_MAX, Failed, InsertEdit, InsertRefusal, InsertSite,
+    Refusal, Reported, SCHEME, Seen, SetInsertions, SetState,
 };
 use slip_model::{Counter, Digest, FileRef};
 
@@ -953,6 +953,9 @@ pub(crate) struct Parts<'a> {
     pub subject_refusals: Vec<crate::subjects::SubjectRefusal>,
     pub no_observer: bool,
     pub rule_conflict: bool,
+    /// Guard G1 (§4.2; WP-174 I0): refuses a set that would be accepted
+    /// with an insertion edit.
+    pub header_units: Option<&'a crate::HeaderUnits>,
     pub unparsed: Vec<Digest>,
     pub counters: BTreeMap<String, u64>,
     pub observer: &'a dyn Fn(u64) -> Digest,
@@ -968,11 +971,15 @@ impl Builder {
     #[allow(clippy::too_many_lines)]
     pub fn assemble(self, mut parts: Parts<'_>) -> EditSet {
         let first = |s: &Sample| s.first.iter().map(|&i| (parts.observer)(i)).collect::<Vec<_>>();
-        let set_refused =
+        let refused_otherwise =
             !parts.subject_refusals.is_empty() || parts.no_observer || parts.rule_conflict;
         let finals: Vec<&Live> = self.live.iter().filter(|l| l.alive()).collect();
         let final_inserts: Vec<&LiveInsert> =
             self.live_inserts.iter().filter(|l| l.alive()).collect();
+        // G1: the set would be accepted with an insertion edit.
+        let header_units =
+            parts.header_units.filter(|_| !refused_otherwise && !final_inserts.is_empty());
+        let set_refused = refused_otherwise || header_units.is_some();
         let accepted = !set_refused && (!finals.is_empty() || !final_inserts.is_empty());
         let finals: Vec<&Live> = if accepted { finals } else { Vec::new() };
         let final_inserts: Vec<&LiveInsert> = if accepted { final_inserts } else { Vec::new() };
@@ -1255,6 +1262,13 @@ impl Builder {
         }
         if parts.rule_conflict {
             refusals.push(alone(Cause::RuleConflict));
+        }
+        if let Some(g) = header_units {
+            refusals.push(Refusal {
+                observers: g.observers,
+                first: g.first.iter().copied().take(FIRST_MAX).collect(),
+                ..alone(Cause::HeaderUnits)
+            });
         }
         if self.replaces == 0 && self.insert_claims == 0 {
             refusals.push(alone(Cause::NoEdit));

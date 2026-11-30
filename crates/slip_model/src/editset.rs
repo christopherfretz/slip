@@ -143,11 +143,17 @@ pub enum Cause {
     /// site of the member whose rejection took the group down, absent when
     /// a refusal of a subject did.
     WithGroup = 17,
+    /// Guard G1 (§4.2, design 10 §3, WP-174 I0): the set would have an
+    /// insertion edit and an observer of the plan, selected or not, has a
+    /// command-line argument or a main file by which clang may know a
+    /// header unit. Of the set; no subject; `observers` and `first` count
+    /// those observers.
+    HeaderUnits = 18,
 }
 
 impl Cause {
     /// Every value, in code order.
-    pub const ALL: [Cause; 18] = [
+    pub const ALL: [Cause; 19] = [
         Cause::NoObserver,
         Cause::NoSubject,
         Cause::SubjectReadOnly,
@@ -166,6 +172,7 @@ impl Cause {
         Cause::RuleConflict,
         Cause::NoEdit,
         Cause::WithGroup,
+        Cause::HeaderUnits,
     ];
 
     /// A refusal of a site (§5.2, §5.4, §5.5): `mixed_set`, `site_refused`,
