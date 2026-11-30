@@ -6282,11 +6282,27 @@ fn fr11_trailing_comment_after_a_directive() {
         // (before its line ending).
         let at = if at_in == "\n" { p } else { p + at_in.len() as u64 };
         let ie = ins(at, Side::After, 0, bound(&pre), lit("int b;"));
-        fr9_refused(&format!("{line:?}-at-{at}"), f, vec![], vec![ie], &causes);
+        // At the line's end the source check refuses it, not only the
+        // post-image's (mutant K4c).
+        let needles: &[&str] = if at_in == "\n" { &FR10_DIRS[1..] } else { &causes };
+        fr9_refused(&format!("{line:?}-at-{at}"), f, vec![], vec![ie], needles);
         // Over the next directive too.
         let at = fr3_find(&pre, "int x");
         let ie = ins(at, Side::After, 0, bound(&pre), lit("int b;"));
         fr9_refused(&format!("{line:?}-over-define"), f, vec![], vec![ie], &causes);
+    }
+    // Mutant K4d: a reading of the directive with a token after the bound
+    // one refuses, though clang's reading has only a comment there. Without
+    // digit separators (C++11), `1'0 // c '` is `1` and the character
+    // literal `'0 // c '`; without header names (a skipped group),
+    // `<a'b.h> // c` holds a character literal to the line's end.
+    for line in ["#define N 1'0 // c '\n", "#include <a'b.h> // c\n"] {
+        let pre = format!("{line}int x;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let t = if line.contains('>') { fr3_find(&pre, ">") } else { fr3_find(&pre, "0 //") };
+        let at = line.len() as u64;
+        let ie = ins(at, Side::After, 0, (t, t + 1), lit("int b;"));
+        fr9_refused(&format!("{line:?}-one-reading"), f, vec![], vec![ie], &FR10_DIRS[1..]);
     }
 }
 
