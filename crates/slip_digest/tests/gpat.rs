@@ -5849,16 +5849,13 @@ fn fr5_run(case: &Fr5Case<'_>, place: &str) -> (PairResult, Digest) {
     let w = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
     let tpl = "namespace NS { template <class T> int g(T t) { return f(t); } }\n";
     let mv = format!("namespace NS {{ {mover} }}\n");
-    let incs: String = extra
-        .iter()
-        .filter(|(n, _, _)| !n.starts_with("top_"))
-        .map(|(n, _, _)| format!("#include \"{n}\"\n"))
-        .collect();
-    let tops: String = extra
-        .iter()
-        .filter(|(n, _, _)| n.starts_with("top_"))
-        .map(|(n, _, _)| format!("#include \"{n}\"\n"))
-        .collect();
+    let (mut incs, mut tops) = (String::new(), String::new());
+    for (n, _, _) in extra {
+        let to = if n.starts_with("top_") { &mut tops } else { &mut incs };
+        to.push_str("#include \"");
+        to.push_str(n);
+        to.push_str("\"\n");
+    }
     let (first, second) = if gain { (tpl, mv.as_str()) } else { (mv.as_str(), tpl) };
     let body = |a: &str, b: &str| format!("#include \"w.h\"\n{tops}{prelude}{a}{b}{incs}");
     let use_ = "int in_run() { return NS::g(adl::S{}); }\n";
