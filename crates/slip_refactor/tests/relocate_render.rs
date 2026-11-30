@@ -5669,6 +5669,53 @@ fn render_wp217_adl_no_partner_from_enclosing_namespace() {
     );
 }
 
+/// WP-217 fix round 1 (review SF-2, X4): ADL reaches the keyless `rf` through the
+/// declaration lookup found, a using-declaration `using ::legacy::rf;` in the associated
+/// namespace `other`, not through `rf`'s own namespace (which `Z` does not bring). The
+/// set `{other}`/`{Z}` reaches `other`, `Z` is the partner, and the plan converges
+/// under every policy, its pre and post images compiled, linked and run. Reach that
+/// ignores `found` refuses the TU as `Unreached`.
+#[test]
+fn render_wp217_adl_using_declaration_in_associated_namespace() {
+    let x = rf_x(true, false);
+    let a = "#pragma once\nnamespace other { struct Z { int v; }; using ::legacy::rf; }\n";
+    let c = "#include \"x.h\"\n#include \"a.h\"\nint caller() { return rf(other::Z{}); }\n";
+    let m = "#include \"x.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "wp217_adl_usingdecl",
+        &[("x.h", &x), ("a.h", a), ("c.cpp", c), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K],
+        |_, _| {},
+    );
+}
+
+/// Review N-3 (a known over-refusal, fails closed): with `using namespace legacy;` at
+/// file scope, ordinary lookup finds `legacy::rf` through the directive and ADL finds
+/// it through `other`'s using-declaration (`Both`). Neither the declaration ordinary
+/// lookup found (`legacy::rf` itself) nor the entity is in a namespace of the set
+/// `{other}`, so the use is `Unreached` and the extract refuses.
+#[test]
+fn render_wp217_n3_using_directive_and_declaration_refuses() {
+    let x = rf_x(true, false);
+    let a = "#pragma once\nnamespace other { struct Z { int v; }; using ::legacy::rf; }\nusing namespace legacy;\n";
+    let c = "#include \"x.h\"\n#include \"a.h\"\nint caller() { return rf(other::Z{}); }\n";
+    let m = "#include \"x.h\"\nint caller();\nint main() { return caller() == 3 && legacy::K{}.v == 0 ? 0 : 1; }\n";
+    let e = fold_error(
+        "wp217_n3",
+        &[("x.h", &x), ("a.h", a), ("c.cpp", c), ("m.cpp", m)],
+        &[("c.cpp", &[]), ("m.cpp", &[])],
+        "",
+    );
+    assert!(
+        e.starts_with(
+            "extract: unit_unknown: legacy::rf under --from has no unit key and is found by \
+             argument-dependent lookup while the recorded associated set holds neither"
+        ),
+        "{e}"
+    );
+}
+
 /// SF-K1 (KM1, KM3, KM4) and SF-K2 (KM5): the holder ties re-check k's mutants showed
 /// untested. KM1: an ordinary-plus-ADL call (`rf(dep::D{})` from `legacy`: ADL finds
 /// nothing, ordinary lookup finds `rf`) ties its holder. KM3: a use in a lambda at

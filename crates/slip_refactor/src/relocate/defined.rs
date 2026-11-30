@@ -27,7 +27,7 @@ use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
 use slip_model::Digest;
 use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, MigrateRule, UsedDeclaredOnlyFact};
-use slip_model::transform::FileClass;
+use slip_model::transform::{FileClass, is_file_path};
 
 use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit};
 
@@ -418,7 +418,14 @@ pub(super) fn collect(
         }
     }
 
-    let used_unconfirmed = cross_check_uses(ast, &watched_decls, &virtual_keys, &used_by_file)?;
+    let CrossCheck { unconfirmed: used_unconfirmed, attributed: used_attributed } =
+        cross_check_uses(
+            ast,
+            &watched_decls,
+            &virtual_keys,
+            main_file.as_deref(),
+            &mut used_by_file,
+        )?;
 
     let mut used_out = BTreeMap::new();
     for (file, acc) in used_by_file {
@@ -433,15 +440,25 @@ pub(super) fn collect(
         }
     }
 
-    Ok(Collected { defined: def_out, used: used_out, used_unconfirmed })
+    Ok(Collected { defined: def_out, used: used_out, used_unconfirmed, used_attributed })
 }
 
 /// What [`collect`] writes: the defined and used-declared-only facts per file, and the
-/// count of the use scan's finds Kiln does not confirm ([`cross_check_uses`]).
+/// two counts of [`cross_check_uses`].
 pub(super) struct Collected {
     pub(super) defined: BTreeMap<Vec<u8>, DefinedFact>,
     pub(super) used: BTreeMap<Vec<u8>, UsedDeclaredOnlyFact>,
     pub(super) used_unconfirmed: u64,
+    pub(super) used_attributed: u64,
+}
+
+/// The counts of [`cross_check_uses`].
+struct CrossCheck {
+    /// Members the scan found used that Kiln does not mark odr-used.
+    unconfirmed: u64,
+    /// Members Kiln marks odr-used that the scan placed nowhere, recorded as used in the
+    /// main file.
+    attributed: u64,
 }
 
 /// WP-217 (audit row 3, R4; ledger row 13): the use scan above is Slip's stand-in for
@@ -449,21 +466,27 @@ pub(super) struct Collected {
 /// Kiln records whether a declaration is odr-used ([basic.def.odr]), `DeclFlags::USED`
 /// on its first declaration (Kiln `Sema::mark_used`), and that bit is the cross-check:
 ///
-/// - Kiln says used and the scan found no use: the extract fails closed, naming the
-///   member: the scan missed a use (an implicit call it does not emulate), so the file
-///   that uses it is unknown. A virtual member is exempt (it counts as used whatever the
-///   scan says), and so is a translation unit whose use record is already incomplete
-///   (it counts every member as used).
+/// - Kiln says used and the scan placed no use (an implicit use it does not emulate,
+///   such as `new M[2]`'s destructor): the member is recorded as used in the
+///   translation unit's main file, and counted (`attributed`). The fold reads `used`
+///   only as a union over every blob (`spec/migrate.md` §4.3 S2), so the file a use is
+///   recorded in does not change the stay set; WP-217 fix round 1 (review MF-1)
+///   replaced the refusal this was. With no main file to record it in, the extract
+///   fails closed (`use_unplaced`), naming the member. A virtual member is exempt (it
+///   counts as used whatever the scan says), and so is a translation unit whose use
+///   record is already incomplete (it counts every member it sees as used).
 /// - The scan found a use and Kiln says not used (an unevaluated operand, a dependent
-///   name matched by spelling): counted, not refused; the count is returned.
+///   name matched by spelling): counted (`unconfirmed`), not refused; an over-pin.
 fn cross_check_uses(
     ast: &Ast,
     watched: &BTreeMap<Digest, Vec<DeclId>>,
     virtual_keys: &HashSet<Digest>,
-    used_by_file: &BTreeMap<Vec<u8>, PerFileUsed>,
-) -> Result<u64, String> {
+    main_file: Option<&[u8]>,
+    used_by_file: &mut BTreeMap<Vec<u8>, PerFileUsed>,
+) -> Result<CrossCheck, String> {
+    let mut out = CrossCheck { unconfirmed: 0, attributed: 0 };
     if watched.is_empty() {
-        return Ok(0);
+        return Ok(out);
     }
     let incomplete = used_by_file.values().any(|u| u.incomplete);
     let scanned: HashSet<Digest> =
@@ -471,24 +494,27 @@ fn cross_check_uses(
     let odr_used = |d: DeclId| {
         ast.decls.get(d).has(DeclFlags::USED) || ast.decls.get(ast.first(d)).has(DeclFlags::USED)
     };
-    let mut unconfirmed = 0u64;
     for (key, decls) in watched {
         let kiln = decls.iter().any(|&d| odr_used(d));
         let scan = scanned.contains(key);
         if kiln && !scan && !incomplete && !virtual_keys.contains(key) {
-            let d = decls[0];
-            return Err(format!(
-                "unit_unknown: use_unplaced: {} under --from is declared only, and Kiln marks \
-                 it odr-used in this translation unit while the use scan found no use of it, \
-                 so the file that uses it is unknown (`09` §4 S2; ledger row 13)",
-                slip_digest::display_name(ast, d)
-            ));
+            let Some(mf) = main_file.filter(|f| is_file_path(f)) else {
+                return Err(format!(
+                    "unit_unknown: use_unplaced: {} under --from is declared only, and Kiln \
+                     marks it odr-used in this translation unit while the use scan found no \
+                     use of it, and the translation unit has no main file to record the use \
+                     in (`09` §4 S2; ledger row 13)",
+                    slip_digest::display_name(ast, decls[0])
+                ));
+            };
+            used_by_file.entry(mf.to_vec()).or_default().used.insert(*key);
+            out.attributed += 1;
         }
         if scan && !kiln {
-            unconfirmed += 1;
+            out.unconfirmed += 1;
         }
     }
-    Ok(unconfirmed)
+    Ok(out)
 }
 
 /// Unwraps array types (NOT references or pointers) to find an owned value record `DeclId`.
@@ -515,19 +541,20 @@ fn pointee_record(ast: &Ast, q: QualType) -> Option<DeclId> {
     }
 }
 
-/// True if `cls` has a defined destructor (user-provided body or defaulted) that
-/// will invoke subobject destructors.
+/// True if `cls` has a destructor defined in this translation unit (a body or
+/// defaulted, in the class or out of line) that will invoke subobject destructors.
+/// WP-217 fix round 1 (review MF-1): the destructor's definition is read through Kiln's
+/// redeclaration chain, so `H::~H() {}` or `H::~H() = default;` written after the class
+/// counts as the in-class forms do (the pimpl idiom).
 fn class_destroys_subobjects(ast: &Ast, cls: DeclId) -> bool {
-    for m in ast.decls.members(cls) {
-        if ast.decls.get(m).kind() == DeclKind::CXXDestructor
-            && let Some(f) = ast.decls.function(m)
-            && !f.spec.is_deleted()
-            && (f.body.is_some() || f.spec.defaulted() != Defaulted::No)
-        {
-            return true;
-        }
-    }
-    false
+    let defines = |d: DeclId| {
+        ast.decls.function(d).is_some_and(|f| {
+            !f.spec.is_deleted() && (f.body.is_some() || f.spec.defaulted() != Defaulted::No)
+        })
+    };
+    ast.decls.members(cls).any(|m| {
+        ast.decls.get(m).kind() == DeclKind::CXXDestructor && ast.redecls_of(m).any(defines)
+    })
 }
 
 /// Function `d` defines its entity here, or needs no definition from elsewhere (S2's
