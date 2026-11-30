@@ -1,4 +1,4 @@
-//! Section 42 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
+//! Section 45 (`relaxed`; 42 retired by WP-189 FR2) of a verify shard (`spec/model.md` §8; work package
 //! WP-187): binary and JSON round-trips, reader guards, exact file offsets and
 //! JSON paths, and confirmation that unassigned section IDs are refused as
 //! `UnknownSection`.
@@ -10,7 +10,8 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, ChangedSite, frame_digest, pattern_digest, payload_digest, relaxed_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, frame_digest, pattern_digest,
+    payload_digest, relaxed_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
 use slip_model::wire::{Encoder, ErrorKind};
@@ -69,7 +70,7 @@ fn sample_entry(class: GroupClass, key: u8) -> Accepted {
         key: d(key),
         relaxed,
         pattern,
-        changed: vec![ChangedSite { index: 0, rows: 3 }],
+        changed: vec![ChangedSite { index: 0, rows: 3, flags: CHANGED_EXPOSED }],
         strings: 0,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
@@ -116,7 +117,7 @@ fn encode_relaxed_payload(entries: &[Accepted]) -> Vec<u8> {
         e.uv(a.class as u64).digest(&a.key).digest(&a.relaxed).digest(&a.pattern);
         e.count(a.changed.len());
         for c in &a.changed {
-            e.uv(c.index).uv(c.rows);
+            e.uv(c.index).uv(c.rows).uv(c.flags);
         }
         e.uv(a.strings).bytes(&a.file).str(&a.name);
     }
@@ -159,6 +160,7 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
                         Value::Object(vec![
                             ("index".to_owned(), Value::Int(i128::from(c.index))),
                             ("rows".to_owned(), Value::Int(i128::from(c.rows))),
+                            ("flags".to_owned(), Value::Int(i128::from(c.flags))),
                         ])
                     })
                     .collect();
@@ -178,7 +180,7 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
 }
 
 /// Builds binary and JSON forms of a shard whose only invalidity is in `relaxed`
-/// by encoding the valid base shard (without `relaxed`) and splicing section 42 in.
+/// by encoding the valid base shard (without `relaxed`) and splicing section 45 in.
 fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
     let mut base = s.clone();
     let entries = base.relaxed.take().expect("relaxed section to splice");
@@ -192,7 +194,7 @@ fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
             w.section(id, payload);
         }
     }
-    w.section(42, &encode_relaxed_payload(&entries));
+    w.section(45, &encode_relaxed_payload(&entries));
     let bin = w.finish();
 
     let mut json = base.to_json();
@@ -222,7 +224,10 @@ fn round_trip(s: &Shard) {
 #[test]
 fn round_trip_set_and_string_entries() {
     let mut e1 = sample_entry(GroupClass::Declared, 0x11);
-    e1.changed = vec![ChangedSite { index: 0, rows: 2 }, ChangedSite { index: 4, rows: 0 }];
+    e1.changed = vec![
+        ChangedSite { index: 0, rows: 2, flags: CHANGED_EXPOSED },
+        ChangedSite { index: 4, rows: 0, flags: CHANGED_EXPOSED },
+    ];
     let mut e2 = sample_entry(GroupClass::Derived, 0x05);
     e2.changed.clear();
     e2.strings = 2;
@@ -327,9 +332,21 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
 
     // Non-ascending changed indices (duplicate and descending).
     let mut bad_idx = sample_entry(GroupClass::Declared, 0x10);
-    bad_idx.changed = vec![ChangedSite { index: 2, rows: 1 }, ChangedSite { index: 2, rows: 1 }];
+    bad_idx.changed = vec![
+        ChangedSite { index: 2, rows: 1, flags: CHANGED_EXPOSED },
+        ChangedSite { index: 2, rows: 1, flags: CHANGED_EXPOSED },
+    ];
     let s_idx = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_idx]));
     assert_invalid(&s_idx, "sections.relaxed[0].changed[1]", "strictly ascending by index");
+
+    // WP-189 FR2: a changed site's flags outside CHANGED_FLAGS.
+    let mut bad_flags = sample_entry(GroupClass::Declared, 0x10);
+    bad_flags.changed = vec![
+        ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED | CHANGED_MAIN_FILE },
+        ChangedSite { index: 1, rows: 1, flags: 4 },
+    ];
+    let s_flags = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![bad_flags]));
+    assert_invalid(&s_flags, "sections.relaxed[0].changed[1]", "unknown flag");
 
     // Overlong name (> MESSAGE_MAX).
     let mut long = sample_entry(GroupClass::Declared, 0x10);
@@ -341,14 +358,15 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
 #[test]
 fn unassigned_section_ids_are_unknown() {
     // Take a valid shard's sections and append clearly unassigned critical section ids
-    // (id 30 is permanently unassigned; id 63 is the top critical id (< 64) and unassigned).
+    // (id 30 is permanently unassigned; id 42 is retired by WP-189 FR2, `relaxed`
+    // before `ChangedSite::flags`; id 63 is the top critical id (< 64) and unassigned).
     // Do not pin ids 38..=41 so parallel packages can assign them without conflict.
     let base = verify_shard(Some(ok_verdict(VerdictKind::Verified)), None);
     let bin = base.to_bytes();
     let reader = Reader::open(&bin, Shard::KIND, Shard::VERSION).unwrap();
     let existing: Vec<(u64, Vec<u8>)> =
-        (1u64..=42).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
-    for id in [30u64, 63u64] {
+        (1u64..=45).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
+    for id in [30u64, 42u64, 63u64] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for (sid, payload) in &existing {
             w.section(*sid, payload);
@@ -378,4 +396,40 @@ fn set_payload_digest_binds_sorted_refs_and_rejects_duplicates() {
     assert_eq!(set_payload_digest_checked(&[]), Some(payload_digest(&[0])));
     // Duplicate ref_bytes is rejected by checked helper.
     assert_eq!(set_payload_digest_checked(&[a.clone(), a]), None);
+}
+
+/// WP-189 FR4 (re-check c SF-c2, adopted from its `zz_c_q4_sections_44_and_45_round_trip`):
+/// sections 44 (`ownership_pending`) and 45 (`relaxed`) in one verify shard
+/// survive the binary, JSON and dump/undump round trips, in ascending id order
+/// (the writer refuses an id out of order: kills a swap of the two sections'
+/// encoding order).
+#[test]
+fn sections_44_and_45_round_trip_in_one_shard() {
+    let mut s = verify_shard(
+        Some(ok_verdict(VerdictKind::Verified)),
+        Some(vec![
+            sample_entry(GroupClass::Declared, 0x30),
+            sample_entry(GroupClass::Declared, 0x31),
+        ]),
+    );
+    if let Some(r) = s.relaxed.as_mut() {
+        r[1].changed[0].flags = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
+    }
+    s.ownership_pending = Some(slip_model::ownership::Pending {
+        causes: vec!["unsupported ownership/skipped-group-in-tainted-file".to_owned()],
+        file: b"/src/dep/dep.h".to_vec(),
+        line: 4,
+        column: 1,
+    });
+    round_trip(&s);
+    let bytes = s.to_bytes();
+    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).expect("open");
+    let ids: Vec<u64> = r.ids().collect();
+    let (at44, at45) = (
+        ids.iter().position(|&i| i == 44).expect("44"),
+        ids.iter().position(|&i| i == 45).expect("45"),
+    );
+    assert!(at44 < at45 && !ids.contains(&42), "{ids:?}");
+    let text = dump(&bytes).expect("dump");
+    assert!(text.contains("\"ownership_pending\"") && text.contains("\"relaxed\""), "{text}");
 }

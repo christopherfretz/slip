@@ -478,6 +478,7 @@ impl World {
             residue,
             exempt: Vec::new(),
             tokens: result::Tokens::default(),
+            unwitnessed_patterns: Vec::new(),
         };
         let res_id = st.publish_object(Object::Result, &res.to_bytes()).unwrap();
         let phase = |phase: Phase, started: u64, rss: u64| {

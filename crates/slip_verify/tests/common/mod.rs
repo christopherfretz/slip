@@ -514,6 +514,7 @@ pub fn result_of(
         residue: residue.to_vec(),
         exempt: vec![],
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns.clone(),
     }
 }
 

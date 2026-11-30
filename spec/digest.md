@@ -1882,9 +1882,242 @@ set site in order `uv row_count` followed by `row_count` sorted, deduplicated
 length-prefixed rows. A determinate unit (`cause == None`, after collisions
 and taints) with at least one site produces a `RelaxedUnit { class, key,
 digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
-order), returned for the groups the walk gives detail for. In WP-187's
-production configuration the site predicate is `false` for every node, so no
-`RelaxedUnit` is emitted and no verdict changes.
+order), returned for the groups the walk gives detail for.
+
+#### G-pat set sites, the operator join, Option 2 (`non_overloadable`), and Option A (`constraint_spine`) (WP-189)
+
+In production (`Relax::production` for step 1 post-image, `Relax::for_pre` for
+step 4 pre-image carrying step 1's used-namespace-rule `RelaxScope`), G-pat set
+sites are enabled when the declaration contains a namespace rule and that rule
+is used (`rule_use` non-zero) in the observer; when no namespace rule is used,
+no `RelaxedUnit` is emitted.
+
+- **Stage 1 — the join (`PatternNode::Expr` and `PatternNode::Oper`).**
+  - For `UnresolvedLookupExpr.b` and `Fact::Found`: not a site unless `aux & 1 != 0`
+    (ADL enabled), `expr_nns` is absent (unqualified), and no element of the set
+    is a `TemplateTemplateParm`. Joins to `PatternNode::Expr(expr)`.
+  - For `TemplateTables.oper_lookups` and `Fact::Oper`: joins to
+    `PatternNode::Oper(expr, 0)` (and `PatternNode::Oper(expr, 1)` for a binary
+    `CXXFoldExpr`; Kiln `spec/ast.md` §18.13.7).
+  - Every joined entry must carry `REF_DEPENDENT`, have no `entity`, and have a
+    `found_at_definition` set with `FOUND_ADL` whose canonicalized declaration
+    set (`ast.first(ast.strip_shadow(d))`) equals the walk's set. A candidate
+    failing the join or entry-set check stays strict (byte `0`) and increments
+    `digest.relax.sites.not_admitted`.
+- **S6 exclusions (KG3).** No set site is admitted inside a lambda's
+  `requires`-clause (template head or trailing) or inside an unevaluated
+  operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
+  `requires`-expression, `decltype`, `typeof(expr)`) in a generic lambda's body.
+  Candidates there stay strict and increment `digest.relax.sites.not_admitted`.
+- **Option 2 — `non_overloadable` operator expressions (KG2 interim).**
+  An `oper_lookups` candidate (`BinaryOperator`, `CompoundAssignOperator`,
+  `UnaryOperator`, or `CXXFoldExpr`; never `DependentCoawaitExpr`) with no
+  `PatternNode::Oper` is admitted with flag `non_overloadable` (counted
+  separately in `digest.relax.sites.non_overloadable`) iff every operand's
+  type, as written at the definition (unwrapping `ImplicitCastExpr`), after
+  stripping references and cv-qualifiers and desugaring type sugar (unwrapping
+  `Decltype`/`TypeOf` to their underlying type when non-dependent), has a
+  canonical form in the positive allowlist: concrete scalar `Builtin` (NOT
+  `Enum`, NOT `Dependent`, NOT `Void`/`Overload`/`BoundMember`/`Error`),
+  `Pointer`, `MemberPointer`, array (`ConstantArray`, `IncompleteArray`,
+  `VariableArray`, `DependentSizedArray`), or `Function`, whatever the template
+  arguments are (`[over.match.oper]/1`).
+  - Qualify: `T*`, `typename T::type*`, `T*&`, `decltype(sizeof(T))`.
+  - Do NOT qualify (stay strict): `T`, `typename T::type`, `decltype(expr)` of
+    a dependent expression, a placeholder (`auto` / `decltype(auto)` / CTAD),
+    an `Enum`, a class/record (`Record`), and any `Dependent` or unknown type.
+  - For a `CXXFoldExpr`, every written operand (the pattern operand, and the
+    init operand for a binary fold) must qualify.
+  - Admitted `non_overloadable` sites carry an empty `sel`, `rows = 1`
+    (vacuously witnessed), and **still go through conditions 1 and 2 on `elems`**
+    (`verify.md` §4 step 2r).
+- **Option A — `constraint_spine` logical operators (C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).**
+  A `BinaryOperator` with `BinaryOp::LAnd` or `BinaryOp::LOr` is admitted with
+  flag `constraint_spine` (counted separately in
+  `digest.relax.sites.constraint_spine`, distinct from `non_overloadable`) when
+  it lies on the unparenthesized top-level constraint spine — i.e., reached
+  from the root of a non-lambda `requires`-clause (template-head or trailing)
+  or a `concept` definition's `constraint-expression` through `LAnd`/`LOr`
+  nodes only. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
+  `RequiresExpr`) clears/stops the spine immediately. Note on `ParenExpr`
+  (N3): by `[temp.constr.normal]/1`, the normal form of `(E)` is the normal
+  form of `E` (parentheses do not make a conjunction atomic); Option A stops at
+  `ParenExpr` as a conservative syntactic boundary, whereas `!`, calls, casts,
+  and fold expressions `(T::v && ...)` genuinely enter atomic constraints where
+  user-defined `operator&&`/`operator||` can be selected (a fold stays strict
+  for pre-P2963 soundness as well, N2). A lambda's `requires`-clause stays
+  excluded by S6. Admitted `constraint_spine` sites carry an empty `sel`,
+  `rows = 1`, and **still go through conditions 1 and 2 on `elems`**.
+- **`sel`, `rows`, `scoped`, and `hider`.**
+  - For each `SpecRef` row of a joined pattern site's `(slot, entry)` pairs
+    (`slot = 0` for `PatternNode::Expr` and `PatternNode::Oper(_, 0)`, `slot = 1`
+    for `PatternNode::Oper(_, 1)` of a binary fold; SF3), `sel` writes
+    `ref(spec)`, `uv slot`, `kind` (`1` + `ref(strip_shadow(entity))` when
+    `entity` is present; `2` when `SPEC_BUILTIN`; `3` otherwise), and `flags`
+    (`bit 0 = REF_REWRITTEN`, `bit 1 = REF_REVERSED`), never `how` or
+    `found_at_definition`. Rows are sorted and deduplicated; `rows` counts
+    distinct rows of kind `1` or `2`.
+  - `scoped` per element of `elems` (MF1; WP-189 FR2). The site's **context
+    moved** when the outermost entity enclosing the site below a namespace (a
+    template or a class, its specialisations mapped to their template; a
+    local entity, such as the closure type of a namespace-scope lambda, by its
+    owner, the variable or function whose stream numbers it, §4.3; WP-189
+    FR4), or the innermost enclosing namespace when there is none, has a
+    mapped key in `RelaxScope::moved_keys`; a site whose context the walk
+    cannot key, or a local entity without an owner, has not moved (fail
+    closed).
+    - In the post-image (step 1): for a member of a destination (`matched`)
+      namespace of a used namespace rule (or nested in one), `4` when the
+      site's context did not move; when it moved, `2` for a **mover** (its
+      mapped key is in `RelaxScope::moved_keys`) and `5` for any other
+      destination member (an existing one, WA2; WP-189 FR4); `3` for a member of a source-only
+      (`produced`) namespace (it does not move); `1` for a member of an
+      enclosing namespace (including the global namespace); `0` otherwise.
+    - In the pre-image (step 4): for a member of a source (`produced`)
+      namespace of a used namespace rule (or nested in one) that is owned (not
+      read-only) in pre **and** actually moved into a destination namespace in
+      post (`RelaxScope::moved_keys`: the mapped keys of the post-image's
+      destination members that are owned, not `existing`, with a key and
+      no cause, and not remaining unmoved in a source namespace in post; a
+      mover is told by ownership and mapping, not by its key changing, so an
+      entity with C language linkage, whose key the rule leaves as it is
+      (`digest-kinds.md` §5.2), is a mover too, WP-189 FR5), `2` when the
+      site's context moved and `4` otherwise (a stayer that loses a mover,
+      WA-S); any other member of a source namespace (read-only dependency
+      member OR owned-but-pinned/unmoved), and a destination member present
+      in pre, gets `3`. Outside target namespaces, `1` for an enclosing
+      namespace (including the global namespace) and `0` otherwise.
+    - **The C-linkage split rule** (WP-189 FR5), in either image and
+      before the rules above: an element is `0` when it is an entity with
+      C language linkage (`c_linkage`, §3) and
+      - its declarations lie in more than one namespace (the global
+        namespace counts as one), or
+      - it is not owned, yet has a declaration whose expansion location is
+        in a file that is not read-only by its own path, or
+      - its redeclaration chain is longer than the redeclaration limit
+        (production: `REDECL_LIMIT`; a test lowers it with
+        `Relax::with_c_linkage_redecl_limit`,
+        `gpat::fr6_c_linkage_split_redecl_limit_refuses`, WP-189 FR6).
+
+      Such an entity is one entity whatever namespace declares it, and a
+      member of every namespace one of its declarations is in. Its key
+      does not change under the rule, so neither its first declaration's
+      namespace nor its key tells whether the edit moved it, and a class
+      read from either can pass a change that binds an instantiation
+      outside the run differently. Fail closed.
+
+      The shapes, each a template `g` calling `f(t)` in the moved
+      namespace, with `::f(long)` and `adl::f(S)` in a read-only header,
+      the run calling `g(adl::S{})`. Each was accepted before the rule; the
+      binding of `g(1)` outside the run (clang++ 19, `-std=c++20`) is
+      given before and after the edit:
+      - `c-redecl-ro-global`: a read-only global C definition `f(int)`,
+        and an owned redeclaration moved in front of the template. `g(1)`
+        is 2 before, 1 after.
+      - `c-redecl-owned-global`: the same, with the global definition
+        owned. 2 before, 1 after.
+      - `c-redecl-ro-dest`: a read-only declaration in the destination,
+        and the owned definition moved. 2 before, 1 after.
+      - `c-hider-ro-global-mv` and `c-hider-owned-global-mv`: a global C
+        definition first, `NS::f(double)` in front of the template, and an
+        owned redeclaration moved in front. 4 before, 1 after.
+      - `y4-collide-c`: an owned redeclaration left in the source
+        namespace next to the moved definition. 2 before, 1 after.
+
+      Tests: `gpat::fr5_c_linkage_split_never_passes`. An owned C-linkage
+      entity with all its declarations in the one moved namespace is not
+      split, and is a mover like any other (`2`).
+    - Condition 2 (`spec/verify.md` §4 step 2r) passes `5` when gained (in
+      the post-image only); `2`, lost or gained, only under the main-file
+      exemption (WP-189 FR3, FR4); `1` only with `hider` in the lacking
+      image, `clear` in the image that has it (WP-189 FR5), and none of the
+      lacking image's `hider_refs` in the set of the image that has it
+      (WP-189 FR6); `3` only when lost, under the main-file exemption; never `0` or
+      `4`.
+  - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
+    the observer's main file's own buffer range (`SourceManager::include_loc`
+    invalid, and the buffer is the parse's main file), so not in an inclusion
+    of any file, a re-inclusion of the main file included; `false` when the
+    walk has no main file or cannot place the location. The walk is given the
+    main file only when no other translation unit can include or import it
+    (`slip_kiln::Unit::private_main_file`, WP-189 FR4: Kiln's driver options,
+    the main unit's module declaration, and the extension of the main path as
+    given and of its real path; `spec/verify.md` §4 step 2r), so `main` is
+    `false` at every site of any other unit.
+  - `hider` is `true` iff some used namespace rule's namespace on the site's
+    lexical chain (stopping at the first scope that declares a visible
+    non-hidden-friend declaration of the site's name before the site in TU
+    order) declares the site's name before the site. Any `using namespace`
+    directive (other than Kiln's compiler-synthesized implicit directive for an
+    unnamed namespace, whose own explicit usings propagate to its parent) on
+    the traversed lexical chain before the site fails closed (`hider = false`).
+  - `clear` (WP-189 FR5, WA-fr5-u) is `true` iff ordinary lookup from the
+    site reaches the global namespace with nothing on the site's lexical
+    chain to stop or widen it. The chain is walked from the site up to the
+    global namespace, which is not checked, by the same walk as `hider`.
+    `clear` is `false` when any scope on the chain has, before the site:
+    - a using-directive;
+    - a using-declaration of the site's name, including one in an inline or
+      unnamed namespace of that scope; or
+    - a used rule's namespace that declares the name, which is a hider.
+
+    It is also `false` when the site's chain cannot be named. A hider in
+    the image that lacks an enclosing namespace's member (`1`) explains the
+    difference only when the image that has the member reached it plainly,
+    which is what `clear` says. A using-declaration that the edit moves in
+    front of the template, past a hider that both images keep, gains the
+    enclosing members in the post-image (`wa-u-cxx`, `wa-u-c`). Moved behind
+    the template, it loses them (`wa-u-lost`). In both, the image that has
+    the members is not `clear`, so the members are refused in a header and
+    in the main file. Clang shows `g(1)` outside the run binding 4 before
+    and 1 after, and 1 and 4 for the loss (`gpat::fr5_scoped_1_passes_only_by_the_hider_alone`).
+  - `hider_refs` (WP-189 FR6, re-check e WE1), with `hider`: the reference
+    bytes of every member of the hiding namespace (its redeclarations and
+    inline namespaces included) named as the site is, other than a
+    using-shadow or a declaration that is only an undeclared friend, in
+    either order with the site, ascending; empty without `hider`. A hider
+    whose members cannot all be written as references, or that has none,
+    is no hider (fail closed). Like `clear`, it is kept in memory and in no
+    shard section. **The hider-alone rule:** a differing `1` element passes
+    only when none of the lacking image's `hider_refs` is in the set of the
+    image that has it. `clear` reads only the lexical chain; the image that
+    has the element may still reach the hider by another path, and then the
+    hider did not alone make the difference. Clang (`g(1)` outside the run,
+    before and after):
+    - a read-only `legacy::f(double)` with a global `using namespace
+      legacy;` or `using legacy::f;`: the post-image is `clear`, gains
+      `::f(int)` and `::f(long)`, and keeps the hider in its set. 4, 1.
+      The same through a transitive directive, an inline namespace (nested
+      or not), a namespace alias, the owned header's own directive kept or
+      added by the edit, or a C-linkage hider declared also in the global
+      namespace or in one a global directive nominates;
+    - a read-only `acme::f(double)` with a global `using namespace acme;`
+      (the pre-image reaches the hider): 1, 4.
+    - the other image reaching only part of the hider (WP-189 FR7,
+      re-check f SF-F1): a member of an inline namespace `v1` that a global
+      `using namespace NS::v1;` nominates, a member a later reopening adds,
+      or the overloads a global using-declaration written between two
+      reopenings sees; the other members are functions or function
+      templates (with an explicit specialisation, which is no member of its
+      own). `hider_refs` holds every member, of every kind, so one held
+      member is enough: 1, 4 (or 8) and 4 (or 8), 1.
+
+    Each is refused in a header and in the main file. Without a global
+    path the hider is a differing element itself and passes only by its
+    own class: a lost read-only source hider (`3`) only under the
+    main-file exemption, a gained existing destination hider (`5`)
+    anywhere (§8's limit). ADL does not count here, since the
+    definition-context set holds no ADL result: a hider the post-image
+    reaches only by ADL at the run's instantiation is lost (`3`). Tests:
+    `gpat::fr6_hider_reached_off_chain_never_passes`,
+    `gpat::fr7_hider_reached_in_part_never_passes`,
+    `verify_job::wp189_fr6_global_using_keeps_the_hider_e2e`,
+    `relaxed::step_2r_fr6_hider_in_the_having_set_refuses`.
+- **Strict-walk invariance.** Set-site joins during the walk are strictly
+  read-only; `sel`, `scoped`, `hider`, `stream'`, `list'`, `frame`, and
+  `relaxed` are finalized only after all strict outputs (`digests`, `counters`,
+  `causes`, `names`, `rule_use`, `made`, `fixed`, `rebuilt`, `existing_use`,
+  `owned_lists`) are frozen.
 
 **Proof that the relaxed encoding is one-to-one (node kind by node kind).**
 We show that equal `relaxed(U)` digests imply (up to BLAKE3 collision
@@ -2791,7 +3024,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
-| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187): set sites admitted, string sites admitted, candidates refused by the site predicate, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
+| `digest.relax.sites.sets`, `.non_overloadable`, `.constraint_spine`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted (total), subset admitted via Option 2 `non_overloadable`, subset admitted via Option A `constraint_spine`, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the

@@ -1532,7 +1532,7 @@ programs and is not the same.
 
 The observer is **verified** when there is no finding.
 
-**Step 2r — relaxed pairs** (WP-187). After step 1a (when present) and before
+**Step 2r — relaxed pairs** (WP-187, WP-189). After step 1a (when present) and before
 emitting a `changed` (step 2, not step 4) or `derived_changed` (step 3) finding
 for a non-indeterminate key `k` in `D` or `V`: if `k` is not exempt by
 `changed` (in `D`), each image has **exactly one unit** for `k` (multiplicity 1
@@ -1541,19 +1541,66 @@ neither image has an alternate for `k`, both units have a `RelaxedUnit`
 (`digest.md` §8.1) matching `(class, key, digest)`, their `relaxed` digests are
 equal, and every site passes, then the pair is an **accepted difference**
 recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
-finding is emitted). A site passes when its strict payloads are equal; or it is
-a set site (`keep == false`) accepted with a used namespace rule in this
-observer, each side's `payload` matching `payload_digest(count ‖ sorted,
-unique elems.ref_bytes)`, and every differing element carrying a mapped key
-outside `created` and having `scoped == 2` or (`scoped == 1` with `hider`
-true in the lacking image); or it is a string site
-accepted with a namespace rule in the declaration, equal non-empty `marks`, and
-every claim holding in both parses of this observer. If every site passes yet
-no site's strict payloads differ, the strict digests could not have differed
-and comparison fails with `CompareError::RelaxedNoSiteDiff`. `verdict` ignores
-`Comparison::accepted`, as it ignores `notes`. Step 4, `removed`, `added`,
-`indeterminate`, the one-sided derived rules, and §4.1 (`G` computed from
-strict sums) are untouched.
+finding is emitted). Each changed set site records `flags` (`model.md`
+§8.11): `exposed` (bit 0) unless the site is `non_overloadable` or
+`constraint_spine` on either side, and `main_file` (bit 1) when some element
+passed by the main-file exemption alone. A site passes when its strict payloads are equal; or it is
+a set site (`keep == false`) accepted under **condition 1** (a namespace rule
+with non-zero `rule_use` in this observer) and **condition 2** (each side's
+`payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
+and every differing element carrying a mapped key outside `created` and having
+`scoped == 5` as an element the post-image has and the pre-image lacks (a
+gained existing destination member: a gain the edit did not create, §8's
+limit), or (`scoped == 1` with `hider` true on the lacking image's
+lexical chain, failing closed on any `using namespace` directive on that chain,
+`clear` true on the chain of the image that has it, and none of the hider's
+declarations (`hider_refs`: the hiding namespace's members with the site's
+name) in the set of the image that has it: the hider alone made the
+difference, and the hider's own declarations, which then differ, are judged
+by their own `scoped`; `digest.md` §8.1, WP-189 FR5 WA-fr5-u, FR6 WE1: a
+using-directive or using-declaration in the global namespace, which the
+chain walk does not read, lets the image that has the element reach the
+hider too);
+`scoped == 2` (a **mover**, `digest.md` §8.1) as an element the pre-image has
+and the post-image lacks (a **lost mover**: the mover is in the post-image but
+its set no longer holds it, WP-189 FR3) or as one the post-image has and the
+pre-image lacks (a **gained mover**: the edit moved the mover's declaration
+before the template, or added it, WP-189 FR4), and `scoped == 3` (a
+non-moving member of a source namespace, `digest.md` §8.1) as an element the
+pre-image has and the post-image lacks, never pass by `hider`, and pass only at
+a site written in the observer's
+**main file** in both images (`RelaxedSite::main`: the site's expansion is in
+the main file's own buffer, not in an inclusion of any file, the main file
+included; the **main-file exemption**, WP-189 FR2 MF3, FR3, FR4: every
+instantiation of a template defined there is in this translation unit, so
+`sel` covers them all, and an observer that `#include`s that file sees the
+site in an inclusion and keeps it strict). The exemption is granted only
+when no other translation unit can include or import the main file, by the
+front end's facts, and is withheld when they do not say so (fail closed,
+WP-189 FR4): not when the job compiles it as a header or a header unit
+(`-x c-header`, `-x c++-header` in either spelling, a header extension
+without `-x`, `-fmodule-header`, `-x c++-*-header`), precompiles it
+(`--precompile`), emits a precompiled header (`-emit-pch`) or writes a
+module file (`-fmodule-output`), or compiles it as `-x c++-module`; not when
+its module declaration makes it a module interface unit or a partition
+(interface or implementation; a `module m;` implementation unit cannot be
+imported and keeps it); and not when its path as the command names it, or
+its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
+as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
+extensions and an extensionless file are refused, even with `-x c++`).
+`scoped == 4` (a mover or destination member at a site whose context did
+not move), a gained `scoped == 3`, and `scoped == 0` never pass; this applies identically to
+`non_overloadable` and `constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
+the declaration, equal non-empty `marks`, and every claim holding in both
+parses of this observer. If every site passes yet no site's strict payloads
+differ, the strict digests could not have differed and comparison fails with
+`CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
+frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
+observers with different specialisations share one `pattern` key for the
+cross-observer witness fold (§9.3). `verdict` ignores `Comparison::accepted`,
+as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
+one-sided derived rules, and §4.1 (`G` computed from strict sums) are
+untouched.
 
 **Why a derived unit on one side only is not a difference, unless it is
 emitted.** A derived unit exists because something demanded it
@@ -1915,7 +1962,7 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 
 **Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
-section 42, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+section 45, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
 shards under the fold checks of §9.3 (namespace rule present and `OVLY` v2
 overlay with spans). For a claim kind 1 (spelled obligation) mark in step 2r,
@@ -2691,7 +2738,7 @@ bytes, and `rank` from the kind:
 - The report's groups (§7.1) use the same rank. `names_changed` and
   `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
   a `names_changed` note (§4.4) is in the shard's `names` section, and a
-  `strings_changed` note (§4.4) is in shard section 42 (`relaxed`,
+  `strings_changed` note (§4.4) is in shard section 45 (`relaxed`,
   `Accepted.strings > 0`). Only the report makes them findings, under
   `--strict-names` and `--strict-strings` (§7.1), ranked together after every
   kind of this table.
@@ -3299,6 +3346,102 @@ empty message.
   ([03](../docs/design/03-equivalence.md) §9). A run over a selection
   (`--only`, `--limit`) says `verified` of the selection; its report gives
   the two numbers.
+- **Definition-context found sets accepted by G-pat (`pattern_accepted`, WP-189).**
+  Where step 2r accepts a template pattern whose definition-context lookup set
+  differed under a used namespace rule (§4 step 2r), `sel` proves that every
+  specialisation instantiated in any observer of the run selected the same
+  entity (or built-in) with the same C++20 rewritten/reversed flags and binary
+  fold slot, and the cross-observer witness fold (§9.3) requires every changed
+  set site to have at least one witnessed selection row somewhere in the run
+  (otherwise `pattern_unwitnessed` residue). Every distinct accepted G-pat
+  pattern key emits a per-key **`pattern_accepted`** note in the verify report
+  (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
+  pattern_accepted:` lines in text) so a reader can inspect every template to
+  which this limit applies. It does **not** show that a hypothetical
+  instantiation outside the run for which an existing overload in the
+  destination namespace becomes a better match (a gained element the edit
+  did not create, `scoped = 5`: e.g. an existing destination overload
+  beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
+  condition 2") would bind identically. The hiding form of that limit
+  (an existing destination member that hides an enclosing namespace's
+  members after the move, `scoped = 1` lost) is inside it only when the
+  hider itself is gained, `scoped = 5`: a differing `scoped = 1` element
+  passes only when none of the hider's declarations is in the set of the
+  image that has the element (WP-189 FR6). So an existing destination
+  hider that the pre-image already reaches, through a global
+  `using namespace acme;` say, is refused (`changed`): nothing is gained,
+  and an instantiation outside the run would bind to the hider after the
+  move and to the global before (re-check e N-E1, `dest-hider-global-dir`:
+  `g(1)` 1 before, 4 after). Likewise a source hider the post-image still
+  reaches through a global using-directive or using-declaration (WE1:
+  `g(1)` 4 before, 1 after) is refused, in the main file too. A **gained mover** is not inside this
+  limit (WP-189 FR4): a mover the post-image's set holds and the pre-image's
+  lacks, at a site whose context moved (the edit declares the mover before
+  the template instead of after, or adds it), is `scoped = 2` in the
+  post-image and is refused (`changed`) outside the main file, since an
+  instantiation outside the run with an argument that converts to the
+  mover's parameter type gains it (`fr4_gained_mover`), the mirror of the
+  lost mover. A mover is told by ownership and mapping, not by its key
+  changing (WP-189 FR5, re-check d WA-d1): an owned `extern "C"` function
+  or variable keeps its key across the rule and is a mover all the same;
+  an element with C language linkage whose declarations lie in more than
+  one namespace, or that is not owned yet is declared in a file that is
+  not read-only, never passes (`digest.md` §8.1). A **lost mover** is not inside this limit (WP-189 FR3): a
+  mover the pre-image's set held and the post-image's lacks, at a site whose
+  context moved (an edit that declares the mover after the template instead
+  of before), is `scoped = 2` in the pre-image and is refused (`changed`)
+  outside the main file, since an instantiation outside the run with an
+  argument that converts to the mover's parameter type and has no associated
+  namespace in the destination loses it (`reorder_mover`). Non-moving members of the source
+  namespace (read-only dependency members or owned-but-pinned/unmoved members)
+  are **not** inside this limit: they receive `scoped = 3` (`digest.md` §8.1)
+  and are refused (`changed`) whether or not the post-image has a hider (a
+  hider does not stop ADL, nor a call whose argument converts to a parameter
+  type, from reaching the lost member outside the run; WP-189 FR2 MF1, WA-H).
+  Nor is a template whose own context does not move (a *stayer*: a read-only
+  or pinned template of the source namespace) inside it: a mover its set held
+  in the pre-image is `scoped = 4` (`digest.md` §8.1), and the pair is refused
+  (`changed`), since an instantiation outside the run with an argument that
+  converts to the mover's parameter type gets no ADL into the destination and
+  loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
+  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3, FR4) accepts a
+  lost non-moving member, or a lost or gained mover, at a site written in the
+  observer's main file because no other translation unit can instantiate that
+  template. It is granted only when the front end's facts say no other unit
+  can include or import the main file (not a header or header-unit compile,
+  not a precompile, PCH emit or module-file write, not a module interface
+  unit or partition, and a source extension on the path given and the real
+  path; fail closed otherwise, WP-189 FR4). Its residual limit is exactly
+  **a translation unit outside the run that `#include`s (or `-include`s)
+  that `.cpp` file** (an observer in the run that does sees the site in an
+  inclusion and is refused there): its instantiations are not in the run.
+  Outside the run means outside the compile database, or in it but not
+  selected (`--only`, `--limit`; WP-189 FR5, re-check d N-d2): the
+  exemption is decided from the observer's own facts, never from the other
+  entries of the database. "That file" is the file by identity, under any
+  name: the check reads paths, not file identity, so a hard link `hl.cpp`
+  to a header `foo.h`, compiled as `hl.cpp`, keeps the exemption, and a
+  unit that includes `foo.h` is the same residual (refused when it is in
+  the run; re-check d N-d1). A run's claim covers only the translation
+  units in the run, so an includer outside the run is outside the claim:
+  the residual is that claim's edge, not a gap in it (WP-189 FR5).
+  Over-refusals, which fail closed (WP-189 FR5):
+  - An owned C-linkage member that is already declared in the destination
+    is never `existing`, because its key has no namespace. It is a mover
+    (`scoped = 2`), so its gain is refused outside the main file. This is
+    rare in migration-shaped code: it needs an `extern "C"` function of the
+    old root that is also declared in the destination namespace (OR-fr5).
+  - An enclosing namespace's member (`scoped = 1`) whose image that has it
+    is not `clear` is refused in the main file too. That covers a
+    using-declaration on the chain, or a hider in both images. The main-file
+    exemption is only for movers and lost non-moving members.
+  Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d);
+  a key whose changed sites are all `non_overloadable` or
+  `constraint_spine` carries no exposure. For
+  `non_overloadable` and `constraint_spine` sites (`digest.md` §8.1), ISO C++
+  (`[over.match.oper]/1`, `[temp.constr.op]/1`) guarantees no user-defined
+  operator can be selected for any template arguments, while condition 2 still
+  guards against non-rule-scoped set changes.
 - **Dependent tokens not witnessed in a matched unit** (WP-154). A
   declared `Token` (§2) excuses only the spelling of the dependent name
   at that post-image byte range, and is vouched in an observer only when
@@ -3985,7 +4128,7 @@ for any shard another run left. So is an `ok` shard with a `rule_use`
 under no rule or naming a rule past the table or a `kept` index past
 `Declared.kept`, an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, one whose `relaxed` section (section 42, `model.md` §8.11, WP-187)
+rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, is present when
 the declaration has no namespace rule (neither changed set sites nor
 `strings > 0` are accepted without a namespace rule), has any non-empty
@@ -4117,6 +4260,21 @@ not reported until the observer verifies; the run is not verified
 meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 `rejected`) has no `rule_use` to fold.
 
+**Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
+Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
+matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
+non-empty `changed` folds its changed set sites by `(a.pattern, cs.index)`
+(per changed site, over the whole run, independent of observer order). A site
+is **witnessed** iff at least one folded shard reports `cs.rows > 0` for that
+`(pattern, index)`. Any changed site whose folded `rows == 0` across every
+observer of the run is recorded in `Report::patterns().unwitnessed` as an
+`UnwitnessedPattern { key, file, name, index }` (strictly ascending by `(key,
+index, file, name)`). Unwitnessed pattern sites are **residue** of category
+`dependent`, reason `pattern_unwitnessed`: `slip_verify::conclude` sets
+`State::VerifiedWithResidue` (never `State::Verified`), carries
+`unwitnessed_patterns` in `RSLT` version 4 (`edits.md` §8.5), and requires
+`--allow-residue` to apply.
+
 ### 9.4 What is added to the report (§7.1)
 
 The report keeps its name, `slip.verify.v1`: every member and line of
@@ -4140,6 +4298,9 @@ the M1 document. Members added, each present only when it applies:
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
                                                            when Declared.files has a rebuilt entry or a hint exists; after "agreement"
 "spellings": …                                             §10.5
+"patterns": { "accepted": <n keys>, "pairs": <n>, "sites": <n>,   only when pairs > 0 (WP-189)
+              "notes": [ { "key": <id>, "file": <path>, "name": <str>, "observers": <n>, "sites": <n> }, … ],
+              "unwitnessed": [ { "key": <id>, "file": <path>, "name": <str>, "index": <n> }, … ] }
 ```
 
 `stale` is sorted by `(rule, the observer's position in the plan)` and
@@ -4172,6 +4333,9 @@ unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
 note: read-only includer <file> made owned header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); pass --rebuilt <file> (or its directory) if built from source with this run, or add it to --owned     at most 20, then `note: read-only includer: <n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`)
+pattern differences accepted <n keys> in <n> observers, sites <n>, unwitnessed <n>   only when pairs > 0 (WP-189)
+note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))               at most 100, then `note: pattern_accepted: <n> more (see the report)` (all in JSON)
+  unwitnessed pattern: <name> #<index> @ <file>                                      at most 100, then `  unwitnessed pattern: <n> more (see the report)`
 ```
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`

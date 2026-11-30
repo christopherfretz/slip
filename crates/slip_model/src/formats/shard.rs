@@ -272,7 +272,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 42 (WP-187).
+    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -372,9 +372,10 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
         (FACTS, section(s.facts.as_ref(), facts::encode)),
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
+        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (
             CMDLINE_SKIPPED,
             section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
@@ -428,9 +429,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INSERTIONS,
             FACTS,
             CONSULTED,
-            RELAXED,
             OWNED_LISTS,
             OWNERSHIP_PENDING,
+            RELAXED,
             CMDLINE_SKIPPED,
             READ_ONLY_CUTS,
         ],
@@ -462,9 +463,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         insertions_sec,
         facts,
         consulted,
-        relaxed,
         owned_lists,
         ownership_pending,
+        relaxed,
         cmdline_skipped,
         read_only_cuts,
     ] = opened.sections;
@@ -853,9 +854,9 @@ const SECTION_NAMES: [SectionName; 27] = [
     SectionName { id: INSERTIONS, name: "insertions", required: false },
     SectionName { id: FACTS, name: "facts", required: false },
     SectionName { id: CONSULTED, name: "consulted", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
 ];
@@ -945,14 +946,14 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.consulted {
         sections.push(("consulted", consulted::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(x) = &s.owned_lists {
         sections.push(("owned_lists", owned_lists::render(x)));
     }
     if let Some(x) = &s.ownership_pending {
         sections.push(("ownership_pending", ownership_pending::render(x)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
     }
     if let Some(x) = &s.cmdline_skipped {
         sections.push(("cmdline_skipped", cmdline_skipped::render(x)));
@@ -993,9 +994,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         insertions_sec,
         facts,
         consulted,
-        relaxed,
         owned_lists,
         ownership_pending,
+        relaxed,
         cmdline_skipped,
         read_only_cuts,
     ] = s.known
