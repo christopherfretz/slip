@@ -11,6 +11,7 @@ indeterminate GA
 indeterminate old
 indeterminate old::X
 indeterminate template <class> G::G<T>(type-parameter-1-0, int)
+indeterminate template <class> G<long> <deduction guide for G>(type-parameter-0-0)
 indeterminate template <class> G<long> <deduction guide for GA>(type-parameter-0-0)
 indeterminate template <class> G<old::X>::G(type-parameter-0-0, int)
 indeterminate template <class> bool old::tweak(const type-parameter-0-0 &)

@@ -12,6 +12,7 @@ indeterminate old
 indeterminate old::X
 indeterminate template <class, class> bool operator==(const type-parameter-0-0 &, const type-parameter-0-1 &)
 indeterminate template <class> G::G<T>(type-parameter-1-0, int)
+indeterminate template <class> G<long> <deduction guide for G>(type-parameter-0-0)
 indeterminate template <class> G<long> <deduction guide for GA>(type-parameter-0-0)
 indeterminate template <class> G<old::X>::G(type-parameter-0-0, int)
 indeterminate template <class> bool old::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)

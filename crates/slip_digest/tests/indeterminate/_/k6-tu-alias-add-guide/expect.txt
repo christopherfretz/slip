@@ -11,5 +11,6 @@ indeterminate GA
 indeterminate X
 indeterminate template <class> G::G<T>(type-parameter-1-0, int)
 indeterminate template <class> G<X>::G(type-parameter-0-0, int)
+indeterminate template <class> G<long> <deduction guide for G>(type-parameter-0-0)
 indeterminate template <class> G<long> <deduction guide for GA>(type-parameter-0-0)
 indeterminate v1
