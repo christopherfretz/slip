@@ -517,6 +517,8 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
+        | mixed_expansion = 32 | mixed_declaration = 33 | conditional_split = 34
+        | inline_reopening = 35 | inline_mismatch = 36 | linkage_block = 37
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by

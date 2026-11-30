@@ -4,6 +4,8 @@
 //! `docs/design/09-namespace-migration.md` §5.1–§5.5, §8, §9.3, §11.2–§11.3;
 //! `docs/design/08-transform-api-v1.md` §4.9).
 
+#![allow(clippy::too_many_lines)]
+
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -265,8 +267,10 @@ fn wrap_routine_one_member() {
             let lead = leading.expect("middle member needs leading half");
             let trail = trailing.expect("middle member needs trailing half");
             assert_eq!(lead.side, Side::Before);
+            assert_eq!(lead.rank, 1);
             assert_eq!(lead.rank, WRAP_REOPEN_RANK);
             assert_eq!(trail.side, Side::After);
+            assert_eq!(trail.rank, 0);
             assert_eq!(trail.rank, WRAP_CLOSE_RANK);
             assert!(
                 lead.pieces
@@ -451,14 +455,8 @@ fn wrap_routine_run() {
     })
     .unwrap();
     let (lead_text, trail_text) = res.unwrap().unwrap();
-    assert!(
-        lead_text.contains("} } namespace legacy { namespace inner {"),
-        "got: {lead_text:?}"
-    );
-    assert!(
-        trail_text.contains("} } namespace acme { namespace inner {"),
-        "got: {trail_text:?}"
-    );
+    assert!(lead_text.contains("} } namespace legacy { namespace inner {"), "got: {lead_text:?}");
+    assert!(trail_text.contains("} } namespace acme { namespace inner {"), "got: {trail_text:?}");
 }
 
 #[test]
@@ -628,6 +626,48 @@ fn adv_m3_m4_combined_comments_directives_chains_and_multi_to() {
     .unwrap();
     assert!(r_v3.passed, "{}", r_v3.summary());
     assert_post_compiles_cxx20("adv-v3-cxx20", &r_v3.actual_post);
+
+    // V3b: `#define MID 1` between two consecutive stayers breaks the run
+    //      (kills `is_only_ws_and_comments` gap check mutant in `fold.rs`).
+    let r_v3b = run_inline_case(
+        "adv-v3b-run-broken-by-define",
+        rule(),
+        "stay legacy::s1()\nstay legacy::s2()\n",
+        &[(
+            "a.cpp",
+            concat!(
+                "namespace legacy {\n",
+                "int m1() { return 0; }\n",
+                "int s1() { return 1; }\n",
+                "#define MID 2\n",
+                "int s2() { return MID; }\n",
+                "int m2() { return 3; }\n",
+                "}\n",
+            ),
+        )],
+        &[(
+            "a.cpp",
+            concat!(
+                "namespace acme {\n",
+                "int m1() { return 0; }\n",
+                "} namespace legacy {\n",
+                "int s1() { return 1; }\n",
+                "} namespace acme {\n",
+                "#define MID 2\n",
+                "} namespace legacy {\n",
+                "int s2() { return MID; }\n",
+                "} namespace acme {\n",
+                "int m2() { return 3; }\n",
+                "}\n",
+            ),
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(r_v3b.passed, "{}", r_v3b.summary());
+    assert_post_compiles_cxx20("adv-v3b-cxx20", &r_v3b.actual_post);
 
     // V4: Nested opening with stayer FIRST and stayer LAST -> M4 MUST NOT omit below root!
     let r_v4 = run_inline_case(
@@ -1144,7 +1184,7 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
 
     // V15a: Crossing stayer (macro emits preceding token AND starts stayer, which ends
     //       in the file) -> refuses `crossing`, pinning movers!
-    let r_v15a = run_inline_case(
+    let r_crossing = run_inline_case(
         "adv-v15a-crossing-stayer",
         rule(),
         "stay legacy::s()\n",
@@ -1165,11 +1205,11 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
         None,
     )
     .unwrap();
-    assert!(r_v15a.passed, "{}", r_v15a.summary());
+    assert!(r_crossing.passed, "{}", r_crossing.summary());
 
     // V15b: Partial macro body (stayer + extra non-unit token in same macro) ->
     //       refuses `macro_body`, pinning movers!
-    let r_v15b = run_inline_case(
+    let r_partial_macro = run_inline_case(
         "adv-v15b-partial-macro-body",
         rule(),
         "stay legacy::s()\n",
@@ -1190,7 +1230,7 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
         None,
     )
     .unwrap();
-    assert!(r_v15b.passed, "{}", r_v15b.summary());
+    assert!(r_partial_macro.passed, "{}", r_partial_macro.summary());
 
     // V16: Owned-macro `BEGIN_NS` across TWO observers where `a.cpp` moves and `b.cpp`
     //      has a NESTED namespace `namespace inner { int s(); }` that stays!
@@ -1630,12 +1670,9 @@ fn adv_atomic_insert_group_and_consulted_kind40() {
         "int m2() { return 3; }\n",
         "}\n",
     );
-    let tree = Tree::new(
-        &common::work_root(),
-        "adv-v29-atomic-group",
-        &[("a.cpp", src.as_bytes())],
-    )
-    .unwrap();
+    let tree =
+        Tree::new(&common::work_root(), "adv-v29-atomic-group", &[("a.cpp", src.as_bytes())])
+            .unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let obs = tree.observer("a.cpp", "c++20", &[]);
     let ownership = Ownership {

@@ -189,11 +189,12 @@ pub struct FileCondMap {
 impl FileCondMap {
     /// Builds the conditional map for `file` from `unit.pp_record()`.
     pub fn build(unit: &Unit<'_>, file: FileId) -> Self {
+        type RawCond = (u64, u64, CondKind, u32, Option<(u64, u64)>);
         let Some(pp) = unit.pp_record() else {
             return FileCondMap::default();
         };
         let sm = unit.sm();
-        let mut raw: Vec<(u64, u64, CondKind, u32, Option<(u64, u64)>)> = Vec::new();
+        let mut raw: Vec<RawCond> = Vec::new();
         for (idx, cond) in pp.conds().iter().enumerate() {
             let Some((cf, clo, chi)) = directive_offsets(sm, cond.hash, cond.end) else {
                 continue;
@@ -360,10 +361,9 @@ pub fn build_header_copy_pieces(
             let name_ext = ast
                 .decl_extents
                 .get(name_decl)
-                .ok_or_else(|| format!("missing DeclExtent for root name {:?}", name_decl))?;
-            let (nf, nlo, nhi) = opening_file_span(sm, name_ext.name).ok_or_else(|| {
-                format!("root name token of {:?} has no file range", name_decl)
-            })?;
+                .ok_or_else(|| format!("missing DeclExtent for root name {name_decl:?}"))?;
+            let (nf, nlo, nhi) = opening_file_span(sm, name_ext.name)
+                .ok_or_else(|| format!("root name token of {name_decl:?} has no file range"))?;
             if nf != opening.file || nlo < opening.open_offset || nhi > opening.body_lo {
                 return Err(format!(
                     "root name range {nlo}..{nhi} lies outside header {}..{}",
@@ -600,6 +600,10 @@ pub fn plan_wrap(
 ///
 /// Returns `Err` if `member` is not lexically enclosed by `root_opening` or
 /// `unit` lacks declaration extents.
+#[allow(
+    clippy::too_many_lines,
+    reason = "walks lexical chain, checks linkage/macro bounds, delegates to plan_wrap"
+)]
 pub fn plan_wrap_member(
     unit: &Unit<'_>,
     member: DeclId,
@@ -716,7 +720,9 @@ pub fn plan_wrap_member(
         });
     };
     if mf != root_file {
-        return Err("plan_wrap_member: member lies in a different file than root_opening".to_owned());
+        return Err(
+            "plan_wrap_member: member lies in a different file than root_opening".to_owned()
+        );
     }
 
     let cond_map = FileCondMap::build(unit, root_file);
@@ -726,6 +732,21 @@ pub fn plan_wrap_member(
 
 // ---------------------------------------------------------------------------
 // M4-M1b map-phase claim writer (`plan_wraps`)
+
+#[derive(Clone)]
+struct OpeningRec {
+    chain_op: ChainOpening,
+    file_path: Vec<u8>,
+    /// True iff `path == rule.from` (the root opening of a migration block).
+    is_root: bool,
+    /// True iff `plan_blocks` can rename this root opening (tier-0 owned name
+    /// or owned macro body token, and not W2-forbidden). When false (e.g. a
+    /// read-only macro opening kept by W4), `plan_wraps` must NOT emit wraps
+    /// inside it.
+    root_can_rename: bool,
+    /// For owned-macro root openings: `(def_file_path, def_lo, def_hi)`.
+    owned_macro_def: Option<(Vec<u8>, u64, u64)>,
+}
 
 /// Plans all M4-M1b stayer wraps, member-level §5.3 refusals (`mixed_expansion`,
 /// `mixed_declaration`, `include_split`, `linkage_block`, `conditional_split`,
@@ -781,21 +802,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
     // Pass 1: check `inline_reopening` and `inline_mismatch` (`09` §5.3) on every
     // owned namespace opening under `rule.from`, and collect all owned openings by
     // `(FileId, open_offset)` so we can build outermost-to-innermost chains.
-    #[derive(Clone)]
-    struct OpeningRec {
-        chain_op: ChainOpening,
-        file_path: Vec<u8>,
-        /// True iff `path == rule.from` (the root opening of a migration block).
-        is_root: bool,
-        /// True iff `plan_blocks` can rename this root opening (tier-0 owned name
-        /// or owned macro body token, and not W2-forbidden). When false (e.g. a
-        /// read-only macro opening kept by W4), `plan_wraps` must NOT emit wraps
-        /// inside it.
-        root_can_rename: bool,
-        /// For owned-macro root openings: `(def_file_path, def_lo, def_hi)`.
-        owned_macro_def: Option<(Vec<u8>, u64, u64)>,
-    }
-
     let mut openings_by_key: BTreeMap<(FileId, u64), OpeningRec> = BTreeMap::new();
     let mut inline_checked_anchors: BTreeSet<(FileId, u64, Reason)> = BTreeSet::new();
 
@@ -838,8 +844,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 && !opening_wrote_inline_keyword(sm, ast, d, ext, open_file, open_offset);
 
             if is_mismatch || is_reopening {
-                let movers =
-                    collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
+                let movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
                 if !movers.is_empty() {
                     for (&k, disp) in &movers {
                         builder.ensure_subject(k, disp.clone());
@@ -848,11 +853,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                         opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
                     if is_mismatch
-                        && inline_checked_anchors.insert((
-                            anc_file,
-                            anc_lo,
-                            Reason::InlineMismatch,
-                        ))
+                        && inline_checked_anchors.insert((anc_file, anc_lo, Reason::InlineMismatch))
                     {
                         builder.push_refuse(
                             anc_file,
@@ -907,26 +908,20 @@ pub fn plan_wraps<L: BasisPartLoader>(
         let owned_macro =
             is_owned_macro_opening(sm, ast.decls.get(d).loc(), ext.full, ext.body, &mut file_cache);
         let owned_macro_def = if is_root && owned_macro {
-            owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache).and_then(
-                |(df, dlo, dhi)| {
-                    file_cache.path(df).map(|p| (p.to_vec(), dlo, dhi))
-                },
-            )
+            owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
+                .and_then(|(df, dlo, dhi)| file_cache.path(df).map(|p| (p.to_vec(), dlo, dhi)))
         } else {
             None
         };
-        let root_can_rename = if !is_root {
-            false
-        } else if new_tail.len() > 1
-            && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, s_open)
+        let root_can_rename = if !is_root
+            || (new_tail.len() > 1
+                && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, s_open))
         {
             false
         } else {
             match sites.name_token(ext.name, old_ident) {
                 Located::At { tier: tiers::T0, macro_site: None, .. } => true,
-                Located::Refused { reason: SiteReason::MacroBody, .. } => {
-                    owned_macro_def.is_some()
-                }
+                Located::Refused { reason: SiteReason::MacroBody, .. } => owned_macro_def.is_some(),
                 _ => false,
             }
         };
@@ -1006,8 +1001,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
         // Lazy conditional map built at most once per file when needed.
         let mut cond_map_cache: Option<FileCondMap> = None;
-        let file_incs: &[(u64, u64)] =
-            include_spans_by_file.get(&file).map_or(&[], Vec::as_slice);
+        let file_incs: &[(u64, u64)] = include_spans_by_file.get(&file).map_or(&[], Vec::as_slice);
 
         // Cache block decisions queried from `basis` (so we query each opening once).
         let mut decisions: Vec<Option<BlockDecision>> = Vec::with_capacity(n);
@@ -1042,14 +1036,15 @@ pub fn plan_wraps<L: BasisPartLoader>(
             chain_indices.reverse();
             let root_idx = chain_indices[0];
             let root_rec = &recs[root_idx];
-            let root_dec = decisions[root_idx].as_ref();
+            let root_decision = decisions[root_idx].as_ref();
 
             // If the root opening cannot be renamed (read-only macro / crossing / W2)
             // or has a block-level refusal, `plan_blocks` did not rename it; do not
             // emit wraps inside an unrenamed root opening.
             if !root_rec.root_can_rename
-                || root_dec
-                    .is_some_and(|rd| rd.refusals.iter().any(|r| r.lo == root_rec.chain_op.open_offset))
+                || root_decision.is_some_and(|rd| {
+                    rd.refusals.iter().any(|r| r.lo == root_rec.chain_op.open_offset)
+                })
                 || decision.refusals.iter().any(|r| r.lo == rec.chain_op.open_offset)
             {
                 continue;
@@ -1057,7 +1052,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
             // Check whether this opening is an `AllStayers` block under a renaming
             // owned macro (`09` §9.3 row 1, `p05b`).
-            let whole_wrap_for_renaming_macro = decision.disposition == BlockDisposition::AllStayers
+            let whole_wrap_for_renaming_macro = decision.disposition
+                == BlockDisposition::AllStayers
                 && root_rec.chain_op.owned_macro
                 && root_rec
                     .owned_macro_def
@@ -1238,10 +1234,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 runs_planned += 1;
 
                 for &k in &run.keys {
-                    let disp = stayer_displays
-                        .get(&k)
-                        .cloned()
-                        .unwrap_or_else(|| format!("{k}"));
+                    let disp = stayer_displays.get(&k).cloned().unwrap_or_else(|| format!("{k}"));
                     builder.ensure_subject(k, disp);
                 }
 
@@ -1249,12 +1242,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     || (text.as_bytes().get(run.lo as usize) == Some(&b'#')
                         && file_incs.iter().any(|&(ilo, ihi)| ilo == run.lo && ihi >= run.hi));
 
-                let target = WrapTarget {
-                    lo: run.lo,
-                    hi: run.hi,
-                    subjects: run.keys.clone(),
-                    is_include,
-                };
+                let target =
+                    WrapTarget { lo: run.lo, hi: run.hi, subjects: run.keys.clone(), is_include };
 
                 match plan_wrap(unit, &chain, &target, new_tail, old_tail, allow_m4, cond_map)? {
                     WrapPlan::Wrap { leading, trailing, .. } => {
@@ -1430,8 +1419,8 @@ fn build_synthetic_header_pieces(
     for (i, &c) in comps.iter().enumerate() {
         let ns = ast.decls.namespace(c);
         let is_inline = ns.is_some_and(NamespaceData::is_inline);
-        let is_anon =
-            ns.is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0) || ast.decls.get(c).name().is_empty();
+        let is_anon = ns.is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0)
+            || ast.decls.get(c).name().is_empty();
         if i == 0 {
             if is_inline {
                 push_piece(&mut pieces, Piece::Literal(b"inline namespace ".to_vec()));
@@ -1446,10 +1435,7 @@ fn build_synthetic_header_pieces(
             } else if !is_anon {
                 let mut name = String::new();
                 ast.write_decl_name(c, false, &mut name);
-                push_piece(
-                    &mut pieces,
-                    Piece::Identifier { text: name.into_bytes(), key: None },
-                );
+                push_piece(&mut pieces, Piece::Identifier { text: name.into_bytes(), key: None });
                 push_piece(&mut pieces, Piece::Literal(b" ".to_vec()));
             }
         } else {
@@ -1711,14 +1697,13 @@ fn opening_body_bounds(
     } else {
         brace_lo
     };
-    let body_hi = if brace_hi > 0
-        && (brace_hi as usize) <= text.len()
-        && text[brace_hi as usize - 1] == b'}'
-    {
-        brace_hi - 1
-    } else {
-        brace_hi
-    };
+    let body_hi =
+        if brace_hi > 0 && (brace_hi as usize) <= text.len() && text[brace_hi as usize - 1] == b'}'
+        {
+            brace_hi - 1
+        } else {
+            brace_hi
+        };
     if open_offset <= body_lo && body_lo <= body_hi && body_hi <= close_offset {
         (body_lo, body_hi)
     } else {
@@ -1942,7 +1927,7 @@ struct DirectMemberInfo {
     full_span: Span,
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn collect_direct_members_with_spans<L: BasisPartLoader>(
     ast: &Ast,
     sm: &SourceManager,

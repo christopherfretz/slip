@@ -996,8 +996,8 @@ fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
             def_hi: 26,
         }],
     };
-    let bbytes = basis.to_bytes();
-    assert_eq!(NsWrapMetaBasis::from_bytes(&bbytes).unwrap(), basis);
+    let basis_bytes = basis.to_bytes();
+    assert_eq!(NsWrapMetaBasis::from_bytes(&basis_bytes).unwrap(), basis);
     assert_eq!(basis.into_row().kind, BASIS_EXT_NS_WRAP_META);
     assert!(basis.inline_entry(&[b"v1".to_vec()]).is_some());
     assert!(basis.inline_entry(&[b"v2".to_vec()]).is_none());

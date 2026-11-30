@@ -12,16 +12,17 @@ use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::source::{FileId, SourceManager, Span};
 use slip_kiln::ranges;
-use slip_model::migrate::{
-    MigrateRule, NsInlineFactEntry, NsWrapMetaFact, OwnedMacroSite,
-};
+use slip_model::migrate::{MigrateRule, NsInlineFactEntry, NsWrapMetaFact, OwnedMacroSite};
 use slip_model::transform::{FileClass, is_file_path};
 
 use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
+type InlineEntryKey = (bool, Vec<Vec<u8>>);
+type InlineEntryFlags = (bool, bool, bool);
+
 #[derive(Default)]
 struct FileMetaAcc {
-    inline_entries: BTreeMap<(bool, Vec<Vec<u8>>), (bool, bool, bool)>,
+    inline_entries: BTreeMap<InlineEntryKey, InlineEntryFlags>,
     owned_macro_sites: BTreeSet<OwnedMacroSite>,
 }
 
@@ -89,7 +90,13 @@ pub(super) fn collect(
                 && let Some(ext) = ast.decl_extents.get(d)
                 && let Some((open_file, open_offset)) = opening_start(sm, ext.full)
                 && file_cache.is_owned(open_file)
-                && is_owned_macro_opening(sm, ast.decls.get(d).loc(), ext.full, ext.body, file_cache)
+                && is_owned_macro_opening(
+                    sm,
+                    ast.decls.get(d).loc(),
+                    ext.full,
+                    ext.body,
+                    file_cache,
+                )
                 && let Some((def_file_id, def_lo, def_hi)) =
                     owned_macro_body_token(sm, ext.name, old_ident, file_cache)
                 && let Some(open_path) = file_cache.path(open_file).map(<[u8]>::to_vec)

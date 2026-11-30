@@ -2805,6 +2805,10 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
 
 /// One namespace inline-ness observation in a file (`FACT_KIND_NS_WRAP_META = 40`,
 /// `09` §5.3 `inline_reopening` & `inline_mismatch`).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent wire bitflags of NsInlineFactEntry"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NsInlineFactEntry {
     /// `false` = namespace under `rule.from`; `true` = namespace under `rule.to`.
@@ -2921,10 +2925,16 @@ impl NsWrapMetaFact {
             let has_non_inline = flags & 4 != 0;
             let first_is_readonly = flags & 8 != 0;
             if !has_inline && !has_non_inline {
-                return Err(malformed(at, "NsInlineFactEntry must set has_inline or has_non_inline"));
+                return Err(malformed(
+                    at,
+                    "NsInlineFactEntry must set has_inline or has_non_inline",
+                ));
             }
             if is_dest && first_is_readonly {
-                return Err(malformed(at, "NsInlineFactEntry dest entry cannot set first_is_readonly"));
+                return Err(malformed(
+                    at,
+                    "NsInlineFactEntry dest entry cannot set first_is_readonly",
+                ));
             }
             let n_seg = d.count()?;
             let mut rel_path = Vec::with_capacity(n_seg.min(16));
@@ -2991,6 +3001,10 @@ impl NsWrapMetaFact {
 }
 
 /// Folded namespace inline flags for one relative path (`BASIS_EXT_NS_WRAP_META = 40`).
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent wire bitflags of NsInlineBasisEntry"
+)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NsInlineBasisEntry {
     /// Path components relative to `rule.from` / `rule.to` (`[]` = root).
@@ -3106,10 +3120,7 @@ impl NsWrapMetaBasis {
             if let Some(prev) = inline_entries.last()
                 && prev.rel_path >= rel_path
             {
-                return Err(malformed(
-                    at,
-                    "NsWrapMetaBasis inline_entries not strictly ascending",
-                ));
+                return Err(malformed(at, "NsWrapMetaBasis inline_entries not strictly ascending"));
             }
             inline_entries.push(NsInlineBasisEntry {
                 rel_path,
@@ -3125,7 +3136,10 @@ impl NsWrapMetaBasis {
             let at = d.offset();
             let def_file = d.bytes()?.to_vec();
             if !is_file_path(&def_file) {
-                return Err(malformed(at, "RenamingMacroDef def_file is not a canonical file path"));
+                return Err(malformed(
+                    at,
+                    "RenamingMacroDef def_file is not a canonical file path",
+                ));
             }
             let def_lo = d.uv()?;
             let def_hi = d.uv()?;

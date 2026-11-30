@@ -945,10 +945,8 @@ fn display_with_inline_ns(
         match node.kind() {
             DeclKind::TranslationUnit => break,
             DeclKind::Namespace => {
-                let is_anon = ast
-                    .decls
-                    .namespace(c)
-                    .is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0);
+                let is_anon =
+                    ast.decls.namespace(c).is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0);
                 if is_anon {
                     return disp;
                 }
