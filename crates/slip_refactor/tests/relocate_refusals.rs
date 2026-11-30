@@ -4172,10 +4172,10 @@ fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
     assert_a1_refused("v-pos-inner3", &rab, &files, None, "a.cpp:3:1", "a::b::g(int)");
     // The macro before a middle component: the root `a::b` is the implicit opening
     // `namespace a::inline b` of `namespace a::inline b::legacy`.
-    let depm =
+    let dep_middle =
         "#pragma once\nnamespace a { inline namespace b { constexpr int f() { return 1; } } }\n";
     let a = "#include \"dep/o.h\"\n#define inline\nnamespace a::inline b::legacy { constexpr int g(int) { return 2; } }\n#undef inline\nnamespace a { constexpr int g(long) { return 1; } static_assert(b::legacy::g(0) == 2); }\n";
-    let files = [("dep/o.h", depm), ("a.cpp", a)];
+    let files = [("dep/o.h", dep_middle), ("a.cpp", a)];
     let (om, rm) = ("namespace a::inline b::legacy", "namespace a::inline acme::legacy");
     old_image_fails("v-pos-middle", &files, None, om, rm, "no member named 'legacy'");
     let rb = rr("a::b", "a::acme");
