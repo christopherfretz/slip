@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/slip-banner-dark.svg">
+    <img src="assets/logo/slip-banner.svg" alt="slip: C++ code transformer in Rust" width="480">
+  </picture>
+</p>
+
 # Slip
 
 Slip is the code transformer of the **Mason** toolchain (Kiln: compiler front
