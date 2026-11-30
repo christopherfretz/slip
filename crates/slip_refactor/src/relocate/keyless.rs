@@ -288,6 +288,7 @@ pub(super) fn use_ties(
             uses.push((r, Use { entry: id, entity: fd.decl, found, how, adl: None, udir: None }));
         }
     }
+    using_decl_ties(ast, sm, keys, ns_cache, file_cache, out, &mut keyless_of);
     if uses.is_empty() {
         return Ok(());
     }
@@ -380,16 +381,9 @@ fn use_tie(
             }
         }
     }
-    // Found through a using-declaration (or using-enum) at namespace scope: it must stay
-    // where the name is found from.
-    if ast.decls.get(found).kind() == DeclKind::UsingShadow
-        && let Some(ud) = ast.shadow_using(found)
-    {
-        let uu = namespace_scope_unit(ast, keys, ud);
-        if uu != r && ns_cache.under_from(ast, uu) {
-            tie_unit(ast, sm, keys, file_cache, out, r, uu);
-        }
-    }
+    // A use found through a using-declaration: `using_decl_ties` ties every
+    // using-declaration naming `r` (an entry's `found` is the template, not the shadow,
+    // when the entity is a specialisation found through one).
     // Found through a using-directive: the directive must stay with it.
     if let Some(ud) = u.udir
         && ns_cache.under_from(ast, ud)
@@ -400,6 +394,45 @@ fn use_tie(
         }
     }
     Ok(())
+}
+
+/// WJ2: every using-declaration (or using-enum) under `--from` at namespace scope that
+/// names a keyless unit `r` is tied to it: a name found through it is found from where
+/// it is written, so it stays with `r` (whatever the uses: conservative). Not from the
+/// uses' `found`: Kiln's entry holds the function or variable template there when the
+/// entity is its specialisation (`spec/ast.md` §18.2), so the shadow is not seen.
+fn using_decl_ties(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+    keyless_of: &mut impl FnMut(
+        &mut Keys<'_>,
+        &mut NsCache<'_>,
+        &mut FileCache<'_>,
+        &mut FriendTies,
+        DeclId,
+    ) -> Option<DeclId>,
+) {
+    for u in ast.decls.ids() {
+        if !matches!(ast.decls.get(u).kind(), DeclKind::Using | DeclKind::UsingEnum)
+            || !at_namespace_scope(ast, u)
+            || is_synthetic_or_invalid(ast, u)
+            || !ns_cache.under_from(ast, u)
+        {
+            continue;
+        }
+        let targets: Vec<DeclId> = ast.using_named(u).map(|n| n.target).collect();
+        for t in targets {
+            let Some(r) = keyless_of(keys, ns_cache, file_cache, out, t) else { continue };
+            let uu = namespace_scope_unit(ast, keys, u);
+            if uu != r && ns_cache.under_from(ast, uu) {
+                tie_unit(ast, sm, keys, file_cache, out, r, uu);
+            }
+        }
+    }
 }
 
 /// The `unkeyed` cause of a unit that stays because it uses keyless unit `cause`'s unit.

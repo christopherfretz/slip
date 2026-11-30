@@ -4113,7 +4113,7 @@ fn render_fr10_keyless_macro_skipped_alone() {
     let x = format!("{mk}namespace legacy {{\nMK\nstruct K {{ int v; }};\n}}\n");
     let m4 = "#include \"x.h\"\nint main() { return legacy::in::rf(0) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
     for (pn, pol) in KL_POLS {
-        kl_case(
+        let r = kl_case(
             &format!("fr10_kl_macro_{pn}"),
             &[("x.h", &x), ("m.cpp", m4)],
             &["m.cpp"],
@@ -4121,6 +4121,13 @@ fn render_fr10_keyless_macro_skipped_alone() {
             "x.h",
             "legacy::in::rf",
             pn == "none",
+        );
+        // N-J2: the barrier at the keyless unit's span has the macro kind.
+        assert!(
+            unkeyed_barrier_kinds(&r, "x.h", "legacy::in::rf")
+                == [BarrierKind::MacroExpansion].into(),
+            "{pn}: {:?}",
+            unkeyed_barrier_kinds(&r, "x.h", "legacy::in::rf")
         );
     }
     // N-J2: one macro writes the keyless unit, a stayer and a mover. Under `stay
@@ -4369,6 +4376,20 @@ fn render_fr10_keyless_hidden_friend() {
         );
         assert!(r.stays("legacy::H"), "{}", r.summary());
     }
+    // The hidden friend called by no TU: no use ties `H`, so only the friend's own
+    // entry at `H`'s spans pins the root.
+    let m0 = "#include \"x.h\"\nint main() { return sizeof($(legacy::H)) == 1 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    for (pn, pol) in KL_POLS {
+        kl_case(
+            &format!("fr10_kl_friend_keyless_unused_{pn}"),
+            &[("x.h", x7), ("m.cpp", m0)],
+            &["m.cpp"],
+            pol,
+            "x.h",
+            "legacy::ff",
+            true,
+        );
+    }
 }
 
 /// The `unkeyed` entries every observer recorded for `rel`'s openings, as `(name, cause)`.
@@ -4383,6 +4404,28 @@ fn unkeyed_causes(r: &Done, rel: &str) -> BTreeSet<(String, String)> {
             let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
             for op in MembersFact::from_bytes(pl).unwrap().openings {
                 out.extend(op.unkeyed.iter().map(|u| (u.name.clone(), u.cause.clone())));
+            }
+        }
+    }
+    out
+}
+
+/// The kinds of the barriers at the spans of `rel`'s `unkeyed` entries named `unit`.
+fn unkeyed_barrier_kinds(r: &Done, rel: &str, unit: &str) -> BTreeSet<BarrierKind> {
+    let path = r.fx.path(rel);
+    let mut out = BTreeSet::new();
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != path {
+                continue;
+            }
+            let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+            for op in MembersFact::from_bytes(pl).unwrap().openings {
+                for u in op.unkeyed.iter().filter(|u| u.name.starts_with(unit)) {
+                    out.extend(
+                        op.barriers.iter().filter(|b| (b.lo, b.hi) == (u.lo, u.hi)).map(|b| b.kind),
+                    );
+                }
             }
         }
     }
@@ -4673,6 +4716,22 @@ fn render_fr11_keyless_users_tied() {
         &[("none", ""), P_K, ("stay_o", "stay legacy::in::other\n")],
         |pn, r| caller(pn, r, "legacy::in::caller"),
     );
+    // the using-declaration (absolutely qualified, so not tied by its own spelling) is
+    // the only way the staying caller finds `rf`: it stays with it
+    let xd = format!(
+        "#pragma once\nnamespace legacy {{\nnamespace d {{\n{RF}}}\nstruct K {{ int v; }};\n}}\n"
+    );
+    let cd = "#include \"x.h\"\nnamespace legacy {\nusing ::legacy::d::rf;\nint caller() { return rf(0); }\n\
+              int other() { return 1; }\n}\n";
+    let md = "#include \"x.h\"\nnamespace legacy { int caller(); int other(); }\nint main() { return \
+              $(legacy::caller)() == 3 && $(legacy::other)() == 1 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr11_wj2_using_decl_only",
+        &[("x.h", &xd), ("c.cpp", cd), ("m.cpp", md)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_o", "stay legacy::other\n")],
+        |pn, r| caller(pn, r, "legacy::caller"),
+    );
     // a relative qualifier `in::rf` (ties); the absolute `legacy::in::rf` (no tie)
     let xn = rf_x(true, true);
     let m7 = "#include \"x.h\"\nnamespace legacy { int caller(); namespace in { int other(); } }\nint main() { return \
@@ -4787,6 +4846,21 @@ fn render_fr11_keyless_users_in_text() {
               int yv() { return $(legacy::Q){}.v; }\n";
     let mc = "#include \"x.h\"\nint yv();\nint main() { return yv() == 2 && $(legacy::sp)(legacy::C<int>{}) == 3 && \
               $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    // the same deduced (`template int sp(C<int>);`): the parameter, of no function, is
+    // the only text naming `C`; `sp` in its own header would move without the tie
+    let xk = format!("#pragma once\nnamespace legacy {{\n{KC}struct K {{ int v; }};\n}}\n");
+    let zk = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ntemplate <class T> int sp(T t) { return t.m(); }\n}\n";
+    let yk = "#include \"z.h\"\nnamespace legacy {\ntemplate int sp(C<int>);\nstruct Q { int v = 2; };\n}\n\
+              int yv() { return $(legacy::Q){}.v; }\n";
+    let mk = "#include \"z.h\"\nint yv();\nint main() { return yv() == 2 && $(legacy::sp)(legacy::C<int>{}) == 3 && \
+              $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr11_wj2_inst_deduced",
+        &[("x.h", &xk), ("z.h", zk), ("y.cpp", yk), ("m.cpp", mk)],
+        &["y.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_q", "stay legacy::Q\n")],
+        |pn, r| assert!(stays_either(r, "legacy::sp"), "{pn}:\n{}", r.summary()),
+    );
     fr11_case(
         "fr11_wj2_inst_arg",
         &[("x.h", &xc), ("y.cpp", yc), ("m.cpp", mc)],
