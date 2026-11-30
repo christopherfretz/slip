@@ -1,0 +1,4 @@
+# Kiln WP-3743 now records SpecRef rows for NTTP placeholder constraints
+# (keyed by `constraint_spec_key(template)` = the pattern, like `ctf`/`KC`/`vc`).
+exact derived
+derived-changed template <class, C<typename type-parameter-0-0::X> auto> int ntf()::<operands>

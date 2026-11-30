@@ -1,4 +1,5 @@
 #ifndef DEP_G
+#include "extra.h"
 namespace dep_ns { int first(); }
 #endif
 #ifdef Y_H

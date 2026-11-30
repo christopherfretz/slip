@@ -1258,8 +1258,10 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_builtin_names: _,
         dump_written_refs,
         decl_extents,
+        clause_extents,
         dump_decl_extents,
         pp_record,
+        pp_record_scope,
         dump_pp_record,
         host_call_test_handler,
         host_calls_visible,
@@ -1267,6 +1269,7 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         no_side_outputs,
         written_refs,
         dump_expr_extents,
+        dump_stmt_extents,
         dump_pp_record_source_order,
         working_directory,
         work_dir,
@@ -1401,6 +1404,13 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // Kiln 040bc36bf: static-initialization facts recorded for a tooling
         // client (`-fkiln-static-init-facts`, WP-3650).
         static_init_facts,
+        // Kiln fba458ceb: clause-extent table (`-fkiln-clause-extents`,
+        // WP-3703), statement-extent dump (`-fkiln-dump-stmt-extents`,
+        // WP-3702), and preprocessing-record scope (`-fkiln-pp-record=full` /
+        // `structure`, WP-3729).
+        clause_extents,
+        dump_stmt_extents,
+        pp_record_scope,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1454,6 +1464,7 @@ fn front_end(
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
         let mut ppo = lang.pp_options();
         ppo.pp_record = true;
+        ppo.pp_record_scope = kiln_pp::PpRecordScope::Full;
         let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
         configure(&mut pp, snippet, checked, lang, &loaded, features);
         pp.enter_main_file(main_file);
@@ -1734,12 +1745,16 @@ mod tests {
         "-fdump-record-layouts",
         "-fkiln-dump-cfg",
         "-fkiln-memory-report",
-        // The preprocessing record (Kiln WP-2110, WP-101).
+        // The preprocessing record (Kiln WP-2110, WP-101; WP-3729 scopes).
         "-fkiln-pp-record",
+        "-fkiln-pp-record=full",
+        "-fkiln-pp-record=structure",
         "-fkiln-dump-pp-record",
-        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066).
+        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066); WP-3702, WP-3703.
         "-fkiln-written-refs",
+        "-fkiln-clause-extents",
         "-fkiln-dump-expr-extents",
+        "-fkiln-dump-stmt-extents",
         "-fkiln-dump-pp-record=source-order",
         "-working-directory=/",
         "-ftime-trace",

@@ -17,7 +17,7 @@ Everything Slip asks of Kiln when it thaws, in priority order, with the migratio
 
 | # | Move | Removes |
 |---|---|---|
-| 4 | **PR #61** to `fba458ceb`. It brings WP-3728 (skipped inclusions), WP-3735 (K1, `__typeof_unqual__`), WP-3717 and WP-3775 (operator lookups at the pattern), WP-3718 (KG3), WP-3720 (KG5) and WP-3785 (template-id ADL bit). | Ledger rows 5 and 21. It narrows rows 14, 15, 19 and 24. |
+| 4 | **PR #61** to `fba458ceb`. It brings WP-3728 (skipped inclusions), WP-3735 (K1, `__typeof_unqual__`), WP-3717 and WP-3775 (operator lookups at the pattern), WP-3718 (KG3), WP-3720 (KG5) and WP-3785 (template-id ADL bit). | Done: rows 5 and 21 deleted, row 14 narrowed to its KR15 remainder (PR #61). It narrows rows 15, 19 and 24. |
 | 5 | **Then to Kiln main**, the 1.4.0 release or `76435783a`. It brings WP-3782 (friend head refs), WP-3789 to WP-3791 and WP-3794 (ADL defects; K6, K-e1), WP-3799, WP-3806 and WP-3825 (K-b, K-l), WP-3800 (K9) and WP-3828 (computed inclusion rows). At that pin: re-run the WP-191 reproductions, re-probe ledger row 8 (`found` keeps the using-shadow for a specialization, which Kiln says works) and 175's N-K5 (`rf(dep::W<legacy::TT>{})`). | Ledger rows 6, 7 and 33. Most of row 4 (K-f1 remains). The Kiln part of row 9. |
 
 ## For Thursday, in priority order

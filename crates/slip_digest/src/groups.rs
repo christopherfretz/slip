@@ -34,9 +34,9 @@ struct Entry {
 /// The `digests` section of the written units.
 pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Totals) {
     // The rule of `ns_refs::alternates` (WP-106 fix round 5, SF-B):
-    // every refusal, the whole-TU ones too (`walk::refuse_k1_tu`,
-    // `walk::refuse_k9_tu`, `walk::refuse_k6_tu`), runs before the
-    // alternates, so an indeterminate unit never has one.
+    // every refusal, the whole-TU ones too (`walk::refuse_k9_tu`,
+    // `walk::refuse_k6_tu`), runs before the alternates, so an
+    // indeterminate unit never has one.
     #[cfg(debug_assertions)]
     for u in written {
         debug_assert!(

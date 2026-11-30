@@ -1,2 +1,0 @@
-indeterminate U
-indeterminate X<type-parameter-0-0, type-parameter-0-0>
