@@ -2421,7 +2421,10 @@ fn plus_n_run(name: &str, sets: &[(&str, std::ops::Range<usize>)]) -> (Vec<Strin
     big.push_str("#endif\n");
     files.push(("opt/big.h".into(), big));
     let calls = |r: std::ops::Range<usize>, ns: &str| -> String {
-        r.map(|i| format!(" + {ns}::f{i:02}()")).collect()
+        r.fold(String::new(), |mut acc, i| {
+            let _ = write!(acc, " + {ns}::f{i:02}()");
+            acc
+        })
     };
     for (m, r) in sets {
         let body =
@@ -2507,12 +2510,12 @@ fn read_only_cuts_propagated_taint_names_every_cutter() {
     let libq = "#pragma once\n#include \"sub.h\"\nnamespace fresh { int f(); }\n";
     let sub = "#pragma once\nnamespace old { int g(); }\n";
     let subq = "#pragma once\nnamespace fresh { int g(); }\n";
-    let m = |ns: &str| {
+    let main_of = |ns: &str| {
         format!(
             "#include \"lib.h\"\n#include \"outer.h\"\nint use() {{ return {ns}::f() + {ns}::g(); }}\n"
         )
     };
-    let (mp, mq) = (m("old"), m("fresh"));
+    let (mp, mq) = (main_of("old"), main_of("fresh"));
     let pre = [
         ("s/lib.h", lib),
         ("s/sub.h", sub),
@@ -2523,15 +2526,15 @@ fn read_only_cuts_propagated_taint_names_every_cutter() {
     let post = [("s/lib.h", libq), ("s/sub.h", subq), ("s/main.cpp", mq.as_str())];
     let flags: &[&str] = &["-I{base}/s", "-I{base}/opt", "-I{base}/opt2"];
     let t = Tree::new("roc-proptaint", &pre, &post);
-    let a = run(
+    let ran = run(
         &t,
         old_to_fresh(),
         t.files(&[], &[]),
         &Form::SubjectRoot,
         &[("s/main.cpp", flags, "b")],
     );
-    let n = lines_with(&a.text, "note: read-only includer");
-    assert_eq!(n.len(), 2, "{}", a.text);
+    let n = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(n.len(), 2, "{}", ran.text);
     let tainted = format!(
         "WP-180 tainted: {}, {})",
         t.path("s/lib.h").display(),
@@ -2552,10 +2555,10 @@ fn read_only_cuts_propagated_taint_names_every_cutter() {
 fn read_only_cuts_unguarded_header_through_two_cutters() {
     let x = "namespace old { int f(); }\n";
     let xq = "namespace fresh { int f(); }\n";
-    let m = |ns: &str| {
+    let main_of = |ns: &str| {
         format!("#include \"a.h\"\n#include \"b.h\"\nint use() {{ return {ns}::f(); }}\n")
     };
-    let (mp, mq) = (m("old"), m("fresh"));
+    let (mp, mq) = (main_of("old"), main_of("fresh"));
     let pre = [
         ("s/x.h", x),
         ("s/main.cpp", mp.as_str()),
@@ -2565,15 +2568,15 @@ fn read_only_cuts_unguarded_header_through_two_cutters() {
     let post = [("s/x.h", xq), ("s/main.cpp", mq.as_str())];
     let flags: &[&str] = &["-I{base}/s", "-I{base}/opt", "-I{base}/opt2"];
     let t = Tree::new("roc-twice", &pre, &post);
-    let a = run(
+    let ran = run(
         &t,
         old_to_fresh(),
         t.files(&[], &[]),
         &Form::SubjectRoot,
         &[("s/main.cpp", flags, "b")],
     );
-    let n = lines_with(&a.text, "note: read-only includer");
-    assert_eq!(n.len(), 2, "{}", a.text);
+    let n = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(n.len(), 2, "{}", ran.text);
     let entered = format!("entered: {})", t.path("s/x.h").display());
     for r in ["opt/a.h", "opt2/b.h"] {
         let at = format!("includer {} ", t.path(r).display());

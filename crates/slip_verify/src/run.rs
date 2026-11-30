@@ -3287,31 +3287,8 @@ impl Report {
                 );
             }
         }
-        // Cutters not named: the shown ones past HINT_MAX, plus those the
-        // dropping observers left out. Observer `p`'s dropped cutters sort
-        // after `last`, so at most the shown cutters sorting after `last` are
-        // among them: at least `m` minus those are unnamed. At most the sum
-        // of every `m` are.
-        let past = (shown.len().saturating_sub(HINT_MAX)) as u64;
-        let lower = dropping
-            .iter()
-            .map(|&(_, m, last)| {
-                m.saturating_sub(shown.iter().filter(|(f, _, _)| *f > last).count() as u64)
-            })
-            .max()
-            .unwrap_or(0);
-        let upper = dropping.iter().fold(0u64, |a, &(_, m, _)| a.saturating_add(m));
-        let (lower, upper) = (past.saturating_add(lower), past.saturating_add(upper));
-        if upper > 0 {
-            let count = if lower == upper {
-                format!("{upper}")
-            } else if lower > 0 {
-                format!("at least {lower}")
-            } else {
-                format!("up to {upper}")
-            };
-            let _ = writeln!(out, "note: read-only includer: {count} more (see the report)");
-        }
+        let shown_files: Vec<&Vec<u8>> = shown.iter().map(|(f, _, _)| *f).collect();
+        read_only_cuts_more_line(out, &shown_files, &dropping);
     }
 
     /// The `ownership` lines of §9.6 (conflicts and unkeyable entries, without
@@ -3726,6 +3703,40 @@ fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> 
         ));
     }
     obj(fields)
+}
+
+/// The last `note: read-only includer` line (§9.4, "Folded counts"): the
+/// cutters not named, from the `shown` cutters (path order) and the
+/// affected observers that `dropping` cutters at the 16-cutter cap, each
+/// as `(plan position, count dropped, last cutter kept)`.
+fn read_only_cuts_more_line(
+    out: &mut String,
+    shown: &[&Vec<u8>],
+    dropping: &[(u64, u64, &Vec<u8>)],
+) {
+    // Cutters not named: the shown ones past HINT_MAX, plus those the
+    // dropping observers left out. Observer `p`'s dropped cutters sort
+    // after `last`, so at most the shown cutters sorting after `last` are
+    // among them: at least `m` minus those are unnamed. At most the sum
+    // of every `m` are.
+    let past = (shown.len().saturating_sub(HINT_MAX)) as u64;
+    let lower = dropping
+        .iter()
+        .map(|&(_, m, last)| m.saturating_sub(shown.iter().filter(|&&f| f > last).count() as u64))
+        .max()
+        .unwrap_or(0);
+    let upper = dropping.iter().fold(0u64, |a, &(_, m, _)| a.saturating_add(m));
+    let (lower, upper) = (past.saturating_add(lower), past.saturating_add(upper));
+    if upper > 0 {
+        let count = if lower == upper {
+            format!("{upper}")
+        } else if lower > 0 {
+            format!("at least {lower}")
+        } else {
+            format!("up to {upper}")
+        };
+        let _ = writeln!(out, "note: read-only includer: {count} more (see the report)");
+    }
 }
 
 /// Formats up to 4 paths from a read-only cut's folded `entered` or
