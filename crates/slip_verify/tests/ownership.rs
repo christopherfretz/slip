@@ -540,8 +540,9 @@ fn wp180_limit_iii_cmdline_skipped_refused_without_rules_and_absent_when_empty()
     assert!(!r2.to_text().contains("cmdline"));
 }
 
-// WP-180 limit (iii): truncation at TEXT_MAX (100) caps text and JSON listed
-// entries while keeping exact `sites` and `groups`.
+// WP-180 limit (iii) follow-up (SF-F2): text caps per-site lines at TEXT_MAX
+// (100) with `... more (see the report)`, while JSON writes EVERY site so the
+// text line never promises more than the JSON holds.
 #[test]
 fn wp180_limit_iii_cmdline_skipped_truncates_at_100() {
     use slip_model::ownership::CmdlineSkipped;
@@ -564,9 +565,43 @@ fn wp180_limit_iii_cmdline_skipped_truncates_at_100() {
     assert_eq!(r.verdict(), RunVerdict::Verified);
     assert_eq!(r.cmdline_skipped_groups(), 105);
     let txt = r.to_text();
+    assert_eq!(
+        txt.lines().filter(|l| l.starts_with("note: cmdline skipped group at ")).count(),
+        100,
+        "{txt}"
+    );
     assert!(txt.contains("note: cmdline skipped group: 5 more (see the report)\n"), "{txt}");
     let cs = r.to_json().get("agreement").and_then(|a| a.get("cmdline_skipped")).unwrap().clone();
     assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(105));
     assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(105));
-    assert_eq!(cs.get("listed").and_then(json::Value::as_array).unwrap().len(), 100);
+    assert_eq!(cs.get("listed").and_then(json::Value::as_array).unwrap().len(), 105);
+}
+
+// WP-180 limit (iii) follow-up (SF-F4, kills F-M6): two groups at one site in
+// one shard must fold to `groups == 2`, `sites == 1`, `listed[0].groups == 2`,
+// `listed[0].observers == 1`.
+#[test]
+fn wp180_limit_iii_fu_two_groups_one_site_one_shard_fm6() {
+    use slip_model::ownership::CmdlineSkipped;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut s = run.ok(0xc3, run.verdict(VerdictKind::Verified), &[], &[]);
+    s.cmdline_skipped = Some(vec![CmdlineSkipped {
+        file: b"/src/dep/twice.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 2,
+        macros: vec!["DEP_NO_Y".to_owned()],
+    }]);
+    let mut r = run.report();
+    r.add_at(0, &s.observer, b"/src/u0.cpp", Some(&s), common::MAP_OK);
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.cmdline_skipped_groups(), 2);
+    let cs = r.to_json().get("agreement").and_then(|a| a.get("cmdline_skipped")).unwrap().clone();
+    assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(2));
+    assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(1));
+    let listed = cs.get("listed").and_then(json::Value::as_array).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].get("groups").and_then(json::Value::as_u64), Some(2));
+    assert_eq!(listed[0].get("observers").and_then(json::Value::as_u64), Some(1));
 }

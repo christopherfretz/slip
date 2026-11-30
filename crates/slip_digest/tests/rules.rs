@@ -4908,7 +4908,8 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
 
-    // 1. Plain `-U` (never defined) on `#ifdef` -> counted + noted, not refused.
+    // 1. Plain `-U` (never defined, N-F1 / f11) on `#ifdef` -> NOT counted!
+    //    `-U` ending a predefine (`-U__linux__`) or ending `-D` -> counted!
     let dep_u =
         "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
     let root = wp180_fr3_case(
@@ -4917,9 +4918,27 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_WANT_Y"], |_| {});
     assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "N-F1 (f11): plain -U ending nothing must not count: {:?}",
+        out.cmdline_skipped_groups
+    );
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1", b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None);
     assert_eq!(out.cmdline_skipped_groups.len(), 1);
     assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
     assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
+    let dep_u_predef =
+        "#ifdef __linux__\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-u-predef",
+        &[("own/own.h", own), ("dep/dep.h", dep_u_predef), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-U__linux__"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["__linux__"]);
 
     // 2. `-U` then `-D` on `#ifndef` -> counted + noted, not refused.
     let dep_ud =
@@ -5022,7 +5041,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
         (5, &["CMD_M".to_owned()][..])
     );
 
-    // 7. Read-only `#undef` of `-D` and read-only `#define` overriding `-U`: NOT cmdline.
+    // 7. Read-only `#undef` of `-D` and read-only `#define` overriding `-D -U`: NOT cmdline.
     let dep_override = "#undef CMD_D\n#ifdef CMD_D\nint s1();\n#endif\n\
                         #define CMD_U 1\n#ifndef CMD_U\nint s2();\n#endif\n\
                         namespace dep_ns { void k(); }\n";
@@ -5030,11 +5049,12 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
         "wp180-iii-ro-override",
         &[("own/own.h", own), ("dep/dep.h", dep_override), ("main.cpp", main)],
     );
-    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-DCMD_U=1", b"-UCMD_U"], |_| {});
     assert_eq!(cause(&out, ok), None);
     assert!(out.cmdline_skipped_groups.is_empty(), "{:?}", out.cmdline_skipped_groups);
 
-    // 8. `push_macro`/`pop_macro` restoring `-D` and restoring `-U` in read-only header -> counted!
+    // 8. `push_macro`/`pop_macro` restoring `-D` and restoring `-D -U` in read-only header -> counted!
     let dep_pushpop = "#pragma push_macro(\"CMD_D\")\n#undef CMD_D\n#pragma pop_macro(\"CMD_D\")\n\
                        #ifndef CMD_D\nint s1();\n#endif\n\
                        #pragma push_macro(\"CMD_U\")\n#define CMD_U 1\n#pragma pop_macro(\"CMD_U\")\n\
@@ -5044,7 +5064,8 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
         "wp180-iii-pushpop",
         &[("own/own.h", own), ("dep/dep.h", dep_pushpop), ("main.cpp", main)],
     );
-    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-DCMD_U=1", b"-UCMD_U"], |_| {});
     assert_eq!(cause(&out, ok), None);
     let lm: Vec<(u64, Vec<String>)> =
         out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
@@ -5111,6 +5132,426 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     assert_eq!(out.cmdline_skipped_groups.len(), 1);
     assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 2));
     assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_TWICE"]);
+}
+
+/// WP-180 limit (iii) follow-up (SF-F1, SF-F3 `f13`, N-F1 `f10`/`f11`, N-F2,
+/// N-F3): command-line provenance propagation through derived `#define`,
+/// `#undef`, `push_macro`/`pop_macro`, function-like macros, two headers,
+/// `#elif`, controls, `f13` walk-route rule (2) refusal, short-circuited
+/// operands (`f10`), faithful owned `push_macro`/`#undef`/`pop_macro` of `-D`
+/// (`N-F2`), and conditional nesting (`N-F3`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "comprehensive adversarial matrix for items 1, 3, 4, 5, 6"
+)]
+#[test]
+fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let dep_use_f = "#include \"cfg.h\"\n#if USE_F\n#include \"../own/own.h\"\n\
+                     int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+    let sites = |o: &Output| -> Vec<(String, u64, u64, Vec<String>)> {
+        o.cmdline_skipped_groups
+            .iter()
+            .map(|g| {
+                let name = String::from_utf8_lossy(&g.file);
+                let tail = name.rsplit('/').next().unwrap_or(&name).to_owned();
+                (tail, g.line, g.count, g.macros.clone())
+            })
+            .collect()
+    };
+
+    // 1. f01: derived `#define USE_F 0` under `#ifdef DEP_FAST`, fallback `#ifndef USE_F`.
+    let cfg_f01 =
+        "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#ifndef USE_F\n#define USE_F 1\n#endif\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-f01",
+        &[("own/own.h", own), ("dep/cfg.h", cfg_f01), ("dep/dep.h", dep_use_f), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg.h".to_owned(), 4, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+        ],
+        "f01: {out:?}"
+    );
+
+    // 2. f01b: `#else` arm in `cfg.h` -> counts BOTH `cfg.h:3` and `dep.h:2`!
+    let cfg_f01b = "#ifdef DEP_FAST\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-f01b",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_f01b),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg.h".to_owned(), 3, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+        ],
+        "f01b: {out:?}"
+    );
+
+    // 3. Derived through two headers (`cfg1.h` includes `cfg2.h` inside `#ifdef DEP_FAST`).
+    let cfg2 = "#define USE_F 0\n";
+    let cfg1 = "#ifdef DEP_FAST\n#include \"cfg2.h\"\n#endif\n\
+                #ifndef USE_F\n#define USE_F 1\n#endif\n";
+    let dep_two = "#include \"cfg1.h\"\n#if USE_F\n#include \"../own/own.h\"\n\
+                   int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-two-hdr",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg2.h", cfg2),
+            ("dep/cfg1.h", cfg1),
+            ("dep/dep.h", dep_two),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg1.h".to_owned(), 4, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+        ]
+    );
+
+    // 4. Two-hop derivation across two headers (`DEP_FAST` -> `MID` -> `USE_F`).
+    let cfg_hop1 = "#ifdef DEP_FAST\n#define MID 1\n#endif\n";
+    let cfg_hop2 =
+        "#include \"hop1.h\"\n#ifdef MID\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n";
+    let dep_hop = "#include \"hop2.h\"\n#if USE_F\n#include \"../own/own.h\"\n\
+                   int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-two-hop",
+        &[
+            ("own/own.h", own),
+            ("dep/hop1.h", cfg_hop1),
+            ("dep/hop2.h", cfg_hop2),
+            ("dep/dep.h", dep_hop),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+            ("hop2.h".to_owned(), 4, 1, vec!["DEP_FAST".to_owned()]),
+        ]
+    );
+
+    // 5. Derived through a function-like macro (`USE_F(x)`).
+    let cfg_fn = "#ifdef DEP_FAST\n#define USE_F(x) 0\n#else\n#define USE_F(x) (x)\n#endif\n";
+    let dep_fn = "#include \"cfg.h\"\n#if USE_F(1)\n#include \"../own/own.h\"\n\
+                  int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-fn-macro",
+        &[("own/own.h", own), ("dep/cfg.h", cfg_fn), ("dep/dep.h", dep_fn), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg.h".to_owned(), 3, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+        ]
+    );
+
+    // 6. Derived through `#undef` under `-D`.
+    let cfg_undef = "#define USE_F 1\n#ifdef DEP_FAST\n#undef USE_F\n#endif\n";
+    let dep_undef = "#include \"cfg.h\"\n#ifdef USE_F\n#include \"../own/own.h\"\n\
+                     int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-undef",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_undef),
+            ("dep/dep.h", dep_undef),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()])]);
+
+    // 7a. Derived through `push_macro`/`pop_macro`: pop inside `#ifdef DEP_FAST`.
+    let cfg_pop_in_d = "#define USE_F 0\n#pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
+                        #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-pop-in-d",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_pop_in_d),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()])]);
+
+    // 7b. Derived through `push_macro`/`pop_macro`: push inside `#ifdef DEP_FAST`.
+    let cfg_push_in_d = "#define USE_F 0\n#ifdef DEP_FAST\n#pragma push_macro(\"USE_F\")\n#endif\n\
+                         #define USE_F 1\n#pragma pop_macro(\"USE_F\")\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-push-in-d",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_push_in_d),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()])]);
+
+    // 7c. Derived through `push_macro`/`pop_macro`: unconditional push stolen by pop inside `-D`.
+    let cfg_stolen_by_d = "#define USE_F 1\n#pragma push_macro(\"USE_F\")\n#define USE_F 0\n\
+                           #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n\
+                           #define USE_F 0\n#pragma pop_macro(\"USE_F\")\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-stolen-by-d",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_stolen_by_d),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()])]);
+
+    // 7d. Derived through `push_macro`/`pop_macro`: pop inside `-D` restores undefined.
+    let cfg_pop_undef = "#pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
+                         #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-pop-undef-in-d",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_pop_undef),
+            ("dep/dep.h", dep_undef),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()])]);
+
+    // 7e. Derived `#define USE_F 0` saved by push, overridden, then faithfully restored by pop.
+    let cfg_restore_derived = "#ifdef DEP_FAST\n#define USE_F 0\n#else\n#define USE_F 1\n#endif\n\
+                               #pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
+                               #pragma pop_macro(\"USE_F\")\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-restore-derived",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_restore_derived),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg.h".to_owned(), 3, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+        ]
+    );
+
+    // 8a. Derived value used by `#elif` (`#if 0` not counted; `#elif USE_F` counted).
+    let dep_elif = "#include \"cfg.h\"\n#if 0\nint dead();\n#elif USE_F\n\
+                    #include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-elif",
+        &[("own/own.h", own), ("dep/cfg.h", cfg_f01b), ("dep/dep.h", dep_elif), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg.h".to_owned(), 3, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 4, 1, vec!["DEP_FAST".to_owned()]),
+        ]
+    );
+
+    // 8b. Derived `#define USE_F 0` made inside `#elif defined(DEP_FAST)` taken branch.
+    let cfg_elif_def = "#if 0\n#define USE_F 2\n#elif defined(DEP_FAST)\n#define USE_F 0\n\
+                        #else\n#define USE_F 1\n#endif\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-elif-def",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_elif_def),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("cfg.h".to_owned(), 5, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 2, 1, vec!["DEP_FAST".to_owned()]),
+        ]
+    );
+
+    // 9a. Control: unconditional read-only `#define` override clears derived provenance.
+    let cfg_override = "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#define USE_F 0\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-override-ctrl",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_override),
+            ("dep/dep.h", dep_use_f),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "override ctrl: {out:?}");
+
+    // 9b. Control: unconditional read-only `#undef` override clears derived provenance.
+    let cfg_undef_over = "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n#undef USE_F\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-undef-over-ctrl",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", cfg_undef_over),
+            ("dep/dep.h", dep_undef),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "undef override ctrl: {out:?}");
+
+    // 9c. Control: owned `#ifdef DEP_FAST / #include "dep/ro.h" / #endif` does NOT poison
+    //     unconditional `#define R 0` inside `dep/ro.h` (ro_ctx required, like `infl`).
+    let dep_ro = "#define R 0\n#if R\nint dead();\n#endif\nnamespace dep_ns { void k(); }\n";
+    let main_own_if = "#include \"own/own.h\"\n#ifdef DEP_FAST\n#include \"dep/ro.h\"\n#endif\n\
+                       int u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-own-if-ro-inc",
+        &[("own/own.h", own), ("dep/ro.h", dep_ro), ("main.cpp", main_own_if)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "owned if around ro include: {out:?}");
+
+    // 9d. Owned `#define USE_F 0` overriding derived `USE_F` still refuses rule (2), `groups=[]`.
+    let main_own_over = "#include \"own/own.h\"\n#include \"dep/cfg.h\"\n#define USE_F 0\n\
+                         #include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let dep_no_cfg = "#if USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+         namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-own-override",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg.h", "#ifdef DEP_FAST\n#define USE_F 0\n#endif\n"),
+            ("dep/dep.h", dep_no_cfg),
+            ("main.cpp", main_own_over),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert!(out.cmdline_skipped_groups.is_empty(), "owned override must not count: {out:?}");
+
+    // 10. Item 3 (SF-F3, `f13` — kills F-M1): rule (2) hit through the walk route
+    //     (owned `#undef A` of read-only `A` combined with `-DX` in `#if defined(A) || !defined(X)`):
+    //     must be refused `skipped-group-reads-owned-macro` with `cmdline_skipped_groups == []`.
+    let dep_f13 = "#if defined(A) || !defined(X)\n#include \"../own/own.h\"\n\
+                   int dep_f(acme::T*);\n#endif\nnamespace dep_ns { void k(); }\n";
+    let main_f13 = "#include \"dep/pre.h\"\n#undef A\n#include \"dep/dep.h\"\n\
+                    #include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-f13",
+        &[
+            ("own/own.h", own),
+            ("dep/pre.h", "#define A 1\n"),
+            ("dep/dep.h", dep_f13),
+            ("main.cpp", main_f13),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DX"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "f13 must be refused by rule (2)");
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "f13 (F-M1): walk-route rule (2) refusal must not record cmdline groups: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 11. Item 4 (N-F1, `f10`): short-circuited operand `#if 0 && CMD_X` with `-DCMD_X=1`
+    //     is counted as an upper bound.
+    let dep_f10 = "#if 0 && CMD_X\nint dead();\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-f10",
+        &[("own/own.h", own), ("dep/dep.h", dep_f10), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_X=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 1, 1, vec!["CMD_X".to_owned()])]);
+
+    // 12. Item 5 (N-F2): faithful owned `push_macro`/`#undef`/`pop_macro` of `-DCMD_D=1`
+    //     is counted, NOT refused.
+    let dep_nf2 = "#ifndef CMD_D\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                   namespace dep_ns { void k(); }\n";
+    let main_nf2 = "#pragma push_macro(\"CMD_D\")\n#undef CMD_D\n#pragma pop_macro(\"CMD_D\")\n\
+                    #include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+                    int u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-nf2",
+        &[("own/own.h", own), ("dep/dep.h", dep_nf2), ("main.cpp", main_nf2)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1"], |_| {});
+    assert_eq!(cause(&out, ok), None, "N-F2 faithful push/undef/pop must not refuse");
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 1, 1, vec!["CMD_D".to_owned()])]);
+
+    // 13. Item 6 (N-F3, nesting rule):
+    //     (a) `Dead` conditional nested inside skipped `-D` group -> counted ONCE (outer only).
+    //     (b) Skipped `#if 0` nested inside taken `-D` group -> NOT counted.
+    //     (c) Skipped `#if USE_F` nested inside taken `-D` group where `USE_F` was derived there -> counted.
+    let dep_nest = "#ifndef DEP_FAST\n#ifdef INNER\nint dead_nested();\n#endif\n#endif\n\
+                    #ifdef DEP_FAST\n#if 0\nint dead_zero();\n#endif\n\
+                    #define USE_F 0\n#if USE_F\nint dead_derived();\n#endif\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fu-nf3-nesting",
+        &[("own/own.h", own), ("dep/dep.h", dep_nest), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("dep.h".to_owned(), 1, 1, vec!["DEP_FAST".to_owned()]),
+            ("dep.h".to_owned(), 11, 1, vec!["DEP_FAST".to_owned()]),
+        ],
+        "N-F3 nesting: {out:?}"
+    );
 }
 
 /// WP-180 fix round 3, SF-C3 (review C probe H2): an import of a

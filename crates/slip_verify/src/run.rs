@@ -2240,10 +2240,11 @@ impl Report {
             members.push(("ownership_pending", Value::Array(pending)));
         }
         if !self.cmdline_skipped.is_empty() {
+            // SF-F2: write every site to JSON; only the text output is capped
+            // at TEXT_MAX (`see the report`).
             let listed = self
                 .cmdline_skipped
                 .iter()
-                .take(TEXT_MAX)
                 .map(|((file, line, col), site)| {
                     obj(vec![
                         ("file", bytes(file)),
