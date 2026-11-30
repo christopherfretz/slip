@@ -5,26 +5,33 @@
 //! Pure functions of one translation unit, the migration rule, and the file
 //! ownership classes: never reads a stay set, policy, or basis.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, TemplLinkKind};
-use slip_kiln::kiln::ast::ids::{DeclId, QualType};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::ids::{ArgListId, DeclId, ExprId, QualType, TemplateNameId, TypeId};
 use slip_kiln::kiln::ast::names::DeclNameView;
-use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::source::SourceManager;
+use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::types::{ArgView, TemplateName, TypeFlags, TypeNames, TypeView};
+use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::written::{
-    AssocSet, AssocSetResult, DetailedRef, Lookup, Role, associated_set_of_types,
+    AssocSet, AssocSetResult, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_SYNTH_GUIDE_EXPLICIT, DetailedRef,
+    Lookup, OperatorCallee, OperatorExpr, Role, associated_set_of_types, collect_operand_types,
+    dependent_explicit_specializations, k6_tu_refused, operator_expr_operands, operator_exprs,
+    synth_guide_explicit_sites,
 };
 use slip_model::Digest;
+use slip_model::hash::content_digest;
 use slip_model::migrate::{
     AdlUseEntry, AdlUseHow, AdlUsesFact, MigrateRule, SignatureEntry, SignaturesFact,
 };
 use slip_model::transform::FileClass;
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
+use super::keyless::{Holder, unit_holding};
+use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
 /// Collects `SignaturesFact` (kind 16) per owned file and `AdlUsesFact` (kind 17)
 /// per file (owned, rebuilt, or read-only for per-specialisation rows).
@@ -36,8 +43,9 @@ pub(super) fn collect(
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (BTreeMap<Vec<u8>, SignaturesFact>, BTreeMap<Vec<u8>, AdlUsesFact>) {
-    let sigs = collect_signatures(unit, rule, keys, ns_cache, file_cache);
-    let adl = collect_adl_uses(unit, all_refs, rule, keys, ns_cache, file_cache);
+    let mut params: Option<HashMap<DeclId, DeclId>> = None;
+    let sigs = collect_signatures(unit, rule, keys, &mut params, ns_cache, file_cache);
+    let adl = collect_adl_uses(unit, all_refs, rule, keys, &mut params, ns_cache, file_cache);
     (sigs, adl)
 }
 
@@ -45,6 +53,7 @@ fn collect_signatures(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, SignaturesFact> {
@@ -60,6 +69,17 @@ fn collect_signatures(
         let kind = node.kind();
         // Skip template patterns; we inspect the `FunctionTemplate` itself.
         if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
+            continue;
+        }
+        // MF1: skip non-explicit template instantiations (`ImplicitInstantiation`,
+        // `ExplicitInstantiation*`, `Undeclared`) and instantiated members of class
+        // template specializations so each template gets one row from its own pattern,
+        // never merged with its instantiations.
+        if ast.spec_info(d).is_some_and(|(_, si)| si.kind != SpecKind::ExplicitSpecialization)
+            || ast
+                .member_spec_info(d)
+                .is_some_and(|(_, msi)| msi.kind != SpecKind::ExplicitSpecialization)
+        {
             continue;
         }
         let fn_decl = match kind {
@@ -78,6 +98,13 @@ fn collect_signatures(
         }
         // Only non-member functions (including hidden friends whose semantic parent is a namespace).
         let is_hidden_friend = is_hidden_friend_decl(ast, d, fn_decl);
+        if is_hidden_friend
+            && ast.decls.lexical_ctx(d).is_some_and(|c| {
+                ast.spec_info(c).is_some_and(|(_, si)| si.kind != SpecKind::ExplicitSpecialization)
+            })
+        {
+            continue;
+        }
         if !is_hidden_friend && !is_namespace_member(ast, d) {
             continue;
         }
@@ -86,9 +113,9 @@ fn collect_signatures(
             continue;
         }
 
-        let unit_ent =
-            if is_hidden_friend { keys.entity(d) } else { namespace_scope_unit(ast, keys, d) };
-        let Some(key) = unit_key(ast, sm, keys, file_cache, unit_ent) else { continue };
+        let Some(key) = holding_key(ast, sm, keys, params, file_cache, d, is_hidden_friend) else {
+            continue;
+        };
 
         let mut name = String::new();
         ast.write_decl_name(fn_decl, false, &mut name);
@@ -112,7 +139,7 @@ fn collect_signatures(
             .unwrap_or_default();
 
         let (assoc_unknown, assoc_entities, assoc_namespaces) =
-            assoc_from_param_types(ast, sm, &param_types, keys, ns_cache, file_cache);
+            assoc_from_param_types(ast, sm, &param_types, keys, params, ns_cache, file_cache);
 
         let entry = by_file.entry(file).or_default().entry(key).or_insert_with(|| SignatureEntry {
             key,
@@ -142,19 +169,76 @@ fn collect_signatures(
         .collect()
 }
 
-type OpAssocEntry = (bool, Vec<Digest>, Vec<Vec<Vec<u8>>>, bool);
+fn holding_key(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+    is_hidden_friend: bool,
+) -> Option<Digest> {
+    if is_hidden_friend {
+        let e = keys.entity(d);
+        return unit_key(ast, sm, keys, file_cache, e);
+    }
+    match unit_holding(ast, keys, params, d) {
+        Holder::Unit(u) => unit_key(ast, sm, keys, file_cache, u),
+        Holder::Text | Holder::Outside => None,
+    }
+}
 
+/// Cached operand-tuple associated set for WA1: keyed by canonical operand `TypeId` tuple.
+struct CachedOpAssoc {
+    result: AssocSetResult,
+    entities: Vec<Digest>,
+    namespaces: Vec<Vec<Vec<u8>>>,
+    touches_from: bool,
+}
+
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
 fn collect_adl_uses(
     unit: &Unit<'_>,
     all_refs: &[DetailedRef],
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> BTreeMap<Vec<u8>, AdlUsesFact> {
     let mut by_file: BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>> = BTreeMap::new();
-    collect_adl_refs_and_ops(unit, all_refs, rule, keys, ns_cache, file_cache, &mut by_file);
-    collect_adl_specs(unit, rule, keys, ns_cache, file_cache, &mut by_file);
+    let mut walked_ops_lazy: Option<Vec<OperatorExpr>> = None;
+
+    let synth_k6_sites: HashSet<DeclId> = if k6_tu_refused(unit.ast()) {
+        synth_guide_explicit_sites(unit.ast()).into_iter().collect()
+    } else {
+        HashSet::new()
+    };
+
+    collect_adl_refs_and_ops(
+        unit,
+        all_refs,
+        rule,
+        keys,
+        params,
+        ns_cache,
+        file_cache,
+        &synth_k6_sites,
+        &mut walked_ops_lazy,
+        &mut by_file,
+    );
+    collect_adl_specs(
+        unit,
+        rule,
+        keys,
+        params,
+        ns_cache,
+        file_cache,
+        &mut walked_ops_lazy,
+        &mut by_file,
+    );
+    collect_k6_unknown_entries(unit, keys, params, file_cache, &mut by_file);
+
     by_file
         .into_iter()
         .filter_map(|(file, set)| {
@@ -167,39 +251,116 @@ fn collect_adl_uses(
         .collect()
 }
 
+/// Emits `assoc_unknown: true` entries for K6 `Unknown` sites (`synth_guide_explicit_sites`
+/// and `dependent_explicit_specializations`, WA1) in non-read-only files.
+fn collect_k6_unknown_entries(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    file_cache: &mut FileCache<'_>,
+    by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
+) {
+    let ast = unit.ast();
+    if !k6_tu_refused(ast) {
+        return;
+    }
+    let sm = unit.sm();
+    for d in synth_guide_explicit_sites(ast) {
+        record_k6_site(ast, sm, keys, params, file_cache, d, CAUSE_SYNTH_GUIDE_EXPLICIT, by_file);
+    }
+    for (d, _) in dependent_explicit_specializations(ast) {
+        record_k6_site(ast, sm, keys, params, file_cache, d, CAUSE_EXPLICIT_SPEC_NO_ROW, by_file);
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
+fn record_k6_site(
+    ast: &Ast,
+    sm: &SourceManager,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    file_cache: &mut FileCache<'_>,
+    d: DeclId,
+    cause: &'static str,
+    by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
+) {
+    let loc = ast.decls.get(d).loc();
+    let Some((file, class)) = file_cache.loc_file(sm, loc) else { return };
+    if class == FileClass::ReadOnly {
+        return;
+    }
+    let callee = holding_key(ast, sm, keys, params, file_cache, d, false).unwrap_or_else(|| {
+        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let off = sm.offset_of(exp).map_or(0, |(_, o)| u64::from(o));
+        let mut buf = Vec::with_capacity(cause.len() + file.len() + 16);
+        buf.extend_from_slice(cause.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(&file);
+        buf.extend_from_slice(&off.to_le_bytes());
+        content_digest(&buf)
+    });
+    by_file.entry(file).or_default().insert(AdlUseEntry {
+        callee,
+        callee_name: cause.to_owned(),
+        is_operator: true,
+        how: AdlUseHow::Adl,
+        op_spelling: "operator".to_owned(),
+        assoc_unknown: true,
+        assoc_entities: Vec::new(),
+        assoc_namespaces: Vec::new(),
+    });
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "single pass over written refs with targeted operand-type walk for relevant operators"
+)]
 fn collect_adl_refs_and_ops(
     unit: &Unit<'_>,
     all_refs: &[DetailedRef],
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+    synth_k6_sites: &HashSet<DeclId>,
+    walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
     by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
 ) {
     let ast = unit.ast();
     let sm = unit.sm();
-    // Memoise operator parameter-type associated sets per operator `DeclId` so we
-    // avoid walking all 150k+ read-only stdlib AST expressions in `operator_exprs`.
-    let mut op_assoc_cache: HashMap<(DeclId, bool), OpAssocEntry> = HashMap::new();
+
+    // First filter: collect ONLY non-member operator rows whose callee, shadow, or Kiln
+    // ADL set touches `--from` (or that lack a Kiln ADL set in a non-read-only file).
+    let mut op_candidates: Vec<&DetailedRef> = Vec::new();
+    let mut candidate_locs: HashSet<Loc> = HashSet::new();
+
     for r in all_refs {
         if r.role == Role::Operator {
-            record_operator_use(
-                unit,
-                r,
-                rule,
-                keys,
-                ns_cache,
-                file_cache,
-                (&mut op_assoc_cache, by_file),
-            );
+            if r.how == Lookup::Member {
+                continue;
+            }
+            let callee_under_from = ns_cache.under_from(ast, r.referent);
+            let shadow_under_from =
+                r.using_shadow.is_some_and(|sh| ns_cache.under_from(ast, sh.shadow));
+            let kiln_adl_touches =
+                r.adl.as_ref().is_some_and(|set| assoc_set_touches_from(ast, set, ns_cache));
+            let missing_adl_non_ro = r.adl.is_none()
+                && file_cache
+                    .loc_class(sm, r.name.lo)
+                    .is_some_and(|(_, c)| c != FileClass::ReadOnly);
+            if callee_under_from || shadow_under_from || kiln_adl_touches || missing_adl_non_ro {
+                candidate_locs.insert(r.name.lo);
+                op_candidates.push(r);
+            }
             continue;
         }
         let is_udl = r.role == Role::UdSuffix;
         if r.how != Lookup::Adl && !(is_udl && r.how != Lookup::Member) {
             continue;
         }
-        let callee_ent = namespace_scope_unit(ast, keys, r.referent);
-        let callee_under_from = ns_cache.under_from(ast, callee_ent);
+        let callee_under_from = ns_cache.under_from(ast, r.referent);
         let assoc_under_from =
             r.adl.as_ref().is_some_and(|set| assoc_set_touches_from(ast, set, ns_cache));
         if !callee_under_from && !assoc_under_from {
@@ -207,9 +368,10 @@ fn collect_adl_refs_and_ops(
         }
         let Some((file, _)) = file_cache.loc_file(sm, r.name.lo) else { continue };
         let (assoc_entities, assoc_namespaces, _) = match &r.adl {
-            Some(set) => encode_assoc_set(ast, sm, set, rule, keys, ns_cache, file_cache),
+            Some(set) => encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache),
             None => (Vec::new(), Vec::new(), false),
         };
+        let Some(callee_ent) = unit_holding_decl(ast, keys, params, r.referent) else { continue };
         let Some(callee_key) = unit_key(ast, sm, keys, file_cache, callee_ent) else { continue };
         let mut callee_name = slip_digest::display_name(ast, callee_ent);
         if callee_name.is_empty() {
@@ -234,66 +396,136 @@ fn collect_adl_refs_and_ops(
             assoc_namespaces,
         });
     }
+
+    if op_candidates.is_empty() {
+        return;
+    }
+
+    // WA1: index operand expressions for candidate operator locs in one linear pass over
+    // `ast.exprs` (only decoding expressions whose `loc` is in `candidate_locs`).
+    let mut expr_operands_by_loc: HashMap<Loc, Vec<(Option<DeclId>, Vec<ExprId>)>> = HashMap::new();
+    for raw_idx in 1..=ast.exprs.len() {
+        let Some(eid) = ExprId::try_new(u32::try_from(raw_idx).unwrap_or(0)) else { continue };
+        let node = ast.exprs.get(eid);
+        if !matches!(
+            node.kind(),
+            ExprKind::CXXOperatorCallExpr
+                | ExprKind::CXXRewrittenBinaryOperator
+                | ExprKind::CoawaitExpr
+        ) {
+            continue;
+        }
+        let loc = node.loc();
+        if !candidate_locs.contains(&loc) {
+            continue;
+        }
+        if let Some(pair) = operator_expr_operands(ast, eid) {
+            expr_operands_by_loc.entry(loc).or_default().push(pair);
+        }
+    }
+
+    // WA1: memoise associated sets by canonical operand `TypeId` tuple.
+    let mut op_assoc_cache: HashMap<Vec<TypeId>, CachedOpAssoc> = HashMap::new();
+
+    for r in op_candidates {
+        record_operator_use(
+            unit,
+            r,
+            rule,
+            keys,
+            params,
+            ns_cache,
+            file_cache,
+            &expr_operands_by_loc,
+            synth_k6_sites,
+            walked_ops_lazy,
+            &mut op_assoc_cache,
+            by_file,
+        );
+    }
 }
 
-type OpUseState<'a> = (
-    &'a mut HashMap<(DeclId, bool), OpAssocEntry>,
-    &'a mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
-);
-
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "operator associated set computed per expression from operand types and memoised by type tuple"
+)]
 fn record_operator_use(
     unit: &Unit<'_>,
     r: &DetailedRef,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-    (op_assoc_cache, by_file): OpUseState<'_>,
+    expr_operands_by_loc: &HashMap<Loc, Vec<(Option<DeclId>, Vec<ExprId>)>>,
+    synth_k6_sites: &HashSet<DeclId>,
+    walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
+    op_assoc_cache: &mut HashMap<Vec<TypeId>, CachedOpAssoc>,
+    by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
 ) {
-    if r.how == Lookup::Member {
-        return;
-    }
     let ast = unit.ast();
     let sm = unit.sm();
     let decl = r.referent;
     let callee_under_from = ns_cache.under_from(ast, decl);
     let shadow_under_from = r.using_shadow.is_some_and(|sh| ns_cache.under_from(ast, sh.shadow));
-    let (assoc_unknown, assoc_entities, assoc_namespaces, assoc_touches) = op_assoc_cache
-        .entry((decl, shadow_under_from))
-        .or_insert_with(|| {
-            let param_types: Vec<QualType> = ast
-                .decls
-                .function(decl)
-                .map(|f| {
-                    ast.lists
-                        .iter::<DeclId>(f.params)
-                        .filter_map(|p| ast.decls.get(p).ty())
-                        .collect()
-                })
-                .unwrap_or_default();
-            if param_types.is_empty() {
-                return (false, Vec::new(), Vec::new(), false);
+
+    // Match the operator expression's unconverted written operands.
+    let matched_operands: Option<&[ExprId]> = expr_operands_by_loc.get(&r.name.lo).and_then(|v| {
+        v.iter()
+            .find(|(callee_hint, _)| *callee_hint == Some(decl))
+            .or_else(|| v.first())
+            .map(|(_, ops)| ops.as_slice())
+    });
+
+    let (assoc_unknown, assoc_entities, assoc_namespaces, assoc_touches) =
+        if let Some(operands) = matched_operands {
+            // If any operand directly references a K6 CTAD variable, fail closed (`assoc_unknown`).
+            let k6_tainted = !synth_k6_sites.is_empty()
+                && operands.iter().any(|&op| expr_refs_k6_site(ast, op, synth_k6_sites));
+            if k6_tainted {
+                (true, Vec::new(), Vec::new(), true)
+            } else {
+                eval_operands_assoc(
+                    ast,
+                    sm,
+                    operands,
+                    r.adl.as_ref(),
+                    rule,
+                    keys,
+                    params,
+                    ns_cache,
+                    file_cache,
+                    op_assoc_cache,
+                )
             }
-            match associated_set_of_types(ast, &param_types) {
-                AssocSetResult::Known(set) => {
-                    let touches = assoc_set_touches_from(ast, &set, ns_cache);
-                    if !callee_under_from && !shadow_under_from && !touches {
-                        (false, Vec::new(), Vec::new(), false)
-                    } else {
-                        let (ents, nss, _) =
-                            encode_assoc_set(ast, sm, &set, rule, keys, ns_cache, file_cache);
+        } else {
+            // Fallback for forms whose AST node loc differs from `r.name.lo` (e.g. comma operator):
+            // compute lazily via `slip_kiln::written::operator_exprs`.
+            let ops = walked_ops_lazy.get_or_insert_with(|| operator_exprs(unit));
+            let matched = ops.iter().find(|op| {
+                op.spec.is_none()
+                    && op.op_range.lo == r.name.lo
+                    && matches!(op.callee, OperatorCallee::Function { decl: d, .. } if d == decl)
+            });
+            match matched {
+                Some(op) => match &op.assoc {
+                    AssocSetResult::Known(set) => {
+                        let (ents, nss, touches) =
+                            encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
                         (false, ents, nss, touches)
                     }
-                }
-                AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new(), false),
+                    AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new(), false),
+                },
+                None => (true, Vec::new(), Vec::new(), false),
             }
-        })
-        .clone();
+        };
+
     if !callee_under_from && !shadow_under_from && !assoc_touches {
         return;
     }
     let Some((file, _)) = file_cache.loc_file(sm, r.name.lo) else { return };
-    let callee_ent = namespace_scope_unit(ast, keys, decl);
+    let Some(callee_ent) = unit_holding_decl(ast, keys, params, decl) else { return };
     let Some(callee_key) = unit_key(ast, sm, keys, file_cache, callee_ent) else { return };
     let mut callee_name = slip_digest::display_name(ast, callee_ent);
     if callee_name.is_empty() {
@@ -316,25 +548,107 @@ fn record_operator_use(
     });
 }
 
+/// Evaluates an operator expression's associated set from its canonical operand types,
+/// memoised by the tuple of canonical operand `TypeId`s, and cross-checks against Kiln's
+/// KM1 `r.adl` set (WA1).
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
+fn eval_operands_assoc(
+    ast: &Ast,
+    sm: &SourceManager,
+    operands: &[ExprId],
+    kiln_adl: Option<&AssocSet>,
+    rule: &MigrateRule,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    op_assoc_cache: &mut HashMap<Vec<TypeId>, CachedOpAssoc>,
+) -> (bool, Vec<Digest>, Vec<Vec<Vec<u8>>>, bool) {
+    let Ok(op_types) = collect_operand_types(ast, operands) else {
+        return (true, Vec::new(), Vec::new(), false);
+    };
+    if op_types.is_empty() {
+        return (true, Vec::new(), Vec::new(), false);
+    }
+    let mut key_tuple: Vec<TypeId> = Vec::with_capacity(op_types.len());
+    for &t in &op_types {
+        let canon = ast.types.canonical(t);
+        let flags = ast.types.qflags(canon);
+        if flags.intersects(
+            TypeFlags::DEPENDENT
+                | TypeFlags::CONTAINS_ERROR
+                | TypeFlags::UNDEDUCED
+                | TypeFlags::UNEXPANDED_PACK,
+        ) {
+            return (true, Vec::new(), Vec::new(), false);
+        }
+        key_tuple.push(canon.ty());
+    }
+
+    let cached = op_assoc_cache.entry(key_tuple).or_insert_with(|| {
+        let result = associated_set_of_types(ast, &op_types);
+        match &result {
+            AssocSetResult::Known(set) => {
+                let (entities, namespaces, touches_from) =
+                    encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
+                CachedOpAssoc { result, entities, namespaces, touches_from }
+            }
+            AssocSetResult::Unknown(_) => CachedOpAssoc {
+                result,
+                entities: Vec::new(),
+                namespaces: Vec::new(),
+                touches_from: false,
+            },
+        }
+    });
+
+    match (&cached.result, kiln_adl) {
+        (AssocSetResult::Known(walk_set), Some(kset)) if kset.same_elements(walk_set) => {
+            (false, cached.entities.clone(), cached.namespaces.clone(), cached.touches_from)
+        }
+        // Fail closed on walk `Unknown`, missing Kiln set (`NoKilnSet`), or
+        // Kiln/walk disagreement (e.g. Kiln WP-3730), matching `operator_exprs`.
+        _ => (true, Vec::new(), Vec::new(), false),
+    }
+}
+
+fn expr_refs_k6_site(ast: &Ast, e: ExprId, k6_sites: &HashSet<DeclId>) -> bool {
+    let n = ast.exprs.get(e);
+    if n.kind() == ExprKind::DeclRefExpr
+        && let Some(d) = DeclId::try_new(n.a())
+        && k6_sites.contains(&d)
+    {
+        return true;
+    }
+    false
+}
+
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
 fn collect_adl_specs(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+    walked_ops_lazy: &mut Option<Vec<OperatorExpr>>,
     by_file: &mut BTreeMap<Vec<u8>, BTreeSet<AdlUseEntry>>,
 ) {
     let ast = unit.ast();
     let sm = unit.sm();
     // Per-specialisation rows (including read-only templates instantiated with owned types).
-    // Iterate `ast.written_refs.specs()` directly (skipping non-ADL rows before any allocation).
     for (_, inst) in ast.written_refs.specs() {
-        if inst.how != Lookup::Adl {
-            continue;
-        }
         let Some(raw_callee) = inst.entity else { continue };
         let e = ast.written_refs.get(inst.entry);
         if e.entity.is_some() {
+            continue;
+        }
+        let is_op_role = e.role == Role::Operator;
+        if is_op_role {
+            if inst.how == Lookup::Member {
+                continue;
+            }
+        } else if inst.how != Lookup::Adl {
             continue;
         }
         let callee_under_from = ns_cache.under_from(ast, raw_callee);
@@ -344,31 +658,72 @@ fn collect_adl_specs(
                 || kset.classes().iter().any(|&c| ns_cache.under_from(ast, c))
                 || kset.enums().iter().any(|&en| ns_cache.under_from(ast, en))
         });
-        if !callee_under_from && !assoc_under_from {
+        let missing_op_adl = is_op_role
+            && kset_opt.is_none()
+            && file_cache.loc_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly);
+        if !callee_under_from && !assoc_under_from && !missing_op_adl {
             continue;
         }
         let Some((file, _)) = file_cache.loc_file(sm, e.range.lo) else { continue };
-        let callee_ent = namespace_scope_unit(ast, keys, raw_callee);
-        let (assoc_entities, assoc_namespaces, _) = match kset_opt {
-            Some(kset) => {
-                let set = AssocSet {
-                    namespaces: kset.namespaces().to_vec(),
-                    classes: kset.classes().to_vec(),
-                    enums: kset.enums().to_vec(),
-                };
-                encode_assoc_set(ast, sm, &set, rule, keys, ns_cache, file_cache)
-            }
-            None => (Vec::new(), Vec::new(), false),
-        };
+        let Some(callee_ent) = unit_holding_decl(ast, keys, params, raw_callee) else { continue };
         let Some(callee_key) = unit_key(ast, sm, keys, file_cache, callee_ent) else {
             continue;
         };
+
+        let (assoc_unknown, assoc_entities, assoc_namespaces) = if is_op_role {
+            let ops = walked_ops_lazy.get_or_insert_with(|| operator_exprs(unit));
+            let matched = ops.iter().find(|op| {
+                op.spec.is_some()
+                    && op.op_range.lo == e.range.lo
+                    && matches!(op.callee, OperatorCallee::Function { decl, .. } if decl == raw_callee)
+            });
+            match matched {
+                Some(op) => match &op.assoc {
+                    AssocSetResult::Known(set) => {
+                        let (ents, nss, _) =
+                            encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
+                        (false, ents, nss)
+                    }
+                    AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new()),
+                },
+                None => match kset_opt {
+                    Some(kset) => {
+                        let set = AssocSet {
+                            namespaces: kset.namespaces().to_vec(),
+                            classes: kset.classes().to_vec(),
+                            enums: kset.enums().to_vec(),
+                        };
+                        let (ents, nss, _) = encode_assoc_set(
+                            ast, sm, &set, rule, keys, params, ns_cache, file_cache,
+                        );
+                        (false, ents, nss)
+                    }
+                    None => (true, Vec::new(), Vec::new()),
+                },
+            }
+        } else {
+            match kset_opt {
+                Some(kset) => {
+                    let set = AssocSet {
+                        namespaces: kset.namespaces().to_vec(),
+                        classes: kset.classes().to_vec(),
+                        enums: kset.enums().to_vec(),
+                    };
+                    let (ents, nss, _) =
+                        encode_assoc_set(ast, sm, &set, rule, keys, params, ns_cache, file_cache);
+                    (false, ents, nss)
+                }
+                None => (false, Vec::new(), Vec::new()),
+            }
+        };
+
         let mut callee_name = slip_digest::display_name(ast, callee_ent);
         if callee_name.is_empty() {
             callee_name = format!("{callee_key}");
         }
         let raw_name = ast.decls.get(raw_callee).name();
-        let is_operator = raw_name.as_operator().is_some()
+        let is_operator = is_op_role
+            || raw_name.as_operator().is_some()
             || matches!(ast.names.view(raw_name), DeclNameView::LiteralOperator(_));
         let op_spelling = if is_operator {
             let mut s = String::new();
@@ -381,9 +736,9 @@ fn collect_adl_specs(
             callee: callee_key,
             callee_name,
             is_operator,
-            how: AdlUseHow::Adl,
+            how: map_lookup(inst.how),
             op_spelling,
-            assoc_unknown: false,
+            assoc_unknown,
             assoc_entities,
             assoc_namespaces,
         });
@@ -398,11 +753,20 @@ fn map_lookup(how: Lookup) -> AdlUseHow {
     }
 }
 
+/// Computes the signature associated set of a function or function template pattern's
+/// parameter types (MF1, `09` §4 S4(a)):
+/// - non-dependent parameter types use `associated_set_of_types`; `Unknown` sets
+///   `assoc_unknown = true` (U1–U7 only);
+/// - dependent parameter types (`T`, `const T&`, `W<T>`, `typename T::type`, …)
+///   never set `assoc_unknown` for being dependent: a bare dependent type contributes
+///   nothing, while a dependent class template specialization `W<T>` contributes its
+///   non-dependent template `W` and any non-dependent template arguments.
 fn assoc_from_param_types(
     ast: &Ast,
     sm: &SourceManager,
     param_types: &[QualType],
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (bool, Vec<Digest>, Vec<Vec<Vec<u8>>>) {
@@ -413,24 +777,303 @@ fn assoc_from_param_types(
     let mut ent_keys: BTreeSet<Digest> = BTreeSet::new();
     let mut ns_paths: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
     for &ty in param_types {
-        match associated_set_of_types(ast, &[ty]) {
-            AssocSetResult::Known(set) => {
-                collect_assoc_items(
-                    ast,
-                    sm,
-                    &set,
-                    keys,
-                    ns_cache,
-                    file_cache,
-                    (&mut ent_keys, &mut ns_paths),
-                );
-            }
-            AssocSetResult::Unknown(_) => {
-                unknown = true;
-            }
-        }
+        expand_sig_type(
+            ast,
+            sm,
+            ty,
+            0,
+            keys,
+            params,
+            ns_cache,
+            file_cache,
+            &mut unknown,
+            (&mut ent_keys, &mut ns_paths),
+        );
     }
     (unknown, ent_keys.into_iter().collect(), ns_paths.into_iter().collect())
+}
+
+#[allow(clippy::too_many_arguments, reason = "recursive signature-type walk with shared caches")]
+fn expand_sig_type(
+    ast: &Ast,
+    sm: &SourceManager,
+    ty: QualType,
+    depth: u32,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    unknown: &mut bool,
+    out: AssocOut<'_>,
+) {
+    if depth > 64 {
+        *unknown = true;
+        return;
+    }
+    let canon = ast.types.canonical(ty);
+    let flags = ast.types.qflags(canon);
+    if flags.contains(TypeFlags::CONTAINS_ERROR) {
+        *unknown = true;
+        return;
+    }
+    // Non-dependent types: use the full associated-set walk; any Unknown is U1–U7.
+    if !flags.intersects(TypeFlags::DEPENDENT | TypeFlags::UNEXPANDED_PACK) {
+        match associated_set_of_types(ast, &[ty]) {
+            AssocSetResult::Known(set) => {
+                collect_assoc_items(ast, sm, &set, keys, params, ns_cache, file_cache, out);
+            }
+            AssocSetResult::Unknown(_) => {
+                *unknown = true;
+            }
+        }
+        return;
+    }
+    // Dependent types (inside a template pattern): dependent leaves contribute nothing
+    // (`09` §4 S4, MF1), while non-dependent structure around them (e.g. `W` in `W<T>`)
+    // contributes its associated entities.
+    match ast.types.view(canon.ty()) {
+        TypeView::Pointer(inner)
+        | TypeView::LValueRef(inner)
+        | TypeView::RValueRef(inner)
+        | TypeView::IncompleteArray(inner)
+        | TypeView::VariableArray { elem: inner, .. }
+        | TypeView::Atomic(inner)
+        | TypeView::Complex(inner)
+        | TypeView::Vector { elem: inner, .. }
+        | TypeView::ExtQual { base: inner, .. }
+        | TypeView::DependentSizedArray { elem: inner, .. }
+        | TypeView::DependentVector { elem: inner, .. }
+        | TypeView::DependentAddrSpace { pointee: inner, .. }
+        | TypeView::PackExpansion { pattern: inner, .. } => {
+            expand_sig_type(ast, sm, inner, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+        }
+        TypeView::ConstantArray(a) => {
+            expand_sig_type(ast, sm, a.elem, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+        }
+        TypeView::Function(proto) => {
+            let fn_params: Vec<QualType> = ast.types.params(&proto).to_vec();
+            for p in fn_params {
+                expand_sig_type(
+                    ast,
+                    sm,
+                    p,
+                    depth + 1,
+                    keys,
+                    params,
+                    ns_cache,
+                    file_cache,
+                    unknown,
+                    (out.0, out.1),
+                );
+            }
+            expand_sig_type(
+                ast,
+                sm,
+                proto.ret(),
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                unknown,
+                out,
+            );
+        }
+        TypeView::MemberPointer { pointee, class } => {
+            expand_sig_type(
+                ast,
+                sm,
+                QualType::from(class),
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                unknown,
+                (out.0, out.1),
+            );
+            expand_sig_type(ast, sm, pointee, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+        }
+        TypeView::TemplateSpecialization { name, args, .. } => {
+            add_template_name_assoc(ast, sm, name, depth + 1, keys, params, ns_cache, file_cache, (out.0, out.1));
+            expand_sig_args(ast, sm, args, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+        }
+        TypeView::Invalid => {
+            *unknown = true;
+        }
+        // Dependent leaves (`T`, `typename T::type`, `decltype(...)`, `auto`, etc.):
+        // contribute nothing to the template's signature set (MF1).
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "recursive template-arg walk with shared caches")]
+fn expand_sig_args(
+    ast: &Ast,
+    sm: &SourceManager,
+    list: ArgListId,
+    depth: u32,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    unknown: &mut bool,
+    out: AssocOut<'_>,
+) {
+    if depth > 64 {
+        *unknown = true;
+        return;
+    }
+    let canon = ast.types.canonical_args(list);
+    for a in ast.types.args(canon) {
+        match a.view() {
+            ArgView::Type(t) => {
+                expand_sig_type(
+                    ast,
+                    sm,
+                    t,
+                    depth + 1,
+                    keys,
+                    params,
+                    ns_cache,
+                    file_cache,
+                    unknown,
+                    (out.0, out.1),
+                );
+            }
+            ArgView::Pack(p) => {
+                expand_sig_args(
+                    ast,
+                    sm,
+                    p,
+                    depth + 1,
+                    keys,
+                    params,
+                    ns_cache,
+                    file_cache,
+                    unknown,
+                    (out.0, out.1),
+                );
+            }
+            ArgView::Template(tn) => {
+                add_template_name_assoc(
+                    ast,
+                    sm,
+                    tn,
+                    depth + 1,
+                    keys,
+                    params,
+                    ns_cache,
+                    file_cache,
+                    (out.0, out.1),
+                );
+            }
+            ArgView::Value { .. }
+            | ArgView::Expr { .. }
+            | ArgView::Profile(_)
+            | ArgView::TemplateExpansion { .. }
+            | ArgView::Null => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "template name associated entity/namespace extraction")]
+fn add_template_name_assoc(
+    ast: &Ast,
+    sm: &SourceManager,
+    name: TemplateNameId,
+    depth: u32,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    (ent_keys, ns_paths): AssocOut<'_>,
+) {
+    if depth > 64 {
+        return;
+    }
+    match ast.types.template_name_view(name) {
+        TemplateName::Template(d) => {
+            if matches!(ast.decls.get(d).kind(), DeclKind::TemplateTemplateParm) {
+                return;
+            }
+            if let Some(u) = unit_holding_decl(ast, keys, params, d)
+                && let Some(k) = unit_key(ast, sm, keys, file_cache, u)
+            {
+                ent_keys.insert(k);
+            }
+            add_enclosing_ns_with_inlines(ast, d, ns_cache, ns_paths);
+        }
+        TemplateName::Qualified { underlying, .. } => {
+            add_template_name_assoc(
+                ast,
+                sm,
+                underlying,
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                (ent_keys, ns_paths),
+            );
+        }
+        _ => {}
+    }
+}
+
+fn add_enclosing_ns_with_inlines(
+    ast: &Ast,
+    d: DeclId,
+    ns_cache: &mut NsCache<'_>,
+    ns_paths: &mut BTreeSet<Vec<Vec<u8>>>,
+) {
+    let mut cur = ast.decls.get(d).ctx();
+    let mut ns_decl = None;
+    for _ in 0..64 {
+        let Some(c) = cur else { break };
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace => {
+                ns_decl = Some(ast.primary_context(c));
+                break;
+            }
+            DeclKind::TranslationUnit => break,
+            _ => cur = ast.decls.get(c).ctx(),
+        }
+    }
+    let Some(start_ns) = ns_decl else { return };
+    let mut visited = HashSet::new();
+    let mut stack = vec![start_ns];
+    while let Some(ns) = stack.pop() {
+        let ns = ast.primary_context(ns);
+        if !visited.insert(ns) || ast.decls.get(ns).kind() != DeclKind::Namespace {
+            continue;
+        }
+        let p = ns_cache.canonical_path(ast, ns).unwrap_or_else(|| ns_cache.path_with_anon(ast, ns));
+        if !p.is_empty() {
+            ns_paths.insert(p);
+        }
+        if ast.decls.namespace(ast.first(ns)).is_some_and(NamespaceData::is_inline)
+            && let Some(parent) = ast.decls.get(ns).ctx()
+            && ast.decls.get(parent).kind() == DeclKind::Namespace
+        {
+            stack.push(parent);
+        }
+        for &child in ast.lookup.inline_children(ns) {
+            stack.push(child);
+        }
+    }
+}
+
+fn unit_holding_decl(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    d: DeclId,
+) -> Option<DeclId> {
+    match unit_holding(ast, keys, params, d) {
+        Holder::Unit(u) => Some(u),
+        Holder::Text | Holder::Outside => None,
+    }
 }
 
 fn assoc_set_touches_from(ast: &Ast, set: &AssocSet, ns_cache: &mut NsCache<'_>) -> bool {
@@ -439,12 +1082,14 @@ fn assoc_set_touches_from(ast: &Ast, set: &AssocSet, ns_cache: &mut NsCache<'_>)
         || set.enums.iter().any(|&e| ns_cache.under_from(ast, e))
 }
 
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
 fn encode_assoc_set(
     ast: &Ast,
     sm: &SourceManager,
     set: &AssocSet,
     rule: &MigrateRule,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> (Vec<Digest>, Vec<Vec<Vec<u8>>>, bool) {
@@ -452,21 +1097,23 @@ fn encode_assoc_set(
     let mut ns_paths: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
     let mut any_under_from = false;
     for &c in &set.classes {
-        let u = namespace_scope_unit(ast, keys, c);
-        if ns_cache.under_from(ast, u) {
-            any_under_from = true;
-        }
-        if let Some(k) = unit_key(ast, sm, keys, file_cache, u) {
-            ent_keys.insert(k);
+        if let Some(u) = unit_holding_decl(ast, keys, params, c) {
+            if ns_cache.under_from(ast, u) {
+                any_under_from = true;
+            }
+            if let Some(k) = unit_key(ast, sm, keys, file_cache, u) {
+                ent_keys.insert(k);
+            }
         }
     }
     for &e in &set.enums {
-        let u = namespace_scope_unit(ast, keys, e);
-        if ns_cache.under_from(ast, u) {
-            any_under_from = true;
-        }
-        if let Some(k) = unit_key(ast, sm, keys, file_cache, u) {
-            ent_keys.insert(k);
+        if let Some(u) = unit_holding_decl(ast, keys, params, e) {
+            if ns_cache.under_from(ast, u) {
+                any_under_from = true;
+            }
+            if let Some(k) = unit_key(ast, sm, keys, file_cache, u) {
+                ent_keys.insert(k);
+            }
         }
     }
     for &ns in &set.namespaces {
@@ -487,24 +1134,28 @@ fn encode_assoc_set(
 
 type AssocOut<'a> = (&'a mut BTreeSet<Digest>, &'a mut BTreeSet<Vec<Vec<u8>>>);
 
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
 fn collect_assoc_items(
     ast: &Ast,
     sm: &SourceManager,
     set: &AssocSet,
     keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
     (ent_keys, ns_paths): AssocOut<'_>,
 ) {
     for &c in &set.classes {
-        let u = namespace_scope_unit(ast, keys, c);
-        if let Some(k) = unit_key(ast, sm, keys, file_cache, u) {
+        if let Some(u) = unit_holding_decl(ast, keys, params, c)
+            && let Some(k) = unit_key(ast, sm, keys, file_cache, u)
+        {
             ent_keys.insert(k);
         }
     }
     for &e in &set.enums {
-        let u = namespace_scope_unit(ast, keys, e);
-        if let Some(k) = unit_key(ast, sm, keys, file_cache, u) {
+        if let Some(u) = unit_holding_decl(ast, keys, params, e)
+            && let Some(k) = unit_key(ast, sm, keys, file_cache, u)
+        {
             ent_keys.insert(k);
         }
     }

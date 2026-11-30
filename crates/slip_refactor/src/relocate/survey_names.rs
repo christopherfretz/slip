@@ -26,7 +26,9 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
+use super::defined::is_var_definition;
+use super::keyless::{Holder, unit_holding};
+use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key};
 
 pub(super) struct NamesSurveyOutput {
     pub names: BTreeMap<Vec<u8>, NamesFact>,
@@ -76,6 +78,7 @@ pub(super) fn collect(
 ) -> NamesSurveyOutput {
     let ast = unit.ast();
     let sm = unit.sm();
+    let mut params: Option<HashMap<DeclId, DeclId>> = None;
 
     let from_root = &rule.from[0];
     let to_root = &rule.to[0];
@@ -140,9 +143,7 @@ pub(super) fn collect(
             {
                 scopes_using_to.insert(ast.primary_context(ctx));
             }
-            if let Some(ctx) = node.ctx()
-                && ast.decls.get(ctx).kind() == DeclKind::Namespace
-            {
+            if let Some(ctx) = immediate_namespace(ast, node.ctx()) {
                 let parent_primary = ast.primary_context(ctx);
                 if let Some((file, _)) = file_cache.loc_file(sm, node.loc()) {
                     udir_edges.entry(parent_primary).or_default().push((target_primary, file));
@@ -150,12 +151,16 @@ pub(super) fn collect(
             }
         }
 
-        // Shadow declarations: non-global scope declaring `from_root` or `to_root`.
-        if let Some(parent_ctx) = node.ctx()
+        // Shadow declarations: non-global scope declaring `from_root` or `to_root`
+        // (walking through transparent `LinkageSpec`/`Export` blocks, WA2 bug class).
+        if let Some(parent_ctx) = transparent_enclosing_scope(ast, node.ctx())
             && ast.decls.get(parent_ctx).kind() != DeclKind::TranslationUnit
             && !matches!(
                 kind,
-                DeclKind::UsingDirective | DeclKind::LinkageSpec | DeclKind::AccessSpec
+                DeclKind::UsingDirective
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+                    | DeclKind::AccessSpec
             )
             && let DeclNameView::Identifier(sym) = ast.names.view(node.name())
         {
@@ -180,6 +185,7 @@ pub(super) fn collect(
                 | DeclKind::StaticAssert
                 | DeclKind::UsingDirective
                 | DeclKind::LinkageSpec
+                | DeclKind::Export
         ) && !matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _)))
             && ns_cache.under_from(ast, d)
             && let Some((file, _)) = file_cache.loc_file(sm, node.loc())
@@ -187,17 +193,18 @@ pub(super) fn collect(
             let is_hidden_friend = node.misc().friend() == FriendKind::Undeclared
                 && ast.decls.lexical_ctx(d).is_some_and(|c| ast.decls.record(c).is_some());
             let e = keys.entity(d);
-            let unit_ent = if is_hidden_friend {
-                ast.decls.lexical_ctx(d).map_or_else(
-                    || namespace_scope_unit(ast, keys, d),
-                    |c| namespace_scope_unit(ast, keys, c),
-                )
+            let unit_target = if is_hidden_friend {
+                ast.decls.lexical_ctx(d).unwrap_or(d)
             } else {
-                namespace_scope_unit(ast, keys, d)
+                d
+            };
+            let unit_k_opt = match unit_holding(ast, keys, &mut params, unit_target) {
+                Holder::Unit(u) => unit_key(ast, sm, keys, file_cache, u),
+                Holder::Text | Holder::Outside => None,
             };
             if let Ok(key_obj) = keys.key(e)
                 && key_obj.kind != KeyKind::Namespace
-                && let Some(unit_k) = unit_key(ast, sm, keys, file_cache, unit_ent)
+                && let Some(unit_k) = unit_k_opt
                 && let Some(ident) = decl_ident_bytes(ast, d)
             {
                 let key_id = key_obj.id();
@@ -327,23 +334,21 @@ pub(super) fn collect(
         if class == FileClass::ReadOnly {
             if ast.decls.get(r.referent).kind() != DeclKind::Namespace
                 && ns_cache.under_from(ast, r.referent)
+                && let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, r.referent)
+                && ns_cache.under_from(ast, ref_unit)
+                && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
+                && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
             {
-                let ref_unit = namespace_scope_unit(ast, keys, r.referent);
-                if ns_cache.under_from(ast, ref_unit)
-                    && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
-                    && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
-                {
-                    let (line, col) = loc_line_col(sm, r.name.lo);
-                    let mut name = slip_digest::display_name(ast, ref_unit);
-                    if name.is_empty() {
-                        name = format!("{key}");
-                    }
-                    ro_refs_by_file
-                        .entry(file)
-                        .or_default()
-                        .entry((key, line, col))
-                        .or_insert(ReadOnlyRefEntry { key, name, line, col });
+                let (line, col) = loc_line_col(sm, r.name.lo);
+                let mut name = slip_digest::display_name(ast, ref_unit);
+                if name.is_empty() {
+                    name = format!("{key}");
                 }
+                ro_refs_by_file
+                    .entry(file)
+                    .or_default()
+                    .entry((key, line, col))
+                    .or_insert(ReadOnlyRefEntry { key, name, line, col });
             }
 
             // R11 `dest_chain_writes` in a read-only file: only when the enclosing
@@ -386,13 +391,11 @@ pub(super) fn collect(
             }
             if ast.decls.get(r.referent).kind() != DeclKind::Namespace
                 && ns_cache.under_from(ast, r.referent)
+                && let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, r.referent)
+                && ns_cache.under_from(ast, ref_unit)
+                && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
             {
-                let ref_unit = namespace_scope_unit(ast, keys, r.referent);
-                if ns_cache.under_from(ast, ref_unit)
-                    && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
-                {
-                    g.referenced_keys.insert(key);
-                }
+                g.referenced_keys.insert(key);
             }
         }
 
@@ -476,8 +479,8 @@ pub(super) fn collect(
         if class != FileClass::ReadOnly {
             continue;
         }
-        let ref_unit = namespace_scope_unit(ast, keys, raw_ent);
-        if ns_cache.under_from(ast, ref_unit)
+        if let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, raw_ent)
+            && ns_cache.under_from(ast, ref_unit)
             && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
             && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
         {
@@ -672,13 +675,29 @@ fn decl_ident_bytes(ast: &Ast, d: DeclId) -> Option<Vec<u8>> {
     if b.is_empty() || b.contains(&0) { None } else { Some(b) }
 }
 
+fn transparent_enclosing_scope(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
+    let mut cur = start;
+    for _ in 0..32 {
+        let c = cur?;
+        match ast.decls.get(c).kind() {
+            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
+            _ => return Some(c),
+        }
+    }
+    None
+}
+
 fn is_decl_defined(ast: &Ast, d: DeclId, e: DeclId) -> bool {
-    if ast.definition(e).is_some() || ast.definition(d).is_some() {
+    if ast.definition(e).is_some()
+        || ast.definition(d).is_some()
+        || is_var_definition(ast, d)
+        || is_var_definition(ast, e)
+    {
         return true;
     }
     if let Some(info) = ast.template_info(e)
         && let Some(pat) = info.pattern
-        && ast.definition(pat).is_some()
+        && (ast.definition(pat).is_some() || is_var_definition(ast, pat))
     {
         return true;
     }

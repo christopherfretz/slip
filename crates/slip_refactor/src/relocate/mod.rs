@@ -225,8 +225,7 @@ fn collect_survey_rows(
         if has_using_to {
             return true;
         }
-        if e.how == slip_kiln::written::Lookup::Adl
-            && let Some(kset) = ast.written_refs.adl_set(id)
+        if let Some(kset) = ast.written_refs.adl_set(id)
             && (kset.namespaces().iter().any(|&ns| ns_cache.under_from(ast, ns))
                 || kset.classes().iter().any(|&c| ns_cache.under_from(ast, c))
                 || kset.enums().iter().any(|&en| ns_cache.under_from(ast, en)))
