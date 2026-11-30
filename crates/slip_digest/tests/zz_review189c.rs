@@ -1458,3 +1458,20 @@ fn zz_c_q2_dest_dependency_gains_mover() {
         &["acme::g"],
     );
 }
+
+#[test]
+fn zz_c_q1_lambda_dest_gains_mover() {
+    // D1 with a namespace-scope generic lambda in the read-only destination dependency.
+    let dep = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\nnamespace acme { inline auto lam = [](auto t) { return f(t); }; }\n";
+    let own_pre = "#pragma once\ninline int f(long);\nnamespace legacy { inline int f(int) { return 1; } }\n";
+    let own_post = "#pragma once\ninline int f(long);\nnamespace acme { inline int f(int) { return 1; } }\n";
+    let m = "#include \"own.h\"\n#include \"dep.h\"\nint in_run() { return acme::lam(adl::S{}); }\n";
+    gpair(
+        "L1 ro destination lambda gains mover",
+        &[("own.h", own_pre), ("dep.h", dep), ("main.cpp", m)],
+        &[("own.h", own_post), ("dep.h", dep), ("main.cpp", m)],
+        &["dep.h"],
+        vec![ns_rule("acme", "legacy")],
+        &[],
+    );
+}
