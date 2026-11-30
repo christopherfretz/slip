@@ -211,7 +211,9 @@ pub(crate) struct WrittenPart {
 pub(crate) struct WrittenCold {
     pub cause: Option<Cause>,
     pub denotes: Option<String>,
-    pub relaxed: Option<crate::relax::RelaxedDraft>,
+    /// Relaxed digest draft, or pending G-pat record, when `Relax` is on
+    /// and at least one site fired (`relax.rs`, WP-187, WP-189).
+    pub relaxed: Option<crate::relax::UnitRelaxOut>,
     pub alternates: Vec<(Digest, Digest)>,
 }
 
@@ -308,7 +310,7 @@ impl Written {
     }
 
     #[inline]
-    pub(crate) fn relaxed(&self) -> Option<&crate::relax::RelaxedDraft> {
+    pub(crate) fn relaxed(&self) -> Option<&crate::relax::UnitRelaxOut> {
         self.cold.as_deref().and_then(|c| c.relaxed.as_ref())
     }
 
@@ -329,7 +331,7 @@ impl Written {
 
     pub(crate) fn make_cold(
         cause: Option<Cause>,
-        relaxed: Option<crate::relax::RelaxedDraft>,
+        relaxed: Option<crate::relax::UnitRelaxOut>,
     ) -> Option<Box<WrittenCold>> {
         if cause.is_none() && relaxed.is_none() {
             None
