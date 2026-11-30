@@ -1940,8 +1940,8 @@ fn survey_section_9_lists_unknown_operator_rows() {
         let fx =
             SurveyFixture::build(&format!("wp192-fr3-s9-{tag}"), files, &[("a.cpp", &[])], false);
         let uses = fx.adl_uses(0, "a.cpp").uses;
-        let ops: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator<").collect();
-        assert!(!ops.is_empty(), "{tag}: kind 17 has the operator< rows: {uses:#?}");
+        let lt_rows: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator<").collect();
+        assert!(!lt_rows.is_empty(), "{tag}: kind 17 has the operator< rows: {uses:#?}");
 
         let census = collect_census(&fx.shards, None).unwrap();
         let handle = SurveyHandle::new();
@@ -1954,7 +1954,7 @@ fn survey_section_9_lists_unknown_operator_rows() {
         let s9 = &report.operator_bridges;
         let text = report.render_text();
         if tag == "pack" {
-            assert!(ops.iter().any(|u| u.assoc_unknown), "pack: an unknown row: {ops:#?}");
+            assert!(lt_rows.iter().any(|u| u.assoc_unknown), "pack: an unknown row: {lt_rows:#?}");
             assert_eq!(s9.unknown.len(), 1, "pack: {s9:#?}");
             assert_eq!(s9.unknown[0].operator, "operator<");
             assert_eq!(s9.unknown[0].file, "a.cpp");
@@ -1970,7 +1970,10 @@ fn survey_section_9_lists_unknown_operator_rows() {
                 "pack: section 9 JSON:\n{json}"
             );
         } else {
-            assert!(ops.iter().all(|u| !u.assoc_unknown), "known: every set known: {ops:#?}");
+            assert!(
+                lt_rows.iter().all(|u| !u.assoc_unknown),
+                "known: every set known: {lt_rows:#?}"
+            );
             assert!(s9.unknown.is_empty(), "known: {s9:#?}");
             assert!(!text.contains("set unknown, check by hand"), "known:\n{text}");
             let enums: Vec<&str> = s9.enums.iter().map(|e| e.enum_name.as_str()).collect();
