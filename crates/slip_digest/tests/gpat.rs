@@ -472,6 +472,7 @@ fn fold_results(
         instances: vec![],
         unresolved_reasons: vec![],
         insertions: slip_model::editset::SetInsertions::default(),
+        pins: Vec::new(),
     };
     let set_id = content_id(&set.to_bytes()).expect("set id");
     let overlay = Overlay {
@@ -573,6 +574,7 @@ fn fold_results(
             consulted: None,
             owned_lists: None,
             ownership_pending: None,
+            pins: None,
             cmdline_skipped: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
