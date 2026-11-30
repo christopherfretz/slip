@@ -593,3 +593,42 @@ fn zz_q3_caps_and_order() {
     assert!(!ja.contains("c16.h"), "17th cutter expected dropped: {ja}");
     assert!(ja.contains("\"entered_more\":true"), "{ja}");
 }
+
+/// Q2: an observer that mismatches for a reason unrelated to any cut (a
+/// real semantic edit in the main file) still gets the note advising
+/// `--rebuilt` for a read-only file whose cut touched nothing that differs.
+#[test]
+fn zz_q2_unrelated_mismatch_gets_the_note() {
+    let unrel = "#pragma once\nint unrelated_fn();\n";
+    let dep = "#include \"unrel.h\"\n";
+    let main_pre = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return old::f() + unrelated_fn(); }\n";
+    let main_post = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return fresh::f() + 1 + unrelated_fn(); }\n";
+    let pre = [("s/lib.h", LIBP), ("s/unrel.h", unrel), ("s/main.cpp", main_pre), ("opt/dep.h", dep)];
+    let post = [("s/lib.h", LIBQ), ("s/main.cpp", main_post)];
+    let t = Tree::new("zz-unrelated", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &[]), &Form::SubjectRoot, &[("s/main.cpp", OPT, "b")]);
+    eprintln!("UNREL {:?}\n{:?}", ran.kinds, notes(&ran));
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch);
+    let n = notes(&ran);
+    assert_eq!(n.len(), 1, "{}", ran.text);
+    assert!(n[0].contains(&format!("includer {} ", t.path("opt/dep.h").display())), "{}", n[0]);
+    assert!(n[0].contains("pass --rebuilt"), "{}", n[0]);
+    assert!(!n[0].contains("only if no binary outside this run"), "{}", n[0]);
+}
+
+/// Q1: a verified observer with a read-only cut leaves the RUN verified
+/// (kills the mutant where the fold touches `all_good`).
+#[test]
+fn zz_q1_cut_on_verified_observer_keeps_run_verified() {
+    let unrel = "#pragma once\nint unrelated_fn();\n";
+    let dep = "#include \"unrel.h\"\n";
+    let main_pre = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return old::f() + unrelated_fn(); }\n";
+    let main_post = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return fresh::f() + unrelated_fn(); }\n";
+    let pre = [("s/lib.h", LIBP), ("s/unrel.h", unrel), ("s/main.cpp", main_pre), ("opt/dep.h", dep)];
+    let post = [("s/lib.h", LIBQ), ("s/main.cpp", main_post)];
+    let t = Tree::new("zz-q1", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &[]), &Form::SubjectRoot, &[("s/main.cpp", OPT, "b")]);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{}", ran.text);
+    assert!(ran.json.contains("\"read_only_cuts\""), "{}", ran.json);
+    assert_eq!(ran.verdict, RunVerdict::Verified, "{}", ran.text);
+}
