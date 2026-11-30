@@ -1,1 +1,1 @@
-refuse(contested) a.cpp:7:10 pin none
+refuse(contested) a.cpp:7:10 pin legacy::g()

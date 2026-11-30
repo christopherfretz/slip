@@ -2301,6 +2301,128 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
 }
 
 // ---------------------------------------------------------------------------
+// 2d. Fix Round 1: SF4 + Addendum N-E2 — a pin set must cure
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr1_sf4_and_ne2_pins_must_cure() {
+    // SF4-1: captured dependent names (unqualified with moving context AND
+    // qualified with moving found-set member) MUST emit `pin none` per 09 §11.3!
+    let files = [(
+        "a.cpp",
+        "namespace legacy {\n\
+         struct Mine { int v; };\n\
+         constexpr int helper(Mine m) { return m.v + 1; }\n\
+         constexpr int helper(int v) { return v + 2; }\n\
+         template <class T> constexpr int f_unqual(T x) { return helper(x); }\n\
+         template <class T> constexpr int f_qual(T x) { return legacy::helper(x); }\n\
+         }\n",
+    )];
+    let mut cap = MapCapture::default();
+    cap.status.insert(b"helper".to_vec(), CaptureStatus::Captured);
+    cap.status.insert(b"legacy".to_vec(), CaptureStatus::Captured);
+    let (edits, pins_opt, _, _, _) = run_engine_on_tu(
+        "sf4-captured-dep-pin-none",
+        rule(),
+        "",
+        &files,
+        "a.cpp",
+        cap,
+        DirectiveDecision::Untouched,
+        None,
+    );
+    let refusals: Vec<_> = edits
+        .claims
+        .iter()
+        .filter(|c| c.reason == slip_model::edits::Reason::Dependent)
+        .collect();
+    assert_eq!(refusals.len(), 2, "expected 2 dependent refusals, got {refusals:?}");
+    let pins_list = pins_opt.expect("dependent refusals record PinEntry rows");
+    assert_eq!(pins_list.len(), 2, "expected 2 pin entries, got {pins_list:?}");
+    for pe in &pins_list {
+        assert!(
+            pe.pins.is_empty(),
+            "SF4 violation: captured dependent name must have empty pin set (`pin none`), got {pe:?}"
+        );
+    }
+
+    // N-E2-1: `requalify-keep-vote-two-configurations` pins `legacy::g()` (the
+    // moving holder, NEVER read-only `legacy::X`), and staying `legacy::g()`
+    // cures the refusal completely!
+    let fixture = migrate_fixtures_dir().join("requalify-keep-vote-two-configurations");
+    let r1 = run_case(&fixture).unwrap();
+    assert!(r1.passed, "{}", r1.summary());
+    assert_eq!(
+        r1.rendered_refusals,
+        BTreeSet::from(["refuse(contested) a.cpp:7:10 pin legacy::g()".to_owned()])
+    );
+    // Cure round: apply `stay legacy::g()` -> Accepted with zero refusals!
+    let r2 = run_inline_case(
+        "ne2-keep-vote-cured",
+        rule(),
+        "stay legacy::g()",
+        &[
+            ("dep/dep.h", "#pragma once\nnamespace legacy {\nconstexpr int X = 1;\n}\n"),
+            (
+                "a.cpp",
+                "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 constexpr int g() {\n\
+                 #ifdef LOCAL_X\n\
+                   constexpr int X = 1;\n\
+                 #endif\n\
+                   return X;\n\
+                 }\n\
+                 }\n\
+                 static_assert(legacy::g() == 1);\n",
+            ),
+        ],
+        &[],
+        "verified",
+        &[],
+        Some(&[("a.cpp", &["-DLOCAL_X"]), ("a.cpp", &[])]),
+    )
+    .unwrap();
+    assert!(r2.passed, "N-E2 cure round failed: {}", r2.summary());
+    assert_clang_compiles_post(&r2, "c++20");
+
+    // N-E2-2: A `Replace` claim driven solely by capture on a non-moving referent
+    // in a non-moving context MUST have empty `subjects` (NEVER the read-only
+    // referent!), so it can never create an uncurable pin if contested.
+    let files_ro = [
+        ("dep/dep.h", "#pragma once\nnamespace legacy { constexpr int X = 1; }\n"),
+        (
+            "a.cpp",
+            "#include \"dep/dep.h\"\n\
+             namespace legacy { constexpr int stayer() { return X; } }\n",
+        ),
+    ];
+    let mut cap_x = MapCapture::default();
+    cap_x.status.insert(b"X".to_vec(), CaptureStatus::Captured);
+    let (edits_ro, _, _, _, _) = run_engine_on_tu(
+        "ne2-no-ro-subject",
+        rule(),
+        "stay legacy::stayer()",
+        &files_ro,
+        "a.cpp",
+        cap_x,
+        DirectiveDecision::Untouched,
+        None,
+    );
+    let reps: Vec<_> = edits_ro
+        .claims
+        .iter()
+        .filter(|c| c.stance == slip_model::edits::Stance::Replace)
+        .collect();
+    assert_eq!(reps.len(), 1, "expected 1 replace for captured X: {reps:?}");
+    assert!(
+        reps[0].subjects.is_empty(),
+        "N-E2 violation: replace on captured stayer in staying ctx must not name read-only referent as subject: {:?}",
+        reps[0].subjects
+    );
+}
+
+// ---------------------------------------------------------------------------
 // 3. Cost Guide Benchmark: 300,000 references in < 1 s (09 §17.4, WP-195.md)
 
 #[test]

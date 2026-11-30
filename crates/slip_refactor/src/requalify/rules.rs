@@ -221,7 +221,7 @@ fn eval_qualified<L: BasisPartLoader>(
         file_path,
     )?;
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true))
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true, first_captured))
 }
 
 /// Unqualified names: R2(b), R2(c), using-shadow, and R4.
@@ -277,7 +277,7 @@ fn eval_unqualified<L: BasisPartLoader>(
     let full_path = canonical_visible_names(&ent.home_ns);
     let text = build_from_root_spelling(capture, &full_path, false, &unqual_name, file_path)?;
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false))
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, first_captured))
 }
 
 /// Evaluates R1, R2, and the R9 interim (`refuse(dependent)`) on one dependent
@@ -416,20 +416,28 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     }
 
     // Needs an edit!
-    // Pin set per `09` §6.2 R9 & §11.3 (WP-178 ruling 6):
+    // Pin set per `09` §6.2 R9 & §11.3 (WP-178 ruling 6; WP-195 FR1 SF4):
+    // - Captured dependent name (`first_captured`): `pin none` (`09` §11.3:
+    //   no pin cures R5 capture; a pin set must cure).
     // - Qualified: movers of the found set.
     // - Unqualified (interim `dependent`): movers of the found set AND `ctx(p)`
     //   if `ctx(p)` moves.
-    let mut pin_map = found_movers;
-    if !is_qualified
-        && cinfo.moves
-        && let Some(ck) = cinfo.unit_key
-    {
-        pin_map.entry(ck).or_insert_with(|| cinfo.unit_display.clone());
-    }
-    let pins: Vec<(Digest, String)> = pin_map.into_iter().collect();
+    let pins: Vec<(Digest, String)> = if first_captured {
+        Vec::new()
+    } else {
+        let mut pin_map = found_movers;
+        if !is_qualified
+            && cinfo.moves
+            && let Some(ck) = cinfo.unit_key
+        {
+            pin_map.entry(ck).or_insert_with(|| cinfo.unit_display.clone());
+        }
+        pin_map.into_iter().collect()
+    };
     let subjects = if !pins.is_empty() {
         pins.clone()
+    } else if first_captured {
+        Vec::new()
     } else if let Some(ck) = cinfo.unit_key {
         vec![(ck, cinfo.unit_display.clone())]
     } else {
@@ -794,8 +802,18 @@ fn finish_edit<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     text: Vec<u8>,
     is_qualified: bool,
+    first_captured: bool,
 ) -> Decision {
     let whole_span = whole_name_span(ctx, qual, name);
+    // Moving units whose staying cures this requalification edit/refusal
+    // (`09` §11.3; WP-195 FR1 SF4 & Addendum N-E2). Never includes a read-only
+    // or staying referent: `slip_reduce` promotes a `replace` claim's subjects
+    // to the pin set of any `contested` site (`spec/migrate.md` §8.3, OPEN-1).
+    let curing_movers = if first_captured && is_qualified {
+        Vec::new()
+    } else {
+        ordinary_pin_set(ent, cinfo, is_qualified)
+    };
     match classify_whole_name(ctx, qual, name) {
         WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
             if existing_range_bytes(ctx.sm(), file, lo, hi) == Some(text.as_slice()) {
@@ -811,42 +829,36 @@ fn finish_edit<L: BasisPartLoader>(
                 // Entity has no digest key: cannot emit a valid `spelled(K, text)`
                 // obligation -> fail closed with refusal.
                 let (rfile, rlo, rhi, rtier, rmacro) = refusal_anchor(ctx, whole_span, tier);
-                let pins = ordinary_pin_set(ent, cinfo, is_qualified);
-                let subjects = edit_subjects(ent, cinfo, &pins);
                 return Decision::Refuse(Refusal {
                     file: rfile,
                     lo: rlo,
                     hi: rhi,
                     reason: Reason::NotPlain,
-                    subjects,
-                    pins,
+                    subjects: curing_movers.clone(),
+                    pins: curing_movers,
                     tier: rtier,
                     macro_site: rmacro,
                 });
             };
-            let pins = ordinary_pin_set(ent, cinfo, is_qualified);
-            let subjects = edit_subjects(ent, cinfo, &pins);
             Decision::Replace(Replacement {
                 file,
                 lo,
                 hi,
                 piece: Piece::Spelled { key: spelled_key, text },
-                subjects,
+                subjects: curing_movers,
                 tier,
                 macro_site,
             })
         }
         WholeNamePlacement::Uneditable { reason, tier } => {
             let (file, lo, hi, anc_tier, macro_site) = refusal_anchor(ctx, whole_span, tier);
-            let pins = ordinary_pin_set(ent, cinfo, is_qualified);
-            let subjects = edit_subjects(ent, cinfo, &pins);
             Decision::Refuse(Refusal {
                 file,
                 lo,
                 hi,
                 reason,
-                subjects,
-                pins,
+                subjects: curing_movers.clone(),
+                pins: curing_movers,
                 tier: anc_tier,
                 macro_site,
             })
@@ -872,24 +884,6 @@ fn ordinary_pin_set(
         && cinfo.moves
         && let Some(k) = cinfo.unit_key
     {
-        map.entry(k).or_insert_with(|| cinfo.unit_display.clone());
-    }
-    map.into_iter().collect()
-}
-
-fn edit_subjects(
-    ent: &EntityInfo,
-    cinfo: &CtxInfo,
-    pins: &[(Digest, String)],
-) -> Vec<(Digest, String)> {
-    if !pins.is_empty() {
-        return pins.to_vec();
-    }
-    let mut map = BTreeMap::new();
-    if let Some(k) = ent.unit_key {
-        map.insert(k, ent.unit_display.clone());
-    }
-    if let Some(k) = cinfo.unit_key {
         map.entry(k).or_insert_with(|| cinfo.unit_display.clone());
     }
     map.into_iter().collect()
