@@ -906,8 +906,14 @@ impl Walk<'_> {
         // earlier spelling's expression). Each argument's bytes are canonical
         // (matching `canonical_args(l)` byte-for-byte), while `left_out` raises
         // and `operands::mark_in_head` stay on this site's own AST nodes.
-        let views: Vec<ArgView> =
-            types.args(l).iter().map(slip_kiln::kiln::ast::types::TemplateArg::view).collect();
+        let views: Vec<ArgView> = types
+            .args(l)
+            .iter()
+            .map(|&a| match a.view() {
+                ArgView::Expr { profile: Some(_), .. } | ArgView::Pack(_) => a.view(),
+                _ => types.canonical_arg(a).view(),
+            })
+            .collect();
         s.count(views.len());
         for v in views {
             self.write_arg(s, v);
