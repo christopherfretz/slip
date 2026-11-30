@@ -69,8 +69,8 @@ impl InProgress {
         self.set.insert(d)
     }
 
-    pub(crate) fn remove(&mut self, d: &DeclId) -> bool {
-        self.set.remove(d)
+    pub(crate) fn remove(&mut self, d: DeclId) -> bool {
+        self.set.remove(&d)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -109,12 +109,6 @@ impl InProgress {
 pub(crate) struct Filter(Option<Box<[u64]>>);
 
 impl Filter {
-    /// How many entities it holds.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.0.as_ref().map_or(0, |f| f.len())
-    }
-
     fn entries(&self) -> impl Iterator<Item = (u64, DeclId)> + '_ {
         self.0.iter().flat_map(|f| f.iter()).map(|&x| {
             let index = u32::try_from(x & u64::from(u32::MAX)).unwrap_or(u32::MAX);

@@ -283,10 +283,9 @@ impl Walk<'_> {
         target: (DeclId, Option<bool>),
         flags: (bool, bool),
         depths: (u32, u32),
-        res: KeyRes,
+        (res, filter): (KeyRes, crate::pure::Filter),
         keyed: Option<(bool, Key)>,
         marks: (u64, u64, u64, u64),
-        filter: crate::pure::Filter,
     ) {
         let (e, view) = target;
         let (is_ns, already_memoised) = flags;
@@ -413,7 +412,7 @@ impl Walk<'_> {
                 KeyRes::None(cause)
             }
         };
-        self.keys_in_progress.remove(&e);
+        self.keys_in_progress.remove(e);
         self.leave();
         let height = self.finish_height(h_mark);
         let filter = self.pure_end(mark, self.aborts == aborts);
@@ -421,10 +420,9 @@ impl Walk<'_> {
             (e, view),
             (is_ns, already_memoised),
             (h_mark.1, height),
-            res,
+            (res, filter),
             keyed,
             (aborts, cycle_aborts, node_aborts, rooted),
-            filter,
         );
         res
     }

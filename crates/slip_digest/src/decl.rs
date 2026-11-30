@@ -63,7 +63,7 @@ impl Walk<'_> {
         {
             let (h, f) = (*h, f.clone());
             self.pure_hit(&f);
-            self.content_in_progress.remove(&e);
+            self.content_in_progress.remove(e);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
             return h;
@@ -128,7 +128,7 @@ impl Walk<'_> {
         let h = self.hashed(h);
         let height = self.finish_height(h_mark);
         let filter = self.pure_end(mark, self.aborts == aborts);
-        self.content_in_progress.remove(&e);
+        self.content_in_progress.remove(e);
         if !already_memoised && self.aborts == aborts {
             self.content.insert(e, (h, height));
             if let Some(r) = relaxed {

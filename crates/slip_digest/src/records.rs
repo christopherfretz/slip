@@ -573,7 +573,7 @@ pub(crate) fn key_again(w: &mut Walk<'_>, d: DeclId, view: Option<bool>) -> Opti
     w.in_key -= 1;
     w.unit = saved;
     if fresh {
-        w.keys_in_progress.remove(&e);
+        w.keys_in_progress.remove(e);
     }
     w.leave();
     computed.ok().map(|(key, _)| w.map_key(e, view, key))

@@ -631,7 +631,7 @@ fn a_key_below_a_cycle_is_not_memoised() {
         let s = w.entity(s);
         w.keys_in_progress.insert(s);
         assert!(matches!(w.key(m), crate::keys::KeyRes::None(Some(_))));
-        w.keys_in_progress.remove(&s);
+        w.keys_in_progress.remove(s);
         assert!(matches!(w.key(m), crate::keys::KeyRes::Key { .. }));
     });
 }

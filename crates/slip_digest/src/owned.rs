@@ -422,6 +422,10 @@ pub(crate) enum ProbeKey {
     Aborted(Cause),
 }
 
+/// Depth-aborted `listed` or `existing` answers with their filters, keyed
+/// by `(entity, entry_depth, probe writing)`.
+type AbortAnswers = HashMap<(DeclId, u32, bool), ((bool, Option<Cause>), Filter)>;
+
 /// The walk's state for `Declared.existing` and `Declared.existing_local`
 /// (`spec/verify.md` §2.1, WP-144).
 #[derive(Default)]
@@ -436,7 +440,7 @@ pub(crate) struct ExistingState {
     /// swapped in probe writing, so the mode is in the key: out of it, the
     /// probe keys a computation checks are in a set that starts empty;
     /// in it, they are in the probe's own (fix round 3).
-    listed_abort: HashMap<(DeclId, u32, bool), ((bool, Option<Cause>), Filter)>,
+    listed_abort: AbortAnswers,
     pub(crate) listed_in_progress: InProgress,
     /// Whether an owned non-namespace entity is existing (`Walk::existing`),
     /// paired with any probe-abort cause and its intrinsic `DEPTH_LIMIT`
@@ -444,7 +448,7 @@ pub(crate) struct ExistingState {
     memo: HashMap<DeclId, (bool, Option<Cause>, u32)>,
     /// Depth-aborted `existing_res` results, keyed by `(entity, entry_depth,
     /// probe writing)` as `listed_abort` (WP-208 FR1, fix round 3).
-    existing_abort: HashMap<(DeclId, u32, bool), ((bool, Option<Cause>), Filter)>,
+    existing_abort: AbortAnswers,
     pub(crate) in_progress: InProgress,
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
@@ -577,7 +581,7 @@ impl Walk<'_> {
             self.in_key -= 1;
             self.restore_types(types);
             self.unit = saved;
-            self.keys_in_progress.remove(&e);
+            self.keys_in_progress.remove(e);
             self.leave();
             let height = self.finish_height(h_mark);
             let filter = self.pure_end(mark, self.aborts == aborts);
@@ -668,7 +672,7 @@ impl Walk<'_> {
         {
             let ((ans, cause), f) = ((*ans, *cause), f.clone());
             self.pure_hit(&f);
-            self.existing_state.listed_in_progress.remove(&n);
+            self.existing_state.listed_in_progress.remove(n);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
             let cause = self.finish_probe_cause(n, ans, cause);
@@ -708,7 +712,7 @@ impl Walk<'_> {
         };
         let height = self.finish_height(h_mark);
         let filter = self.pure_end(mark, self.aborts == aborts);
-        self.existing_state.listed_in_progress.remove(&n);
+        self.existing_state.listed_in_progress.remove(n);
         let cause = self.finish_probe_cause(n, ans, cause);
         if self.existing_state.cycles == cycles {
             if self.aborts == aborts {
@@ -799,7 +803,7 @@ impl Walk<'_> {
         {
             let ((ans, cause), f) = ((*ans, *cause), f.clone());
             self.pure_hit(&f);
-            self.existing_state.in_progress.remove(&e);
+            self.existing_state.in_progress.remove(e);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
             let cause = self.finish_probe_cause(e, ans, cause);
@@ -813,7 +817,7 @@ impl Walk<'_> {
         let (ans, cause) = self.existing_res_body(e, n, aborts);
         let height = self.finish_height(h_mark);
         let filter = self.pure_end(mark, self.aborts == aborts);
-        self.existing_state.in_progress.remove(&e);
+        self.existing_state.in_progress.remove(e);
         let cause = self.finish_probe_cause(e, ans, cause);
         if self.existing_state.cycles == cycles {
             if self.aborts == aborts {
