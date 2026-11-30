@@ -4080,6 +4080,26 @@ column)` with unioned sorted macro names, observer count, and least
 plan-position `first` observer. Section 47 is **informational**: it
 never changes any observer's state or the run's verdict.
 
+**Read-only includers cutting owned headers** (section 48, `read_only_cuts`).
+Under a non-empty rule table, step 1's walk records each read-only cutter
+file that made an owned or rebuilt file read-only — either by directly
+including a non-read-only boundary file (`entered`, e.g. a vendored test
+framework header such as `gtest/gtest-printers.h` including an owned
+customization hook `gtest/internal/custom/gtest-printers.h`) or by WP-180
+guard-skip tainting a non-read-only file (`tainted`, e.g. `llvm/ADT/bit.h`
+included via an earlier owned chain and guard-skipped inside the read-only
+chain). Unlike WP-118's `rebuilt_use.hints` (section 33), section 48 is
+not restricted to files under the observer's command `directory` or
+uncovered by `--readonly`: it fires for any read-only cutter outside or
+inside the build directory, up to 16 cutters per shard and 16 `entered` /
+16 `tainted` paths per cutter. The run folds section 48 from every
+accepted `ok` shard (rejecting it when the run has no rules) into the
+report's `"read_only_cuts"` JSON array (omitted when empty) and renders
+`note: read-only includer ...` lines in text only for `mismatch` or
+stale observers (so clean `verified` runs emit no noise). Section 48 is
+**informational**: it never changes any observer's state or the run's
+verdict.
+
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).
 Stale pairs, used rules and seen `kept` keys are read from the
 `rule_use` of this run's `verified` and `mismatch` shards only. That of
@@ -4151,6 +4171,7 @@ rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
+note: read-only includer <file> made owned header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); pass --rebuilt <file> (or its directory) if built from source with this run, or add it to --owned     at most 20, then `note: read-only includer: <n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`)
 ```
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`

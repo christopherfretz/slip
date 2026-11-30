@@ -241,3 +241,109 @@ fn no_list_and_no_hint_no_member() {
     );
     let _ = d(0);
 }
+
+fn with_cuts(mut s: Shard, cuts: Vec<slip_model::ownership::ReadOnlyCut>) -> Shard {
+    s.read_only_cuts = Some(cuts);
+    s.validate().expect("a valid shard");
+    s
+}
+
+#[test]
+fn read_only_cuts_text_and_json_folding() {
+    use slip_model::ownership::ReadOnlyCut;
+
+    let run = run();
+    let cut = || {
+        vec![ReadOnlyCut {
+            file: b"/vendor/gtest/gtest-printers.h".to_vec(),
+            entered: vec![b"/s/gtest/internal/custom/gtest-printers.h".to_vec()],
+            entered_more: 0,
+            tainted: vec![b"/s/llvm/ADT/bit.h".to_vec()],
+            tainted_more: 0,
+        }]
+    };
+
+    // No cuts -> neither JSON member nor text line.
+    let mut r = run.report();
+    add(&mut r, 0, &run.verified(0xa0));
+    assert!(!json(&r).contains("read_only_cuts"), "{}", json(&r));
+    assert!(lines(&r, "note: read-only includer").is_empty());
+
+    // Verified observer with a cut -> JSON has affected_observers=0, text has NO false hint!
+    let mut r = run.report();
+    add(&mut r, 0, &with_cuts(run.verified(0xa0), cut()));
+    assert!(lines(&r, "note: read-only includer").is_empty(), "{}", r.to_text());
+    let j = json(&r);
+    assert!(
+        j.contains(r#""read_only_cuts":[{"file":"/vendor/gtest/gtest-printers.h""#)
+            && j.contains(r#""observers":1,"affected_observers":0"#),
+        "{j}"
+    );
+
+    // Mismatch observer -> fires note naming cutter, entered, WP-180 tainted, --rebuilt, --owned!
+    let mut r = run.report();
+    add(&mut r, 0, &with_cuts(run.verified(0xa0), cut()));
+    add(&mut r, 1, &with_cuts(run.mismatch(0xa1), cut()));
+    assert_eq!(
+        lines(&r, "note: read-only includer"),
+        ["note: read-only includer /vendor/gtest/gtest-printers.h made owned header(s) read-only \
+             in 1 observer(s) (first /m/a1.cc; entered: /s/gtest/internal/custom/gtest-printers.h; \
+             WP-180 tainted: /s/llvm/ADT/bit.h); pass --rebuilt /vendor/gtest/gtest-printers.h \
+             (or its directory) if built from source with this run, or add it to --owned"],
+        "{}",
+        r.to_text()
+    );
+    let j = json(&r);
+    assert!(j.contains(r#""observers":2,"affected_observers":1,"first":"/m/a1.cc""#), "{j}");
+
+    // Stale observer (even if Verified) -> note fires!
+    let mut r = run.report();
+    let v = run.verdict(VerdictKind::Verified);
+    add(&mut r, 0, &with_cuts(run.ok(0xa0, v, &[], &[used(0, 0, 1)]), cut()));
+    assert_eq!(lines(&r, "note: read-only includer").len(), 1, "{}", r.to_text());
+
+    // Unverifiable observer -> no text note, JSON has affected_observers=0.
+    let mut r = run.report();
+    add(&mut r, 0, &with_cuts(run.unverifiable(0xa0, "post-image: x"), cut()));
+    assert!(lines(&r, "note: read-only includer").is_empty(), "{}", r.to_text());
+
+    // Cap at 20 lines + `more` line, and >4 files truncation.
+    let mut cap_run = self::run();
+    cap_run.plan_observers = 2;
+    let mut r = cap_run.report();
+    let batch1: Vec<ReadOnlyCut> = (0..16)
+        .map(|i| ReadOnlyCut {
+            file: format!("/v/c{i:02}.h").into_bytes(),
+            entered: (0..5).map(|j| format!("/s/e{j}.h").into_bytes()).collect(),
+            entered_more: 0,
+            tainted: Vec::new(),
+            tainted_more: 0,
+        })
+        .collect();
+    let batch2: Vec<ReadOnlyCut> = (16..21)
+        .map(|i| ReadOnlyCut {
+            file: format!("/v/c{i:02}.h").into_bytes(),
+            entered: Vec::new(),
+            entered_more: 0,
+            tainted: vec![b"/s/t.h".to_vec()],
+            tainted_more: 0,
+        })
+        .collect();
+    add(&mut r, 0, &with_cuts(cap_run.mismatch(0x10), batch1));
+    add(&mut r, 1, &with_cuts(cap_run.mismatch(0x11), batch2));
+    let notes = lines(&r, "note: read-only includer");
+    assert_eq!(notes.len(), 21, "{notes:?}");
+    assert!(notes[0].contains("+1 more"), "{}", notes[0]);
+    assert_eq!(notes[20], "note: read-only includer: 1 more (see the report)");
+
+    // No rules -> shard with read_only_cuts is refused (Incomplete).
+    let no_rules = Run::new(vec![], None);
+    let mut r = no_rules.report();
+    add(&mut r, 0, &with_cuts(no_rules.verified(0xa0), cut()));
+    assert_eq!(r.verdict(), RunVerdict::Incomplete);
+    assert!(
+        r.error_lines().contains("the shard has a read_only_cuts section and the run has no rule"),
+        "{}",
+        r.error_lines()
+    );
+}

@@ -355,6 +355,11 @@ pub(crate) struct OwnedState {
     /// first read-only file met above an inclusion of a file that is not
     /// read-only by its own path. For the hints.
     pub(crate) cutters: BTreeSet<FileId>,
+    /// Detailed read-only cuts for section 48 (`read_only_cuts`): per cutter,
+    /// `(entered boundary non-RO files, WP-180 guard-skip tainted non-RO files)`.
+    pub(crate) cut_details: BTreeMap<FileId, (BTreeSet<FileId>, BTreeSet<FileId>)>,
+    /// Memo for `(cutter, file)` already resolved by `boundary_file_below`.
+    cut_entered_seen: HashSet<(FileId, FileId)>,
     /// Cycles met (an entity asked again while its ownership is being
     /// decided): what is decided while one is met is not memoised.
     pub(crate) cycles: u64,
@@ -1731,6 +1736,7 @@ impl Walk<'_> {
                 if let Some(&cutter) = tainted.get(&file) {
                     if let Some(c) = cutter {
                         self.owned_state.cutters.insert(c);
+                        self.owned_state.cut_details.entry(c).or_default().1.insert(file);
                     }
                     return Some(At::ReadOnly);
                 }
@@ -1740,10 +1746,15 @@ impl Walk<'_> {
             }
             SkippedInclusions::Unread => {}
         }
-        match self.include_chain_info(self.sm.include_loc(loc)) {
+        let inc = self.sm.include_loc(loc);
+        match self.include_chain_info(inc) {
             (Chain::ReadOnly, cutter) => {
                 if let Some(c) = cutter {
                     self.owned_state.cutters.insert(c);
+                    if self.owned_state.cut_entered_seen.insert((c, file)) {
+                        let boundary = self.boundary_file_below(file, inc, c);
+                        self.owned_state.cut_details.entry(c).or_default().0.insert(boundary);
+                    }
                 }
                 Some(At::ReadOnly)
             }
@@ -1837,6 +1848,27 @@ impl Walk<'_> {
             self.owned_state.inclusions.insert(p, (Chain::Clear(set), None));
         }
         (Chain::Clear(set), None)
+    }
+
+    /// Climbs from `file` along `include_loc` starting at `inc` until `cutter`
+    /// is reached, returning the non-read-only file immediately below `cutter`
+    /// (the boundary file directly included by `cutter`).
+    fn boundary_file_below(&self, file: FileId, inc: Loc, cutter: FileId) -> FileId {
+        let mut below = file;
+        let mut at = inc;
+        for _ in 0..=INCLUDE_CHAIN_LIMIT {
+            if !at.is_valid() {
+                break;
+            }
+            if let Some(f) = self.buffer_of(at) {
+                if f == cutter {
+                    return below;
+                }
+                below = f;
+            }
+            at = self.sm.include_loc(at);
+        }
+        below
     }
 }
 

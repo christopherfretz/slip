@@ -124,3 +124,34 @@ pub struct CmdlineSkipped {
     /// `MESSAGE_MAX` (4096) bytes.
     pub macros: Vec<String>,
 }
+
+/// One entry of section 48 (`read_only_cuts`) of a verify shard (`spec/model.md`
+/// §8, `spec/verify.md` §2.1, §9.1, §9.4): a read-only file that cut an include
+/// chain to owned or rebuilt code (entered directly through it, or WP-180
+/// guard-skip tainted by it), whether or not the read-only file lies under the
+/// observer's command's `directory` or is covered by `--readonly`.
+/// Informational: never affects the verdict.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReadOnlyCut {
+    /// Subject path of the read-only cutter file (canonical file path).
+    pub file: Vec<u8>,
+    /// Subject paths of owned or rebuilt boundary files directly entered
+    /// through `file`; strictly ascending, at most [`Self::FILES_MAX`].
+    pub entered: Vec<Vec<u8>>,
+    /// How many more entered files were omitted; 0 unless `entered` has
+    /// [`Self::FILES_MAX`] entries.
+    pub entered_more: u64,
+    /// Subject paths of owned or rebuilt files WP-180 guard-skip tainted by
+    /// `file`; strictly ascending, at most [`Self::FILES_MAX`].
+    pub tainted: Vec<Vec<u8>>,
+    /// How many more tainted files were omitted; 0 unless `tainted` has
+    /// [`Self::FILES_MAX`] entries.
+    pub tainted_more: u64,
+}
+
+impl ReadOnlyCut {
+    /// Maximum number of `entered` or `tainted` files kept per cutter on a shard.
+    pub const FILES_MAX: usize = 16;
+    /// Maximum number of cutters kept on a shard.
+    pub const CUTS_MAX: usize = 16;
+}

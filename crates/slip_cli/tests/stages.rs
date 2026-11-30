@@ -500,6 +500,7 @@ impl Fx {
             owned_lists: None,
             ownership_pending: None,
             cmdline_skipped: None,
+            read_only_cuts: None,
         }
     }
 

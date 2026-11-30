@@ -494,6 +494,21 @@ pub struct Declares {
     pub left_kept: u64,
 }
 
+/// One read-only cutter file and the non-read-only files it made read-only
+/// (directly entered boundary files and/or WP-180 guard-skip tainted files),
+/// for section 48 (`read_only_cuts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CutDetail {
+    /// Subject path of the read-only cutter file.
+    pub file: Vec<u8>,
+    /// Subject paths of non-read-only boundary files entered directly through
+    /// `file`, strictly ascending.
+    pub entered: Vec<Vec<u8>>,
+    /// Subject paths of non-read-only files WP-180 guard-skip tainted by
+    /// `file`, strictly ascending.
+    pub tainted: Vec<Vec<u8>>,
+}
+
 /// What the walk says of the rebuilt files (WP-118, `Output::rebuilt`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RebuiltOutput {
@@ -504,17 +519,21 @@ pub struct RebuiltOutput {
     /// The subject paths of the read-only files that cut an include chain
     /// (R1.3 rule 3), strictly ascending; for the hints.
     pub cutters: Vec<Vec<u8>>,
+    /// Detailed read-only cuts (cutter -> entered boundary files and WP-180
+    /// tainted files), strictly ascending by `file`; for section 48.
+    pub cut_details: Vec<CutDetail>,
 }
 
 /// `Output::rebuilt` (R6.4), from the traces and what `owned.rs` and
-/// `ns_refs.rs` recorded; with `cutters`, the walk's. Empty without the
-/// accounting.
+/// `ns_refs.rs` recorded; with `cutters` and `cut_details`, the walk's. Empty
+/// without the accounting.
 /// Files are given by their subject paths (`path`); two buffers of one
 /// path (which a unit should not have) have their rows summed, which can
 /// only count more.
 pub(crate) fn rebuilt(
     c: Option<&Counting>,
     cutters: &BTreeSet<FileId>,
+    cut_details: &BTreeMap<FileId, (BTreeSet<FileId>, BTreeSet<FileId>)>,
     path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> RebuiltOutput {
     let Some(c) = c else { return RebuiltOutput::default() };
@@ -552,6 +571,35 @@ pub(crate) fn rebuilt(
             relied.extend(set.iter().copied());
         }
     }
+    let mut detail_map: BTreeMap<Vec<u8>, (BTreeSet<Vec<u8>>, BTreeSet<Vec<u8>>)> = BTreeMap::new();
+    for (&cutter_id, (ent, tnt)) in cut_details {
+        let cp = paths.entry(cutter_id).or_insert_with(|| path(cutter_id)).clone();
+        if cp.is_empty() {
+            continue;
+        }
+        let slot = detail_map.entry(cp).or_default();
+        for &id in ent {
+            let fp = paths.entry(id).or_insert_with(|| path(id)).clone();
+            if !fp.is_empty() {
+                slot.0.insert(fp);
+            }
+        }
+        for &id in tnt {
+            let fp = paths.entry(id).or_insert_with(|| path(id)).clone();
+            if !fp.is_empty() {
+                slot.1.insert(fp);
+            }
+        }
+    }
+    let cut_details: Vec<CutDetail> = detail_map
+        .into_iter()
+        .filter(|(_, (e, t))| !e.is_empty() || !t.is_empty())
+        .map(|(file, (e, t))| CutDetail {
+            file,
+            entered: e.into_iter().collect(),
+            tainted: t.into_iter().collect(),
+        })
+        .collect();
     RebuiltOutput {
         relied: relied.into_iter().collect(),
         declares: rows.into_values().collect(),
@@ -562,6 +610,7 @@ pub(crate) fn rebuilt(
             .into_iter()
             .filter(|p| !p.is_empty())
             .collect(),
+        cut_details,
     }
 }
 

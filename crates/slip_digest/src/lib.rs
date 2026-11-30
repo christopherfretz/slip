@@ -267,7 +267,7 @@ pub use relax::{
     StringSiteData, encode_marked_content, encode_sel,
 };
 pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
-pub use rule_use::{Declares, RebuiltOutput};
+pub use rule_use::{CutDetail, Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
 /// A finished translation unit (`spec/digest.md` §1 rule 4).

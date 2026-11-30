@@ -1500,3 +1500,257 @@ fn wp180_sweep_undef_located_cause_reports_opener_file_line() {
         ran.text
     );
 }
+
+/// Minimal permanent fixture for the LLVM vendored-hook-includes-owned-header +
+/// WP-180 guard-skip-taint shape (e.g., `gtest/gtest-printers.h` outside
+/// `cmd.directory` including owned `gtest/internal/custom/gtest-printers.h`,
+/// which transitively guard-skips owned `llvm/ADT/bit.h` already included by
+/// the test file):
+/// - (a) vendored header read-only -> `Mismatch` with `note: read-only includer`
+///   naming the cutter, the entered owned hook, the WP-180 tainted header, and
+///   `--rebuilt`/`--owned` (even though `vendor/` is outside `cmd.directory`!).
+/// - (b) vendored header in `--rebuilt` -> `Verified` with zero cut notes.
+/// - (c) vendored header in `--owned` -> `Verified` with zero cut notes.
+/// - (d) negative soundness control: a real semantic edit with `vendor/` in
+///   `--rebuilt` or `--owned` still fails with `Mismatch`.
+#[test]
+fn vendored_hook_and_wp180_taint_hint_and_verified() {
+    let bit_pre = "#ifndef BIT_H\n#define BIT_H\nnamespace old { template <class T> bool has_bit(T x) { return x != 0; } }\n#endif\n";
+    let bit_post = "#ifndef BIT_H\n#define BIT_H\nnamespace fresh { template <class T> bool has_bit(T x) { return x != 0; } }\n#endif\n";
+    let math_h = "#ifndef MATH_H\n#define MATH_H\n#include \"bit.h\"\n#endif\n";
+    let custom_printers_pre = "#ifndef CUSTOM_PRINTERS_H\n#define CUSTOM_PRINTERS_H\n#include \"math_extras.h\"\nnamespace old { inline int print_helper() { return 1; } }\n#endif\n";
+    let custom_printers_post = "#ifndef CUSTOM_PRINTERS_H\n#define CUSTOM_PRINTERS_H\n#include \"math_extras.h\"\nnamespace fresh { inline int print_helper() { return 1; } }\n#endif\n";
+    let vendor_printers = "#ifndef VENDOR_PRINTERS_H\n#define VENDOR_PRINTERS_H\n#include \"custom/printers.h\"\n#endif\n";
+    let main_pre = "#include \"bit.h\"\n#include \"vendor_printers.h\"\nbool check(unsigned x) { return old::has_bit(x); }\n";
+    let main_post = "#include \"bit.h\"\n#include \"vendor_printers.h\"\nbool check(unsigned x) { return fresh::has_bit(x); }\n";
+    let main_bad = "#include \"bit.h\"\n#include \"vendor_printers.h\"\nbool check(unsigned x) { return !fresh::has_bit(x); }\n";
+
+    let pre = [
+        ("s/bit.h", bit_pre),
+        ("s/math_extras.h", math_h),
+        ("s/custom/printers.h", custom_printers_pre),
+        ("s/main.cpp", main_pre),
+        ("opt/vendor/vendor_printers.h", vendor_printers),
+    ];
+    let post = [
+        ("s/bit.h", bit_post),
+        ("s/custom/printers.h", custom_printers_post),
+        ("s/main.cpp", main_post),
+    ];
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/opt/vendor"];
+    // cmd.directory is `b` — `opt/vendor` is OUTSIDE `cmd.directory`.
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "b")];
+
+    // (a) Vendored header is read-only: Mismatch + note naming cutter, entered hook,
+    //     WP-180 tainted header, --rebuilt, and --owned (while WP-118 `hint:` is empty).
+    let t = Tree::new("vendored-hook-ro", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &[]), &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    assert!(
+        lines_with(&ran.text, "hint:").is_empty(),
+        "WP-118 build-dir hint should not fire outside cmd.directory:\n{}",
+        ran.text
+    );
+    let cutter = t.path("opt/vendor/vendor_printers.h").display().to_string();
+    let hook = t.path("s/custom/printers.h").display().to_string();
+    let bit = t.path("s/bit.h").display().to_string();
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "expected 1 read-only includer note, got {notes:?}\n{}", ran.text);
+    let line = &notes[0];
+    assert!(line.contains(&cutter), "missing cutter `{cutter}` in: {line}");
+    assert!(line.contains(&format!("entered: {hook}")), "missing entered `{hook}` in: {line}");
+    assert!(line.contains(&format!("WP-180 tainted: {bit}")), "missing tainted `{bit}` in: {line}");
+    assert!(line.contains("--rebuilt"), "missing --rebuilt in: {line}");
+    assert!(line.contains("--owned"), "missing --owned in: {line}");
+    assert!(
+        ran.json.contains("\"read_only_cuts\":") && ran.json.contains("\"affected_observers\":1"),
+        "{}",
+        ran.json
+    );
+    drop(t);
+
+    // (b) Vendored directory in `--rebuilt`: Verified, zero cut notes, no JSON read_only_cuts.
+    let t = Tree::new("vendored-hook-rebuilt", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &["opt/vendor"]), &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::Verified, "{}", ran.text);
+    assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
+    assert!(!ran.json.contains("\"read_only_cuts\""), "{}", ran.json);
+    drop(t);
+
+    // (c) Vendored directory in `--owned`: Verified, zero cut notes, no JSON read_only_cuts.
+    let t = Tree::new("vendored-hook-owned", &pre, &post);
+    let mut own = t.files(&[], &[]);
+    own.owned.push(bytes(&t.path("opt/vendor")));
+    own.owned.sort();
+    let ran = run(&t, old_to_fresh(), own, &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::Verified, "{}", ran.text);
+    assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
+    assert!(!ran.json.contains("\"read_only_cuts\""), "{}", ran.json);
+    drop(t);
+
+    // (d) Negative soundness control: real semantic mismatch with `--rebuilt` and `--owned`
+    //     still fails closed with `Mismatch`.
+    let post_bad = [
+        ("s/bit.h", bit_post),
+        ("s/custom/printers.h", custom_printers_post),
+        ("s/main.cpp", main_bad),
+    ];
+    let t = Tree::new("vendored-hook-neg-rebuilt", &pre, &post_bad);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &["opt/vendor"]), &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
+    drop(t);
+
+    let t = Tree::new("vendored-hook-neg-owned", &pre, &post_bad);
+    let mut own = t.files(&[], &[]);
+    own.owned.push(bytes(&t.path("opt/vendor")));
+    own.owned.sort();
+    let ran = run(&t, old_to_fresh(), own, &Form::SubjectRoot, observers);
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{:?}\n{}", ran.kinds, ran.text);
+    assert_eq!(ran.verdict, RunVerdict::NotVerified, "{}", ran.text);
+    assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
+}
+
+/// Variant sweep for section 48 (`read_only_cuts`):
+/// - V1: cutter inside `cmd.directory` (both WP-118 `hint:` and `note: read-only includer` fire).
+/// - V2: direct include of owned header (entered only, no WP-180 tainted clause).
+/// - V3: WP-180 guard-skip taint only (no entered clause, WP-180 tainted clause present).
+/// - V4: explicitly `--readonly` cutter (WP-118 `hint:` suppressed, `note: read-only includer` fires).
+/// - V5: verified observer with read-only cutter on unrelated owned header (no false text note).
+/// - V6: clean rename with read-only header that includes no owned header (no note, no JSON member).
+#[test]
+fn read_only_cuts_variant_sweep() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let dep_inc = "#include \"lib.h\"\n";
+    let main_pre = "#include \"dep.h\"\nint use() { return old::f(); }\n";
+    let main_post = "#include \"dep.h\"\nint use() { return fresh::f(); }\n";
+
+    // V1: cutter inside `cmd.directory` (`b/dep.h`, dir=`b`).
+    let pre_v1 = [("s/lib.h", lib_pre), ("s/main.cpp", main_pre), ("b/dep.h", dep_inc)];
+    let post_v1 = [("s/lib.h", lib_post), ("s/main.cpp", main_post)];
+    let flags_b: &[&str] = &["-I{base}/s", "-I{base}/b"];
+    let t = Tree::new("roc-v1-in-dir", &pre_v1, &post_v1);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_b, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    assert_eq!(lines_with(&ran.text, "hint:").len(), 1, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(notes[0].contains(&t.path("b/dep.h").display().to_string()));
+    assert!(notes[0].contains(&format!("entered: {}", t.path("s/lib.h").display())));
+    assert!(!notes[0].contains("WP-180 tainted"), "{}", notes[0]);
+    drop(t);
+
+    // V2: direct include outside `cmd.directory` (`opt/dep.h`, dir=`b`), entered only.
+    let pre_v2 = [("s/lib.h", lib_pre), ("s/main.cpp", main_pre), ("opt/dep.h", dep_inc)];
+    let flags_opt: &[&str] = &["-I{base}/s", "-I{base}/opt"];
+    let t = Tree::new("roc-v2-direct-out", &pre_v2, &post_v1);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    assert!(lines_with(&ran.text, "hint:").is_empty(), "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(notes[0].contains(&format!("entered: {}", t.path("s/lib.h").display())));
+    assert!(!notes[0].contains("WP-180 tainted"), "{}", notes[0]);
+    drop(t);
+
+    // V3: WP-180 guard-skip taint only (lib.h included first from main.cpp, then skipped in opt/dep.h).
+    let main_taint_pre = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return old::f(); }\n";
+    let main_taint_post =
+        "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return fresh::f(); }\n";
+    let pre_v3 = [("s/lib.h", lib_pre), ("s/main.cpp", main_taint_pre), ("opt/dep.h", dep_inc)];
+    let post_v3 = [("s/lib.h", lib_post), ("s/main.cpp", main_taint_post)];
+    let t = Tree::new("roc-v3-taint-only", &pre_v3, &post_v3);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(!notes[0].contains("entered:"), "{}", notes[0]);
+    assert!(notes[0].contains(&format!("WP-180 tainted: {}", t.path("s/lib.h").display())));
+    drop(t);
+
+    // V4: explicitly `--readonly` cutter still gets `note: read-only includer` on Mismatch,
+    //     while WP-118 `hint:` remains empty.
+    let t = Tree::new("roc-v4-explicit-ro", &pre_v1, &post_v1);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&["b/dep.h"], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_b, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    assert!(lines_with(&ran.text, "hint:").is_empty(), "{}", ran.text);
+    assert_eq!(lines_with(&ran.text, "note: read-only includer").len(), 1, "{}", ran.text);
+    drop(t);
+
+    // V5: Verified observer where read-only file includes an unrelated owned header ->
+    //     ZERO false text notes (JSON records affected_observers=0).
+    let unrel = "#pragma once\nint unrelated_fn();\n";
+    let dep_unrel = "#include \"unrel.h\"\n";
+    let main_v5_pre =
+        "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return old::f() + unrelated_fn(); }\n";
+    let main_v5_post = "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return fresh::f() + unrelated_fn(); }\n";
+    let pre_v5 = [
+        ("s/lib.h", lib_pre),
+        ("s/unrel.h", unrel),
+        ("s/main.cpp", main_v5_pre),
+        ("opt/dep.h", dep_unrel),
+    ];
+    let post_v5 = [("s/lib.h", lib_post), ("s/main.cpp", main_v5_post)];
+    let t = Tree::new("roc-v5-verified-no-false-hint", &pre_v5, &post_v5);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{}", ran.text);
+    assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
+    assert!(ran.json.contains("\"affected_observers\":0"), "{}", ran.json);
+    drop(t);
+
+    // V6: Clean rename with read-only header that includes NO owned header ->
+    //     Verified, zero notes, and no `"read_only_cuts"` in JSON.
+    let dep_plain = "#pragma once\nnamespace vendor { int v(); }\n";
+    let main_v6_pre =
+        "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return old::f() + vendor::v(); }\n";
+    let main_v6_post =
+        "#include \"lib.h\"\n#include \"dep.h\"\nint use() { return fresh::f() + vendor::v(); }\n";
+    let pre_v6 = [("s/lib.h", lib_pre), ("s/main.cpp", main_v6_pre), ("opt/dep.h", dep_plain)];
+    let post_v6 = [("s/lib.h", lib_post), ("s/main.cpp", main_v6_post)];
+    let t = Tree::new("roc-v6-no-cuts", &pre_v6, &post_v6);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{}", ran.text);
+    assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
+    assert!(!ran.json.contains("\"read_only_cuts\""), "{}", ran.json);
+}

@@ -545,6 +545,21 @@ struct CmdlineSite {
 /// (`spec/verify.md` §7.2, §9.6; WP-180 limit (iii) option (c)).
 pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_groups";
 
+/// Per-cutter accumulator for section 48 (`read_only_cuts`) in [`Report`].
+#[derive(Clone, Debug, Default)]
+struct ReadOnlyCutFold {
+    /// Plan position -> main file of observers whose shard reported this cutter.
+    observers: BTreeMap<u64, Vec<u8>>,
+    /// Non-read-only boundary files entered directly through this cutter.
+    entered: BTreeSet<Vec<u8>>,
+    /// True if any observer truncated `entered` at `ReadOnlyCut::FILES_MAX`.
+    entered_more: bool,
+    /// Non-read-only files WP-180 guard-skip tainted by this cutter.
+    tainted: BTreeSet<Vec<u8>>,
+    /// True if any observer truncated `tainted` at `ReadOnlyCut::FILES_MAX`.
+    tainted_more: bool,
+}
+
 /// The overlay of a run of the overlay form (§9.5 `Report::overlay`).
 #[derive(Clone, Debug)]
 struct OverlayRun {
@@ -690,6 +705,13 @@ pub struct Report {
     /// (`verify.ownership.peak.*`, WP-150 follow-up, matching `reduce.peak.*`),
     /// plus `verify.ownership.cmdline_skipped_groups` when non-zero.
     ownership_counters: BTreeMap<String, u64>,
+    /// Section 48 (`read_only_cuts`) folded across accepted `ok` shards, keyed
+    /// by the read-only cutter file's subject path. Informational.
+    read_only_cuts: BTreeMap<Vec<u8>, ReadOnlyCutFold>,
+    /// Plan positions of `mismatch` observers whose shard reported a read-only
+    /// cut, so `read_only_cuts_text` prints notes only for `mismatch` or stale
+    /// observers.
+    read_only_cuts_mismatch: BTreeSet<u64>,
 }
 
 impl Report {
@@ -763,6 +785,8 @@ impl Report {
             cmdline_skipped: BTreeMap::new(),
             cmdline_skipped_groups: 0,
             ownership_counters: BTreeMap::new(),
+            read_only_cuts: BTreeMap::new(),
+            read_only_cuts_mismatch: BTreeSet::new(),
         }
     }
 
@@ -1160,6 +1184,11 @@ impl Report {
                     "the shard has a cmdline_skipped section and the run has no rule".to_owned()
                 );
             }
+            if s.read_only_cuts.is_some() && !self.has_rules() {
+                return Err(
+                    "the shard has a read_only_cuts section and the run has no rule".to_owned()
+                );
+            }
             if let Some(surplus) = &s.surplus {
                 if !self.has_rules() {
                     return Err(
@@ -1371,6 +1400,11 @@ impl Report {
         self.states[state.index()] += 1;
         if state == State::Mismatch && self.rebuilt.hints.values().any(|p| p.contains_key(&index)) {
             self.rebuilt.mismatch.insert(index);
+        }
+        if state == State::Mismatch
+            && self.read_only_cuts.values().any(|c| c.observers.contains_key(&index))
+        {
+            self.read_only_cuts_mismatch.insert(index);
         }
         self.any_bad |= matches!(state, State::Mismatch | State::NotParsed);
         self.all_good &= matches!(state, State::Verified | State::Unchanged);
@@ -1593,6 +1627,9 @@ impl Report {
         // folded across every accepted `ok` shard (does not affect verdict).
         if let Some(cs) = &s.cmdline_skipped {
             self.fold_cmdline_skipped(index, main, cs);
+        }
+        if let Some(cuts) = &s.read_only_cuts {
+            self.fold_read_only_cuts(index, main, cuts);
         }
         if let (true, Some(u)) = (fold, &s.rule_use) {
             self.rule_use_folded += 1;
@@ -2270,6 +2307,38 @@ impl Report {
                 ]),
             ));
         }
+        if !self.read_only_cuts.is_empty() {
+            let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+            let cuts = self
+                .read_only_cuts
+                .iter()
+                .map(|(file, c)| {
+                    let affected: Vec<(&u64, &Vec<u8>)> = c
+                        .observers
+                        .iter()
+                        .filter(|(p, _)| {
+                            self.read_only_cuts_mismatch.contains(p) || stale.contains(p)
+                        })
+                        .collect();
+                    let first = affected
+                        .first()
+                        .copied()
+                        .or_else(|| c.observers.iter().next())
+                        .map_or(&[][..], |(_, m)| m.as_slice());
+                    obj(vec![
+                        ("file", bytes(file)),
+                        ("entered", Value::Array(c.entered.iter().map(|f| bytes(f)).collect())),
+                        ("entered_more", Value::Bool(c.entered_more)),
+                        ("tainted", Value::Array(c.tainted.iter().map(|f| bytes(f)).collect())),
+                        ("tainted_more", Value::Bool(c.tainted_more)),
+                        ("observers", uv(c.observers.len() as u64)),
+                        ("affected_observers", uv(affected.len() as u64)),
+                        ("first", bytes(first)),
+                    ])
+                })
+                .collect();
+            members.push(("read_only_cuts", Value::Array(cuts)));
+        }
         obj(members)
     }
 
@@ -2559,6 +2628,7 @@ impl Report {
         self.agreement_text(&mut out);
         self.ownership_text(&mut out);
         self.rebuilt_text(&mut out);
+        self.read_only_cuts_text(&mut out);
         self.spellings_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
             let _ = writeln!(
@@ -2755,6 +2825,86 @@ impl Report {
         if self.cmdline_skipped.len() > TEXT_MAX {
             let more = self.cmdline_skipped.len() - TEXT_MAX;
             let _ = writeln!(out, "note: cmdline skipped group: {more} more (see the report)");
+        }
+    }
+
+    /// Folds one observer's section 48 (`read_only_cuts`, §2.1, §9.1, §9.4)
+    /// into `self.read_only_cuts`. Informational: never affects the verdict.
+    fn fold_read_only_cuts(
+        &mut self,
+        index: u64,
+        main: &[u8],
+        cuts: &[slip_model::ownership::ReadOnlyCut],
+    ) {
+        for c in cuts {
+            let slot = self.read_only_cuts.entry(c.file.clone()).or_default();
+            slot.observers.insert(index, main.to_vec());
+            slot.entered.extend(c.entered.iter().cloned());
+            if c.entered_more > 0 {
+                slot.entered_more = true;
+            }
+            slot.tainted.extend(c.tainted.iter().cloned());
+            if c.tainted_more > 0 {
+                slot.tainted_more = true;
+            }
+        }
+    }
+
+    /// The `note: read-only includer` lines of §9.4 (section 48): one per
+    /// read-only cutter that made owned or rebuilt headers read-only in at
+    /// least one `mismatch` or stale observer, regardless of whether the
+    /// cutter lies under `cmd.directory`, at most [`HINT_MAX`], then
+    /// `note: read-only includer: <n> more (see the report)`. Also printed by
+    /// `slip check` / `slip rename` among their detail lines.
+    pub fn read_only_cuts_text(&self, out: &mut String) {
+        if self.read_only_cuts.is_empty() {
+            return;
+        }
+        let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+        let shown: Vec<(&Vec<u8>, &ReadOnlyCutFold, Vec<(&u64, &Vec<u8>)>)> = self
+            .read_only_cuts
+            .iter()
+            .map(|(file, c)| {
+                let bad = c
+                    .observers
+                    .iter()
+                    .filter(|(p, _)| self.read_only_cuts_mismatch.contains(p) || stale.contains(p))
+                    .collect::<Vec<_>>();
+                (file, c, bad)
+            })
+            .filter(|(_, _, bad)| !bad.is_empty())
+            .collect();
+        for (file, c, bad) in shown.iter().take(HINT_MAX) {
+            let (_, main) = bad[0];
+            let mut details = Vec::new();
+            if !c.entered.is_empty() {
+                details.push(format!("entered: {}", format_cut_files(&c.entered, c.entered_more)));
+            }
+            if !c.tainted.is_empty() {
+                details.push(format!(
+                    "WP-180 tainted: {}",
+                    format_cut_files(&c.tainted, c.tainted_more)
+                ));
+            }
+            let detail_suffix = if details.is_empty() {
+                String::new()
+            } else {
+                format!("; {}", details.join("; "))
+            };
+            let _ = writeln!(
+                out,
+                "note: read-only includer {} made owned header(s) read-only in {} observer(s) \
+                 (first {}{detail_suffix}); pass --rebuilt {} (or its directory) if built from \
+                 source with this run, or add it to --owned",
+                path(file),
+                bad.len(),
+                path(main),
+                path(file),
+            );
+        }
+        if shown.len() > HINT_MAX {
+            let more = shown.len() - HINT_MAX;
+            let _ = writeln!(out, "note: read-only includer: {more} more (see the report)");
         }
     }
 
@@ -3170,4 +3320,20 @@ fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> 
         ));
     }
     obj(fields)
+}
+
+/// Formats up to 4 paths from a read-only cut's `entered` or `tainted` set,
+/// appending a count of omitted files when more exist.
+fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: bool) -> String {
+    const MAX_SHOWN: usize = 4;
+    let mut parts: Vec<String> = files.iter().take(MAX_SHOWN).map(|f| path(f)).collect();
+    let hidden = files.len().saturating_sub(MAX_SHOWN);
+    if hidden > 0 || more {
+        if more {
+            parts.push(format!("+{hidden}+ more"));
+        } else {
+            parts.push(format!("+{hidden} more"));
+        }
+    }
+    parts.join(", ")
 }
