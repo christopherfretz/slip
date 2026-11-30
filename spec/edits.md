@@ -640,7 +640,10 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   rejects it) (fix round 10). No token or literal lies in it; neither
   end of it, and neither end of the bound token, lies inside a comment,
   a literal or a token; and no preprocessing directive lies in it or
-  strictly contains `at`. Tokens are read as the lexer reads them:
+  strictly contains `at`, other than, for an `after` insertion, the bound
+  token's own directive when `at` lies after that directive's end (its
+  tail in the gap, such as `// c` in `#include <a.h> // c`, is then
+  white space and comments, as the gap rule requires; fix round 11). Tokens are read as the lexer reads them:
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
   as `<` then `::` unless `:` or `>` follows), identifiers with their
   universal character names, a string or character literal with its
@@ -698,7 +701,8 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   `at` at that line's end: the run would be written inside the
   directive, and apply refuses it (§7.1, *Context*). Producers bind such
   an insertion at the next line's start, `at` just after the line
-  ending, with the line ending in its gap. Pure `replace` groups
+  ending, with the line ending and any white space and comments after
+  the token (`#include <a.h> // c`) in its gap. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
 - `keep` and `unresolved` claims have tiers 0 and 1 only, and their range

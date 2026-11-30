@@ -6202,7 +6202,9 @@ fn fr11_raw_string_delimiters_as_clang_reads_them() {
         let ie = ins(e, Side::After, 0, (q, e), lit("/*\"*/"));
         fr9_refused(&format!("{d:?}"), f, vec![], vec![ie], &[FR4_INSIDE]);
     }
-    for (k, d) in ["\u{e9}", "\u{1}"].into_iter().enumerate() {
+    // Mutant K1j: 17 characters are no delimiter, so the bad token ends
+    // at the `"` and `#else` is seen.
+    for (k, d) in ["\u{e9}", "\u{1}", "abcdefghijklmnopq"].into_iter().enumerate() {
         let pre = format!("#if 0\nR\"{d}(a\"\n#else\n#define Y 1\n#endif\n// ){d}\"\nint r = Y;\n");
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         let h = fr3_find(&pre, "#else");
@@ -6210,4 +6212,98 @@ fn fr11_raw_string_delimiters_as_clang_reads_them() {
         let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{d:?}: {e:?}"));
         fr3_clang(&format!("fr11-badraw-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
     }
+}
+
+/// Fix round 11 (neon's report on WP-194): an `after` insertion bound to
+/// the last token of a directive with a trailing comment (`#include
+/// <a.h> // c`), `at` at the next line's start. The directive runs to its
+/// line's end, comment included (as clang reads it), so it lay in the gap
+/// `[token.hi, at)` and the set was refused. The bound token's own
+/// directive is no directive "between" when `at` lies after its end: the
+/// tail is white space and comments, which the gap rule checks. Accepted
+/// with a `//` comment, a `/* */` comment, one over two lines (`at` after
+/// its end), a `//` comment continued by a splice (`at` after the
+/// continuation), white space before the comment, a CRLF line ending, and
+/// a `#define`'s last token; clang compiles each image. Still refused:
+/// `at` inside the comment (after the first of its lines), `at` at the
+/// line's end (the run would be inside the directive), a token after the
+/// comment in the directive's tail, and another directive in the gap.
+#[test]
+fn fr11_trailing_comment_after_a_directive() {
+    let path: &[u8] = b"/src/a.cc";
+    // The bound token: `>` of `<a.h>`, the whole `"a.h"`, or `1`.
+    let bound = |pre: &str| -> (u64, u64) {
+        if let Some(p) = pre.find("a.h>") {
+            (p as u64 + 3, p as u64 + 4)
+        } else if let Some(p) = pre.find("\"a.h\"") {
+            (p as u64, p as u64 + 5)
+        } else {
+            let p = fr3_find(pre, "X 1") + 2;
+            (p, p + 1)
+        }
+    };
+    for (k, (line, rest)) in [
+        ("#include <a.h> // trailing comment\n", ""),
+        ("#include <a.h> /* c */\n", ""),
+        ("#include <a.h> /* c\n */\n", ""),
+        ("#include <a.h> // c \\\n more\n", ""),
+        ("#include <a.h> \t /* c */ \t// d\n", ""),
+        ("#include <a.h> // c\r\n", ""),
+        ("#include <a.h>\n", ""),
+        ("#include \"a.h\" // c\n", ""),
+        ("#define X 1 // c\n", "int y = X;\n"),
+        ("#define X 1 /* c\n*/\n", "int y = X;\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let pre = format!("{line}{rest}int x;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let at = line.len() as u64;
+        let ie = ins(at, Side::After, 0, bound(&pre), lit("int b;"));
+        let (img, _) =
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{line:?}: {e:?}"));
+        let eol = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+        assert_eq!(String::from_utf8_lossy(&img), format!("{line}int b;{eol}{rest}int x;\n"));
+        let files: &[(&str, &[u8])] = &[("a.cc", &img), ("a.h", b"")];
+        fr3_clang(&format!("fr11-dir-tail-{k}"), files, &["-std=c++20", "-I."]);
+    }
+    let causes = [FR10_DIRS[0], FR10_DIRS[1], FR4_INSIDE, FR4_TOKEN];
+    for (line, at_in) in [
+        ("#include <a.h> /* c\n */\n", "c\n"),
+        ("#include <a.h> // c \\\n more\n", "\\\n"),
+        ("#include <a.h> // c\n", "\n"),
+        ("#include <a.h> /* c\n */ int y;\n", ";\n"),
+    ] {
+        let pre = format!("{line}#define Q 1\nint x;\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let p = fr3_find(&pre, at_in);
+        // After the first line ending of the tail, and at the line's end
+        // (before its line ending).
+        let at = if at_in == "\n" { p } else { p + at_in.len() as u64 };
+        let ie = ins(at, Side::After, 0, bound(&pre), lit("int b;"));
+        fr9_refused(&format!("{line:?}-at-{at}"), f, vec![], vec![ie], &causes);
+        // Over the next directive too.
+        let at = fr3_find(&pre, "int x");
+        let ie = ins(at, Side::After, 0, bound(&pre), lit("int b;"));
+        fr9_refused(&format!("{line:?}-over-define"), f, vec![], vec![ie], &causes);
+    }
+}
+
+/// Fix round 11 (mutant K1e): in a skipped group clang lexes `<` as a
+/// punctuator, so in `#if 0⏎#include <a/*.h>⏎#else⏎*/ x y` the `/*`
+/// opens a comment that hides `#else`, and the skipped `#include` line
+/// runs through `*/ x y` (clang defines no `Y` after it). Apply does not
+/// know which groups are skipped, so it reads the directive both ways
+/// and takes the later end: an insertion between `x` and `y` is strictly
+/// inside a directive, and refused. (The header-name reading alone ends
+/// the directive at its first line and accepts it.)
+#[test]
+fn fr11_header_name_off_in_a_skipped_group() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "#if 0\n#include <a/*.h>\n#else\n*/ x y\n#define Y 1\n#endif\nint r = 0;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let x = fr3_find(pre, "x y");
+    let ie = ins(x + 1, Side::After, 0, (x, x + 1), lit("int c = 3;"));
+    fr9_refused("skipped-include-tail", f, vec![], vec![ie], &FR10_DIRS);
 }

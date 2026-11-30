@@ -1326,24 +1326,47 @@ fn check_file_insertions(
     );
     for &rd in Reading::of(bytes) {
         let lexed = scan(bytes, rd, &keep, true);
-        check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
+        check_directives(bytes, rd, &lexed.directives, lo, &ins_ed[lo..hi])?;
         check_gaps(bytes, rd, &lexed.near, lo, &ins_ed[lo..hi])?;
         check_clamps(bytes, &lexed.near, &clamps)?;
     }
     Ok(())
 }
 
-fn check_directives(dirs: &[(u64, u64)], lo: usize, ins: &[InsertEdit]) -> Result<(), ApplyError> {
+///
+/// The bound token's own directive is not "between" for an `after`
+/// insertion whose offset lies after that directive's end (a line ending
+/// between them) when the bound token is the directive's last token:
+/// under every reading of it, only white space, comments and splices
+/// follow the token ([`directive_tokens_end_at`]; [`scan`] does not lex
+/// inside a directive, so [`check_gaps`] does not see its tail). Fix round
+/// 11: `#include <a.h> // c⏎` bound to `>`, `at` at the next line's
+/// start, had been refused.
+fn check_directives(
+    bytes: &[u8],
+    rd: Reading,
+    dirs: &[(u64, u64)],
+    lo: usize,
+    ins: &[InsertEdit],
+) -> Result<(), ApplyError> {
     if dirs.is_empty() {
         return Ok(());
     }
     for (idx, ie) in ins.iter().enumerate() {
         let edit_idx = lo + idx;
         let (gap_lo, gap_hi) = gap(ie);
+        let own = |d: &&(u64, u64)| {
+            ie.side == Side::After
+                && d.0 <= ie.token.lo
+                && ie.token.hi <= d.1
+                && d.1 < ie.at
+                && directive_tokens_end_at(bytes, d.0 as usize, rd, ie.token.hi as usize)
+        };
         let hits_gap = gap_lo < gap_hi && {
-            // Any directive `(d_lo, d_hi)` with `d_lo < gap_hi && gap_lo < d_hi`.
+            // Any directive `(d_lo, d_hi)` with `d_lo < gap_hi && gap_lo < d_hi`
+            // other than the bound token's own (sorted, disjoint).
             let k = dirs.partition_point(|d| d.1 <= gap_lo);
-            dirs.get(k).is_some_and(|d| d.0 < gap_hi)
+            dirs[k..].iter().take_while(|d| d.0 < gap_hi).any(|d| !own(&d))
         };
         let inside_dir = {
             let k = dirs.partition_point(|d| d.1 <= ie.at);
@@ -2096,14 +2119,14 @@ fn starts_directive(bytes: &[u8], i: usize, readings: &[Reading]) -> bool {
 /// is a punctuator), and digit separators (C++14 and C23; before, `'`
 /// after a digit is a quote).
 fn directive_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
-    let end = directive_end_as(bytes, i, rd, true, true);
+    let end = directive_end_as(bytes, i, rd, true, true).0;
     // The readings differ only at a `'` or a `<`.
     if !bytes[i..end].iter().any(|&b| b == b'\'' || b == b'<') {
         return end;
     }
     [(true, false), (false, true), (false, false)]
         .into_iter()
-        .map(|(headers, separators)| directive_end_as(bytes, i, rd, headers, separators))
+        .map(|(headers, separators)| directive_end_as(bytes, i, rd, headers, separators).0)
         .fold(end, usize::max)
 }
 
@@ -2160,14 +2183,16 @@ impl DirWord {
 
 /// [`directive_end`] under one reading: with `headers`, a `<` where clang
 /// lexes a header name is one (to its `>` on the line; without one, a
-/// `<`); with `separators`, pp-numbers take digit separators.
+/// `<`); with `separators`, pp-numbers take digit separators. Also the end
+/// of the directive's last element that is not a comment.
 fn directive_end_as(
     bytes: &[u8],
     mut i: usize,
     rd: Reading,
     headers: bool,
     separators: bool,
-) -> usize {
+) -> (usize, usize) {
+    let mut last = i;
     // The directive's first words, and the two tokens before `i`.
     let mut words = [DirWord::Other; 5];
     let (mut n, mut p1, mut p2) = (0usize, DirWord::Other, DirWord::Other);
@@ -2221,8 +2246,19 @@ fn directive_end_as(
         }
         (n, p2, p1) = (n + 1, p1, word);
         i = end;
+        last = end;
     }
-    i
+    (i, last)
+}
+
+/// Whether, under every reading of [`directive_end`], the last element of
+/// the directive starting at `i` that is not a comment ends at `x`: then
+/// `x` ends a token of the directive, and only white space, comments and
+/// splices follow it to the directive's end (fix round 11).
+fn directive_tokens_end_at(bytes: &[u8], i: usize, rd: Reading, x: usize) -> bool {
+    [(true, true), (true, false), (false, true), (false, false)]
+        .into_iter()
+        .all(|(headers, separators)| directive_end_as(bytes, i, rd, headers, separators).1 == x)
 }
 
 /// The end of the header name whose `<` is at `i`, read as clang's
