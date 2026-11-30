@@ -1995,12 +1995,18 @@ fn wp213_fr2b_check_logged_tests() {
     assert!(ok(&abc, "failed b\nok c\nok a").is_ok());
     assert!(ok(&[], "").is_ok());
     assert!(ok(&names(&["m::t one"]), "ok m::t one\n").is_ok());
+    // `#[ignore = "reason"]`: the reason, spaces and all, comes first.
+    assert!(ok(&abc, "ok a\nignored: a reason, with spaces c\nok b\n").is_ok());
+    assert!(ok(&abc, "ok a\nignored:  c\nok b\n").is_ok());
+    assert!(ok(&names(&["b", "a b"]), "ignored: why a b\nok b\n").is_ok());
     for (want, log) in [
         (&abc, "ok a\nok b\n"),
         (&abc, "ok a\nok b\nok c\nok d\n"),
         (&abc, "ok a\nok b\nok b\nok c\n"),
         (&abc, "ok a\nok b\npassed c\n"),
         (&abc, "ok a\nok b\nok\n"),
+        (&abc, "ok a\nok b\nignored: why z\n"),
+        (&abc, "ok a\nok b\nignored:\n"),
         (&abc, "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"),
         (&abc, ""),
     ] {

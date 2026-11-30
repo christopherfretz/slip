@@ -2616,9 +2616,13 @@ fn wp213_fr2b_a_forged_result_line_is_not_counted() {
         \x20   assert!(st.success());\n\
         }\n";
     let f = Fixture::empty("fr2b-forged-ok");
+    // `c`'s reason, spaces and all, comes before its name in the record.
     tiny_crate(
         &f,
-        &format!("{FORGE}#[test]\nfn a() {{\n    forge(999);\n}}\n#[test]\nfn b() {{}}\n"),
+        &format!(
+            "{FORGE}#[test]\nfn a() {{\n    forge(999);\n}}\n#[test]\nfn b() {{}}\n\
+             #[test]\n#[ignore = \"a reason, with spaces\"]\nfn c() {{}}\n"
+        ),
         None,
     );
     let (ok, out) = run_real(&f, vec!["test"], &|_| {});

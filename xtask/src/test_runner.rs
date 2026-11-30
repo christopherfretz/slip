@@ -2978,7 +2978,11 @@ fn run_counted(
 
 /// Checks libtest's `--logfile` record `log` (`None`: no file was written)
 /// against the tests `expected` to run: one line `ok <name>`, `failed
-/// <name>` or `ignored <name>` for each, and nothing else. The record is
+/// <name>`, `ignored <name>` or `ignored: <reason> <name>` (an `#[ignore =
+/// "reason"]`, whose reason may hold spaces: the name is the longest
+/// expected one the line ends with) for each, and nothing else. (A failed
+/// test's line can carry a message over several lines; a binary with a
+/// failed test fails by its exit status, and its record is not read.) The record is
 /// written by libtest, not by what the tests print, so a `test result:` line
 /// a test or its child prints does not count, and a runner that does not
 /// run the binary, or a test that ends the process early, leaves tests out.
@@ -2990,20 +2994,29 @@ pub fn check_logged_tests(expected: &[String], log: Option<&str>) -> Result<(), 
             expected.len()
         ));
     };
+    let want: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     for (idx, line) in log.lines().enumerate() {
         let lineno = idx + 1;
-        let Some((outcome, name)) = line.split_once(' ') else {
+        let name = if let Some(rest) = line.strip_prefix("ignored: ") {
+            want.iter()
+                .filter(|n| rest.strip_suffix(**n).is_some_and(|r| r.ends_with(' ')))
+                .max_by_key(|n| n.len())
+                .copied()
+                .or_else(|| rest.rsplit_once(' ').map(|(_, n)| n))
+        } else {
+            match line.split_once(' ') {
+                Some(("ok" | "failed" | "ignored", n)) => Some(n),
+                _ => None,
+            }
+        };
+        let Some(name) = name.filter(|n| !n.is_empty()) else {
             return Err(format!("--logfile line {lineno}: cannot read `{line}`"));
         };
-        if !matches!(outcome, "ok" | "failed" | "ignored") || name.is_empty() {
-            return Err(format!("--logfile line {lineno}: cannot read `{line}`"));
-        }
         if !seen.insert(name) {
             return Err(format!("--logfile line {lineno}: `{name}` recorded twice"));
         }
     }
-    let want: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
     let missing: Vec<&str> = want.difference(&seen).copied().collect();
     let extra: Vec<&str> = seen.difference(&want).copied().collect();
     if missing.is_empty() && extra.is_empty() {
