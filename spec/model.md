@@ -125,6 +125,15 @@ Two ways of using it:
 | `slip.rules.v1` | `list<Rule>` | `verify.md` §2 |
 | `slip.basis.v1` | `list<Basis>`: the shards an edit set was reduced from | `edits.md` §6 |
 | `slip.transform.v0` | a transform's identity: API level, command line, target, files read | `api.md` §2.2 |
+| `slip.migrate.basis.v1` | migration basis root: `(rule, policy, observers, stay_set, residents, pins, files, extensions)` | `migrate.md` §5.1 |
+| `slip.migrate.local_unit.v1` | file-scoped TU-local unit key `(key, file)` | `migrate.md` §2.2 |
+| `slip.migrate.consult.stay.v1` | consulted stay-set key | `migrate.md` §6.2 |
+| `slip.migrate.consult.resident.v1` | consulted program-wide resident key | `migrate.md` §6.2 |
+| `slip.migrate.consult.resident_local.v1` | consulted file-local resident `(key, file)` | `migrate.md` §6.2 |
+| `slip.migrate.consult.pin.v1` | consulted pin key | `migrate.md` §6.2 |
+| `slip.migrate.consult.block.v1` | consulted block decision `(file, open_offset)` | `migrate.md` §6.2 |
+| `slip.migrate.consult.file_ext.v1` | consulted per-file extension `(file, kind)` | `migrate.md` §6.2 |
+| `slip.migrate.consult.root_ext.v1` | consulted root-level extension `kind` | `migrate.md` §6.2 |
 | `slip.relaxed.v1` | `lp(stream') ‖ lp(list') ‖ lp(sel)`: a unit's relaxed digest | `digest.md` §8.1 |
 | `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
 | `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |
@@ -286,6 +295,7 @@ its final name.
 | `RSLT` | The result of one run of a transform | yes | `edits.md` §8.5 |
 | `RUNT` | A transform run record | no | `edits.md` §10.6 |
 | `JRNL` | The journal of a write of the working tree; never leaves the store | yes | `edits.md` §7.3 |
+| `BASI` | A namespace-migration basis root | yes | `migrate.md` §5.1 |
 
 ### 5.2 Interface
 
@@ -342,8 +352,8 @@ whole file. The order of checks is:
    order: the plan's (§7.1); the shard's (§8.1), then those of `digests`
    (§8.2), then those of `verdict` (§8.3), then those of `binding`,
    `spellings`, `names`, `rule_use`, `rebuilt_use`, `existing_use`,
-   `negatives`, `found`, `edits`, `ownership`, `token_use`, `watched_rows`
-   and `insertions` (§8). Within `digests` and
+   `negatives`, `found`, `edits`, `ownership`, `token_use`, `watched_rows`,
+   `insertions`, `facts`, `consulted`, `relaxed` and `owned_lists` (§8). Within `digests` and
    `verdict` the rules are checked in the order of their tables, **each
    rule over the whole section, in field and element order, before the
    next rule**; `edits.md` §4.7 states its own order. The edit set's
@@ -430,8 +440,10 @@ impl End    { pub const ALL: [End; 5];    pub fn name(self) -> &'static str; }
   (§8.8; `Found { places: Vec<FoundPlace>, classes: Vec<Vec<u64>> }`,
   `FoundPlace { path: Vec<u8>, input: u64 }`), `ownership: Option<Vec<Digest>>`
   (§8.9), `token_use: Option<TokenUse>` (`slip_model::token_use`,
-  `verify.md` §9.1) and `watched_rows: Option<WatchedRows>`
-  (`slip_model::watched`, §8.10); an absent section is `None`.
+  `verify.md` §9.1), `watched_rows: Option<WatchedRows>`
+  (`slip_model::watched`, §8.10), `facts: Option<Facts>` (`slip_model::migrate`,
+  `migrate.md` §3) and `consulted: Option<Consulted>` (`slip_model::migrate`,
+  `migrate.md` §6); an absent section is `None`.
 - `Transform` (`slip_model::transform`, kind `TRFM`, `edits.md` §3),
   `EditSet` (`slip_model::editset`, `EDTS`, §6), `Overlay`
   (`slip_model::overlay`, `OVLY`, §7.1), `TransformResult`
@@ -591,6 +603,8 @@ the same bytes.
 | 36 | token_use | no | `TokenUse` (`verify.md` §9.1): per declared token, its entries, rows, witnessed counts, missing reason, homes and failed rows (WP-154); phase `verify`, status `ok` |
 | 37 | watched_rows | no | `WatchedRows` (§8.10): the trusted map walk's pre-image rows and seats for watched dependent names (WP-154); phase `map`, status `ok` |
 | 38 | insertions | no | `Insertions` (`edits.md` §4.2): insertion claims and atomic groups that include an insertion (WP-174); phase `map`, status `ok`, present only with `edits` (32) when `failure` is absent and non-empty |
+| 40 | facts | no | `Facts` (`migrate.md` §3): migration rule, preprocessing completeness and content-addressed `FactBlob` digests (WP-175); phase `map`, status `ok` or `diagnosed` |
+| 41 | consulted | no | `Consulted` (`migrate.md` §6.2): basis root digest and consulted entry digests (WP-175); phase `map`, status `ok` |
 | 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
@@ -624,10 +638,11 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 30 and 39–41 are
+reader knows: a file with one is `UnknownSection`. Ids 30 and 39 are
 not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
-`insertions`; WP-187 took section 42 for `relaxed`; WP-172 took section 43
+`insertions`; WP-175 took sections 40 and 41 for `facts` and `consulted`;
+WP-187 took section 42 for `relaxed`; WP-172 took section 43
 for `owned_lists`; WP-180 fix round 4 took section 44 for
 `ownership_pending`; WP-189 fix round 3 takes section 45 for `relaxed`
 (retiring 42); WP-193 takes section 46 for `pins`; WP-180 limit (iii)
@@ -635,8 +650,9 @@ took section 47 for `cmdline_skipped`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
-38 by WP-174, 42 by WP-187, 43 by WP-172, 44 by WP-180 (fix round 4),
-and 47 by WP-180 (limit (iii) follow-up), without a change of the
+38 by WP-174, 40 and 41 by WP-175, 42 by WP-187, 43 by WP-172, 44 by
+WP-180 (fix round 4), and 47 by WP-180 (limit (iii) follow-up), without a
+change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -651,27 +667,29 @@ knows (WP-111: 25 to 29; WP-139: 17 to 32, when `Edits` gained
 cross-section presence semantics such as WP-112's required `names`), and
 `digests::SCHEME` stays 3 (no stream, key or table row changes; every
 shard of the old `digests` payload is already refused by retired id 19).
-An `edits`, `watched_rows` or `owned_lists` section
+An `edits`, `watched_rows`, `facts`, `consulted` or `owned_lists` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
 `rebuilt_use`, `existing_use`, `ownership`, `token_use` or `relaxed` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
-`ownership`, `token_use`, `watched_rows`, `relaxed` and `owned_lists` in a shard whose status is not `ok`, and
+`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed` and `owned_lists` in a shard whose status is not `ok`,
+`facts` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
-`verify.md` §9.1 and §10.4, §8.9, §8.10, §8.11 and §8.12, checked after those of §8.1 to
+`verify.md` §9.1 and §10.4, §8.9, §8.10, §8.11, §8.12, and `migrate.md` §3 and §6.2, checked after those of §8.1 to
 §8.3: `surplus` (23), `binding`, `spellings`, `names`, `rule_use`, `rebuilt_use`,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
-`insertions` (38, `edits.md` §4.7), `relaxed` (42, §8.11), and
+`insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
+`consulted` (41, `migrate.md` §6.2), `relaxed` (42, §8.11), and
 `owned_lists` (43, §8.12), each section's phase and status first. An
 `insertions` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33, 34, 35, 36, 37 and 43, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44 and 47, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
@@ -1512,8 +1530,9 @@ JSON: member `"relaxed"` holding an array of objects with members `"class"`,
 
 Section **43, `owned_lists`** (work package WP-172; WP-150 took section 35
 for `ownership`, WP-154 took sections 36 and 37 for `token_use` and
-`watched_rows`, WP-174 took section 38 for `insertions`, WP-187 took
-section 42 for `relaxed`, and ids 39–41 are unassigned):
+`watched_rows`, WP-174 took section 38 for `insertions`, WP-175 took
+sections 40 and 41 for `facts` and `consulted`, WP-187 took section 42
+for `relaxed`, and id 39 is unassigned):
 the owned namespace tree and namespace-parented owned candidates of one
 observer's pre-image, formed under the empty rule table and the run's
 files (`Ownership` blob), phase `map`, status `ok`.
