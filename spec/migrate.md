@@ -405,8 +405,9 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   as for a block-scope declaration above: re-check l, N-L3); every namespace alias declared under `from` that is a
   component of a qualified reference's qualifier, outermost to innermost
   (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
-  the tied user's spelling naming nothing; an alias so tied also keeps the
-  stayers' view as its target, below); the using-declaration (or
+  the tied user's spelling naming nothing. This tie only keeps the alias's
+  unit with its user; the alias's target is decided by reach, below); the
+  using-declaration (or
   using-enum) through which the name was found; the using-directive ordinary
   lookup took. A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
@@ -417,20 +418,49 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   and function template of its name in its namespace is tied to the class
   (WB4, both ways; to a keyless class as a partner).
 
-**An alias tied to a keyless unit keeps the stayers' view (WP-175 re-check
-l, WL1).** A namespace alias that WK2 ties to a keyless unit reaches that
-unit, which has no key, so a list of the keys reached through the alias
-cannot show it. `09` §7 U3 counts that unit as a **reached stayer**: its
-root is pinned and nothing respells a keyless name. U3's decision for the
-alias is then "both" or "all stay", which gives the stayers' view, and R3
-replaces the alias component for the keyed movers reached through it. So
-the `aliases` fact (kind 24, WP-192) **must** carry, per alias, an
-*unkeyed reached* flag, set in an observer when that observer's WK2 tie
-ties the alias to a keyless unit, and the fold sets it for the alias when
-any observer does. U3 decided from the reached keys alone is wrong here:
+**Aliases and directives that reach a keyless unit (WP-175 re-check l,
+WL1; the review of its follow-ups, WF1; the WP-192 review, WA3 and WA4).**
+A keyless unit has no key, so a list of the keys reached through a namespace
+alias or a using-directive cannot show it, and a rule that counts the keys
+reached would see only the keyed units. So the facts carry flags, set by
+**reach** (not by WK2's tie, which covers only aliases under `from` written
+in a use's qualifier; the fields are WP-192's):
+
+- the `aliases` fact (kind 24) **must** carry `reached_unkeyed` per alias:
+  set when any unit reached through the alias has no unit key, a use held
+  by an opening's text or by no unit included. Reach is credited to
+  **every alias on the chain** (WA4): a use through `L2`, where
+  `namespace L2 = L;`, reaches through `L2` and through `L`, and a
+  directive whose nominated name is written through an alias credits its
+  reached units, keyed or not, to that alias's chain. This holds for every
+  alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
+  at file scope);
+- the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
+  when any unit reached through the directive has no unit key, and
+  `before_unkeyed`, set when a member of the nominated namespace declared
+  before the directive has none (the bounded sample lists keys only).
+
+The fold sets a flag when any observer does, and reads a set flag as
+"reaches a stayer": a keyless unit's root is pinned, and nothing respells a
+keyless name. `09` §7:
+
+- **U3:** an alias with `reached_unkeyed` is decided "both" or "all stay",
+  which gives the stayers' view, and R3 replaces the alias component for
+  the keyed movers reached through it.
+- **U1:** `reached_unkeyed` counts as a reached stayer and `before_unkeyed`
+  as a stayer's view of the nominated namespace declared before the
+  directive; either one rules out retargeting, so the old directive is
+  kept, and paired when some reached unit moves. Neither makes the
+  movers' view declared before the directive.
+
+Decided from the reached keys alone, U3 is wrong in three shapes, each with
+a `_dep` variant where a dependency declares `acme::in::rf` and the post
+image compiles and calls it:
 `namespace L = ::legacy::in;` reaching the keyless `rf` and a moving `P`
-would be retargeted to `::acme::in`, and `L::rf(0)` would name nothing, or,
-with a dependency declaring `acme::in::rf`, call that function instead.
+would be retargeted to `::acme::in`, and `L::rf(0)` would name nothing; so
+would a file-scope `namespace GL = legacy::in;` used as `GL::rf(0)` and
+`GL::P{}`; and so would `L` in `namespace L2 = L;` when `L2::rf(0)` is the
+only use of `rf` and `L::P{}` is `L`'s own.
 
 The extract fails closed (`unit_unknown`) when such a tie cannot be
 recorded: argument-dependent lookup found the keyless unit through no
