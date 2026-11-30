@@ -5573,6 +5573,26 @@ fn render_nl3_requires_expression_lambda() {
             assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{t} {pn}: g held:\n{s}");
         });
     }
+    // The same step in `block_scope_ties` (MF-H1): a function declared at block scope in
+    // a lambda in a concept's requires-expression is tied to the concept, its writer:
+    // the two are on one side under every policy. Before, the writer was the body,
+    // which has no key, and the extract failed closed.
+    let xb = "#pragma once\nnamespace legacy {\ntemplate <class T> concept Cb = requires { [] { int bx(); \
+              return bx(); }; };\nstruct K { int v; };\n}\n";
+    let mb = "#include \"x.h\"\nint main() { return $(legacy::Cb)<int> && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "nl3_block_scope_writer",
+        &[("x.h", xb), ("m.cpp", mb)],
+        &["m.cpp"],
+        &[("none", ""), P_K, ("stay_cb", "stay legacy::Cb\n")],
+        |pn, r| {
+            let s = r.summary();
+            let cb = stays_either(r, "legacy::Cb");
+            assert_eq!(cb, stays_either(r, "legacy::bx"), "{pn}: Cb and bx split:\n{s}");
+            // `bx` is declared only (S2): it stays, and holds `Cb` through the tie.
+            assert!(cb, "{pn}: Cb moves:\n{s}");
+        },
+    );
 }
 
 /// The owners of a closure in other declaration parts (the follow-ups' variants of
