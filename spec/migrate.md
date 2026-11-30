@@ -341,9 +341,19 @@ digest's answer (`Keys::key_id`):
   carries an `unrecognised` barrier (a `macro_expansion` one when a macro
   writes it) at its span and moves with its block, as before.
 - **Untrackable** (`NoKey::Indeterminate`: a function or class template whose
-  requires-clause holds a lambda gives `unaccounted key/cycle`; or a TU-local
-  unit whose declaration is in no file): a unit with uses by name that no key
-  can follow. It carries the same barrier **and** an `UnkeyedUnit` entry at
+  requires-clause holds a lambda gives `unaccounted key/cycle`, a class or
+  variable partial specialisation whose requires-clause holds one
+  `unsupported local/closure-owner`; or a TU-local unit whose declaration is
+  in no file): a unit with uses by name that no key can follow. (N-J1, fix
+  round 11: the last cause is not known to arise, since the declaration's
+  file is that of its expansion location; it is kept and asserted
+  unreachable in debug builds. Of the other `NoKey::Indeterminate` causes,
+  `collision` does not arise under the extract's rule-free keys, which give
+  every entity of a group the same key; `visibility_by_use` is a unit-stream
+  cause, not a key's; `pending` has no production path; `error` needs an
+  invalid declaration, and `undeclared_local` a local type no walk declares,
+  which no probe of fix rounds 10 and 11 reached. Each is handled as the
+  others are.) It carries the same barrier **and** an `UnkeyedUnit` entry at
   the same span, with its display name and the cause.
 
 Every path that records units does this, at the span it records units at:
@@ -360,6 +370,60 @@ outside every opening (a qualified explicit instantiation at file scope)
 records nothing for it: its entity's declaration, inside an opening, carries
 the entry and pins that opening's root, so the qualified name stays right.
 The fold's handling is §4.4 (`unkeyed_unit`).
+
+**Ties to a unit with no key (WP-175 fix round 11).** Nothing may spell a
+keyless unit (`09` §6: no spelled piece without a key), so text that would
+need a respelling to follow it is tied to it instead and keeps its name with
+it. A keyed partner is recorded as a member at each span of the keyless unit
+(S6), where the keyless unit's `UnkeyedUnit` entry pins the root, so the
+partner stays; when no opening of the translation unit holds the keyless
+unit (it is written outside every opening, or in a file that is not owned),
+the partner gets an `UnkeyedUnit` entry (the keyless unit's name and cause)
+at each of its own spans instead, which pins its root. A content-keyed
+partner gets an `UnkeyedUnit` entry at its own spans. The partners:
+
+- **WJ1:** the keyed primary of a keyless explicit specialisation, partial
+  specialisation (class or variable) or deduction guide (its declarator
+  names the primary by its old path, in whichever opening it is written).
+- **WJ2:** from Kiln's written-reference rows (entries, per-specialisation
+  rows and definition-time found sets of dependent names): every unit holding
+  a reference to a keyless unit that a namespace found (not a class, function
+  or template scope) and that is unqualified, found by argument-dependent
+  lookup (alone or with ordinary lookup), or qualified with a relative
+  outermost component (unresolved, a namespace strictly inside `from`, or a
+  namespace alias declared under `from`; a leading `::`, a class or the
+  `from` root itself finds the same entity from anywhere). Also: for
+  argument-dependent lookup, the unit holding each associated class or
+  enumeration under `from` in the keyless unit's namespace (or an enclosing
+  one), where a closure type, which is no unit, is held by the declaration
+  owning its lambda (`inline auto mk = [] {...};`, `using L =
+  decltype([] {...});`: fix round 12, WK1), through closure owners as for a
+  reference's holder; every namespace alias declared under `from` that is a
+  component of a qualified reference's qualifier, outermost to innermost
+  (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
+  the tied user's spelling naming nothing); the using-declaration (or
+  using-enum) through which the name was found; the using-directive ordinary
+  lookup took. A reference that no declaration holds
+  (an opening's own text, such as an explicit instantiation of a function) is
+  an `UnkeyedUnit` entry at the innermost member span holding its location.
+- **WJ3:** a friend function or function template first declared in a class
+  template's pattern (or a class nested in one) is its own entity, with a
+  key no namespace-scope declaration shares; every namespace-scope function
+  and function template of its name in its namespace is tied to the class
+  (WB4, both ways; to a keyless class as a partner).
+
+The extract fails closed (`unit_unknown`) when such a tie cannot be
+recorded: argument-dependent lookup found the keyless unit through no
+recorded associated class or enumeration in its namespace (or an enclosing
+one; one in an inline namespace nested inside it, which
+[basic.lookup.argdep]/2 also makes associated, is not counted: a known
+over-refusal, fix round 12's SF-K3), or through a
+closure type (or a qualifying namespace alias) that no declaration holds (a
+lambda owned by a namespace's own text or by a parameter of no function);
+a keyed partner
+is written outside every opening (its text stays while its name would
+move); a content-keyed partner in an owned file, or a reference in an
+opening's own text, is at no member span.
 
 **Completeness (WP-175 fix round 7, SF-G2).** Every declaration under
 `from` written in an owned file is recorded, per translation unit, in one
@@ -916,7 +980,12 @@ included inside another namespace) is not a block of the migration and has no
   ancestor renames the block). The root refuses `unkeyed_unit` at
   `(open_offset, close_offset)` pinning its subtree movers, and no block of
   its subtree has runs; once they are pinned the root's subtree is
-  `AllStayers` and the unit keeps `legacy::…` with its uses. When the root's
+  `AllStayers` and the unit keeps `legacy::…`. Its uses keep their meaning
+  (WP-175 fix round 11, §2.2 "Ties to a unit with no key"): a qualified use
+  whose qualifier finds the same namespace from anywhere needs no edit, and
+  every unit holding an unqualified, argument-dependent or relatively
+  qualified use is tied to it and stays with it, by tie, never by a
+  respelling. When the root's
   subtree holds no mover (every unit already stays, or the opening holds the
   unit alone, or a skipped group makes it `Mixed` with no mover) no refusal
   is recorded and the root is kept whole, as under "Empty pin sets". This is

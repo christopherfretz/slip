@@ -37,6 +37,7 @@ use crate::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
 mod agreement;
 mod basis;
+mod cmdline_skipped;
 mod common;
 mod consulted;
 mod declared;

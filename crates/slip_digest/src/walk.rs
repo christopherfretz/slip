@@ -349,6 +349,11 @@ pub(crate) struct Walk<'a> {
     /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
     /// gate of [`refuse_k9_tu`], computed once.
     pub addr_space: std::cell::OnceCell<bool>,
+    /// Whether Kiln K6 or K-e1 may have given a deduction or an
+    /// explicit-specifier clang does not (`slip_kiln::written::
+    /// k6_tu_refused`, WP-191 fix round 5), the gate of [`refuse_k6_tu`],
+    /// computed once.
+    pub k6: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -564,6 +569,7 @@ impl<'a> Walk<'a> {
             sugar_memo: std::cell::RefCell::default(),
             unqual_typeof: std::cell::OnceCell::new(),
             addr_space: std::cell::OnceCell::new(),
+            k6: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1027,6 +1033,11 @@ pub(crate) const K1_TU: Cause = Cause::Unaccounted("TypeView/TypeOf.unqual-k1-tu
 /// "Fix round 5").
 pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
 
+/// The cause of every unit of a translation unit where Kiln K6 or K-e1
+/// may have given a deduction or an explicit-specifier clang does not
+/// (WP-191 fix round 5; `spec/landed/digest-kinds/WP-191.md` §9).
+pub(crate) const K6_TU: Cause = Cause::Unaccounted("TypeView/DeducedTemplateSpecialization.k6-tu");
+
 /// Fails the whole translation unit closed where K1 may have changed
 /// what Kiln read (WP-106 fix round 4, MF, the interim): when the type
 /// arena holds a `__typeof_unqual__` the lost-sugar scan does not prove
@@ -1067,6 +1078,32 @@ fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
     }
     for u in written.iter_mut() {
         u.cause = Some(crate::units::merge(u.cause, K9_TU));
+    }
+}
+
+/// Fails the whole translation unit closed for Kiln K6 and K-e1 (WP-191
+/// fix round 5), right after [`refuse_k9_tu`]: when the unit holds a
+/// copy-initialization with class template argument deduction that
+/// could consider a guide Kiln synthesized from a constructor or guide
+/// whose explicit-specifier is value- or type-dependent (K6: Kiln reads
+/// such a guide as `explicit(true)`), or an explicit specialization of a
+/// constructor or conversion function template whose template's
+/// explicit-specifier is (K-e1: Kiln reads it as not explicit), every
+/// unit written, declarations or not, is indeterminate under [`K6_TU`].
+/// The deduced type of such a variable, and an overload or a constant
+/// that reads the specialization's explicitness, may not be clang's, and
+/// may leave no written form that differs. The gate is
+/// `slip_kiln::written::k6_tu_refused`, the predicate `operator_exprs`
+/// refuses the same sites by; a dependent explicit-specifier with no such
+/// site refuses nothing. The first cause stays, so a TU that holds K1
+/// sugar or an address space keeps `K1_TU` or `K9_TU`. The refusal stays
+/// until a Kiln fix for K6 and K-e1 is at the pin.
+fn refuse_k6_tu(w: &Walk<'_>, written: &mut [Written]) {
+    if !w.holds_k6() {
+        return;
+    }
+    for u in written.iter_mut() {
+        u.cause = Some(crate::units::merge(u.cause, K6_TU));
     }
 }
 
@@ -1218,6 +1255,7 @@ fn run_decided<R>(
     crate::units::view_units(&mut w, &mut written);
     refuse_k1_tu(&w, &mut written);
     refuse_k9_tu(&w, &mut written);
+    refuse_k6_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }
@@ -1277,6 +1315,11 @@ fn run_decided<R>(
     // The causes the decision dropped (no rule matched a key of the unit):
     // outside the digests, for the run (WP-180 fix round 4, MF-D1).
     let ownership_pending = w.dropped_pending();
+    // WP-180 limit (iii) option (c): command-line-hidden read-only skipped
+    // groups under a non-empty rule table (outside the digests; count + notes,
+    // no refusal).
+    let cmdline_skipped_groups =
+        if options.rules.is_empty() { Vec::new() } else { w.cmdline_skipped_groups() };
     let mut output = Output {
         digests,
         counters,
@@ -1299,6 +1342,7 @@ fn run_decided<R>(
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending,
+        cmdline_skipped_groups,
     };
     // Structural inertness: `output` is already built before forming the owned
     // lists, so nothing here can feed into any other field of `Output`, while

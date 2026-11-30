@@ -608,6 +608,7 @@ the same bytes.
 | 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
+| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -643,12 +644,15 @@ not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 `insertions`; WP-175 took sections 40 and 41 for `facts` and `consulted`;
 WP-187 took section 42 for `relaxed`; WP-172 took section 43
 for `owned_lists`; WP-180 fix round 4 took section 44 for
-`ownership_pending`).
+`ownership_pending`; WP-189 fix round 3 takes section 45 for `relaxed`
+(retiring 42); WP-193 takes section 46 for `pins`; WP-180 limit (iii)
+took section 47 for `cmdline_skipped`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
-38 by WP-174, 40 and 41 by WP-175, 42 by WP-187, 43 by WP-172, and 44 by
-WP-180 (fix round 4), without a change of the
+38 by WP-174, 40 and 41 by WP-175, 42 by WP-187, 43 by WP-172, 44 by
+WP-180 (fix round 4), and 47 by WP-180 (limit (iii) follow-up), without a
+change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
 shard without `negatives` is then refused by the verify task's guard N1,
@@ -685,7 +689,7 @@ byte of its payload, JSON path `sections.insertions`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42 and 43, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44 and 47, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
