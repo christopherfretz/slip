@@ -5273,16 +5273,18 @@ fn render_fr12_keyless_holder_rows() {
             }
         }
     };
-    // KM1
+    // KM1: `A` is in an inline namespace inside `legacy`, so the call is ordinary-plus-ADL
+    // (`Both`) while ADL's tie does not reach `A` (SF-K3); only the holder tie keeps
+    // `dcall`. (`rf(dep::D{})`, whose ADL finds nothing, is recorded as unqualified.)
     let x = rf_x(true, false);
-    let dep = "#pragma once\nnamespace dep { struct D {}; }\n";
-    let c1 = "#include \"x.h\"\n#include \"dep/d.h\"\nnamespace legacy {\nint dcall() { return rf(dep::D{}); }\n\
+    let a1 = "#pragma once\nnamespace legacy {\ninline namespace v1 { struct A { int v; }; }\n}\n";
+    let c1 = "#include \"x.h\"\n#include \"a.h\"\nnamespace legacy {\nint dcall() { return rf($(A|legacy::A){}); }\n\
               int other() { return 1; }\n}\n";
     let m1 = "#include \"x.h\"\nnamespace legacy { int dcall(); int other(); }\nint main() { return \
               $(legacy::dcall)() == 3 && $(legacy::other)() == 1 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
     fr11_case(
         "fr12_km1_both",
-        &[("x.h", &x), ("dep/d.h", dep), ("c.cpp", c1), ("m.cpp", m1)],
+        &[("x.h", &x), ("a.h", a1), ("c.cpp", c1), ("m.cpp", m1)],
         &["c.cpp", "m.cpp"],
         &[("none", ""), P_K, ("stay_o", "stay legacy::other\n")],
         stays(&["legacy::dcall"]),
