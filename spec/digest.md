@@ -3141,7 +3141,9 @@ Every node `n` carries:
   does not hold below it — a declaration whose extent is its pattern's (an
   instantiated member whose body is not in this tree), a definition-class
   declaration (its definition is another tree), an instantiated field whose
-  initialiser is not written. `locate` never returns a `PARTIAL` node for a
+  initialiser is not written, a class, class specialisation or partial
+  specialisation that is not local (its members are their own entities) and
+  every enumeration (its enumerators are not nodes). `locate` never returns a `PARTIAL` node for a
   range narrower than its extent (§15.5 rule b);
 - `extent: opt<(offset: uv, len: uv, macro_expanded: bool)>` relative to the
   entity's first byte (`base_offset` in `base_file`). For a macro-expanded

@@ -1720,6 +1720,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     self.expand_local_record(s, d, children);
                 } else {
                     crate::decl_class::record_data(self.w, s, d);
+                    // The members are entities of their own: none of their
+                    // source is below this node (`NodeFlags::PARTIAL`, §15.5
+                    // rule b; a class template's pattern is not the root).
+                    self.omitted = true;
                 }
             }
             DeclKind::Field => {
@@ -1797,6 +1801,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     crate::decl_class::enum_data(self.w, s, d);
                     let _ = (int_type, promotion_type);
                 }
+                // The enumerators (and their initialisers) are not children
+                // of this node (`NodeFlags::PARTIAL`, §15.5 rule b).
+                self.omitted = true;
             }
             DeclKind::EnumConstant => {
                 let Some(&EnumeratorData { value, init }) = ast.decls.enumerator(d) else {

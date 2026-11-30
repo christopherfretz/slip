@@ -4434,6 +4434,45 @@ fn fr4_locate_never_hides_a_change_outside_the_edit() {
             "x|,",
             false,
         ),
+        // Rule (b) on records and enumerations: the members and enumerators
+        // are not below the node, so a class template's pattern (not the
+        // root, no children) and a local enumeration are `PARTIAL`.
+        (
+            "class-template-body",
+            "A",
+            0,
+            "template<int N> struct A { int f() { return N + g(1); } };\n",
+            "template<int N> class A { public: int f() { return N + g(1); } };\n",
+            "g(1)",
+            true,
+        ),
+        (
+            "class-template-head",
+            "A",
+            0,
+            "template<int N> struct A { int f() { return N + g(1); } };\n",
+            "template<int N> struct A final { int f() { return N + g(1); } };\n",
+            "A| {",
+            true,
+        ),
+        (
+            "local-enum-init",
+            "h",
+            0,
+            "constexpr int k(int x) { return x; }\nvoid h() { enum E { a = k(1), b }; (void)a; }\n",
+            "constexpr int k(int x) { return x; }\nvoid h() { enum E { a = k(1), b = 7 }; (void)a; }\n",
+            "k(1)",
+            true,
+        ),
+        (
+            "local-enum-name",
+            "h",
+            0,
+            "void h() { enum E { a, b }; (void)a; }\n",
+            "void h() { enum E { a, b, c }; (void)a; }\n",
+            "a|,",
+            true,
+        ),
     ];
     on_walk_stack(|| {
         let mut wrong = Vec::new();
@@ -4559,6 +4598,12 @@ fn fr4_partial_and_root_holes_only_for_their_exact_extent() {
         // The pattern's tree holds its body: not partial.
         let pattern = nth_tree(&src, "g3", 0).unwrap();
         assert!(!pattern.root.flags.partial());
+        // A class template's pattern holds none of its members' source.
+        let class = nth_tree(&src, "A", 0).unwrap();
+        let pat = &class.root.children[1];
+        assert!(pat.flags.partial() && pat.children.is_empty());
+        let body = rel_range_of(&src, &class, "f(u)");
+        assert_eq!(locate_in_tree(&class, body), Err(TreeError::Unaligned));
 
         // A leaf root (`int v;`): only its exact extent is the root.
         let leaf = nth_tree("int v;\n", "v", 0).unwrap();
