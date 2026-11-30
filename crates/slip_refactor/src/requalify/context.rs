@@ -576,7 +576,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                     unit_display: String::new(),
                     under_from: false,
                     moves: false,
-                    pre_ns: Vec::new(),
                     post_ns: Vec::new(),
                     pre_visible: Vec::new(),
                     post_visible: Vec::new(),

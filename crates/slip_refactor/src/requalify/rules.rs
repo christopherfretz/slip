@@ -565,6 +565,19 @@ fn check_first_identifier<L: BasisPartLoader>(
     let Some(fp) = file_path else {
         return Ok((false, false, Vec::new()));
     };
+
+    // R5 (capture in the new chain) applies ONLY when `ctx(p)` moves (`09` §6.2 R5).
+    // When `!cinfo.moves`, `ctx(p)` stays on its pre-image chain, so only R11
+    // arrivals (when `cinfo.in_dest_chain && !ent.under_to`) can capture `W`.
+    if !cinfo.moves {
+        if cinfo.in_dest_chain && ent.is_none_or(|e| !e.under_to) {
+            let arrival_pins = matching_arrival_pins(ctx, capture, qual, name, cinfo, fp)?;
+            let captured = !arrival_pins.is_empty();
+            return Ok((captured, captured, arrival_pins));
+        }
+        return Ok((false, false, Vec::new()));
+    }
+
     let status = if let Some(&q0) = qual.components.first() {
         let table = &ctx.ast().written_refs;
         if let Some(ident) = ctx.ns_entry_name_slice(table, q0) {
@@ -580,33 +593,20 @@ fn check_first_identifier<L: BasisPartLoader>(
         return Ok((false, false, Vec::new()));
     };
 
-    // Check R11 arrivals whenever `!cinfo.moves && cinfo.in_dest_chain` and
-    // referent was found outside `--to`.
-    let arrival_pins =
-        if !cinfo.moves && cinfo.in_dest_chain && ent.is_none_or(|e| !e.under_to) {
-            matching_arrival_pins(ctx, capture, qual, name, cinfo, fp)?
-        } else {
-            Vec::new()
-        };
-
     if let Some(&q0) = qual.components.first() {
         let captured = match status {
-            CaptureStatus::Free | CaptureStatus::Arrival => !arrival_pins.is_empty(),
+            CaptureStatus::Free | CaptureStatus::Arrival => false,
             CaptureStatus::MergeOnly => {
                 let q0_ent = ctx.ast().written_refs.get(q0).entity;
                 let is_merging_ns = q0_ent.is_some_and(|e| ctx.is_merging_namespace(e));
-                !is_merging_ns || !arrival_pins.is_empty()
+                !is_merging_ns
             }
             CaptureStatus::Captured => true,
         };
-        Ok((captured, status != CaptureStatus::Free || !arrival_pins.is_empty(), arrival_pins))
+        Ok((captured, status != CaptureStatus::Free, Vec::new()))
     } else {
-        let captured = match status {
-            CaptureStatus::Free => !arrival_pins.is_empty(),
-            CaptureStatus::Arrival => !arrival_pins.is_empty(),
-            CaptureStatus::MergeOnly | CaptureStatus::Captured => true,
-        };
-        Ok((captured, captured || status != CaptureStatus::Free, arrival_pins))
+        let captured = matches!(status, CaptureStatus::MergeOnly | CaptureStatus::Captured);
+        Ok((captured, status != CaptureStatus::Free, Vec::new()))
     }
 }
 
@@ -631,6 +631,26 @@ fn qual_matches_post_image<L: BasisPartLoader>(
             return directive_reaches_entity(ctx, directives, udir, ent, cinfo);
         }
         return Ok(expected_path.is_empty());
+    }
+
+    // Fast path (zero allocation): single top-level namespace qualifier with no
+    // written using-directives (e.g. `legacy::foo` or `acme::bar`).
+    if qual.components.len() == 1 && written_using_directive(ctx, final_udir).is_none() {
+        let q0 = qual.components[0];
+        let table = &ctx.ast().written_refs;
+        if let Some(q0_ent) = table.get(q0).entity
+            && ctx.ast().decls.get(q0_ent).kind() == DeclKind::Namespace
+            && written_using_directive(ctx, table.using_directive(q0)).is_none()
+            && ctx
+                .ast()
+                .decls
+                .get(q0_ent)
+                .ctx()
+                .is_none_or(|p| ctx.ast().decls.get(p).kind() == DeclKind::TranslationUnit)
+            && let Some(q0_name) = ctx.ns_entry_name_slice(table, q0)
+        {
+            return Ok(expected_path.len() == 1 && expected_path[0].as_slice() == q0_name);
+        }
     }
 
     // Gather component metadata before mutable calls on `ctx`.
@@ -792,6 +812,12 @@ fn build_r3_spelling<L: BasisPartLoader>(
         && let Some(q0_ent) = ctx.ast().written_refs.get(q0).entity
         && ctx.ast().decls.get(q0_ent).kind() == DeclKind::Namespace
         && written_using_directive(ctx, ctx.ast().written_refs.using_directive(q0)).is_none()
+        && ctx
+            .ast()
+            .decls
+            .get(q0_ent)
+            .ctx()
+            .is_some_and(|p| ctx.ast().decls.get(p).kind() != DeclKind::TranslationUnit)
     {
         let parent_pre = parent_namespace_visible(ctx, q0_ent);
         if !parent_pre.is_empty() {
@@ -850,8 +876,14 @@ fn build_from_root_spelling(
     let leading_colons = if keep_leading_colons {
         true
     } else if let Some(fp) = file_path {
+        // R10: `full_path[0]` is a TOP-LEVEL root namespace, never a nested
+        // merging namespace under `--to`, so BOTH `Captured` and `MergeOnly`
+        // (e.g. `acme::detail` capturing top-level `::detail::g()`) require `::`!
         capture.root_shadowed(fp, &full_path[0])?
-            || capture.capture_status(fp, &full_path[0])? == CaptureStatus::Captured
+            || matches!(
+                capture.capture_status(fp, &full_path[0])?,
+                CaptureStatus::Captured | CaptureStatus::MergeOnly
+            )
     } else {
         false
     };

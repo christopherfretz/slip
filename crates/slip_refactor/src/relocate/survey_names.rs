@@ -346,7 +346,16 @@ pub(super) fn collect(
             if is_synthetic_or_invalid(ast, d) {
                 continue;
             }
-            if matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _))) {
+            if matches!(
+                ast.templ_link(d).get(),
+                Some((
+                    TemplLinkKind::Pattern
+                        | TemplLinkKind::Specialization
+                        | TemplLinkKind::MemberOfSpecialization
+                        | TemplLinkKind::PartialSpecialization,
+                    _
+                ))
+            ) {
                 continue;
             }
             let node = ast.decls.get(d);
@@ -363,7 +372,9 @@ pub(super) fn collect(
             if ns_path.is_empty() {
                 continue;
             }
-            let (kind, is_inline) = classify_dest_decl(ast, keys, d);
+            let Some((kind, is_inline)) = classify_dest_decl(ast, keys, d) else {
+                continue;
+            };
             dest_closure_idents.insert(ident.clone());
             if ns_path.starts_with(&rule.to) && kind != DestDeclKind::Namespace {
                 let func_key = match kind {
@@ -744,6 +755,18 @@ fn immediate_namespace_for_decl(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// specialisations.
 fn is_s5_namespace_member(ast: &Ast, d: DeclId, kind: DeclKind) -> bool {
     if matches!(
+        ast.templ_link(d).get(),
+        Some((
+            TemplLinkKind::Pattern
+                | TemplLinkKind::Specialization
+                | TemplLinkKind::MemberOfSpecialization
+                | TemplLinkKind::PartialSpecialization,
+            _
+        ))
+    ) {
+        return false;
+    }
+    if matches!(
         kind,
         DeclKind::ClassTemplateSpecialization
             | DeclKind::ClassTemplatePartialSpecialization
@@ -807,32 +830,28 @@ fn namespace_path_parent(path: &[Vec<u8>]) -> Parent {
     parent
 }
 
-fn classify_dest_decl(ast: &Ast, keys: &mut Keys<'_>, d: DeclId) -> (DestDeclKind, bool) {
+fn classify_dest_decl(ast: &Ast, keys: &mut Keys<'_>, d: DeclId) -> Option<(DestDeclKind, bool)> {
     let node = ast.decls.get(d);
     match node.kind() {
         DeclKind::Namespace => {
             let is_inline = ast.decls.namespace(ast.first(d)).is_some_and(NamespaceData::is_inline);
-            (DestDeclKind::Namespace, is_inline)
+            Some((DestDeclKind::Namespace, is_inline))
         }
         DeclKind::Function => {
             let e = keys.entity(d);
-            match keys.key_id(e) {
-                Ok(k) => (DestDeclKind::Function(k), false),
-                Err(_) => (DestDeclKind::Other, false),
-            }
+            let k = keys.key_id(e).ok()?;
+            Some((DestDeclKind::Function(k), false))
         }
         DeclKind::FunctionTemplate => {
             let e = keys.entity(d);
-            let Ok(k) = keys.key_id(e) else {
-                return (DestDeclKind::Other, false);
-            };
+            let k = keys.key_id(e).ok()?;
             if is_greedy_function_template(ast, d) {
-                (DestDeclKind::GreedyTemplate(k), false)
+                Some((DestDeclKind::GreedyTemplate(k), false))
             } else {
-                (DestDeclKind::Function(k), false)
+                Some((DestDeclKind::Function(k), false))
             }
         }
-        _ => (DestDeclKind::Other, false),
+        _ => Some((DestDeclKind::Other, false)),
     }
 }
 
