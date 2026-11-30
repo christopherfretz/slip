@@ -1,2 +1,3 @@
 ## 4. collisions
-pending M4-R1b
+collisions: 1
+  legacy::x (a.cpp) collides with acme::x (a.cpp)

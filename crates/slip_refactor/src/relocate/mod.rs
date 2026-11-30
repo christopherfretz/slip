@@ -293,6 +293,9 @@ fn collect_survey_rows(
     for (file, fact) in names_out.generated {
         push_survey(file, fact.into_row());
     }
+    for (file, fact) in names_out.s5_decls {
+        by_file.entry(file).or_default().push(fact.into_row());
+    }
     (survey_fact_bytes, dir_out.directive_table_passes)
 }
 

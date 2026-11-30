@@ -19,14 +19,18 @@ use slip_model::migrate::{
     AdlUseEntry, AdlUsesFact, AliasesFact, BlockDisposition, DirectivesFact, FACT_KIND_ADL_USES,
     FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
     FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
-    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
-    GeneratedFact, MacroExpansionObs, MacroNamesFact, MigrateRule, NamesFact, ReadOnlyRefEntry,
-    ReadOnlyRefsFact, RootEntitiesFact, ShadowsFact, SignaturesFact, StayReason, StringsRttiEntry,
-    StringsRttiFact, StringsRttiKind, UncoveredCause, UncoveredFact, UncoveredRange,
+    FACT_KIND_S5_DECLS, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, GeneratedFact, MacroExpansionObs, MacroNamesFact, MigrateRule, NamesFact,
+    ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, ShadowsFact, SignaturesFact, StayReason,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, UncoveredCause, UncoveredFact,
+    UncoveredRange,
 };
 use slip_model::{Shard, Status};
 
 use crate::Shards;
+use crate::capture::{
+    AdlWatchRecord, CaptureAndS5Handle, CaptureAndS5Rule, S5CollisionRecord,
+};
 use crate::fold::{EntityInfo, FoldContext, FoldOutput, FoldRule};
 
 /// JSON format identifier for `slip migrate survey --format json`.
@@ -55,6 +59,7 @@ const SURVEY_FACT_KINDS: &[u64] = &[
     FACT_KIND_STRINGS_RTTI,
     FACT_KIND_READONLY_REFS,
     FACT_KIND_GENERATED,
+    FACT_KIND_S5_DECLS,
 ];
 
 #[derive(Clone, Debug)]
@@ -113,12 +118,30 @@ pub struct SurveySnapshot {
     aliases_per_file: BTreeMap<Vec<u8>, u64>,
     /// All distinct owned files read by at least one observer.
     read_owned_files: BTreeSet<Vec<u8>>,
+    /// S5 collision pairs captured by the embedded [`CaptureAndS5Rule`] (WP-196).
+    collisions: Vec<S5CollisionRecord>,
+    /// R11 ADL watch list captured by the embedded [`CaptureAndS5Rule`] (WP-196).
+    adl_watch_list: Vec<AdlWatchRecord>,
+    /// Per-file `capture(F)` entry counts (`m4.r1b.capture_entries`).
+    capture_counts: BTreeMap<Vec<u8>, u64>,
+    /// Largest per-file `capture(F)` entry count across all files.
+    max_capture_entries: u64,
 }
 
 impl SurveySnapshot {
     /// Set of owned files observed by at least one observer (from `UncoveredFact`).
     pub fn read_owned_files(&self) -> &BTreeSet<Vec<u8>> {
         &self.read_owned_files
+    }
+
+    /// Per-file `capture(F)` entry counts (`m4.r1b.capture_entries`).
+    pub fn capture_counts(&self) -> &BTreeMap<Vec<u8>, u64> {
+        &self.capture_counts
+    }
+
+    /// Largest single-file `capture(F)` entry count in this fold.
+    pub fn max_capture_entries(&self) -> u64 {
+        self.max_capture_entries
     }
 }
 
@@ -136,17 +159,33 @@ impl SurveyHandle {
     }
 }
 
-/// Pluggable [`FoldRule`] that ingests WP-192's raw facts (`16..=28`) during
-/// `slip_reduce::fold::fold` without adding any stay reasons of its own.
-#[derive(Debug)]
+/// Pluggable [`FoldRule`] that ingests WP-192's raw facts (`16..=28`) and
+/// WP-196's S5/capture facts (`56`), delegating S5, `capture(F)`,
+/// `opcapture(F)`, `opcapture_all(F)`, collisions, and the ADL watch list to an
+/// embedded [`CaptureAndS5Rule`].
 pub struct SurveyCollector {
     handle: SurveyHandle,
     state: SurveySnapshot,
+    capture_s5: CaptureAndS5Rule,
+    capture_handle: CaptureAndS5Handle,
+}
+
+impl std::fmt::Debug for SurveyCollector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SurveyCollector").finish_non_exhaustive()
+    }
 }
 
 impl SurveyCollector {
     pub fn new(handle: SurveyHandle) -> Self {
-        SurveyCollector { handle, state: SurveySnapshot::default() }
+        let capture_handle = CaptureAndS5Handle::new();
+        let capture_s5 = CaptureAndS5Rule::with_handle(capture_handle.clone());
+        SurveyCollector {
+            handle,
+            state: SurveySnapshot::default(),
+            capture_s5,
+            capture_handle,
+        }
     }
 
     fn ingest_root_entities(&mut self, file: &[u8], payload: &[u8]) -> Result<(), String> {
@@ -248,6 +287,15 @@ impl FoldRule for SurveyCollector {
         SURVEY_FACT_KINDS
     }
 
+    fn notice_blob(
+        &mut self,
+        blob_idx: u32,
+        file: &[u8],
+        multiplicity: u64,
+    ) -> Result<(), String> {
+        self.capture_s5.notice_blob(blob_idx, file, multiplicity)
+    }
+
     fn ingest(
         &mut self,
         file: &[u8],
@@ -302,26 +350,60 @@ impl FoldRule for SurveyCollector {
                 acc.mentions_root_qualifier |= fact.mentions_root_qualifier;
                 acc.referenced_keys.extend(fact.referenced_keys);
             }
-            // FACT_KIND_DIRECTIVE_TABLE is validated at blob decode and consumed by M4-R4.
+            // FACT_KIND_DIRECTIVE_TABLE and FACT_KIND_S5_DECLS are handled by
+            // M4-R4 / `capture_s5`.
             _ => {}
         }
         Ok(())
     }
 
-    fn step_stay(&mut self, _ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String> {
-        // Survey adds no stay reasons of its own; S4 (M4-R2) and S5 (M4-R1b) plug in later.
-        Ok(Vec::new())
+    fn ingest_blob(
+        &mut self,
+        blob_idx: u32,
+        file: &[u8],
+        kind: u64,
+        payload: &[u8],
+        multiplicity: u64,
+    ) -> Result<(), String> {
+        self.ingest(file, kind, payload, multiplicity)?;
+        if self.capture_s5.fact_kinds().contains(&kind) {
+            self.capture_s5.ingest_blob(blob_idx, file, kind, payload, multiplicity)?;
+        }
+        Ok(())
+    }
+
+    fn finish_ingest(&mut self, observer_blobs: &[Vec<u32>]) -> Result<(), String> {
+        self.capture_s5.finish_ingest(observer_blobs)
+    }
+
+    fn step_stay(&mut self, ctx: &FoldContext<'_>) -> Result<Vec<(Digest, StayReason)>, String> {
+        self.capture_s5.step_stay(ctx)
+    }
+
+    fn finish_file(
+        &mut self,
+        file: &[u8],
+        ctx: &FoldContext<'_>,
+    ) -> Result<Vec<slip_model::migrate::FactRow>, String> {
+        self.capture_s5.finish_file(file, ctx)
     }
 
     fn finish_root(
         &mut self,
         ctx: &FoldContext<'_>,
     ) -> Result<Vec<slip_model::migrate::FactRow>, String> {
+        let rows = self.capture_s5.finish_root(ctx)?;
+        if let Some(cs) = self.capture_handle.take() {
+            self.state.collisions = cs.collisions;
+            self.state.adl_watch_list = cs.adl_watch_list;
+            self.state.capture_counts = cs.capture_counts;
+            self.state.max_capture_entries = cs.max_capture_entries;
+        }
         self.state.entities = ctx.entities.clone();
         self.state.local_entities = ctx.local_entities.clone();
         self.state.stay_set = ctx.stay_set.clone();
         *self.handle.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.state.clone());
-        Ok(Vec::new())
+        Ok(rows)
     }
 }
 
@@ -824,6 +906,22 @@ pub struct EstimateSection {
     pub total_refusals_expected: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CollisionRow {
+    pub unit: String,
+    pub mover_decl: String,
+    pub mover_files: Vec<String>,
+    pub dest_decl: String,
+    pub dest_files: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdlWatchRow {
+    pub name: String,
+    pub arriving_functions: Vec<String>,
+    pub dest_call_files: Vec<String>,
+}
+
 /// Complete 12-section survey report (`09` §11.1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SurveyReport {
@@ -833,15 +931,15 @@ pub struct SurveyReport {
     pub closure: ClosureSection,
     pub stay_set: StaySetSection,
     pub declared_never_defined: DeclaredNeverDefinedSection,
-    /// Section 4 (`collisions`): `None` => `pending M4-R1b`.
-    pub collisions_pending: &'static str,
+    /// Section 4 (`collisions`): S5 collision pairs with both declarations (`09` §11.1).
+    pub collisions: Vec<CollisionRow>,
     pub macro_audit: MacroAuditSection,
     pub generated: Vec<GeneratedFileRow>,
     pub uncovered: UncoveredSection,
     pub strings_rtti: Vec<StringsRttiRow>,
     pub operator_bridges: OperatorBridgesSection,
-    /// Section 10 (`ADL watch list`): `pending WP-196`.
-    pub adl_watch_list_pending: &'static str,
+    /// Section 10 (`ADL watch list`): R11 arriving functions matching destination ADL calls (`09` §6.2 R11, §11.1).
+    pub adl_watch_list: Vec<AdlWatchRow>,
     pub census: SurveyCensus,
     pub estimate: EstimateSection,
 }
@@ -960,7 +1058,7 @@ pub fn build_report(
         s2_count,
         s3_count,
         s4_list: (!s4_set.is_empty()).then(|| s4_set.into_iter().collect()),
-        s5_list: (!s5_set.is_empty()).then(|| s5_set.into_iter().collect()),
+        s5_list: Some(s5_set.into_iter().collect()),
         s6_count,
         s7_count,
         s2_list: s2_list.into_iter().collect(),
@@ -1312,6 +1410,54 @@ pub fn build_report(
         total_refusals_expected,
     };
 
+    // --- Section 4: collisions (S5, with both declarations) ---
+    let mut collisions: Vec<CollisionRow> = snap
+        .collisions
+        .iter()
+        .map(|c| {
+            let mut mover_files: Vec<String> =
+                c.mover_files.iter().map(|f| rel_path(f, relative_to)).collect();
+            mover_files.sort();
+            mover_files.dedup();
+            let mut dest_files: Vec<String> =
+                c.dest_files.iter().map(|f| rel_path(f, relative_to)).collect();
+            dest_files.sort();
+            dest_files.dedup();
+            CollisionRow {
+                unit: c.unit_name.clone(),
+                mover_decl: c.mover_decl.clone(),
+                mover_files,
+                dest_decl: c.dest_decl.clone(),
+                dest_files,
+            }
+        })
+        .collect();
+    collisions.sort_by(|a, b| {
+        a.mover_decl
+            .cmp(&b.mover_decl)
+            .then_with(|| a.dest_decl.cmp(&b.dest_decl))
+            .then_with(|| a.unit.cmp(&b.unit))
+    });
+    collisions.dedup();
+
+    // --- Section 10: ADL watch list (R11) ---
+    let mut adl_watch_list: Vec<AdlWatchRow> = snap
+        .adl_watch_list
+        .iter()
+        .map(|w| {
+            let mut dest_call_files: Vec<String> =
+                w.dest_call_files.iter().map(|f| rel_path(f, relative_to)).collect();
+            dest_call_files.sort();
+            dest_call_files.dedup();
+            AdlWatchRow {
+                name: w.name.clone(),
+                arriving_functions: w.arriving_functions.clone(),
+                dest_call_files,
+            }
+        })
+        .collect();
+    adl_watch_list.sort_by(|a, b| a.name.cmp(&b.name));
+
     SurveyReport {
         rule: rule.clone(),
         basis: fold_out.root_digest,
@@ -1319,13 +1465,13 @@ pub fn build_report(
         closure,
         stay_set,
         declared_never_defined,
-        collisions_pending: "pending M4-R1b",
+        collisions,
         macro_audit,
         generated,
         uncovered,
         strings_rtti,
         operator_bridges,
-        adl_watch_list_pending: "pending WP-196",
+        adl_watch_list,
         census,
         estimate,
     }
@@ -1423,8 +1569,12 @@ impl SurveyReport {
             }
             Some(list) => {
                 let _ = writeln!(s, "list S5:");
-                for e in list {
-                    let _ = writeln!(s, "  {e}");
+                if list.is_empty() {
+                    let _ = writeln!(s, "  (none)");
+                } else {
+                    for e in list {
+                        let _ = writeln!(s, "  {e}");
+                    }
                 }
             }
         }
@@ -1458,7 +1608,30 @@ impl SurveyReport {
 
         // 4. collisions
         let _ = writeln!(s, "## 4. collisions");
-        let _ = writeln!(s, "{}", self.collisions_pending);
+        if self.collisions.is_empty() {
+            let _ = writeln!(s, "collisions: none");
+        } else {
+            let _ = writeln!(s, "collisions: {}", self.collisions.len());
+            for c in &self.collisions {
+                let mfiles =
+                    if c.mover_files.is_empty() { "-".to_owned() } else { c.mover_files.join(", ") };
+                let dfiles =
+                    if c.dest_files.is_empty() { "-".to_owned() } else { c.dest_files.join(", ") };
+                if c.unit != c.mover_decl {
+                    let _ = writeln!(
+                        s,
+                        "  {} ({}) collides with {} ({}) [unit {}]",
+                        c.mover_decl, mfiles, c.dest_decl, dfiles, c.unit
+                    );
+                } else {
+                    let _ = writeln!(
+                        s,
+                        "  {} ({}) collides with {} ({})",
+                        c.mover_decl, mfiles, c.dest_decl, dfiles
+                    );
+                }
+            }
+        }
 
         // 5. macro audit
         let _ = writeln!(s, "## 5. macro audit");
@@ -1578,7 +1751,25 @@ impl SurveyReport {
 
         // 10. ADL watch list
         let _ = writeln!(s, "## 10. ADL watch list");
-        let _ = writeln!(s, "{}", self.adl_watch_list_pending);
+        if self.adl_watch_list.is_empty() {
+            let _ = writeln!(s, "watch list: none");
+        } else {
+            let _ = writeln!(s, "watch list: {}", self.adl_watch_list.len());
+            for w in &self.adl_watch_list {
+                let files = if w.dest_call_files.is_empty() {
+                    "-".to_owned()
+                } else {
+                    w.dest_call_files.join(", ")
+                };
+                let _ = writeln!(
+                    s,
+                    "  {}: arriving [{}]; destination ADL calls in {}",
+                    w.name,
+                    w.arriving_functions.join(", "),
+                    files
+                );
+            }
+        }
 
         // 11. census
         let _ = writeln!(s, "## 11. census");
@@ -1684,10 +1875,20 @@ impl SurveyReport {
             ("classes".to_owned(), str_arr(&self.declared_never_defined.unimplemented_classes)),
         ]);
 
-        let collisions_val = Value::Object(vec![
-            ("status".to_owned(), Value::Str("pending".to_owned())),
-            ("package".to_owned(), Value::Str("M4-R1b".to_owned())),
-        ]);
+        let collisions_val = Value::Array(
+            self.collisions
+                .iter()
+                .map(|c| {
+                    Value::Object(vec![
+                        ("unit".to_owned(), Value::Str(c.unit.clone())),
+                        ("mover_decl".to_owned(), Value::Str(c.mover_decl.clone())),
+                        ("mover_files".to_owned(), str_arr(&c.mover_files)),
+                        ("dest_decl".to_owned(), Value::Str(c.dest_decl.clone())),
+                        ("dest_files".to_owned(), str_arr(&c.dest_files)),
+                    ])
+                })
+                .collect(),
+        );
 
         let macro_val = Value::Object(vec![
             (
@@ -1833,10 +2034,18 @@ impl SurveyReport {
             ("suggested_bridge".to_owned(), str_arr(&self.operator_bridges.suggested_bridge_lines)),
         ]);
 
-        let adl_watch_val = Value::Object(vec![
-            ("status".to_owned(), Value::Str("pending".to_owned())),
-            ("package".to_owned(), Value::Str("WP-196".to_owned())),
-        ]);
+        let adl_watch_val = Value::Array(
+            self.adl_watch_list
+                .iter()
+                .map(|w| {
+                    Value::Object(vec![
+                        ("name".to_owned(), Value::Str(w.name.clone())),
+                        ("arriving_functions".to_owned(), str_arr(&w.arriving_functions)),
+                        ("dest_call_files".to_owned(), str_arr(&w.dest_call_files)),
+                    ])
+                })
+                .collect(),
+        );
 
         let census_val = Value::Object(vec![
             ("clean".to_owned(), Value::Bool(self.census.is_clean())),

@@ -812,8 +812,11 @@ fn full_12_section_report_text_and_json() {
         last_pos = pos;
     }
     assert!(text.contains("pending M4-R2"), "{text}");
-    assert!(text.contains("pending M4-R1b"), "{text}");
-    assert!(text.contains("pending WP-196"), "{text}");
+    assert!(!text.contains("pending M4-R1b"), "{text}");
+    assert!(!text.contains("pending WP-196"), "{text}");
+    assert!(text.contains("S5 collision: 0"), "{text}");
+    assert!(text.contains("collisions: none"), "{text}");
+    assert!(text.contains("watch list: none"), "{text}");
 
     // Verify JSON format parses cleanly and carries all 12 sections.
     let json_text = report.render_json().unwrap();

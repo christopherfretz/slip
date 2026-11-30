@@ -11,22 +11,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclKind, EnumData, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::{DeclId, QualType};
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_kiln::written::{DetailedRef, Lookup, Role};
 use slip_model::Digest;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{Key, KeyKind, Name, Parent};
 use slip_model::migrate::{
     DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, GeneratedFact, MigrateRule, NamesFact,
-    ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, ShadowEntry,
-    ShadowScopeKind, ShadowsFact, WrittenIdent,
+    ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact, RootEntityEntry, S5DeclsFact, S5DestName,
+    S5MoverDecl, ShadowEntry, ShadowScopeKind, ShadowsFact, WrittenIdent,
 };
 use slip_model::transform::FileClass;
 
-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
+use super::{
+    FileCache, NsCache, is_block_scope_namespace_member, is_synthetic_or_invalid,
+    namespace_scope_unit, unit_key,
+};
 
 pub(super) struct NamesSurveyOutput {
     pub names: BTreeMap<Vec<u8>, NamesFact>,
@@ -34,9 +37,16 @@ pub(super) struct NamesSurveyOutput {
     pub shadows: BTreeMap<Vec<u8>, ShadowsFact>,
     pub readonly_refs: BTreeMap<Vec<u8>, ReadOnlyRefsFact>,
     pub generated: BTreeMap<Vec<u8>, GeneratedFact>,
+    pub s5_decls: BTreeMap<Vec<u8>, S5DeclsFact>,
     /// All identifiers declared in any namespace in `--to`'s closure in this TU
     /// (fed to the one-pass directive table builder in `survey_directives.rs`).
     pub dest_closure_idents: HashSet<Vec<u8>>,
+}
+
+#[derive(Default)]
+struct PerFileS5Decls {
+    movers: BTreeMap<(Digest, Digest, Vec<u8>), S5MoverDecl>,
+    dest_names: BTreeSet<S5DestName>,
 }
 
 #[derive(Default)]
@@ -84,6 +94,13 @@ pub(super) fn collect(
     let mut root_by_file: BTreeMap<Vec<u8>, PerFileRootEntities> = BTreeMap::new();
     let mut ro_refs_by_file: PerFileReadOnlyRefs = BTreeMap::new();
     let mut gen_by_file: BTreeMap<Vec<u8>, PerFileGenerated> = BTreeMap::new();
+    let mut s5_by_file: BTreeMap<Vec<u8>, PerFileS5Decls> = BTreeMap::new();
+    let common_prefix_len = rule
+        .from
+        .iter()
+        .zip(rule.to.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
 
     // Ensure every rebuilt file read by this TU gets a `GeneratedFact` entry.
     for inp in unit.inputs() {
@@ -127,9 +144,17 @@ pub(super) fn collect(
             }
         }
 
-        // Destination closure discovery.
-        if kind == DeclKind::Namespace && ns_cache.under_to(ast, d) {
-            to_ns_primary.insert(ast.primary_context(d));
+        // Destination closure discovery (including intermediate prefix namespaces
+        // of multi-component `--to` such as `acme` when `--to acme::v2`).
+        if kind == DeclKind::Namespace {
+            if ns_cache.under_to(ast, d) {
+                to_ns_primary.insert(ast.primary_context(d));
+            } else if rule.to.len() > common_prefix_len + 1 {
+                let path = ns_cache.path_with_anon(ast, d);
+                if path.len() > common_prefix_len && rule.to.starts_with(&path) {
+                    to_ns_primary.insert(ast.primary_context(d));
+                }
+            }
         } else if kind == DeclKind::UsingDirective
             && let Some(target) = ast.using_target(d)
             && ast.decls.get(target).kind() == DeclKind::Namespace
@@ -151,7 +176,7 @@ pub(super) fn collect(
         }
 
         // Shadow declarations: non-global scope declaring `from_root` or `to_root`.
-        if let Some(parent_ctx) = node.ctx()
+        if let Some(parent_ctx) = unwrap_transparent_ctx(ast, node.ctx())
             && ast.decls.get(parent_ctx).kind() != DeclKind::TranslationUnit
             && !matches!(
                 kind,
@@ -210,7 +235,7 @@ pub(super) fn collect(
                     .unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
                 let ns_path = if ns_path.is_empty() { rule.from.clone() } else { ns_path };
                 let is_defined = is_decl_defined(ast, d, e);
-                let bucket = root_by_file.entry(file).or_default();
+                let bucket = root_by_file.entry(file.clone()).or_default();
                 bucket
                     .entities
                     .entry((key_id, unit_k, ident.clone()))
@@ -222,12 +247,46 @@ pub(super) fn collect(
                         key: key_id,
                         unit: unit_k,
                         kind: key_obj.kind,
-                        ident,
-                        name,
-                        namespace_path: ns_path,
+                        ident: ident.clone(),
+                        name: name.clone(),
+                        namespace_path: ns_path.clone(),
                         is_hidden_friend,
                         is_defined,
                     });
+
+                // WP-196 (`FACT_KIND_S5_DECLS`, kind 56): namespace-level declarations
+                // under `--from` (including hidden friends and unscoped enumerators,
+                // excluding class members, scoped enumerators, local types, and
+                // template specialisations).
+                if is_s5_namespace_member(ast, d, kind)
+                    && let Some((_, class)) = file_cache.loc_class(sm, node.loc())
+                    && class != FileClass::ReadOnly
+                {
+                    let func_relocated_key = matches!(
+                        key_obj.kind,
+                        KeyKind::Function | KeyKind::FunctionTemplate
+                    )
+                    .then(|| relocated_func_key(&key_obj, &ns_path, rule));
+                    let s5_bucket = s5_by_file.entry(file).or_default();
+                    s5_bucket
+                        .movers
+                        .entry((key_id, unit_k, ident.clone()))
+                        .and_modify(|cur| {
+                            cur.is_hidden_friend &= is_hidden_friend;
+                            if name < cur.name {
+                                cur.name = name.clone();
+                            }
+                        })
+                        .or_insert(S5MoverDecl {
+                            key: key_id,
+                            unit: unit_k,
+                            namespace_path: ns_path,
+                            ident,
+                            name,
+                            func_relocated_key,
+                            is_hidden_friend,
+                        });
+                }
             }
         }
     }
@@ -291,7 +350,7 @@ pub(super) fn collect(
                 continue;
             }
             let node = ast.decls.get(d);
-            let Some(parent_ns) = immediate_namespace(ast, node.ctx()) else { continue };
+            let Some(parent_ns) = immediate_namespace_for_decl(ast, d) else { continue };
             let parent_primary = ast.primary_context(parent_ns);
             if !dest_closure_ns.contains(&parent_primary) {
                 continue;
@@ -306,6 +365,25 @@ pub(super) fn collect(
             }
             let (kind, is_inline) = classify_dest_decl(ast, keys, d);
             dest_closure_idents.insert(ident.clone());
+            if ns_path.starts_with(&rule.to) && kind != DestDeclKind::Namespace {
+                let func_key = match kind {
+                    DestDeclKind::Function(k) | DestDeclKind::GreedyTemplate(k) => Some(k),
+                    DestDeclKind::Namespace | DestDeclKind::Other => None,
+                };
+                let mut dname = slip_digest::display_name(ast, keys.entity(d));
+                if dname.is_empty() {
+                    let mut p = MigrateRule::format_path(&ns_path);
+                    p.push_str("::");
+                    p.push_str(&String::from_utf8_lossy(&ident));
+                    dname = p;
+                }
+                s5_by_file.entry(file.clone()).or_default().dest_names.insert(S5DestName {
+                    ns_path: ns_path.clone(),
+                    ident: ident.clone(),
+                    func_key,
+                    name: dname,
+                });
+            }
             names_by_file.entry(file).or_default().dest_decls.insert(DestDecl {
                 ns_path,
                 ident,
@@ -314,6 +392,12 @@ pub(super) fn collect(
             });
         }
     }
+
+    let tu_uses_to = ast
+        .decls
+        .ids()
+        .find(|&d| ast.decls.get(d).kind() == DeclKind::TranslationUnit)
+        .is_some_and(|tu| scopes_using_to.contains(&ast.primary_context(tu)));
 
     // Pass 3: scan written references for:
     // - `NamesFact::written` (first identifiers in owned/rebuilt files outside local scopes),
@@ -348,15 +432,17 @@ pub(super) fn collect(
 
             // R11 `dest_chain_writes` in a read-only file: only when the enclosing
             // context is under `--to` or uses `--to`!
+            let ro_in_dest_chain = tu_uses_to
+                || r.enclosing.is_some_and(|enc| {
+                    ns_cache.under_to(ast, enc)
+                        || (!scopes_using_to.is_empty()
+                            && enclosing_uses_to(ast, Some(enc), &scopes_using_to))
+                });
             if !r.global
                 && !r.found_in.is_local()
                 && !matches!(r.role, Role::Operator | Role::UdSuffix)
                 && !matches!(r.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)
-                && r.enclosing.is_some_and(|enc| {
-                    ns_cache.under_to(ast, enc)
-                        || (!scopes_using_to.is_empty()
-                            && enclosing_uses_to(ast, Some(enc), &scopes_using_to))
-                })
+                && ro_in_dest_chain
                 && let Some(first_ident) = first_ident_at(sm, r.first)
                 && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
             {
@@ -424,7 +510,8 @@ pub(super) fn collect(
             .insert(ctx_ns.clone());
 
         // R11 `dest_chain_writes`: context chain already contains `--to`.
-        let in_dest_chain = ctx_ns.starts_with(&rule.to)
+        let in_dest_chain = tu_uses_to
+            || ctx_ns.starts_with(&rule.to)
             || (!scopes_using_to.is_empty()
                 && enclosing_uses_to(ast, r.enclosing, &scopes_using_to));
         if in_dest_chain {
@@ -585,14 +672,40 @@ pub(super) fn collect(
         })
         .collect();
 
+    let s5_decls = s5_by_file
+        .into_iter()
+        .filter_map(|(file, acc)| {
+            let movers: Vec<S5MoverDecl> = acc.movers.into_values().collect();
+            let dest_names: Vec<S5DestName> = acc.dest_names.into_iter().collect();
+            if movers.is_empty() && dest_names.is_empty() {
+                None
+            } else {
+                Some((file, S5DeclsFact { movers, dest_names }))
+            }
+        })
+        .collect();
+
     NamesSurveyOutput {
         names,
         root_entities,
         shadows,
         readonly_refs,
         generated,
+        s5_decls,
         dest_closure_idents,
     }
+}
+
+fn unwrap_transparent_ctx(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
+    let mut cur = start;
+    for _ in 0..32 {
+        let c = cur?;
+        match ast.decls.get(c).kind() {
+            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
+            _ => return Some(c),
+        }
+    }
+    None
 }
 
 fn immediate_namespace(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
@@ -606,6 +719,92 @@ fn immediate_namespace(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
         }
     }
     None
+}
+
+/// Immediate enclosing namespace of `d`, also unwrapping unscoped `enum`
+/// parents for `DeclKind::EnumConstant` so unscoped enumerators are counted as
+/// names declared in their enclosing namespace (`09` §4 S5, §6.2 R5).
+fn immediate_namespace_for_decl(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let node = ast.decls.get(d);
+    if node.kind() == DeclKind::EnumConstant
+        && let Some(en) = node.ctx()
+        && ast.decls.get(en).kind() == DeclKind::Enum
+        && !ast.decls.enumeration(en).is_some_and(EnumData::is_scoped)
+    {
+        return immediate_namespace(ast, ast.decls.get(en).ctx());
+    }
+    immediate_namespace(ast, node.ctx())
+}
+
+/// True iff `d` declares a name directly in its enclosing namespace under
+/// `--from` for S5 (`09` §4 S5): direct namespace members (including hidden
+/// friends whose semantic context is the namespace), unscoped enumerators,
+/// anonymous-union `IndirectField`s, and block-scope `extern`/function decls;
+/// never class members, scoped enumerators, local types, or template
+/// specialisations.
+fn is_s5_namespace_member(ast: &Ast, d: DeclId, kind: DeclKind) -> bool {
+    if matches!(
+        kind,
+        DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+            | DeclKind::CXXDeductionGuide
+            | DeclKind::Using
+            | DeclKind::UsingShadow
+            | DeclKind::UsingEnum
+            | DeclKind::Friend
+            | DeclKind::Empty
+            | DeclKind::FileScopeAsm
+    ) {
+        return false;
+    }
+    if immediate_namespace_for_decl(ast, d).is_some() {
+        return true;
+    }
+    is_block_scope_namespace_member(ast, d)
+}
+
+/// Relocates a pre-image function or function-template [`Key`] from
+/// `ns_path` (under `rule.from`) to its post-image namespace under `rule.to`,
+/// matching the exact key format computed by `slip_digest` (`03` §2, `09` §4 S5).
+fn relocated_func_key(pre_key: &Key, ns_path: &[Vec<u8>], rule: &MigrateRule) -> Digest {
+    if pre_key.parent == Parent::CLinkage {
+        return pre_key.id();
+    }
+    let post_ns = relocate_ns_path(ns_path, rule);
+    let post_parent = namespace_path_parent(&post_ns);
+    Key {
+        kind: pre_key.kind,
+        parent: post_parent,
+        name: pre_key.name.clone(),
+        disc: pre_key.disc,
+    }
+    .id()
+}
+
+fn relocate_ns_path(ns_path: &[Vec<u8>], rule: &MigrateRule) -> Vec<Vec<u8>> {
+    if ns_path.starts_with(&rule.from) {
+        let mut out = rule.to.clone();
+        out.extend_from_slice(&ns_path[rule.from.len()..]);
+        out
+    } else {
+        ns_path.to_vec()
+    }
+}
+
+fn namespace_path_parent(path: &[Vec<u8>]) -> Parent {
+    let mut parent = Parent::Root;
+    for comp in path {
+        let name = if comp == b"(anonymous)" {
+            Name::Anonymous
+        } else {
+            Name::Identifier(comp.clone())
+        };
+        let k = Key { kind: KeyKind::Namespace, parent, name, disc: None };
+        parent = Parent::Unit(k.id());
+    }
+    parent
 }
 
 fn classify_dest_decl(ast: &Ast, keys: &mut Keys<'_>, d: DeclId) -> (DestDeclKind, bool) {

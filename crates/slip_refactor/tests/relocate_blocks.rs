@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use common::migrate_driver::{
-    TestEmptyCapture, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir,
-    parse_index, run_case, run_inline_case,
+    cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index, run_case,
+    run_inline_case,
 };
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
@@ -242,8 +242,7 @@ fn move_two_observers_one_claim() {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                     let sites = Sites::new(unit, &own_c);
                     let fref = |f: FileId| sites.file_ref(f);
-                    let mut cap = TestEmptyCapture;
-                    plan_unit(unit, &r, &own_c, req_id, &root_c, &parts_c, &fref, &sp, &mut cap)
+                    plan_unit(unit, &r, &own_c, req_id, &root_c, &parts_c, &fref, &sp)
                 })
             })
             .unwrap()
@@ -623,8 +622,7 @@ fn move_basis_lookups_recorded_as_consulted() {
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let sites = Sites::new(unit, &own_c);
                 let fref = |f: FileId| sites.file_ref(f);
-                let mut cap = TestEmptyCapture;
-                plan_unit(unit, &r, &own_c, req_id, &root0, &parts0, &fref, &sp, &mut cap)
+                plan_unit(unit, &r, &own_c, req_id, &root0, &parts0, &fref, &sp)
             })
         })
         .unwrap()

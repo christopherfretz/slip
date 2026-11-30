@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod capture;
 mod declared;
 pub mod existing;
 pub mod fold;

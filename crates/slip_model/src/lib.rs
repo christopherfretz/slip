@@ -22,6 +22,7 @@ pub mod json;
 pub mod keys;
 pub mod landings;
 pub mod migrate;
+pub mod migrate_capture;
 pub mod migrate_survey;
 pub mod names;
 pub mod overlay;

@@ -115,6 +115,18 @@ pub trait FoldRule {
     /// Fact kind IDs (`FactRow::kind`) this rule reads from each distinct blob.
     fn fact_kinds(&self) -> &[u64];
 
+    /// Optional hook called once per distinct blob decoded in Pass 2 before its
+    /// rows are dispatched, providing its interned `blob_idx`, canonical `file`
+    /// path, and observer `multiplicity`.
+    fn notice_blob(
+        &mut self,
+        _blob_idx: u32,
+        _file: &[u8],
+        _multiplicity: u64,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Ingests one row of a declared fact kind from `file`.
     ///
     /// Called once per distinct `FactBlob` (in ascending content-digest order)
@@ -126,6 +138,27 @@ pub trait FoldRule {
         payload: &[u8],
         multiplicity: u64,
     ) -> Result<(), String>;
+
+    /// Optional hook called per matching row with its interned `blob_idx`.
+    /// Defaults to delegating to [`Self::ingest`].
+    fn ingest_blob(
+        &mut self,
+        _blob_idx: u32,
+        file: &[u8],
+        kind: u64,
+        payload: &[u8],
+        multiplicity: u64,
+    ) -> Result<(), String> {
+        self.ingest(file, kind, payload, multiplicity)
+    }
+
+    /// Optional hook called once after Pass 2 finishes decoding all distinct
+    /// blobs, supplying the per-observer list of interned blob indices so rules
+    /// can scope per-file unions strictly to the observers that read each file
+    /// (`09` §6.2 R5).
+    fn finish_ingest(&mut self, _observer_blobs: &[Vec<u32>]) -> Result<(), String> {
+        Ok(())
+    }
 
     /// One step of the fixed-point stay-set computation.
     ///
@@ -626,6 +659,11 @@ fn fold_from_summary(
             .map_err(|e| FoldError::BadBlob { blob: blob_id, detail: e.to_string() })?;
         touched_files.insert(blob.file.clone());
 
+        for rule in &mut options.rules {
+            rule.notice_blob(blob_idx, &blob.file, multiplicity)
+                .map_err(|detail| FoldError::RuleError { rule: rule.name(), detail })?;
+        }
+
         for row in &blob.rows {
             match row.kind {
                 FACT_KIND_OWNERSHIP => {
@@ -813,11 +851,16 @@ fn fold_from_summary(
             // Dispatch to every pluggable FoldRule subscribed to this fact kind.
             for rule in &mut options.rules {
                 if rule.fact_kinds().contains(&row.kind) {
-                    rule.ingest(&blob.file, row.kind, &row.payload, multiplicity)
+                    rule.ingest_blob(blob_idx, &blob.file, row.kind, &row.payload, multiplicity)
                         .map_err(|detail| FoldError::RuleError { rule: rule.name(), detail })?;
                 }
             }
         }
+    }
+
+    for rule in &mut options.rules {
+        rule.finish_ingest(&observer_blobs)
+            .map_err(|detail| FoldError::RuleError { rule: rule.name(), detail })?;
     }
 
     // SF2' (`09` §4 S2): an observer with an incomplete use record counts as using
