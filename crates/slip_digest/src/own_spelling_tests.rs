@@ -988,3 +988,138 @@ fn friend_form_class_requires_is_indeterminate() {
     super::friend_name(&mut w, &mut s, fd, target);
     assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendForm/class-requires")));
 }
+
+/// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
+/// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
+/// {inst, noinst} x {tmpl, plain}`. Only the 4 `direct x N` cells are `equal`; the
+/// remaining 68 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`).
+#[test]
+fn wp211_q4_72_cell_matrix() {
+    let parse_units = |src: &str| -> (u32, BTreeMap<String, U>) {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let path = |_| Vec::new();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                (p.errors, units_of(&input))
+            },
+        )
+        .expect("snippet parses")
+    };
+
+    let setups = ["direct", "inline", "both", "udir", "udecl", "bothrev"];
+    let nss = ["N", "N::K", "inline N::J"];
+    let insts = ["inst", "noinst"];
+    let kinds = ["tmpl", "plain"];
+
+    let mut equal_cells = Vec::new();
+    let mut total = 0usize;
+    for setup in setups {
+        for ns in nss {
+            for inst in insts {
+                for kind in kinds {
+                    total += 1;
+                    let build = |side_b: bool| -> String {
+                        let mut src = String::new();
+                        if matches!(setup, "udir" | "udecl") {
+                            src.push_str(
+                                "namespace M { template<class T> constexpr int peek(const T &); }\n",
+                            );
+                        }
+                        src.push_str("namespace N {\n");
+                        match setup {
+                            "direct" => src.push_str(
+                                "template<class T> constexpr int peek(const T &);\n",
+                            ),
+                            "inline" => src.push_str(
+                                "inline namespace I { template<class T> constexpr int peek(const T &); }\n",
+                            ),
+                            "both" => src.push_str(
+                                "inline namespace I { template<class T> constexpr int peek(const T &); }\n\
+                                 template<class T> constexpr int peek(const T &);\n",
+                            ),
+                            "bothrev" => src.push_str(
+                                "template<class T> constexpr int peek(const T &);\n\
+                                 inline namespace I { template<class T> constexpr int peek(const T &); }\n",
+                            ),
+                            "udir" => src.push_str("using namespace M;\n"),
+                            "udecl" => src.push_str("using M::peek;\n"),
+                            _ => unreachable!(),
+                        }
+                        match ns {
+                            "N::K" => src.push_str("namespace K {\n"),
+                            "inline N::J" => src.push_str("inline namespace J {\n"),
+                            _ => {}
+                        }
+                        let friend_decl = if side_b {
+                            "template<class T> friend constexpr int N::peek(const T &);"
+                        } else {
+                            "template<class T> friend constexpr int peek(const T &);"
+                        };
+                        if kind == "tmpl" {
+                            src.push_str(&format!(
+                                "template<class V> class S {{\n\
+                                   static constexpr int secret = 7;\n\
+                                   {friend_decl}\n\
+                                 }};\n"
+                            ));
+                            if inst == "inst" {
+                                src.push_str("S<int> s;\n");
+                            }
+                        } else {
+                            src.push_str(&format!(
+                                "class S {{\n\
+                                   static constexpr int secret = 7;\n\
+                                   {friend_decl}\n\
+                                 }};\n"
+                            ));
+                            if inst == "inst" {
+                                src.push_str("S s;\n");
+                            }
+                        }
+                        if ns != "N" {
+                            src.push_str("}\n");
+                        }
+                        src.push_str("}\n");
+                        src
+                    };
+                    let (ea, ua) = parse_units(&build(false));
+                    let (eb, ub) = parse_units(&build(true));
+                    let cell = format!("{setup}/{ns}/{inst}/{kind}");
+                    let is_equal = ea == 0 && eb == 0 && ua == ub;
+                    let want_equal = setup == "direct" && ns == "N";
+                    assert_eq!(
+                        is_equal, want_equal,
+                        "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"
+                    );
+                    if is_equal {
+                        equal_cells.push(cell);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(total, 72);
+    assert_eq!(
+        equal_cells,
+        vec![
+            "direct/N/inst/tmpl",
+            "direct/N/inst/plain",
+            "direct/N/noinst/tmpl",
+            "direct/N/noinst/plain",
+        ]
+    );
+}
