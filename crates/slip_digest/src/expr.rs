@@ -113,6 +113,9 @@ pub(crate) enum Item {
     /// The end of an instantiation-dependent node's items
     /// (`UnitState::dependent`).
     LeaveDependent,
+    /// `n` consecutive zero bytes (`<= 32`, WP-210): fast path for empty
+    /// `ColdExprData` and `TemplateTables::expr_maps`.
+    ZeroBytes(u8),
 }
 
 /// The words of a node, read once.
@@ -226,10 +229,41 @@ pub(crate) fn child_opt(w: &mut Walk<'_>, s: &mut Stream, e: Option<ExprId>) {
     }
 }
 
-/// A requires-clause (a template head's, a function's trailing one), as
-/// the `child` its row names.
+/// A requires-clause (a template head's, a function's trailing one) or a
+/// `concept` definition's constraint-expression, as the `child` its row names.
+///
+/// Under `Relax` (WP-189 Option A), collects the unparenthesized top-level
+/// `BinaryOp::LAnd` / `LOr` spine nodes (`[temp.constr.normal]/1`,
+/// `[temp.constr.op]`) for the duration of this expression walk, clearing them
+/// on exit. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
+/// `RequiresExpr`, etc.) stops spine traversal immediately.
 pub(crate) fn requires_clause(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let added = if w.relax.is_some() {
+        let spine = crate::gpat::collect_constraint_spine(w.ast, e);
+        let mut inserted = Vec::new();
+        for id in spine {
+            if w.unit.constraint_spine.insert(id) {
+                inserted.push(id);
+            }
+        }
+        inserted
+    } else {
+        Vec::new()
+    };
     child(w, s, e);
+    for id in added {
+        w.unit.constraint_spine.remove(&id);
+    }
+}
+
+/// Optional `concept` definition constraint-expression (`templ::template_info`).
+/// Writes the exact same strict bytes as `child_opt`, while marking the
+/// unparenthesized top-level `LAnd`/`LOr` spine under `Relax`.
+pub(crate) fn concept_constraint_opt(w: &mut Walk<'_>, s: &mut Stream, e: Option<ExprId>) {
+    s.opt(e.is_some());
+    if let Some(e) = e {
+        requires_clause(w, s, e);
+    }
 }
 
 /// The walk of one expression ("The walk" above).
@@ -350,6 +384,10 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
             Item::LeaveDependent => {
                 w.unit.expr.dependent -= 1;
             }
+            Item::ZeroBytes(n) => {
+                const ZEROS: [u8; 32] = [0; 32];
+                s.raw(&ZEROS[..usize::from(n)]);
+            }
         }
     }
     w.leave_node();
@@ -465,14 +503,100 @@ fn write_node(
     if let Some(start) = string_start {
         out.push(Item::EndStringCandidate(e, decayed, start));
     }
-    cold(w, e, &n, tail, out);
-    out.push(Item::Exec(crate::templ::expr_maps, e));
+    let ef = w.expr_flags_of(e);
+    let cold_empty = (ef & crate::walk::EXPR_COLD) == 0 && tail != Tail::Member;
+    let templ_empty = (ef & crate::walk::EXPR_TEMPL) == 0
+        && (ast.templates.oper_lookups.is_empty() || ast.templates.oper_lookups.of(e).is_none());
+    #[cfg(debug_assertions)]
+    check_fast_rows(w, e, &n, tail, cold_empty, templ_empty);
+    if cold_empty && templ_empty {
+        out.push(Item::ZeroBytes(23));
+    } else {
+        if cold_empty {
+            out.push(Item::ZeroBytes(15));
+        } else {
+            cold(w, e, &n, tail, out);
+        }
+        if templ_empty {
+            out.push(Item::ZeroBytes(8));
+        } else {
+            out.push(Item::Exec(crate::templ::expr_maps, e));
+        }
+    }
     #[cfg(test)]
     if tests::NEST.with(std::cell::Cell::get) {
         out.push(Item::Exec(tests::nest, e));
     }
     if dependent {
         out.push(Item::LeaveDependent);
+    }
+}
+
+/// Debug builds: the empty rows [`write_node`]'s fast path writes for
+/// `e`'s cold rows and template maps (`Item::ZeroBytes`) are what their
+/// slow paths write (WP-210 fix round 2, SF-D), so a map missing from the
+/// presence lists (`walk::build_expr_presence`) fails every fixture that
+/// has a row of it. Every fixture runs under it.
+#[cfg(debug_assertions)]
+fn check_fast_rows(
+    w: &mut Walk<'_>,
+    e: ExprId,
+    n: &Node,
+    tail: Tail,
+    cold_empty: bool,
+    templ_empty: bool,
+) {
+    if cold_empty {
+        let mut items = Vec::new();
+        cold(w, e, n, tail, &mut items);
+        let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+        quick.raw(&[0u8; 15]);
+        plain_items(w, &mut slow, e, &items);
+        crate::walk::same_as_slow("expr::cold", &quick, &slow);
+    }
+    if templ_empty {
+        let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+        quick.raw(&[0u8; 8]);
+        crate::templ::expr_map_rows(w, &mut slow, e);
+        crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
+    }
+}
+
+/// Debug builds: the bytes of `items` into `s`, which [`cold`] gives for
+/// an expression with no cold row: primitives that read nothing of the
+/// walk. Any other item is a row the fast path would have lost.
+#[cfg(debug_assertions)]
+fn plain_items(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, items: &[Item]) {
+    for &item in items {
+        match item {
+            Item::Uv(v) => {
+                s.uv(v);
+            }
+            Item::Bool(v) => {
+                s.bool(v);
+            }
+            Item::Tag(r) => {
+                s.tag(r);
+            }
+            Item::Flags(f) => {
+                s.flags(f);
+            }
+            Item::Count(c) => {
+                s.count(c);
+            }
+            Item::Opt(p) => {
+                s.opt(p);
+            }
+            Item::ZeroBytes(z) => {
+                s.raw(&[0u8; 32][..usize::from(z)]);
+            }
+            Item::RefOpt(None) => w.write_ref_opt(s, None),
+            Item::TypeOpt(None) => w.write_type_opt(s, None),
+            other => panic!(
+                "walk/fast-path: expr::cold of {e:?}: its presence mask shows no cold row, \
+                 yet the slow path gives {other:?}"
+            ),
+        }
     }
 }
 

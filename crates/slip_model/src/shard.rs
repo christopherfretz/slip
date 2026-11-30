@@ -6,6 +6,7 @@
 use crate::agreement::{Binding, ExistingUse, RebuiltUse, RuleUse, Surplus};
 use crate::digests::Digests;
 use crate::edits::Edits;
+use crate::migrate::{Consulted, Facts};
 use crate::names::Names;
 use crate::owned_lists::OwnedLists;
 use crate::relaxed::Accepted;
@@ -122,7 +123,15 @@ pub struct Shard {
     /// Section 37: what the map walk saw of watched dependent entries
     /// (`spec/model.md` §8.10, WP-154 §5.5); only for phase `Map` and status `Ok`.
     pub watched_rows: Option<WatchedRows>,
-    /// Section 42: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// Section 40: namespace-migration raw fact blob references and
+    /// preprocessing completeness (`spec/migrate.md` §3, work package
+    /// WP-175); only for phase `Map` and status `Ok` or `Diagnosed`.
+    pub facts: Option<Facts>,
+    /// Section 41: basis entry digests consulted while planning under a
+    /// migration basis (`spec/migrate.md` §6, work package WP-175); only
+    /// for phase `Map` and status `Ok`.
+    pub consulted: Option<Consulted>,
+    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
     /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
     pub relaxed: Option<Vec<Accepted>>,

@@ -1,6 +1,8 @@
 // std: c++20
 #include "side.h"
-// WP-211 FR1 (MF1 fail-closed): UsingShadow alongside direct FunctionTemplate in N.
+// WP-211 FR1 (fail-closed pin, MF1): UsingShadow alongside direct FunctionTemplate in N;
+// clang++-19 gives both sides one meaning (both befriend direct N::peek(const T&)),
+// while Slip fails closed on any UsingShadow entry in lookup_local(N, peek).
 namespace M {
 template<class T> int peek(T, T);
 }

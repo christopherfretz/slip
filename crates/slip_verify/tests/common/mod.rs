@@ -255,6 +255,8 @@ impl Run {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
@@ -511,6 +513,7 @@ pub fn result_of(
         residue: residue.to_vec(),
         exempt: vec![],
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns.clone(),
     }
 }
 

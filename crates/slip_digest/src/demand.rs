@@ -114,7 +114,7 @@ pub(crate) fn resolved_units(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: 
     // Resolved units belong to entities' units only (not to the order
     // unit, nor to another resolved or `default_argument` unit: the arm
     // that writes a `default_argument` unit writes its resolved units).
-    if owner.entity != Some(e) || owner.resolved.is_some() || owner.default_argument.is_some() {
+    if owner.entity != Some(e) || owner.resolved().is_some() || owner.default_argument().is_some() {
         return;
     }
     for p in Property::ALL {
@@ -219,7 +219,7 @@ fn write_part(
     let finished = stream.finish(UNIT_TAG);
     // Its operand unit, in its state (`operands.rs`, S6).
     let operands = crate::operands::finish(w);
-    w.unit = saved;
+    w.restore_unit(saved);
     // Rule 1 of the mark "emitted unreferenced" (`emitted.rs`, WP-155).
     let emitted = crate::emitted::written(w, e, emits);
     let h = w.hashed(finished);
@@ -229,7 +229,7 @@ fn write_part(
     });
     let key = Key { kind, parent: Parent::Unit(owner.key), name, disc: disc_digest };
     let key = w.map_rule(key);
-    w.bytes += key.to_bytes().len() as u64;
+    let key_id = w.key_id(&key);
     // The cause the owner's key carries, which its parent passes on.
     let key_cause = match w.key(e) {
         KeyRes::Key { cause, .. } => cause,
@@ -241,38 +241,39 @@ fn write_part(
     }
     let file = match owner.class {
         // A namespace's unit is of the `tu` group: no origin file.
-        GroupClass::Tu => Vec::new(),
+        GroupClass::Tu => crate::units::empty_file(),
         GroupClass::Declared | GroupClass::Derived => {
             crate::units::origin_file(w, owner.read.unwrap_or(e))
         }
     };
+    let resolved = match what {
+        Part::Resolved(r) => Some(r),
+        Part::DefaultArgument(_) => None,
+    };
+    let default_argument = match what {
+        Part::DefaultArgument(i) => Some(i),
+        Part::Resolved(_) => owner.default_argument(),
+    };
     let u = Written {
         entity: Some(e),
         read: owner.read,
-        key: key.id(),
+        key: key_id,
         kind,
         digest: h.digest,
-        cause,
         class: GroupClass::Derived,
         file,
-        resolved: match what {
-            Part::Resolved(r) => Some(r),
-            Part::DefaultArgument(_) => None,
-        },
-        default_argument: match what {
-            Part::DefaultArgument(i) => Some(i),
-            Part::Resolved(_) => owner.default_argument,
-        },
-        owner: Some(owner.key),
         collided: false,
         view: None,
         stays: false,
-        denotes: None,
         emitted,
         templated_stream: owner.templated_stream || stream_generic,
         operands: None,
-        relaxed,
-        alternates: Vec::new(),
+        part: Some(Box::new(crate::units::WrittenPart {
+            owner: owner.key,
+            resolved,
+            default_argument,
+        })),
+        cold: Written::make_cold(cause, relaxed),
     };
     // The part's operand unit, which the arm's caller takes
     // (`Walk::part_operands`).
@@ -298,11 +299,11 @@ fn disc_hashed(n: u64) -> crate::stream::Hashed {
 /// is none of these (its key is `entity`). For unit records
 /// (`records.rs`); hashes into no unit.
 pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
-    if u.default_argument.is_none() && u.resolved.is_none() && u.operands.is_none() {
+    if u.default_argument().is_none() && u.resolved().is_none() && u.operands.is_none() {
         return None;
     }
     let mut key = entity;
-    if let Some(i) = u.default_argument {
+    if let Some(i) = u.default_argument() {
         let k = Key {
             kind: KeyKind::DefaultArgument,
             parent: Parent::Unit(key.id()),
@@ -311,7 +312,7 @@ pub(crate) fn part_key(w: &Walk<'_>, entity: Key, u: &Written) -> Option<Key> {
         };
         key = w.map_rule(k);
     }
-    if let Some(r) = u.resolved {
+    if let Some(r) = u.resolved() {
         let k = Key {
             kind: KeyKind::Resolved,
             parent: Parent::Unit(key.id()),
@@ -1211,21 +1212,16 @@ pub(crate) fn local_owner(w: &mut Walk<'_>, e: DeclId) -> Written {
         key,
         kind,
         digest: slip_model::Digest([0; 32]),
-        cause: None,
         class: GroupClass::Derived,
         file: crate::units::origin_file(w, e),
-        resolved: None,
-        default_argument: None,
-        owner: None,
         collided: false,
         view: None,
         stays: false,
-        denotes: None,
         emitted: false,
         templated_stream: crate::own_spelling::templated_decl_chain(w, e),
         operands: None,
-        relaxed: None,
-        alternates: Vec::new(),
+        part: None,
+        cold: None,
     }
 }
 
@@ -1279,7 +1275,7 @@ fn default_argument(
         crate::expr::child(w, s, x);
         values = w.unit.expr.imms.take().unwrap_or_default();
     });
-    let imms = immediates_unit(w, e, &u, disc, values, u.cause);
+    let imms = immediates_unit(w, e, &u, disc, values, u.cause());
     out.push(u);
     out.extend(imms);
 }

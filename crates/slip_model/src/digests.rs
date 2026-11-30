@@ -174,12 +174,52 @@ pub struct Alternate {
 /// duplicates, which the caller ensures. A unit's flags are hashed
 /// without bit 1 (`Unit::EMITTED`, WP-155): the mark is part of no digest.
 pub fn group_digest(units: &[Unit]) -> Digest {
-    let mut e = Encoder::new();
-    e.count(units.len());
+    // Stream directly into BLAKE3 via a 1 KiB stack buffer instead of
+    // allocating a multi-megabyte intermediate `Encoder` (WP-210).
+    let mut h = crate::hash::Hasher::new();
+    let mut buf = [0u8; 1024];
+    let mut pos = 0usize;
+    let flush = |h: &mut crate::hash::Hasher, buf: &mut [u8; 1024], pos: &mut usize| {
+        if *pos > 0 {
+            h.update(&buf[..*pos]);
+            *pos = 0;
+        }
+    };
+    let push_bytes =
+        |h: &mut crate::hash::Hasher, buf: &mut [u8; 1024], pos: &mut usize, bytes: &[u8]| {
+            if *pos + bytes.len() > buf.len() {
+                flush(h, buf, pos);
+            }
+            buf[*pos..*pos + bytes.len()].copy_from_slice(bytes);
+            *pos += bytes.len();
+        };
+    let push_uv =
+        |h: &mut crate::hash::Hasher, buf: &mut [u8; 1024], pos: &mut usize, mut v: u64| {
+            if *pos + 10 > buf.len() {
+                flush(h, buf, pos);
+            }
+            loop {
+                let low = (v & 0x7f) as u8;
+                v >>= 7;
+                if v == 0 {
+                    buf[*pos] = low;
+                    *pos += 1;
+                    break;
+                }
+                buf[*pos] = low | 0x80;
+                *pos += 1;
+            }
+        };
+    push_bytes(&mut h, &mut buf, &mut pos, GROUP_TAG.as_bytes());
+    push_bytes(&mut h, &mut buf, &mut pos, &[0]);
+    push_uv(&mut h, &mut buf, &mut pos, units.len() as u64);
     for unit in units {
-        e.digest(&unit.key).digest(&unit.digest).uv(unit.flags & !Unit::EMITTED);
+        push_bytes(&mut h, &mut buf, &mut pos, &unit.key.0);
+        push_bytes(&mut h, &mut buf, &mut pos, &unit.digest.0);
+        push_uv(&mut h, &mut buf, &mut pos, unit.flags & !Unit::EMITTED);
     }
-    tagged_digest(GROUP_TAG, e.as_bytes())
+    flush(&mut h, &mut buf, &mut pos);
+    h.finalize()
 }
 
 /// The unit list of a group with every alternate in `alts` (belonging to

@@ -494,6 +494,8 @@ impl Fx {
             ownership: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
@@ -645,6 +647,7 @@ impl Fx {
             residue: vec![],
             exempt: vec![],
             tokens: slip_model::result::Tokens::default(),
+            unwitnessed_patterns: vec![],
         }
     }
 

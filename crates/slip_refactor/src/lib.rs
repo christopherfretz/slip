@@ -22,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod relocate;
 mod rename;
 
 use slip_kiln::Unit;

@@ -34,6 +34,8 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending,

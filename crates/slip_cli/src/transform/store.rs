@@ -24,6 +24,7 @@ pub struct StoreShards<'a> {
     plan: Digest,
     round: u64,
     observers: Vec<Digest>,
+    files: Vec<String>,
 }
 
 impl<'a> StoreShards<'a> {
@@ -42,7 +43,8 @@ impl<'a> StoreShards<'a> {
         selected: &[usize],
     ) -> StoreShards<'a> {
         let observers = selected.iter().map(|&i| plan.observers[i].id).collect();
-        StoreShards { store, plan: plan_id, round, observers }
+        let files = selected.iter().map(|&i| lossy(&plan.observers[i].main.path)).collect();
+        StoreShards { store, plan: plan_id, round, observers, files }
     }
 
     /// The path of the shard at position `index`.
@@ -64,6 +66,10 @@ impl slip_reduce::Shards for StoreShards<'_> {
 
     fn observer(&self, index: usize) -> Digest {
         self.observers[index]
+    }
+
+    fn observer_file(&self, index: usize) -> Option<String> {
+        self.files.get(index).cloned()
     }
 }
 
@@ -376,6 +382,44 @@ mod tests {
         assert_eq!(j.read().unwrap().as_deref(), Some(&b"journal one"[..]));
         j.remove().unwrap();
         assert_eq!(j.remove().unwrap_err().kind(), io::ErrorKind::NotFound);
+        drop(store);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn store_shards_reports_observer_main_file() {
+        use slip_model::{Command, FileRef, Language};
+        use slip_reduce::Shards as _;
+
+        let d = std::env::temp_dir().join(format!("slip-cli-shards-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let store = Store::open(&d, Access::Exclusive).unwrap();
+        let mk_obs = |path: &[u8], tag: u8| {
+            let cmd = Command {
+                directory: b"/work".to_vec(),
+                argv: vec![b"clang++".to_vec(), b"-c".to_vec(), path.to_vec()],
+                env: Vec::new(),
+            };
+            Observer {
+                id: Digest([tag; 32]),
+                command: cmd,
+                language: Language::Cxx,
+                main: FileRef { path: path.to_vec(), size: 1, content: Digest([tag; 32]) },
+                cost_hint: 1,
+                origins: Vec::new(),
+            }
+        };
+        let plan = Plan {
+            tool_slip: "0.0.0".to_owned(),
+            tool_kiln: "1.3.0".to_owned(),
+            configurations: Vec::new(),
+            observers: vec![mk_obs(b"/work/src/a.cpp", 1), mk_obs(b"/work/src/z.cpp", 2)],
+            excluded: Vec::new(),
+        };
+        let shards = StoreShards::new(&store, Digest([9; 32]), &plan, 1, &[1, 0]);
+        assert_eq!(shards.observer_file(0).as_deref(), Some("/work/src/z.cpp"));
+        assert_eq!(shards.observer_file(1).as_deref(), Some("/work/src/a.cpp"));
+        assert_eq!(shards.observer_file(2), None);
         drop(store);
         let _ = fs::remove_dir_all(&d);
     }
