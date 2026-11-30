@@ -116,6 +116,9 @@ struct PairSpec<'a> {
     /// The main file's path in both images (WP-189 FR4: a header or a module
     /// interface as the main file).
     main: &'a str,
+    /// A lowered C-linkage split limit (`Relax::with_c_linkage_redecl_limit`,
+    /// WP-189 FR6), both images.
+    c_linkage_redecl_limit: Option<usize>,
 }
 
 impl PairSpec<'_> {
@@ -132,6 +135,7 @@ impl PairSpec<'_> {
             allow_post_errors: false,
             tables_override: None,
             main: "main.cpp",
+            c_linkage_redecl_limit: None,
         }
     }
 }
@@ -163,6 +167,14 @@ impl PairResult {
 
     fn counter(out: &Output, name: &str) -> u64 {
         out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
+    }
+}
+
+/// `relax` with the C-linkage split limit lowered to `limit`, if given.
+fn limited(relax: Relax<'_>, limit: Option<usize>) -> Relax<'_> {
+    match limit {
+        Some(n) => relax.with_c_linkage_redecl_limit(n),
+        None => relax,
     }
 }
 
@@ -251,7 +263,10 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 &input,
                 &opts,
                 &[],
-                Relax::production(tables).with_main(p.unit().private_main_file()),
+                limited(
+                    Relax::production(tables).with_main(p.unit().private_main_file()),
+                    spec.c_linkage_redecl_limit,
+                ),
             );
             (p.errors, Some(out), Some(base))
         })
@@ -347,7 +362,10 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 &input,
                 &opts,
                 &[],
-                Relax::for_pre(tables, scope, &[]).with_main(p.unit().private_main_file()),
+                limited(
+                    Relax::for_pre(tables, scope, &[]).with_main(p.unit().private_main_file()),
+                    spec.c_linkage_redecl_limit,
+                ),
             ),
             None => digest(&input, &opts),
         };
@@ -5847,6 +5865,11 @@ type Fr5Case<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str, bool)], &
 /// Runs one FR5 variant in `place` (`header`: the template and mover in an
 /// owned `tpl.h`; `main`: in `main.cpp`). Returns the result and `g`'s key.
 fn fr5_run(case: &Fr5Case<'_>, place: &str) -> (PairResult, Digest) {
+    fr5_run_limited(case, place, None)
+}
+
+/// [`fr5_run`] with the C-linkage split limit lowered to `limit`, if given.
+fn fr5_run_limited(case: &Fr5Case<'_>, place: &str, limit: Option<usize>) -> (PairResult, Digest) {
     let (_, prelude, mover, extra, existing, gain) = *case;
     let w = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
     let tpl = "namespace NS { template <class T> int g(T t) { return f(t); } }\n";
@@ -5893,6 +5916,7 @@ fn fr5_run(case: &Fr5Case<'_>, place: &str) -> (PairResult, Digest) {
         read_only_files: &ro,
         rules: vec![ns_rule("acme", "legacy")],
         existing_names: existing,
+        c_linkage_redecl_limit: limit,
         ..PairSpec::base()
     });
     let key = fr2_key(&res, "::g(");
@@ -6098,6 +6122,49 @@ fn fr5_c_linkage_split_never_passes() {
             "y4-collide/{place}: the split key is indeterminate: {:?}",
             res.findings()
         );
+    }
+}
+
+/// WP-189 FR6 (re-check e E4lim): the C-linkage split rule's
+/// redeclaration-chain guard. An owned `extern "C"` mover declared twice in
+/// `NS` (a declaration, then the definition) is one namespace and owned, so
+/// at the production limit it is a mover (`scoped` 2): accepted in the main
+/// file with the flag, refused in a header. With the limit lowered below its
+/// chain (2) the guard is reached: the element is split (`scoped` 0) and
+/// refused in the main file too. Clang (`.build/impl-189-fr6/cxx/c-fn-redecl/`):
+/// in-run `g(adl::S{})` 3 -> 3, out of the run `g(1)` 2 -> 1.
+#[test]
+fn fr6_c_linkage_split_redecl_limit_refuses() {
+    let case: Fr5Case<'_> = (
+        "c-fn-redecl",
+        "",
+        "extern \"C\" int f(int); extern \"C\" inline int f(int) { return 1; }",
+        &[],
+        &[],
+        true,
+    );
+    for (limit, class, main_ok) in [(None, SCOPED_RULE, true), (Some(1), SCOPED_UNRELATED, false)]
+    {
+        for place in ["header", "main"] {
+            let label = format!("limit {limit:?}/{place}");
+            let (res, key) = fr5_run_limited(&case, place, limit);
+            let (_, post_only) = fr2_diff(&res, key);
+            assert!(
+                post_only.iter().any(|&(c, _)| c == class),
+                "{label}: the gained C-linkage element is scoped {class}: {post_only:?}"
+            );
+            let (accepted, by_main) = fr5_outcome(&res, key);
+            if place == "main" && main_ok {
+                assert!(accepted && by_main, "{label}: accepted by the main-file exemption");
+            } else {
+                assert!(
+                    fr2_refused(&res, key),
+                    "{label}: MUST be refused (findings {:?}, accepted {:?})",
+                    res.findings(),
+                    res.accepted()
+                );
+            }
+        }
     }
 }
 

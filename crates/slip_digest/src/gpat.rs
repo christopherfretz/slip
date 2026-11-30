@@ -880,8 +880,10 @@ impl RuleScope {
         if !(info(ast.decls.get(e).kind()).c_linkage && w.in_c_linkage(e)) {
             return false;
         }
+        let limit =
+            w.relax.as_ref().map_or(crate::units::REDECL_LIMIT, |r| r.config.c_linkage_redecl_limit());
         let chain = w.chain(e);
-        if chain.len() > crate::units::REDECL_LIMIT {
+        if chain.len() > limit {
             return true;
         }
         let ns = semantic_enclosing_namespace(ast, e);

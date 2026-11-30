@@ -367,6 +367,11 @@ pub struct Relax<'a> {
     /// (not in a re-inclusion of it) carries `RelaxedSite::main`. `None`
     /// marks no site.
     main_file: Option<FileId>,
+    /// The longest redeclaration chain of a C-linkage entity that G-pat's
+    /// split rule reads; a longer one is split (fail closed). `REDECL_LIMIT`
+    /// in production; lowered only by tests
+    /// ([`Relax::with_c_linkage_redecl_limit`], WP-189 FR6).
+    c_linkage_redecl_limit: usize,
 }
 
 impl std::fmt::Debug for Relax<'_> {
@@ -378,6 +383,7 @@ impl std::fmt::Debug for Relax<'_> {
             .field("predicate", &self.predicate.is_some())
             .field("scope", &self.scope.is_some())
             .field("main_file", &self.main_file)
+            .field("c_linkage_redecl_limit", &self.c_linkage_redecl_limit)
             .finish()
     }
 }
@@ -416,6 +422,7 @@ impl<'a> Relax<'a> {
             predicate: None,
             scope: None,
             main_file: None,
+            c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
 
@@ -428,7 +435,15 @@ impl<'a> Relax<'a> {
         side: RelaxSide,
         edits: &'a [MarkableEdit],
     ) -> Relax<'a> {
-        Relax { tables, side, edits, predicate: None, scope: None, main_file: None }
+        Relax {
+            tables,
+            side,
+            edits,
+            predicate: None,
+            scope: None,
+            main_file: None,
+            c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
+        }
     }
 
     /// Production configuration for the pre-image walk (step 4): runs G-pat set
@@ -446,6 +461,7 @@ impl<'a> Relax<'a> {
             predicate: None,
             scope: Some(scope),
             main_file: None,
+            c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
 
@@ -464,6 +480,7 @@ impl<'a> Relax<'a> {
             predicate: Some(predicate),
             scope: None,
             main_file: None,
+            c_linkage_redecl_limit: crate::units::REDECL_LIMIT,
         }
     }
 }
@@ -477,6 +494,22 @@ impl Relax<'_> {
     pub const fn with_main(mut self, main: Option<FileId>) -> Self {
         self.main_file = main;
         self
+    }
+
+    /// Test-only: lowers the redeclaration-chain limit of G-pat's C-linkage
+    /// split rule to `limit` (WP-189 FR6, re-check e E4lim), so a test can
+    /// reach the guard: a C-linkage entity with a longer chain is split, its
+    /// element `scoped` 0 (fail closed). Production keeps `REDECL_LIMIT`.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_c_linkage_redecl_limit(mut self, limit: usize) -> Self {
+        self.c_linkage_redecl_limit = limit;
+        self
+    }
+
+    /// The C-linkage split rule's redeclaration-chain limit.
+    pub(crate) const fn c_linkage_redecl_limit(&self) -> usize {
+        self.c_linkage_redecl_limit
     }
 }
 
