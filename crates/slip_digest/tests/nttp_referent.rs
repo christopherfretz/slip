@@ -763,6 +763,8 @@ int use_m(ns::M &r, const ns::M &cr) { return r.m() + cr.m(); }
 int ext_v = 7;
 int f_ext() { extern int ext_v; return S<&ext_v>::k(); }
 int f_ext2() { return S<&ext_v>::k(); }
+int f_ext_first() { extern int ext_v2; return S<&ext_v2>::k(); }
+int ext_v2 = 8;
 ";
     let (rows, raw_names, disp) = digest_src_full(src, "c++20", &[], false);
     let all_names: BTreeSet<&str> = raw_names.iter().map(|(_, n)| n.as_str()).collect();
@@ -776,14 +778,18 @@ int f_ext2() { return S<&ext_v>::k(); }
         "S<&ns::M::m()::s>::k()",
         "S<&ns::M::m() const::s>::k()",
         "S<&ext_v>::k()",
+        "S<&ext_v2>::k()",
     ];
     for want in expected {
         assert!(all_names.contains(want), "Output::names missing `{want}` in {all_names:#?}");
         assert!(disp.contains(want), "display_name missing `{want}` in {disp:#?}");
     }
-    // Block-scope `extern int ext_v;` must NOT be prefixed with `f_ext()::`.
+    // Block-scope `extern` (even when first declared inside a function) must
+    // NOT be prefixed with the enclosing function's scope.
     assert!(!all_names.contains("S<&f_ext()::ext_v>::k()"));
     assert!(!disp.contains("S<&f_ext()::ext_v>::k()"));
+    assert!(!all_names.contains("S<&f_ext_first()::ext_v2>::k()"));
+    assert!(!disp.contains("S<&f_ext_first()::ext_v2>::k()"));
     // Local-static NTTP units remain indeterminate (`key/local-ref`).
     for local_name in ["S<&f1()::s>::k()", "S<&f2()::s>::k()"] {
         let key = raw_names
