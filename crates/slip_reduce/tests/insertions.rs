@@ -20,6 +20,10 @@
 
 #![forbid(unsafe_code)]
 
+#[allow(dead_code, reason = "a part of the shared helper")]
+#[path = "../../slip_kiln/tests/common/work_root.rs"]
+mod work_root;
+
 use std::path::PathBuf;
 
 use slip_model::edits::{
@@ -36,9 +40,10 @@ fn d(b: u8) -> Digest {
     Digest([b; 32])
 }
 
+/// A scratch directory under `$SLIP_TEST_ROOT` when set, else
+/// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5), never the system's.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::var_os("SLIP_TEST_ROOT")
-        .map_or_else(std::env::temp_dir, PathBuf::from)
+    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("wp174-reduce-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     dir
@@ -150,6 +155,7 @@ fn make_shard(
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())
@@ -903,6 +909,10 @@ fn declared_refuses_dependent_piece_with_insertions() {
     )]);
     let red_err = reduce(&req, req_id, d(9), 1, &shards1, &Options::new(scratch("mf1_dep_edit")))
         .unwrap_err();
+    assert!(
+        matches!(red_err, ReduceError::DependentWithInsertions),
+        "expected reduce to fail closed by name (N-4), got: {red_err:?}"
+    );
     assert!(
         red_err.to_string().contains("insertions") && red_err.to_string().contains("dependent"),
         "expected reduce to fail closed, got: {red_err}"

@@ -601,6 +601,7 @@ fn map_shard(edits: Edits) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     }
 }
 
@@ -673,6 +674,7 @@ fn small() -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     }
 }
 

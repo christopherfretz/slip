@@ -86,7 +86,7 @@ struct OpeningState {
     /// FR10: units with no key written at member level (`NamespaceOpening::unkeyed`).
     unkeyed_set: BTreeSet<UnkeyedUnit>,
     /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
-    /// friends a keyless class first declares (`FriendTies::by_keyless_class`).
+    /// keyed units tied to a keyless one (`FriendTies::by_keyless_unit`).
     keyless_ents: Vec<(u64, u64, DeclId)>,
 }
 
@@ -795,6 +795,32 @@ pub(super) fn collect(
     // MF1: inclusions of one opening with the same view merge into one entry (members,
     // barriers and skipped groups unioned); each distinct view keeps its own entry.
     let mut by_file: BTreeMap<Vec<u8>, BTreeMap<ViewKey, NamespaceOpening>> = BTreeMap::new();
+    // FR11: a keyless unit no opening of this translation unit holds (written outside
+    // every opening, or in a file that is not owned) has no span to record its partners
+    // at: each partner gets an `unkeyed` entry at its own spans instead, which pins its
+    // root.
+    if !ties.by_keyless_unit.is_empty() {
+        let local: HashSet<DeclId> =
+            states.iter().flat_map(|s| s.keyless_ents.iter().map(|&(_, _, e)| e)).collect();
+        for (r, partners) in &ties.by_keyless_unit {
+            if local.contains(r) {
+                continue;
+            }
+            let (name, cause) =
+                ties.keyless_label.get(r).cloned().unwrap_or_else(|| {
+                    (slip_digest::display_name(ast, *r), "no unit key".to_owned())
+                });
+            let cause =
+                format!("{cause}; tied to it, and no opening of this translation unit holds it");
+            for &k in partners {
+                ties.unkeyed_by_class.entry(k).or_default().insert((name.clone(), cause.clone()));
+            }
+        }
+    }
+    let mut consumed_keys: HashSet<Digest> = HashSet::new();
+    let mut consumed_text: HashSet<DeclId> = HashSet::new();
+    let mut text_inside = vec![false; ties.unkeyed_at.len()];
+    let mut text_done = vec![false; ties.unkeyed_at.len()];
     for (cand, mut st) in candidates.into_iter().zip(states) {
         let file = cand.file;
         let body_lo = cand.body_lo;
@@ -822,10 +848,66 @@ pub(super) fn collect(
         // class's keyed friends are recorded at its spans (its `unkeyed` entry pins the
         // block, so they stay with it), and a keyed class's keyless friends are `unkeyed`
         // entries at its spans.
-        if !ties.by_keyless_class.is_empty() {
+        // FR11: so are the keyed primary of a keyless specialisation (WJ1) and the
+        // units that use a keyless unit by a name only their namespace finds (WJ2); a
+        // content-keyed unit using one gets an `unkeyed` entry at its own spans.
+        if !ties.by_keyless_unit.is_empty() || !ties.unkeyed_by_text.is_empty() {
             for &(lo, hi, ent) in &st.keyless_ents {
-                for &key in ties.by_keyless_class.get(&ent).into_iter().flatten() {
+                for &key in ties.by_keyless_unit.get(&ent).into_iter().flatten() {
                     st.members_set.insert(MemberUnit { lo, hi, key });
+                }
+                if let Some(entries) = ties.unkeyed_by_text.get(&ent)
+                    && lo < hi
+                {
+                    consumed_text.insert(ent);
+                    st.barriers_set.insert(MemberBarrier {
+                        lo,
+                        hi,
+                        kind: BarrierKind::Unrecognised,
+                    });
+                    for (name, cause) in entries {
+                        st.unkeyed_set.insert(UnkeyedUnit {
+                            lo,
+                            hi,
+                            name: name.clone(),
+                            cause: cause.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        // FR11 (WJ2): a use of a keyless unit that no declaration holds (a namespace's
+        // own text): an `unkeyed` entry at the member span holding it (the innermost).
+        if !ties.unkeyed_at.is_empty() {
+            let incs: &[(u64, u64)] = pp_by_file.get(&file).map_or(&[], |p| p.incs.as_slice());
+            for (i, (loc, name, cause)) in ties.unkeyed_at.iter().enumerate() {
+                let Some(off) = map_into_inclusion(sm, *loc, cand.incl, incs, false) else {
+                    continue;
+                };
+                if off < body_lo || off >= body_hi {
+                    continue;
+                }
+                text_inside[i] = true;
+                let span = st
+                    .members_set
+                    .iter()
+                    .map(|m| (m.lo, m.hi))
+                    .chain(st.keyless_ents.iter().map(|&(lo, hi, _)| (lo, hi)))
+                    .filter(|&(lo, hi)| lo <= off && off < hi)
+                    .min_by_key(|&(lo, hi)| hi - lo);
+                if let Some((lo, hi)) = span {
+                    text_done[i] = true;
+                    st.barriers_set.insert(MemberBarrier {
+                        lo,
+                        hi,
+                        kind: BarrierKind::Unrecognised,
+                    });
+                    st.unkeyed_set.insert(UnkeyedUnit {
+                        lo,
+                        hi,
+                        name: name.clone(),
+                        cause: cause.clone(),
+                    });
                 }
             }
         }
@@ -838,6 +920,9 @@ pub(super) fn collect(
         }
         if !ties.unkeyed_by_class.is_empty() {
             for m in &st.members_set {
+                if ties.unkeyed_by_class.contains_key(&m.key) {
+                    consumed_keys.insert(m.key);
+                }
                 for (name, cause) in ties.unkeyed_by_class.get(&m.key).into_iter().flatten() {
                     st.barriers_set.insert(MemberBarrier {
                         lo: m.lo,
@@ -857,8 +942,9 @@ pub(super) fn collect(
         }
         // MF-I2 (FR9): two member spans of one opening that overlap without being equal
         // mean one unit's text lies inside another's: a wrap at the inner span would land
-        // inside the outer declaration. Fail closed.
-        check_member_spans(&st.members_set, &cand.file_path, &cand.ns_path)?;
+        // inside the outer declaration. Fail closed. SF-J3 (FR11): except members at an
+        // `#include` or foreign-opening span of an opening holding a foreign opening.
+        check_member_spans(&st.members_set, &st.barriers_set, &cand.file_path, &cand.ns_path)?;
 
         // Collapse member spans into sorted non-contained intervals for O(log M) containment tests.
         let merged_members = merge_non_contained_spans(st.member_spans);
@@ -970,6 +1056,44 @@ pub(super) fn collect(
                     }
                 }
             }
+        }
+    }
+
+    // FR11: a tie to a keyless unit that nothing here could record fails closed: a
+    // keyed partner written outside every opening (its text stays while its name would
+    // move), a content-keyed holder in an owned file, a use in an opening's own text at
+    // no member span (`spec/migrate.md` §4.4).
+    for (k, entries) in &ties.unkeyed_by_class {
+        if !consumed_keys.contains(k) && outside_by_file.values().any(|s| s.contains(k)) {
+            let (name, _) = entries.iter().next().cloned().unwrap_or_default();
+            return Err(format!(
+                "unit_unknown: a unit under --from written outside every opening must stay \
+                 with `{name}`, which has no unit key, and nothing records it at a span \
+                 that keeps its name (`spec/migrate.md` §4.4)"
+            ));
+        }
+    }
+    for (h, entries) in &ties.unkeyed_by_text {
+        if !consumed_text.contains(h)
+            && file_cache
+                .loc_file(sm, ast.decls.get(*h).loc())
+                .is_some_and(|(_, c)| c == FileClass::Owned)
+        {
+            let (name, _) = entries.iter().next().cloned().unwrap_or_default();
+            return Err(format!(
+                "unit_unknown: text with no unit key in an owned file uses `{name}`, which has \
+                 no unit key, by a name only its namespace finds, and no member span of an \
+                 opening holds it (`spec/migrate.md` §4.4)"
+            ));
+        }
+    }
+    for (i, (_, name, _)) in ties.unkeyed_at.iter().enumerate() {
+        if text_inside[i] && !text_done[i] {
+            return Err(format!(
+                "unit_unknown: a use of `{name}` (under --from, no unit key) in an opening's \
+                 own text is at no member span, so no unit can be tied to it \
+                 (`spec/migrate.md` §4.4)"
+            ));
         }
     }
 
@@ -1359,16 +1483,36 @@ fn expand_ties(members: &mut BTreeSet<MemberUnit>, by_class: &HashMap<Digest, BT
 /// MF-I2 (FR9): fails the extract closed when two member spans of one opening overlap
 /// without being equal (one unit recorded inside another's text, or two that cross).
 /// `O(M)` over `members`, which is ordered by `(lo, hi, key)`.
+///
+/// SF-J3 (FR11): in an opening with a `foreign_opening` barrier, members recorded at an
+/// `include` or `foreign_opening` barrier's span are left out of the rule (an `#include`
+/// that closes the namespace and opens another records its units at the directive, inside
+/// the foreign namespace's home span). They are never wrap targets: the fold flags the
+/// root of an opening with a `foreign_opening` barrier (`nesting_split`), refuses
+/// `include_split` at its bounds with its subtree's movers and writes no run in its
+/// subtree (`slip_reduce::fold`, MF-F1), so no wrap lands at either span. Elsewhere an
+/// `#include`'s span can be a run's bound, and the rule holds for it.
 fn check_member_spans(
     members: &BTreeSet<MemberUnit>,
+    barriers: &BTreeSet<MemberBarrier>,
     file: &[u8],
     ns_path: &[Vec<u8>],
 ) -> Result<(), String> {
+    let exempt: HashSet<(u64, u64)> =
+        if barriers.iter().any(|b| b.kind == BarrierKind::ForeignOpening) {
+            barriers
+                .iter()
+                .filter(|b| matches!(b.kind, BarrierKind::Include | BarrierKind::ForeignOpening))
+                .map(|b| (b.lo, b.hi))
+                .collect()
+        } else {
+            HashSet::new()
+        };
     let mut last: Option<(u64, u64)> = None;
     let mut reach: Option<(u64, u64)> = None;
     for m in members {
         let span = (m.lo, m.hi);
-        if last == Some(span) {
+        if last == Some(span) || exempt.contains(&span) {
             continue;
         }
         if let Some((rlo, rhi)) = reach
@@ -1643,7 +1787,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use slip_model::Digest;
-    use slip_model::migrate::MemberUnit;
+    use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit};
 
     use super::check_member_spans;
 
@@ -1663,7 +1807,10 @@ mod tests {
             vec![(0, 10, 1), (11, 12, 2), (11, 12, 3), (30, 40, 4)],
             vec![],
         ] {
-            assert!(check_member_spans(&set(&ok), b"/x.h", &ns).is_ok(), "{ok:?}");
+            assert!(
+                check_member_spans(&set(&ok), &BTreeSet::new(), b"/x.h", &ns).is_ok(),
+                "{ok:?}"
+            );
         }
         for bad in [
             vec![(0, 10, 1), (5, 8, 2)],
@@ -1671,11 +1818,32 @@ mod tests {
             vec![(0, 10, 1), (2, 4, 2), (12, 14, 3)],
             vec![(0, 10, 1), (0, 4, 2)],
         ] {
-            let e = check_member_spans(&set(&bad), b"/x.h", &ns).unwrap_err();
+            let e = check_member_spans(&set(&bad), &BTreeSet::new(), b"/x.h", &ns).unwrap_err();
             assert!(
                 e.starts_with("unit_unknown: overlapping_members: in /x.h (namespace legacy), the member spans "),
                 "{bad:?}: {e}"
             );
         }
+    }
+
+    /// SF-J3 (FR11): with a `foreign_opening` barrier in the opening, members at an
+    /// `include` or `foreign_opening` barrier's span are exempt (re-check g's
+    /// `zzg_q1c_inc_close_open`: `Y` at the foreign home 40..95, `w` at the `#include`
+    /// 76..95); without one, or for a span at no such barrier, the rule holds.
+    #[test]
+    fn member_spans_at_foreign_or_include_spans_of_a_foreign_opening_are_exempt() {
+        let ns = [b"legacy".to_vec()];
+        let b = |v: &[(u64, u64, BarrierKind)]| -> BTreeSet<MemberBarrier> {
+            v.iter().map(|&(lo, hi, kind)| MemberBarrier { lo, hi, kind }).collect()
+        };
+        let members = set(&[(40, 95, 1), (76, 95, 2)]);
+        let foreign = b(&[(40, 95, BarrierKind::ForeignOpening), (76, 95, BarrierKind::Include)]);
+        assert!(check_member_spans(&members, &foreign, b"/x.h", &ns).is_ok());
+        // An `#include` alone (no foreign opening): its span can bound a run.
+        let inc = b(&[(76, 95, BarrierKind::Include)]);
+        assert!(check_member_spans(&members, &inc, b"/x.h", &ns).is_err());
+        // Members at no such span are still checked against each other.
+        let inner = set(&[(40, 95, 1), (50, 60, 2), (55, 58, 3)]);
+        assert!(check_member_spans(&inner, &foreign, b"/x.h", &ns).is_err());
     }
 }

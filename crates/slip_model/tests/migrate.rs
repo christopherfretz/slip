@@ -62,6 +62,7 @@ fn base_map_shard() -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     }
 }
 

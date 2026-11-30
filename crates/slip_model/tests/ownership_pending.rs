@@ -40,6 +40,7 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         owned_lists: None,
         ownership_pending,
         pins: None,
+        cmdline_skipped: None,
     }
 }
 
