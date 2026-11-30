@@ -13,10 +13,11 @@
 //!   `Role::Nns` component owned by its qualified reference);
 //! - [`Decision::Skip`]: reference in a read-only file whose referent stays
 //!   (R1), or a crossing/macro reference needing no edit;
-//! - [`Decision::Keep`]: reference kept as written (R2(0), R2(a)–(d), or a
-//!   dependent name needing no edit), with an optional `keep` vote (§3.4) when
-//!   of interest to the rule and any tier-2 `keep` votes on owned macro-body
-//!   qualifier components;
+//! - [`Decision::Keep`]: reference kept as written (R2(0), R2(a)–(d), R1
+//!   owned-byte keep, or a dependent name needing no edit), with a `keep` vote
+//!   (§3.4, WA1/WA2: every keep votes whatever its interest) whenever its
+//!   spelled bytes live in an owned file, plus any tier-2 `keep` votes on
+//!   owned macro-body qualifier components;
 //! - [`Decision::Replace`]: one whole-name `spelled(K, text)` replacement
 //!   (R3, R4, R7, R12) at tier 0, 1 or 2;
 //! - [`Decision::Refuse`]: refusal with [`Reason`], anchor range, tier,
@@ -226,8 +227,9 @@ pub enum Decision {
     Skip,
     /// Examined and kept as written.
     Keep {
-        /// Primary `keep` vote at this reference when of interest to the rule
-        /// (§3.4), or `None` when not of interest or not placeable.
+        /// Primary `keep` vote at this reference whenever its spelled bytes
+        /// live in an owned clean file (§3.4, WA1/WA2: every keep votes
+        /// whatever its interest), or `None` when not placeable on owned bytes.
         vote: Option<KeepSite>,
         /// Tier-2 `keep` votes on owned macro-body namespace qualifier
         /// components (e.g. `#define NSNAME legacy` used in `NSNAME::s()`,

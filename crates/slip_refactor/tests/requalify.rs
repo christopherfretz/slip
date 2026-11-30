@@ -334,7 +334,7 @@ fn m4_m1a_all_index_cases_now_pass_end_to_end() {
     let index = dir.join("INDEX.md");
     let mut cases = cases_for_package(&index, "M4-M1a").unwrap();
     cases.sort();
-    assert_eq!(cases.len(), 7);
+    assert_eq!(cases.len(), 9);
 
     let mut failures = Vec::new();
     for case in &cases {
@@ -1574,6 +1574,297 @@ fn variant_v12_r2d_builtin_and_r12_crossing_after_r1_before_r8() {
     )
     .unwrap();
     assert!(res_ro.passed, "{}", res_ro.summary());
+}
+
+// ---------------------------------------------------------------------------
+// 2b. Fix Round 1: WA1 + WA2 — every keep casts a vote, whatever its interest
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr1_wa1_wa2_every_keep_casts_a_vote() {
+    // WA1-1 (p20): tier-2 macro naming a local in global scope and a mover in a stayer.
+    let res_p20 = run_inline_case(
+        "wa1-tier2-local-vs-mover",
+        rule(),
+        "stay legacy::s()",
+        &[(
+            "a.cpp",
+            "#define GETX x\n\
+             namespace legacy { constexpr int x = 1; }\n\
+             namespace legacy { constexpr int s() { return GETX; } }\n\
+             constexpr int f() { int x = 2; return GETX; }\n\
+             static_assert(legacy::s() == 1);\n\
+             static_assert(f() == 2);\n",
+        )],
+        &[],
+        "refused",
+        &["refuse(contested) a.cpp:1:14 pin legacy::x"],
+        None,
+    )
+    .unwrap();
+    assert!(res_p20.passed, "{}", res_p20.summary());
+
+    // WA1-2 (p09): tier-2 owned header expanded in moved ctx (stayer callee) and global ctx.
+    let res_p09 = run_inline_case(
+        "wa1-tier2-owned-header",
+        rule(),
+        "stay legacy::helper()",
+        &[
+            ("m.h", "#pragma once\n#define CALL_H helper()\n"),
+            (
+                "a.cpp",
+                "#include \"m.h\"\n\
+                 namespace legacy { constexpr int helper() { return 1; } }\n\
+                 constexpr int helper() { return 2; }\n\
+                 namespace legacy { constexpr int f() { return CALL_H; } }\n\
+                 constexpr int k() { return CALL_H; }\n\
+                 static_assert(legacy::f() == 1);\n\
+                 static_assert(k() == 2);\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) m.h:2:16 pin legacy::f()"],
+        None,
+    )
+    .unwrap();
+    assert!(res_p09.passed, "{}", res_p09.summary());
+
+    // WA1-3 (p10): tier-1 macro argument substituted into moved scope and global scope.
+    let res_p10 = run_inline_case(
+        "wa1-tier1-two-scopes",
+        rule(),
+        "stay legacy::helper()",
+        &[(
+            "a.cpp",
+            "namespace legacy { constexpr int helper() { return 1; } }\n\
+             constexpr int helper() { return 2; }\n\
+             #define DEF(x) namespace legacy { constexpr int f() { return x; } } constexpr int g() { return x; }\n\
+             DEF(helper())\n\
+             static_assert(legacy::f() == 1);\n\
+             static_assert(g() == 2);\n",
+        )],
+        &[],
+        "refused",
+        &["refuse(contested) a.cpp:4:5 pin legacy::f()"],
+        None,
+    )
+    .unwrap();
+    assert!(res_p10.passed, "{}", res_p10.summary());
+
+    // WA1-4 (p11): R1 Skip on tier-2 owned macro expanded in a read-only file must cast keep!
+    let res_p11 = run_inline_case(
+        "wa1-tier2-readonly-expansion",
+        rule(),
+        "stay legacy::helper()",
+        &[
+            ("m.h", "#pragma once\n#define CALL_H helper()\n"),
+            (
+                "dep/r.h",
+                "#pragma once\n#include \"m.h\"\n\
+                 namespace other { constexpr int helper() { return 3; } constexpr int g() { return CALL_H; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"m.h\"\n\
+                 namespace legacy { constexpr int helper() { return 1; } }\n\
+                 #include \"dep/r.h\"\n\
+                 namespace legacy { constexpr int f() { return CALL_H; } }\n\
+                 static_assert(legacy::f() == 1);\n\
+                 static_assert(other::g() == 3);\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) m.h:2:16 pin legacy::f()"],
+        None,
+    )
+    .unwrap();
+    assert!(res_p11.passed, "{}", res_p11.summary());
+
+    // WA1-5 (adversarial variant): R1 local branch in read-only file expanding owned macro!
+    let res_ro_local = run_inline_case(
+        "wa1-tier2-readonly-local",
+        rule(),
+        "stay legacy::s()",
+        &[
+            ("m.h", "#pragma once\n#define GETX x\n"),
+            (
+                "dep/r.h",
+                "#pragma once\n#include \"m.h\"\n\
+                 constexpr int ro_f() { int x = 9; return GETX; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"m.h\"\n\
+                 #include \"dep/r.h\"\n\
+                 namespace legacy { constexpr int x = 1; }\n\
+                 namespace legacy { constexpr int s() { return GETX; } }\n\
+                 static_assert(legacy::s() == 1 && ro_f() == 9);\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) m.h:2:14 pin legacy::x"],
+        None,
+    )
+    .unwrap();
+    assert!(res_ro_local.passed, "{}", res_ro_local.summary());
+
+    // WA1-6 (adversarial variant): per-inclusion read-only reading of an owned header
+    // casts a keep vote on the owned header bytes when included through `dep/r.h`.
+    let res_per_inc = run_inline_case(
+        "wa1-per-inclusion-ro-keep",
+        rule(),
+        "",
+        &[
+            ("shared.h", "constexpr int get_val() { return val; }\n"),
+            (
+                "dep/r.h",
+                "#pragma once\n\
+                 namespace other {\n\
+                 constexpr int val = 42;\n\
+                 #include \"shared.h\"\n\
+                 }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/r.h\"\n\
+                 namespace legacy { constexpr int val = 7; }\n\
+                 namespace user {\n\
+                 using namespace legacy;\n\
+                 #include \"shared.h\"\n\
+                 }\n\
+                 static_assert(other::get_val() == 42);\n\
+                 static_assert(user::get_val() == 7);\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) shared.h:1:34 pin legacy::val"],
+        None,
+    )
+    .unwrap();
+    assert!(res_per_inc.passed, "{}", res_per_inc.summary());
+
+    // WA1-7 (positive control): two agreeing tier-2 expansions in moved functions edit cleanly.
+    let res_agree = run_inline_case(
+        "wa1-tier2-agreeing-expansions",
+        rule(),
+        "stay legacy::helper()",
+        &[
+            ("m.h", "#pragma once\n#define CALL_H helper()\n"),
+            (
+                "a.cpp",
+                "#include \"m.h\"\n\
+                 namespace legacy { constexpr int helper() { return 1; } }\n\
+                 namespace legacy { constexpr int f1() { return CALL_H; } constexpr int f2() { return CALL_H; } }\n\
+                 static_assert(legacy::f1() == 1 && legacy::f2() == 1);\n",
+            ),
+        ],
+        &[
+            ("m.h", "#pragma once\n#define CALL_H legacy::helper()\n"),
+            (
+                "a.cpp",
+                "#include \"m.h\"\n\
+                 namespace legacy { constexpr int helper() { return 1; } }\n\
+                 namespace acme { constexpr int f1() { return CALL_H; } constexpr int f2() { return CALL_H; } }\n\
+                 static_assert(acme::f1() == 1 && acme::f2() == 1);\n",
+            ),
+        ],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_agree.passed, "{}", res_agree.summary());
+    assert_clang_compiles_post(&res_agree, "c++20");
+
+    // WA2-1 (p12): two configurations — class member `Host::Mine` vs directive `legacy::Mine`.
+    let res_p12 = run_inline_case(
+        "wa2-two-config-local-member",
+        rule(),
+        "",
+        &[
+            (
+                "h.h",
+                "#pragma once\n\
+                 namespace legacy { struct Mine { static constexpr int v = 1; }; }\n\
+                 struct Host {\n\
+                 #ifdef CFG_A\n\
+                   struct Mine { static constexpr int v = 2; };\n\
+                 #endif\n\
+                   static constexpr int get() { using namespace legacy; return Mine::v; }\n\
+                 };\n",
+            ),
+            ("a.cpp", "#define CFG_A 1\n#include \"h.h\"\nstatic_assert(Host::get() == 2);\n"),
+            ("b.cpp", "#include \"h.h\"\nstatic_assert(Host::get() == 1);\n"),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) h.h:7:61 pin legacy::Mine"],
+        Some(&[("a.cpp", &[]), ("b.cpp", &[])]),
+    )
+    .unwrap();
+    assert!(res_p12.passed, "{}", res_p12.summary());
+
+    // WA2-2 (p18): two configurations — global `::val` vs directive `legacy::val`.
+    let res_p18 = run_inline_case(
+        "wa2-two-config-global",
+        rule(),
+        "",
+        &[
+            (
+                "h.h",
+                "#pragma once\n\
+                 namespace legacy { constexpr int val() { return 1; } }\n\
+                 #ifdef CFG_A\n\
+                 constexpr int val() { return 2; }\n\
+                 #else\n\
+                 using namespace legacy;\n\
+                 #endif\n\
+                 constexpr int get() { return val(); }\n",
+            ),
+            ("a.cpp", "#define CFG_A 1\n#include \"h.h\"\nstatic_assert(get() == 2);\n"),
+            ("b.cpp", "#include \"h.h\"\nstatic_assert(get() == 1);\n"),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) h.h:8:30 pin legacy::val()"],
+        Some(&[("a.cpp", &[]), ("b.cpp", &[])]),
+    )
+    .unwrap();
+    assert!(res_p18.passed, "{}", res_p18.summary());
+
+    // WA2-3 (adversarial variant): two configurations — qualified non-`from` `ns::v`
+    // (R2(a) keep) in CFG_A vs qualified mover `ns::v` (R3 replace) in CFG_B via namespace alias!
+    let res_wa2_qual = run_inline_case(
+        "wa2-two-config-qualified-r2a",
+        rule(),
+        "",
+        &[
+            (
+                "h.h",
+                "#pragma once\n\
+                 namespace other { constexpr int v = 10; }\n\
+                 namespace legacy { constexpr int v = 20; }\n\
+                 #ifdef CFG_A\n\
+                 namespace ns = other;\n\
+                 #else\n\
+                 namespace ns = legacy;\n\
+                 #endif\n\
+                 constexpr int pick() { return ns::v; }\n",
+            ),
+            ("a.cpp", "#define CFG_A 1\n#include \"h.h\"\nstatic_assert(pick() == 10);\n"),
+            ("b.cpp", "#include \"h.h\"\nstatic_assert(pick() == 20);\n"),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) h.h:9:31 pin legacy::v"],
+        Some(&[("a.cpp", &[]), ("b.cpp", &[])]),
+    )
+    .unwrap();
+    assert!(res_wa2_qual.passed, "{}", res_wa2_qual.summary());
 }
 
 // ---------------------------------------------------------------------------

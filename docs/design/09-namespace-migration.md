@@ -259,23 +259,25 @@ Under basis B, per observer:
    subject: `replace` for a renamed block name, a requalified name, a
    retargeted directive or alias; **`insert`** (§5.4) for the two halves
    of a wrap and for a paired directive; **`keep` at every written
-   reference a rule examined and left alone**, when the reference's
-   referent, context or first identifier is of interest to the rule
-   (under the rule root, or declared in the destination's closure);
-   `refuse` with a reason and a **pin set** (§11.3);
+   reference a rule examined and left alone, whatever its interest**
+   (including read-only readings whose spelled bytes live in an owned
+   file, such as a tier-2 owned macro body expanded in a read-only file or
+   a per-inclusion read-only reading of an owned header; WP-195 fix round
+   1, WA1/WA2); `refuse` with a reason and a **pin set** (§11.3);
 3. **derived claims**: the same, for places in rebuilt files (§10),
    in a section of their own that reduce keeps apart;
 4. **reports**: uncovered ranges, strings, notes.
 
-**No silent non-voters** (review 1). If an observer wrote nothing where
-it wanted the bytes kept, another configuration's `replace` at the
-same bytes would be unanimous among those who spoke, and would win
-over a reading nobody recorded. So "keep" is a vote. The cost is
-bounded by §14.2: a header's `keep` claims are in its blob, stored
-once however many observers include it. References that the rule has
-no interest in (neither end under the rule root, first identifier not
-declared in the destination) write nothing: no edit of this run can
-land on them.
+**No silent non-voters** (review 1; amended WP-195 fix round 1, WA1/WA2).
+If an observer wrote nothing where it wanted the bytes kept, another
+configuration's `replace` — or another expansion/substitution of the same
+macro body or macro argument — at the same bytes would be unanimous among
+those who spoke, and would win over a reading nobody recorded, silently
+rebinding it. So **every keep casts a vote, whatever its interest**: a
+reference kept as a local variable, class member, non-`from` global, or
+read-only-expanded owned macro body still votes `keep` on its owned bytes.
+The cost is bounded by §14.2: a header's `keep` claims are in its blob,
+stored once however many observers include it.
 
 ### 3.5 What reduce does
 

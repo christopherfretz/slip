@@ -69,8 +69,6 @@ pub(crate) struct CtxInfo {
     pub unit_key: Option<Digest>,
     /// Display name of `ctx(p)`'s unit for pin sets / subjects.
     pub unit_display: String,
-    /// Whether `ctx(p)` lies under `rule.from`.
-    pub under_from: bool,
     /// Whether `ctx(p)` moves.
     pub moves: bool,
     /// Pre-image enclosing namespace segments of `ctx(p)`.
@@ -368,7 +366,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             return Ok(CtxInfo {
                 unit_key: None,
                 unit_display: String::new(),
-                under_from: false,
                 moves: false,
                 pre_ns: Vec::new(),
                 post_ns: Vec::new(),
@@ -380,7 +377,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             return Ok(CtxInfo {
                 unit_key: None,
                 unit_display: String::new(),
-                under_from: false,
                 moves: false,
                 pre_ns: Vec::new(),
                 post_ns: Vec::new(),
@@ -404,7 +400,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 return Ok(CtxInfo {
                     unit_key: None,
                     unit_display: String::new(),
-                    under_from: false,
                     moves: false,
                     pre_ns: Vec::new(),
                     post_ns: Vec::new(),
@@ -417,7 +412,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             return Ok(CtxInfo {
                 unit_key: None,
                 unit_display: String::new(),
-                under_from,
                 moves,
                 pre_ns,
                 post_ns,
@@ -458,7 +452,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         Ok(CtxInfo {
             unit_key: ent.unit_key,
             unit_display: ent.unit_display,
-            under_from: ent.under_from,
             moves: ent.moves,
             pre_ns: ent.pre_ns,
             post_ns: ent.home_ns,

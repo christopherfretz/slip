@@ -74,16 +74,21 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     // ------------------------------------------------------------------
     // R1: Read-only files (and per-inclusion read-only readings) are never
     // edited. Tested BEFORE R12 (`09` §6.2 R1, R12; WP-178).
+    //
+    // When a read-only reading needs no edit (local/member/builtin or staying
+    // referent), still cast a `keep` vote if its spelled bytes live in an
+    // owned file (e.g. a tier-2 owned macro body expanded in a read-only file
+    // or a per-inclusion read-only reading of an owned header; WA1/WA2).
     // ------------------------------------------------------------------
     if ctx.is_read_only_loc(whole_span.lo) {
         if input.found_in.is_local()
             || matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)
         {
-            return Ok(Decision::Skip);
+            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
         }
         let ent = ctx.entity_info(input.referent)?;
         if !ent.moves {
-            return Ok(Decision::Skip);
+            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
         }
         let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
         let pins = unit_singleton(&ent);
@@ -101,13 +106,11 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
 
     // ------------------------------------------------------------------
     // R2(0): Local scope exemption FIRST — NO capture test, NO side test
-    // (`09` §6.2 R2(0); review 1 MF1 / s11).
+    // (`09` §6.2 R2(0); review 1 MF1 / s11). Every keep casts a vote
+    // whatever its interest (WA1/WA2; `09` §3.4, `spec/edits.md` §4.3).
     // ------------------------------------------------------------------
     if input.found_in.is_local() {
-        let cinfo = ctx.ctx_info(input.enclosing)?;
-        let ast = ctx.unit.ast();
-        let of_interest = cinfo.under_from || ctx.ns_cache.under_from(ast, input.referent);
-        let vote = if of_interest { keep_vote_site(ctx, &qual, input.name) } else { None };
+        let vote = keep_vote_site(ctx, &qual, input.name);
         let macro_keeps = if qual.components.is_empty() {
             Vec::new()
         } else {
@@ -121,18 +124,21 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     // `found_in.is_local()` above; `Builtin` has namespace `tu`).
     // ------------------------------------------------------------------
     if matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin) {
-        let cinfo = ctx.ctx_info(input.enclosing)?;
-        let vote = if cinfo.under_from { keep_vote_site(ctx, &qual, input.name) } else { None };
-        return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
+        let vote = keep_vote_site(ctx, &qual, input.name);
+        let macro_keeps = if qual.components.is_empty() {
+            Vec::new()
+        } else {
+            macro_body_qualifier_keeps(ctx, &qual)
+        };
+        return Ok(Decision::Keep { vote, macro_keeps });
     }
 
     let ent = ctx.entity_info(input.referent)?;
     let cinfo = ctx.ctx_info(input.enclosing)?;
 
     let site_file_path = site_file_path_of(ctx, whole_span.lo);
-    let (first_captured, first_of_interest) =
+    let first_captured =
         check_first_identifier(ctx, capture, &qual, input.name, site_file_path.as_deref())?;
-    let of_interest = ent.under_from || cinfo.under_from || first_of_interest;
 
     let is_qualified = !qual.components.is_empty() || qual.global;
     if is_qualified {
@@ -147,7 +153,6 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
             &cinfo,
             site_file_path.as_deref(),
             first_captured,
-            of_interest,
         )
     } else {
         eval_unqualified(
@@ -160,7 +165,6 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
             &cinfo,
             site_file_path.as_deref(),
             first_captured,
-            of_interest,
         )
     }
 }
@@ -178,7 +182,6 @@ fn eval_qualified<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     file_path: Option<&[u8]>,
     first_captured: bool,
-    of_interest: bool,
 ) -> Result<Decision, String> {
     let written_inline = ctx.written_inline_ns(qual);
     let expected_path = visible_names(&ent.home_ns, Some(&written_inline));
@@ -197,7 +200,7 @@ fn eval_qualified<L: BasisPartLoader>(
             &expected_path,
         )?
     {
-        let vote = if of_interest { keep_vote_site(ctx, qual, input.name) } else { None };
+        let vote = keep_vote_site(ctx, qual, input.name);
         let macro_keeps = macro_body_qualifier_keeps(ctx, qual);
         return Ok(Decision::Keep { vote, macro_keeps });
     }
@@ -218,7 +221,7 @@ fn eval_qualified<L: BasisPartLoader>(
         file_path,
     )?;
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true, of_interest))
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true))
 }
 
 /// Unqualified names: R2(b), R2(c), using-shadow, and R4.
@@ -233,7 +236,6 @@ fn eval_unqualified<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     file_path: Option<&[u8]>,
     first_captured: bool,
-    of_interest: bool,
 ) -> Result<Decision, String> {
     if !first_captured {
         // R2(c): found through a written using-directive `U` (ignore implicit
@@ -241,13 +243,13 @@ fn eval_unqualified<L: BasisPartLoader>(
         // which move with their enclosing namespace under R2(b)).
         if let Some(udir) = written_using_directive(ctx, input.using_directive) {
             if directive_reaches_entity(ctx, directives, udir, ent, cinfo)? {
-                let vote = if of_interest { keep_vote_site(ctx, qual, input.name) } else { None };
+                let vote = keep_vote_site(ctx, qual, input.name);
                 return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
             }
         } else if let Some(shadow) = input.using_shadow {
             // Found through a namespace-scope using-declaration (U2).
             if using_shadow_keeps(ctx, shadow.using_decl, ent, cinfo)? {
-                let vote = if of_interest { keep_vote_site(ctx, qual, input.name) } else { None };
+                let vote = keep_vote_site(ctx, qual, input.name);
                 return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
             }
         } else {
@@ -255,7 +257,7 @@ fn eval_unqualified<L: BasisPartLoader>(
             // kept iff `E` is not under `rule.from`, or `E` and `ctx(p)` end
             // on the same side (both move or both stay).
             if !ent.under_from || ent.moves == cinfo.moves {
-                let vote = if of_interest { keep_vote_site(ctx, qual, input.name) } else { None };
+                let vote = keep_vote_site(ctx, qual, input.name);
                 return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
             }
             // For `Lookup::Both`, if ordinary lookup failed, ADL might still
@@ -273,7 +275,7 @@ fn eval_unqualified<L: BasisPartLoader>(
     let full_path = canonical_visible_names(&ent.home_ns);
     let text = build_from_root_spelling(capture, &full_path, false, &unqual_name, file_path)?;
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, of_interest))
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false))
 }
 
 /// Evaluates R1, R2, and the R9 interim (`refuse(dependent)`) on one dependent
@@ -296,11 +298,11 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
 
     let Some(found_set) = input.found_at_def else {
         // No definition-context lookup (e.g. `t.m()`, `T::type`, `Mine<T>::k`):
-        // needs no edit -> kept (`09` §6.2 R9).
+        // needs no edit -> kept (`09` §6.2 R9); every keep votes (WA1/WA2).
         if is_ro {
-            return Ok(Decision::Skip);
+            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
         }
-        let vote = if cinfo.under_from { keep_vote_site(ctx, &qual, input.name) } else { None };
+        let vote = keep_vote_site(ctx, &qual, input.name);
         let macro_keeps = if qual.components.is_empty() {
             Vec::new()
         } else {
@@ -311,17 +313,22 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
 
     if found_set.decls.is_empty() {
         // Empty found set (e.g. ADL-only name in requires-expression, `s08`):
-        // needs no edit -> kept (`09` §6.2 R9).
+        // needs no edit -> kept (`09` §6.2 R9); every keep votes (WA1/WA2).
         if is_ro {
-            return Ok(Decision::Skip);
+            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
         }
-        let vote = if cinfo.under_from { keep_vote_site(ctx, &qual, input.name) } else { None };
-        return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
+        let vote = keep_vote_site(ctx, &qual, input.name);
+        let macro_keeps = if qual.components.is_empty() {
+            Vec::new()
+        } else {
+            macro_body_qualifier_keeps(ctx, &qual)
+        };
+        return Ok(Decision::Keep { vote, macro_keeps });
     }
 
     let site_file_path = site_file_path_of(ctx, whole_span.lo);
-    let (first_captured, first_of_interest) = if is_ro {
-        (false, false)
+    let first_captured = if is_ro {
+        false
     } else {
         check_first_identifier(ctx, capture, &qual, input.name, site_file_path.as_deref())?
     };
@@ -330,7 +337,6 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     let written_inline = ctx.written_inline_ns(&qual);
 
     let mut needs_edit = false;
-    let mut any_member_under_from = false;
     let mut found_movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut fallback_subjects: BTreeMap<Digest, String> = BTreeMap::new();
 
@@ -351,9 +357,6 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
             continue;
         }
         let ent = ctx.entity_info(decl)?;
-        if ent.under_from {
-            any_member_under_from = true;
-        }
         if let Some(k) = ent.unit_key {
             fallback_subjects.entry(k).or_insert_with(|| ent.unit_display.clone());
             if ent.moves {
@@ -399,10 +402,9 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
 
     if !needs_edit {
         if is_ro {
-            return Ok(Decision::Skip);
+            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
         }
-        let of_interest = any_member_under_from || cinfo.under_from || first_of_interest;
-        let vote = if of_interest { keep_vote_site(ctx, &qual, input.name) } else { None };
+        let vote = keep_vote_site(ctx, &qual, input.name);
         let macro_keeps = if qual.components.is_empty() {
             Vec::new()
         } else {
@@ -440,27 +442,48 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
 // ---------------------------------------------------------------------------
 // Helpers
 
+/// On an R1 read-only skip path, still emit a `keep` vote when the spelled
+/// bytes live in an owned file (e.g. a tier-2 owned macro body expanded inside
+/// a read-only file, or a per-inclusion read-only reading of an owned header;
+/// WA1/WA2).
+fn ro_keep_or_skip<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+    name: Span,
+) -> Decision {
+    let vote = keep_vote_site(ctx, qual, name);
+    let macro_keeps = if qual.components.is_empty() {
+        Vec::new()
+    } else {
+        macro_body_qualifier_keeps(ctx, qual)
+    };
+    if vote.is_some() || !macro_keeps.is_empty() {
+        Decision::Keep { vote, macro_keeps }
+    } else {
+        Decision::Skip
+    }
+}
+
 /// Checks the first identifier of `W` against `capture(F)` (`09` §2, §6.2 R2, R5).
-/// Returns `(is_captured, is_of_interest)`.
 fn check_first_identifier<L: BasisPartLoader>(
     ctx: &UnitContext<'_, '_, '_, '_, L>,
     capture: &mut dyn CaptureSource,
     qual: &NsQualChain,
     name: Span,
     file_path: Option<&[u8]>,
-) -> Result<(bool, bool), String> {
+) -> Result<bool, String> {
     if qual.global {
         // Leading `::` has no first identifier (`09` §2).
-        return Ok((false, false));
+        return Ok(false);
     }
     let Some(fp) = file_path else {
-        return Ok((false, false));
+        return Ok(false);
     };
     if let Some(&q0) = qual.components.first() {
         let ast = ctx.ast();
         let table = &ast.written_refs;
         let Some(ident) = ctx.ns_entry_name(table, q0) else {
-            return Ok((false, false));
+            return Ok(false);
         };
         let is_ns =
             table.get(q0).entity.is_some_and(|e| ast.decls.get(e).kind() == DeclKind::Namespace);
@@ -470,14 +493,13 @@ fn check_first_identifier<L: BasisPartLoader>(
             CaptureStatus::MergeOnly => !is_ns,
             CaptureStatus::Captured => true,
         };
-        Ok((captured, status != CaptureStatus::Free))
+        Ok(captured)
     } else {
         let Some(ident) = written_unqual_bytes(ctx.sm(), name) else {
-            return Ok((false, false));
+            return Ok(false);
         };
         let status = capture.capture_status(fp, &ident)?;
-        let captured = status != CaptureStatus::Free;
-        Ok((captured, captured))
+        Ok(status != CaptureStatus::Free)
     }
 }
 
@@ -758,14 +780,12 @@ fn finish_edit<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     text: Vec<u8>,
     is_qualified: bool,
-    of_interest: bool,
 ) -> Decision {
     let whole_span = whole_name_span(ctx, qual, name);
     match classify_whole_name(ctx, qual, name) {
         WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
             if existing_range_bytes(ctx.sm(), file, lo, hi) == Some(text.as_slice()) {
-                let vote =
-                    of_interest.then_some(super::KeepSite { file, lo, hi, tier, macro_site });
+                let vote = Some(super::KeepSite { file, lo, hi, tier, macro_site });
                 let macro_keeps = if qual.components.is_empty() {
                     Vec::new()
                 } else {

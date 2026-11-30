@@ -737,12 +737,18 @@ request, it is silent about (`api.md` §7.3 rule 7).
 
 One range of file bytes can be seen by the parser several times in one
 observer: an argument substituted twice, a header included twice. Each
-time is one derivation. Derivations that agree in the sort key are one
-claim, with `votes` their number, `tiers` the union, `macro` the least
-`MacroSite` (by `name_start`, then `name`), `reason` the least number
-other than `none`, and `subjects` and `notes` the unions. Derivations
-that disagree are several claims at one site, and reduce sees the
-disagreement. A producer that does not count derivations writes 1.
+time is one derivation. Every derivation that a rule examines and leaves
+alone casts a `keep` vote on its owned bytes, whatever its interest
+(including macro-body expansions at tier 2, macro-argument substitutions
+at tier 1, and per-configuration readings of shared headers — WP-195 fix
+round 1, WA1/WA2), so no silent non-voter can allow another derivation's
+`replace` at those bytes to win unanimously. Derivations that agree in
+the sort key are one claim, with `votes` their number, `tiers` the union,
+`macro` the least `MacroSite` (by `name_start`, then `name`), `reason`
+the least number other than `none`, and `subjects` and `notes` the
+unions. Derivations that disagree are several claims at one site, and
+reduce sees the disagreement. A producer that does not count derivations
+writes 1.
 
 ### 4.4 Groups
 
