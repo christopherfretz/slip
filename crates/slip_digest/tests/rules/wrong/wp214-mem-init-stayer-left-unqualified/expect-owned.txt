@@ -1,0 +1,9 @@
+# Every file owned: the dependency's legacy::B moves onto its acme::B, a collision (not verified, correctly).
+collisions 2
+indeterminate legacy::B
+indeterminate legacy::B::B<T>(int)
+indeterminate acme::B
+indeterminate acme::B::B<T>(int)
+removed acme
+removed acme::B
+removed acme::B::B<T>(int)

@@ -16,14 +16,18 @@ use slip_kiln::kiln::ast::decl::{
     EnumeratorData, FieldData, RecordData, TagKind, TypedefData,
 };
 use slip_kiln::kiln::ast::ids::TypeId;
-use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::templates::{
+    PatternMemInit, PatternMemInitArgs, PatternMemInitId, PatternMemInits, SpecKind,
+};
 use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_model::Digest;
 
 use crate::Cause;
 use crate::keys::{Role, info};
 use crate::stream::{FlagWord, Stream};
-use crate::tables::{access, ctor_init_kind, init_style, tag_kind};
+use crate::tables::{
+    access, ctor_init_kind, init_style, pattern_mem_init_args, pattern_mem_init_id, tag_kind,
+};
 use crate::units::UnitClass;
 use crate::walk::Walk;
 
@@ -317,21 +321,31 @@ pub(crate) fn field_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     s.tag(init_style::row(&style));
 }
 
-/// A constructor definition whose mem-initializers the AST does not hold
-/// (`spec/digest.md` §10, `spec/landed/digest/WP-124.md`).
-pub(crate) const PATTERN_MEM_INITS: Cause = Cause::Unsupported("kiln/pattern-mem-initializers");
+/// The cause of a pattern constructor whose mem-initializer failed its
+/// definition-time check (`PatternMemInits` `failed`, `spec/digest-kinds.md`
+/// §9.5, `spec/landed/digest/WP-214.md`).
+pub(crate) const PATTERN_FAILED: Cause = Cause::Unsupported("PatternMemInits/failed");
+
+/// The cause of a mem-initializer-id the definition could not resolve
+/// (`PatternMemInitId` `Ident`; Kiln makes one only in a `failed` record).
+pub(crate) const PATTERN_IDENT: Cause = Cause::Unsupported("PatternMemInitId/Ident");
+
+/// The cause of a constructor definition Kiln did not resolve, that is
+/// not `INVALID` and that has no `PatternMemInits` record: since Kiln
+/// WP-3200 every such definition has one, so this is a disagreement
+/// between [`mem_inits_outside_ast`] and Kiln's `check_mem_inits_of`.
+pub(crate) const PATTERN_MISSING: Cause = Cause::Unaccounted("PatternMemInits/missing");
 
 /// Whether `d` is a constructor definition whose mem-initializers Kiln
-/// keeps outside the AST (WP-124 item 2). `Sema::act_on_mem_initializers`
-/// stores a definition's list in `ctor_inits` only when
-/// `check_mem_inits_of` holds: the constructor is not `INVALID`, its class
-/// is not `DEPENDENT_CTX`, and no template head is open
-/// (`Sema::in_template`). The last is read from the definition's own
-/// `DEPENDENT_CTX`, which Kiln's builder sets on a declaration made while
-/// a head is open (`TemplateTables::dependent_head`); the definition is
-/// made by its declarator, inside the heads its body is in. The AST keeps
-/// no mark of whether a ctor-initializer was written, so every such
-/// definition is tested, with one or without.
+/// does not resolve, and keeps as written in `TemplateTables`
+/// `pattern_mem_inits` (Kiln WP-3026; `spec/digest-kinds.md` §9.5).
+/// `Sema::act_on_mem_initializers` stores a definition's resolved list in
+/// `ctor_inits` only when `check_mem_inits_of` holds: the constructor is
+/// not `INVALID`, its class is not `DEPENDENT_CTX`, and no template head
+/// is open (`Sema::in_template`). The last is read from the definition's
+/// own `DEPENDENT_CTX`, which Kiln's builder sets on a declaration made
+/// while a head is open (`TemplateTables::dependent_head`); the
+/// definition is made by its declarator, inside the heads its body is in.
 pub(crate) fn mem_inits_outside_ast(w: &Walk<'_>, d: DeclId) -> bool {
     let decls = &w.ast.decls;
     let n = decls.get(d);
@@ -342,20 +356,89 @@ pub(crate) fn mem_inits_outside_ast(w: &Walk<'_>, d: DeclId) -> bool {
     n.has(DeclFlags::INVALID) || dependent(d) || n.ctx().is_some_and(dependent)
 }
 
-/// `ColdDeclData` `ctor_inits` of the function `d`: the count, then each
-/// `record CtorInit`. A constructor definition Kiln did not check
-/// ([`mem_inits_outside_ast`]) has none in the AST (Kiln keeps a
-/// template's mem-initializers for instantiation only, in
-/// `InstState::pattern_mem_inits`): the stream is indeterminate
-/// [`PATTERN_MEM_INITS`] until Kiln's WP-3026 puts them on the AST.
+/// `ColdDeclData` `ctor_inits` of the function `d` (the count, then each
+/// `record CtorInit`) and, for a constructor, `TemplateTables`
+/// `pattern_mem_inits` (`record PatternMemInits?`, §9.5): present for a
+/// constructor definition Kiln did not resolve ([`mem_inits_outside_ast`]),
+/// whose resolved list is then empty. The presence byte after the
+/// self-delimiting list keeps a pattern's bytes apart from those of a
+/// constructor that is no pattern.
 pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
-    if mem_inits_outside_ast(w, d) {
-        s.indeterminate(PATTERN_MEM_INITS);
-    }
     let inits: Vec<_> = w.ast.ctor_inits(d).copied().collect();
     s.count(inits.len());
     for init in &inits {
         ctor_init(w, s, init);
+    }
+    if w.ast.decls.get(d).kind() != DeclKind::CXXConstructor {
+        return;
+    }
+    let pattern = mem_inits_outside_ast(w, d);
+    s.opt(pattern);
+    if !pattern {
+        return;
+    }
+    if !inits.is_empty() {
+        s.indeterminate(Cause::Unaccounted("CtorInit/pattern-with-resolved-list"));
+    }
+    if w.ast.decls.get(d).has(DeclFlags::INVALID) {
+        s.indeterminate(crate::units::invalid_cause(w.ast, d).unwrap_or(Cause::Error));
+    }
+    match w.ast.pattern_mem_inits(d) {
+        Some(rec) => pattern_mem_inits(w, s, rec),
+        None => {
+            s.count(0).indeterminate(PATTERN_MISSING);
+        }
+    }
+}
+
+/// `record PatternMemInits` (§9.5): `colon` is out, `failed` is
+/// unsupported, then `inits`, each `record PatternMemInit` in written
+/// order.
+fn pattern_mem_inits(w: &mut Walk<'_>, s: &mut Stream, rec: &PatternMemInits) {
+    let PatternMemInits { colon: _, failed, inits } = rec;
+    if *failed {
+        s.indeterminate(PATTERN_FAILED);
+    }
+    s.count(inits.len());
+    for init in inits {
+        pattern_mem_init(w, s, init);
+    }
+}
+
+/// `record PatternMemInit` (§9.5): `id`, `pack_expansion`, `init`; `loc`
+/// and `end` are out.
+fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, init: &PatternMemInit) {
+    let PatternMemInit { id, loc: _, end: _, pack_expansion, init } = init;
+    s.tag(pattern_mem_init_id::row(id));
+    match *id {
+        PatternMemInitId::Member(m) => {
+            let k = w.ast.decls.get(m).kind();
+            if matches!(k, DeclKind::Field | DeclKind::IndirectField) {
+                w.write_ref(s, m);
+            } else {
+                s.uv(crate::refs::REF_NONE)
+                    .indeterminate(Cause::Unaccounted("PatternMemInitId/Member.0"));
+            }
+        }
+        PatternMemInitId::Type { ty, ident } => {
+            crate::operands::written_type(w, ty);
+            w.write_type(s, ty);
+            s.opt(ident.is_some());
+            if let Some(n) = ident {
+                w.write_sym(s, n);
+            }
+        }
+        PatternMemInitId::Ident(_) => {
+            s.indeterminate(PATTERN_IDENT);
+        }
+    }
+    s.bool(*pack_expansion);
+    s.tag(pattern_mem_init_args::row(init));
+    match init {
+        PatternMemInitArgs::Paren { args, lparen: _, rparen: _ } => {
+            crate::expr::children(w, s, args);
+        }
+        PatternMemInitArgs::List(e) => crate::expr::child(w, s, *e),
     }
 }
 
@@ -363,7 +446,6 @@ pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// `ColdDeclData` `ctor_inits` (the cold-map package calls it). The rows
 /// without a kind prefix first (`kind`, `init`), then the `target` row of
 /// the kind (§2.1).
-#[allow(dead_code, reason = "called by the cold-map package (WP-027), which lands later")]
 pub(crate) fn ctor_init(w: &mut Walk<'_>, s: &mut Stream, init: &CtorInit) {
     let ast = w.ast;
     let CtorInit { target, kind, written_index: _, init, loc: _ } = *init;
@@ -1706,6 +1788,54 @@ mod tests {
                 rev_overrides, multi_f_overrides,
                 "inner override keys are sorted identically regardless of base-class order"
             );
+        });
+    }
+
+    // §9.5 `TemplateTables` `pattern_mem_inits` (WP-214): every
+    // constructor's `ctor_inits` ends with the presence byte, so the
+    // resolved form and the pattern form never share bytes: a plain
+    // constructor with no initializer writes the empty list and 0; a
+    // pattern constructor with none writes the empty resolved list, 1 and
+    // the empty pattern list. Without the byte, the pattern's empty list
+    // would read as the next row's first byte of the plain one.
+    #[test]
+    fn pattern_form_is_apart_from_the_resolved_form() {
+        let src = "
+            struct P { P() {} };
+            template <class T> struct S { S() {} };
+            template <class T> struct Q { int a; Q() : a(1) {} };
+        ";
+        with_walk(src, |w| {
+            let ctors: Vec<DeclId> = w
+                .ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    let n = w.ast.decls.get(d);
+                    n.kind() == DeclKind::CXXConstructor
+                        && w.ast.definition(d) == Some(d)
+                        && !n.has(DeclFlags::IMPLICIT)
+                })
+                .collect();
+            let mut forms: Vec<(bool, Vec<u8>, Option<Cause>)> = ctors
+                .iter()
+                .map(|&d| {
+                    let mut s = Stream::new();
+                    ctor_inits(w, &mut s, d);
+                    (mem_inits_outside_ast(w, d), s.as_bytes().to_vec(), s.cause())
+                })
+                .collect();
+            forms.sort();
+            let [plain, s_empty, q_one] = forms.as_slice() else {
+                panic!("three constructor definitions: {forms:?}")
+            };
+            assert_eq!(plain, &(false, vec![0, 0], None), "P::P(): the empty list, then 0");
+            assert!(s_empty.0 && q_one.0, "S::S() and Q::Q() are patterns");
+            let (s_bytes, q_bytes) = (&s_empty.1, &q_one.1);
+            assert!(s_empty.2.is_none(), "an empty pattern list is determinate");
+            assert_eq!(s_bytes, &vec![0, 1, 0], "S::S(): the empty list, 1, the empty record");
+            assert_eq!(&q_bytes[..3], &[0, 1, 1], "Q::Q(): the empty list, 1, one initializer");
+            assert!(!q_bytes.starts_with(&plain.1), "the forms share no prefix");
         });
     }
 }
