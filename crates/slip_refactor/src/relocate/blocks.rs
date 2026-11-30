@@ -590,12 +590,19 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 ));
             }
 
+            // Audit A1 (WP-193 FR6): an opening of the root whose text does not tell
+            // whether it is written `inline` (a comment or a line splice between the
+            // keyword and the name) refuses rather than guesses.
+            if root_inline_unclear(ast, sm, d) {
+                mover_refusals.push(Reason::InlineMismatch);
+            }
             // SF-C1 (FR3): the root's inline-ness comes from every declaration of it in
             // this observer, read-only, kept and dependency ones included. An opening
             // written without `inline` that would be renamed while the root is inline
             // moves its members out of an inline namespace: refuse `inline_mismatch`.
             // (A longer tail at an inline root is `nested_opening` above.)
             if new_tail.len() == 1
+                && !mover_refusals.contains(&Reason::InlineMismatch)
                 && root_declared_inline(ast, sm, d)
                 && !opening_written_inline(ast, sm, d)
             {
@@ -1031,41 +1038,106 @@ pub(super) fn root_declared_non_inline(ast: &Ast, sm: &SourceManager, d: DeclId)
         .any(|r| r != d && !is_synthetic_or_invalid(ast, r) && !opening_written_inline(ast, sm, r))
 }
 
+/// How the opening of a namespace declaration is written (`opening_inline`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WrittenInline {
+    Inline,
+    Plain,
+    /// Not exactly readable from the text (audit A1, WP-193 fix round 6): the
+    /// caller refuses rather than guesses.
+    Unclear,
+}
+
 /// Whether the opening of the namespace declaration `d` is written `inline` (the
 /// keyword at its start, or before its name in `namespace a::inline b`), spelled
 /// in the file or in a macro body. Not the AST flag, which an extension takes from
-/// the original (`kiln_sema` `check_namespace_inline_mismatch`).
+/// the original (`kiln_sema` `check_namespace_inline_mismatch`); Kiln records no
+/// `inline` keyword location or bit of the declaration's own.
 pub(super) fn opening_written_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+    opening_inline(ast, sm, d) == WrittenInline::Inline
+}
+
+/// Whether some declaration of the namespace `d`'s entity in this unit, `d`
+/// included, has an opening whose inline-ness the text does not tell exactly
+/// (audit A1, WP-193 fix round 6).
+pub(super) fn root_inline_unclear(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+    ast.redecls_of(d).any(|r| {
+        !is_synthetic_or_invalid(ast, r) && opening_inline(ast, sm, r) == WrittenInline::Unclear
+    })
+}
+
+/// [`opening_written_inline`]'s reading. The opening is `inline` when its first
+/// token is `inline`, or when the last token before its name is `inline` with
+/// only blanks between. It is unclear (audit A1, WP-193 fix round 6) when the
+/// text from its first token to its name cannot be read as one run of tokens and
+/// blanks: an `inline` followed by anything but blanks and a name (a comment, a
+/// line splice), a line splice anywhere (it can split the keyword), or a header
+/// whose first token and name are spelled where no run of text joins them.
+pub(super) fn opening_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> WrittenInline {
     let Some(ext) = ast.decl_extents.get(d) else {
-        return ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+        return if ast.decls.namespace(d).is_some_and(NamespaceData::is_inline) {
+            WrittenInline::Inline
+        } else {
+            WrittenInline::Plain
+        };
     };
-    let text_at = |loc: Loc| -> Option<(&str, usize)> {
+    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let spelled = |loc: Loc| -> Option<(FileId, usize)> {
         if !loc.is_valid() {
             return None;
         }
         let sp = if loc.is_macro() { sm.spelling_loc(loc) } else { loc };
-        let (f, off) = sm.offset_of(sp)?;
-        Some((sm.text(f), off as usize))
+        sm.offset_of(sp).map(|(f, off)| (f, off as usize))
     };
-    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    if let Some((text, off)) = text_at(ext.full.lo)
-        && let Some(rest) = text.as_bytes().get(off..)
+    let expanded = |loc: Loc| -> Option<(FileId, usize)> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let ex = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        sm.offset_of(ex).map(|(f, off)| (f, off as usize))
+    };
+    if let Some((f, off)) = spelled(ext.full.lo)
+        && let Some(rest) = sm.text(f).as_bytes().get(off..)
         && rest.starts_with(b"inline")
         && rest.get(6).is_none_or(|&c| !is_ident(c))
     {
-        return true;
+        return WrittenInline::Inline;
     }
-    if let Some((text, off)) = text_at(ext.name.lo)
-        && let Some(before) = text.as_bytes().get(..off)
-    {
-        let trimmed = before.trim_ascii_end();
-        if trimmed.ends_with(b"inline")
-            && trimmed.len().checked_sub(7).is_none_or(|i| !is_ident(trimmed[i]))
-        {
-            return true;
+    // The run from the first token to the name: in their spelling when both are
+    // spelled in one file in order, else where both expand.
+    let run = |a: Option<(FileId, usize)>, b: Option<(FileId, usize)>| match (a, b) {
+        (Some((fa, lo)), Some((fb, hi))) if fa == fb && lo < hi => {
+            sm.text(fa).as_bytes().get(lo..hi)
+        }
+        _ => None,
+    };
+    let Some(header) = run(spelled(ext.full.lo), spelled(ext.name.lo))
+        .or_else(|| run(expanded(ext.full.lo), expanded(ext.name.lo)))
+    else {
+        return WrittenInline::Unclear;
+    };
+    if header.windows(2).any(|w| w[0] == b'\\' && (w[1] == b'\n' || w[1] == b'\r')) {
+        return WrittenInline::Unclear;
+    }
+    let mut at = 0;
+    while let Some(i) = header[at..].windows(6).position(|w| w == b"inline").map(|i| at + i) {
+        at = i + 6;
+        let word =
+            (i == 0 || !is_ident(header[i - 1])) && header.get(i + 6).is_none_or(|&c| !is_ident(c));
+        if !word {
+            continue;
+        }
+        let after = &header[i + 6..];
+        let next = after.iter().position(|c| !c.is_ascii_whitespace());
+        match next {
+            // `inline` then blanks then the name: written inline.
+            None => return WrittenInline::Inline,
+            // `inline` then blanks then another name (`a::inline b::c`, read for `c`).
+            Some(n) if n > 0 && is_ident(after[n]) => {}
+            _ => return WrittenInline::Unclear,
         }
     }
-    false
+    WrittenInline::Plain
 }
 
 /// The claim reason of a basis block refusal.

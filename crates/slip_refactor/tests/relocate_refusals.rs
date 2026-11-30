@@ -3739,3 +3739,82 @@ fn n_f1_a_display_qualified_only_inside_its_template_arguments_pins_its_namespac
         lp.end
     );
 }
+
+#[test]
+fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
+    // Audit A1 (WP-193 fix round 6): whether an opening is written `inline` is read
+    // from its text. A comment or a line splice between `inline` and the name made
+    // it read "not inline", which failed open: here the renamed opening is the only
+    // `inline` one and a read-only reopening is plain (WD2), so renaming it would
+    // leave `outer::legacy` first declared non-inline and `outer::b()` unfound. Now
+    // such text refuses (`inline_mismatch`) as the clean spelling does.
+    let r = rr("outer::legacy", "outer::acme");
+    let k = "#pragma once\nnamespace outer::legacy {\ninline int b() { return 2; }\n}\n";
+    let use_ = "#pragma once\ninline int u() { return outer::b(); }\n";
+    let a = "#include \"h.h\"\n#include \"dep/k.h\"\n#include \"dep/use.h\"\n";
+    for (t, open) in [
+        ("clean", "namespace outer::inline legacy {\n"),
+        ("comment", "namespace outer::inline /* v1 */ legacy {\n"),
+        ("line-comment", "namespace outer::inline // v1\nlegacy {\n"),
+        ("splice", "namespace outer::inline \\\nlegacy {\n"),
+        // A splice inside the keyword itself: the text holds no `inline` word.
+        ("splice-in-keyword", "namespace outer::inl\\\nine legacy {\n"),
+    ] {
+        let name = format!("a1-{t}");
+        let h = format!("#pragma once\n{open}inline int a() {{ return 1; }}\n}}\n");
+        let files = [("h.h", h.as_str()), ("dep/k.h", k), ("dep/use.h", use_), ("a.cpp", a)];
+        let lp = pin_loop(&name, &r, "", &files, None);
+        assert_refused_then_kept(
+            &name,
+            &lp,
+            &["refuse(inline_mismatch) h.h:2:1 pin outer::a()"],
+            &files,
+            None,
+        );
+    }
+    // The keyword at the opening's start is read from its first token, whatever
+    // follows it.
+    let k = "#pragma once\nnamespace legacy {\ninline int b() { return 2; }\n}\n";
+    let use_ = "#pragma once\ninline int u() { return b(); }\n";
+    for (t, open) in [
+        ("first-token", "inline namespace legacy {\n"),
+        ("first-token-comment", "inline /* v1 */ namespace legacy {\n"),
+    ] {
+        let name = format!("a1-{t}");
+        let h = format!("#pragma once\n{open}inline int a() {{ return 1; }}\n}}\n");
+        let files = [("h.h", h.as_str()), ("dep/k.h", k), ("dep/use.h", use_), ("a.cpp", a)];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        assert_refused_then_kept(
+            &name,
+            &lp,
+            &["refuse(inline_mismatch) h.h:2:1 pin legacy::a()"],
+            &files,
+            None,
+        );
+    }
+    // An `inline` word followed by anything but blanks and a name is not read as
+    // either: the only opening refuses, though no other declaration disagrees.
+    let h =
+        "#pragma once\nnamespace outer:: /* inline */ legacy {\ninline int a() { return 1; }\n}\n";
+    let files = [("h.h", h), ("a.cpp", "#include \"h.h\"\n")];
+    let lp = pin_loop("a1-inline-in-comment", &r, "", &files, None);
+    assert_refused_then_kept(
+        "a1-inline-in-comment",
+        &lp,
+        &["refuse(inline_mismatch) h.h:2:1 pin outer::legacy::a()"],
+        &files,
+        None,
+    );
+    // Controls: a comment or a line splice in a plain opening tells nothing about
+    // `inline`, and the rename stands.
+    for (t, open) in [
+        ("plain-comment", "namespace outer:: /* v1 */ legacy {\n"),
+        ("plain-splice", "namespace outer::\\\nlegacy {\n"),
+    ] {
+        let name = format!("a1-{t}");
+        let h = format!("#pragma once\n{open}inline int a() {{ return 1; }}\n}}\n");
+        let files = [("h.h", h.as_str()), ("a.cpp", "#include \"h.h\"\n")];
+        let lp = pin_loop(&name, &r, "", &files, None);
+        assert_converged(&name, &lp, None);
+    }
+}
