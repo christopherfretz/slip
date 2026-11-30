@@ -71,6 +71,8 @@ impl Enumeration for Reason {
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
         (Reason::Dependent, 40, "dependent"),
     ];
     const UNLISTED: &'static str = "unlisted Reason value";
@@ -78,7 +80,8 @@ impl Enumeration for Reason {
          \"crossing\", \"not_a_file\", \"not_owned\", \"file_recoded\", \"not_plain\", \
          \"mixed_set\", \"mixed_instances\", \"directive\", \"instantiated\", \"rebuilt\", \
          \"captured_at_instance\", \"unsupported_role\", \"outcome_only\", \"include_split\", \
-         \"nested_opening\", \"unkeyed_unit\", \"dependent\"";
+         \"nested_opening\", \"unkeyed_unit\", \"inline_mismatch\", \"to_ambiguous\", \
+         \"dependent\"";
 }
 
 impl Enumeration for Severity {

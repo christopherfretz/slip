@@ -11,15 +11,16 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
-    DefinedFact, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
-    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, LocalResident,
-    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
+    DestinationOpening, DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT,
+    FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    Facts, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    NamespaceOpening, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun,
+    UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature,
+    local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -702,7 +703,7 @@ fn basis_root_and_parts_round_trip_and_guards() {
         extensions: vec![FactRow { kind: 9, payload: b"ext".to_vec() }],
     };
     assert_eq!(FileBasisPart::from_bytes(&fp.to_bytes()).unwrap(), fp);
-    // FR10: `unkeyed_unit` (3) round-trips at the block's bounds; 4 is unlisted.
+    // FR10: `unkeyed_unit` (3) round-trips at the block's bounds.
     let mut fp_uk = fp.clone();
     fp_uk.blocks[1].refusals.insert(
         0,
@@ -711,7 +712,33 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(FileBasisPart::from_bytes(&fp_uk.to_bytes()).unwrap(), fp_uk);
     assert_eq!(BlockRefusalKind::from_code(3), Some(BlockRefusalKind::UnkeyedUnit));
     assert_eq!(BlockRefusalKind::UnkeyedUnit.name(), "unkeyed_unit");
-    assert_eq!(BlockRefusalKind::from_code(4), None);
+    // WP-193 FR3 (WC3): `nested_opening` (4) round-trips at the block's bounds; 5 is unlisted.
+    let mut fp_no = fp.clone();
+    fp_no.blocks[1].refusals.insert(
+        0,
+        BlockRefusal { lo: 50, hi: 121, kind: BlockRefusalKind::NestedOpening, pins: vec![d(4)] },
+    );
+    assert_eq!(FileBasisPart::from_bytes(&fp_no.to_bytes()).unwrap(), fp_no);
+    assert_eq!(BlockRefusalKind::from_code(4), Some(BlockRefusalKind::NestedOpening));
+    assert_eq!(BlockRefusalKind::NestedOpening.name(), "nested_opening");
+    // WP-193 FR4 (WD1): `to_ambiguous` (5) round-trips at the block's bounds; 6 is
+    // unlisted, and a part carrying it is malformed: the path a fix round 3 reader,
+    // which lists 1..=4, takes on 5 (`from_code` is `None`), so it fails closed.
+    let mut fp_ta = fp.clone();
+    fp_ta.blocks[1].refusals.insert(
+        0,
+        BlockRefusal { lo: 50, hi: 121, kind: BlockRefusalKind::ToAmbiguous, pins: vec![d(4)] },
+    );
+    let bytes = fp_ta.to_bytes();
+    assert_eq!(FileBasisPart::from_bytes(&bytes).unwrap(), fp_ta);
+    assert_eq!(BlockRefusalKind::from_code(5), Some(BlockRefusalKind::ToAmbiguous));
+    assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
+    assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
+    assert_eq!(BlockRefusalKind::from_code(6), None);
+    let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
+    let mut unknown = bytes.clone();
+    unknown[at + 2] = 6;
+    assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
 
     let root = BasisRoot {
         rule: rule(),
@@ -931,4 +958,278 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             "missing consulted key {expected}"
         );
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn destination_fact_and_extension_round_trip_and_guards() {
+    // WP-193 FR2: fact kind 32 and root extension 32 (`spec/migrate.md`).
+    let fact = DestinationFact {
+        decls: vec![
+            DestinationDecl {
+                depth: 1,
+                kind: DestinationKind::Namespace,
+                offset: 3,
+                what: "namespace".into(),
+            },
+            DestinationDecl {
+                depth: 2,
+                kind: DestinationKind::NotNamespace,
+                offset: 9,
+                what: "class".into(),
+            },
+        ],
+        openings: vec![
+            DestinationOpening { offset: 0, close: 30, forbids_tail: true, macro_depth: 0 },
+            DestinationOpening { offset: 40, close: 200, forbids_tail: false, macro_depth: 2 },
+        ],
+    };
+    fact.validate().unwrap();
+    assert_eq!(DestinationFact::from_bytes(&fact.to_bytes()).unwrap(), fact);
+    let row = fact.into_row();
+    assert_eq!(row.kind, FACT_KIND_DESTINATION);
+    // A blob carrying the row validates it as a built-in kind.
+    let blob = FactBlob::new(b"/src/a.h".to_vec(), vec![row]);
+    assert_eq!(FactBlob::from_bytes(&blob.to_bytes()).unwrap(), blob);
+    let mut bad = Encoder::new();
+    bad.count(1).uv(1).uv(9).uv(0).str("namespace").count(0);
+    let mut e = Encoder::new();
+    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_DESTINATION).bytes(bad.as_bytes());
+    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Fact guards: empty, depth 0, unknown kind, empty description, not ascending, trailing bytes.
+    let guard = |build: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        build(&mut e);
+        DestinationFact::from_bytes(e.as_bytes()).unwrap_err().kind
+    };
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(0).uv(1).uv(0).str("namespace").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(0).uv(0).str("namespace").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(5).uv(0).str("namespace").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(1).uv(0).str("").count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2)
+                .uv(2)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .uv(1)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2)
+                .uv(1)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .uv(1)
+                .uv(1)
+                .uv(0)
+                .str("namespace")
+                .count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(1).uv(0).str("namespace").count(0).u8(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // WP-193 FR3: opening guards (records nothing, not ascending, a flag past 1).
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(30).u8(0).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(2).uv(4).uv(30).u8(1).uv(0).uv(4).uv(30).u8(0).uv(1);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(30).u8(2).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // Openings alone are a fact.
+    let only = DestinationFact {
+        decls: vec![],
+        openings: vec![DestinationOpening {
+            offset: 4,
+            close: 6,
+            forbids_tail: false,
+            macro_depth: 1,
+        }],
+    };
+    assert_eq!(DestinationFact::from_bytes(&only.to_bytes()).unwrap(), only);
+    assert!(DestinationFact { decls: vec![], openings: vec![] }.validate().is_err());
+    assert!(
+        DestinationFact {
+            decls: vec![],
+            openings: vec![DestinationOpening {
+                offset: 4,
+                close: 30,
+                forbids_tail: false,
+                macro_depth: 0,
+            }],
+        }
+        .validate()
+        .is_err()
+    );
+    // FR4 (WD4): an opening closes at least two bytes after it opens (its `{` and `}`).
+    for close in [3, 5] {
+        assert!(
+            DestinationFact {
+                decls: vec![],
+                openings: vec![DestinationOpening {
+                    offset: 4,
+                    close,
+                    forbids_tail: true,
+                    macro_depth: 0,
+                }],
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(5).u8(1).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // A fix round 3 blob (no `close`) is malformed here: its flag byte reads as `close`.
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).u8(1).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // And a fix round 3 reader rejects this round's rows: the byte after `offset` (its
+    // `forbids_tail`) is `close`'s first byte, 2 or more, never 0 or 1.
+    for (offset, close) in [(0, 2), (0, 127), (4, 128), (100, 300), (1 << 20, (1 << 20) + 2)] {
+        let o = DestinationOpening { offset, close, forbids_tail: true, macro_depth: 0 };
+        let bytes = DestinationFact { decls: vec![], openings: vec![o] }.to_bytes();
+        let mut e = Encoder::new();
+        e.uv(offset);
+        let flag_at = 2 + e.as_bytes().len();
+        assert!(bytes[flag_at] >= 2, "{offset} {close}: {bytes:?}");
+    }
+    // WD1: `ambiguous` (4) is a kind; 5 is unlisted.
+    let amb = DestinationFact {
+        decls: vec![DestinationDecl {
+            depth: 1,
+            kind: DestinationKind::Ambiguous,
+            offset: 7,
+            what: "namespace".into(),
+        }],
+        openings: vec![],
+    };
+    assert_eq!(DestinationFact::from_bytes(&amb.to_bytes()).unwrap(), amb);
+    assert_eq!(DestinationKind::from_code(4), Some(DestinationKind::Ambiguous));
+    assert_eq!(DestinationKind::from_code(5), None);
+
+    // Extension: round trip, the three flag values, lookup by depth.
+    let ext = DestinationExtension {
+        prefixes: vec![
+            DestinationPrefix { depth: 1, inline: true, non_inline: false },
+            DestinationPrefix { depth: 2, inline: false, non_inline: true },
+            DestinationPrefix { depth: 3, inline: true, non_inline: true },
+        ],
+    };
+    ext.validate().unwrap();
+    assert_eq!(DestinationExtension::from_bytes(&ext.to_bytes()).unwrap(), ext);
+    assert_eq!(ext.prefix(2), Some(&ext.prefixes[1]));
+    assert_eq!(ext.prefix(4), None);
+    let guard = |build: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        build(&mut e);
+        DestinationExtension::from_bytes(e.as_bytes()).unwrap_err().kind
+    };
+    assert_eq!(
+        guard(&|e| {
+            e.count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(0).u8(1);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).u8(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).u8(4);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2).uv(1).u8(1).uv(1).u8(2);
+        }),
+        ErrorKind::Malformed
+    );
+    assert!(DestinationExtension { prefixes: vec![] }.validate().is_err());
+    assert!(
+        DestinationExtension {
+            prefixes: vec![DestinationPrefix { depth: 1, inline: false, non_inline: false }]
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
+fn policy_name_qualifies_only_unqualified_displays() {
+    let ns = vec![b"legacy".to_vec()];
+    assert_eq!(policy_name("f()", &ns), "legacy::f()");
+    assert_eq!(policy_name("legacy::f()", &ns), "legacy::f()");
+    // A `::` inside the parameter list does not count as a qualifier.
+    assert_eq!(policy_name("f(std::string)", &ns), "legacy::f(std::string)");
+    assert_eq!(policy_name("S", &[b"legacy".to_vec(), b"v1".to_vec()]), "legacy::v1::S");
+    assert_eq!(policy_name("f()", &[]), "f()");
 }

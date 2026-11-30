@@ -1151,8 +1151,8 @@ fn wp172_followup_silent_amendments_refused_in_decide() {
         assert!(err.message.contains("unlisted") && err.message.contains("acme::newlib"), "{err}");
     }
 
-    // `members` on or under `given` whole -> Err!
-    for bad_members in [newlib.id(), inner.id()] {
+    // `members` on or under `given` whole (depths 0, 1, and 2) -> Err!
+    for bad_members in [newlib.id(), inner.id(), deep.id()] {
         let mut sp = Spaces::new();
         sp.add(&list.0, &list.1).unwrap();
         let err = sp
@@ -1570,15 +1570,24 @@ fn wp172_round2_reset_at_matched_descendant() {
     assert!(members_lines(&res).is_empty());
 }
 
-/// WP-172 Stage 2 follow-ups round 2 (review note): `Spaces::decide` refuses
-/// F3 itself, given the parents of `unlisted` entities apart from `members`.
+/// WP-172 Stage 2 follow-ups rounds 2 & 3 (SF2): `Spaces::decide` refuses F3
+/// itself at depth 0, 1, 2, and 3 below a hand-written whole `given` space
+/// (killing Q1b: `parent_covered` narrowed to `State::Whole`), while still
+/// allowing an `unlisted` entity in a sibling space outside the `given` space.
 #[test]
 fn wp172_round2_f3_refused_in_decide() {
     let acme = ns(Parent::Root, "acme");
     let newlib = ns(Parent::Unit(acme.id()), "newlib");
     let inner = ns(Parent::Unit(newlib.id()), "inner");
+    let deep = ns(Parent::Unit(inner.id()), "deep");
+    let deeper = ns(Parent::Unit(deep.id()), "deeper");
+    let sib = ns(Parent::Unit(acme.id()), "sib");
     let k_q = fn_key(&newlib, "q", 1).id();
     let k_i = fn_key(&inner, "i", 2).id();
+    let k_d = fn_key(&deep, "d", 3).id();
+    let k_e = fn_key(&deeper, "e", 4).id();
+    let k_s = fn_key(&sib, "s", 5).id();
+    let k_s_keep = fn_key(&sib, "sk", 6).id();
     let list = make_list(
         "/src/f3.cpp",
         vec![
@@ -1595,11 +1604,36 @@ fn wp172_round2_f3_refused_in_decide() {
                 wide: vec![entry(k_i, 2, 1, "acme::newlib::inner::i()")],
                 local: vec![],
             },
+            Space {
+                space: deep.clone(),
+                opened: true,
+                wide: vec![entry(k_d, 3, 1, "acme::newlib::inner::deep::d()")],
+                local: vec![],
+            },
+            Space {
+                space: deeper.clone(),
+                opened: true,
+                wide: vec![entry(k_e, 4, 1, "acme::newlib::inner::deep::deeper::e()")],
+                local: vec![],
+            },
+            Space {
+                space: sib.clone(),
+                opened: true,
+                wide: vec![
+                    entry(k_s, 5, 1, "acme::sib::s()"),
+                    entry(k_s_keep, 6, 1, "acme::sib::sk()"),
+                ],
+                local: vec![],
+            },
         ],
     );
     let rules =
         RuleTable::new(vec![relocate_ns(Parent::Root, "legacy", Parent::Root, "acme")]).unwrap();
-    for (unlisted, parent) in [(k_q, newlib.id()), (k_i, inner.id())] {
+    // Depth 0 (`newlib`), depth 1 (`inner`), depth 2 (`deep`, kills Q1b), and
+    // depth 3 (`deeper`): every one is refused and names `acme::newlib`.
+    for (unlisted, parent) in
+        [(k_q, newlib.id()), (k_i, inner.id()), (k_d, deep.id()), (k_e, deeper.id())]
+    {
         let mut sp = Spaces::new();
         sp.add(&list.0, &list.1).unwrap();
         let err = sp
@@ -1618,4 +1652,20 @@ fn wp172_round2_f3_refused_in_decide() {
             "{err}"
         );
     }
+
+    // Sibling space outside `given` whole `acme::newlib`: `unlisted acme::sib::s()`
+    // succeeds, keeps `acme::newlib` whole, and enumerates `acme::sib::sk()` only.
+    let res = run_enum(
+        &[list],
+        &rules,
+        &Amend {
+            given: &[newlib.id()],
+            unlisted: &[k_s],
+            unlisted_parents: &[sib.id()],
+            ..Amend::default()
+        },
+    );
+    let mut want = vec![newlib.id(), k_s_keep];
+    want.sort();
+    assert_eq!(res.existing, want);
 }

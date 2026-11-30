@@ -171,8 +171,20 @@ pub(crate) struct ClaimVal {
     /// Pin set from shard section 46 (`pins`), present only on `Refuse` claims
     /// of shards that carry section 46; joined across refusing observers with
     /// empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3; WP-193).
-    pub pins: Option<Vec<Digest>>,
+    /// With the pin set, every reason a refusal at the site was given
+    /// (ascending, no two equal; WP-193 FR2, N-B2).
+    pub pins: Option<PinVal>,
+    /// Every shard that made the claim carries a **pin vocabulary**: it is a
+    /// namespace migration's (section 41, `consulted`), whose subjects are unit
+    /// keys that a `stay` names (`spec/migrate.md` §4.2, §8.3). A `contested`
+    /// rejection of a `replace` or `insert` with it pins the claim's subjects
+    /// (WP-193 FR4, OPEN-1); without it, none. Joined by `and`.
+    pub vocab: bool,
 }
+
+/// A refused site's pin set and the reasons it was refused for (shard
+/// section 46, `spec/migrate.md` §8).
+pub(crate) type PinVal = (Vec<Digest>, Vec<Reason>);
 
 impl ClaimVal {
     pub fn join(&mut self, other: &ClaimVal) {
@@ -185,12 +197,15 @@ impl ClaimVal {
         self.sample.join(&other.sample);
         self.single.join(&other.single);
         self.pins = match (self.pins.take(), &other.pins) {
-            (Some(a), Some(b)) if a.is_empty() || b.is_empty() => Some(Vec::new()),
-            (Some(a), Some(b)) => Some(union(&a, b)),
+            (Some((a, ra)), Some((b, rb))) => {
+                let keys = if a.is_empty() || b.is_empty() { Vec::new() } else { union(&a, b) };
+                Some((keys, union(&ra, rb)))
+            }
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b.clone()),
             (None, None) => None,
         };
+        self.vocab &= other.vocab;
     }
 }
 
@@ -422,13 +437,18 @@ pub(crate) fn encode(key: &Key, val: &Val) -> Vec<u8> {
                 None => {
                     e.u8(0);
                 }
-                Some(pins) => {
+                Some((pins, reasons)) => {
                     e.u8(1).count(pins.len());
                     for k in pins {
                         e.digest(k);
                     }
+                    e.count(reasons.len());
+                    for &r in reasons {
+                        e.uv(r as u64);
+                    }
                 }
             }
+            e.u8(u8::from(c.vocab));
         }
         Val::Sample(s) => sample(&mut e, s),
         Val::Failure(f) => {
@@ -544,7 +564,9 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
     // 12 is unlisted (`spec/edits.md` §4.2); `rebuilt` is 13 (WP-118),
     // `captured_at_instance` is 14 (WP-152), `unsupported_role` is 15 (WP-149),
     // `outcome_only` is 16 (WP-154), `include_split` is 24 (WP-193),
-    // `nested_opening` is 25 (WP-193), `unkeyed_unit` is 26 (WP-193).
+    // `nested_opening` is 25 (WP-193), `unkeyed_unit` is 26 (WP-193),
+    // `inline_mismatch` is 27 (WP-193 fix round 2), `to_ambiguous` is 28 (WP-193 fix
+    // round 4).
     .or(match v {
         13 => Some(Reason::Rebuilt),
         14 => Some(Reason::CapturedAtInstance),
@@ -553,6 +575,8 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         24 => Some(Reason::IncludeSplit),
         25 => Some(Reason::NestedOpening),
         26 => Some(Reason::UnkeyedUnit),
+        27 => Some(Reason::InlineMismatch),
+        28 => Some(Reason::ToAmbiguous),
         40 => Some(Reason::Dependent),
         _ => None,
     })
@@ -688,9 +712,19 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                     for _ in 0..pn {
                         ps.push(w(d.digest())?);
                     }
-                    Some(ps)
+                    let rn = w(d.count())?;
+                    let mut rs = Vec::with_capacity(rn);
+                    for _ in 0..rn {
+                        rs.push(reason_of(w(d.uv())?).ok_or_else(|| bad("a reason"))?);
+                    }
+                    Some((ps, rs))
                 }
                 _ => return Err(bad("an option tag")),
+            };
+            let vocab = match w(d.u8())? {
+                0 => false,
+                1 => true,
+                _ => return Err(bad("a boolean")),
             };
             Val::Claim(ClaimVal {
                 subjects,
@@ -702,6 +736,7 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                 sample,
                 single,
                 pins,
+                vocab,
             })
         }
         2 | 3 | 5 | 6 => Val::Sample(dsample(&mut d)?),

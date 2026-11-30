@@ -361,6 +361,90 @@ fn fold_members_all_stayers_with_skipped_group_is_mixed() {
     assert_eq!(part.blocks[0].runs.len(), 1);
 }
 
+// 5b. A skipped group another reading read (WP-193 FR4, OPEN-2)
+//
+// `09` §5.2's skipped group is text no reading read: it may hold a mover. A group
+// one reading skips and another takes (a unit of the other inside its span) was
+// read, and does not make the block `Mixed`.
+
+/// The disposition of `h.h`'s one root block, every unit staying.
+fn all_stay_disposition(name: &str, h: &str, observers: &[(&str, &[&str])]) -> BlockDisposition {
+    let mains: Vec<(String, String)> =
+        observers.iter().map(|(m, _)| ((*m).to_owned(), "#include \"h.h\"\n".to_owned())).collect();
+    let mut files: Vec<(&str, &str)> = vec![("h.h", h)];
+    for (m, t) in &mains {
+        if !files.iter().any(|(f, _)| f == m) {
+            files.push((m.as_str(), t.as_str()));
+        }
+    }
+    let fx = Fixture::build(name, &files, observers);
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("stay legacy::*\n").unwrap();
+    let out = fx.fold_with(&mut opts).unwrap();
+    let part = out.file_parts.get(&fx.path("h.h")).expect("file basis part for h.h");
+    assert_eq!(part.blocks.len(), 1, "{name}");
+    part.blocks[0].disposition
+}
+
+#[test]
+fn fold_members_a_skipped_group_another_reading_read_is_not_unread() {
+    let two = "namespace legacy {\n#ifdef X\ninline int f() { return 1; }\n#else\ninline int g() { return 2; }\n#endif\n}\n";
+    let three = "namespace legacy {\n#ifdef X\ninline int f() { return 1; }\n#elif defined(Y)\ninline int g() { return 2; }\n#else\ninline int h() { return 3; }\n#endif\n}\n";
+    let nested = "namespace legacy {\n#ifndef X\ninline int f() { return 1; }\n#ifdef Z\ninline int z() { return 9; }\n#endif\n#endif\n}\n";
+    let empty_group = "namespace legacy {\ninline int f() { return 1; }\n#ifdef X\n#endif\n}\n";
+    let x: &[&str] = &["-DX"];
+    let y: &[&str] = &["-DY"];
+    let z: &[&str] = &["-DZ"];
+    let none: &[&str] = &[];
+    for (name, h, obs, want) in [
+        // Each reading reads the group the other skips.
+        (
+            "fold_skip_two_both",
+            two,
+            vec![("a.cpp", x), ("b.cpp", none)],
+            BlockDisposition::AllStayers,
+        ),
+        // One reading alone leaves a group unread.
+        ("fold_skip_two_one", two, vec![("a.cpp", x)], BlockDisposition::Mixed),
+        // `#elif defined(Y)` is read by no reading.
+        (
+            "fold_skip_three_two",
+            three,
+            vec![("a.cpp", x), ("b.cpp", none)],
+            BlockDisposition::Mixed,
+        ),
+        (
+            "fold_skip_three_all",
+            three,
+            vec![("a.cpp", x), ("b.cpp", y), ("c.cpp", none)],
+            BlockDisposition::AllStayers,
+        ),
+        // The outer group is read by the reading without X, but the `#ifdef Z`
+        // inside it by none: unread.
+        (
+            "fold_skip_nested_unread",
+            nested,
+            vec![("a.cpp", x), ("b.cpp", none)],
+            BlockDisposition::Mixed,
+        ),
+        (
+            "fold_skip_nested_read",
+            nested,
+            vec![("a.cpp", x), ("b.cpp", none), ("c.cpp", z)],
+            BlockDisposition::AllStayers,
+        ),
+        // A group with no unit in it shows no reading read it: unread, as before.
+        (
+            "fold_skip_empty_group",
+            empty_group,
+            vec![("a.cpp", none), ("b.cpp", x)],
+            BlockDisposition::Mixed,
+        ),
+    ] {
+        assert_eq!(all_stay_disposition(name, h, &obs), want, "{name}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 6. `fold-runs-by-file-bytes`
 

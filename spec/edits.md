@@ -517,7 +517,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
-        | dependent = 40
+        | inline_mismatch = 27 | to_ambiguous = 28 | dependent = 40
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -555,11 +555,20 @@ written onto an `inline` or attributed namespace opening (`inline
 namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
 `unkeyed_unit` = 26 (WP-193 / WP-175 FR10): a namespace opening holds a
 unit under `from` with no unit key (`09-namespace-migration.md` §5.3).
-`dependent` = 40 (WP-195): a dependent written name in an owned file needs
-requalification under the migration's interim R9 rule before V2/G-dep lands
-(`09-namespace-migration.md` §6.2 R9, §11.3), pinning the movers of its
-found set and `ctx(p)`'s unit if `ctx(p)` moves (or the movers of its found
-set alone when qualified). All were added without a change of shard format
+`inline_mismatch` = 27 (WP-193 fix round 2): the root opening being renamed
+and a declaration of the destination namespace that some observer sees
+disagree on `inline` (§5.3 of `09`, the root form); from WP-193 fix round 3
+also an opening written without `inline` of an inline root, and from fix
+round 4 an opening written `inline` of a root that has a declaration not
+written `inline` (`migrate.md` §9). `to_ambiguous` = 28 (WP-193 fix round 4):
+renaming the opening declares a prefix of the destination in a scope where
+its name would also be found as another declaration, or would hide one
+(`migrate.md` §4.6). `dependent` = 40 (WP-195): a dependent written name in
+an owned file needs requalification under the migration's interim R9 rule
+before V2/G-dep lands (`09-namespace-migration.md` §6.2 R9, §11.3), pinning
+the movers of its found set and `ctx(p)`'s unit if `ctx(p)` moves (or the
+movers of its found set alone when qualified; `pin none` for captured names
+that pins cannot cure). All were added without a change of shard format
 version, as `instantiated`, `rebuilt` and `captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
@@ -642,14 +651,26 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   source bytes are read): the **gap** between `at` and the bound token
   (`[at, token.lo)` for `before`, `[token.hi, at)` for `after`) is white
   space only: spaces, tabs, form feeds, vertical tabs, line endings, line
-  splices and whole comments. No token or literal lies in it; neither
+  splices, whole comments and the other white space clang skips between
+  tokens: a NUL, a BOM at the start of the file, and Unicode white space
+  (clang 19's set: U+0085, U+00A0, U+1680, U+180E, U+2000 to U+200A,
+  U+2028, U+2029, U+202F, U+205F and U+3000), in UTF-8 or as a universal
+  character name (`\u00A0`, `\U000000A0`, `\u{A0}`, `\N{NO-BREAK
+  SPACE}`). A `#` behind such white space at a line start begins a
+  directive; Unicode white space ends an identifier and a pp-number; and
+  an offset before the end of a BOM at the file's start is inside a
+  token (text there would move the BOM off the start, where clang
+  rejects it) (fix round 10). No token or literal lies in it; neither
   end of it, and neither end of the bound token, lies inside a comment,
   a literal or a token; and no preprocessing directive lies in it or
   strictly contains `at`. Tokens are read as the lexer reads them:
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
   as `<` then `::` unless `:` or `>` follows), identifiers with their
-  universal character names, all through line splices and under both
-  trigraph readings. Line splices are read as clang reads them: `\` or
+  universal character names, a string or character literal with its
+  encoding prefix (`L`, `u`, `U`, `u8`, and the raw prefixes) and its
+  ud-suffix (`"ab"_s`), a pp-number through universal character names,
+  all through line splices and under both trigraph readings. Line
+  splices are read as clang reads them: `\` or
   `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
   Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
   line ending of its own; that narrow reading is checked too, and a
@@ -659,6 +680,10 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   reading does not (`*\`, `\n\r`, `/` closes a comment for clang only),
   and the narrow reading, Kiln's, one clang does not (after a `\r` that
   ends a splice's line) (fix round 9 of `spec/landed/edits/WP-174.md`).
+  Clang's reading also takes NULs in the splice white space of a block
+  comment's closer (`*\`, NUL, `\n`, `/` closes it, as clang's
+  `isEndOfBlockCommentWithEscapedNewLine` reads it); Kiln's does not, so
+  a file holding a NUL is read under both readings too (fix round 10).
   One cut inside a punctuator is allowed here: right
   after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
   that closes a template argument list into two tokens (apply does not
@@ -1258,9 +1283,10 @@ the store by `slip_cli` and over a vector by tests.
 Kind `EDTS`, version 3 or 4, deterministic. One required section `set`
 (id 1), and two optional critical sections: `insertions` (id 2, WP-174;
 omitted when empty so edit sets without insertions keep their exact
-bytes and content ids) and `pins` (id 3, WP-193, `migrate.md` §8; omitted
-when empty so edit sets without pin sets keep their exact bytes and
-content ids). The **edit set id** is the container's content id.
+bytes and content ids) and `pins` (id 3, WP-193, `migrate.md` §8: the pin
+sets of the site refusals of a namespace migration's `refuse` claims and,
+from WP-193 fix round 4, of its `contested` sites; omitted when empty so
+edit sets without pin sets keep their exact bytes and content ids). The **edit set id** is the container's content id.
 
 ```
 EditSet := scheme:     uv                    1
@@ -1422,7 +1448,7 @@ row's rules and messages).
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
-| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
+| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; each entry's `reasons` strictly ascending, never `none` or `outcome_only`, empty exactly when the site's refusal has cause `contested` (WP-193 fix round 4: a `contested` site of a namespace migration pins the rejected claim's subjects); every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and
@@ -1561,12 +1587,16 @@ checks §4.2's map-side rule for every insertion (its gap, and no
 directive in it or around its offset) and the clamp rule below, refusing
 the set as `Invalid` if one fails. The check lexes the file: comments
 (their openers and closers read through splices), string, character and
-raw string literals (with their prefixes), pp-numbers (with digit
-separators) and other tokens. It reads a line splice as `\` or `??/`,
+raw string literals (with their encoding or raw prefixes and their
+ud-suffixes, so `L"x"` and `"ab"_s` are one literal each; fix round 10),
+pp-numbers (with digit separators and universal character names) and
+other tokens, with §4.2's white space between them (a NUL, a BOM at the
+file's start, Unicode white space). It reads a line splice as `\` or `??/`,
 then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
 a line ending (the narrow reading), and, when the file holds a `\n\r`,
 also with `\n\r` as the splice's line ending, as clang reads it (the
-wide reading; §4.2). Apply does not know whether trigraphs are on, so it
+wide reading; §4.2); when the file holds a NUL, the wide reading also
+takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
 lexes the file under each splice reading twice, once reading `??/` and
 `??=` as trigraphs and once not; a failure under any reading refuses the
 set, §4.2's rule on directives included. An insertion travels with every copy whose range
@@ -1607,13 +1637,14 @@ keeps both places.
 Apply lexes the post-image (and each insertion's own text, when a copy
 in it carries insertions) without its runs, under both trigraph
 readings and both splice readings (§4.2: the wide one only matters where
-the text holds a `\n\r`), and refuses the set as `Invalid` when, under
+the text holds a `\n\r` or a NUL), and refuses the set as `Invalid` when, under
 any reading, a run would land:
 
 - inside a preprocessing directive after its first byte, its
   continuation lines included;
 - strictly inside a comment, a literal (raw string literals and
-  prefixed literals included) or a token. There is no exception for
+  prefixed literals included, each with its prefix and its ud-suffix)
+  or a token. There is no exception for
   Kiln's `>` splits. A run right after one of the leading `>`s of a
   `>>`, `>=` or `>>=` of the post-image is refused with its own cause,
   whatever the source says there and wherever its bytes came from,
@@ -2263,17 +2294,22 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2 or 3, deterministic. One required section `result`
+Kind `RSLT`, version 2, 3, or 4, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
 than the reader's is: no reader of version 1 is kept before a release.
 Version 3 (WP-154) adds `Residue.reasons` and `tokens: Tokens`; a writer
 writes version 3 iff `tokens` is not empty or some `residue` entry has
-`reasons != 0`, else version 2, so every result without dependent tokens
-or residue reasons keeps its version-2 bytes and content id. A reader
-reads version 2 as `tokens` empty and `reasons` 0, and refuses a
-version-3 container that has neither.
+`reasons != 0` (and `unwitnessed_patterns` is empty), else version 2, so
+every result without dependent tokens, residue reasons, or unwitnessed
+patterns keeps its version-2 bytes and content id. Version 4 (WP-189) adds
+`unwitnessed_patterns: list<UnwitnessedPattern>` (residue `pattern_unwitnessed`,
+`verify.md` §9.3); a writer writes version 4 iff `unwitnessed_patterns` is
+not empty (so v2/v3 results remain byte-identical when empty). A reader
+reads versions 2 and 3 as `unwitnessed_patterns` empty, refuses a version-3
+container with neither `tokens` nor `reasons`, and refuses a version-4
+container with empty `unwitnessed_patterns` or `state == verified`.
 
 ```
 Result := scheme:    uv               1
@@ -2295,6 +2331,9 @@ Result := scheme:    uv               1
           residue:   list<Residue>
           exempt:    list<KeyId>      Declared.changed, repeated here for the report
           tokens:    Tokens           version 3 (WP-154): folded dependent-token records
+          unwitnessed_patterns: list<UnwitnessedPattern>  version 4 (WP-189): unwitnessed G-pat sites (verify.md §9.3)
+
+UnwitnessedPattern := key: KeyId, file: bytes, name: str, index: uv   strictly ascending by (key, index, file, name); name <= 4096 bytes
 
 Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
          verified: uv, unchanged: uv, mismatch: uv, not_parsed: uv, unverifiable: uv,

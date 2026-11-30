@@ -37,6 +37,7 @@ use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
 use slip_model::migrate::{
     BasisPartLoader, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, Policy, local_unit_key,
+    policy_name,
 };
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
@@ -213,6 +214,17 @@ impl CaseResult {
 
 /// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
 pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, false)
+}
+
+/// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
+/// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
+/// rendered `pin none`).
+pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, true)
+}
+
+fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let case_name = case_dir
         .file_name()
@@ -226,6 +238,12 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
             fs::read_to_string(case_dir.join(p)).map_err(|e| format!("read policy {p}: {e}"))?
         }
         None => String::new(),
+    };
+    let policy_text = if stay_everything {
+        let nl = if policy_text.is_empty() || policy_text.ends_with('\n') { "" } else { "\n" };
+        format!("{policy_text}{nl}stay {}::*\n", MigrateRule::format_path(&cfg.rule.from))
+    } else {
+        policy_text
     };
     let policy = match Policy::parse(&policy_text) {
         Ok(p) => p,
@@ -425,7 +443,7 @@ impl Shards for MemShards {
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
 fn run_pipeline(
     case_name: &str,
     cfg: &TestConfig,
@@ -540,12 +558,17 @@ fn run_pipeline(
         for (blob, _) in obs_facts.blobs.values() {
             if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
                 let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
+                // N-B1 (WP-193 FR2): pins render by the name a `stay` names them by.
                 for e in own_fact.entities {
-                    entity_display.entry(e.key).or_insert(e.name);
+                    entity_display
+                        .entry(e.key)
+                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
                 }
                 for e in own_fact.local {
                     let lk = local_unit_key(&e.key, &blob.file);
-                    entity_display.entry(lk).or_insert(e.name);
+                    entity_display
+                        .entry(lk)
+                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
                 }
             }
         }
@@ -576,7 +599,10 @@ fn run_pipeline(
         Err(e) => {
             let is_input = matches!(
                 e,
-                FoldError::PolicyNamesNothing { .. } | FoldError::ObserverErrors { .. }
+                FoldError::PolicyNamesNothing { .. }
+                    | FoldError::ObserverErrors { .. }
+                    | FoldError::ToNotNamespace { .. }
+                    | FoldError::ToIsMacro { .. }
             );
             return Ok(CaseResult {
                 case: case_name.to_owned(),
@@ -714,7 +740,12 @@ fn run_pipeline(
     }
 
     // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
-    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}", std::process::id()));
+    // One directory per call: tests of one binary run the same case on
+    // several threads at once, and a name of only the case and the process
+    // let one call remove another's directory mid-reduce.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
     let plan_id = content_digest(case_name.as_bytes());
@@ -836,8 +867,17 @@ fn render_refusals(
         let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.lo));
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
-        let pin_str = format_pins(PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
+        let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
+        let pin_str = format_pins(site);
         out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        // N-B2 (WP-193 FR2): a site refused for several reasons renders each.
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
     }
 
     for r in &edit_set.insertions.refusals {
@@ -848,13 +888,17 @@ fn render_refusals(
         let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.at));
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
-        let pin_str = format_pins(PinSite::Insert(InsertSite {
-            file: r.file,
-            at: r.at,
-            side: r.side,
-            rank: r.rank,
-        }));
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        let pin_str = format_pins(site);
         out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
     }
     out
 }

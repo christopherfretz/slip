@@ -149,17 +149,17 @@ fn the_set_is_written_sorted_and_without_duplicates() {
             s.as_bytes().to_vec()
         };
         let dummy = ExprId::new(1);
-        let one = bytes(w, Fact::Found(dummy, vec![fs[0], fs[1]]));
-        let other = bytes(w, Fact::Found(dummy, vec![fs[1], fs[0], fs[1]]));
+        let one = bytes(w, Fact::Found(dummy, vec![fs[0], fs[1]], false));
+        let other = bytes(w, Fact::Found(dummy, vec![fs[1], fs[0], fs[1]], false));
         assert_eq!(one, other);
-        let fewer = bytes(w, Fact::Found(dummy, vec![fs[1]]));
+        let fewer = bytes(w, Fact::Found(dummy, vec![fs[1]], false));
         assert_ne!(one, fewer);
         // The kind tag is in the bytes: a found set and an operator set
         // of the same declarations differ.
-        assert_ne!(one, bytes(w, Fact::Oper(dummy, vec![fs[0], fs[1]])));
+        assert_ne!(one, bytes(w, Fact::Oper(dummy, vec![fs[0], fs[1]], false)));
         // A list that is not due writes nothing.
         let mut s = Stream::new();
-        w.unit.facts = vec![Fact::Found(dummy, Vec::new())];
+        w.unit.facts = vec![Fact::Found(dummy, Vec::new(), false)];
         w.unit.facts_due = false;
         super::write_unit_list(w, &mut s);
         assert!(s.as_bytes().is_empty());
@@ -450,7 +450,7 @@ fn a_fold_in_an_alias_holds_its_oper_set_and_is_determinate() {
         super::left_out_of_type(w, &mut s, under, None);
         assert_eq!(s.cause(), None);
         assert!(
-            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(_, ds) if !ds.is_empty())),
+            w.unit.facts.iter().any(|f| matches!(f, Fact::Oper(_, ds, _) if !ds.is_empty())),
             "{:?}",
             w.unit.facts
         );
@@ -771,7 +771,7 @@ fn a_use_through_an_alias_lists_the_alias() {
         let under = w.ast.decls.typedef(member).expect("M").underlying;
         w.unit = crate::walk::UnitState::default();
         super::left_out_of_type(w, &mut Stream::new(), under, None);
-        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(_, ds)] if ds.len() == 1));
+        assert!(matches!(w.unit.facts.as_slice(), [Fact::Found(_, ds, _)] if ds.len() == 1));
     });
 }
 
@@ -987,4 +987,125 @@ fn friend_form_class_requires_is_indeterminate() {
     let mut s = Stream::new();
     super::friend_name(&mut w, &mut s, fd, target);
     assert_eq!(s.cause(), Some(Cause::Unaccounted("FriendForm/class-requires")));
+}
+
+/// Builds one side of a cell in the WP-211 Q4 72-cell matrix.
+fn q4_matrix_src(setup: &str, ns: &str, inst: &str, kind: &str, side_b: bool) -> String {
+    let mut src = String::new();
+    if matches!(setup, "udir" | "udecl") {
+        src.push_str("namespace M { template<class T> constexpr int peek(const T &); }\n");
+    }
+    src.push_str("namespace N {\n");
+    match setup {
+        "direct" => src.push_str("template<class T> constexpr int peek(const T &);\n"),
+        "inline" => src
+            .push_str("inline namespace I { template<class T> constexpr int peek(const T &); }\n"),
+        "both" => src.push_str(
+            "inline namespace I { template<class T> constexpr int peek(const T &); }\n\
+             template<class T> constexpr int peek(const T &);\n",
+        ),
+        "bothrev" => src.push_str(
+            "template<class T> constexpr int peek(const T &);\n\
+             inline namespace I { template<class T> constexpr int peek(const T &); }\n",
+        ),
+        "udir" => src.push_str("using namespace M;\n"),
+        "udecl" => src.push_str("using M::peek;\n"),
+        _ => unreachable!(),
+    }
+    match ns {
+        "N::K" => src.push_str("namespace K {\n"),
+        "inline N::J" => src.push_str("inline namespace J {\n"),
+        _ => {}
+    }
+    let friend_decl = if side_b {
+        "template<class T> friend constexpr int N::peek(const T &);"
+    } else {
+        "template<class T> friend constexpr int peek(const T &);"
+    };
+    if kind == "tmpl" {
+        src.push_str("template<class V> class S {\n  static constexpr int secret = 7;\n  ");
+        src.push_str(friend_decl);
+        src.push_str("\n};\n");
+        if inst == "inst" {
+            src.push_str("S<int> s;\n");
+        }
+    } else {
+        src.push_str("class S {\n  static constexpr int secret = 7;\n  ");
+        src.push_str(friend_decl);
+        src.push_str("\n};\n");
+        if inst == "inst" {
+            src.push_str("S s;\n");
+        }
+    }
+    if ns != "N" {
+        src.push_str("}\n");
+    }
+    src.push_str("}\n");
+    src
+}
+
+/// WP-211 follow-up (WB1 + SF-B1): pins all 72 cells of the Q4 friend-function-template
+/// matrix `{direct, inline, both, udir, udecl, bothrev} x {N, N::K, inline N::J} x
+/// {inst, noinst} x {tmpl, plain}`. Only the 4 `direct x N` cells are `equal`; the
+/// remaining 68 cells differ (closing WB1 on `both x N x {inst, noinst} x plain`).
+#[test]
+fn wp211_q4_72_cell_matrix() {
+    let parse_units = |src: &str| -> (u32, BTreeMap<String, U>) {
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let path = |_| Vec::new();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                (p.errors, units_of(&input))
+            },
+        )
+        .expect("snippet parses")
+    };
+
+    let mut equal_cells = Vec::new();
+    let mut total = 0usize;
+    for setup in ["direct", "inline", "both", "udir", "udecl", "bothrev"] {
+        for ns in ["N", "N::K", "inline N::J"] {
+            for inst in ["inst", "noinst"] {
+                for kind in ["tmpl", "plain"] {
+                    total += 1;
+                    let (ea, ua) = parse_units(&q4_matrix_src(setup, ns, inst, kind, false));
+                    let (eb, ub) = parse_units(&q4_matrix_src(setup, ns, inst, kind, true));
+                    let cell = format!("{setup}/{ns}/{inst}/{kind}");
+                    let is_equal = ea == 0 && eb == 0 && ua == ub;
+                    let want_equal = setup == "direct" && ns == "N";
+                    assert_eq!(
+                        is_equal, want_equal,
+                        "cell {cell}: equal={is_equal} (ea={ea}, eb={eb}), want={want_equal}"
+                    );
+                    if is_equal {
+                        equal_cells.push(cell);
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(total, 72);
+    assert_eq!(
+        equal_cells,
+        vec![
+            "direct/N/inst/tmpl",
+            "direct/N/inst/plain",
+            "direct/N/noinst/tmpl",
+            "direct/N/noinst/plain",
+        ]
+    );
 }

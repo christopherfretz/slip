@@ -425,6 +425,14 @@ impl EditSet {
     pub fn pins_of(&self, site: PinSite) -> Option<&[KeyId]> {
         self.pins.binary_search_by_key(&site, |e| e.site).ok().map(|i| self.pins[i].pins.as_slice())
     }
+    /// Every reason the refusal at `site` was given (`spec/migrate.md` §8;
+    /// WP-193 FR2), if the site has a pin entry.
+    pub fn pin_reasons_of(&self, site: PinSite) -> Option<&[Reason]> {
+        self.pins
+            .binary_search_by_key(&site, |e| e.site)
+            .ok()
+            .map(|i| self.pins[i].reasons.as_slice())
+    }
     /// The index in `files` of the file at `real_path` (a binary search:
     /// `files` is sorted by path).
     pub fn file_index(&self, real_path: &[u8]) -> Option<u64> {

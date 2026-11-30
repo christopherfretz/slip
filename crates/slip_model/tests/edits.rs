@@ -1242,6 +1242,8 @@ fn edits_reason_values() {
         (Reason::IncludeSplit, 24, "include_split"),
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
+        (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
         (Reason::Dependent, 40, "dependent"),
     ];
     for (reason, n, name) in all {

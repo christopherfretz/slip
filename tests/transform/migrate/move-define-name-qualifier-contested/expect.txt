@@ -1,1 +1,1 @@
-refuse(contested) n.h:2:16 pin none
+refuse(contested) n.h:2:16 pin legacy::m()

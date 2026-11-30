@@ -162,6 +162,17 @@ pub enum Reason {
     /// A namespace opening holds a unit under `from` with no unit key
     /// (`09-namespace-migration.md` §5.3, WP-175 FR10). Added by WP-193.
     UnkeyedUnit = 26,
+    /// The root opening being renamed and a declaration of the destination
+    /// namespace that some observer sees disagree on `inline`
+    /// (`09-namespace-migration.md` §5.3, the root form). Added by WP-193
+    /// fix round 2.
+    InlineMismatch = 27,
+    /// Renaming the opening declares a prefix of the destination in a scope
+    /// where its name would also be found as another declaration, or would
+    /// hide one, so a name that resolves today becomes ambiguous or resolves
+    /// to the new namespace (`spec/migrate.md` §4.6, `to_ambiguous`). Added by
+    /// WP-193 fix round 4.
+    ToAmbiguous = 28,
     /// Interim refusal for a dependent name that needs an edit before G-dep
     /// and M4-R6 land (`09-namespace-migration.md` §6.2 R9). Added by WP-195.
     Dependent = 40,
@@ -316,6 +327,10 @@ pub struct PinEntry {
     /// Strictly ascending pre-image entity keys (`KeyId`) whose staying would
     /// cure the refusal; empty means `pin none` (`09` §11.3).
     pub pins: Vec<KeyId>,
+    /// Strictly ascending, not empty, none `none` or `outcome_only`: every
+    /// reason a refusal at the site was given, by any refusing claim of any
+    /// observer, so a site refused for two reasons says both (WP-193 FR2, N-B2).
+    pub reasons: Vec<Reason>,
 }
 
 /// How much a report matters (§4.5).

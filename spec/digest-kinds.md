@@ -512,7 +512,7 @@ parent key and nothing else.
 | `deduction_guide` | the `Ref` of the template deduced, then as `function` |
 | `function` | parameter types in order (`type*`), variadic, cv- and ref-qualifiers, explicit-object flag, trailing requires-clause (`profile?`); then, only for a friend whose parent is the class that befriends it (a member-like friend, or a friend every declaration of which is in a templated class), `uv` 1, so that it never has the key of a member of that class with the same name and signature; absent for a function with C language linkage |
 | `field` | for a name-independent member (P2169: Kiln's `DeclMisc` `name_independent`, a member named `_` in C++26), `uv` its ordinal: the number of members before it, in member order (`Ast::members`), that have its `DeclKind`, its name and the name-independent bit. The members are those of the definition of the record it is a member of (for a member of a class template that is the pattern, for an instantiation's member the instantiation's own members), else, when it is not among them, those of the definition of that record's entity. An `IndirectField` counts only among `IndirectField`s and a `Field` only among `Field`s. If it is in neither list (no case is known; it would be an AST whose member is not in its parent's members) the ordinal is `uv` 2^64−1 and the unit is indeterminate, cause `Unaccounted("key/name-independent")`. Absent for any other member |
-| `function_template` | the template head (§9, `TemplateParamList`), then the function's discriminator, then its return type |
+| `function_template` | the template head (§9, `TemplateParamList`), then, for a deduction guide template, the `Ref` of the template deduced, then the function's discriminator, then its return type |
 | `class_template`, `variable_template`, `alias_template`, `concept` | the template head |
 | `specialisation` | the canonical template arguments (`enum ArgView*`) |
 | `partial_specialisation` | the template head, then the argument pattern (`enum ArgView*`) |
@@ -5488,7 +5488,7 @@ item 5), so no row below reaches a stream.
 | `pattern_mem_inits` | child | unsupported | - | the ctor-initializer of a constructor definition in a template, as written (Kiln WP-3026, WP-3200, `kiln_ast/src/templates.rs:396`): reading it is `docs/wp/WP-124.md` item 5. Every constructor definition that has an entry is indeterminate (`kiln/pattern-mem-initializers`, `decl_class.rs` `mem_inits_outside_ast`, the condition under which Kiln keeps the list here and not in `ctor_inits`) |
 | `expr_targs` | value | in | enum ArgView*? | the explicit template arguments of a dependent or unresolved name |
 | `expr_nns` | name | in | enum Nns? | the qualifier of a dependent or unresolved name |
-| `oper_lookups` | entity | in | record OperLookups | the definition-context lookup set of a dependent operator expression (rule below) |
+| `oper_lookups` | entity | in | record OperLookups | the definition-context lookup set of a dependent operator expression (rule below; `(S)` candidate under `Relax`, `digest.md` §8.1, joined via `PatternNode::Oper`, Option 2 `non_overloadable`, or Option A `constraint_spine`) |
 | `expr_begin` | location | out | - |  |
 | `size_of_pack_origin` | entity | in | ref | the pack a substituted `sizeof...` named: the literal still mangles by it |
 | `size_of_pack_partial` | value | in | enum ArgView*? | the partly substituted arguments of a `sizeof...`: mangled |

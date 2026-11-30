@@ -7,13 +7,15 @@
 //!
 //! 1. **Decayed:** the literal is the operand (through parentheses only) of an
 //!    `ArrayToPointerDecay` written in the same stream (`decayed && by_value == 0`).
-//! 2. **Origin:** ordinary `StringKind`, `pp.origin(sm, loc)` is
-//!    `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`,
-//!    `pp.made(sm, loc)` has `arg` and `!va_opt` and `!invalid`, and `e` is not
-//!    `REGROUPED`.
+//! 2. **Origin:** ordinary `StringKind`; following zero or more plain
+//!    `Origin::Arg` hops (each with `ParamUse::Plain` and not `REGROUPED`,
+//!    bounded and cycle-checked) reaches
+//!    `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }` at
+//!    `made_loc`; `pp.made(sm, made_loc)` has `arg` and `!va_opt` and
+//!    `!invalid`, and `e` is not `REGROUPED`.
 //! 3. **One token (KG1):** no concatenated second token (`end_loc` absent or
 //!    equal to `loc`), and the literal's AST bytes equal `decode_string` of
-//!    `pp.made_text(sm, loc)`.
+//!    `pp.made_text(sm, made_loc)`.
 //! 4. **Alignment (KG5):** with `t_1 … t_n` the tokens of `args(e)[arg]`
 //!    (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location,
 //!    the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
@@ -33,8 +35,8 @@ use slip_kiln::kiln::ast::expr::StringKind;
 use slip_kiln::kiln::ast::{Ast, ExprId, StringLitId};
 use slip_kiln::kiln::lex::literal::{CodeUnits, LiteralOptions, decode_string};
 use slip_kiln::kiln::lex::{Encoding, Interner, LexOptions, token_end};
-use slip_kiln::kiln::pp::{ExpFlags, MadeKind, Origin, PpRecord};
-use slip_kiln::kiln::source::{FileId, SourceManager};
+use slip_kiln::kiln::pp::{ExpFlags, ExpIx, MadeKind, Origin, ParamUse, PpRecord};
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::overlay::Overlay;
 use slip_model::wire::Encoder;
@@ -143,11 +145,243 @@ pub fn markable_edits_from_overlay(overlay: &Overlay) -> Vec<MarkableEdit> {
     out
 }
 
-/// One aligned argument token of `args(e)[arg]`.
+/// Maximum number of plain `Origin::Arg` hops followed when tracing a
+/// stringised token back to its `MadeKind::Stringize` origin.
+const MAX_ARG_HOPS: usize = 256;
+
+/// Walks zero or more plain `Origin::Arg` hops from `loc` back to the
+/// `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }` token that
+/// made it (SF-a: real gtest `EXPECT_EQ` / `EXPECT_TRUE` pass `#arg` through
+/// `GTEST_ASSERT_` / `GTEST_TEST_BOOLEAN_` / `GTEST_NONFATAL_FAILURE_` /
+/// `GTEST_MESSAGE_`).
+///
+/// Fails closed (`None`) on any non-`Arg` hop (including `MadeKind::Paste`,
+/// `Origin::Body`, `Origin::File`, `Origin::Imported`, `Origin::Unknown`), on
+/// any `Arg` hop whose parameter use is not `ParamUse::Plain` (such as a
+/// placemarker paste `a ## b` with empty `b`), on any `REGROUPED` hop
+/// expansion, on any cycle, or if the chain exceeds `MAX_ARG_HOPS`.
+fn resolve_stringize_origin(sm: &SourceManager, pp: &PpRecord, loc: Loc) -> Option<(Loc, ExpIx)> {
+    let mut cur = loc;
+    let mut visited: Vec<Loc> = Vec::new();
+    for _ in 0..=MAX_ARG_HOPS {
+        match pp.origin(sm, cur) {
+            Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. } => {
+                return Some((cur, e));
+            }
+            Origin::Arg { exp, arg, use_tok, from, .. } => {
+                if pp.flags(exp).contains(ExpFlags::REGROUPED) {
+                    return None;
+                }
+                let def = pp.exp(exp).def;
+                let plain = pp
+                    .param_uses(def, arg as usize)
+                    .iter()
+                    .any(|u| u.tok == use_tok && u.kind == ParamUse::Plain);
+                if !plain {
+                    return None;
+                }
+                if from == cur || visited.contains(&from) {
+                    return None;
+                }
+                visited.push(cur);
+                cur = from;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// One aligned argument token of `args(e)[arg]` produced by conditions 2–4.
+struct RawAlignedTok<'a> {
+    sp_loc: Loc,
+    file: FileId,
+    tok_lo: u32,
+    tok_hi: u32,
+    sp_bytes: &'a [u8],
+    sep_before: bool,
+}
+
+/// Outcome of evaluating §4.2 conditions 2, 3 (KG1), and 4 (KG5) on one
+/// `StringLiteral` AST node. Shared by both [`eval_string_site`] and
+/// [`kg5_alignment_counts`] (SF-c: single source of truth).
+enum AlignOutcome<'a> {
+    /// Not a stringised macro-argument literal (origin did not resolve to
+    /// `Origin::Made { exp: Some(_), kind: MadeKind::Stringize, .. }` through
+    /// zero or more plain `Origin::Arg` hops).
+    NotStringize,
+    /// Failed condition 2 (non-ordinary kind, missing/invalid/`va_opt` made
+    /// token, missing `arg`, or `REGROUPED` expansion).
+    Cond2Fail,
+    /// Failed condition 3 (KG1: concatenated second token or decoded
+    /// `made_text` differs from the AST literal's bytes).
+    Cond3Fail,
+    /// Condition 4: the stringised argument has zero tokens (`S()`).
+    EmptyArg,
+    /// Failed condition 4 (KG5) with a diagnostic reason and lossy literal text.
+    AlignFail(&'static str, String),
+    /// Conditions 2–4 succeeded with the uniquely aligned argument tokens.
+    Aligned(Vec<RawAlignedTok<'a>>),
+}
+
+/// Evaluates §4.2 conditions 2, 3 (KG1), and 4 (KG5) on a `StringLiteral`
+/// expression `expr`.
+///
+/// When `interner` is `None`, a fresh local [`Interner`] is created lazily
+/// only if condition 4 is reached, so non-stringised literals allocate nothing
+/// and `ast.interner` is never mutated.
+#[allow(clippy::too_many_lines)]
+fn align_stringize_literal<'a>(
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    pp: &PpRecord,
+    expr: ExprId,
+    interner: Option<&Interner>,
+    lex_opts: LexOptions,
+) -> AlignOutcome<'a> {
+    let node = ast.exprs.get(expr);
+    let loc = node.loc();
+
+    // Condition 2 (origin): follow zero or more plain `Origin::Arg` hops back
+    // to `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`.
+    let Some((made_loc, e)) = resolve_stringize_origin(sm, pp, loc) else {
+        return AlignOutcome::NotStringize;
+    };
+
+    // Condition 2 (continued): ordinary kind, `made(made_loc)` has `arg` and is
+    // not `va_opt` or `invalid`, and `e` is not `REGROUPED`.
+    let Some(StringKind::Ordinary) = StringKind::from_u8(node.aux()) else {
+        return AlignOutcome::Cond2Fail;
+    };
+    let Some(lit_id) = StringLitId::try_new(node.a()) else {
+        return AlignOutcome::Cond2Fail;
+    };
+    let lit_bytes = ast.strings.get(lit_id).1;
+    let lit_str = || String::from_utf8_lossy(lit_bytes).into_owned();
+
+    let Some(made) = pp.made(sm, made_loc) else {
+        return AlignOutcome::Cond2Fail;
+    };
+    if made.kind != MadeKind::Stringize || made.exp != Some(e) || made.va_opt || made.invalid {
+        return AlignOutcome::Cond2Fail;
+    }
+    let Some(arg_ix) = made.arg else {
+        return AlignOutcome::Cond2Fail;
+    };
+    if pp.flags(e).contains(ExpFlags::REGROUPED) {
+        return AlignOutcome::Cond2Fail;
+    }
+
+    // Condition 3 (One token, KG1): no concatenated second token (catches even
+    // `#x ""`, comparing against the AST literal's `loc`), and decoded
+    // `made_text(made_loc)` equals the AST literal's bytes.
+    if ast.exprs.end_loc(expr).is_some_and(|end| end != loc) {
+        return AlignOutcome::Cond3Fail;
+    }
+    let Some(made_text) = pp.made_text(sm, made_loc) else {
+        return AlignOutcome::Cond3Fail;
+    };
+    let decoded = decode_string(made_text, LiteralOptions::default());
+    if decoded.has_error
+        || decoded.had_error
+        || decoded.encoding != Encoding::Ordinary
+        || decoded.ud_suffix.is_some()
+    {
+        return AlignOutcome::Cond3Fail;
+    }
+    let CodeUnits::U8(decoded_bytes) = decoded.units else {
+        return AlignOutcome::Cond3Fail;
+    };
+    if decoded_bytes.as_slice() != lit_bytes {
+        return AlignOutcome::Cond3Fail;
+    }
+
+    // Condition 4 (Alignment, KG5): tokens of `args(e)[arg]` (`n >= 1`).
+    let Some(arg) = pp.args(e).nth(arg_ix as usize) else {
+        return AlignOutcome::AlignFail("missing_arg", lit_str());
+    };
+    let toks = arg.toks;
+    if toks.is_empty() {
+        return AlignOutcome::EmptyArg;
+    }
+
+    let local_interner;
+    let interner = if let Some(i) = interner {
+        i
+    } else {
+        local_interner = Interner::new();
+        &local_interner
+    };
+
+    let mut raw: Vec<RawAlignedTok<'a>> = Vec::with_capacity(toks.len());
+    for &tok_loc in toks {
+        let sp_loc = sm.spelling_loc(tok_loc);
+        let Some((file, lo)) = sm.offset_of(sp_loc) else {
+            return AlignOutcome::AlignFail("no_offset", lit_str());
+        };
+        let Some(end_loc) = token_end(sm, interner, sp_loc, lex_opts) else {
+            return AlignOutcome::AlignFail("no_token_end", lit_str());
+        };
+        let Some((end_file, hi)) = sm.offset_of(end_loc) else {
+            return AlignOutcome::AlignFail("no_end_offset", lit_str());
+        };
+        if end_file != file || lo >= hi {
+            return AlignOutcome::AlignFail("bad_span", lit_str());
+        }
+        let Some(sp_bytes) = sm.text(file).as_bytes().get(lo as usize..hi as usize) else {
+            return AlignOutcome::AlignFail("oob_bytes", lit_str());
+        };
+        // Uniqueness guard: no C++ pp-token begins with an ASCII space.
+        if sp_bytes.is_empty() || sp_bytes[0] == b' ' {
+            return AlignOutcome::AlignFail("leading_space_tok", lit_str());
+        }
+        raw.push(RawAlignedTok {
+            sp_loc,
+            file,
+            tok_lo: lo,
+            tok_hi: hi,
+            sp_bytes,
+            sep_before: false,
+        });
+    }
+
+    // Condition 4 (continued): unique alignment of `lit_bytes` to
+    // `sp_1 s_2 sp_2 … s_n sp_n` where each `s_j` is `""` or `" "`.
+    let mut cursor = 0usize;
+    for (j, tok) in raw.iter_mut().enumerate() {
+        let sp = tok.sp_bytes;
+        if j == 0 {
+            if !lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
+                return AlignOutcome::AlignFail("byte_mismatch", lit_str());
+            }
+            tok.sep_before = false;
+            cursor += sp.len();
+        } else if lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
+            tok.sep_before = false;
+            cursor += sp.len();
+        } else if lit_bytes.get(cursor) == Some(&b' ')
+            && lit_bytes.get(cursor + 1..).is_some_and(|rest| rest.starts_with(sp))
+        {
+            tok.sep_before = true;
+            cursor += 1 + sp.len();
+        } else {
+            return AlignOutcome::AlignFail("byte_mismatch", lit_str());
+        }
+    }
+    if cursor != lit_bytes.len() {
+        return AlignOutcome::AlignFail("byte_mismatch", lit_str());
+    }
+
+    AlignOutcome::Aligned(raw)
+}
+
+/// One aligned argument token of `args(e)[arg]` annotated with Condition 5
+/// edit membership.
 struct AlignedTok<'a> {
     sp_bytes: &'a [u8],
     tok_lo: u32,
     tok_hi: u32,
+    sep_before: bool,
     /// Index into `edits` if this token lies completely inside that markable
     /// edit's range for `side`; `None` if untouched by any markable edit.
     edited_by: Option<usize>,
@@ -171,13 +405,16 @@ pub(crate) fn eval_string_site(
         return SiteDecision::NotSite;
     }
 
-    let node = ast.exprs.get(expr);
-    let loc = node.loc();
-
-    // Condition 2 (origin): check Stringize origin first so ordinary non-macro
-    // string literals stay `NotSite` without inflating `not_admitted`.
-    let Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. } = pp.origin(sm, loc) else {
-        return SiteDecision::NotSite;
+    // Conditions 2, 3 (KG1), and 4 (KG5) via the single shared production path.
+    // Ordinary non-stringised literals return `NotStringize` -> `NotSite`
+    // without inflating `not_admitted` or allocating an `Interner`.
+    let raw = match align_stringize_literal(ast, sm, pp, expr, None, LexOptions::default()) {
+        AlignOutcome::NotStringize => return SiteDecision::NotSite,
+        AlignOutcome::Cond2Fail
+        | AlignOutcome::Cond3Fail
+        | AlignOutcome::EmptyArg
+        | AlignOutcome::AlignFail(..) => return SiteDecision::NotAdmitted,
+        AlignOutcome::Aligned(raw) => raw,
     };
 
     // Condition 1: operand through parentheses only of ArrayToPointerDecay in
@@ -186,103 +423,22 @@ pub(crate) fn eval_string_site(
         return SiteDecision::NotAdmitted;
     }
 
-    // Condition 2 (continued): ordinary kind, `made(loc)` has `arg` and is not
-    // `va_opt` or `invalid`, and `e` is not `REGROUPED`.
-    let Some(StringKind::Ordinary) = StringKind::from_u8(node.aux()) else {
-        return SiteDecision::NotAdmitted;
-    };
-    let Some(lit_id) = StringLitId::try_new(node.a()) else {
-        return SiteDecision::NotAdmitted;
-    };
-    let lit_bytes = ast.strings.get(lit_id).1;
-
-    let Some(made) = pp.made(sm, loc) else {
-        return SiteDecision::NotAdmitted;
-    };
-    if made.kind != MadeKind::Stringize || made.exp != Some(e) || made.va_opt || made.invalid {
-        return SiteDecision::NotAdmitted;
-    }
-    let Some(arg_ix) = made.arg else {
-        return SiteDecision::NotAdmitted;
-    };
-    if pp.flags(e).contains(ExpFlags::REGROUPED) {
-        return SiteDecision::NotAdmitted;
-    }
-
     // Element type digest (without array bound) must be available and determinate.
     let Some(elem_type_digest) = elem_type_digest else {
         return SiteDecision::NotAdmitted;
     };
 
-    // Condition 3 (One token, KG1): no concatenated second token (catches even
-    // `#x ""`), and decoded `made_text` equals the AST literal's bytes.
-    if ast.exprs.end_loc(expr).is_some_and(|end| end != loc) {
-        return SiteDecision::NotAdmitted;
-    }
-    let Some(made_text) = pp.made_text(sm, loc) else {
-        return SiteDecision::NotAdmitted;
-    };
-    let decoded = decode_string(made_text, LiteralOptions::default());
-    if decoded.has_error
-        || decoded.had_error
-        || decoded.encoding != Encoding::Ordinary
-        || decoded.ud_suffix.is_some()
-    {
-        return SiteDecision::NotAdmitted;
-    }
-    let CodeUnits::U8(decoded_bytes) = decoded.units else {
-        return SiteDecision::NotAdmitted;
-    };
-    if decoded_bytes.as_slice() != lit_bytes {
-        return SiteDecision::NotAdmitted;
-    }
-
-    // Condition 4 (Alignment, KG5): tokens of `args(e)[arg]` (`n >= 1`).
-    let Some(arg) = pp.args(e).nth(arg_ix as usize) else {
-        return SiteDecision::NotAdmitted;
-    };
-    let toks = arg.toks;
-    if toks.is_empty() {
-        return SiteDecision::NotAdmitted;
-    }
-
-    // Fresh local interner so lexing spelling locations has zero side effects
-    // on `ast.interner`.
-    let interner = Interner::new();
-    let lex_opts = LexOptions::default();
+    // Condition 5 (Edited tokens): determine whether each aligned token is
+    // covered by a markable edit in a clean, non-scratch file.
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
-    let mut aligned: Vec<AlignedTok<'_>> = Vec::with_capacity(toks.len());
-
-    for &tok_loc in toks {
-        let sp_loc = sm.spelling_loc(tok_loc);
-        let Some((file, lo)) = sm.offset_of(sp_loc) else {
-            return SiteDecision::NotAdmitted;
-        };
-        let Some(end_loc) = token_end(sm, &interner, sp_loc, lex_opts) else {
-            return SiteDecision::NotAdmitted;
-        };
-        let Some((end_file, hi)) = sm.offset_of(end_loc) else {
-            return SiteDecision::NotAdmitted;
-        };
-        if end_file != file || lo >= hi {
-            return SiteDecision::NotAdmitted;
-        }
-        let Some(sp_bytes) = sm.text(file).as_bytes().get(lo as usize..hi as usize) else {
-            return SiteDecision::NotAdmitted;
-        };
-        // Uniqueness guard: no C++ pp-token begins with an ASCII space.
-        if sp_bytes.is_empty() || sp_bytes[0] == b' ' {
-            return SiteDecision::NotAdmitted;
-        }
-
-        // Condition 5 (Edited tokens): determine whether this token is covered
-        // by a markable edit in a clean, non-scratch file.
+    let mut aligned: Vec<AlignedTok<'_>> = Vec::with_capacity(raw.len());
+    for tok in raw {
         let mut edited_by: Option<usize> = None;
-        if !sm.is_written_in_scratch_space(sp_loc) && sm.load_report(file).is_clean() {
-            let path = paths.entry(file).or_insert_with(|| subject_path(file));
+        if !sm.is_written_in_scratch_space(tok.sp_loc) && sm.load_report(tok.file).is_clean() {
+            let path = paths.entry(tok.file).or_insert_with(|| subject_path(tok.file));
             if !path.is_empty() {
-                let tok_lo_u64 = u64::from(lo);
-                let tok_hi_u64 = u64::from(hi);
+                let tok_lo_u64 = u64::from(tok.tok_lo);
+                let tok_hi_u64 = u64::from(tok.tok_hi);
                 for (m_idx, m) in edits.iter().enumerate() {
                     if m.file.as_slice() != path.as_slice() {
                         continue;
@@ -300,36 +456,13 @@ pub(crate) fn eval_string_site(
                 }
             }
         }
-
-        aligned.push(AlignedTok { sp_bytes, tok_lo: lo, tok_hi: hi, edited_by });
-    }
-
-    // Condition 4 (continued): unique alignment of `lit_bytes` to
-    // `sp_1 s_2 sp_2 … s_n sp_n` where each `s_j` is `""` or `" "`.
-    let mut cursor = 0usize;
-    let mut sep_before: Vec<bool> = Vec::with_capacity(aligned.len());
-    for (j, tok) in aligned.iter().enumerate() {
-        let sp = tok.sp_bytes;
-        if j == 0 {
-            if !lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
-                return SiteDecision::NotAdmitted;
-            }
-            sep_before.push(false);
-            cursor += sp.len();
-        } else if lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
-            sep_before.push(false);
-            cursor += sp.len();
-        } else if lit_bytes.get(cursor) == Some(&b' ')
-            && lit_bytes.get(cursor + 1..).is_some_and(|rest| rest.starts_with(sp))
-        {
-            sep_before.push(true);
-            cursor += 1 + sp.len();
-        } else {
-            return SiteDecision::NotAdmitted;
-        }
-    }
-    if cursor != lit_bytes.len() {
-        return SiteDecision::NotAdmitted;
+        aligned.push(AlignedTok {
+            sp_bytes: tok.sp_bytes,
+            tok_lo: tok.tok_lo,
+            tok_hi: tok.tok_hi,
+            sep_before: tok.sep_before,
+            edited_by,
+        });
     }
 
     // Condition 5 (continued): partition into unmarked stretches and marked
@@ -346,7 +479,7 @@ pub(crate) fn eval_string_site(
         if let Some(m_idx) = aligned[i].edited_by {
             // Separator immediately before this marked run (either after an
             // unmarked token or between two adjacent marked runs).
-            if sep_before[i] {
+            if aligned[i].sep_before {
                 unmarked.push(b' ');
             }
             if !unmarked.is_empty() {
@@ -375,7 +508,7 @@ pub(crate) fn eval_string_site(
         } else {
             // Separator immediately before this unmarked token (either after
             // another unmarked token or immediately after a marked run).
-            if sep_before[i] {
+            if aligned[i].sep_before {
                 unmarked.push(b' ');
             }
             unmarked.extend_from_slice(aligned[i].sp_bytes);
@@ -409,9 +542,9 @@ pub struct Kg5Counts {
 }
 
 /// Evaluates §4.2 conditions 2, 3 (KG1), and 4 (KG5) on every `StringLiteral`
-/// AST node of `unit` (used by the WP-188 KG5 corpus alignment test).
+/// AST node of `unit` via the shared production path [`align_stringize_literal`]
+/// (WP-188 SF-c).
 #[doc(hidden)]
-#[allow(clippy::too_many_lines)]
 pub fn kg5_alignment_counts(unit: &slip_kiln::Unit<'_>) -> Kg5Counts {
     use slip_kiln::kiln::ast::expr::ExprKind;
 
@@ -429,141 +562,31 @@ pub fn kg5_alignment_counts(unit: &slip_kiln::Unit<'_>) -> Kg5Counts {
             break;
         };
         let expr = ExprId::new(raw_u32);
-        let node = ast.exprs.get(expr);
-        if node.kind() != ExprKind::StringLiteral {
+        if ast.exprs.get(expr).kind() != ExprKind::StringLiteral {
             continue;
         }
-        let loc = node.loc();
-        let Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. } = pp.origin(sm, loc)
-        else {
-            continue;
-        };
-        out.stringize_total += 1;
-
-        // Condition 2
-        let Some(StringKind::Ordinary) = StringKind::from_u8(node.aux()) else {
-            out.cond2_fail += 1;
-            continue;
-        };
-        let Some(lit_id) = StringLitId::try_new(node.a()) else {
-            out.cond2_fail += 1;
-            continue;
-        };
-        let lit_bytes = ast.strings.get(lit_id).1;
-        let lit_str = || String::from_utf8_lossy(lit_bytes).into_owned();
-        let Some(made) = pp.made(sm, loc) else {
-            out.cond2_fail += 1;
-            continue;
-        };
-        if made.kind != MadeKind::Stringize || made.exp != Some(e) || made.va_opt || made.invalid {
-            out.cond2_fail += 1;
-            continue;
-        }
-        let Some(arg_ix) = made.arg else {
-            out.cond2_fail += 1;
-            continue;
-        };
-        if pp.flags(e).contains(ExpFlags::REGROUPED) {
-            out.cond2_fail += 1;
-            continue;
-        }
-
-        // Condition 3 (KG1)
-        if ast.exprs.end_loc(expr).is_some_and(|end| end != loc) {
-            out.cond3_fail += 1;
-            continue;
-        }
-        let Some(made_text) = pp.made_text(sm, loc) else {
-            out.cond3_fail += 1;
-            continue;
-        };
-        let decoded = decode_string(made_text, LiteralOptions::default());
-        if decoded.has_error
-            || decoded.had_error
-            || decoded.encoding != Encoding::Ordinary
-            || decoded.ud_suffix.is_some()
-        {
-            out.cond3_fail += 1;
-            continue;
-        }
-        let CodeUnits::U8(decoded_bytes) = decoded.units else {
-            out.cond3_fail += 1;
-            continue;
-        };
-        if decoded_bytes.as_slice() != lit_bytes {
-            out.cond3_fail += 1;
-            continue;
-        }
-
-        // Condition 4 (KG5)
-        let Some(arg) = pp.args(e).nth(arg_ix as usize) else {
-            out.failures.push(("missing_arg", lit_str()));
-            continue;
-        };
-        if arg.toks.is_empty() {
-            out.empty_arg += 1;
-            continue;
-        }
-
-        let mut sp_list: Vec<&[u8]> = Vec::with_capacity(arg.toks.len());
-        let mut tok_err: Option<&'static str> = None;
-        for &tok_loc in arg.toks {
-            let sp_loc = sm.spelling_loc(tok_loc);
-            let Some((file, lo)) = sm.offset_of(sp_loc) else {
-                tok_err = Some("no_offset");
-                break;
-            };
-            let Some(end_loc) = token_end(sm, &interner, sp_loc, lex_opts) else {
-                tok_err = Some("no_token_end");
-                break;
-            };
-            let Some((end_file, hi)) = sm.offset_of(end_loc) else {
-                tok_err = Some("no_end_offset");
-                break;
-            };
-            if end_file != file || lo >= hi {
-                tok_err = Some("bad_span");
-                break;
+        match align_stringize_literal(ast, sm, pp, expr, Some(&interner), lex_opts) {
+            AlignOutcome::NotStringize => {}
+            AlignOutcome::Cond2Fail => {
+                out.stringize_total += 1;
+                out.cond2_fail += 1;
             }
-            let Some(sp_bytes) = sm.text(file).as_bytes().get(lo as usize..hi as usize) else {
-                tok_err = Some("oob_bytes");
-                break;
-            };
-            if sp_bytes.is_empty() || sp_bytes[0] == b' ' {
-                tok_err = Some("leading_space_tok");
-                break;
+            AlignOutcome::Cond3Fail => {
+                out.stringize_total += 1;
+                out.cond3_fail += 1;
             }
-            sp_list.push(sp_bytes);
-        }
-        if let Some(reason) = tok_err {
-            out.failures.push((reason, lit_str()));
-            continue;
-        }
-
-        let mut cursor = 0usize;
-        let mut aligned = true;
-        for (j, sp) in sp_list.iter().enumerate() {
-            if j == 0 {
-                if !lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
-                    aligned = false;
-                    break;
-                }
-                cursor += sp.len();
-            } else if lit_bytes.get(cursor..).is_some_and(|rest| rest.starts_with(sp)) {
-                cursor += sp.len();
-            } else if lit_bytes.get(cursor) == Some(&b' ')
-                && lit_bytes.get(cursor + 1..).is_some_and(|rest| rest.starts_with(sp))
-            {
-                cursor += 1 + sp.len();
-            } else {
-                aligned = false;
-                break;
+            AlignOutcome::EmptyArg => {
+                out.stringize_total += 1;
+                out.empty_arg += 1;
             }
-        }
-        if !aligned || cursor != lit_bytes.len() {
-            out.failures.push(("byte_mismatch", lit_str()));
-        } else {
-            out.aligned_ok += 1;
+            AlignOutcome::AlignFail(reason, text) => {
+                out.stringize_total += 1;
+                out.failures.push((reason, text));
+            }
+            AlignOutcome::Aligned(_) => {
+                out.stringize_total += 1;
+                out.aligned_ok += 1;
+            }
         }
     }
 

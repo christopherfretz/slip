@@ -662,10 +662,17 @@ pub(crate) fn decl_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         entity_attrs(w, s, &chain, def, moved);
     }
     // AnnotArena `of_base`: a list per base-specifier of the definition.
-    let bases = match ast.definition(d) {
+    let bases = || match ast.definition(d) {
         Some(def) => ast.decls.bases(def, &ast.lists).count(),
         None => 0,
     };
+    if ast.decls.record(d).is_none() {
+        // Debug builds: the slow path's count (WP-210 fix round 2, SF-D).
+        debug_assert_eq!(bases(), 0, "walk/fast-path: attrs::decl_attrs of {d:?} has bases");
+        s.count(0);
+        return;
+    }
+    let bases = bases();
     s.count(bases);
     let class = ast.first(d);
     for i in 0..bases {
@@ -772,6 +779,44 @@ fn entity_attrs(
     def: Option<DeclId>,
     moved: Option<Moved>,
 ) {
+    let ast = w.ast;
+    // Fast path when no declaration in the chain carries attributes or
+    // annotations (95%+ of declarations; WP-210): zero heap allocations.
+    if chain
+        .iter()
+        .all(|&x| ast.attrs.of_decl(x) == ListId::EMPTY && ast.annots.of_decl(x) == ListId::EMPTY)
+    {
+        let quick: &[u8] = if def.is_some_and(|x| chain.contains(&x)) {
+            // before=0, has_def=true, def_list=0, after=0, anns=0
+            &[0, 1, 0, 0, 0]
+        } else {
+            // before=0, has_def=false, after=0, anns=0
+            &[0, 0, 0, 0]
+        };
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D). Every fixture runs under it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut fast, mut slow) = (Stream::scratch(), Stream::scratch());
+            fast.raw(quick);
+            entity_attr_rows(w, &mut slow, chain, def, moved);
+            crate::walk::same_as_slow("attrs::entity_attrs", &fast, &slow);
+        }
+        s.raw(quick);
+        return;
+    }
+    entity_attr_rows(w, s, chain, def, moved);
+}
+
+/// [`entity_attrs`]' rows, read from the declarations' lists: the slow
+/// path.
+fn entity_attr_rows(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    chain: &[DeclId],
+    def: Option<DeclId>,
+    moved: Option<Moved>,
+) {
     let made: Vec<bool> = chain
         .iter()
         .map(|&x| moved.is_some() && crate::templ::made_by_instantiation(w, x))
@@ -845,6 +890,47 @@ fn param_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) -> bool {
         s.indeterminate(PARAM_CHAIN_UNACCOUNTED);
     }
     let def = defining(w, f, &decls);
+    // Fast path for single-declaration functions whose parameter carries
+    // no attributes or annotations (95%+ of parameters; WP-210).
+    if decls.len() == 1
+        && decls[0] == f
+        && ast.attrs.of_decl(d) == ListId::EMPTY
+        && ast.annots.of_decl(d) == ListId::EMPTY
+    {
+        let quick: &[u8] = if def == Some(f) {
+            // has_def=true, def_list=0, others=0, anns=0
+            &[1, 0, 0, 0]
+        } else {
+            // has_def=false, others=0, anns=0
+            &[0, 0, 0]
+        };
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D). Every fixture runs under it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut fast, mut slow) = (Stream::scratch(), Stream::scratch());
+            fast.raw(quick);
+            param_attr_rows(w, &mut slow, index, &decls, def);
+            crate::walk::same_as_slow("attrs::param_attrs", &fast, &slow);
+        }
+        s.raw(quick);
+        return true;
+    }
+    param_attr_rows(w, s, index, &decls, def);
+    true
+}
+
+/// [`param_attrs`]' rows over `decls`, the declarations of the function
+/// whose parameter `index` is written, `def` its defining one: the slow
+/// path.
+fn param_attr_rows(
+    w: &mut Walk<'_>,
+    s: &mut Stream,
+    index: usize,
+    decls: &[DeclId],
+    def: Option<DeclId>,
+) {
+    let ast = w.ast;
     // Parameter i of each declaration; C++ gives every declaration of a
     // function the same number of parameters.
     let params: Vec<(DeclId, DeclId)> = decls
@@ -868,7 +954,6 @@ fn param_attrs(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) -> bool {
     groups(w, s, &others);
     let chain: Vec<DeclId> = params.iter().map(|&(_, p)| p).collect();
     chain_annotations(w, s, &chain);
-    true
 }
 
 /// The attributes and annotations parameter `d` of a block-scope function

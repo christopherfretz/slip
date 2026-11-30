@@ -14,16 +14,17 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
-    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    BASIS_EXT_DESTINATION, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
+    DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
+    ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart,
+    StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature, parse_namespace_path, policy_name,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -240,6 +241,19 @@ pub enum FoldError {
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
+    /// WP-193 FR2 (`09` §4 S5): the destination path `--to`, or one of its prefixes,
+    /// names something other than a namespace in some observer (`struct acme {}`, a
+    /// typedef, a variable, a function, a namespace alias, a namespace reached through
+    /// an inline namespace): no opening of it can be written. Refused at the rule,
+    /// before any edit (`to_not_namespace`). The least such declaration by
+    /// `(prefix, file, offset, what)` is named.
+    ToNotNamespace { prefix: String, what: String, file: Vec<u8>, offset: u64 },
+    /// WP-193 FR3 (WC1, `09` §4 S5): a component of `--to` is an object-like macro
+    /// (a `#define` or `-D`) defined, in some observer, at an opening the plan
+    /// rewrites: the renamed opening would expand it. Refused at the rule, before
+    /// any edit (`to_is_macro`), as `rename`'s `name_taken`. The least such opening
+    /// by `(file, offset)` is named, with the least component defined there.
+    ToIsMacro { component: String, file: Vec<u8>, offset: u64 },
 }
 
 impl fmt::Display for FoldError {
@@ -301,6 +315,24 @@ impl fmt::Display for FoldError {
             FoldError::FileRead { file, detail } => {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
             }
+            FoldError::ToNotNamespace { prefix, what, file, offset } => {
+                let article =
+                    if what.starts_with(['a', 'e', 'i', 'o', 'u']) && !what.starts_with("using") {
+                        "an"
+                    } else {
+                        "a"
+                    };
+                write!(
+                    f,
+                    "fold: to_not_namespace: `{prefix}` is {article} {what} at {}@{offset}, not a namespace: no opening of the destination can be written",
+                    String::from_utf8_lossy(file)
+                )
+            }
+            FoldError::ToIsMacro { component, file, offset } => write!(
+                f,
+                "fold: to_is_macro: `{component}` is an object-like macro defined at the opening at {}@{offset}: the renamed opening would expand it",
+                String::from_utf8_lossy(file)
+            ),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
@@ -353,7 +385,9 @@ struct BlockAcc {
     barriers: BTreeSet<MemberBarrier>,
     /// FR10: units with no unit key written at member level, across observers.
     unkeyed: BTreeSet<UnkeyedUnit>,
-    has_skipped_group: bool,
+    /// Some reading flags a skipped group at member level without its span (a
+    /// `skipped_group` barrier), so no other reading can be shown to have read it.
+    unspanned_skip: bool,
     /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
     /// owned files (`NamespaceOpening::owned_macro`).
     owned_macro: bool,
@@ -362,6 +396,27 @@ struct BlockAcc {
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
+}
+
+impl BlockAcc {
+    /// A skipped group at member level that no reading read (§4.4; WP-193 FR4,
+    /// OPEN-2): one reading's `skipped_group` barrier within which no reading has a
+    /// member unit, keyed or not, or a group flagged without its span. A unit of
+    /// another reading inside the span means that reading took the group and read
+    /// its text (its own skipped groups inside are barriers of their own, checked
+    /// the same way), so no configuration the run does not see can hide a mover
+    /// there (`09` §5.2).
+    fn has_unread_skipped_group(&self) -> bool {
+        let read = |lo: u64, hi: u64| {
+            self.members.iter().any(|m| lo <= m.lo && m.hi <= hi)
+                || self.unkeyed.iter().any(|u| lo <= u.lo && u.hi <= hi)
+        };
+        self.unspanned_skip
+            || self
+                .barriers
+                .iter()
+                .any(|b| b.kind == BarrierKind::SkippedGroup && !read(b.lo, b.hi))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -605,6 +660,17 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
+    // least declaration at a prefix of `--to` that is not a namespace.
+    let mut dest_prefixes: BTreeMap<u64, (bool, bool)> = BTreeMap::new();
+    let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
+    // WP-193 FR4 (WD1): the least declaration that the new prefix of `--to` would be
+    // found together with, or would hide (`to_ambiguous`).
+    let mut dest_ambiguous: Option<(u64, Vec<u8>, u64, String)> = None;
+    // WP-193 FR3 (WC1, WC3): the openings of `--from` some observer records as
+    // forbidding a multi-component tail, and the least `--to` component that is an
+    // object-like macro there (`0`: none), by `(file, open offset)`.
+    let mut dest_openings: BTreeMap<(Vec<u8>, u64), (bool, u64)> = BTreeMap::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -738,7 +804,7 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
-                            has_skipped_group: false,
+                            unspanned_skip: false,
                             owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
@@ -759,10 +825,12 @@ fn fold_from_summary(
                         for m in &op.members {
                             all_member_units.insert(m.key);
                         }
+                        // OPEN-2 (WP-193 FR4): a skipped group without its span.
+                        acc.unspanned_skip |= op.has_skipped_group
+                            && !op.barriers.iter().any(|b| b.kind == BarrierKind::SkippedGroup);
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
-                        acc.has_skipped_group |= op.has_skipped_group;
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
                     }
@@ -807,6 +875,63 @@ fn fold_from_summary(
                             .or_insert(ent);
                     }
                 }
+                FACT_KIND_DESTINATION => {
+                    let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("destination row: {e}"),
+                        }
+                    })?;
+                    let to_len = options.rule.to.len() as u64;
+                    for decl in fact.decls {
+                        if decl.depth > to_len {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "destination row: depth {} exceeds `--to`'s {to_len} components",
+                                    decl.depth
+                                ),
+                            });
+                        }
+                        match decl.kind {
+                            DestinationKind::Namespace => {
+                                dest_prefixes.entry(decl.depth).or_default().1 = true;
+                            }
+                            DestinationKind::InlineNamespace => {
+                                dest_prefixes.entry(decl.depth).or_default().0 = true;
+                            }
+                            DestinationKind::NotNamespace => {
+                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
+                                if dest_conflict.as_ref().is_none_or(|cur| cand < *cur) {
+                                    dest_conflict = Some(cand);
+                                }
+                            }
+                            DestinationKind::Ambiguous => {
+                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
+                                if dest_ambiguous.as_ref().is_none_or(|cur| cand < *cur) {
+                                    dest_ambiguous = Some(cand);
+                                }
+                            }
+                        }
+                    }
+                    for op in fact.openings {
+                        if op.macro_depth > to_len {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "destination row: macro depth {} exceeds `--to`'s {to_len} components",
+                                    op.macro_depth
+                                ),
+                            });
+                        }
+                        // WD4 (FR4): keyed by the close, which every reading shares.
+                        let e = dest_openings.entry((blob.file.clone(), op.close)).or_default();
+                        e.0 |= op.forbids_tail;
+                        if op.macro_depth > 0 && (e.1 == 0 || op.macro_depth < e.1) {
+                            e.1 = op.macro_depth;
+                        }
+                    }
+                }
                 _ => {}
             }
 
@@ -837,9 +962,27 @@ fn fold_from_summary(
     drop(blob_doms);
     drop(incomplete_blob_ids);
 
+    // WP-193 FR2 (`09` §4 S5): the destination and each of its prefixes must name a
+    // namespace or nothing in every observer; refused at the rule, before any edit.
+    if let Some((depth, file, offset, what)) = dest_conflict {
+        let prefix = MigrateRule::format_path(&options.rule.to[..depth as usize]);
+        return Err(FoldError::ToNotNamespace { prefix, what, file, offset });
+    }
+
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
     let (policy_stay, policy_moves, mut notes) =
         resolve_policy(&options.policy, &entities, &local_entities)?;
+    if let Some((depth, file, offset, what)) = &dest_ambiguous {
+        let depth = *depth as usize;
+        notes.push(format!(
+            "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
+             {}@{offset}: every opening of `{}` that would be renamed refuses",
+            MigrateRule::format_path(&options.rule.to[..depth]),
+            String::from_utf8_lossy(&options.rule.to[depth - 1]),
+            String::from_utf8_lossy(file),
+            MigrateRule::format_path(&options.rule.from),
+        ));
+    }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
@@ -1134,7 +1277,7 @@ fn fold_from_summary(
                 let (oi, ai) = ordered[i];
                 total_stayers[i] = direct_stayers[i].len();
                 total_movers[i] = direct_movers[i].len();
-                total_skipped[i] = ai.has_skipped_group;
+                total_skipped[i] = ai.has_unread_skipped_group();
                 subtree_movers[i].extend(direct_movers[i].iter().map(|m| m.key));
                 for j in (i + 1)..n {
                     let (oj, aj) = ordered[j];
@@ -1144,7 +1287,7 @@ fn fold_from_summary(
                     if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
-                        total_skipped[i] |= aj.has_skipped_group;
+                        total_skipped[i] |= aj.has_unread_skipped_group();
                         subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
                         nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter
@@ -1380,6 +1523,71 @@ fn fold_from_summary(
                 }
             }
 
+            // WP-193 FR3 (WC1): an opening the plan rewrites, at which some observer has
+            // an object-like macro named like a component of `--to`, refuses the rule.
+            // WC3: one that cannot take a multi-component `--to` tail (`inline`, an
+            // attribute) refuses `nested_opening` with its subtree's movers across every
+            // observer, as `macro_body` does, so an observer with no local mover there
+            // still writes the refusal (`09` §5.3); with no mover anywhere, the empty-pin
+            // rule below keeps the root whole.
+            for i in 0..n {
+                let (open_offset, acc) = ordered[i];
+                if dispositions[i] == BlockDisposition::AllStayers {
+                    continue;
+                }
+                let Some(&(forbids_tail, macro_depth)) =
+                    dest_openings.get(&(file.clone(), acc.close_offset))
+                else {
+                    continue;
+                };
+                if macro_depth > 0 {
+                    let component =
+                        String::from_utf8_lossy(&options.rule.to[(macro_depth - 1) as usize])
+                            .into_owned();
+                    return Err(FoldError::ToIsMacro {
+                        component,
+                        file: file.clone(),
+                        offset: open_offset,
+                    });
+                }
+                if forbids_tail {
+                    refusal_maps[i]
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::NestedOpening))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == root_of[i] {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
+            // WP-193 FR4 (WD1): some observer declares the last component of a prefix of
+            // `--to` where the new namespace would also be found, or which it would hide
+            // (`to_ambiguous`). Any rename of the root declares the new name, so every
+            // opening of `--from` that would be renamed refuses, with its subtree's movers
+            // across every observer; with none, the empty-pin rule below keeps it whole.
+            if dest_ambiguous.is_some() {
+                for i in 0..n {
+                    let (open_offset, acc) = ordered[i];
+                    if dispositions[i] == BlockDisposition::AllStayers
+                        || !acc.views.iter().any(|(p, _)| *p == options.rule.from)
+                    {
+                        continue;
+                    }
+                    refusal_maps[i]
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::ToAmbiguous))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == root_of[i] {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
             // MF-E1 / SF-E1: a refusal must pin something or it never converges. A
             // block-level refusal whose pin set is empty (the block holds no mover: it is
             // `Mixed` for a skipped group or for its enclosing `Mixed` opening, or it is
@@ -1552,6 +1760,21 @@ fn fold_from_summary(
 
     // Root-level basis extensions (SF4).
     let mut root_ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    // WP-193 FR2: the built-in destination row (kind 32), before any pluggable rule's,
+    // so a rule that emits kind 32 is a duplicate.
+    if !dest_prefixes.is_empty() {
+        let ext = DestinationExtension {
+            prefixes: dest_prefixes
+                .iter()
+                .map(|(&depth, &(inline, non_inline))| DestinationPrefix {
+                    depth,
+                    inline,
+                    non_inline,
+                })
+                .collect(),
+        };
+        root_ext_map.insert(BASIS_EXT_DESTINATION, ext.to_bytes());
+    }
     for rule in &mut options.rules {
         let rows = rule
             .finish_root(&ctx)
@@ -1640,26 +1863,12 @@ fn resolve_policy(
         // qualified name instead, so `stay legacy::x` names it. SF-I3 (WP-175 FR9): only
         // that name: a bare `stay x` or `moves x` names nothing, even when no other entity
         // is called `x` (`spec/migrate.md` §4.2).
-        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
-        let block_first = !base.contains("::") && !info.namespace_path.is_empty();
-        if block_first {
-            let mut qualified = String::new();
-            for seg in &info.namespace_path {
-                qualified.push_str(&String::from_utf8_lossy(seg));
-                qualified.push_str("::");
-            }
-            qualified.push_str(&norm);
-            let qualified = normalise_signature(&qualified);
-            if let Some(paren) = qualified.find('(') {
-                by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
-            }
-            by_full.entry(qualified).or_default().push(key);
-        } else {
-            if let Some(paren) = norm.find('(') {
-                by_base.entry(norm[..paren].to_owned()).or_default().push(key);
-            }
-            by_full.entry(norm).or_default().push(key);
+        // N-B1 (WP-193 FR2): the same name pins render by (`policy_name`).
+        let norm = normalise_signature(&policy_name(&norm, &info.namespace_path));
+        if let Some(paren) = norm.find('(') {
+            by_base.entry(norm[..paren].to_owned()).or_default().push(key);
         }
+        by_full.entry(norm).or_default().push(key);
         if need_ns {
             for len in 1..=info.namespace_path.len() {
                 by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);

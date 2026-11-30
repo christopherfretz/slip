@@ -112,11 +112,17 @@ fn sample_shard() -> Shard {
         PinEntry {
             site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
             pins: vec![d(1), d(2)],
+            reasons: vec![Reason::MacroBody, Reason::NestedOpening],
         },
-        PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+        PinEntry {
+            site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+            pins: Vec::new(),
+            reasons: vec![Reason::Crossing],
+        },
         PinEntry {
             site: PinSite::Insert(InsertSite { file: 0, at: 60, side: Side::Before, rank: 0 }),
             pins: vec![d(3)],
+            reasons: vec![Reason::Directive],
         },
     ];
     Shard {
@@ -227,11 +233,17 @@ fn sample_editset() -> EditSet {
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
                 pins: vec![d(1), d(2)],
+                reasons: vec![Reason::MacroBody, Reason::NestedOpening],
             },
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::Crossing],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 60, side: Side::Before, rank: 0 }),
                 pins: vec![d(3)],
+                reasons: vec![Reason::Directive],
             },
         ],
     }
@@ -483,21 +495,38 @@ fn section_46_reader_guards_every_field() {
         .uv(20)
         .count(1)
         .digest(&d(0x99))
+        .count(1)
+        .uv(1)
         .uv(0)
         .uv(0)
         .uv(30)
         .uv(40)
         .count(0)
+        .count(1)
+        .uv(3)
         .uv(1)
         .uv(0)
         .uv(60)
         .uv(1)
         .uv(0)
         .count(1)
-        .digest(&d(3));
+        .digest(&d(3))
+        .count(1)
+        .uv(10);
     let err = Shard::from_bytes(&shard_with_raw_pins(enc.as_bytes())).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     assert!(err.what.contains("not a subject"), "{err}");
+
+    // 12b. N-B2 (WP-193 FR2): a refuse claim's reason must be among its entry's
+    //      reasons (the claim carries the least of them), and the entry's reasons
+    //      are guarded as in EDTS 3.
+    let m = shard_broken(
+        |s| s.pins.as_mut().unwrap()[1].reasons = vec![Reason::MacroBody],
+        "sections.pins[1]",
+    );
+    assert!(m.contains("not among"), "{m}");
+    let m = shard_broken(|s| s.pins.as_mut().unwrap()[2].reasons.clear(), "sections.pins[2]");
+    assert!(m.contains("no reason"), "{m}");
 
     // 13. SF6: migration shard (section 41 `consulted` present) with a `refuse` claim
     //     and NO section 46 (`pins`) is refused — both for range and insertion refuses.
@@ -531,7 +560,7 @@ fn section_46_reader_guards_every_field() {
 
     // Binary error offset for a site with no refuse claim points into section 46.
     let mut enc = Encoder::new();
-    enc.count(1).uv(0).uv(0).uv(50).uv(56).count(0);
+    enc.count(1).uv(0).uv(0).uv(50).uv(56).count(0).count(1).uv(1);
     let bad_bytes = shard_with_raw_pins(enc.as_bytes());
     let err = Shard::from_bytes(&bad_bytes).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
@@ -578,6 +607,7 @@ fn edts_section_3_round_trip_and_absent_preserves_bytes() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn edts_section_3_reader_guards_every_field() {
     // 1. Empty section 3 on wire and in JSON is refused.
     let mut enc = Encoder::new();
@@ -636,7 +666,7 @@ fn edts_section_3_reader_guards_every_field() {
     let m = editset_broken(|x| x.pins[0].pins = vec![d(1), d(0x99)], "sections.pins[0].pins[1]");
     assert!(m.contains("not a subject"), "{m}");
     let mut enc = Encoder::new();
-    enc.count(1).uv(0).uv(0).uv(10).uv(20).count(1).digest(&d(0x99));
+    enc.count(1).uv(0).uv(0).uv(10).uv(20).count(1).digest(&d(0x99)).count(1).uv(1);
     let err = EditSet::from_bytes(&editset_with_raw_pins(enc.as_bytes())).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     assert!(err.what.contains("not a subject"), "{err}");
@@ -656,9 +686,91 @@ fn edts_section_3_reader_guards_every_field() {
     );
     assert!(m.contains("no refusal"), "{m}");
 
+    // 8. N-B2 (WP-193 FR2): reasons not empty, strictly ascending, never none or
+    //    outcome_only; an unlisted reason code on wire and an unknown name in JSON.
+    let m = editset_broken(|x| x.pins[0].reasons.clear(), "sections.pins[0]");
+    assert!(m.contains("no reason"), "{m}");
+    // WP-193 FR4 (OPEN-1): a `contested` site's entry pins the contested claim's
+    // subjects and gives no reason; one with a reason is refused, and every other
+    // site's entry still needs one.
+    let contested = |x: &mut EditSet| {
+        x.refusals[1].cause = Cause::Contested;
+        x.refusals[1].reason = Reason::None;
+        x.pins[1].pins = vec![d(2)];
+        x.pins[1].reasons.clear();
+        x.insertions.refusals[0].cause = Cause::Contested;
+        x.insertions.refusals[0].reason = Reason::None;
+        x.pins[2].reasons.clear();
+    };
+    let mut x = sample_editset();
+    contested(&mut x);
+    x.validate().unwrap();
+    assert_eq!(EditSet::from_bytes(&x.to_bytes()).unwrap(), x);
+    assert_eq!(EditSet::from_json(&x.to_json()).unwrap(), x);
+    let m = editset_broken(
+        |x| {
+            contested(x);
+            x.pins[1].reasons = vec![Reason::Crossing];
+        },
+        "sections.pins[1]",
+    );
+    assert!(m.contains("contested site's pin entry has a reason"), "{m}");
+    let m = editset_broken(
+        |x| {
+            contested(x);
+            x.pins[2].reasons = vec![Reason::Directive];
+        },
+        "sections.pins[2]",
+    );
+    assert!(m.contains("contested site's pin entry has a reason"), "{m}");
+    let m = editset_broken(
+        |x| {
+            contested(x);
+            x.pins[0].reasons.clear();
+        },
+        "sections.pins[0]",
+    );
+    assert!(m.contains("no reason"), "{m}");
+    editset_broken(
+        |x| x.pins[0].reasons = vec![Reason::NestedOpening, Reason::MacroBody],
+        "sections.pins[0].reasons[1]",
+    );
+    editset_broken(
+        |x| x.pins[0].reasons = vec![Reason::MacroBody, Reason::MacroBody],
+        "sections.pins[0].reasons[1]",
+    );
+    let m =
+        editset_broken(|x| x.pins[1].reasons = vec![Reason::None], "sections.pins[1].reasons[0]");
+    assert!(m.contains("none or outcome_only"), "{m}");
+    editset_broken(
+        |x| x.pins[1].reasons = vec![Reason::Crossing, Reason::OutcomeOnly],
+        "sections.pins[1].reasons[1]",
+    );
+    let mut enc = Encoder::new();
+    enc.count(1).uv(0).uv(0).uv(10).uv(20).count(0).count(1).uv(12);
+    let err = EditSet::from_bytes(&editset_with_raw_pins(enc.as_bytes())).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Malformed);
+    assert!(err.what.contains("Reason"), "{err}");
+    let mut bad_json = sample_editset().to_json();
+    if let json::Value::Object(top) = &mut bad_json
+        && let Some((_, json::Value::Object(secs))) = top.iter_mut().find(|(k, _)| k == "sections")
+        && let Some((_, json::Value::Array(pins))) = secs.iter_mut().find(|(k, _)| k == "pins")
+        && let json::Value::Object(entry) = &mut pins[0]
+        && let Some((_, json::Value::Array(reasons))) =
+            entry.iter_mut().find(|(k, _)| k == "reasons")
+    {
+        reasons[0] = json::Value::Str("no_such_reason".to_owned());
+    }
+    let jerr = EditSet::from_json(&bad_json).unwrap_err();
+    assert_eq!(jerr.path, "sections.pins[0].reasons[0]");
+    assert_eq!(
+        sample_editset().pin_reasons_of(PinSite::Range(Place { file: 0, lo: 10, hi: 20 })),
+        Some([Reason::MacroBody, Reason::NestedOpening].as_slice())
+    );
+
     // Binary check for unmatched site reports Malformed cleanly.
     let mut enc = Encoder::new();
-    enc.count(1).uv(0).uv(0).uv(50).uv(55).count(0);
+    enc.count(1).uv(0).uv(0).uv(50).uv(55).count(0).count(1).uv(1);
     let err = EditSet::from_bytes(&editset_with_raw_pins(enc.as_bytes())).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     assert!(err.what.contains("no refusal"), "{err}");
