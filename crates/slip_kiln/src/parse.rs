@@ -33,6 +33,7 @@ use crate::lookups::{Driver, Lookups};
 /// `#[non_exhaustive]`: start from `ParseOptions::default()` and set the
 /// fields wanted.
 #[non_exhaustive]
+#[allow(clippy::struct_excessive_bools, reason = "independent Kiln front-end recording switches")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ParseOptions<'a> {
     /// Keep Kiln's preprocessing record (Kiln `FrontEndOptions::pp_record`,
@@ -42,9 +43,14 @@ pub struct ParseOptions<'a> {
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) and
     /// its declaration-extent table (§19), which the closure reads through
     /// [`crate::written`]. Passed to Kiln via `FrontEndOptions::written_refs`
-    /// and `FrontEndOptions::decl_extents` (Kiln WP-3694); both stay `false`
-    /// unless `written` is set.
+    /// and `FrontEndOptions::decl_extents` (Kiln WP-3694); `decl_extents`
+    /// stays `false` unless `written` is set, and `written_refs` unless
+    /// `written` or [`ParseOptions::written_refs`] is.
     pub written: bool,
+    /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) alone,
+    /// without its declaration-extent table (§19). Plain `slip parse` and
+    /// `slip_digest::digest` read `written_refs` only, never `decl_extents`.
+    pub written_refs: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
     /// [`Unit::lookups`] (`spec/verify.md` §5.3, guard L1).
@@ -370,6 +376,11 @@ impl<'r> Unit<'r> {
         self.sm
     }
 
+    /// The unit's identifier interner.
+    pub fn interner(&self) -> &'r Interner {
+        self.interner
+    }
+
     /// The constant evaluator's state.
     pub fn oven(&self) -> &'r Oven {
         self.oven
@@ -577,6 +588,7 @@ fn new_shard(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 
@@ -666,10 +678,9 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
-        let inclusions = fe
-            .pp
-            .record()
-            .map(|rec| crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.main_file));
+        let inclusions = fe.pp.record().map(|rec| {
+            crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.interner, fe.main_file)
+        });
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -769,7 +780,7 @@ fn fe_options(
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
     fe.pp_record = options.pp_record;
-    fe.written_refs = options.written;
+    fe.written_refs = options.written || options.written_refs;
     fe.decl_extents = options.written;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);

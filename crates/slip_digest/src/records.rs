@@ -209,8 +209,8 @@ pub fn key_agreement(
         let mut seen: HashSet<DeclId> = memo.iter().map(|&(e, _)| e).collect();
         for u in written {
             if u.view.is_none()
-                && u.resolved.is_none()
-                && u.default_argument.is_none()
+                && u.resolved().is_none()
+                && u.default_argument().is_none()
                 && let Some(e) = u.entity
                 && seen.insert(e)
             {
@@ -510,7 +510,7 @@ fn collect(w: &mut Walk<'_>, written: &[Written], output: &Output) -> Result<Vec
             kind: u.kind,
             class: u.class,
             name,
-            indeterminate: u.cause.is_some(),
+            indeterminate: u.cause().is_some(),
             local,
             files,
         });
@@ -676,6 +676,7 @@ mod tests {
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
             ownership_pending: None,
+            cmdline_skipped_groups: Vec::new(),
         }
     }
 
@@ -756,6 +757,7 @@ mod tests {
                     owned_unkeyed: 0,
                     owned_causes: Vec::new(),
                     ownership_pending: None,
+                    cmdline_skipped_groups: Vec::new(),
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),

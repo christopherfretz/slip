@@ -323,8 +323,10 @@ impl<'a> TreeContext<'a> {
 
 /// The cause every entity and definition tree of the TU takes, before any
 /// other (WP-185 fix round 4, WA-d1 and N-d1): the flat walk's whole-TU
-/// refusals, [`crate::walk::K1_TU`] and then [`crate::walk::K9_TU`], by the
-/// predicates `walk::refuse_k1_tu` and `walk::refuse_k9_tu` read; then
+/// refusals, [`crate::walk::K1_TU`], [`crate::walk::K9_TU`] and then
+/// [`crate::walk::K6_TU`] (WP-191 fix round 5), by the predicates
+/// `walk::refuse_k1_tu`, `walk::refuse_k9_tu` and `walk::refuse_k6_tu` read;
+/// then
 /// [`Cause::Error`] in an error TU: the AST holds a declaration Kiln found
 /// invalid without a substitution-failure mark (`digest.invalid.unmarked`, a
 /// real error, `spec/digest.md` §10) or an erroneous expression
@@ -334,10 +336,13 @@ impl<'a> TreeContext<'a> {
 /// is `error`, and a tree each; the tree of the valid one would otherwise be
 /// determinate.
 fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
-    crate::walk::k1_tu(w).or_else(|| crate::walk::k9_tu(w)).or_else(|| {
-        (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
-            .then_some(Cause::Error)
-    })
+    crate::walk::k1_tu(w)
+        .or_else(|| crate::walk::k9_tu(w))
+        .or_else(|| crate::walk::k6_tu(w))
+        .or_else(|| {
+            (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
+                .then_some(Cause::Error)
+        })
 }
 
 /// SF-C (WP-185 FR2): a tree is defined only over an AST that records Kiln's

@@ -2251,12 +2251,17 @@ five conditions hold (any failure keeps byte `0`, strict):
    written in the same stream (`decayed && by_value == 0`). A literal whose
    array bound or object is read (`sizeof`, array initialisation, reference to
    array, `constexpr` pointer) is strict.
-2. **Stringise origin.** Ordinary `StringKind`; `pp.origin(sm, loc)` is
-   `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`;
-   `pp.made(sm, loc)` has `arg` and neither `va_opt` nor `invalid`; `e` is not
-   `REGROUPED`.
+2. **Stringise origin.** Ordinary `StringKind`; walking zero or more plain
+   `Origin::Arg` hops from `loc` (each with `ParamUse::Plain` at `use_tok` and
+   not `ExpFlags::REGROUPED`, cycle-checked and bounded at 256 hops) reaches
+   `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }` at
+   `made_loc`; `pp.made(sm, made_loc)` has `arg` and neither `va_opt` nor
+   `invalid`; `e` is not `REGROUPED`. Any non-`Arg` intermediate hop (such as
+   `MadeKind::Paste`), any paste-operand hop (`ParamUse::PasteOperand`,
+   including placemarker paste `a ## b`), or a middle macro that re-stringises
+   the literal (`#`) fails closed and stays strict.
 3. **One token (KG1 interim).** `ast.exprs.end_loc(expr)` is absent or equal to
-   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, loc)`
+   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, made_loc)`
    succeeds as an ordinary string with no ud-suffix whose bytes equal the AST
    `StringLiteral`'s bytes. Adjacent concatenation (`"x" #e`, `#e ""`) fails
    here.
@@ -2275,15 +2280,22 @@ five conditions hold (any failure keeps byte `0`, strict):
    unmarked tokens, immediately before or after a marked run, and between two
    adjacent marked runs) is written into unmarked content so that no byte
    outside the markable spans is dropped; only separators strictly inside one
-   marked run are absorbed into that marker.
+   marked run are absorbed into that marker (sound because each inner separator
+   comes either from the markable span's own bytes on that side or from
+   macro-body bytes between two parameter substitutions outside every span,
+   hence equal by the overlay span guard).
 
 Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
 `legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
 full `::legacy::g` matches `whole_written_range`), a span covering a full
 template-id such as `legacy::f<int>` (only a span covering the template name
-`legacy::f` matches the written reference), and a requalified macro body
-forwarded through `XSTR` (the edited tokens sit on a `#define` directive line,
-which produces no written-reference file range).
+`legacy::f` matches the written reference), a requalified macro body forwarded
+through `XSTR` (the edited tokens sit on a `#define` directive line, which
+produces no written-reference file range), nested macro arguments such as
+`ASSERT(F(legacy::f)())` (the pre-image claim does not hold in step 4), and a
+line splice directly before a token such as `acme::T \\\nacme::C` (Kiln locates
+the token at the backslash, as clang does, so the token counts as partly
+covered; indentation after the splice aligns normally).
 
 ## 10. Indeterminate units
 
@@ -3342,7 +3354,8 @@ every `place` in `places` (the edit sites and every copy source inside a site):
 - **The TU's refusals (WP-185 fix round 4, WA-d1, N-d1):** before any
   other cause, every `entity_tree` and `definition_tree` of a TU takes, in
   order: `K1_TU` when the walk holds an unqualified `typeof`, `K9_TU` when it
-  holds an address space (the predicates by which the flat walk refuses the
+  holds an address space, `K6_TU` when it holds a Kiln K6 / K-e1 site
+  (WP-191 fix round 5) (the predicates by which the flat walk refuses the
   whole TU, shared, not copied), then `Cause::Error` in an error TU (a
   declaration Kiln found invalid without a substitution-failure mark, or an
   erroneous expression: `ExprDeps::ERROR` or `RecoveryExpr`). Kiln's

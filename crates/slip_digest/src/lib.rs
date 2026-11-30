@@ -447,6 +447,30 @@ pub struct Output {
     /// observer carries one. `None` under the empty table, when no such
     /// cause was found, and when the causes were applied to `<order>`.
     pub ownership_pending: Option<OwnershipPending>,
+    /// Read-only skipped conditional groups whose condition (or an earlier
+    /// branch) read a command-line `-D` definition or `-U` undefine, and
+    /// which were not already refused by rule (2) (`spec/verify.md` §2.1
+    /// limit (iii); WP-180 limit (iii) option (c)). Strictly ascending by
+    /// `(file, line, column)`. Outside the digests (empty under the empty
+    /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
+    /// and per-site notes without refusing the run.
+    pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
+}
+
+/// One read-only skipped conditional group hidden by a command-line `-D` or
+/// `-U` ([`Output::cmdline_skipped_groups`], `spec/verify.md` §2.1 limit (iii)).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CmdlineSkippedGroup {
+    /// Subject path of the skipped directive's opener (empty if unknown).
+    pub file: Vec<u8>,
+    /// 1-based line of the opener; 0 iff `column` is 0.
+    pub line: u64,
+    /// 1-based column of the opener; 0 iff `line` is 0.
+    pub column: u64,
+    /// Number of occurrences at this site in this translation unit (>= 1).
+    pub count: u64,
+    /// Distinct command-line macro names read, strictly ascending.
+    pub macros: Vec<String>,
 }
 
 /// The skipped-group finding a walk dropped under the deferral of
