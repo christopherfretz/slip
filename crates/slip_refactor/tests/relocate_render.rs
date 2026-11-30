@@ -569,8 +569,10 @@ fn check_images(tag: &str, done: &Done, obs: &[(&str, &[&str])]) {
         posts.push(format!("--- {rel}\n{post}"));
     }
     let Some(cc) = compiler() else {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
-        eprintln!("{tag}: no clang++ on PATH; images not compiled");
+        common::tools::missing(
+            &format!("relocate_render.rs {tag} (compile)"),
+            "no clang++ on PATH",
+        );
         return;
     };
     for &(main, args) in obs {
@@ -3275,7 +3277,7 @@ fn render_sfg3_keyword_in_header() {
 /// post image.
 fn link(tag: &str, done: &Done, mains: &[&str]) {
     let Some(cc) = compiler() else {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no clang++");
+        common::tools::missing(&format!("relocate_render.rs {tag} (link)"), "no clang++ on PATH");
         return;
     };
     let root = done.fx.tree.root();

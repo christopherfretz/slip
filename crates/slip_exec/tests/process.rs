@@ -248,9 +248,7 @@ fn s4_address_space_cap_wraps_transparently() {
 /// cap cannot run under it, and runs without it.
 #[test]
 fn s4_address_space_cap_stops_a_hog() {
-    if Command::new("python3").arg("--version").output().map_or(true, |o| !o.status.success()) {
-        assert!(std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"), "SLIP_CI=1 and no python3");
-        eprintln!("python3 not installed; skipping the hog test");
+    if !common::tools::require("process.rs s4_address_space_cap_stops_a_hog", "python3") {
         return;
     }
     let mut hog = Command::new("python3");

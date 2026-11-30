@@ -341,7 +341,7 @@ impl StepEnv {
             cargo_home,
             runner_env: std::env::vars_os().collect(),
             xtask: std::env::current_exe().map(|p| vec![p.into_os_string()]).unwrap_or_default(),
-            slip_ci: std::env::var_os("SLIP_CI").is_some_and(|v| v == "1"),
+            slip_ci: crate::tools::on(crate::tools::CI),
             rustup_home: home_dir("RUSTUP_HOME", ".rustup"),
         }
     }
@@ -1246,8 +1246,8 @@ fn resolve_step_runtime(env: &StepEnv) -> Result<StepRuntime, String> {
 /// what the gate's own settings mean there (a test's skip guard reads
 /// `SLIP_CI`; a nested cargo reads `RUSTFLAGS` and the cargo settings).
 const GATE_ENV: &[&str] = &[
-    "SLIP_CI",
-    "SLIP_REQUIRE_ALL",
+    crate::tools::CI,
+    crate::tools::REQUIRE_ALL,
     "SLIP_BLESS",
     "SLIP_TEST_ROOT",
     "SLIP_TEST_RSS_CAP_KB",

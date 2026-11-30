@@ -6,6 +6,11 @@
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
+/// The rule for a test that needs an installed tool (`spec/harness.md` §1
+/// principle 3), one file with xtask's.
+#[path = "../../../../xtask/src/tools.rs"]
+pub mod tools;
+
 use std::path::PathBuf;
 
 /// The directory under which a test makes its scratch directories: under

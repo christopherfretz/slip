@@ -220,7 +220,7 @@ impl FakeEnv {
             .env("FAKE_CARGO_TEST_JSON", &self.test_json)
             .env("FAKE_CARGO_KILN_JSON", &self.kiln_json)
             .env_remove("SLIP_BLESS")
-            .env_remove("SLIP_CI")
+            .env_remove(xtask::tools::CI)
             .env_remove("SLIP_CI_JOBS")
             .env_remove("SLIP_CI_EST_RSS_KB")
             .env_remove("SLIP_TEST_RSS_CAP_KB")
@@ -2499,7 +2499,7 @@ fn wp213_fr2_inputs_are_pinned_before_any_cargo_call() {
 // (`SLIP_CI`, `RUSTFLAGS`, `CARGO_TARGET_*`, …) fails the step.
 #[test]
 fn wp213_fr2_rustc_env_of_the_gates_own_is_refused() {
-    for var in ["SLIP_CI", "RUSTFLAGS", "CARGO_TARGET_X_RUNNER", "PATH"] {
+    for var in [xtask::tools::CI, "RUSTFLAGS", "CARGO_TARGET_X_RUNNER", "PATH"] {
         let env = FakeEnv::new("fr2-rustc-env", &[("alpha", "")]);
         let kiln = std::fs::read_to_string(&env.kiln_json).unwrap();
         std::fs::write(&env.kiln_json, kiln.replace("SLIP_KILN_PIN", var)).unwrap();

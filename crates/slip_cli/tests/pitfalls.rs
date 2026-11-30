@@ -904,12 +904,7 @@ struct Env {
 
 impl Env {
     fn from_process() -> Env {
-        Env {
-            cc: compiler(),
-            require_all: ["SLIP_REQUIRE_ALL", "SLIP_CI"]
-                .iter()
-                .any(|k| std::env::var_os(k).is_some_and(|v| v == "1")),
-        }
+        Env { cc: compiler(), require_all: common::tools::required().is_some() }
     }
 }
 
@@ -1707,12 +1702,7 @@ fn outcomes_end_to_end_and_pre_2() {
 #[test]
 fn compiler_disagreement_is_an_error() {
     let Some(cc) = compiler() else {
-        assert!(
-            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
-                .iter()
-                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
-            "no clang++"
-        );
+        common::tools::missing("pitfalls.rs compiler_disagreement_is_an_error", "no clang++");
         return;
     };
     let root = work_dir("t2");

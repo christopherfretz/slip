@@ -873,6 +873,17 @@ fn s3_test_targets_unread_forms() {
     assert_eq!(lint(&f), Vec::<String>::new());
 }
 
+// §3 (WP-213 fix round 2, SF-B4): the repository itself passes every lint,
+// so a test run catches what the `lint` step would: a skip guard written
+// ad hoc again (re-check b's mutant B6) fails here as well as there.
+#[test]
+fn s3_the_repository_passes_every_lint() {
+    let root = xtask::repo_root();
+    let found: Vec<String> =
+        xtask::lint::run(&root).unwrap().iter().map(ToString::to_string).collect();
+    assert_eq!(found, none());
+}
+
 // §3 `ci-env` (WP-213 fix round 2, WB3): code under test does not read the
 // Actions runner's environment; `SLIP_CI` and names outside `crates/` pass.
 #[test]
@@ -890,7 +901,68 @@ fn s3_ci_env() {
     f.write("xtask/src/ci_env.rs", "const X: &str = \"GITHUB_SHA\";\n");
     let msg = "ci-env: names the Actions runner's environment (`CI`, `GITHUB_*`, `RUNNER_*`); \
                code under test reads `SLIP_CI` only";
-    assert_eq!(lint(&f), [2, 4, 6].map(|l| format!("crates/slip_cdb/src/lib.rs:{l}: {msg}")),);
+    // Line 3's string is `tool-guards`' (s3_tool_guards), not this lint's.
+    let ci_env: Vec<String> = lint(&f).into_iter().filter(|l| l.contains(": ci-env: ")).collect();
+    assert_eq!(ci_env, [2, 4, 6].map(|l| format!("crates/slip_cdb/src/lib.rs:{l}: {msg}")));
+}
+
+// §3 `tool-guards` (WP-213 fix round 2, SF-B3/SF-B4): a skip for a missing
+// tool goes through `xtask/src/tools.rs`. Each ad-hoc form of the guards
+// the workspace had is reported at its line; the helper's calls, the
+// constants set on a child, other `SLIP_CI_*` names, comments and the
+// helper itself pass.
+#[test]
+fn s3_tool_guards() {
+    let f = Fixture::new("tool-guards");
+    f.write(
+        "crates/slip_cdb/tests/t.rs",
+        "fn a() { assert!(std::env::var_os(\"SLIP_CI\").is_none_or(|v| v != \"1\")); }\n\
+         fn b() -> bool { [\"SLIP_REQUIRE_ALL\", \"SLIP_CI\"].iter().any(|k| f(k)) }\n\
+         fn c() -> bool { std::env::var_os(tools::REQUIRE_ALL).is_some() }\n\
+         fn d() -> bool { tools::on(tools::CI) }\n\
+         fn e() -> bool { Command::new(\"which\").arg(\"patch\").status().is_ok() }\n\
+         fn g() -> bool { Command::new(\"python3\").arg(\"--version\").output().is_err() }\n\
+         fn h(t: &str) -> bool {\n\
+             Command::new(t)\n\
+                 .arg(\"--version\")\n\
+                 .status()\n\
+                 .is_ok_and(|s| s.success())\n\
+         }\n\
+         fn i() -> bool { std::env::var_os(\"SLIP_CI_JOBS\").is_some() }\n\
+         // std::env::var_os(\"SLIP_CI\") in a comment\n\
+         fn j() -> bool { tools::require(\"t\", \"patch\") }\n\
+         fn k(c: &mut Command) { c.env(tools::CI, \"1\").env_remove(tools::REQUIRE_ALL); }\n\
+         fn l() -> String { String::from_utf8_lossy(&Command::new(\"cc\").arg(\"--version\").output().unwrap().stdout).into() }\n",
+    );
+    f.write("xtask/src/tools.rs", "pub const CI: &str = \"SLIP_CI\";\n");
+    f.write("xtask/src/gate_x.rs", "fn a() -> bool { crate::tools::on(crate::tools::CI) }\n");
+    f.write("xtask/tests/x.rs", "fn a() -> bool { tools::on(tools::CI) }\n");
+    let at = |l: usize, why: &str| {
+        format!(
+            "crates/slip_cdb/tests/t.rs:{l}: tool-guards: {why}; a missing tool goes through \
+             `xtask/src/tools.rs` (`tools::require`, `tools::installed`, `tools::missing`)"
+        )
+    };
+    let string = "names `SLIP_CI` or `SLIP_REQUIRE_ALL` by a string (the names are `tools::CI` \
+                  and `tools::REQUIRE_ALL`)";
+    let reads = "reads `SLIP_CI` or `SLIP_REQUIRE_ALL` in place";
+    let mut want = vec![
+        at(1, string),
+        at(2, string),
+        at(3, reads),
+        at(4, reads),
+        at(5, "looks a tool up with `which`"),
+        at(6, "tests a `--version` probe in place"),
+        at(9, "tests a `--version` probe in place"),
+        "xtask/tests/x.rs:1: tool-guards: reads `SLIP_CI` or `SLIP_REQUIRE_ALL` in place; a \
+         missing tool goes through `xtask/src/tools.rs` (`tools::require`, `tools::installed`, \
+         `tools::missing`)"
+            .to_owned(),
+    ];
+    want.sort();
+    let mut got = lint(&f);
+    got.sort();
+    assert_eq!(got, want);
 }
 
 // §3 `member-steps` (WP-213 fix round 2, SF-B2; re-check b's probe

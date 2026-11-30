@@ -31,6 +31,7 @@ use slip_model::{Digest, FileRef, formats};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use xtask::tools;
 use xtask::transform::mutate::{self, mutations};
 use xtask::transform::oracles::parse_depfile;
 use xtask::transform::run::{
@@ -3174,7 +3175,8 @@ fn xtask_env(root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, 
         .env("PATH", root.join("no-such-bin"))
         .env_remove("SLIP_TEST_ROOT")
         .env_remove("SLIP_CLANG")
-        .env_remove("SLIP_REQUIRE_ALL");
+        .env_remove(tools::REQUIRE_ALL)
+        .env_remove(tools::CI);
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -3283,7 +3285,7 @@ fn s6_3_the_command() {
     // SLIP_REQUIRE_ALL=1: a clang oracle skipped for want of a compiler is
     // an ERROR; with --no-clang it is not.
     let (code, out, _) =
-        xtask_env(&root, &["--slip", FAKE, "--only", "a-pass"], &[("SLIP_REQUIRE_ALL", "1")]);
+        xtask_env(&root, &["--slip", FAKE, "--only", "a-pass"], &[(tools::REQUIRE_ALL, "1")]);
     assert_eq!(code, Some(1));
     assert!(
         out.starts_with(
@@ -3294,8 +3296,23 @@ fn s6_3_the_command() {
     let (code, _, _) = xtask_env(
         &root,
         &["--slip", FAKE, "--only", "a-pass", "--no-clang"],
-        &[("SLIP_REQUIRE_ALL", "1")],
+        &[(tools::REQUIRE_ALL, "1")],
     );
+    assert_eq!(code, Some(0));
+    // SLIP_CI=1 (WP-213 fix round 2, SF-B3): the compiler is a tool the jobs
+    // install, so the same skip is an ERROR there too; with --no-clang it is
+    // not.
+    let (code, out, _) =
+        xtask_env(&root, &["--slip", FAKE, "--only", "a-pass"], &[(tools::CI, "1")]);
+    assert_eq!(code, Some(1));
+    assert!(
+        out.starts_with(
+            "ERROR rename/a-pass: the clang oracle was skipped: no compiler (SLIP_CI=1)\n"
+        ),
+        "{out}"
+    );
+    let (code, _, _) =
+        xtask_env(&root, &["--slip", FAKE, "--only", "a-pass", "--no-clang"], &[(tools::CI, "1")]);
     assert_eq!(code, Some(0));
     let (code, out, _) = xtask(&root, &["--slip", FAKE, "--only", "c-x", "--only", "d-x"]);
     assert_eq!(code, Some(1));
@@ -3553,7 +3570,7 @@ fn s6_2_require_case_insensitive() {
         let (code, out, _) = xtask_env(
             &c.root,
             &["--slip", FAKE, "--no-clang"],
-            &[("SLIP_TEST_ROOT", test_root.to_str().unwrap()), ("SLIP_REQUIRE_ALL", "1")],
+            &[("SLIP_TEST_ROOT", test_root.to_str().unwrap()), (tools::REQUIRE_ALL, "1")],
         );
         assert_eq!(code, Some(1), "{out}");
         assert!(
@@ -3561,6 +3578,15 @@ fn s6_2_require_case_insensitive() {
             "{out}"
         );
         assert!(out.contains("transform: 0 passed, 0 failed, 1 error\n"), "{out}");
+        // SLIP_CI=1 alone leaves a capability of the volume a SKIP (it is
+        // not a tool the jobs install; docs/ci.md).
+        let (code, out, _) = xtask_env(
+            &c.root,
+            &["--slip", FAKE, "--no-clang"],
+            &[("SLIP_TEST_ROOT", test_root.to_str().unwrap()), (tools::CI, "1")],
+        );
+        assert_eq!(code, Some(0), "{out}");
+        assert!(out.contains("transform: 0 passed, 0 failed, 1 skipped\n"), "{out}");
     }
 }
 
@@ -3877,12 +3903,7 @@ fn s6_4_clang_lint() {
 
     // SF-B: report skip when clang is absent, failing only under SLIP_REQUIRE_ALL=1.
     let Some(clang) = find_clang(&|n| std::env::var_os(n)) else {
-        let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
-        assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-            "s6_4_clang_lint: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-        );
-        eprintln!("SKIP s6_4_clang_lint: {reason}");
+        tools::missing("s6_4_clang_lint", "no clang++ ($SLIP_CLANG, clang++-19, or clang++)");
         return;
     };
     let clang_env = [("SLIP_CLANG", clang.to_str().unwrap())];
@@ -4223,12 +4244,7 @@ fn require_clang_or_skip(test_name: &str) -> Option<PathBuf> {
     if let Some(clang) = find_clang(&|n| std::env::var_os(n)) {
         return Some(clang);
     }
-    let reason = "no clang++ ($SLIP_CLANG, clang++-19, or clang++)";
-    assert!(
-        std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
-        "{test_name}: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-    );
-    eprintln!("SKIP {test_name}: {reason}");
+    tools::missing(test_name, "no clang++ ($SLIP_CLANG, clang++-19, or clang++)");
     None
 }
 

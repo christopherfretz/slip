@@ -474,13 +474,7 @@ fn real_tools() -> Result<(String, String), String> {
 }
 
 fn skip(test: &str, reason: &str) {
-    assert!(
-        ["SLIP_REQUIRE_ALL", "SLIP_CI"]
-            .iter()
-            .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
-        "{test}: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
-    );
-    eprintln!("SKIP {test}: {reason}");
+    xtask::tools::missing(test, reason);
 }
 
 /// A git repository at `dir` with a three-file cmake project (one

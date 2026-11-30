@@ -15,6 +15,10 @@
 #[path = "../../slip_kiln/tests/common/work_root.rs"]
 mod work_root;
 
+#[allow(dead_code, reason = "a part of the shared helper")]
+#[path = "../../../xtask/src/tools.rs"]
+mod tools;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::process::Command;
@@ -432,12 +436,7 @@ fn insert_patch_form() {
 
     // Apply with `patch -p0` if installed and check exact post-image bytes
     // (required under `SLIP_CI=1`, docs/ci.md).
-    let have_patch = Command::new("patch").arg("--version").output().is_ok();
-    assert!(
-        have_patch || std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"),
-        "SLIP_CI=1 and no patch(1)"
-    );
-    if have_patch {
+    if tools::require("insertions.rs insert_patch_form (patch -p0)", "patch") {
         let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("wp174-patch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -2513,16 +2512,9 @@ fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) ->
 
 /// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
 /// directory of their own accepts the program. Skipped, saying so, without
-/// clang (unless `SLIP_REQUIRE_ALL=1`).
+/// clang (unless `SLIP_REQUIRE_ALL=1` or `SLIP_CI=1`).
 fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(
-            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
-                .iter()
-                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
-            "no {CLANG}"
-        );
-        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
+    if !tools::require(&format!("insertions.rs {name}"), CLANG) {
         return;
     }
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
@@ -3155,16 +3147,9 @@ fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
 // ===================================================================
 
 /// `clang++-19 -E <args>` of `src`, or `None` without clang (skipped,
-/// saying so, unless `SLIP_REQUIRE_ALL=1`).
+/// saying so, unless `SLIP_REQUIRE_ALL=1` or `SLIP_CI=1`).
 fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> Option<String> {
-    if Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(
-            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
-                .iter()
-                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
-            "no {CLANG}"
-        );
-        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
+    if !tools::require(&format!("insertions.rs {name}"), CLANG) {
         return None;
     }
     let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))

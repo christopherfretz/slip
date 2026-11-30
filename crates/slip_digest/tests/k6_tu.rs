@@ -117,11 +117,10 @@ fn run(name: &str, std: &str, libcxx: bool, extra: &str) -> (usize, usize, usize
 fn wp191_fr5_k6_tu_standard_headers() {
     let libcxx = std::path::Path::new("/usr/include/c++/v1/utility").is_file();
     if !libcxx {
-        assert!(
-            std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"),
-            "SLIP_CI=1 and no libc++ headers at /usr/include/c++/v1"
+        common::tools::missing(
+            "k6_tu wp191_fr5_k6_tu_standard_headers (libc++ cases)",
+            "no libc++ headers at /usr/include/c++/v1",
         );
-        eprintln!("k6_tu: no libc++ headers at /usr/include/c++/v1; libc++ cases not run");
     }
     for (std, lib) in [("c++17", false), ("c++20", false), ("c++17", true), ("c++20", true)] {
         if lib && !libcxx {

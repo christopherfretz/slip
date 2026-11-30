@@ -32,7 +32,11 @@ tests are specified in `spec/pitfalls.md` §1.
    `SLIP_CI=1` (hosted CI, `docs/ci.md`) makes a test that would skip for
    lack of a tool the CI installs (clang 19, libc++ 19, a C++26 compiler,
    `patch`, `git`, `python3`) fail instead; it leaves capabilities of the
-   file system and the corpora as they are.
+   file system and the corpora as they are. The rule is one file,
+   `xtask/src/tools.rs`, which every such test goes through (§3
+   `tool-guards`): `SKIP <test>: <reason>` on standard error, or, under
+   either variable, the test fails with `<test>: required by <VAR>=1 but
+   cannot run: <reason>`.
    A transform test reports a missing capability as an oracle skipped
    (§6.4), with the same rule.
 4. **Tight gates on deterministic numbers, loose on time.** Counters are
@@ -219,6 +223,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `case-collisions` | No two tracked paths, or directories of them, are equal with ASCII case folded. |
 | `ci-env` | No `.rs` file under `crates/` has the string `"CI"` or one starting `"GITHUB_"` or `"RUNNER_"` outside a `//` comment. |
 | `member-steps` | With `default-members` in the root `Cargo.toml`, every workspace member is one of them, in `KILN_LINKING`, or on `MEMBER_STEP_ALLOW` in `xtask/src/lint/crates.rs`. |
+| `tool-guards` | No `.rs` file under `crates/` or `xtask/`, outside `xtask/src/tools.rs` and its tests and the lint's own module and tests, names `"SLIP_CI"` or `"SLIP_REQUIRE_ALL"` by a string, reads either in place, looks a tool up with `which`, or tests a `--version` probe in place. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -379,6 +384,26 @@ in both places.
   line): `` `<name>` is a workspace member no test step runs: not in
   `default-members` (the `test` step), not in KILN_LINKING (the `kiln`
   step), not on MEMBER_STEP_ALLOW in xtask/src/lint/crates.rs``.
+- **`tool-guards`.** A skip for a missing tool that does not honour
+  `SLIP_CI` passes on a runner that lacks the tool, so the jobs' verdict
+  would rest on less than they claim (§1 principle 3). The rule lives in
+  one file, `xtask/src/tools.rs` (xtask's module `tools`, and by
+  `#[path]` a module of each crate's `tests/common`): `tools::require`,
+  `tools::installed`, `tools::missing`, and the names `tools::CI` and
+  `tools::REQUIRE_ALL`. Outside it and its tests (`xtask/tests/tools.rs`),
+  the lint module and its tests, a line
+  (outside a `//` comment) of a `.rs` file under `crates/` or `xtask/` is
+  reported when it has the string `"SLIP_CI"` or `"SLIP_REQUIRE_ALL"`;
+  calls `var_os(`, `env::var(`, `vars(` or `vars_os(` (and, outside
+  `xtask/src/`, `tools::on(`) and has the word `CI` or `REQUIRE_ALL`
+  outside a string; has
+  `Command::new("which")`, `which::` or `command -v`; or has
+  `"--version"` and its statement (to the line ending in `;`, `{` or
+  `}`, at most ten lines) has `.is_ok()`, `.is_err()`, `.is_ok_and(`,
+  `.map_or(` or `.success()`. Message, at the line: ``<what>; a missing
+  tool goes through `xtask/src/tools.rs` (`tools::require`,
+  `tools::installed`, `tools::missing`)``. It reads the plain forms only;
+  a guard written another way is a review item.
 
 ## 4. Work packages
 
@@ -700,6 +725,9 @@ unavailable `require:` capability (`SKIP`) is an `ERROR` (`<reason>
 (SLIP_REQUIRE_ALL=1)`), and a test that passes with its clang oracle
 skipped for want of a compiler (not for `--no-clang`) is an `ERROR`,
 "the clang oracle was skipped: no compiler (SLIP_REQUIRE_ALL=1)".
+The compiler is a tool, so `SLIP_CI=1` makes that pass an `ERROR` too
+(`… no compiler (SLIP_CI=1)`); a `require:` capability's `SKIP` stays a
+`SKIP` under `SLIP_CI` alone.
 It is for a host that has every capability and must show it: a release
 candidate's gate.
 

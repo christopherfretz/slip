@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use common::{Mem, Rng};
 use slip_apply::{ApplyError, patch};
@@ -177,15 +177,6 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 
-fn have(tool: &str) -> bool {
-    Command::new(tool)
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 /// Writes the pre-image under `dir`, applies `diff` with the tool, and
 /// returns each file's bytes after, or the tool's complaint.
 fn apply_with(
@@ -320,9 +311,7 @@ fn round_trip(tool: &str, alphabet: &[u8], cases: usize, seed: u64) -> usize {
 // files with CRLF lines, missing final newlines and names with spaces.
 #[test]
 fn s7_2_patch_applies_with_patch_1() {
-    if !have("patch") {
-        assert!(std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"), "SLIP_CI=1 and no patch(1)");
-        eprintln!("skipped 1: no patch(1)");
+    if !common::tools::require("patch.rs s7_2_patch_applies_with_patch_1", "patch") {
         return;
     }
     assert_eq!(round_trip("patch", b"ab \t{}", 150, 0x63_0001), 300);
@@ -331,9 +320,7 @@ fn s7_2_patch_applies_with_patch_1() {
 // §7.2, the same property through a second tool, `git apply`.
 #[test]
 fn s7_2_patch_applies_with_git_apply() {
-    if !have("git") {
-        assert!(std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"), "SLIP_CI=1 and no git");
-        eprintln!("skipped 1: no git");
+    if !common::tools::require("patch.rs s7_2_patch_applies_with_git_apply", "git") {
         return;
     }
     assert_eq!(round_trip("git", b"ab \t{}", 150, 0x63_0002), 300);
@@ -350,12 +337,7 @@ fn s7_2_nul_and_invalid_utf8() {
     let d = diff(&[(b"/w/bin", pre, post)], Some(b"/w")).unwrap();
     assert!(d.windows(4).any(|w| w == b"-a\0b"));
     for tool in ["patch", "git"] {
-        if !have(tool) {
-            assert!(
-                std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"),
-                "SLIP_CI=1 and no {tool}"
-            );
-            eprintln!("skipped 1: no {tool}");
+        if !common::tools::require("patch.rs s7_2_nul_and_invalid_utf8", tool) {
             continue;
         }
         let dir = scratch(&format!("bin-{tool}"));

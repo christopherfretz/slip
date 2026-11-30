@@ -498,7 +498,11 @@ fn print_outcomes(
     selected: &[PathBuf],
     reports: Vec<Option<Ran>>,
 ) -> bool {
-    let require_all = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
+    // A `require:` capability is of the host or volume: SLIP_REQUIRE_ALL
+    // alone. The clang oracle's compiler is a tool: SLIP_REQUIRE_ALL or
+    // SLIP_CI (`crate::tools`, spec/harness.md §1 principle 3).
+    let require_all = crate::tools::on(crate::tools::REQUIRE_ALL);
+    let tool_required = crate::tools::required();
     let mut counts = [0usize; 7];
     let mut clang_skipped = 0;
     let (mut off, mut skipped) = (0usize, 0usize);
@@ -511,11 +515,13 @@ fn print_outcomes(
         if require_all && let Outcome::Skip(reason) = &report.outcome {
             report.outcome = Outcome::Error(format!("{reason} (SLIP_REQUIRE_ALL=1)"));
         }
-        if require_all && report.clang_skipped && !opts.no_clang && report.outcome == Outcome::Pass
+        if let Some(var) = tool_required
+            && report.clang_skipped
+            && !opts.no_clang
+            && report.outcome == Outcome::Pass
         {
-            report.outcome = Outcome::Error(
-                "the clang oracle was skipped: no compiler (SLIP_REQUIRE_ALL=1)".into(),
-            );
+            report.outcome =
+                Outcome::Error(format!("the clang oracle was skipped: no compiler ({var}=1)"));
         }
         let id = dir
             .strip_prefix(root.join("tests").join("transform"))

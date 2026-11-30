@@ -306,13 +306,7 @@ fn s2_1_6_examples_under_another_compiler() {
     let compilers = suitable_compilers(&s.0);
     if compilers.is_empty() {
         let reason = format!("no C++26 compiler among {COMPILERS:?} on PATH");
-        assert!(
-            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
-                .iter()
-                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
-            "SLIP_REQUIRE_ALL=1 and {reason}"
-        );
-        say(&format!("SKIP header.rs s2_1_6_examples_under_another_compiler: {reason}"));
+        common::tools::missing("header.rs s2_1_6_examples_under_another_compiler", &reason);
         return;
     }
     let include = repository_resource().join("include");

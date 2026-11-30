@@ -72,3 +72,106 @@ pub fn ci_env(repo: &Repo) -> Vec<Violation> {
     }
     out
 }
+
+/// `tool-guards`: a test that skips for want of an installed tool does so
+/// through `xtask/src/tools.rs` (`spec/harness.md` §1 principle 3), whose
+/// rule honours `SLIP_REQUIRE_ALL` and `SLIP_CI`. Outside that file and its
+/// tests (`xtask/tests/tools.rs`), the lint module and its tests, no `.rs` file under `crates/` or `xtask/`:
+/// names either variable by a string (the constants `tools::CI` and
+/// `tools::REQUIRE_ALL` are the names); reads one in place (`var_os(`,
+/// `env::var(`, `vars(`, `vars_os(` on a line naming `CI` or
+/// `REQUIRE_ALL` outside a string; `tools::on(` too outside `xtask/src/`); looks a tool up
+/// with `which` or `command -v`; or tests a `--version` probe in place
+/// (`.is_ok()`, `.is_err()`, `.is_ok_and(`, `.map_or(`, `.success()` in
+/// the statement that passes `"--version"`). It reads the plain forms
+/// only: a guard written another way is a review item.
+pub fn tool_guards(repo: &Repo) -> Vec<Violation> {
+    const HELPER: &str = "xtask/src/tools.rs";
+    let rust = |f: &&str| Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"));
+    let scoped = |f: &&str| {
+        (f.starts_with("crates/") || f.starts_with("xtask/"))
+            && *f != HELPER
+            && !f.starts_with("xtask/src/lint/")
+            && *f != "xtask/src/lint.rs"
+            && *f != "xtask/tests/lint.rs"
+            && *f != "xtask/tests/tools.rs"
+    };
+    let mut out = Vec::new();
+    for path in repo.files().filter(rust).filter(scoped) {
+        let Some(text) = repo.read(path) else { continue };
+        let lines: Vec<&str> = text.lines().map(|l| l.split("//").next().unwrap_or(l)).collect();
+        for (i, code) in lines.iter().enumerate() {
+            let mut say = |why: &str| {
+                out.push(Violation::new(
+                    path,
+                    Some(i + 1),
+                    "tool-guards",
+                    format!("{why}; a missing tool goes through `{HELPER}` (`tools::require`, `tools::installed`, `tools::missing`)"),
+                ));
+            };
+            if code.contains("\"SLIP_CI\"") || code.contains("\"SLIP_REQUIRE_ALL\"") {
+                say(
+                    "names `SLIP_CI` or `SLIP_REQUIRE_ALL` by a string (the names are `tools::CI` and `tools::REQUIRE_ALL`)",
+                );
+            }
+            let reads =
+                ["var_os(", "env::var(", "vars(", "vars_os("].iter().any(|r| code.contains(r))
+                    || (!path.starts_with("xtask/src/") && code.contains("tools::on("));
+            let names = blank_strings(code)
+                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|t| t == "CI" || t == "REQUIRE_ALL");
+            if reads && names {
+                say("reads `SLIP_CI` or `SLIP_REQUIRE_ALL` in place");
+            }
+            if code.contains("Command::new(\"which\")")
+                || code.contains("which::")
+                || code.contains("command -v")
+            {
+                say("looks a tool up with `which`");
+            }
+            if code.contains("\"--version\"") {
+                let mut stmt = String::new();
+                for next in &lines[i..lines.len().min(i + 10)] {
+                    stmt.push_str(next);
+                    let t = next.trim_end();
+                    if t.ends_with(';') || t.ends_with('{') || t.ends_with('}') {
+                        break;
+                    }
+                }
+                let tested = [".is_ok()", ".is_err()", ".is_ok_and(", ".map_or(", ".success()"]
+                    .iter()
+                    .any(|t| stmt.contains(t));
+                if tested {
+                    say("tests a `--version` probe in place");
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `code` with the text inside each `"…"` string blanked (a backslash
+/// escapes the next character), so a word in a string is not taken for a
+/// name: `var_os("CI")` is `ci-env`'s, not a read of `tools::CI`.
+fn blank_strings(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let (mut inside, mut escaped) = (false, false);
+    for c in code.chars() {
+        if !inside {
+            inside = c == '"';
+            out.push(c);
+        } else if escaped {
+            escaped = false;
+            out.push(' ');
+        } else if c == '\\' {
+            escaped = true;
+            out.push(' ');
+        } else if c == '"' {
+            inside = false;
+            out.push(c);
+        } else {
+            out.push(' ');
+        }
+    }
+    out
+}

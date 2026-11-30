@@ -350,12 +350,10 @@ fn s8_4_inputs_standard_library_headers() {
     let argv = ["c++", "-std=c++17", "main.cpp"];
     let s = f.parse(".", &argv);
     if s.outcome.status != Status::Ok && s.outcome.message.contains("cstddef") {
-        assert!(
-            std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"),
-            "SLIP_CI=1 and no C++ standard library: {}",
-            s.outcome.message
+        common::tools::missing(
+            "parse.rs s8_4_inputs_standard_library_headers",
+            &format!("no C++ standard library: {}", s.outcome.message),
         );
-        eprintln!("skipped: no C++ standard library found: {}", s.outcome.message);
         return;
     }
     assert_eq!(s.outcome.status, Status::Ok, "{:?}", s.outcome);

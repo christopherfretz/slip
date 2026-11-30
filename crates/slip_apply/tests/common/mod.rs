@@ -6,6 +6,11 @@
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
 
+/// The rule for a test that needs an installed tool (`spec/harness.md` §1
+/// principle 3), one file with xtask's.
+#[path = "../../../../xtask/src/tools.rs"]
+pub mod tools;
+
 /// The directory under which a test makes the trees a front end, `slip`
 /// or `slip_apply` reads: under `$SLIP_TEST_ROOT` when set, else
 /// `CARGO_TARGET_TMPDIR` (`spec/harness.md` §11.5).
