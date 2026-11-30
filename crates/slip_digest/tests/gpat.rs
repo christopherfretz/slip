@@ -644,6 +644,7 @@ fn fold_results(
             owned_lists: None,
             ownership_pending: None,
             cmdline_skipped: None,
+            read_only_cuts: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.validate().expect("valid verify shard");

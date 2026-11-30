@@ -339,6 +339,7 @@ pub(super) fn render(p: &Plan, extras: &[Extra<'_>]) -> Value {
     render_container(
         Plan::KIND,
         Plan::VERSION,
+        &NAMES,
         vec![
             ("tool", tool),
             ("configurations", Value::Array(configurations)),
