@@ -516,7 +516,7 @@ impl FileCondMap {
             // Kiln drops an attribute it does not know (`unknown attribute ignored`)
             // with no record of its tokens: only header bytes of identifier
             // characters, colons and blanks show that every token is one the
-            // records name (fail closed; ledger row 3).
+            // records name (fail closed; ledger row 60).
             let text = sm.text(op.file).as_bytes();
             let header = usize::try_from(op.open_offset)
                 .ok()

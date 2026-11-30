@@ -1530,7 +1530,11 @@ object is `Ref::local`. Neither form is allowed in a key.
 lambda-expression is walked inside a key or a type digest (the operand
 of a `decltype` in a signature, a template argument) would need the
 key that is being written. The key or type that holds it is
-indeterminate.
+indeterminate. A content digest is a unit of its own, not inside the
+key or the type digest that asks for it (the key of a `consteval`
+block, which a closure under it reaches from a type): its
+lambda-expressions are written as where it is asked for alone, so the
+digest does not depend on what asked first (WP-208 fix round 3).
 
 **Names a program reads.** A local entity has no key that a rule can
 map, and no spelled-entity record can report it, so a rename of a
@@ -2551,20 +2555,6 @@ this spec says:
   (`Unsupported("typedef/alignment-by-declaration")`, `digest-kinds.md`
   §4.2 rule 9: Kiln's `alignof` and its cached layout read different
   declarations);
-- it holds a constructor definition whose mem-initializers the AST does
-  not hold: one Kiln did not check because its class or the definition
-  itself is in a template (`DEPENDENT_CTX`) or it is invalid, with a
-  ctor-initializer or without, since the AST does not say which
-  (`Unsupported("kiln/pattern-mem-initializers")`,
-  `spec/landed/digest/WP-124.md`); an instantiation's constructor holds
-  its own list and is not one. A local class is in the unit of what
-  holds it, so the unit is the constructor's own only for a class
-  member; for a local class it is the holder's: a function or member
-  function (its body, or a lambda in it), a friend's body, a data
-  member (a lambda in its default member initialiser), a member function
-  (a lambda in a default argument), a class template (a lambda in a
-  default template argument), a concept, a variable template, and a
-  function that is not a template whose expansion statement holds one;
 - its key collides with another entity's (§3.4);
 - it holds demand-driven state that `digest-kinds.md` could not assign to a
   derived unit;
@@ -2827,6 +2817,17 @@ Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
 baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
 `scheme = 3`.
 
+WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
+WP-3200): every constructor's stream writes, after `ColdDeclData`
+`ctor_inits`, the presence byte of the record and, for a constructor
+definition in a template, the record (`digest-kinds.md` §9.5). Every
+constructor unit's digest changes by that byte; a pattern constructor
+that was indeterminate (`kiln/pattern-mem-initializers`, retired) is
+determinate. No comparison goes from a difference to equal: the units
+that change were indeterminate, or change on both sides alike.
+No baseline of scheme 3 has been recorded since WP-050, so WP-214
+shares `scheme = 3` (to be confirmed by the supervisor at the merge).
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
@@ -3060,6 +3061,88 @@ that would pass a bound is indeterminate with the cause
 - The bounds and `STACK_SIZE` are part of the scheme (§11): a unit that
   is indeterminate for `walk/depth` under one value would have a digest
   under another.
+- **Warmth-independent `DEPTH_LIMIT` (height rule and abort-memo invariance,
+  WP-208):** whether a key, namespace view, probe key (`probe_u`, `listed`,
+  `existing`), type digest, content digest, or constant content digest hits
+  `DEPTH_LIMIT` must never depend on walk order or memo warmth. Every clean
+  memoised entry stores its intrinsic `DEPTH_LIMIT` height
+  `h = peak_depth - start_depth` (computed over the full computation window,
+  including `view_cause` for keys) and is reused at entry depth `d` iff
+  `d + h <= DEPTH_LIMIT`, updating `max_depth = max(max_depth, d + h)` so
+  enclosing callers record the exact cold-walk height; otherwise the entry
+  misses and falls through to a cold walk, with every side channel on. Pure
+  `DEPTH_LIMIT`-aborted results (no cycle hit, no `NODE_LIMIT` hit,
+  `self_rooted` unchanged, and per-unit when referencing a unit-local entity)
+  are memoised per walk (swapped with `ProbeMemos` in probe mode and not
+  discarded at key boundaries) keyed by `(entity/type/constant, view/mode,
+  entry_depth)` — plus `(entity, view)` for namespaces that hit `walk/depth`
+  at `depth == 0` (`depth_aborted_ns`, swapped with `ProbeMemos`) — bounding
+  shared-DAG work past `DEPTH_LIMIT` with memory bounded by
+  `entries × (DEPTH_LIMIT + 1) = entries × 201`. That bound is also the
+  practical figure, not a worst case: a node of a DAG that passes the
+  limit is reached at nearly every entry depth on the way down, so it
+  holds about 200 abort entries, one per depth. Measured in the test
+  profile (WP-208 fix round 2: `tests/depth_dag.rs`'s cases (a)–(d) and
+  the re-walk, between n = 600 and n = 2000 nodes past the limit), each
+  such node costs 1.5–4.9 ms and 30–39 KB of peak resident memory, about
+  8–24 µs and 150–195 bytes per entry depth. Under `NODE_LIMIT`,
+  memo-warmth dependence is the same defect class and remains open as a
+  documented limit (`docs/wp/WP-208.md`).
+- **When a pure abort is served (WP-208 fix round 3).** A pure abort met
+  no cycle, so every in-progress check its computation made answered
+  "absent": of the keys in progress, the content-keyed entities in
+  progress, and the namespaces and entities whose `listed` and
+  `existing` are in progress. Its entry is served only where each of
+  those checks would answer "absent" again:
+  - Each entry carries its *filter*: exactly the entities, by set, that
+    its computation checked, with the filters of the pure aborts it was
+    served (a computation that met no abort adds nothing to the
+    computation around it).
+  - The entry is served where none of them is in progress; elsewhere
+    the lookup misses and the walk is cold. The entry's own entity is
+    checked before the lookup, as the cold walk checks it.
+  - Then every check the cold walk makes answers as the stored
+    computation's did, and the cold walk is that computation: the hit
+    equals the cold walk. A key the cut-off subtree entered may be an
+    ancestor where the entry is asked for later; there the cold walk
+    stops at it with `key/cycle`, and the entry is not served.
+  - Clean memos need no filter. A computation that met no abort and
+    reached an entity that is in progress where it is asked for later
+    would reach that entity's computation, which reaches it: a cycle,
+    which is an abort. A clean hit comes before the in-progress check
+    and answers the same in any context.
+  - A set put aside (the keys inside a content digest, both sets in
+    probe writing) is replaced by an empty one. What a computation
+    checks in it does not depend on the context and is not in the
+    filter of a computation around. `listed` and `existing` entries,
+    which probe writing does not swap, are also keyed by whether probe
+    writing is on.
+- **What a memo hit leaves out (WP-208 fix round 2).** A hit, clean or
+  pure abort, stands for the computation it skips: its digest and cause,
+  and everything else that computation writes. Each such side channel is
+  of one of three kinds, and none needs a replay of its own:
+  - *Replayed on the hit:* the per-stream records the caller reads at once
+    (`left_out`, `op_refs` and the unit's local uses on a type hit, the
+    names digest of a constant), stored with the entry.
+  - *A join over the walk:* what the walk keeps across units (rule use;
+    the lists' parents and keys, `record_parents`; the
+    reached expressions; the matches of the table). Each is a set, or a
+    map whose value per entity does not depend on the computation, or
+    (rule use's traces) a map keyed by entity that keeps the value of the
+    computation of least rank: 0 for a computation that met no abort,
+    else 1 + the depth it was entered at, ties broken by the greater
+    value. A join gives the same result in any order of the writes and
+    absorbs a repeated one. Every computation that stores an entry wrote
+    to these with the same channels on as the walk that hits it (no
+    computation puts a channel aside but probe writing, whose memos are
+    its own), so what a hit skips is already in them: the cold walk's
+    result. Rule use is therefore that of the entity's key of least rank:
+    a key that stops at the depth limit in one deep reference and is
+    formed in a shallow one is counted, in every order.
+  - *Written once, by a computation that does not depend on depth:* the
+    operand unit, the emits and the templated mark of a content-keyed
+    entity are kept only from a computation that met no abort or was
+    entered at depth 0, the depth its unit is written at.
 
 ## 13. Completeness obligations
 

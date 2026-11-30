@@ -453,7 +453,7 @@ pub(super) fn opening_writes_inline(unit: &Unit<'_>, d: DeclId) -> WroteInline {
 /// unknown to class D, which then refuses on any macro event in its window. It
 /// is WP-193 fix round 7's (bytes) whitelist ([`opening_inline`]) over the whole
 /// header, and goes with it: when Kiln records the attribute-specifiers it drops
-/// (ledger `docs/requests/kiln-workarounds.md` row 3).
+/// (ledger `docs/requests/kiln-workarounds.md` row 60).
 pub(super) fn header_bytes_plain(header: &[u8]) -> bool {
     let body = header.strip_suffix(b"{").unwrap_or(header);
     body.iter().all(|&c| {

@@ -68,7 +68,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     // Cold maps keyed by an expression or a declaration (`COLD_MAPS`).
     ("OperLookups.by_expr", "value", Computed("the operator lookup sets")),
     ("TemplateTables.defaults", "value", Read("head: a default type argument")),
-    ("TemplateTables.pattern_mem_inits", "value", Stream("the pattern's mem-initializers")),
+    (
+        "TemplateTables.pattern_mem_inits",
+        "value",
+        Stream("the pattern's mem-initializers (decl_class::ctor_inits)"),
+    ),
     ("TemplateTables.expr_targs", "value", Read("holders: expr_targs")),
     ("TemplateTables.expr_nns", "value", Read("holders: expr_nns")),
     ("TemplateTables.size_of_pack_partial", "value", Computed("a partial substitution")),
@@ -144,7 +148,7 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     (
         "kiln_ast::templates::PatternMemInitId",
         "ty",
-        Stream("the constructor's stream is indeterminate (decl_class::ctor_inits)"),
+        Read("written_type: decl_class::pattern_mem_init, a base or the class as written"),
     ),
     ("kiln_ast::templates::Requirement", "0", Read("holders: a type requirement")),
     ("kiln_ast::templates::SpecInfo", "args", Computed("converted; args_as_written is read")),

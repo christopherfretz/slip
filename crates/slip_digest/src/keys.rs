@@ -247,126 +247,235 @@ impl Walk<'_> {
     /// rules along the chain if `view` is `Some(true)`, none if
     /// `Some(false)`. `None` is the entity's own key, mapped if it is
     /// owned (rule 1).
+    /// Looks up a memoised key for entity `e`. Returns `(Some(hit), _)` on
+    /// a height-valid hit or namespace `TOO_DEEP` short-circuit; otherwise
+    /// `(None, already_memoised)`. A clean memo answers the same in any
+    /// context (`pure.rs`), so it comes before the in-progress check.
+    fn lookup_key_memo(
+        &mut self,
+        e: DeclId,
+        view: Option<bool>,
+        is_ns: bool,
+    ) -> (Option<KeyRes>, bool) {
+        let memo = match view {
+            None => self.keys.get(&e).copied(),
+            Some(b) => self.owned_state.views.get(&(e, b)).copied(),
+        };
+        if let Some((k, height)) = memo {
+            if self.fits_depth(height) {
+                return (Some(k), true);
+            }
+            // A namespace key has no discriminator — only its parent chain.
+            // If its intrinsic height exceeds the remaining depth budget, a
+            // cold re-walk is guaranteed to hit `TOO_DEEP` with no other
+            // observable effect; short-circuit in O(1) time and stack.
+            if is_ns {
+                self.aborts += 1;
+                self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
+                return (Some(KeyRes::None(Some(TOO_DEEP))), true);
+            }
+        }
+        (None, memo.is_some())
+    }
+
+    fn store_key_memo(
+        &mut self,
+        target: (DeclId, Option<bool>),
+        flags: (bool, bool),
+        depths: (u32, u32),
+        (res, filter): (KeyRes, crate::pure::Filter),
+        keyed: Option<(bool, Key)>,
+        marks: (u64, u64, u64, u64),
+    ) {
+        let (e, view) = target;
+        let (is_ns, already_memoised) = flags;
+        let (entry_depth, height) = depths;
+        let (aborts, cycle_aborts, node_aborts, rooted) = marks;
+        if self.local.self_rooted != rooted {
+            return;
+        }
+        if !already_memoised && self.aborts == aborts {
+            match view {
+                None => self.keys.insert(e, (res, height)),
+                Some(b) => self.owned_state.views.insert((e, b), (res, height)),
+            };
+            if let Some(k) = keyed {
+                self.owned_state.keyed.insert(e, k);
+            }
+        } else if self.aborts != aborts
+            && self.cycle_aborts == cycle_aborts
+            && self.node_aborts == node_aborts
+        {
+            if is_ns && entry_depth == 0 && res == KeyRes::None(Some(TOO_DEEP)) {
+                self.depth_aborted_ns.insert((e, view), filter);
+            } else {
+                self.key_abort_memo.insert((e, view, entry_depth), (res, filter));
+            }
+        }
+    }
+
+    /// A pure abort of `e`'s key in `view` that may be served here
+    /// (`pure.rs`): at this depth, or for a namespace whose key aborted
+    /// from depth 0, at any depth (`depth_aborted_ns`). After the
+    /// in-progress check, as the cold walk makes it first.
+    fn key_abort_hit(&mut self, e: DeclId, view: Option<bool>, is_ns: bool) -> Option<KeyRes> {
+        let (k, f, limit) = if let Some(f) = self.depth_aborted_ns.get(&(e, view)).filter(|_| is_ns)
+        {
+            (KeyRes::None(Some(TOO_DEEP)), f, crate::walk::DEPTH_LIMIT + 1)
+        } else {
+            let (k, f) = self.key_abort_memo.get(&(e, view, self.depth))?;
+            (*k, f, crate::walk::DEPTH_LIMIT)
+        };
+        // For `depth_aborted_ns` the check never fails as far as is known
+        // (a namespace's key checks the namespaces around it, and none of
+        // their keys asks for a namespace inside), but it is one rule for
+        // every abort hit (`pure.rs`).
+        if !self.pure_serves(f) {
+            return None;
+        }
+        let f = f.clone();
+        self.pure_hit(&f);
+        self.aborts += 1;
+        self.max_depth = self.max_depth.max(limit);
+        Some(k)
+    }
+
     fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
         // Numbering an owner reads no key (`local.rs`).
         if crate::local::numbering_mode(self) {
             return KeyRes::None(Some(crate::local::IN_NUMBERING));
         }
         let e = self.entity(d);
+        let is_ns = self.ast.decls.get(e).kind() == DeclKind::Namespace;
         // WP-144 amendment 2: in probe writing, a namespace is always
         // keyed in its dependency view (never its own view or `ns_table`).
-        if self.probe > 0 && view.is_none() && self.ast.decls.get(e).kind() == DeclKind::Namespace {
+        if self.probe > 0 && view.is_none() && is_ns {
             return self.key_in(e, Some(false));
         }
-        let memo = match view {
-            None => self.keys.get(&e),
-            Some(b) => self.owned_state.views.get(&(e, b)),
-        };
-        if let Some(k) = memo {
-            return *k;
+        let (hit, already_memoised) = self.lookup_key_memo(e, view, is_ns);
+        if let Some(k) = hit {
+            return k;
         }
-        if self.keys_in_progress.contains(&e) {
+        if self.keys_in_progress.check(e) {
             // What is computed above this point depends on the path that
             // reached the cycle: not memoised, as for a depth abort.
             self.aborts += 1;
+            self.cycle_aborts += 1;
             return KeyRes::None(Some(KEY_CYCLE));
         }
-        // WP-144: resolve `entity_view(e)` (which may run `probe_u(e)` or
-        // build `ns_table`) before marking `e` in `keys_in_progress`, so
-        // `probe_u(e)` does not mistake the outer `key_in(e, None)` for a
-        // cycle on `e`. Capture `aborts` first so a probe abort prevents
-        // path-dependent memoisation and attaches its cause to `e`'s key
-        // (WP-144 W1: fail closed with indeterminate, never `Verified`).
-        let aborts = self.aborts;
+        if let Some(k) = self.key_abort_hit(e, view, is_ns) {
+            return k;
+        }
+        // WP-144: resolve `entity_view(e)` before marking `e` in
+        // `keys_in_progress`, inside the key's height window (WP-208 SF1).
+        let (aborts, cycle_aborts, node_aborts) =
+            (self.aborts, self.cycle_aborts, self.node_aborts);
+        let h_mark = self.start_height();
+        let mark = self.pure_start();
         let view_cause = if view.is_none() && !self.rules.is_empty() && self.has_existing() {
             let (_, c) = self.entity_view_res(e);
             c.or_else(|| self.existing_state.probe_causes.get(&e).copied())
         } else {
             None
         };
+        // A memoised key walked again (its height does not fit) keeps
+        // every side channel on: its traces are of a greater rank than the
+        // clean computation's, which they cannot replace (`rule_use.rs`),
+        // and what it records for the lists of ownership is what the clean
+        // computation recorded (WP-208 fix round 2, MF-B; fix round 1 put
+        // them aside, and then an abort memo stored in such a walk did not
+        // stand for the traces it skips).
         if !self.enter() {
-            crate::rule_use::forget(self, e, view);
+            let _ = self.finish_height(h_mark);
+            let _ = self.pure_end(mark, false);
+            crate::rule_use::forget(self, e, view, crate::rule_use::rank(false, h_mark.1));
             return KeyRes::None(Some(TOO_DEEP));
         }
         let rooted = self.local.self_rooted;
         self.keys_in_progress.insert(e);
-        // A key does not depend on the unit that asks for it: the unit's
-        // local state is put aside (`Walk::in_key`).
         let saved = self.take_unit();
         let types = self.take_types();
         self.in_key += 1;
-        // Read from the representative: Kiln's first declaration may be
-        // one an instantiation made outside its class, whose template head
-        // is the instantiation's (WP-032).
         let computed = self.compute_key_in(self.representative(e), view);
         self.in_key -= 1;
         self.restore_types(types);
         self.unit = saved;
         let mut keyed = None;
+        let rank = crate::rule_use::rank(self.aborts == aborts, h_mark.1);
         let res = match computed {
             Ok((key, cause)) => {
                 let cause = merge(cause, view_cause);
                 let kind = key.kind;
-                // The lists of ownership (WP-146) read the key before the
-                // table and the ownership it was formed under.
-                let before =
-                    (view.is_none() && self.owned_state.record_parents).then(|| key.clone());
-                // An entity's own key is counted for rule use (WP-069),
-                // a dependency entity's unmapped (WP-110 rule 1); a
-                // namespace's key in a member's view is no entity's, but
-                // in the owned view it is a level of the chain a namespace
-                // rule's counts climb (WP-111).
-                // `rule_applies(e, None)` adds no `key/cycle` of its own
-                // (the one `follow_patterns` avoids by taking its view):
-                // the same question was asked for `view_cause` above,
-                // before `e` entered `keys_in_progress`, and has returned
-                // (memoised, or not, with its cause in `view_cause`). This
-                // `key_in(e, None)` is reached from inside `existing_res(e)`
-                // only through `probe_u(e)`, which puts `e` in
-                // `keys_in_progress` first, so the call returns `key/cycle`
-                // before this point, or through a key that names `e` (an
-                // instantiating template's, `existing_res`'s S1 branch):
-                // a real cycle of the definitions, already a cause in
-                // `view_cause`, which fails closed. The rest of
-                // `existing_res` reads no key of `e` (`key_namespace`,
-                // `candidate_namespace`, `key_kind_of`, `is_program_wide`
-                // are structural; `listed_res` keys namespaces only).
-                let key = match view {
-                    None if self.rule_applies(e, None) => {
-                        keyed = before.map(|k| (true, k));
-                        crate::rule_use::map(self, e, key)
-                    }
-                    None => {
-                        keyed = before.map(|k| (false, k));
-                        crate::rule_use::unmapped(self, e, key)
-                    }
-                    Some(true) => crate::rule_use::in_owned_view(self, e, key),
-                    Some(false) => {
-                        let mapped = self.map_key(e, view, key);
-                        crate::rule_use::in_dep_view(self, e, &mapped);
-                        mapped
-                    }
-                };
+                let (key, rec) = self.apply_key_rules(e, view, key, rank);
+                keyed = rec;
                 let id = self.key_id(&key);
                 KeyRes::Key { id, kind, cause }
             }
             Err(cause) => {
-                crate::rule_use::forget(self, e, view);
+                crate::rule_use::forget(self, e, view, rank);
                 KeyRes::None(cause)
             }
         };
-        self.keys_in_progress.remove(&e);
+        self.keys_in_progress.remove(e);
         self.leave();
-        if self.aborts == aborts && self.local.self_rooted == rooted {
-            match view {
-                None => self.keys.insert(e, res),
-                Some(b) => self.owned_state.views.insert((e, b), res),
-            };
-            if let Some(k) = keyed {
-                self.owned_state.keyed.insert(e, k);
+        let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
+        self.store_key_memo(
+            (e, view),
+            (is_ns, already_memoised),
+            (h_mark.1, height),
+            (res, filter),
+            keyed,
+            (aborts, cycle_aborts, node_aborts, rooted),
+        );
+        res
+    }
+
+    /// Maps a computed key under the rule table and records rule-use (at
+    /// `rank`, `rule_use::rank`) and ownership-list metadata for
+    /// [`Walk::key_in`].
+    fn apply_key_rules(
+        &mut self,
+        e: DeclId,
+        view: Option<bool>,
+        key: Key,
+        rank: u32,
+    ) -> (Key, Option<(bool, Key)>) {
+        // The lists of ownership (WP-146) read the key before the
+        // table and the ownership it was formed under.
+        let before = (view.is_none() && self.owned_state.record_parents).then(|| key.clone());
+        // An entity's own key is counted for rule use (WP-069),
+        // a dependency entity's unmapped (WP-110 rule 1); a
+        // namespace's key in a member's view is no entity's, but
+        // in the owned view it is a level of the chain a namespace
+        // rule's counts climb (WP-111).
+        // `rule_applies(e, None)` adds no `key/cycle` of its own
+        // (the one `follow_patterns` avoids by taking its view):
+        // the same question was asked for `view_cause` above,
+        // before `e` entered `keys_in_progress`, and has returned
+        // (memoised, or not, with its cause in `view_cause`). This
+        // `key_in(e, None)` is reached from inside `existing_res(e)`
+        // only through `probe_u(e)`, which puts `e` in
+        // `keys_in_progress` first, so the call returns `key/cycle`
+        // before this point, or through a key that names `e` (an
+        // instantiating template's, `existing_res`'s S1 branch):
+        // a real cycle of the definitions, already a cause in
+        // `view_cause`, which fails closed. The rest of
+        // `existing_res` reads no key of `e` (`key_namespace`,
+        // `candidate_namespace`, `key_kind_of`, `is_program_wide`
+        // are structural; `listed_res` keys namespaces only).
+        match view {
+            None if self.rule_applies(e, None) => {
+                (crate::rule_use::map(self, e, key, rank), before.map(|k| (true, k)))
+            }
+            None => (crate::rule_use::unmapped(self, e, key, rank), before.map(|k| (false, k))),
+            Some(true) => (crate::rule_use::in_owned_view(self, e, key, rank), None),
+            Some(false) => {
+                let mapped = self.map_key(e, view, key);
+                crate::rule_use::in_dep_view(self, e, &mapped, rank);
+                (mapped, None)
             }
         }
-        res
     }
 
     /// The key of namespace `d` in the view `view` (`true`: owned), as a
@@ -1854,7 +1963,7 @@ pub(crate) fn mark_mapped_collisions(
     let mut keyed: Vec<(Digest, DeclId, KeyKind)> = w
         .keys
         .iter()
-        .filter_map(|(&e, r)| match *r {
+        .filter_map(|(&e, &(r, _))| match r {
             KeyRes::Key { id, kind, .. } => Some((id, e, kind)),
             KeyRes::None(_) => None,
         })

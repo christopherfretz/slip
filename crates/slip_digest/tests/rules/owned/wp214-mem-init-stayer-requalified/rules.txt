@@ -1,0 +1,2 @@
+# WP-214: the migration's template base that stays (legacy::B, read-only, beside a dependency's acme::B) requalified in the base list and in the pattern constructor's mem-initializer: the pattern's Type id is legacy::B<T> on both sides.
+relocate legacy => :: acme
