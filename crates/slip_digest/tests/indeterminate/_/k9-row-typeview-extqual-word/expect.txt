@@ -1,0 +1,7 @@
+# WP-106 fix round 5 (MF-1): was `differ/TypeView/ExtQual.word`.
+# Its TU holds an address space, so every unit is refused for Kiln K9
+# (`walk::refuse_k9_tu`) and the pair can no longer differ. Restore it
+# when a Kiln fix for K9 is at the pin. Its expectation was:
+#   changed v
+indeterminate <order>
+indeterminate v
