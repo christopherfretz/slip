@@ -1,7 +1,9 @@
 // std: c++20
 #include "side.h"
-// WP-211 FR1 (SF3 / R6): N has unrelated visible peek(T, T) plus ADL_ONLY hidden friend
-// peek(const T&) declared in plain class Other; must fail closed.
+// WP-211 FR1 (fail-closed pin, SF3 / R6): N has unrelated visible peek(T, T) plus
+// ADL_ONLY hidden friend peek(const T&) declared in plain class Other; clang++-19
+// gives both sides one meaning (redeclaring Other's hidden friend), while Slip
+// intentionally fails closed so the pair differs.
 namespace N {
 template<class T> int peek(T, T);
 struct Other {

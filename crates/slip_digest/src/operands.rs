@@ -1059,11 +1059,12 @@ fn friend_form(w: &mut Walk<'_>, d: DeclId, out: &mut Vec<Op>) {
             // target is the pattern's redeclaration (WP-211, MF-A). Defaults
             // are never scanned: when `t` is a member class template, its
             // defaults are its own declaration's, not the friend's; when `t`
-            // is the friend's own redeclaration, it holds none, since a
-            // default template argument on a friend class template
-            // declaration is ill-formed ([temp.param]; clang: "default
-            // template argument not permitted on a friend template") and Kiln records
-            // no inherited ones (WP-211 fix round 1; the review's R1).
+            // is the friend's own redeclaration, its outer parameter list
+            // cannot carry defaults ([temp.param]/12: "default template
+            // argument not permitted on a friend template", though nested
+            // template-template parameter lists may carry defaults, which
+            // are omitted from key-form heads too) and Kiln records no
+            // inherited ones (WP-211 fix round 1; the review's R1).
             if !crate::templ::made_by_instantiation(w, d)
                 && let FriendTarget::Decl(t) = slip_kiln::written::friend_target(ast, d)
                 && ast.decls.get(t).kind() == DeclKind::ClassTemplate

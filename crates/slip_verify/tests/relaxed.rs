@@ -1049,6 +1049,8 @@ fn verify_shard_with_relaxed(
         ownership: has_rules.then_some(Vec::new()),
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed,
         owned_lists: None,
         ownership_pending: None,
