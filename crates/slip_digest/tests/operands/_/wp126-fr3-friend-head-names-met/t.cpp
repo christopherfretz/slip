@@ -29,13 +29,18 @@ struct S {
   template<template<class> class TT> requires C<TT<int>> friend struct X5;
 #endif
 };
+// WP-218: Kiln WP-3781 leaves an unqualified friend class template of a
+// class template unlinked at the pattern (ledger row 41: Slip keys it in its
+// class and fails closed), so in `T` both sides spell the friend qualified
+// (`::N::X1` on side A); the unqualified spelling there is the differ pair
+// `wp126-fr3-friend-head-names-met-tmpl`.
 template<class V> struct T {
 #ifdef B
   template<class U> requires C<U> friend class N::X1;
   template<int v> requires (v > 0) friend struct N::X3;
 #else
-  template<class U> requires C<U> friend class X1;
-  template<int v> requires (v > 0) friend struct X3;
+  template<class U> requires C<U> friend class ::N::X1;
+  template<int v> requires (v > 0) friend struct ::N::X3;
 #endif
 };
 T<int> t;

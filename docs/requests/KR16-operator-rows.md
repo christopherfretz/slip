@@ -23,6 +23,8 @@ So `slip_kiln` holds a second ADL computation (`written_assoc.rs`, 863 lines) an
 
 Slip asks Kiln to confirm the table against its WPs and to say whether any part was left out. Once the pin is at or past these WPs, Slip re-runs these reproductions. Anything still wrong comes back as a new row against its WP.
 
+**Re-run at the pin `76435783a` (WP-218): all four fixed**, and K-f1 with K5 (WP-3794's CWG727 part). One gap came back: ledger row 42, a condition made non-dependent while Kiln synthesizes an alias template's guide has no row (batch item 22).
+
 ## What is asked (the part for Thursday)
 
 1. **Per operator written-reference row, the `ExprId` of the expression it was recorded for**, and the expression kind (binary, unary, call, subscript, member access, rewritten comparison, `co_await`). Recorded where the row is made; 4 bytes per row, or a parallel cold column.

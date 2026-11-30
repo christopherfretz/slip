@@ -5630,6 +5630,16 @@ template <class T> struct SL { decltype(T(), [] { return W2<sizeof(make(x))>(); 
     // location; the pattern unit's own cause). Control: a non-templated
     // `_BitInt` width (`differ/_/operands-bit-int`) is accepted through the
     // site-9 arm.
+    //
+    // WP-218: since Kiln WP-3784 a `vector_size` and a `_BitInt` width keep
+    // their written expressions (`TypeView::Vector::size_expr`,
+    // `TypeView::BitInt::width_expr`), so the lookups there are owned and no
+    // longer orphans: the site-9 arm's precondition fails, and the three are
+    // accounted as before (the two templated ones by the same class, the
+    // control as a resolved lookup with its site-9 record). The control of
+    // the arm itself is now an explicit instantiation's `noexcept`, still an
+    // orphan with an unowned replacement, accepted through the site-9 arm
+    // (as in `fr4m_sf1_qualified_site9_names_are_recorded`).
     #[test]
     fn fr4_sf3_site9_proof_is_the_owners_chain_only() {
         let vd = "template <int N> struct W2 { int f() { return N; } };\n\
@@ -5638,6 +5648,8 @@ VD<lib::X> vd;\n";
         let bitint = "#define CAST(w, v) ((_BitInt(w))(v))\n\
 template <class T> int c37(T t) { return (int)CAST(sizeof(make(t)) * 8, 1); }\nint u37 = c37(x);\n";
         let control = "_BitInt(sizeof(make(x)) * 8) bi = 0;\n";
+        let ei = "template <class T> void g1(T) noexcept(true) {}\n\
+template void g1<int>(int) noexcept(sizeof(make(x)) >= 1);\n";
         let cases = [
             (vd, "10:80", (Class::InstantiationCopy, Construct::PatternCopySameLoc)),
             (bitint, "10:47", (Class::ReadElsewhere, Construct::UnitAlreadyIndeterminate)),
@@ -5649,7 +5661,7 @@ template <class T> int c37(T t) { return (int)CAST(sizeof(make(t)) * 8, 1); }\ni
                     let ules = sema_resolved_ules(input, None);
                     let at: Vec<_> = ules.iter().filter(|(l, _, _)| l == lc).collect();
                     assert!(!at.is_empty(), "{lc}: {ules:?}");
-                    assert!(at.iter().any(|(_, p1, _)| *p1), "{lc}: the precondition: {ules:?}");
+                    assert!(at.iter().all(|(_, p1, _)| !p1), "{lc}: owned since WP-3784: {ules:?}");
                     assert!(at.iter().all(|(_, _, s)| !s), "{lc}: no site-9 proof: {ules:?}");
                     let classes = classes_at(input, lc);
                     assert!(
@@ -5663,7 +5675,19 @@ template <class T> int c37(T t) { return (int)CAST(sizeof(make(t)) * 8, 1); }\ni
                 let ules = sema_resolved_ules(input, None);
                 let at: Vec<_> = ules.iter().filter(|(l, _, _)| l == "9:16").collect();
                 assert_eq!(at.len(), 1, "{ules:?}");
-                assert!(at[0].1 && at[0].2, "control: accepted through site-9: {ules:?}");
+                assert!(!at[0].1 && at[0].2, "control: owned, with its site-9 record: {ules:?}");
+                assert_eq!(
+                    classes_at(input, "9:16"),
+                    vec![(Class::ReadElsewhere, Construct::SemaResolvedLookup)],
+                    "control"
+                );
+            });
+            let src = format!("{side}{SF3_LIB}{ei}");
+            parse_and_tables(&src, |input| {
+                let ules = sema_resolved_ules(input, None);
+                let at: Vec<_> = ules.iter().filter(|(l, _, _)| l == "10:44").collect();
+                assert_eq!(at.len(), 1, "{ules:?}");
+                assert!(at[0].1 && at[0].2, "ei: accepted through site-9: {ules:?}");
             });
         }
     }
@@ -5686,7 +5710,7 @@ template <class T> char make(T);\n#ifndef B\nint make(lib::X);\n#endif\nlib::X x
                 "template <class T> void g1(T) noexcept(true) {{}}\n\
 template void g1<int>(int) noexcept(sizeof({q}make(x)) >= 1);\n"
             );
-            for body in [bitint, ei] {
+            for body in [&bitint, &ei] {
                 for side in ["", "#define B 1\n"] {
                     let src = format!("{side}{lib}{body}");
                     let (line, text) = src
@@ -5700,9 +5724,15 @@ template void g1<int>(int) noexcept(sizeof({q}make(x)) >= 1);\n"
                         let ules = sema_resolved_ules(input, None);
                         let at: Vec<_> = ules.iter().filter(|(l, _, _)| *l == lc).collect();
                         assert!(!at.is_empty(), "{src}\n{lc}: {ules:?}");
+                        // WP-218: since Kiln WP-3784 the `_BitInt` width is
+                        // owned (`width_expr`), no orphan; the site-9 record
+                        // is kept all the same. The explicit instantiation's
+                        // `noexcept` is still an orphan accepted through the
+                        // site-9 arm.
+                        let orphan = body.contains("noexcept");
                         assert!(
-                            at.iter().all(|(_, p1, s)| *p1 && *s),
-                            "{src}\n{lc}: accepted through site-9: {ules:?}"
+                            at.iter().all(|(_, p1, s)| *p1 == orphan && *s),
+                            "{src}\n{lc}: site-9 record (orphan {orphan}): {ules:?}"
                         );
                         let rules = RuleTable::empty();
                         audit(input, &opts(&rules, false))

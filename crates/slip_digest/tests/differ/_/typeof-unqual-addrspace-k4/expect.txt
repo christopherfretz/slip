@@ -1,0 +1,7 @@
+# WP-218: side B writes the misreading Kiln had before the pin `76435783a`;
+# see `t.cpp` (clang 19 checked with `-DPROOF` on both sides).
+changed X<false>
+added X<false>::f()
+removed X<true>
+removed X<true>::f()
+derived-removed X<true>::<operands>

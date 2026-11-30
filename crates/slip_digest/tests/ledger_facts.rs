@@ -225,15 +225,19 @@ fn a1_directive_in_a_namespace() {
     make_held_by(&f, "Namespace acme");
 }
 
-/// A2: a friend specialisation's `noexcept` (late-parsed) is held by the
-/// class granting friendship; its declarator's name by the friend.
+/// A2: a friend specialisation's `noexcept` (late-parsed) and its
+/// declarator's name are held by the friend. From the Kiln pin `76435783a`
+/// (WP-218): Kiln WP-3784 makes the `Friend` declaration own the
+/// late-parsed exception specification of a friend
+/// (`act_on_friend_exception_spec`); at `fba458ceb` the class granting
+/// friendship held it.
 #[test]
 fn a2_c14_friend_specialization_noexcept() {
     let f = cxx20(
         "template <class T> void ftn(T) noexcept(true) {}\n\
          struct FN { friend void ftn<>(int) noexcept(sizeof(make(x)) == 4); };\n",
     );
-    make_held_by(&f, "CXXRecord FN");
+    make_held_by(&f, "Friend FN::(unnamed)");
     f.held("Elaborated", "FunctionTemplate ftn", &["Friend FN::(unnamed)"]);
 }
 

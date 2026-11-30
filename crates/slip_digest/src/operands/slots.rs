@@ -93,18 +93,17 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
         TypeView::Builtin(b) => plain(f, "Builtin", b),
         TypeView::BitInt { signed, width, width_expr } => {
             plain(f, "BitInt.signed", signed);
-            // The width as written (Kiln WP-3784): sugar, `None` on the
-            // canonical node, where Kiln folded an expression it keeps no
-            // more.
-            match width_expr {
-                Some(e) => {
-                    denotes(f, "BitInt.width", width);
-                    f(Slot::Bound(ExprOperand::Expr(e)));
-                }
-                None => {
-                    let _ = width;
-                    f(Slot::Folded("BitInt.width"));
-                }
+            // The width stays a folded value (L4's trigger T3, as before
+            // Kiln WP-3784): a type name alone in it is written at site 9.
+            // The width as written (WP-3784; sugar, `None` on the canonical
+            // node) is a bound: its nodes are walked (reach) and the names
+            // in it are the ledger's (WP-218). Not the array bound's named
+            // limit: that would make `_BitInt(sizeof(X) * 8)` equal across a
+            // rebinding of `X` to a type of the same size.
+            let _ = width;
+            f(Slot::Folded("BitInt.width"));
+            if let Some(e) = width_expr {
+                f(Slot::Bound(ExprOperand::Expr(e)));
             }
         }
         TypeView::DependentBitInt { signed, width } => {
@@ -152,17 +151,13 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
         TypeView::UnresolvedUsing(d) => plain(f, "UnresolvedUsing", d),
         TypeView::Vector { elem, count, kind, size_expr } => {
             inner(f, elem);
-            // The size or count attribute argument as written (Kiln
-            // WP-3784): sugar, `None` on the canonical node.
-            match size_expr {
-                Some(e) => {
-                    denotes(f, "Vector.count", count);
-                    f(Slot::Bound(ExprOperand::Expr(e)));
-                }
-                None => {
-                    let _ = count;
-                    f(Slot::Folded("Vector.count"));
-                }
+            // As `BitInt`: the count stays folded (T3), and the size or
+            // count attribute argument as written (Kiln WP-3784; sugar,
+            // `None` on the canonical node) is a bound (WP-218).
+            let _ = count;
+            f(Slot::Folded("Vector.count"));
+            if let Some(e) = size_expr {
+                f(Slot::Bound(ExprOperand::Expr(e)));
             }
             plain(f, "Vector.kind", kind);
         }
@@ -545,11 +540,13 @@ template <class T> void h(T a[sizeof(T)]);
     }
 
     /// Reviewed against the design's table of Layer S (WP-156 fix round 3).
+    /// A written `_BitInt` width and vector size are bounds since Kiln
+    /// WP-3784 keeps them, beside the folded value (WP-218).
     const EXPECTED: &str = r#"
 Atomic: type
 Attributed: denotes:Attributed.equivalent plain:Attributed.kind type
 Auto: args denotes:Auto.deduced plain:Auto
-BitInt: folded:BitInt.width plain:BitInt.signed
+BitInt: bound folded:BitInt.width plain:BitInt.signed
 Builtin: plain:Builtin
 Complex: type
 ConstantArray: bound denotes:ConstantArray.size type
@@ -579,6 +576,6 @@ TemplateTypeParm: plain:TemplateTypeParm
 TypeOf: denotes:TypeOf.underlying operand2 plain:TypeOf.unqual type
 Typedef: denotes:Typedef.underlying plain:Typedef.decl
 UnaryTransform: denotes:UnaryTransform.result plain:UnaryTransform.kind type
-Vector: folded:Vector.count plain:Vector.kind type
+Vector: bound folded:Vector.count plain:Vector.kind type
 "#;
 }

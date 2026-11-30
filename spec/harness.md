@@ -1407,10 +1407,11 @@ counts):
   (`docs/requests/KD2-oven-minmax-paren.md`). Kiln's `main` fixed both
   (`83566cc47`, WP-044). With Kiln at `913a490bb` (WP-101) none is
   `failed`: 4059 `ok` and the 2 `diagnosed` above.
-- Slip's Kiln pin is `fd3b10ed0` since WP-191 (PCH format 193, module
-  image format 106; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
-  `4a83f6e3c` from WP-066). Since WP-173 fix round 1, `tool_kiln` embeds the
-  9-hex submodule pin (`1.3.0+fd3b10ed0`), so plans produced at different
+- Slip's Kiln pin is `76435783a` (Kiln 1.4.0 release candidate) since
+  WP-218 (PCH format 212, module image format 116; `fba458ceb` from PR #61,
+  PCH 205 and image 113; `fd3b10ed0` from WP-191; `040bc36bf` from WP-173,
+  `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066). Since WP-173 fix round
+  1, `tool_kiln` embeds the 9-hex submodule pin (`1.4.0+76435783a`), so plans produced at different
   Kiln pins have distinct plan ids and Slip refuses plans and map runs from
   another pin (naming both Kiln identities).
   The numbers of this section are as of `913a490bb`: no corpus run has

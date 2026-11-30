@@ -1,0 +1,11 @@
+# WP-218 (Kiln WP-3781, ledger row 41): X8's case as it was before the pin
+# `76435783a`. The unqualified friend class template of the class template
+# `A` is left unlinked at the pattern (as clang CheckClassTemplate) and Kiln
+# records no declaration it redeclares there (KR18 item 2): Slip keys it in
+# its class (keys.rs friend_class), by its own name, which no rule maps, so
+# the friend and what names it differ and the case fails closed.
+changed A
+removed A::friend W
+removed A::<friend W>
+added A::friend V
+added A::<friend V>

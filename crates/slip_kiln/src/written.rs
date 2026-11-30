@@ -87,10 +87,9 @@ pub use crate::written_assoc::{
 };
 pub use crate::written_ops::{
     CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_KILN_WALK_DISAGREEMENT,
-    CAUSE_NO_EXTENT, CAUSE_NO_KILN_ROW, CAUSE_SYNTH_GUIDE_EXPLICIT, CAUSE_UNEXPECTED_KILN_ROW,
-    CAUSE_UNPLACEABLE_KILN_ROW, CAUSE_UNRESOLVED_CALLEE, CAUSE_UNWALKED_DEPENDENT_ROW,
-    CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, OperatorCallee, OperatorExpr, OperatorKind,
-    dependent_explicit_specializations, k6_tu_refused, operator_exprs, synth_guide_explicit_sites,
+    CAUSE_NO_EXTENT, CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW, CAUSE_UNPLACEABLE_KILN_ROW,
+    CAUSE_UNRESOLVED_CALLEE, CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_MAIN_ROW,
+    CAUSE_UNWALKED_SPEC_ROW, OperatorCallee, OperatorExpr, OperatorKind, operator_exprs,
 };
 
 /// The syntactic role of a written name: Kiln's `RefRole`

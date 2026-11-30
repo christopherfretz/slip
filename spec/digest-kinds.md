@@ -7,8 +7,9 @@ payload, side record and cold map it says whether the fact enters the
 digest and how. `digest.md` defines everything the tables plug into (units,
 keys, streams, references); section numbers written "digest §N" are
 sections of that file. The Kiln revision described is the one the `kiln`
-submodule pins (`fd3b10ed0`, Kiln's `main`, since WP-191,
-`spec/landed/digest-kinds/WP-191.md`; before it `040bc36bf`, WP-173; `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
+submodule pins (`76435783a`, the Kiln 1.4.0 release candidate, since
+WP-218, `docs/wp/WP-218.md`; before it `fba458ceb`, PR #61; `fd3b10ed0`,
+WP-191, `spec/landed/digest-kinds/WP-191.md`; `040bc36bf`, WP-173; `60fb5ab9d`, WP-163; `4a83f6e3c`, WP-066; first written against `4bfd999da`); the facts were first collected in
 `research/kiln-ast-inventory.md` of the context repository and then checked
 against the Kiln source, which wins where the two differ (§13).
 
@@ -803,7 +804,7 @@ Derived from a node's operands by Kiln when the node is built.
 | `BitInt` | type | in | tag 1027 |  |
 | `BitInt.signed` | flag | in | bool |  |
 | `BitInt.width` | value | in | uv |  |
-| `BitInt.width_expr` | written | out | - | the width as written (Kiln WP-3784, `kiln_ast/src/types/context.rs:67`): sugar, absent in a canonical node, and `width` is the fact. A canonical walk that meets it is indeterminate (`BitInt/width_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound (`operands/slots.rs`) |
+| `BitInt.width_expr` | written | out | - | the width as written (Kiln WP-3784, `kiln_ast/src/types/context.rs:67`): sugar, absent in a canonical node, and `width` is the fact. A canonical walk that meets it is indeterminate (`BitInt/width_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound beside the folded `width`, which keeps L4's trigger T3 (`operands/slots.rs`; WP-218: not the array bound's named limit) |
 | `DependentBitInt` | type | in | tag 1028 |  |
 | `DependentBitInt.signed` | flag | in | bool |  |
 | `DependentBitInt.width` | value | in | enum ExprOperand | `ExprOperand::Profile` on canonical types; `ExprOperand::Expr` sugar rejected in canonical walk (Kiln WP-3736) |
@@ -843,7 +844,7 @@ Derived from a node's operands by Kiln when the node is built.
 | `Vector` | type | in | tag 1044 |  |
 | `Vector.elem` | type | in | type |  |
 | `Vector.count` | value | in | uv |  |
-| `Vector.size_expr` | written | out | - | the size or count attribute argument as written (`vector_size`, `ext_vector_type`, NEON, SVE; Kiln WP-3784, `kiln_ast/src/types/context.rs:104`): sugar, absent in a canonical node, and `count` is the fact. A canonical walk that meets it is indeterminate (`Vector/size_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound (`operands/slots.rs`) |
+| `Vector.size_expr` | written | out | - | the size or count attribute argument as written (`vector_size`, `ext_vector_type`, NEON, SVE; Kiln WP-3784, `kiln_ast/src/types/context.rs:104`): sugar, absent in a canonical node, and `count` is the fact. A canonical walk that meets it is indeterminate (`Vector/size_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound beside the folded `count`, which keeps L4's trigger T3 (`operands/slots.rs`; WP-218) |
 | `Vector.kind` | flag | in | enum VectorKind |  |
 | `DependentVector` | type | in | tag 1045 |  |
 | `DependentVector.elem` | type | in | type |  |
@@ -4825,7 +4826,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `use_imm` | value | out | - | the value at one use of each immediate invocation of a default argument or default member initialiser with source-location values (Kiln WP-3278, `expr.rs:1546`; CWG 2631). Nothing reads it: each value is a function of where the use is (a location, `out`) and of the declaration it is in (the using unit, whose key holds it), and the default argument or initialiser is written once, its source-location builtins symbolic (`source_loc`). `equal/_/use-imm-line` moves the use |
 | `union_field` | entity | in | ref |  |
 | `cast_written-unresolved-construct` | type | in | type? | on a `CXXUnresolvedConstructExpr`: the type as written, which instantiation and mangling use |
-| `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it |
+| `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it. On a `CXXNewExpr` Kiln keeps the type as written before a placeholder or class template argument deduction when it holds expressions (`new C<f(1L)> auto(0)`, Kiln WP-3784): it is not written there (the row is absent, the deduced allocated type is written) and its names are site-9 entries under T4, as a placeholder variable's `written_decl_type` (WP-218) |
 | `dtor_written_type` | written | out | - | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`), recorded only when it holds a written expression (Kiln WP-3784, `kiln_ast/src/expr.rs:1578`): the destructor the member names is the fact; the expressions written in the name are read by no stream (parity with the old pin, where Kiln kept none) |
 | `compound_literal_written` | written | out | - | the type a compound literal wrote when its node's type is not it (Kiln WP-3589, `expr.rs:1559`): `(T[]){1, 2}`, whose node type is `T[2]`. The node's type is what code generation reads; reading the written type is `docs/wp/WP-156.md`'s (operand units) |
 | `offsetof_pattern-type` | type | in | type? | a value-dependent `OffsetOfExpr`: the operand type |

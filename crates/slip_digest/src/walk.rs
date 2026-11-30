@@ -522,15 +522,6 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
-    /// Whether the type arena holds an address-space type
-    /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
-    /// gate of [`refuse_k9_tu`], computed once.
-    pub addr_space: std::cell::OnceCell<bool>,
-    /// Whether Kiln K6 or K-e1 may have given a deduction or an
-    /// explicit-specifier clang does not (`slip_kiln::written::
-    /// k6_tu_refused`, WP-191 fix round 5), the gate of [`refuse_k6_tu`],
-    /// computed once.
-    pub k6: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -786,8 +777,6 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: FastMap::default(),
             spelling_off: 0,
-            addr_space: std::cell::OnceCell::new(),
-            k6: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1411,63 +1400,6 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
-/// The cause of every unit of a translation unit whose type arena holds
-/// an address-space type, where Kiln K9 may have deduced a type clang
-/// does not (WP-106 fix round 5, MF-1; `spec/landed/digest/WP-106.md`
-/// "Fix round 5").
-pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
-
-/// The cause of every unit of a translation unit where Kiln K6 or K-e1
-/// may have given a deduction or an explicit-specifier clang does not
-/// (WP-191 fix round 5; `spec/landed/digest-kinds/WP-191.md` §9).
-pub(crate) const K6_TU: Cause = Cause::Unaccounted("TypeView/DeducedTemplateSpecialization.k6-tu");
-
-/// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
-/// 5, MF-1): when
-/// the type arena holds an address-space type (`ExtQual`,
-/// `DependentAddrSpace`; [`Walk::holds_addr_space`]), every unit written,
-/// declarations or not, is indeterminate under [`K9_TU`]. Kiln keeps the
-/// address space of an lvalue it deduces a type from (`auto`, template
-/// argument deduction and the overload choice that follows), where
-/// clang's lvalue-to-rvalue conversion drops it. So a type, a constant or
-/// an overload choice read anywhere in such a TU may not be clang's, and
-/// the deduced type may leave no written form. This refusal does not go
-/// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
-fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_addr_space() {
-        return;
-    }
-    for u in written.iter_mut() {
-        u.set_cause(Some(crate::units::merge(u.cause(), K9_TU)));
-    }
-}
-
-/// Fails the whole translation unit closed for Kiln K6 and K-e1 (WP-191
-/// fix round 5), right after [`refuse_k9_tu`]: when the unit holds a
-/// copy-initialization with class template argument deduction that
-/// could consider a guide Kiln synthesized from a constructor or guide
-/// whose explicit-specifier is value- or type-dependent (K6: Kiln reads
-/// such a guide as `explicit(true)`), or an explicit specialization of a
-/// constructor or conversion function template whose template's
-/// explicit-specifier is (K-e1: Kiln reads it as not explicit), every
-/// unit written, declarations or not, is indeterminate under [`K6_TU`].
-/// The deduced type of such a variable, and an overload or a constant
-/// that reads the specialization's explicitness, may not be clang's, and
-/// may leave no written form that differs. The gate is
-/// `slip_kiln::written::k6_tu_refused`, the predicate `operator_exprs`
-/// refuses the same sites by; a dependent explicit-specifier with no such
-/// site refuses nothing. The first cause stays, so a TU that holds an
-/// address space keeps `K9_TU`. The refusal stays
-/// until a Kiln fix for K6 and K-e1 is at the pin.
-fn refuse_k6_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_k6() {
-        return;
-    }
-    for u in written.iter_mut() {
-        u.set_cause(Some(crate::units::merge(u.cause(), K6_TU)));
-    }
-}
-
 /// One thing a unit's stream holds (`Walk::hold_pending`).
 pub(crate) enum Hold {
     Body(slip_kiln::kiln::ast::StmtId),
@@ -1636,8 +1568,6 @@ fn run_decided<R>(
     #[cfg(test)]
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
-    refuse_k9_tu(&w, &mut written);
-    refuse_k6_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }

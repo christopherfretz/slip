@@ -1,0 +1,12 @@
+# WP-218 (Kiln WP-3781, ledger row 41): see `t.cpp`.
+changed N::T
+added N::T::<friend N::X1>
+added N::T::<friend N::X3>
+removed N::T::<friend N::X1>
+removed N::T::<friend N::X3>
+removed N::T::friend N::X1
+removed N::T::friend N::X3
+derived-added N::T<int>::<friend N::X1>
+derived-added N::T<int>::<friend N::X3>
+derived-removed N::T<int>::<friend N::X1>
+derived-removed N::T<int>::<friend N::X3>

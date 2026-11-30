@@ -138,7 +138,10 @@ pub fn facts(input: &Input<'_>, read_only: crate::ReadOnly<'_>) -> Facts {
                     out.c_linkage_rebuilt.insert(u.key);
                 }
             }
+            // A friend function or function template (a friend class
+            // template keyed in its class, WP-218, declares no function).
             if w.friend_class(e).is_some()
+                && w.ast.decls.get(e).kind() != DeclKind::ClassTemplate
                 && !crate::units::instantiated_outside_class(w, e)
                 && !defines(w, e)
             {

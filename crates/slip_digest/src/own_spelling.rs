@@ -1483,13 +1483,12 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     function or function template (`FriendFormKind::Function`), the
 ///     target's key already carries its heads and requires, so nothing extra
 ///     is written (keeping requalification of `template<class T> friend int
-///     peek(const T &);` to `legacy::peek` equal, pitfall N25), EXCEPT when
-///     its qualifier names a namespace whose `lookup_local` for the friend's
-///     name contains any `VIA_INLINE` entry ([`resolved_friend_has_inline_ns`]):
-///     because Kiln K-b prefers a direct declaration over an earlier
-///     inline-namespace one where `clang++-19` picks the first-declared
-///     inline-namespace entity (`[dcl.meaning]`, WP-211 follow-up WB1), those
-///     rows fail closed through `write_unresolved_friend_form`.
+///     peek(const T &);` to `legacy::peek` equal, pitfall N25). A qualified
+///     friend into a namespace with an inline namespace binds the entity
+///     `clang++-19` binds from Kiln 1.4.0 on (Kiln WP-3799, WP-3806, WP-3825:
+///     the first-declared one, `[dcl.meaning]`), so its target is the fact
+///     and no guard is needed (WP-218 retired ledger row 7, WB1's
+///     `resolved_friend_has_inline_ns`).
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
@@ -1546,11 +1545,7 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();
-    let take_resolved = if unresolved {
-        resolved_friend_fn_template(w, d, target, form)
-    } else {
-        !resolved_friend_has_inline_ns(ast, form)
-    };
+    let take_resolved = !unresolved || resolved_friend_fn_template(w, d, target, form);
     if take_resolved {
         if flags.contains(FriendFormFlags::EVERY_SPEC) {
             s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
@@ -1571,33 +1566,6 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         return;
     }
     write_unresolved_friend_form(w, s, form, &head_list);
-}
-
-/// Whether a resolved (`!DEPENDENT`) qualified `Function` friend-form row
-/// names a namespace whose local lookup for the friend's name contains any
-/// `VIA_INLINE` entry (WP-211 follow-up, WB1).
-///
-/// When both an inline namespace of `ns` and `ns` directly declare matching
-/// functions or function templates (e.g. `inline namespace I { ... peek }`
-/// followed by direct `N::peek`, or non-template `g` / `operator+`),
-/// `clang++-19` resolves qualified `N::peek` by first-declared order
-/// (`[dcl.meaning]`, befriending `N::I::peek`) while unqualified `peek`
-/// redeclares direct `N::peek`. Kiln K-b picks the direct declaration on
-/// both spellings, so `FriendTarget::Decl` agrees even though the two sides
-/// befriend different entities. Failing closed through
-/// [`write_unresolved_friend_form`] mirrors the dependent branch
-/// ([`resolved_friend_fn_template`]): unqualified vs qualified differs,
-/// while two qualified spellings (`N::peek` vs `::N::peek`) still write
-/// identical canonical bytes and remain equal.
-fn resolved_friend_has_inline_ns(ast: &Ast, form: FriendForm) -> bool {
-    if form.kind != FriendFormKind::Function {
-        return false;
-    }
-    let Some(qual) = form.qualifier else { return false };
-    let Some(ns) = pure_namespace_nns(ast, qual) else { return false };
-    ast.lookup_local(ns, form.name)
-        .iter_with_flags()
-        .any(|(_, lf)| lf.contains(LookupFlags::VIA_INLINE))
 }
 
 /// Whether a `DEPENDENT` `Function` friend-form row inside a class template
@@ -1621,9 +1589,10 @@ fn resolved_friend_has_inline_ns(ast: &Ast, form: FriendForm) -> bool {
 ///   class's.
 /// - The qualified spelling `N::peek` searches `N` and every element of its
 ///   inline namespace set, and must not settle on a declaration a
-///   using-declaration introduces ([dcl.meaning]/1). Kiln's choice among
-///   several does not follow clang's (Kiln K-b: clang befriends the inline
-///   namespace's `I::peek` where Kiln names the direct one). So every entry of
+///   using-declaration introduces ([dcl.meaning]/1). Where several match,
+///   the qualified spelling binds the first declared, possibly the inline
+///   namespace's `I::peek` (as Kiln does from 1.4.0, WP-3799/WP-3806), which
+///   the unqualified spelling never names. So every entry of
 ///   `lookup_local(N, name)` other than the friend's own target must be a
 ///   direct, visible declaration of a namespace-scope `FunctionTemplate` of
 ///   `N`: an inline-namespace member (`VIA_INLINE`), a hidden friend first
