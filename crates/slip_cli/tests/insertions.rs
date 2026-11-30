@@ -222,6 +222,7 @@ fn map_shard(
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     };
     shard.validate().unwrap();
     shard

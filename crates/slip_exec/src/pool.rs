@@ -1179,6 +1179,7 @@ impl Coordinator<'_> {
             owned_lists: None,
             ownership_pending: None,
             pins: None,
+            cmdline_skipped: None,
         };
         Ok(self.store.publish_shard(
             &self.plan,

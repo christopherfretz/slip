@@ -1277,6 +1277,11 @@ fn run_decided<R>(
     // The causes the decision dropped (no rule matched a key of the unit):
     // outside the digests, for the run (WP-180 fix round 4, MF-D1).
     let ownership_pending = w.dropped_pending();
+    // WP-180 limit (iii) option (c): command-line-hidden read-only skipped
+    // groups under a non-empty rule table (outside the digests; count + notes,
+    // no refusal).
+    let cmdline_skipped_groups =
+        if options.rules.is_empty() { Vec::new() } else { w.cmdline_skipped_groups() };
     let mut output = Output {
         digests,
         counters,
@@ -1299,6 +1304,7 @@ fn run_decided<R>(
         owned_unkeyed: 0,
         owned_causes: Vec::new(),
         ownership_pending,
+        cmdline_skipped_groups,
     };
     // Structural inertness: `output` is already built before forming the owned
     // lists, so nothing here can feed into any other field of `Output`, while

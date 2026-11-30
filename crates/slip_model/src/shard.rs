@@ -151,6 +151,12 @@ pub struct Shard {
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
     /// and non-empty.
     pub pins: Option<Vec<PinEntry>>,
+    /// Section 47: read-only skipped conditional groups whose condition (or
+    /// an earlier branch) read a command-line `-D` definition or `-U`
+    /// undefine (`spec/verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180
+    /// limit (iii) option (c)); only for phase `Verify`, status `Ok`, and
+    /// non-empty. Informational (does not refuse).
+    pub cmdline_skipped: Option<Vec<crate::ownership::CmdlineSkipped>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

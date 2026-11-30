@@ -930,6 +930,7 @@ mod tests {
             owned_lists: None,
             ownership_pending: None,
             pins: None,
+            cmdline_skipped: None,
         };
         Loaded {
             path: RunPath {

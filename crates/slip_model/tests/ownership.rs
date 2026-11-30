@@ -79,6 +79,7 @@ fn verify_shard(ownership: Option<Vec<Digest>>) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pins: None,
+        cmdline_skipped: None,
     }
 }
 
