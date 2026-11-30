@@ -2281,17 +2281,22 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2 or 3, deterministic. One required section `result`
+Kind `RSLT`, version 2, 3, or 4, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
 than the reader's is: no reader of version 1 is kept before a release.
 Version 3 (WP-154) adds `Residue.reasons` and `tokens: Tokens`; a writer
 writes version 3 iff `tokens` is not empty or some `residue` entry has
-`reasons != 0`, else version 2, so every result without dependent tokens
-or residue reasons keeps its version-2 bytes and content id. A reader
-reads version 2 as `tokens` empty and `reasons` 0, and refuses a
-version-3 container that has neither.
+`reasons != 0` (and `unwitnessed_patterns` is empty), else version 2, so
+every result without dependent tokens, residue reasons, or unwitnessed
+patterns keeps its version-2 bytes and content id. Version 4 (WP-189) adds
+`unwitnessed_patterns: list<UnwitnessedPattern>` (residue `pattern_unwitnessed`,
+`verify.md` §9.3); a writer writes version 4 iff `unwitnessed_patterns` is
+not empty (so v2/v3 results remain byte-identical when empty). A reader
+reads versions 2 and 3 as `unwitnessed_patterns` empty, refuses a version-3
+container with neither `tokens` nor `reasons`, and refuses a version-4
+container with empty `unwitnessed_patterns` or `state == verified`.
 
 ```
 Result := scheme:    uv               1
@@ -2313,6 +2318,9 @@ Result := scheme:    uv               1
           residue:   list<Residue>
           exempt:    list<KeyId>      Declared.changed, repeated here for the report
           tokens:    Tokens           version 3 (WP-154): folded dependent-token records
+          unwitnessed_patterns: list<UnwitnessedPattern>  version 4 (WP-189): unwitnessed G-pat sites (verify.md §9.3)
+
+UnwitnessedPattern := key: KeyId, file: bytes, name: str, index: uv   strictly ascending by (key, index, file, name); name <= 4096 bytes
 
 Tally := selected: uv, unparsed: uv, failed_runs: uv, error_reports: uv,
          verified: uv, unchanged: uv, mismatch: uv, not_parsed: uv, unverifiable: uv,

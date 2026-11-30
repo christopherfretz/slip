@@ -1,10 +1,12 @@
 //! Which entities are units, and writing one (`spec/digest.md` §2, §3.4,
 //! §11; `spec/digest-kinds.md` §5.2).
 
-use slip_kiln::kiln::ast::Ast;
+use std::sync::Arc;
+
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, SubstFailedKind, TemplLinkKind, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::{SpecKind, is_template_kind};
+use slip_kiln::kiln::ast::{Ast, RawId};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{Key, KeyKind, Name, Parent};
@@ -17,6 +19,156 @@ use crate::walk::Walk;
 /// How many declarations of one entity are read; a longer chain is
 /// `Unaccounted("redecls/limit")`.
 pub(crate) const REDECL_LIMIT: usize = 1 << 20;
+
+/// Small inline-buffered declaration list (4 inline slots; WP-210): avoids
+/// heap `Vec<DeclId>` allocations on `Walk::chain` and `Walk::redecls` for
+/// the 95%+ of declarations with <= 4 redeclarations.
+#[derive(Clone, Debug)]
+pub(crate) struct SmallDecls {
+    inline: [DeclId; 4],
+    /// `0..=4` when inline; `u8::MAX` when spilled into `overflow`.
+    len: u8,
+    overflow: Vec<DeclId>,
+}
+
+impl SmallDecls {
+    const DUMMY: DeclId = DeclId::new(1);
+    const SPILLED: u8 = u8::MAX;
+
+    #[inline]
+    pub(crate) fn new() -> Self {
+        Self { inline: [Self::DUMMY; 4], len: 0, overflow: Vec::new() }
+    }
+
+    #[inline]
+    pub(crate) fn one(d: DeclId) -> Self {
+        Self { inline: [d, Self::DUMMY, Self::DUMMY, Self::DUMMY], len: 1, overflow: Vec::new() }
+    }
+
+    #[inline]
+    pub(crate) fn push(&mut self, d: DeclId) {
+        if self.len == Self::SPILLED {
+            self.overflow.push(d);
+        } else if (self.len as usize) < 4 {
+            self.inline[self.len as usize] = d;
+            self.len += 1;
+        } else {
+            self.overflow = Vec::with_capacity(8);
+            self.overflow.extend_from_slice(&self.inline);
+            self.overflow.push(d);
+            self.len = Self::SPILLED;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn retain(&mut self, mut f: impl FnMut(&DeclId) -> bool) {
+        if self.len == Self::SPILLED {
+            self.overflow.retain(f);
+        } else {
+            let n = self.len as usize;
+            let mut w = 0usize;
+            for r in 0..n {
+                let d = self.inline[r];
+                if f(&d) {
+                    self.inline[w] = d;
+                    w += 1;
+                }
+            }
+            self.len = w as u8;
+        }
+    }
+}
+
+impl std::ops::Deref for SmallDecls {
+    type Target = [DeclId];
+
+    #[inline]
+    fn deref(&self) -> &[DeclId] {
+        if self.len == Self::SPILLED { &self.overflow } else { &self.inline[..self.len as usize] }
+    }
+}
+
+impl std::ops::DerefMut for SmallDecls {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [DeclId] {
+        if self.len == Self::SPILLED {
+            &mut self.overflow
+        } else {
+            &mut self.inline[..self.len as usize]
+        }
+    }
+}
+
+impl PartialEq<Vec<DeclId>> for SmallDecls {
+    fn eq(&self, other: &Vec<DeclId>) -> bool {
+        self.as_ref() == other.as_slice()
+    }
+}
+
+impl AsRef<[DeclId]> for SmallDecls {
+    #[inline]
+    fn as_ref(&self) -> &[DeclId] {
+        self
+    }
+}
+
+pub(crate) enum SmallDeclsIter {
+    Inline { data: [DeclId; 4], pos: u8, len: u8 },
+    Heap(std::vec::IntoIter<DeclId>),
+}
+
+impl Iterator for SmallDeclsIter {
+    type Item = DeclId;
+
+    #[inline]
+    fn next(&mut self) -> Option<DeclId> {
+        match self {
+            Self::Inline { data, pos, len } => {
+                if *pos < *len {
+                    let d = data[*pos as usize];
+                    *pos += 1;
+                    Some(d)
+                } else {
+                    None
+                }
+            }
+            Self::Heap(it) => it.next(),
+        }
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = match self {
+            Self::Inline { pos, len, .. } => (*len - *pos) as usize,
+            Self::Heap(it) => it.len(),
+        };
+        (n, Some(n))
+    }
+}
+
+impl IntoIterator for SmallDecls {
+    type Item = DeclId;
+    type IntoIter = SmallDeclsIter;
+
+    #[inline]
+    fn into_iter(self) -> SmallDeclsIter {
+        if self.len == Self::SPILLED {
+            SmallDeclsIter::Heap(self.overflow.into_iter())
+        } else {
+            SmallDeclsIter::Inline { data: self.inline, pos: 0, len: self.len }
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a SmallDecls {
+    type Item = &'a DeclId;
+    type IntoIter = std::slice::Iter<'a, DeclId>;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
 
 /// How an entity is a unit (`spec/digest.md` §2.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +183,42 @@ pub(crate) enum UnitClass {
     OnDemand,
 }
 
-/// A unit as written, before grouping.
+/// Shared empty file path (`Arc<[u8]>`), avoiding heap allocation for
+/// TU / builtin / namespace units (WP-210).
+pub(crate) fn empty_file() -> Arc<[u8]> {
+    Arc::from([])
+}
+
+/// Part metadata of a derived part or operand unit (boxed on [`Written`] so
+/// non-part units pay 8 bytes instead of 64; WP-210).
+#[derive(Clone, Debug)]
+pub(crate) struct WrittenPart {
+    /// The key of the unit this part is keyed under.
+    pub owner: Digest,
+    /// For a resolved unit, its property (`demand.rs`); its `entity` is
+    /// the owner's.
+    pub resolved: Option<crate::demand::Resolved>,
+    /// For a `default_argument` unit (digest-kinds §11.4), and for a
+    /// resolved unit of one, the parameter's index (0 for a field); its
+    /// `entity` is the function's or field's.
+    pub default_argument: Option<u64>,
+}
+
+/// Cold metadata of a [`Written`] unit (indeterminate cause, view `denotes`,
+/// relaxed draft, rule alternates): boxed so normal units on plain
+/// `slip parse` pay 8 bytes instead of ~160 bytes (WP-210).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct WrittenCold {
+    pub cause: Option<Cause>,
+    pub denotes: Option<String>,
+    /// Relaxed digest draft, or pending G-pat record, when `Relax` is on
+    /// and at least one site fired (`relax.rs`, WP-187, WP-189).
+    pub relaxed: Option<crate::relax::UnitRelaxOut>,
+    pub alternates: Vec<(Digest, Digest)>,
+}
+
+/// A unit as written, before grouping. Kept at 112 bytes (down from 336;
+/// WP-210).
 #[derive(Clone, Debug)]
 #[allow(clippy::struct_excessive_bools)]
 pub(crate) struct Written {
@@ -42,38 +229,26 @@ pub(crate) struct Written {
     /// the representative (WP-032).
     pub read: Option<DeclId>,
     pub key: Digest,
-    pub kind: KeyKind,
     pub digest: Digest,
-    pub cause: Option<Cause>,
+    pub file: Arc<[u8]>,
+    pub kind: KeyKind,
     pub class: GroupClass,
-    pub file: Vec<u8>,
-    /// For a resolved unit, its property (`demand.rs`); its `entity` is
-    /// the owner's.
-    pub resolved: Option<crate::demand::Resolved>,
-    /// For a `default_argument` unit (digest-kinds §11.4), and for a
-    /// resolved unit of one, the parameter's index (0 for a field); its
-    /// `entity` is the function's or field's.
-    pub default_argument: Option<u64>,
-    /// For a part (a resolved or `default_argument` unit), the key of the
-    /// unit it is keyed under.
-    pub owner: Option<Digest>,
-    /// Whether the unit's key is in a collision (§3.4), whatever cause
-    /// `cause` keeps first.
-    pub collided: bool,
+    /// For an operand unit (`operands.rs`, WP-156), its parent's key
+    /// kind, which names it (`names::names`); `None` for every other
+    /// unit. An operand unit's `owner` is its parent's key, and its
+    /// `resolved` and `default_argument` are its parent's.
+    pub operands: Option<KeyKind>,
     /// For a namespace's unit in a view that is not its own view
     /// ([`view_units`], WP-140, WP-144), that view (`true`: mapped/owned);
     /// `None` for every other unit.
     pub view: Option<bool>,
+    /// Whether the unit's key is in a collision (§3.4), whatever cause
+    /// `cause` keeps first.
+    pub collided: bool,
     /// For a view unit, whether the namespace stays (WP-144 §3(b): its
     /// mapped view is named `(the moved part of …)` rather than `(the
     /// owned part of …)`).
     pub stays: bool,
-    /// For a view unit, the name its key denotes (`legacy` for the owned
-    /// view of a dependency's `acme` under `relocate legacy => :: acme`),
-    /// read from the key; `None` for every other unit, and when the key's
-    /// name is not one a namespace has. `names::names` reports a view unit
-    /// as `<denotes> (the owned part of <namespace>)` (WP-140 review F4).
-    pub denotes: Option<String>,
     /// Whether the unit holds the definition of an entity the translation
     /// unit emits unreferenced (`emitted.rs`, WP-155): `Unit::EMITTED`,
     /// part of no digest.
@@ -82,33 +257,105 @@ pub(crate) struct Written {
     /// (templated declaration chain OR generic lambda walked in the stream;
     /// `reach.rs`, WP-122).
     pub templated_stream: bool,
-    /// For an operand unit (`operands.rs`, WP-156), its parent's key
-    /// kind, which names it (`names::names`); `None` for every other
-    /// unit. An operand unit's `owner` is its parent's key, and its
-    /// `resolved` and `default_argument` are its parent's.
-    pub operands: Option<KeyKind>,
-    /// Relaxed digest draft when `Relax` is on and at least one site fired
-    /// (`relax.rs`, WP-187).
-    pub relaxed: Option<crate::relax::RelaxedDraft>,
-    /// Alternates offered by this written declaration (`ns_refs::alternates`,
-    /// `spec/digest.md` §3.4, §11; WP-143): `(alt_key, alt_digest)` pairs.
-    /// When two declarations write one unit `(class, file, key, digest)`,
-    /// `groups::build` takes the intersection of their alternates (F6).
-    pub alternates: Vec<(Digest, Digest)>,
+    /// Part metadata (`owner`, `resolved`, `default_argument`), present on
+    /// resolved, `default_argument`, and operand units only.
+    pub part: Option<Box<WrittenPart>>,
+    /// Cold metadata (`cause`, `denotes`, `relaxed`, `alternates`),
+    /// `None` on determinate non-relaxed plain units.
+    pub cold: Option<Box<WrittenCold>>,
+}
+
+impl Written {
+    #[inline]
+    pub(crate) fn cause(&self) -> Option<Cause> {
+        self.cold.as_deref().and_then(|c| c.cause)
+    }
+
+    #[inline]
+    pub(crate) fn set_cause(&mut self, cause: Option<Cause>) {
+        if let Some(c) = cause {
+            self.cold_mut().cause = Some(c);
+        } else if let Some(cold) = self.cold.as_deref_mut() {
+            cold.cause = None;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn owner(&self) -> Option<Digest> {
+        self.part.as_deref().map(|p| p.owner)
+    }
+
+    #[inline]
+    pub(crate) fn resolved(&self) -> Option<crate::demand::Resolved> {
+        self.part.as_deref().and_then(|p| p.resolved)
+    }
+
+    #[inline]
+    pub(crate) fn default_argument(&self) -> Option<u64> {
+        self.part.as_deref().and_then(|p| p.default_argument)
+    }
+
+    #[inline]
+    pub(crate) fn denotes(&self) -> Option<&str> {
+        self.cold.as_deref().and_then(|c| c.denotes.as_deref())
+    }
+
+    #[inline]
+    pub(crate) fn set_denotes(&mut self, denotes: Option<String>) {
+        if let Some(d) = denotes {
+            self.cold_mut().denotes = Some(d);
+        } else if let Some(cold) = self.cold.as_deref_mut() {
+            cold.denotes = None;
+        }
+    }
+
+    #[inline]
+    pub(crate) fn relaxed(&self) -> Option<&crate::relax::UnitRelaxOut> {
+        self.cold.as_deref().and_then(|c| c.relaxed.as_ref())
+    }
+
+    #[inline]
+    pub(crate) fn alternates(&self) -> &[(Digest, Digest)] {
+        self.cold.as_deref().map_or(&[], |c| &c.alternates)
+    }
+
+    #[inline]
+    pub(crate) fn alternates_mut(&mut self) -> &mut Vec<(Digest, Digest)> {
+        &mut self.cold_mut().alternates
+    }
+
+    #[inline]
+    fn cold_mut(&mut self) -> &mut WrittenCold {
+        self.cold.get_or_insert_with(|| Box::new(WrittenCold::default()))
+    }
+
+    pub(crate) fn make_cold(
+        cause: Option<Cause>,
+        relaxed: Option<crate::relax::UnitRelaxOut>,
+    ) -> Option<Box<WrittenCold>> {
+        if cause.is_none() && relaxed.is_none() {
+            None
+        } else {
+            Some(Box::new(WrittenCold { cause, denotes: None, relaxed, alternates: Vec::new() }))
+        }
+    }
 }
 
 /// Every declaration that is the first of a unit, in arena order
 /// (`spec/digest-kinds.md` §5.2); `OnDemand` ones wait for a `Ref`.
 pub(crate) fn collect(w: &mut Walk<'_>) {
     let ast = w.ast;
-    // Entities already classified: each is classified once, not once per
-    // declaration.
-    let mut seen: std::collections::HashSet<DeclId> = std::collections::HashSet::new();
+    if w.unit_class_cache.len() < ast.decls.len() {
+        w.unit_class_cache.resize(ast.decls.len(), 0);
+    }
+    // `w.unit_class_cache[e] != 0` doubles as the seen-entity set (WP-210):
+    // each entity is classified once without a 130k-entry `HashSet`.
     for d in ast.decls.ids() {
+        let role = info(ast.decls.get(d).kind()).role;
         match failed_substitution(ast, d) {
             FailedSubst::Yes => continue,
             FailedSubst::DepthLimit => {
-                let scope = match info(ast.decls.get(d).kind()).role {
+                let scope = match role {
                     Role::Entity(_) | Role::Content(_) => Some(w.entity(d)),
                     Role::Nothing
                     | Role::Transparent
@@ -121,18 +368,34 @@ pub(crate) fn collect(w: &mut Walk<'_>) {
             }
             FailedSubst::No => {}
         }
-        if let Role::Unsupported(what) = info(ast.decls.get(d).kind()).role {
-            // No key kind at all: the nearest enclosing unit is made
-            // indeterminate instead (`spec/landed/digest/WP-024.md`).
-            let scope = enclosing_entity(w, d);
-            w.taints.push((scope, Cause::Unsupported(what)));
-            continue;
+        match role {
+            Role::Unsupported(what) => {
+                // No key kind at all: the nearest enclosing unit is made
+                // indeterminate instead (`spec/landed/digest/WP-024.md`).
+                let scope = enclosing_entity(w, d);
+                w.taints.push((scope, Cause::Unsupported(what)));
+                continue;
+            }
+            // Every other declaration names its entity here, in arena
+            // order, as before WP-210: one that is not a unit's own
+            // (`InParent`: a template's pattern) may come before its
+            // entity's first, and the queue's order is what the walk's
+            // first-wins steps read (WP-210 fix round 2: FR1 skipped them,
+            // which could move an entity later in the queue).
+            Role::Nothing
+            | Role::Transparent
+            | Role::Root
+            | Role::Local
+            | Role::InParent
+            | Role::Entity(_)
+            | Role::Content(_) => {}
         }
         let e = w.entity(d);
-        if !seen.insert(e) {
+        let idx = (e.raw() as usize).saturating_sub(1);
+        if w.unit_class_cache.get(idx).copied().unwrap_or(0) != 0 {
             continue;
         }
-        match unit_class(w, e) {
+        match unit_class_cached(w, e) {
             Some(class @ (UnitClass::Declared | UnitClass::Derived)) => w.enqueue(e, class),
             Some(UnitClass::OnDemand) | None => {}
         }
@@ -145,7 +408,7 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
     if w.queued.contains(&e) {
         return;
     }
-    if let Some(class) = unit_class(w, e) {
+    if let Some(class) = unit_class_cached(w, e) {
         w.enqueue(
             e,
             match class {
@@ -154,6 +417,33 @@ pub(crate) fn demand(w: &mut Walk<'_>, e: DeclId) {
             },
         );
     }
+}
+
+/// Memoised [`unit_class`] backed by `Walk::unit_class_cache` (WP-210):
+/// avoids recomputing `class_of` + `chain` in `holding_unit` (ledger build)
+/// and `demand`.
+pub(crate) fn unit_class_cached(w: &mut Walk<'_>, e: DeclId) -> Option<UnitClass> {
+    let idx = (e.raw() as usize).saturating_sub(1);
+    if let Some(&tag) = w.unit_class_cache.get(idx)
+        && tag != 0
+    {
+        return match tag {
+            2 => Some(UnitClass::Declared),
+            3 => Some(UnitClass::Derived),
+            4 => Some(UnitClass::OnDemand),
+            _ => None,
+        };
+    }
+    let res = unit_class(w, e);
+    if let Some(slot) = w.unit_class_cache.get_mut(idx) {
+        *slot = match res {
+            None => 1,
+            Some(UnitClass::Declared) => 2,
+            Some(UnitClass::Derived) => 3,
+            Some(UnitClass::OnDemand) => 4,
+        };
+    }
+    res
 }
 
 /// Whether, and how, the entity `e` (a first declaration) is a unit.
@@ -608,7 +898,7 @@ pub(crate) fn holding_unit(w: &mut Walk<'_>, d: DeclId) -> Option<DeclId> {
                 continue;
             }
             Role::Entity(_) | Role::Content(_) => {
-                if unit_class(w, x).is_some() {
+                if unit_class_cached(w, x).is_some() {
                     return Some(x);
                 }
             }
@@ -848,7 +1138,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         let h = s.finish(UNIT_TAG);
         // The operand unit, in the unit's state (`operands.rs`, S6).
         w.pending_operands = crate::operands::finish(w);
-        w.unit = saved;
+        w.restore_unit(saved);
         #[cfg(test)]
         tests::count_read(e);
         let templated = stream_generic
@@ -869,7 +1159,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         cause = Some(merge(cause, c));
     }
     let (class, file) = if kind == KeyKind::Namespace {
-        (GroupClass::Tu, Vec::new())
+        (GroupClass::Tu, empty_file())
     } else {
         match class {
             UnitClass::Declared => {
@@ -882,7 +1172,7 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
                     // path, indeterminate, instead of making the shard
                     // invalid (`spec/landed/model/WP-050.md`).
                     cause = Some(merge(cause, Cause::Unaccounted("unit/file")));
-                    (GroupClass::Derived, Vec::new())
+                    (GroupClass::Derived, empty_file())
                 }
             }
             UnitClass::Derived | UnitClass::OnDemand => (GroupClass::Derived, origin_file(w, read)),
@@ -897,21 +1187,16 @@ pub(crate) fn write(w: &mut Walk<'_>, e: DeclId, class: UnitClass) -> Option<Wri
         key,
         kind,
         digest: hashed.digest,
-        cause,
         class,
         file,
-        resolved: None,
-        default_argument: None,
-        owner: None,
         collided: false,
         view: None,
         stays: false,
-        denotes: None,
         emitted,
         templated_stream: stream_templated,
         operands: None,
-        relaxed,
-        alternates: Vec::new(),
+        part: None,
+        cold: Written::make_cold(cause, relaxed),
     })
 }
 
@@ -956,8 +1241,8 @@ pub(crate) fn fallback_key(
         c = ast.decls.get(x).ctx();
     }
     let key = w.map_key(e, None, Key { kind, parent, name: Name::Content, disc: Some(digest) });
-    w.bytes += key.to_bytes().len() as u64;
-    Some((key.id(), kind, parent_cause))
+    let id = w.key_id(&key);
+    Some((id, kind, parent_cause))
 }
 
 /// The units of namespaces in a view that is not their own ownership
@@ -995,8 +1280,8 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     for (i, u) in written.iter().enumerate() {
         if u.kind != KeyKind::Namespace
             || u.view.is_some()
-            || u.resolved.is_some()
-            || u.default_argument.is_some()
+            || u.resolved().is_some()
+            || u.default_argument().is_some()
         {
             continue;
         }
@@ -1028,10 +1313,12 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
                 // which the own unit already holds (`write`). No source
                 // makes the two differ.
                 if let Some(c) = cause {
-                    u.cause = Some(merge(u.cause, c));
+                    let next = merge(u.cause(), c);
+                    u.set_cause(Some(next));
                 }
                 if let Some(c) = holds_cause {
-                    u.cause = Some(merge(u.cause, c));
+                    let next = merge(u.cause(), c);
+                    u.set_cause(Some(next));
                 }
                 if view {
                     crate::rule_use::view_unit(w, e);
@@ -1047,7 +1334,8 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
             // order). No source reaches this arm.
             KeyRes::None(cause) => {
                 let c = cause.unwrap_or(Cause::Unaccounted("key/view"));
-                written[i].cause = Some(merge(written[i].cause, c));
+                let next = merge(written[i].cause(), c);
+                written[i].set_cause(Some(next));
             }
         }
     }
@@ -1058,14 +1346,16 @@ pub(crate) fn view_units(w: &mut Walk<'_>, written: &mut Vec<Written>) {
     // parents' keys denote (a parent is a namespace's own or view unit).
     let mut by_key = std::collections::HashMap::new();
     for (j, u) in written.iter().enumerate() {
-        if u.kind == KeyKind::Namespace && u.resolved.is_none() && u.default_argument.is_none() {
+        if u.kind == KeyKind::Namespace && u.resolved().is_none() && u.default_argument().is_none()
+        {
             by_key.entry(u.key).or_insert(j);
         }
     }
     let mut memo = std::collections::HashMap::new();
     for i in first_view..written.len() {
         let id = written[i].key;
-        written[i].denotes = denoted(w, written, &by_key, &mut memo, id, 0);
+        let d = denoted(w, written, &by_key, &mut memo, id, 0);
+        written[i].set_denotes(d);
     }
 }
 
@@ -1116,11 +1406,12 @@ pub(crate) fn apply_taints(w: &Walk<'_>, written: &mut [Written]) {
             .and_then(|s| {
                 written
                     .iter()
-                    .position(|u| u.entity == Some(s) && !(u.owner.is_some() && w.is_local(s)))
+                    .position(|u| u.entity == Some(s) && !(u.owner().is_some() && w.is_local(s)))
             })
             .or_else(|| written.iter().position(|u| u.kind == KeyKind::Order));
         if let Some(i) = target {
-            written[i].cause = Some(merge(written[i].cause, cause));
+            let next = merge(written[i].cause(), cause);
+            written[i].set_cause(Some(next));
         }
     }
 }
@@ -1145,26 +1436,21 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
     let bytes = key.to_bytes();
     w.bytes += bytes.len() as u64;
     Written {
-        owner: None,
         collided: false,
         entity: None,
         read: None,
         key: key.id(),
         kind: KeyKind::Order,
         digest: h.digest,
-        cause: h.cause,
         class: GroupClass::Tu,
-        file: Vec::new(),
-        resolved: None,
-        default_argument: None,
+        file: empty_file(),
         view: None,
         stays: false,
-        denotes: None,
         emitted: false,
         templated_stream: false,
         operands: None,
-        relaxed: None,
-        alternates: Vec::new(),
+        part: None,
+        cold: Written::make_cold(h.cause, None),
     }
 }
 
@@ -1179,7 +1465,7 @@ pub(crate) fn order_unit(w: &mut Walk<'_>) -> Written {
 /// (`origin_file`), whether or not the definition was instantiated
 /// (digest-kinds §11.1). `None` when no declaration the walk may read
 /// has a location (`Walk::located`).
-pub(crate) fn declared_file(w: &Walk<'_>, e: DeclId) -> Option<Vec<u8>> {
+pub(crate) fn declared_file(w: &Walk<'_>, e: DeclId) -> Option<Arc<[u8]>> {
     let ast = w.ast;
     let instantiated = matches!(
         crate::demand::effective_kind(w, e),
@@ -1202,16 +1488,16 @@ pub(crate) fn declared_file(w: &Walk<'_>, e: DeclId) -> Option<Vec<u8>> {
     clippy::many_single_char_names,
     reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
 )]
-pub(crate) fn origin_file(w: &Walk<'_>, e: DeclId) -> Vec<u8> {
+pub(crate) fn origin_file(w: &Walk<'_>, e: DeclId) -> Arc<[u8]> {
     let ast = w.ast;
     let mut d = e;
     for _ in 0..64 {
         let n = ast.decls.get(d);
         if ast.decls.builtin_id(d).is_some() {
-            return Vec::new();
+            return empty_file();
         }
         if info(n.kind()).on_demand {
-            return Vec::new();
+            return empty_file();
         }
         let next = if let Some((_, info)) = ast.spec_info(d) {
             Some(info.template)
@@ -1236,15 +1522,12 @@ pub(crate) fn origin_file(w: &Walk<'_>, e: DeclId) -> Vec<u8> {
 /// digests are equal too. A run made only of parts (resolved or
 /// `default_argument` units, keyed under their owner's key) is left to
 /// [`mark_part_collisions`], which runs once every owner is marked.
-pub(crate) fn mark_collisions(written: &mut [Written]) -> u64 {
+pub(crate) fn mark_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u64 {
     let mut collisions = 0;
-    for run in runs(written) {
-        if run.len() > 1
-            && collides(written, &run)
-            && !run.iter().all(|&k| is_part(written[k].kind))
-        {
+    for run in runs {
+        if collides(written, run) && !run.iter().all(|&k| is_part(written[k].kind)) {
             collisions += 1;
-            for &k in &run {
+            for &k in run {
                 collide(&mut written[k]);
             }
         }
@@ -1256,7 +1539,8 @@ pub(crate) fn mark_collisions(written: &mut [Written]) -> u64 {
 /// its cause.
 pub(crate) fn collide(u: &mut Written) {
     u.collided = true;
-    u.cause = Some(merge(u.cause, Cause::Collision));
+    let next = merge(u.cause(), Cause::Collision);
+    u.set_cause(Some(next));
 }
 
 /// The parts of colliding owners (`spec/digest.md` §3.4, §12), after
@@ -1267,47 +1551,56 @@ pub(crate) fn collide(u: &mut Written) {
 /// by its owners' collision: the two parts are under one owner key, that
 /// key is marked `Collision`, and their owners are different entities.
 /// Returns how many part keys are counted.
-pub(crate) fn mark_part_collisions(written: &mut [Written]) -> u64 {
+pub(crate) fn mark_part_collisions(written: &mut [Written], runs: &[Vec<usize>]) -> u64 {
     follow_owners(written);
     let marked: std::collections::HashSet<Digest> =
         written.iter().filter(|u| u.collided).map(|u| u.key).collect();
     let mut collisions = 0;
-    for run in runs(written) {
-        if run.len() < 2
-            || !run.iter().all(|&k| is_part(written[k].kind))
-            || !collides(written, &run)
-        {
+    let mut marked_any = false;
+    for run in runs {
+        if !run.iter().all(|&k| is_part(written[k].kind)) || !collides(written, run) {
             continue;
         }
         let explained = run.iter().enumerate().all(|(i, &a)| {
             run[i + 1..].iter().all(|&b| {
                 let (a, b) = (&written[a], &written[b]);
-                a.owner.is_some()
-                    && a.owner == b.owner
-                    && a.owner.is_some_and(|o| marked.contains(&o))
+                a.owner().is_some()
+                    && a.owner() == b.owner()
+                    && a.owner().is_some_and(|o| marked.contains(&o))
                     && a.entity != b.entity
             })
         });
         if !explained {
             collisions += 1;
         }
-        for &k in &run {
+        for &k in run {
+            if !written[k].collided {
+                marked_any = true;
+            }
             collide(&mut written[k]);
         }
     }
-    follow_owners(written);
+    if marked_any {
+        follow_owners(written);
+    }
     collisions
 }
 
 /// Marks `Collision` every part whose owner key is marked, to a fixed
 /// point (a part may be keyed under a part).
 fn follow_owners(written: &mut [Written]) {
+    if !written.iter().any(|u| u.collided) {
+        return;
+    }
     loop {
         let marked: std::collections::HashSet<Digest> =
             written.iter().filter(|u| u.collided).map(|u| u.key).collect();
+        if marked.is_empty() {
+            return;
+        }
         let mut changed = false;
         for u in written.iter_mut() {
-            if !u.collided && u.owner.is_some_and(|o| marked.contains(&o)) {
+            if !u.collided && u.owner().is_some_and(|o| marked.contains(&o)) {
                 collide(u);
                 changed = true;
             }
@@ -1318,11 +1611,17 @@ fn follow_owners(written: &mut [Written]) {
     }
 }
 
-/// The indices of `written` grouped by key, each run in index order.
-fn runs(written: &[Written]) -> Vec<Vec<usize>> {
+/// The indices of `written` grouped by key for keys that appear more than
+/// once, each run in index order (WP-210: skips allocating singleton `Vec`s,
+/// shared across `mark_collisions` and `mark_part_collisions`).
+pub(crate) fn multi_runs(written: &[Written]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..written.len()).collect();
-    order.sort_by(|&a, &b| written[a].key.cmp(&written[b].key).then(a.cmp(&b)));
-    order.chunk_by(|&a, &b| written[a].key == written[b].key).map(<[usize]>::to_vec).collect()
+    order.sort_unstable_by(|&a, &b| written[a].key.cmp(&written[b].key).then(a.cmp(&b)));
+    order
+        .chunk_by(|&a, &b| written[a].key == written[b].key)
+        .filter(|chunk| chunk.len() > 1)
+        .map(<[usize]>::to_vec)
+        .collect()
 }
 
 /// A unit keyed under another unit's key (digest-kinds §11.1, §11.4,
@@ -1363,14 +1662,25 @@ impl Walk<'_> {
     /// (latest first); one element for a declaration that is not
     /// redeclarable. Declarations instantiated outside their class are
     /// left out unless every declaration is one (WP-032 rule 1).
-    pub(crate) fn redecls(&self, e: DeclId) -> Vec<DeclId> {
-        let chain = self.chain(e);
-        let read = |&d: &DeclId| !in_templated_body(self, d);
-        let chain: Vec<DeclId> = if chain.iter().any(read) && chain.len() <= REDECL_LIMIT {
-            chain.into_iter().filter(read).collect()
-        } else {
-            chain
-        };
+    pub(crate) fn redecls(&self, e: DeclId) -> SmallDecls {
+        let mut chain = self.chain(e);
+        // Fast path for single-declaration entities (85%+ of declarations,
+        // WP-210): `in_templated_body` and `pattern_friend` never drop the
+        // sole element; only `instantiated_out_of_line` can when
+        // `!self.unit.definition && !instantiated_outside_class`.
+        if chain.len() == 1 {
+            let d = chain[0];
+            if !self.unit.definition
+                && instantiated_out_of_line(self, d)
+                && !instantiated_outside_class(self, d)
+            {
+                return SmallDecls::new();
+            }
+            return chain;
+        }
+        if chain.len() <= REDECL_LIMIT && chain.iter().any(|&d| !in_templated_body(self, d)) {
+            chain.retain(|&d| !in_templated_body(self, d));
+        }
         if chain.len() > REDECL_LIMIT || chain.iter().all(|&d| instantiated_outside_class(self, d))
         {
             return chain;
@@ -1379,15 +1689,15 @@ impl Walk<'_> {
         // data member when it is used is the resolved unit `definition`'s
         // (§11.9): the own unit does not read it.
         let definition = self.unit.definition;
-        let chain: Vec<DeclId> = chain
-            .into_iter()
-            .filter(|&d| !instantiated_outside_class(self, d))
-            .filter(|&d| definition || !instantiated_out_of_line(self, d))
-            .collect();
+        chain.retain(|&d| {
+            !instantiated_outside_class(self, d)
+                && (definition || !instantiated_out_of_line(self, d))
+        });
         if chain.iter().all(|&d| pattern_friend(self, d)) {
             return chain;
         }
-        chain.into_iter().filter(|&d| !pattern_friend(self, d)).collect()
+        chain.retain(|&d| !pattern_friend(self, d));
+        chain
     }
 
     /// The declaration an entity with a written declaration is classified
@@ -1396,6 +1706,15 @@ impl Walk<'_> {
     /// last only if another one is left); `e` itself for an entity that
     /// has none.
     pub(crate) fn representative(&self, e: DeclId) -> DeclId {
+        if self.ast.decls.redecl(e).is_none()
+            && self
+                .ast
+                .template_info(e)
+                .and_then(|i| i.pattern)
+                .is_none_or(|p| self.ast.decls.redecl(p).is_none())
+        {
+            return e;
+        }
         let mut chain = self.chain(e);
         chain.reverse();
         self.first_read(&chain, |_| true).unwrap_or(e)
@@ -1423,7 +1742,7 @@ impl Walk<'_> {
     /// is not redeclarable itself: Kiln keeps its declarations as those
     /// of its pattern (`Ast::first`, `template_redecl`), so its chain is
     /// the templates its pattern's declarations describe.
-    pub(crate) fn chain(&self, e: DeclId) -> Vec<DeclId> {
+    pub(crate) fn chain(&self, e: DeclId) -> SmallDecls {
         let ast = self.ast;
         let pattern = ast.template_info(e).and_then(|i| i.pattern);
         let (start, template) = match pattern {
@@ -1431,9 +1750,9 @@ impl Walk<'_> {
             Some(_) | None => (e, false),
         };
         if ast.decls.redecl(start).is_none() {
-            return vec![e];
+            return SmallDecls::one(e);
         }
-        let mut out: Vec<DeclId> = Vec::new();
+        let mut out = SmallDecls::new();
         for d in ast.redecls_of(start) {
             let d = if template {
                 match ast.described_template(d) {
@@ -1467,8 +1786,8 @@ impl Walk<'_> {
     /// (`spec/digest.md` §11): that of `d` if it has a location, else of
     /// the first declaration of its chain, in chain order (earliest
     /// first), that has one; the empty path if none has.
-    pub(crate) fn unit_file(&self, d: DeclId) -> Vec<u8> {
-        self.located(d).map_or_else(Vec::new, |x| self.file_of(x))
+    pub(crate) fn unit_file(&self, d: DeclId) -> Arc<[u8]> {
+        self.located(d).map_or_else(empty_file, |x| self.file_of(x))
     }
 
     /// The declaration [`Walk::unit_file`] reads the file of: `d` if it
@@ -1487,13 +1806,14 @@ impl Walk<'_> {
     }
 
     /// The subject path of the file of `d`'s location, or of the
-    /// outermost macro expansion that produced it (`spec/digest.md` §11).
-    fn file_of(&self, d: DeclId) -> Vec<u8> {
+    /// outermost macro expansion that produced it (`spec/digest.md` §11),
+    /// interned by `FileId` on `Walk::file_cache` (WP-210).
+    fn file_of(&self, d: DeclId) -> Arc<[u8]> {
         let loc = self.ast.decls.get(d).loc();
         let loc = self.sm.expansion_loc(loc);
         match self.sm.offset_of(loc) {
-            Some((file, _)) => (self.subject_path)(file),
-            None => Vec::new(),
+            Some((file, _)) => self.cached_file_path(file),
+            None => empty_file(),
         }
     }
 }

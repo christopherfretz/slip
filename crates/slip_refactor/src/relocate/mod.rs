@@ -8,6 +8,7 @@
 pub mod blocks;
 mod defined;
 mod existing;
+mod keyless;
 mod members;
 pub mod opening;
 mod ownership;
@@ -32,7 +33,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::linkage::Linkage;
-use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::{Conditional, IncOutcome};
@@ -131,15 +132,26 @@ pub fn extract_facts_from_digest(
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let own_rows =
+    let mut own_rows =
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
+    keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
+    keyless::use_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let mem_rows =
         members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
+    ownership::add_link_endpoints(
+        unit,
+        rule,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &ties,
+        &mut own_rows,
+    );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let meta_rows = wrap_meta::collect(unit, rule, &mut ns_cache, &mut file_cache);
 
@@ -352,6 +364,15 @@ impl<'a> NsCache<'a> {
         self.info_of_ns(ast, ns).under_from
     }
 
+    /// FR11: whether namespace `ns` is strictly inside `rule.from` (its path is longer
+    /// than `from` and starts with it).
+    pub(super) fn strictly_under_from(&mut self, ast: &Ast, ns: DeclId) -> bool {
+        let from_len = self.rule.from.len();
+        let Some(n) = Self::nearest_ns(ast, ns) else { return false };
+        let info = self.info_of_ns(ast, n);
+        info.under_from && info.path_with_anon.len() > from_len
+    }
+
     /// O(1) amortised check: whether `d` lies under `rule.to` (including inside
     /// an anonymous namespace beneath `rule.to`, for local residents).
     pub(super) fn under_to(&mut self, ast: &Ast, d: DeclId) -> bool {
@@ -451,17 +472,55 @@ pub(super) struct FriendTies {
     /// Writing unit key (the class, or the block declaration's function's unit) -> the
     /// tied unit keys its text writes.
     pub by_class: HashMap<Digest, BTreeSet<Digest>>,
-    /// FR10: a class with no unit key (its unit entity) -> the unit keys its friend
-    /// declarations first declare. Recorded at the class's spans, where the class's own
-    /// `unkeyed` entry pins the block, so the friend stays with it.
-    pub by_keyless_class: HashMap<DeclId, BTreeSet<Digest>>,
+    /// FR10/FR11: a unit with no key (its unit entity) -> the keyed units that must stay
+    /// with it: the friends a keyless class first declares (FR10), the keyed primary of a
+    /// keyless specialisation (WJ1), the units that use it by a name only their namespace
+    /// finds (WJ2). Recorded at its spans, where its own `unkeyed` entry pins the block,
+    /// so they stay with it; when no opening of this translation unit holds it, an
+    /// `unkeyed` entry at each partner's spans instead (`members.rs`).
+    pub by_keyless_unit: HashMap<DeclId, BTreeSet<Digest>>,
     /// FR10: a class's unit key -> the friends it first declares that have no unit key
     /// (`(name, cause)`), each recorded as an `unkeyed` entry at the class's spans.
+    /// FR11: also any keyed unit tied to a keyless unit no opening holds.
     pub unkeyed_by_class: HashMap<Digest, BTreeSet<(String, String)>>,
+    /// FR11 (WJ2): a content-keyed unit (its entity: a `static_assert`, a using-enum, a
+    /// using-directive) whose text uses a keyless unit -> `unkeyed` entries at its spans.
+    pub unkeyed_by_text: HashMap<DeclId, BTreeSet<(String, String)>>,
+    /// FR11 (WJ2): uses of a keyless unit held by no declaration (a namespace's own
+    /// text): `unkeyed` entries at the member span holding the location.
+    pub unkeyed_at: Vec<keyless::TextUse>,
+    /// FR11: each keyless unit's `(name, cause)`.
+    pub keyless_label: HashMap<DeclId, (String, String)>,
+    /// WP-192 review C2: each unit key a friend tie's link names -> its unit entity, so
+    /// every such key has an ownership entry (`ownership::add_link_endpoints`). A
+    /// block-scope tie's ends are entities the digest lists already.
+    pub endpoints: BTreeMap<Digest, DeclId>,
+}
+
+impl FriendTies {
+    /// Ties keyed unit `key` to keyless unit `keyless`.
+    pub(super) fn tie(&mut self, keyless: DeclId, key: Digest) {
+        self.by_keyless_unit.entry(keyless).or_default().insert(key);
+    }
+
+    /// Remembers keyless unit `r`'s name and cause.
+    pub(super) fn label(&mut self, ast: &Ast, r: DeclId, cause: &str) {
+        self.keyless_label
+            .entry(r)
+            .or_insert_with(|| (slip_digest::display_name(ast, r), cause.to_owned()));
+    }
 }
 
 /// Collects the [`FriendTies`] of one translation unit: functions, function templates,
 /// classes and class templates under `--from` first declared by a friend declaration.
+///
+/// WJ3 (FR11): a friend function (or function template) first declared in a class
+/// template's pattern, or in a class nested in one, is an entity of its own in Kiln (as
+/// in clang: the pattern's friend is not the namespace-scope function it will name once
+/// instantiated), with a key no namespace-scope declaration shares. The functions and
+/// function templates of its name in its namespace are tied to the class as well (every
+/// overload: the friend may name any of them once instantiated, and a wider tie only keeps
+/// more units together).
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
@@ -469,8 +528,10 @@ pub(super) fn friend_ties(
     file_cache: &mut FileCache<'_>,
 ) -> FriendTies {
     let ast = unit.ast();
-    let sm = unit.sm();
     let mut out = FriendTies::default();
+    // WJ3: (namespace path, name) -> the namespace-scope functions and function templates
+    // of that name under `--from`, built when the first templated friend is met.
+    let mut by_name: Option<FunctionsByName> = None;
     for d in ast.decls.ids() {
         let node = ast.decls.get(d);
         if node.misc().friend() != FriendKind::Undeclared || is_synthetic_or_invalid(ast, d) {
@@ -487,36 +548,116 @@ pub(super) fn friend_ties(
             continue;
         }
         let class_ent = namespace_scope_unit(ast, keys, class);
-        if class_ent == friend_ent || !ns_cache.under_from(ast, class_ent) {
+        if !ns_cache.under_from(ast, class_ent) {
             continue;
         }
-        // FR10: a friend with no key moves with its class's block while nothing tracks
-        // it: it is an `unkeyed` entry at the class's spans, which pins the block. A
-        // class with no key is one itself (`members.rs`); its keyed friends are recorded
-        // at its spans so the pin keeps them with it.
-        let fk = match unit_key_why(ast, sm, keys, file_cache, friend_ent) {
-            Ok(fk) => fk,
-            Err(why) => {
-                if let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) {
-                    let name = slip_digest::display_name(ast, friend_ent);
-                    let cause = why.unwrap_or_else(|| "no unit key".to_owned());
-                    out.unkeyed_by_class.entry(ck).or_default().insert((name, cause));
-                }
+        let mut targets = vec![friend_ent];
+        if matches!(ast.decls.get(target).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            && in_templated_class(ast, class)
+        {
+            let map = by_name.get_or_insert_with(|| functions_by_name(ast, keys, ns_cache));
+            let key = (ns_cache.path_with_anon(ast, target), ast.decls.get(target).name());
+            targets.extend(map.get(&key).into_iter().flatten().copied());
+            targets.sort_unstable();
+            targets.dedup();
+        }
+        for friend_ent in targets {
+            if class_ent == friend_ent {
                 continue;
             }
-        };
-        let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) else {
-            out.by_keyless_class.entry(class_ent).or_default().insert(fk);
-            continue;
-        };
-        if fk == ck {
-            continue;
+            friend_tie(unit, keys, file_cache, &mut out, node.loc(), friend_ent, class_ent);
         }
-        let Some((file, _)) = file_cache.loc_file(sm, node.loc()) else { continue };
-        out.by_class.entry(ck).or_default().insert(fk);
-        out.links.insert((fk, ck, file));
     }
     out
+}
+
+/// One friend tie: `friend_ent` is written by `class_ent`'s text (WB4, FR10).
+fn friend_tie(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    out: &mut FriendTies,
+    loc: Loc,
+    friend_ent: DeclId,
+    class_ent: DeclId,
+) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    // FR10: a friend with no key moves with its class's block while nothing tracks
+    // it: it is an `unkeyed` entry at the class's spans, which pins the block. A
+    // class with no key is one itself (`members.rs`); its keyed friends are recorded
+    // at its spans so the pin keeps them with it.
+    let fk = match unit_key_why(ast, sm, keys, file_cache, friend_ent) {
+        Ok(fk) => fk,
+        Err(why) => {
+            if let Ok(ck) = unit_key_why(ast, sm, keys, file_cache, class_ent) {
+                let name = slip_digest::display_name(ast, friend_ent);
+                let cause = why.unwrap_or_else(|| "no unit key".to_owned());
+                out.unkeyed_by_class.entry(ck).or_default().insert((name, cause));
+            }
+            return;
+        }
+    };
+    let ck = match unit_key_why(ast, sm, keys, file_cache, class_ent) {
+        Ok(ck) => ck,
+        Err(why) => {
+            if let Some(cause) = why {
+                out.label(ast, class_ent, &cause);
+            }
+            out.tie(class_ent, fk);
+            return;
+        }
+    };
+    if fk == ck {
+        return;
+    }
+    let Some((file, _)) = file_cache.loc_file(sm, loc) else { return };
+    out.by_class.entry(ck).or_default().insert(fk);
+    out.links.insert((fk, ck, file));
+    out.endpoints.entry(fk).or_insert(friend_ent);
+    out.endpoints.entry(ck).or_insert(class_ent);
+}
+
+/// WJ3: whether `class` is a class template's pattern or partial specialisation, or a
+/// class nested in one (its friends are declared by every instantiation).
+fn in_templated_class(ast: &Ast, class: DeclId) -> bool {
+    let mut cur = Some(class);
+    for _ in 0..256 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => return false,
+            _ => {}
+        }
+        if ast.described_template(c).is_some() || ast.partial_spec_info(c).is_some() {
+            return true;
+        }
+        cur = ast.decls.get(c).ctx();
+    }
+    false
+}
+
+/// WJ3: namespace path and name -> the unit entities of the functions and function
+/// templates of that name declared at namespace scope there.
+type FunctionsByName = HashMap<(Vec<Vec<u8>>, DeclName), BTreeSet<DeclId>>;
+
+/// WJ3: the namespace-scope functions and function templates under `--from` (their
+/// unit entities), by enclosing namespace path and name.
+fn functions_by_name(ast: &Ast, keys: &Keys<'_>, ns_cache: &mut NsCache<'_>) -> FunctionsByName {
+    let mut m: FunctionsByName = HashMap::new();
+    for g in ast.decls.ids() {
+        let n = ast.decls.get(g);
+        if !matches!(n.kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+            || is_synthetic_or_invalid(ast, g)
+            || !ns_cache.under_from(ast, g)
+            || !n.ctx().is_some_and(|c| matches!(ast.decls.get(c).kind(), DeclKind::Namespace))
+        {
+            continue;
+        }
+        let target = ast.described_template(g).unwrap_or(g);
+        let ent = namespace_scope_unit(ast, keys, target);
+        m.entry((ns_cache.path_with_anon(ast, g), n.name())).or_default().insert(ent);
+    }
+    m
 }
 
 /// MF-H1 (FR8, WH1): ties every block-scope `extern` variable and block-scope function
@@ -556,7 +697,8 @@ pub(super) fn block_scope_ties(
             continue;
         }
         let name = || slip_digest::display_name(ast, target);
-        let mut writer = namespace_scope_unit(ast, keys, function);
+        let mut writer =
+            past_requires_body(ast, keys, function, namespace_scope_unit(ast, keys, function));
         // A lambda at namespace scope (a variable's initializer, a default argument, a
         // template parameter's default argument): its closure is no unit; the declaration
         // its text is part of is (`Ast::closure_owner`, mapped as `slip_digest`'s
@@ -586,7 +728,12 @@ pub(super) fn block_scope_ties(
                     name()
                 ));
             };
-            writer = namespace_scope_unit(ast, keys, text_owner);
+            writer = past_requires_body(
+                ast,
+                keys,
+                text_owner,
+                namespace_scope_unit(ast, keys, text_owner),
+            );
         }
         if writer == target {
             continue;
@@ -620,13 +767,41 @@ pub(super) fn block_scope_ties(
     Ok(())
 }
 
+/// N-L3 (WP-175 re-check l): the unit whose text holds declaration `d`, given `w`, its
+/// [`namespace_scope_unit`]: `w`, unless `w` is a requires-expression's body
+/// (`RequiresExprBody`) at namespace scope (`concept C = requires { [] {...}; };`, a
+/// requires-expression in a template's requires-clause). The body is no declaration a
+/// reader names and has no closure owner, so the walk does not stop there: it takes the
+/// outermost closure type between `d` and the body, whose `Ast::closure_owner` is the
+/// declaration holding the requires-expression (the concept, or the template whose
+/// requires-clause it is), as Kiln's `closure_owner_default` looks past the body. The
+/// body itself when no closure is on the way (a requires-expression's parameter).
+pub(super) fn past_requires_body(ast: &Ast, keys: &Keys<'_>, d: DeclId, w: DeclId) -> DeclId {
+    if ast.decls.get(w).kind() != DeclKind::RequiresExprBody {
+        return w;
+    }
+    let mut cur = keys.entity(d);
+    let mut closure = None;
+    for _ in 0..256 {
+        if cur == w {
+            return closure.unwrap_or(w);
+        }
+        if ast.closure_lambda(cur).is_some() {
+            closure = Some(cur);
+        }
+        let Some(p) = ast.decls.get(cur).ctx() else { break };
+        cur = keys.entity(p);
+    }
+    w
+}
+
 /// MF-I1 (FR9): the declaration whose text holds closure owner `o`
 /// (`Ast::closure_owner`), as `slip_digest`'s `closure_owner` maps it: a function
 /// parameter's function, a template parameter's template (Kiln gives a template parameter
 /// the template's context, not the template), and otherwise `o` itself. `None` for a
 /// parameter with no function or a template parameter of no template. `params` is the
 /// template-parameter map, built once per translation unit when first needed.
-fn closure_text_owner(
+pub(super) fn closure_text_owner(
     ast: &Ast,
     params: &mut Option<HashMap<DeclId, DeclId>>,
     o: DeclId,
@@ -746,7 +921,17 @@ pub(super) fn unit_key_why(
         Err(_) => return Err(None),
     };
     if is_internal_linkage(ast, unit_ent) {
-        let Some((decl_file, _)) = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc()) else {
+        let decl_file = file_cache.loc_file(sm, ast.decls.get(unit_ent).loc());
+        // N-J1 (FR11): `loc_file` takes the expansion location, so a TU-local unit a
+        // macro writes is in the file of its invocation; one with no file at all (a
+        // predefined or command-line buffer) is not known to arise. Kept as a cause, and
+        // asserted unreachable in debug builds (`spec/migrate.md` §4.4).
+        debug_assert!(
+            decl_file.is_some(),
+            "N-J1: a TU-local unit under --from declared in no file: {}",
+            slip_digest::display_name(ast, unit_ent)
+        );
+        let Some((decl_file, _)) = decl_file else {
             return Err(Some("a TU-local unit declared in no file".to_owned()));
         };
         Ok(local_unit_key(&raw, &decl_file))

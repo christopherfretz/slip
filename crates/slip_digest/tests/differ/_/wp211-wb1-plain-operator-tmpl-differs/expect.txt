@@ -1,0 +1,3 @@
+changed N::S
+added N::S::<friend template <class> int N::operator+(N::Tag, const type-parameter-0-0 &)>
+removed N::S::<friend template <class> int N::operator+(N::Tag, const type-parameter-0-0 &)>

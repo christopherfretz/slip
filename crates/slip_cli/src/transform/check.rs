@@ -455,6 +455,7 @@ pub fn check(
         residue: found,
         exempt: declared.as_ref().map(|d| d.1.changed().to_vec()).unwrap_or_default(),
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns,
     };
     let result_id = store
         .publish_object(Object::Result, &result.to_bytes())

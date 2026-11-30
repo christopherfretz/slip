@@ -111,6 +111,38 @@ fn model_3_tagged_digest() {
     assert_ne!(tagged_digest("slip.observer.v1", b""), content_digest(b"slip.observer.v1"));
 }
 
+// §3, WP-210 fix round 2 (note 1, mutant M2): the tagged digest's one-block
+// (≤ 64 framed bytes) and one-chunk fast paths against the official
+// vectors. The vector input of length n starts with byte 0, so the empty
+// tag frames `input(n)[1..]` as exactly `input(n)`: framed lengths 1, 63,
+// 64 and 65 straddle the one-block path, 1023 to 1025 the one-chunk one.
+// Then a real tag at encoded lengths 0, 1, 63, 64 and 65 against the
+// one-shot digest of its frame, which the vectors pin.
+#[test]
+fn model_3_tagged_digest_fast_paths_against_vectors() {
+    let want: std::collections::HashMap<usize, Digest> = vectors().into_iter().collect();
+    for n in [1, 2, 8, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025, 2048, 2049] {
+        let framed = input(n);
+        assert_eq!(tagged_digest("", &framed[1..]), want[&n], "framed length {n}");
+    }
+    let tag = "slip.observer.v1";
+    for len in [0, 1, 63, 64, 65] {
+        let encoded = input(len);
+        let mut framed = tag.as_bytes().to_vec();
+        framed.push(0);
+        framed.extend_from_slice(&encoded);
+        assert_eq!(tagged_digest(tag, &encoded), content_digest(&framed), "encoded length {len}");
+    }
+    // Every framed length around the one-block bound, for a 3-byte tag.
+    for len in 55..70 {
+        let encoded = input(len);
+        let mut framed = b"tag".to_vec();
+        framed.push(0);
+        framed.extend_from_slice(&encoded);
+        assert_eq!(tagged_digest("tag", &encoded), content_digest(&framed), "encoded length {len}");
+    }
+}
+
 // §3: a tag with a NUL byte would make the framing ambiguous.
 #[test]
 #[should_panic(expected = "not ASCII without NUL")]

@@ -468,7 +468,7 @@ void check() {
     let decl = ns_declared("acme", "legacy", vec![]);
     let (shard, decl_id) = fx.verify_overlay(&o, ov_id, &ov, decl.clone());
     assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
-    let relaxed = shard.relaxed.as_ref().expect("section 42 present");
+    let relaxed = shard.relaxed.as_ref().expect("section 45 present");
     assert_eq!(relaxed.len(), 1);
     assert_eq!(relaxed[0].strings, 1);
 
@@ -3312,4 +3312,628 @@ S(a\
     let cq = Fx::parse_pre(&oq, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
     assert_eq!(cq.empty_arg, 2);
     assert!(cq.aligned_ok >= 35, "expected >= 35 aligned in q3 matrix, got {}", cq.aligned_ok);
+}
+
+// =========================================================================
+// WP-188 Follow-ups (SF-a, SF-b, SF-c)
+// =========================================================================
+
+/// Self-contained gtest macro header reproducing the exact multi-hop macro
+/// expansion chains from `GoogleTest` (`EXPECT_EQ` -> `EXPECT_PRED_FORMAT2` ->
+/// `GTEST_PRED_FORMAT2_` -> `GTEST_ASSERT_` and `EXPECT_TRUE` ->
+/// `GTEST_TEST_BOOLEAN_` -> `GTEST_NONFATAL_FAILURE_` -> `GTEST_MESSAGE_`),
+/// verbatim from `origin/review-probes/wp188b:pairs/q2-*` (container has no
+/// `.corpus` or `/usr/include/gtest` mounted).
+const GTEST_HEADER: &str = "\
+namespace legacy { int f(); int g(); }
+namespace testing {
+struct AssertionResult { bool ok; explicit AssertionResult(bool b) : ok(b) {} explicit operator bool() const { return ok; } };
+struct Message { Message& operator<<(const char*) { return *this; } };
+namespace internal {
+struct AssertHelper { AssertHelper(const char*); void operator=(const Message&) const; };
+const char* GetBoolAssertionFailureMessage(const AssertionResult&, const char*, const char*, const char*);
+struct EqHelper { template <class A, class B> static AssertionResult Compare(const char*, const char*, const A& a, const B& b) { return AssertionResult(a == b); } };
+}
+}
+#define GTEST_AMBIGUOUS_ELSE_BLOCKER_ switch (0) case 0: default:
+#define GTEST_MESSAGE_(message) ::testing::internal::AssertHelper(message) = ::testing::Message()
+#define GTEST_NONFATAL_FAILURE_(message) GTEST_MESSAGE_(message)
+#define GTEST_TEST_BOOLEAN_(expression, text, actual, expected, fail) \\
+  GTEST_AMBIGUOUS_ELSE_BLOCKER_ \\
+  if (const ::testing::AssertionResult gtest_ar_ = ::testing::AssertionResult(expression)) \\
+    ; \\
+  else \\
+    fail(::testing::internal::GetBoolAssertionFailureMessage(gtest_ar_, text, #actual, #expected))
+#define EXPECT_TRUE(condition) GTEST_TEST_BOOLEAN_(condition, #condition, false, true, GTEST_NONFATAL_FAILURE_)
+#define GTEST_ASSERT_(expression, on_failure) GTEST_AMBIGUOUS_ELSE_BLOCKER_ if (const ::testing::AssertionResult gtest_ar = (expression)) ; else on_failure(\"x\")
+#define GTEST_PRED_FORMAT2_(pred_format, v1, v2, on_failure) GTEST_ASSERT_(pred_format(#v1, #v2, v1, v2), on_failure)
+#define EXPECT_PRED_FORMAT2(pred_format, v1, v2) GTEST_PRED_FORMAT2_(pred_format, v1, v2, GTEST_NONFATAL_FAILURE_)
+#define EXPECT_EQ(val1, val2) EXPECT_PRED_FORMAT2(::testing::internal::EqHelper::Compare, val1, val2)
+";
+
+/// Helper for single-file SF-a/SF-b pairs renaming `namespace legacy` ->
+/// `namespace acme` and replacing specified `(needle, occ, replacement)` edits
+/// with spelled obligations (or literal edits when `key_name` is `None`).
+fn run_gstr_pair(
+    name: &str,
+    pre_src: &str,
+    edits: &[(&str, usize, &str, Option<&str>)],
+) -> (Shard, Report) {
+    let fx = Fx::new(name, &[("a.cpp", pre_src)]);
+    let o = fx.observer("a.cpp", &[], 0);
+    let (_, pre_id) = fx.map_and_publish(&o);
+
+    let mut keys: Vec<Digest> = Vec::new();
+    let mut specs: Vec<(&str, usize, Vec<TestPiece>)> = Vec::new();
+    for &(needle, occ, repl, key_name) in edits {
+        let piece = if let Some(kn) = key_name {
+            let idx = keys.len();
+            keys.push(fx.pre_key(&o, kn));
+            spelled(idx, repl)
+        } else {
+            lit(repl)
+        };
+        specs.push((needle, occ, piece));
+    }
+
+    let (overlay, ovly_id) = fx.build_overlay(&[("a.cpp", specs)], keys);
+    let declared = ns_declared("acme", "legacy", vec![]);
+    let (v, decl_id) = fx.verify_overlay(&o, ovly_id, &overlay, declared.clone());
+    let rep = fx.fold_overlay(ovly_id, &overlay, &declared, decl_id, false, &[(&o, &v, pre_id)]);
+    (v, rep)
+}
+
+/// SF-a + SF-c: all 6 reviewer gtest multi-hop pairs (`q2-eq`, `q2-eq-nospace`,
+/// `q2-eq-spaces`, `q2-eq-both`, `q2-true-msg`, `q2-true-msg-spaces`), plus
+/// `q2-true-unexplained` (Mismatch) and KG5 shared-path alignment count on
+/// multi-hop gtest literals.
+#[test]
+fn gstr_sfa_gtest_reviewer_pairs() {
+    // 1–3, 5–6: single edited call in EXPECT_EQ / EXPECT_TRUE (1 string site).
+    for (case, body, expected_markers) in [
+        ("q2-eq", "void check() {\n    EXPECT_EQ(legacy::f(), 1);\n}\n", 1u64),
+        ("q2-eq-nospace", "void check() {\n    EXPECT_EQ(legacy::f(),1);\n}\n", 1u64),
+        ("q2-eq-spaces", "void check() {\n    EXPECT_EQ( 1 , legacy::f () );\n}\n", 1u64),
+        ("q2-true-msg", "void check() {\n    EXPECT_TRUE(legacy::f()) << \"msg\";\n}\n", 1u64),
+        (
+            "q2-true-msg-spaces",
+            "void check() {\n    EXPECT_TRUE( legacy::f ( ) ) << \"msg\";\n}\n",
+            1u64,
+        ),
+    ] {
+        let pre = format!("{GTEST_HEADER}{body}");
+        let (v, rep) = run_gstr_pair(
+            case,
+            &pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(
+            v.verdict.as_ref().unwrap().kind,
+            VerdictKind::Verified,
+            "{case}: expected Verified, got {:?}",
+            v.verdict
+        );
+        assert_eq!(rep.verdict(), RunVerdict::Verified, "{case}: report verdict");
+        assert_eq!(rep.strings_changed(), 1, "{case}: strings.changed");
+        assert_eq!(rep.string_markers(), expected_markers, "{case}: strings.markers");
+    }
+
+    // 4: q2-eq-both: both arguments edited -> two separate `#v1` / `#v2` string sites.
+    {
+        let pre = format!(
+            "{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), legacy::g());\n}}\n"
+        );
+        let (v, rep) = run_gstr_pair(
+            "q2-eq-both",
+            &pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("legacy::g", 0, "acme::g", Some("legacy::g()")),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        assert_eq!(rep.strings_changed(), 1);
+        assert_eq!(rep.string_markers(), 2);
+    }
+
+    // Control: q2-true-unexplained (extra space inside `()` -> Mismatch).
+    {
+        let pre = format!(
+            "{GTEST_HEADER}void check() {{\n    EXPECT_TRUE(legacy::f()) << \"msg\";\n}}\n"
+        );
+        let (v, rep) = run_gstr_pair(
+            "q2-true-unexplained",
+            &pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("()) <<", 0, "( )) <<", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert!(
+            v.verdict.as_ref().unwrap().findings.iter().any(|f| f.kind == FindingKind::Changed)
+        );
+        assert_eq!(rep.strings_changed(), 0);
+    }
+
+    // SF-c verification: `kg5_alignment_counts` uses the shared production path
+    // and therefore sees & aligns multi-hop `Origin::Arg` gtest literals.
+    {
+        let src = format!(
+            "{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), legacy::g());\n    EXPECT_TRUE(legacy::f()) << \"msg\";\n}}\n"
+        );
+        let fx = Fx::new("kg5-gtest-multihop", &[("g.cpp", &src)]);
+        let o = fx.observer("g.cpp", &[], 0);
+        let c = Fx::parse_pre(&o, |unit, _| slip_digest::relax_str::kg5_alignment_counts(unit));
+        assert!(
+            c.aligned_ok >= 5,
+            "expected >= 5 aligned gtest stringised literals (#v1, #v2, #condition, #actual, #expected), got {c:?}"
+        );
+        assert!(c.failures.is_empty(), "unexpected KG5 gtest alignment failures: {:?}", c.failures);
+    }
+}
+
+/// SF-a own variants (bug class: stringised argument reached through any number
+/// of macro-argument hops):
+/// 1. 3-hop chain (honest Verified + unexplained adjacent space + binding change Mismatch).
+/// 2. Hop through `__VA_ARGS__` (honest Verified + unexplained change Mismatch).
+/// 3. Middle macro also pastes (`##`): placemarker paste (`ParamUse::PasteOperand`)
+///    AND real token paste (`MadeKind::Paste`: UDL `_s` & `u8`) -> strict Mismatch, `strings == 0`.
+/// 4. Middle macro stringises again (`#`): direct `S2(#x)` & hopped `PASS(#y)` -> strict Mismatch, `strings == 0`.
+/// 5. `EXPECT_EQ(legacy::f(), 0) << "msg"` (honest Verified; unexplained expr or `"msg"` change -> Mismatch).
+/// 6. Unexplained space / comment / line-splice beside marked run through 2-hop & 3-hop gtest macros -> Mismatch.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gstr_sfa_own_variants() {
+    // Variant 1: 3 explicit `Origin::Arg` hops (`H3(H2(H1(#x)))`).
+    let hop3_pre = "\
+namespace legacy { int f(); int g(); }
+void fail(const char*);
+#define H1(a) (a)
+#define H2(b) H1(b)
+#define H3(c) H2(c)
+#define ASSERT3(x) ((x) ? (void)0 : fail(H3(#x)))
+void check() {
+    ASSERT3(legacy::f());
+}
+";
+    // 1a: honest 3-hop -> Verified
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-3hop-honest",
+            hop3_pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        assert_eq!(rep.strings_changed(), 1);
+        assert_eq!(rep.string_markers(), 1);
+    }
+    // 1b: 3-hop unexplained adjacent space -> Mismatch
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-3hop-space",
+            hop3_pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("());", 0, " ());", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 1c: 3-hop binding change (`legacy::f` -> `acme::g`) -> Mismatch
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-3hop-binding",
+            hop3_pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::g", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+
+    // Variant 2: hop through `__VA_ARGS__`.
+    let va_pre = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define VA_PASS(...) (__VA_ARGS__)
+#define VA_CALL(fn, ...) fn(VA_PASS(__VA_ARGS__))
+#define VA_ASSERT(x) ((x) ? (void)0 : VA_CALL(fail, #x))
+void check() {
+    VA_ASSERT(legacy::f());
+}
+";
+    // 2a: honest `__VA_ARGS__` hop -> Verified
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-va-args-honest",
+            va_pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        assert_eq!(rep.strings_changed(), 1);
+        assert_eq!(rep.string_markers(), 1);
+    }
+    // 2b: `__VA_ARGS__` unexplained space -> Mismatch
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-va-args-space",
+            va_pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("());", 0, " ());", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+
+    // Variant 3: middle macro also pastes (`##`) -> MUST STAY STRICT (Mismatch, strings == 0).
+    // 3a: placemarker paste `PASTE(#x, )` (produces ordinary string literal via `ParamUse::PasteOperand`).
+    {
+        let pre = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define PASTE(a, b) a##b
+#define ASSERT_PASTE(x) ((x) ? (void)0 : fail(PASTE(#x, )))
+void check() {
+    ASSERT_PASTE(legacy::f());
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfa-paste-placemarker",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 3b: real token paste `PASTE(#x, _s)` (`Origin::Made { kind: MadeKind::Paste }`).
+    {
+        let pre = "\
+namespace legacy { int f(); }
+void fail(const char*);
+const char* operator\"\"_s(const char* p, unsigned long) { return p; }
+#define PASTE(a, b) a##b
+#define ASSERT_PASTE_UDL(x) ((x) ? (void)0 : fail(PASTE(#x, _s)))
+void check() {
+    ASSERT_PASTE_UDL(legacy::f());
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfa-paste-udl",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 3c: real token paste `PASTE(u8, #x)` (`Origin::Made { kind: MadeKind::Paste }`).
+    {
+        let pre = "\
+namespace legacy { int f(); }
+void fail8(const char8_t*);
+#define PASTE(a, b) a##b
+#define ASSERT_PASTE_U8(x) ((x) ? (void)0 : fail8(PASTE(u8, #x)))
+void check() {
+    ASSERT_PASTE_U8(legacy::f());
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfa-paste-u8",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+
+    // Variant 4: middle macro stringises the argument again (`#`) -> MUST STAY STRICT.
+    // 4a: direct `S2(#x)`.
+    {
+        let pre = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define S2(y) #y
+#define ASSERT_RESTR(x) ((x) ? (void)0 : fail(S2(#x)))
+void check() {
+    ASSERT_RESTR(legacy::f());
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfa-restringize-direct",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 4b: re-stringised then passed through another plain `Origin::Arg` hop `PASS(#y)`.
+    {
+        let pre = "\
+namespace legacy { int f(); }
+void fail(const char*);
+#define PASS(z) (z)
+#define S2(y) PASS(#y)
+#define ASSERT_RESTR_HOP(x) ((x) ? (void)0 : fail(S2(#x)))
+void check() {
+    ASSERT_RESTR_HOP(legacy::f());
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfa-restringize-hop",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+
+    // Variant 5: `EXPECT_EQ(legacy::f(), 0) << "msg"`.
+    let eq_msg_pre =
+        format!("{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), 0) << \"msg\";\n}}\n");
+    // 5a: honest -> Verified
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-eq-msg-honest",
+            &eq_msg_pre,
+            &[("legacy", 0, "acme", None), ("legacy::f", 0, "acme::f", Some("legacy::f()"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        assert_eq!(rep.strings_changed(), 1);
+        assert_eq!(rep.string_markers(), 1);
+    }
+    // 5b: unexplained space in expr -> Mismatch
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-eq-msg-bad-expr",
+            &eq_msg_pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("(), 0", 0, "( ), 0", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 5c: unexplained change in streamed `"msg"` -> Mismatch
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-eq-msg-bad-msg",
+            &eq_msg_pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("\"msg\"", 0, "\"msg2\"", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+
+    // Variant 6: unexplained space / comment / line-splice beside marked run
+    // through 2-hop (`EXPECT_EQ`) and 3-hop (`EXPECT_TRUE`) gtest macros -> Mismatch.
+    let eq_base = format!("{GTEST_HEADER}void check() {{\n    EXPECT_EQ(legacy::f(), 1);\n}}\n");
+    // 6a: space right after marked run in 2-hop EXPECT_EQ
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-gtest-2hop-space-after",
+            &eq_base,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("(), 1", 0, " (), 1", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 6b: comment right after marked run in 2-hop EXPECT_EQ
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-gtest-2hop-comment-after",
+            &eq_base,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("(), 1", 0, "/*c*/(), 1", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 6c: space + line-splice right after marked run in 2-hop EXPECT_EQ
+    {
+        let (v, rep) = run_gstr_pair(
+            "sfa-gtest-2hop-splice-after",
+            &eq_base,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("(), 1", 0, " \\\n(), 1", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 6d: removed space right before marked run in 3-hop EXPECT_TRUE
+    {
+        let pre = format!(
+            "{GTEST_HEADER}void check() {{\n    EXPECT_TRUE(0 || legacy::f()) << \"msg\";\n}}\n"
+        );
+        let (v, rep) = run_gstr_pair(
+            "sfa-gtest-3hop-rmspace-before",
+            &pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("|| ", 0, "||", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // 6e: comment right after marked run in 3-hop EXPECT_TRUE
+    {
+        let pre = format!(
+            "{GTEST_HEADER}void check() {{\n    EXPECT_TRUE(legacy::f()) << \"msg\";\n}}\n"
+        );
+        let (v, rep) = run_gstr_pair(
+            "sfa-gtest-3hop-comment-after",
+            &pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("legacy::f", 0, "acme::f", Some("legacy::f()")),
+                ("()) <<", 0, "/*c*/()) <<", None),
+            ],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Mismatch);
+        assert_eq!(rep.strings_changed(), 0);
+    }
+}
+
+/// SF-b: kills surviving mutants M4 (monotonic run-split check dropped at
+/// `relax_str.rs`) and M5 (run-boundary end check dropped at `relax_str.rs`)
+/// with clang-valid C++20 pairs that would produce genuine wrong answers
+/// (`Verified` on unexplained string changes) under each mutant!
+#[test]
+#[allow(clippy::too_many_lines)]
+fn gstr_sfb_kills_m4_and_m5() {
+    // --- M4 kill ---
+    // Pre produces `"legacy::v"` (`LOG(x, x)`).
+    // Post edits `#define WRAP` to `LOG(x, x x)` so the string becomes
+    // `"acme::v acme::v"` while the AST outside the string is identical.
+    // Production splits the two adjacent runs via `tok_lo >= prev.tok_hi` and
+    // preserves the space between them -> Mismatch.
+    // Under M4 (monotonic check dropped), both runs merge into one run
+    // absorbing the space, matching pre's `[Marked(K)]` -> WRONG ANSWER Verified!
+    {
+        let pre = "\
+namespace legacy { int v = 1; }
+void fail(const char*);
+#define LOG(a, b) ((a) ? (void)0 : fail(#b))
+#define WRAP(x) LOG(x, x)
+void check() {
+    WRAP(legacy::v);
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfb-m4-kill-doubled",
+            pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("LOG(x, x)", 0, "LOG(x, x x)", None),
+                ("legacy::v", 0, "acme::v", Some("legacy::v")),
+            ],
+        );
+        assert_eq!(
+            v.verdict.as_ref().unwrap().kind,
+            VerdictKind::Mismatch,
+            "M4 kill: `\"legacy::v\"` -> `\"acme::v acme::v\"` must be Mismatch"
+        );
+        assert!(
+            v.verdict.as_ref().unwrap().findings.iter().any(|f| f.kind == FindingKind::Changed)
+        );
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // Honest M4 counterpart: `LOG(x, x x)` on both sides -> Verified (two runs).
+    {
+        let pre = "\
+namespace legacy { int v = 1; }
+void fail(const char*);
+#define LOG(a, b) ((a) ? (void)0 : fail(#b))
+#define WRAP(x) LOG(x, x x)
+void check() {
+    WRAP(legacy::v);
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfb-m4-honest-doubled",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::v", 0, "acme::v", Some("legacy::v"))],
+        );
+        assert_eq!(v.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        assert_eq!(rep.strings_changed(), 1);
+        assert_eq!(rep.string_markers(), 1);
+    }
+
+    // --- M5 kill ---
+    // `#define v(z)` expands `v(1)` to empty ONLY when `v` is followed by `(`.
+    // In `(x)`, `legacy::v` is followed by `)`, so `legacy::v` / `acme::v` is a
+    // full contiguous written reference at `[edit_lo, edit_hi)` and both pre &
+    // post claims hold.
+    // In post, `XSTR(x(1))` pre-expands `acme::v(1)` -> `acme::`, so `#y` sees
+    // only `[acme, ::]` (a proper prefix of `[post_lo, post_hi)`): the string
+    // changes from `"legacy::v"` to `"acme::"`.
+    // Production rejects post because `aligned[i - 1].tok_hi != edit_hi` -> Mismatch.
+    // Under M5 (end-boundary check dropped), `[acme, ::]` is admitted as
+    // `[Marked(K)]`, matching pre -> WRONG ANSWER Verified!
+    {
+        let pre = "\
+namespace legacy { int v = 1; }
+void fail(const char*);
+#define v(z)
+#define STR(y) #y
+#define XSTR(z) STR(z)
+#define M(x) ((x) ? (void)0 : fail(XSTR(x)))
+void check() {
+    M(legacy::v);
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfb-m5-kill-truncated",
+            pre,
+            &[
+                ("legacy", 0, "acme", None),
+                ("XSTR(x)", 0, "XSTR(x(1))", None),
+                ("legacy::v", 0, "acme::v", Some("legacy::v")),
+            ],
+        );
+        assert_eq!(
+            v.verdict.as_ref().unwrap().kind,
+            VerdictKind::Mismatch,
+            "M5 kill: `\"legacy::v\"` -> `\"acme::\"` must be Mismatch"
+        );
+        assert!(
+            v.verdict.as_ref().unwrap().findings.iter().any(|f| f.kind == FindingKind::Changed)
+        );
+        assert_eq!(rep.strings_changed(), 0);
+    }
+    // Symmetric M5 prefix pair (`"legacy::"` -> `"acme::"` on both sides):
+    // must ALSO stay strict (Mismatch, strings == 0) because neither run covers
+    // the full `[edit_lo, edit_hi)` range of `legacy::v` / `acme::v`.
+    {
+        let pre = "\
+namespace legacy { int v = 1; }
+void fail(const char*);
+#define v(z)
+#define STR(y) #y
+#define XSTR(z) STR(z)
+#define M(x) ((x) ? (void)0 : fail(XSTR(x(1))))
+void check() {
+    M(legacy::v);
+}
+";
+        let (v, rep) = run_gstr_pair(
+            "sfb-m5-kill-symmetric-prefix",
+            pre,
+            &[("legacy", 0, "acme", None), ("legacy::v", 0, "acme::v", Some("legacy::v"))],
+        );
+        assert_eq!(
+            v.verdict.as_ref().unwrap().kind,
+            VerdictKind::Mismatch,
+            "M5 kill: symmetric proper-prefix run `\"legacy::\"` -> `\"acme::\"` must stay strict"
+        );
+        assert_eq!(rep.strings_changed(), 0);
+    }
 }

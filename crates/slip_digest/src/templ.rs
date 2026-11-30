@@ -115,7 +115,7 @@ pub(crate) fn made_by_instantiation(w: &Walk<'_>, x: DeclId) -> bool {
 /// bring in its `TemplateParmInfo`) and nothing else, so that a key does
 /// not change when a default argument is added.
 pub(crate) fn template_head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId) {
-    head(w, s, l, Head::Key);
+    head(w, s, l, Head::Key, false);
 }
 
 /// `record TemplateParamList` (§9.2) as a unit writes it: the parameters
@@ -123,7 +123,7 @@ pub(crate) fn template_head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamLi
 /// of `TemplateTables` keyed by the parameter: its default argument
 /// (`decl_maps`).
 pub(crate) fn template_head_unit(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId) {
-    head(w, s, l, Head::Unit(&[]));
+    head(w, s, l, Head::Unit(&[]), false);
 }
 
 /// How a head is written.
@@ -162,7 +162,7 @@ pub(crate) fn write_head_depth(w: &Walk<'_>, s: &mut Stream, depth: u32) {
     }
 }
 
-fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>) {
+fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>, is_lambda: bool) {
     if !w.enter() {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
@@ -196,12 +196,18 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
     }
     s.opt(requires.is_some());
     if let Some(r) = requires {
+        if is_lambda {
+            w.unit.s6_lambda_requires += 1;
+        }
         match how {
             // A key's head holds the requires-clause's canonical operand,
             // as a trailing one's (§3.3, §4.4): two spellings of one
             // constraint are one key.
             Head::Key => crate::expr_dep::profile_expr(w, s, r),
             Head::Unit(_) => crate::expr::requires_clause(w, s, r),
+        }
+        if is_lambda {
+            w.unit.s6_lambda_requires -= 1;
         }
     }
     if forced_key {
@@ -287,14 +293,19 @@ pub(crate) fn template_info(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .filter(|&t| t != d)
         .filter_map(|t| ast.template_info(t).map(|x| x.params))
         .collect();
-    head(w, s, params, Head::Unit(&others));
+    let is_lambda = pattern.is_some_and(|p| ast.call_op_lambda(p).is_some());
+    head(w, s, params, Head::Unit(&others), is_lambda);
     s.opt(pattern.is_some());
     if let Some(p) = pattern {
         // Its defining declaration (a variable's, `units::defining_decl`).
         let read = crate::units::defining_decl(w, p).unwrap_or(p);
         w.decl_stream(s, read, p);
     }
-    crate::expr::child_opt(w, s, constraint);
+    if ast.decls.get(d).kind() == DeclKind::Concept {
+        crate::expr::concept_constraint_opt(w, s, constraint);
+    } else {
+        crate::expr::child_opt(w, s, constraint);
+    }
 }
 
 /// `record TemplLink` (§9.1): the `templ` row of the payload record of
@@ -511,6 +522,28 @@ fn is_pattern_local(w: &Walk<'_>, p: DeclId) -> bool {
 /// map has no entry: they close every expression's stream (§2.1 step 3).
 #[allow(dead_code, reason = "called by the expression area (expr.rs)")]
 pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let tables = &w.ast.templates;
+    if (w.expr_flags_of(e) & crate::walk::EXPR_TEMPL) == 0
+        && (tables.oper_lookups.is_empty() || tables.oper_lookups.of(e).is_none())
+    {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D; `expr::check_fast_rows` checks the walk's own fast
+        // path).
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            quick.raw(&[0u8; 8]);
+            expr_map_rows(w, &mut slow, e);
+            crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
+        }
+        s.raw(&[0u8; 8]);
+        return;
+    }
+    expr_map_rows(w, s, e);
+}
+
+/// [`expr_maps`]' rows, each read from its map: the slow path.
+pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let ast = w.ast;
     let tables = &ast.templates;
     // expr_targs: enum ArgView*?
@@ -542,7 +575,15 @@ pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         let start = s.as_bytes().len();
         let encoded = w.write_refs_sorted_encoded(s, &decls);
         let end = s.as_bytes().len();
-        w.relax_set_candidate(s, crate::relax::CandidateKind::OperLookup, e, start, end, &encoded);
+        w.relax_set_candidate(
+            s,
+            crate::relax::CandidateKind::OperLookup,
+            e,
+            &decls,
+            start,
+            end,
+            &encoded,
+        );
     }
     // size_of_pack_origin: ref.
     match tables.size_of_pack_origin.get(e).copied() {
@@ -620,6 +661,36 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     unkept_args(w, s);
     let ast = w.ast;
     let templates = &ast.templates;
+    if ((w.decl_flags_of(d) | w.decl_flags_of(ast.first(d))) & crate::walk::DECL_TEMPL_MAPS) == 0 {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D), so a map missing from the presence lists
+        // (`walk::build_decl_presence`) fails every fixture that has a
+        // row of it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            quick.raw(&[0u8; 4]);
+            decl_map_rows(w, &mut slow, d);
+            crate::walk::same_as_slow("templ::decl_maps", &quick, &slow);
+        }
+        // defaults=None, trailing_requires=None, ttp_owner=None, member_like_friend=None
+        s.raw(&[0u8; 4]);
+    } else {
+        decl_map_rows(w, s, d);
+    }
+    // instantiated_from: ref (a pattern); absent when an instantiation
+    // set it on a written declaration (WP-032 rule 1).
+    let from = templates
+        .instantiated_from_map(d)
+        .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
+    write_pattern_ref_opt(w, s, from);
+}
+
+/// [`decl_maps`]' rows before `instantiated_from`, each read from its
+/// map: the slow path.
+fn decl_map_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    let ast = w.ast;
+    let templates = &ast.templates;
     // defaults: enum ArgView?
     let default = default_of(w, d);
     s.opt(default.is_some());
@@ -666,7 +737,14 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let requires = templates.trailing_requires.get(d).copied();
     s.opt(requires.is_some());
     if let Some(r) = requires {
+        let is_lambda = ast.call_op_lambda(d).is_some();
+        if is_lambda {
+            w.unit.s6_lambda_requires += 1;
+        }
         crate::expr::requires_clause(w, s, r);
+        if is_lambda {
+            w.unit.s6_lambda_requires -= 1;
+        }
     }
     // ttp_owner: ref (a pattern: its template's `Ref`).
     let owner = templates.ttp_owner.get(d).copied();
@@ -679,12 +757,6 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .or_else(|| templates.member_like_friend.get(ast.first(d)))
         .copied();
     w.write_ref_opt(s, friend_of);
-    // instantiated_from: ref (a pattern); absent when an instantiation
-    // set it on a written declaration (WP-032 rule 1).
-    let from = templates
-        .instantiated_from_map(d)
-        .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
-    write_pattern_ref_opt(w, s, from);
 }
 
 /// The cause of a declaration whose arguments as written Kiln may not

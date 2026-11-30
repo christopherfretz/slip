@@ -570,6 +570,9 @@ fn local_member(w: &Walk<'_>, e: DeclId) -> bool {
 /// whether or not `virtual` was written), on any declaration.
 fn is_virtual(w: &Walk<'_>, e: DeclId) -> bool {
     let ast = w.ast;
+    if ast.decls.function(e).is_none() {
+        return false;
+    }
     w.redecls(e).iter().any(|&x| ast.decls.function(x).is_some_and(|f| f.spec.is_virtual()))
 }
 
@@ -635,22 +638,30 @@ fn virtual_overrides(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, defn: Definiti
     }
     let ast = w.ast;
     let class = w.entity(d);
-    let mut seen: HashSet<DeclId> = HashSet::new();
+    let mut seen: crate::walk::FastSet<DeclId> = crate::walk::FastSet::default();
     let mut entries: Vec<Vec<u8>> = Vec::new();
-    for m in members_of(w, s, d) {
+    for (count, m) in ast.members(d).enumerate() {
+        if count >= MEMBER_LIMIT {
+            s.indeterminate(Cause::Unaccounted("members/limit"));
+            break;
+        }
+        // Fast reject non-functions before entity/ctx/virtual checks (WP-210).
+        if ast.decls.function(m).is_none() {
+            continue;
+        }
         // Skip declarations held lexically by the class whose semantic
         // context is not `class` (e.g. friends).
         if ast.decls.get(m).ctx().map(|c| w.entity(c)) != Some(class) {
             continue;
         }
         let e = w.entity(m);
+        if !is_virtual(w, e) {
+            continue;
+        }
         if !seen.insert(e) {
             continue;
         }
         if w.chain(e).iter().all(|&x| crate::units::in_failed_substitution(ast, x)) {
-            continue;
-        }
-        if !is_virtual(w, e) {
             continue;
         }
         let mut entry = Stream::new();
