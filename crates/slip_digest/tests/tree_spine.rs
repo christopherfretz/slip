@@ -6297,11 +6297,11 @@ fn fr5_sf_e1_a_tree_whose_key_is_indeterminate_is_indeterminate() {
             if s.cause().is_some() {
                 assert!(t.cause.is_some(), "{name}: flat {:?}, tree determinate", s.cause());
             }
-            if let (Some(d), Some(sd)) = (d, sd) {
-                if sd.cause().is_some() {
-                    assert!(undeclared(d), "{name}: definition tree {:?}", d.cause);
-                    defs += 1;
-                }
+            if let (Some(d), Some(sd)) = (d, sd)
+                && sd.cause().is_some()
+            {
+                assert!(undeclared(d), "{name}: definition tree {:?}", d.cause);
+                defs += 1;
             }
         }
         assert!(defs >= 1, "the call operator's definition tree is paired");
@@ -6324,7 +6324,11 @@ fn fr5_sf_e1_a_tree_whose_key_is_indeterminate_is_indeterminate() {
 #[test]
 fn fr5_sf_e2_a_spine_located_narrower_than_its_build_place_refuses() {
     on_walk_stack(|| {
-        let pad: String = (0..64).map(|i| format!("g2({i}); ")).collect();
+        use std::fmt::Write as _;
+        let pad = (0..64).fold(String::new(), |mut p, i| {
+            let _ = write!(p, "g2({i}); ");
+            p
+        });
         let a_src = format!("{FR5_PRE}void h() {{ int xx, yy; {pad}}}\n");
         let b_src = format!("{FR5_PRE}void h() {{ int xz, yy; {pad}}}\n");
         let a = nth_tree(&a_src, "h", 0).unwrap();

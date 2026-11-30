@@ -3420,8 +3420,10 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   places, and a `FlatSide` that only `FlatUnits` makes from a walk of the
   same image, and returns `Refused` (a flat cause on either side: the
   unit's, or a `Derived` unit's under it at any depth; or a tree error),
-  `HoledDiffers`, `DerivedDiffers` (the `Derived` units under the unit
-  differ as multisets of `(key, digest)`), or `Aligned`. For an entity tree
+  `HoledDiffers`, `DerivedDiffers` (the `Derived` units under the unit,
+  at any depth, differ as multisets of `(key, digest)`: an
+  instantiation's `default_argument` unit's operand unit is two levels
+  down), or `Aligned`. For an entity tree
   the side leaves out the entity's `definition` unit and the units under
   it, which the definition tree's side (`FlatUnits::definition`) holds;
   where no site lies in the definition, that unit is compared flat like
