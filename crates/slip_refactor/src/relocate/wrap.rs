@@ -1114,6 +1114,10 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
             // 2b. Check direct stayer declarations of this opening for member-level
             // `crossing` / `macro_body` (non-file-range extent, `09` §5.3).
+            // A whole macro invocation that expands to multiple stayer declarations
+            // (e.g. `#define TWO() int s1(); int s2();`) covers `[macro_start, macro_end]`
+            // collectively when every member at `(lo, hi)` is a stayer in that invocation
+            // and the group hits both `file_loc_at_macro_start` and `file_loc_at_macro_end`.
             let mut crossing_refused_spans: BTreeSet<(u64, u64)> = BTreeSet::new();
             let direct_members = collect_direct_members_with_spans(
                 ast,
@@ -1127,11 +1131,38 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 &ties,
                 basis,
             )?;
+            // Compute `(lo, hi)` spans covered completely by all-stayer macro invocations.
+            let mut macro_span_cov: BTreeMap<(u64, u64), (bool, bool, bool)> = BTreeMap::new();
+            for dm in &direct_members {
+                let entry = macro_span_cov.entry((dm.lo, dm.hi)).or_insert((true, false, false));
+                if !dm.is_stay
+                    || !dm.full_span.lo.is_macro()
+                    || !dm.full_span.hi.is_macro()
+                    || sm.expansion_loc(dm.full_span.lo) != sm.expansion_loc(dm.full_span.hi)
+                {
+                    entry.0 = false;
+                } else {
+                    if sm.file_loc_at_macro_start(dm.full_span.lo).is_some() {
+                        entry.1 = true;
+                    }
+                    if sm.file_loc_at_macro_end(dm.full_span.hi).is_some() {
+                        entry.2 = true;
+                    }
+                }
+            }
+            let whole_macro_stayer_spans: BTreeSet<(u64, u64)> = macro_span_cov
+                .into_iter()
+                .filter_map(|(k, (all_ok, has_start, has_end))| {
+                    (all_ok && has_start && has_end).then_some(k)
+                })
+                .collect();
+
             let mut stayer_displays: BTreeMap<Digest, String> = BTreeMap::new();
             for dm in &direct_members {
                 if dm.is_stay {
                     stayer_displays.entry(dm.key).or_insert_with(|| dm.display.clone());
                     if !dm.is_tier0_range
+                        && !whole_macro_stayer_spans.contains(&(dm.lo, dm.hi))
                         && !member_refused_spans.contains(&(dm.lo, dm.hi))
                         && crossing_refused_spans.insert((dm.lo, dm.hi))
                     {

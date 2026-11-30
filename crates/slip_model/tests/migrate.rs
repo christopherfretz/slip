@@ -932,3 +932,76 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
         );
     }
 }
+
+#[test]
+fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
+    use slip_model::migrate::{
+        BASIS_EXT_NS_WRAP_META, FACT_KIND_NS_WRAP_META, NsInlineBasisEntry, NsInlineFactEntry,
+        NsWrapMetaBasis, NsWrapMetaFact, OwnedMacroSite, RenamingMacroDef,
+    };
+
+    let fact = NsWrapMetaFact {
+        inline_entries: vec![
+            NsInlineFactEntry {
+                is_dest: false,
+                rel_path: vec![b"v1".to_vec()],
+                has_inline: true,
+                has_non_inline: false,
+                first_is_readonly: true,
+            },
+            NsInlineFactEntry {
+                is_dest: true,
+                rel_path: vec![b"v1".to_vec()],
+                has_inline: false,
+                has_non_inline: true,
+                first_is_readonly: false,
+            },
+        ],
+        owned_macro_sites: vec![OwnedMacroSite {
+            def_file: b"/src/ns.h".to_vec(),
+            def_lo: 20,
+            def_hi: 26,
+            open_offset: 18,
+        }],
+    };
+    let bytes = fact.to_bytes();
+    assert_eq!(NsWrapMetaFact::from_bytes(&bytes).unwrap(), fact);
+
+    // FactBlob validates built-in kind 40 payloads on decode!
+    let blob = FactBlob::new(b"/src/a.cpp".to_vec(), vec![fact.into_row()]);
+    assert_eq!(blob.rows[0].kind, FACT_KIND_NS_WRAP_META);
+    assert_eq!(FactBlob::from_bytes(&blob.to_bytes()).unwrap(), blob);
+
+    // Guard: empty fact rejected on decode and validate.
+    let empty_fact = NsWrapMetaFact { inline_entries: Vec::new(), owned_macro_sites: Vec::new() };
+    assert!(empty_fact.validate().is_err());
+    assert!(NsWrapMetaFact::from_bytes(&[0, 0]).is_err());
+
+    // Guard: invalid flags / dest+readonly rejected.
+    let mut bad = bytes.clone();
+    bad[1] = 0x80; // reserved bit
+    assert!(NsWrapMetaFact::from_bytes(&bad).is_err());
+
+    let basis = NsWrapMetaBasis {
+        inline_entries: vec![NsInlineBasisEntry {
+            rel_path: vec![b"v1".to_vec()],
+            from_is_inline: true,
+            from_first_readonly: true,
+            dest_has_inline: false,
+            dest_has_non_inline: true,
+        }],
+        renaming_macros: vec![RenamingMacroDef {
+            def_file: b"/src/ns.h".to_vec(),
+            def_lo: 20,
+            def_hi: 26,
+        }],
+    };
+    let bbytes = basis.to_bytes();
+    assert_eq!(NsWrapMetaBasis::from_bytes(&bbytes).unwrap(), basis);
+    assert_eq!(basis.into_row().kind, BASIS_EXT_NS_WRAP_META);
+    assert!(basis.inline_entry(&[b"v1".to_vec()]).is_some());
+    assert!(basis.inline_entry(&[b"v2".to_vec()]).is_none());
+    assert!(basis.is_renaming_macro(b"/src/ns.h", 20, 26));
+    assert!(!basis.is_renaming_macro(b"/src/ns.h", 20, 27));
+    assert!(NsWrapMetaBasis::from_bytes(&[0, 0]).is_err());
+}
