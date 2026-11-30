@@ -82,7 +82,12 @@ impl Walk<'_> {
         // key computation that may have asked for it.
         let saved = self.take_unit();
         let types = self.take_types();
+        // Nor inside a type digest that asked for it (WP-208 fix round
+        // 3): a lambda-expression in it is the unit's own, not one walked
+        // in that type (`local::LAMBDA_IN_TYPE`), as it is not one in
+        // that key; else the digest of `e` depended on what asked first.
         let in_key = std::mem::take(&mut self.in_key);
+        let in_type = std::mem::take(&mut self.local.in_type);
         // Nor inside the keys being computed: a key under `e` (its
         // closure's call operator, asked for first) is computed again
         // inside, under `local::SELF_KEY`; `content_in_progress` ends a
@@ -117,6 +122,7 @@ impl Walk<'_> {
         }
         self.keys_in_progress = keys;
         self.in_key = in_key;
+        self.local.in_type = in_type;
         self.restore_types(types);
         self.restore_unit(saved);
         let h = self.hashed(h);

@@ -1528,7 +1528,11 @@ object is `Ref::local`. Neither form is allowed in a key.
 lambda-expression is walked inside a key or a type digest (the operand
 of a `decltype` in a signature, a template argument) would need the
 key that is being written. The key or type that holds it is
-indeterminate.
+indeterminate. A content digest is a unit of its own, not inside the
+key or the type digest that asks for it (the key of a `consteval`
+block, which a closure under it reaches from a type): its
+lambda-expressions are written as where it is asked for alone, so the
+digest does not depend on what asked first (WP-208 fix round 3).
 
 **Names a program reads.** A local entity has no key that a rule can
 map, and no spelled-entity record can report it, so a rename of a

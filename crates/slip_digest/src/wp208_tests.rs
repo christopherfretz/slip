@@ -255,13 +255,20 @@ fn check_every_memo(
     existing_names: &[&str],
     depths: &[u32],
 ) {
+    check_every_memo_in(label, (src, "c++20"), rules, existing_names, depths);
+}
+
+/// [`check_every_memo`] of `src` under the language standard `std`.
+fn check_every_memo_in(
+    label: &str,
+    (src, std): (&str, &str),
+    rules: &RuleTable,
+    existing_names: &[&str],
+    depths: &[u32],
+) {
     let files = [("main.cpp", src)];
-    let snippet = slip_kiln::snippet::Snippet {
-        files: &files,
-        main: "main.cpp",
-        include: &[""],
-        std: "c++20",
-    };
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{label}: {}", p.diagnostics);
         let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
@@ -461,6 +468,85 @@ fn key_cycle_every_depth_rules() {
         );
         let rules = RuleTable::new(vec![ns_rule("legacy", "acme")]).unwrap();
         check_every_memo("cycle-rules", &s, &rules, &["acme::g("], &cycle_depths());
+    });
+}
+
+/// WP-208 fix round 3, a variant of MF-C1 beyond the in-progress sets: a
+/// consteval block's content digest (the key of the block, the parent of
+/// the closures in it) asked for under a type digest wrote its lambda as
+/// `local/lambda-in-type`, the type digest's context, and the content and
+/// key memos served that where the block is asked for alone, and the
+/// other way round. On main at depth 0 (clean memos) as well; near the
+/// limit, a pure abort of the block or of the keys under it.
+#[test]
+fn content_digest_ignores_the_type_around() {
+    on_stack(|| {
+        let src = "consteval { decltype([] {})* p = nullptr; (void)p; }\n";
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++26",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let rules = RuleTable::empty();
+                let (tys, qs) = collect_queries(p, &input, &rules);
+                let asked: Vec<MemoQuery> = qs
+                    .into_iter()
+                    .filter(|q| matches!(q, MemoQuery::Key(_) | MemoQuery::Content(_)))
+                    .collect();
+                assert!(
+                    asked.iter().any(|q| matches!(q, MemoQuery::Content(_))),
+                    "a content query"
+                );
+                let mut warm = fresh_walk(&input, &rules, &[]);
+                for t in 0..tys.len() {
+                    let t = u32::try_from(t).unwrap();
+                    let _ = run_query(&mut warm, MemoQuery::Ty(t, false), 0, &tys);
+                }
+                let mut bad = Vec::new();
+                for &q in &asked {
+                    let cold = run_query(&mut fresh_walk(&input, &rules, &[]), q, 0, &tys);
+                    let after = run_query(&mut warm, q, 0, &tys);
+                    if after != cold {
+                        bad.push(format!("{q:?}: after the types {after} alone {cold}"));
+                    }
+                }
+                assert!(bad.is_empty(), "{} differ:\n{}", bad.len(), bad.join("\n"));
+            },
+        )
+        .expect("parses");
+    });
+}
+
+/// [`content_digest_ignores_the_type_around`] near the limit (C++26, the
+/// re-check's harness): a closure chain in a signature and in a consteval
+/// block, every memo at depth 0 and where its cut-off is near the limit,
+/// in four orders against a cold walk.
+#[test]
+fn content_digest_in_a_type_every_depth() {
+    on_stack(|| {
+        let s = format!(
+            "template <class T> struct W {{}};\ntemplate <auto F> struct A {{}};\n\
+             void f({0}* p);\n\
+             consteval {{ {0}* q = nullptr; A<&f>* r = nullptr; (void)q; (void)r; }}\n\
+             A<&f>* r1;\n",
+            wrap("decltype([] {})", 1)
+        );
+        let depths: Vec<u32> = std::iter::once(0).chain(186..=199).collect();
+        check_every_memo_in("consteval", (&s, "c++26"), &RuleTable::empty(), &[], &depths);
     });
 }
 
