@@ -4289,6 +4289,113 @@ fn hc2_q4_a_wrapped_opening_refuses_crossing() {
 }
 
 // ---------------------------------------------------------------------------
+// WP-193 fix round 9: re-check i's WA-I1 (`docs/wp/WP-193.md` "Fix round 9"). The
+// bug class: a byte reading of the opening trusted where nothing checks it against
+// Kiln's record; this instance, "the same `FileId` taken to mean the same text
+// instance". A header included twice has one `FileId`, so a run from a first token
+// spelled in a `#define` body read in the first inclusion to a name in the second
+// joined text that is not the opening's tokens. `opening_run` now takes a run only
+// when Kiln puts both ends in one buffer range (one inclusion).
+
+/// The dependency's inline `a::a::legacy` (the first declaration), with `a::a`
+/// inline too.
+const I1_DEP: &str = "#pragma once\nnamespace a { inline namespace a { inline namespace legacy { constexpr int f() { return 1; } } } }\n";
+/// `b.h`: line 1 `X a::` expands the `X` that line 2 defines in an earlier
+/// inclusion, so in the second inclusion the opening is `namespace a::inline
+/// a::legacy`, with `legacy` written plain. The run from the `#define` body
+/// (first inclusion) to line 3's `legacy` (second) is `namespace a::inline\n`.
+const I1D_B: &str =
+    "X a::\n#define X namespace a::inline\nlegacy { constexpr int g(int) { return 2; } }\n";
+/// The global-like overload `a::a::g(long)` that `g(0)` finds once `legacy` is
+/// renamed to a plain namespace.
+const I1_USE: &str =
+    "namespace a::a { constexpr int g(long) { return 1; } static_assert(g(0) == 2); }\n";
+/// The first inclusion is a class head (`struct S : a::legacy {`), so no other
+/// view has an opening at `b.h`'s text and the fold does not refuse
+/// `include_split`.
+const I1F_FIRST: &str = "namespace other { struct a { struct legacy {}; struct acme {}; };\n#define X struct S :\n#include \"b.h\"\n; }\n";
+
+#[test]
+fn wa_i1_a_run_across_two_inclusions_of_one_header_refuses() {
+    let ra = rr("a::a::legacy", "a::a::acme");
+    let (open, renamed) = ("\nlegacy {", "\nacme {");
+    // `i1f`: before the fix, round 1 renamed `b.h`'s `legacy` and `g(0)` chose
+    // `a::a::g(long)`.
+    let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}");
+    let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
+    old_image_fails("i1f", &files, None, open, renamed, STATIC_ASSERT);
+    assert_a1_refused("i1f", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    // `i1g`: the first declaration owned and kept by `stay`.
+    let a = format!(
+        "namespace a {{ inline namespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }} }}\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}"
+    );
+    let files = [("b.h", I1D_B), ("a.cpp", a.as_str())];
+    old_image_fails("i1g", &files, None, open, renamed, STATIC_ASSERT);
+    let lp = pin_loop("i1g", &ra, "stay a::f()\n", &files, None);
+    let refused = "refuse(inline_mismatch) b.h:1:1 pin a::g(int)";
+    assert_refused_then_kept("i1g", &lp, &[refused], &files, None);
+    // `i1h`: a plain, non-inline root. The first inclusion's `legacy` is the base
+    // class `other::legacy`; the rename edited that text too and changed the base.
+    let b = "X\n#define X namespace\nlegacy { constexpr int g() { return 2; } }\n";
+    let a = "namespace other { struct legacy {}; struct acme {};\n#define X struct S :\n#include \"b.h\"\n; static_assert(__is_base_of(legacy, S)); }\n#include \"b.h\"\nstatic_assert(legacy::g() == 2);\n";
+    let files = [("b.h", b), ("a.cpp", a)];
+    old_image_fails("i1h", &files, None, open, renamed, STATIC_ASSERT);
+    assert_a1_refused("i1h", &rule(), &files, None, "b.h:1:1", "legacy::g()");
+}
+
+#[test]
+fn wa_i1_variants_three_inclusions_two_observers_and_include_next() {
+    // The implementer's variants of WA-I1 (fix round 9) that converged in round 1
+    // before the fix to an image whose `static_assert` fails; each now refuses
+    // `inline_mismatch` at `b.h:1:1` and keeps the pre-image.
+    let ra = rr("a::a::legacy", "a::a::acme");
+    let (open, renamed) = ("\nlegacy {", "\nacme {");
+    // Three inclusions: two class heads, then the opening; the run reads the second
+    // inclusion's `#define` body.
+    let second = "namespace other2 { struct a { struct legacy {}; struct acme {}; };\n#undef X\n#define X struct S2 :\n#include \"b.h\"\n; }\n";
+    let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}{second}#include \"b.h\"\n{I1_USE}");
+    let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
+    old_image_fails("v-three-inclusions", &files, None, open, renamed, STATIC_ASSERT);
+    assert_a1_refused("v-three-inclusions", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    // Two observers: one has only the class head, the other the opening across
+    // two inclusions.
+    let a = I1F_FIRST.to_owned();
+    let b = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include \"b.h\"\n{I1_USE}");
+    let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str()), ("b.cpp", b.as_str())];
+    old_image_fails("v-two-observers", &files, None, open, renamed, STATIC_ASSERT);
+    assert_a1_refused("v-two-observers", &ra, &files, None, "b.h:1:1", "a::g(int)");
+    // The second inclusion through `#include_next` (in the main file it acts as
+    // `#include`).
+    let a = format!("#include \"dep/o.h\"\n{I1F_FIRST}#include_next \"b.h\"\n{I1_USE}");
+    let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
+    old_image_fails("v-include-next", &files, None, open, renamed, STATIC_ASSERT);
+    assert_a1_refused("v-include-next", &ra, &files, None, "b.h:1:1", "a::g(int)");
+}
+
+#[test]
+fn wa_i1_d_both_inclusions_opening_at_one_text_refuses_include_split() {
+    // Re-check i's control `i1d`: both inclusions of `b.h` open a namespace at its
+    // text (`namespace z::a::legacy` and `namespace a::inline a::legacy`), and the
+    // fold refuses `include_split` (the views disagree). From fix round 9 the
+    // second inclusion's opening reads `Unclear` too (`inline_mismatch`).
+    let a = format!(
+        "#include \"dep/o.h\"\n#define X namespace z::\n#include \"b.h\"\n#include \"b.h\"\n{I1_USE}"
+    );
+    let files = [("dep/o.h", I1_DEP), ("b.h", I1D_B), ("a.cpp", a.as_str())];
+    let lp = pin_loop("i1d", &rr("a::a::legacy", "a::a::acme"), "", &files, None);
+    assert_refused_then_kept(
+        "i1d",
+        &lp,
+        &[
+            "refuse(include_split) b.h:1:1 pin a::g(int)",
+            "refuse(inline_mismatch) b.h:1:1 pin a::g(int)",
+        ],
+        &files,
+        None,
+    );
+}
+
+// ---------------------------------------------------------------------------
 // WP-193 re-check g, G-DEP: a spelled call to a `--to` component that no
 // declaration in the unit has. The destination class goes to the redesign
 // (`docs/wp/WP-193.md` "Redesign", item 1: refuse when any identifier spells a

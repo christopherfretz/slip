@@ -30,7 +30,7 @@ use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::{AnnId, AttrId, DeclId};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, TokKind};
-use slip_kiln::kiln::pp::RecordFlags;
+use slip_kiln::kiln::pp::{PpRecordScope, RecordFlags};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
@@ -1104,28 +1104,58 @@ pub(super) fn root_inline_unclear(
 /// reading. [`opening_inline`] answers `Unclear` when a word of an opening's run
 /// is one of these names, without deciding whether that word is a use of the
 /// macro there. `None` (every word may be a macro) when the unit has no record,
-/// or the record says definitions were made where it did not see them
-/// (`RESTORED`: a PCH or a preprocessor-state record; `IMPORTED`: a module built
-/// from its declaration image), since an opening from there can hold an
-/// expansion of a definition the record never lists.
+/// or the record has a gap ([`record_gap`]).
 pub(super) struct MacroNames<'a>(Option<BTreeSet<&'a [u8]>>);
 
 impl<'a> MacroNames<'a> {
     pub(super) fn of(unit: &Unit<'a>) -> MacroNames<'a> {
         let Some(pp) = unit.pp_record() else { return MacroNames(None) };
-        if pp.gaps().contains(RecordFlags::RESTORED) || pp.gaps().contains(RecordFlags::IMPORTED) {
+        let symbols: &'a Interner = unit.ast().symbols();
+        let names = pp.defs().iter().map(|d| d.def.name().as_str(symbols).as_bytes());
+        MacroNames::from_record(pp.scope(), pp.gaps(), names)
+    }
+
+    /// The names of a record of `scope` with `gaps` that defines `names`: `None`
+    /// when the record has a gap ([`record_gap`]).
+    fn from_record(
+        scope: PpRecordScope,
+        gaps: RecordFlags,
+        names: impl Iterator<Item = &'a [u8]>,
+    ) -> MacroNames<'a> {
+        if record_gap(scope, gaps) {
             return MacroNames(None);
         }
-        let symbols: &'a Interner = unit.ast().symbols();
-        MacroNames(Some(
-            pp.defs().iter().map(|d| d.def.name().as_str(symbols).as_bytes()).collect(),
-        ))
+        MacroNames(Some(names.collect()))
     }
 
     /// Whether `word` may name a macro of the unit.
     fn may_name(&self, word: &[u8]) -> bool {
         self.0.as_ref().is_none_or(|names| names.contains(word))
     }
+}
+
+/// Whether a preprocessing record of `scope` with `gaps` leaves the openings'
+/// runs unread ([`MacroNames`] is then `None` and every opening with a run reads
+/// `Unclear`):
+/// - `RESTORED` (a PCH or a preprocessor-state record) and `IMPORTED` (a module
+///   built from its declaration image, or a header unit's macros not seen made):
+///   definitions were made where the record did not see them, so an opening can
+///   hold an expansion of a definition [`PpRecord::defs`] never lists (fix round
+///   8; tested in round 9, SF-1);
+/// - not [`PpRecordScope::Full`]: a `Structure` record lists no definitions, so
+///   the set of names would be empty (fix round 9, N2; Slip asks for `Full`
+///   today, so this is defensive);
+/// - `LOC_SPACE_EXHAUSTED`: an inclusion lexed in its buffer's own range shares
+///   its locations with every other inclusion lexed there, so Kiln cannot tell
+///   which inclusion a location is in, which [`opening_run`] asks (fix round 9,
+///   the class audit of WA-I1).
+///
+/// [`PpRecord::defs`]: slip_kiln::kiln::pp::PpRecord::defs
+fn record_gap(scope: PpRecordScope, gaps: RecordFlags) -> bool {
+    !scope.is_full()
+        || gaps.contains(RecordFlags::RESTORED)
+        || gaps.contains(RecordFlags::IMPORTED)
+        || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED)
 }
 
 /// [`opening_written_inline`]'s reading: a whitelist that fails closed by
@@ -1136,10 +1166,10 @@ impl<'a> MacroNames<'a> {
 /// that bit and the whitelist goes.
 ///
 /// The run is the text from the opening's first token to its name: where both
-/// are spelled, in one file and in order, else where both expand when the name
-/// begins every macro expansion it is in ([`opening_run`]). The answer is
-/// `Inline` or `Plain` only when the run meets all of these, and `Unclear` (the
-/// caller refuses) otherwise:
+/// are spelled, in one inclusion of one file and in order, else where both
+/// expand when the name begins every macro expansion it is in ([`opening_run`]).
+/// The answer is `Inline` or `Plain` only when the run meets all of these, and
+/// `Unclear` (the caller refuses) otherwise:
 /// - (bytes) only ASCII letters, digits, `_`, `:` and blanks (space, tab, `\n`,
 ///   `\r`, `\v`, `\f`): no comment, directive, splice, trigraph, digraph,
 ///   string, attribute or other punctuation;
@@ -1201,23 +1231,31 @@ fn is_blank(c: u8) -> bool {
 }
 
 /// The text from the opening's first token to its name ([`opening_inline`]): in
-/// their spelling when both are spelled in one file in order, else where both
-/// expand when the name begins every macro expansion it is in (a name later in
-/// a macro body follows tokens of that body the expansion point does not show:
-/// `#define IL inline legacy`, `namespace a::IL {`; `#define N legacy`,
-/// `namespace N {` reads `namespace `). `None` otherwise.
+/// their spelling when both are spelled in one inclusion of one file in order,
+/// else where both expand when the name begins every macro expansion it is in (a
+/// name later in a macro body follows tokens of that body the expansion point
+/// does not show: `#define IL inline legacy`, `namespace a::IL {`; `#define N
+/// legacy`, `namespace N {` reads `namespace `). `None` otherwise.
+///
+/// One inclusion, not one file (fix round 9, WA-I1): a header included twice
+/// has one `FileId`, so a first token spelled in a `#define` body read in one
+/// inclusion and a name in the next would join text that is not the opening's
+/// tokens (`X a::` / `#define X namespace a::inline` / `legacy {`, the second
+/// inclusion expanding the first's `X`). Kiln says whether two locations are in
+/// one buffer range ([`SourceManager::same_entry_distance`]: each inclusion has
+/// its own range, clang's `isInSameSLocAddrSpace`); nothing here compares files.
 fn opening_run<'a>(sm: &'a SourceManager, ext: &DeclExtent) -> Option<&'a [u8]> {
     let (lo, name) = (ext.full.lo, ext.name.lo);
     if !lo.is_valid() || !name.is_valid() {
         return None;
     }
-    let at = |loc: Loc| sm.offset_of(loc).map(|(f, off)| (f, off as usize));
-    let run = |a: Option<(FileId, usize)>, b: Option<(FileId, usize)>| match (a, b) {
-        (Some((fa, a)), Some((fb, b))) if fa == fb && a < b => sm.text(fa).as_bytes().get(a..b),
-        _ => None,
+    let run = |a: Loc, b: Loc| -> Option<&'a [u8]> {
+        let len = sm.same_entry_distance(a, b).filter(|&len| len > 0)?;
+        let (file, off) = sm.offset_of(a)?;
+        sm.text(file).as_bytes().get(off as usize..off as usize + len as usize)
     };
-    let spelled = |loc: Loc| at(if loc.is_macro() { sm.spelling_loc(loc) } else { loc });
-    let expanded = |loc: Loc| at(if loc.is_macro() { sm.expansion_loc(loc) } else { loc });
+    let spelled = |loc: Loc| if loc.is_macro() { sm.spelling_loc(loc) } else { loc };
+    let expanded = |loc: Loc| if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
     // Kiln's `file_loc_at_macro_start` (clang `isAtStartOfMacroExpansion`): the
     // name begins every expansion it is in, so no token of them precedes it.
     let name_starts = !name.is_macro() || sm.file_loc_at_macro_start(name).is_some();
@@ -1756,25 +1794,49 @@ mod tests {
     use slip_kiln::kiln::ast::types::TypeNames;
     use slip_kiln::tree::Tree;
 
-    use super::{MacroNames, WrittenInline, opening_inline};
+    use super::{MacroNames, PpRecordScope, RecordFlags, WrittenInline, opening_inline};
 
     /// The reading of every namespace opening of `src`, in source order (by name).
     fn readings(tag: &str, src: &str, args: &[&str]) -> Vec<(String, WrittenInline)> {
-        readings_with(tag, src, args, true, false)
+        readings_with(tag, src, args, true, Names::Unit)
+    }
+
+    /// Which macro names [`opening_inline`] is given.
+    #[derive(Clone, Copy)]
+    enum Names {
+        /// The unit's ([`MacroNames::of`]).
+        Unit,
+        /// None, as if Kiln's record had missed every definition: the other
+        /// conditions then decide alone.
+        Empty,
+        /// The unit's record's names, read as if the record had this scope and
+        /// these gaps ([`MacroNames::from_record`]).
+        Record(PpRecordScope, RecordFlags),
     }
 
     /// [`readings`], with or without Kiln's preprocessing record, and with the
-    /// unit's macro names or (`no_names`) an empty set of them, as if Kiln's record
-    /// had missed every definition: the other conditions then decide alone.
+    /// macro names `names`.
     fn readings_with(
         tag: &str,
         src: &str,
         args: &[&str],
         pp_record: bool,
-        no_names: bool,
+        names: Names,
+    ) -> Vec<(String, WrittenInline)> {
+        readings_in(tag, &[("main.cpp", src)], args, pp_record, names)
+    }
+
+    /// [`readings_with`] of `main.cpp` among `files` (headers it includes).
+    fn readings_in(
+        tag: &str,
+        files: &[(&str, &str)],
+        args: &[&str],
+        pp_record: bool,
+        names: Names,
     ) -> Vec<(String, WrittenInline)> {
         let exe = std::env::current_exe().unwrap();
-        let tree = Tree::new(exe.parent().unwrap(), tag, &[("main.cpp", src.as_bytes())]).unwrap();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, t)| (*p, t.as_bytes())).collect();
+        let tree = Tree::new(exe.parent().unwrap(), tag, &files).unwrap();
         let obs = tree.observer("main.cpp", "c++20", args);
         let mut o = ParseOptions::default();
         o.pp_record = pp_record;
@@ -1782,10 +1844,16 @@ mod tests {
         let (_, r) = tree
             .parse(&obs, &o, |unit| {
                 let ast = unit.ast();
-                let macros = if no_names {
-                    MacroNames(Some(std::collections::BTreeSet::new()))
-                } else {
-                    MacroNames::of(unit)
+                let macros = match names {
+                    Names::Unit => MacroNames::of(unit),
+                    Names::Empty => MacroNames(Some(std::collections::BTreeSet::new())),
+                    Names::Record(scope, gaps) => {
+                        let symbols = unit.ast().symbols();
+                        let pp = unit.pp_record().unwrap();
+                        let names =
+                            pp.defs().iter().map(|d| d.def.name().as_str(symbols).as_bytes());
+                        MacroNames::from_record(scope, gaps, names)
+                    }
                 };
                 let mut out = Vec::new();
                 let mut stack = vec![ast.tu];
@@ -1931,7 +1999,7 @@ mod tests {
     #[test]
     fn fr8_no_record_reads_unclear() {
         use WrittenInline::Unclear;
-        let got = readings_with("fr8-no-record", "namespace p {}\n", &[], false, false);
+        let got = readings_with("fr8-no-record", "namespace p {}\n", &[], false, Names::Unit);
         assert_eq!(got, vec![("p".to_owned(), Unclear)]);
     }
 
@@ -1976,9 +2044,94 @@ mod tests {
             ),
         ];
         for (tag, src, args, want) in cases {
-            let got = readings_with(&format!("fr8-alone-{tag}"), src, args, true, true);
+            let got = readings_with(&format!("fr8-alone-{tag}"), src, args, true, Names::Empty);
             let want: Vec<(String, WrittenInline)> =
                 want.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect();
+            assert_eq!(got, want, "{tag}");
+        }
+    }
+
+    /// Fix round 9 (WA-I1): a run whose first token is spelled in a `#define` body
+    /// read in one inclusion of a header and whose name is in the next inclusion
+    /// of it is no run: both have the header's one `FileId`, and the bytes between
+    /// (the rest of the `#define` line) are not the opening's tokens. Re-check i's
+    /// `i1f` shape: the second inclusion's `X a::` expands the `X` the first
+    /// inclusion defined, so the opening is `namespace a::inline a::legacy`, with
+    /// `legacy` written plain; read across the two inclusions it was `namespace
+    /// a::inline` before `legacy`, `Inline` with the component `a`. Now the
+    /// spelled run is refused and the expanded run holds the `#define`: `Unclear`.
+    /// (The inner `a`, written after the expansion of `X`, has `X` in its run.)
+    #[test]
+    fn fr9_a_run_across_two_inclusions_of_one_header_reads_unclear() {
+        use WrittenInline::{Inline, Plain, Unclear};
+        let b = "X a::\n#define X namespace a::inline\nlegacy {}\n";
+        let main = "namespace a { inline namespace a { inline namespace legacy {} } }\nnamespace other { struct a { struct legacy {}; };\n#define X struct S :\n#include \"b.h\"\n; }\n#include \"b.h\"\n";
+        let got = readings_in(
+            "fr9-two-inclusions",
+            &[("b.h", b), ("main.cpp", main)],
+            &[],
+            true,
+            Names::Unit,
+        );
+        let want = [
+            ("a", Plain),
+            ("a", Inline),
+            ("legacy", Inline),
+            ("other", Plain),
+            ("a", Plain),
+            ("a", Unclear),
+            ("legacy", Unclear),
+        ];
+        let want: Vec<(String, WrittenInline)> =
+            want.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect();
+        assert_eq!(got, want);
+        // The same with no macro names known: the inclusion check alone decides
+        // (the words, form and record conditions all pass the cross-inclusion run).
+        let got = readings_in(
+            "fr9-two-inclusions-alone",
+            &[("b.h", b), ("main.cpp", main)],
+            &[],
+            true,
+            Names::Empty,
+        );
+        assert_eq!(got, want);
+    }
+
+    /// Fix round 9 (SF-1, N2 and the class audit): a record with a gap leaves the
+    /// runs unread, so every opening with a run reads `Unclear` ([`record_gap`]).
+    /// The record's names are the unit's own; only its scope and gaps are given,
+    /// as [`MacroNames::of`] passes them to [`MacroNames::from_record`]. No test
+    /// here reaches these gaps end to end at this pin: Kiln's `PpRecord` cannot be
+    /// made or flagged outside Kiln (`PpRecord::new` and `set_flag` are
+    /// crate-private); Slip refuses a PCH (`RESTORED`) and
+    /// `-fkiln-pp-record=structure` before it parses; a header unit Kiln builds in
+    /// the same parse is recorded (`import "b.h";` leaves the gaps empty, probed),
+    /// so `IMPORTED` needs a module file or image; and running out of location
+    /// space (`LOC_SPACE_EXHAUSTED`) needs 4 GiB of text.
+    #[test]
+    fn fr9_a_record_gap_leaves_every_run_unread() {
+        use WrittenInline::{Inline, Plain, Unclear};
+        let src = "namespace p {}\ninline namespace q {}\n";
+        let full = PpRecordScope::Full;
+        let rows = [
+            ("none", Names::Record(full, RecordFlags::empty()), [Plain, Inline]),
+            (
+                "n2-structure",
+                Names::Record(PpRecordScope::Structure, RecordFlags::empty()),
+                [Unclear, Unclear],
+            ),
+            ("restored", Names::Record(full, RecordFlags::RESTORED), [Unclear, Unclear]),
+            ("sf1-imported", Names::Record(full, RecordFlags::IMPORTED), [Unclear, Unclear]),
+            (
+                "loc-space",
+                Names::Record(full, RecordFlags::LOC_SPACE_EXHAUSTED),
+                [Unclear, Unclear],
+            ),
+            ("truncated", Names::Record(full, RecordFlags::TRUNCATED), [Plain, Inline]),
+        ];
+        for (tag, names, want) in rows {
+            let got = readings_with(&format!("fr9-gap-{tag}"), src, &[], true, names);
+            let want = vec![("p".to_owned(), want[0]), ("q".to_owned(), want[1])];
             assert_eq!(got, want, "{tag}");
         }
     }
