@@ -5464,6 +5464,19 @@ fn fr5_review_e_runs_and_rule_d_shapes_never_hide_a_change() {
             "template<class T> T h(T t) { T x = g2(1); return x + g(6); }\nint u = h(1);\n",
             "g2(1); return",
         ),
+        // Fix round 5, rule (e)'s own extent at the ends: an instantiated
+        // local's statement has bounds only (its initialiser), which lie
+        // inside a range that starts after its `T` and ends before its `;`;
+        // holing it would hide the `static` outside the range.
+        (
+            "inst-run-ends-bounds-only",
+            "h",
+            1,
+            'd',
+            "template<class T> T h(T t) { T x = g2(1); T y = g2(2); return x + y; }\nint u = h(1);\n",
+            "template<class T> T h(T t) { static T x = g2(1); T y = g2(2); return x + y; }\nint u = h(1);\n",
+            "x = g2(1); T y = g2(2)",
+        ),
         (
             "inst-declstmt-partial",
             "h",
@@ -5676,6 +5689,7 @@ fn fr5_review_e_runs_and_rule_d_shapes_never_hide_a_change() {
         "ctor-init-partial",
         "inst-stmts-partial",
         "inst-declstmt-partial",
+        "inst-run-ends-bounds-only",
         "macro-partial-run",
     ];
     // The tree is equal (the change is in another entity's tree).
@@ -6186,5 +6200,185 @@ fn fr5_sf_e4_every_recovery_expr_carries_the_error_dependence() {
             .expect("snippet parses");
         }
         assert!(recovery > 3, "expected RecoveryExpr nodes ({recovery})");
+    });
+}
+
+/// RUNIN (review e's mutant, fix round 5): a range that touches a written
+/// list's delimiter (`{`, `}`) is not a list run: descent stops at the list
+/// node, which is a hole only for its whole extent (Rule B), so the range is
+/// `Unaligned`, in the tree and through a spine. Not a safety rule once
+/// rule (e) holds (a run hides only its children; the list node's own
+/// facts stay in its parent's node), but the rule that keeps a run's range
+/// inside its delimiters, pinned so that a regression shows.
+#[test]
+fn fr5_runin_a_range_touching_a_written_lists_delimiter_is_no_run() {
+    on_walk_stack(|| {
+        let src = format!(
+            "{FR5_PRE}int h() {{ int a = g2(1); int b = g2(2); int c[2] = {{a, b}}; return c[0]; }}\n"
+        );
+        let t = nth_tree(&src, "h", 0).unwrap();
+        let root = t.root.extent.unwrap().range();
+        for place in [
+            "{ int a = g2(1);",
+            "{ int a = g2(1); int b = g2(2);",
+            "return c[0]; }",
+            "{a,| b}",
+            "{a, b",
+            "b}",
+            " b}",
+        ] {
+            let r = fr5_place(&src, &t, place);
+            let got = locate_in_tree(&t, r);
+            assert!(!matches!(got, Ok(Hole::ListRun { .. })), "`{place}`: {got:?}");
+            // A spine for a place the tree refuses is refused; one built
+            // for the whole root locates the range as the tree does.
+            assert!(spine(&t, &[r]).is_err(), "`{place}`");
+            let sp = spine(&t, &[root]).unwrap();
+            let via = locate_in_spine(&sp, r);
+            assert!(!matches!(via, Ok(Hole::ListRun { .. })), "`{place}` via the spine: {via:?}");
+        }
+        // The control: strictly inside the delimiters, the same children
+        // are a hole.
+        for place in ["int a = g2(1);", "int a = g2(1); int b = g2(2);", "a, b|}"] {
+            let r = fr5_place(&src, &t, place);
+            assert!(locate_in_tree(&t, r).is_ok(), "`{place}`: {:?}", locate_in_tree(&t, r));
+        }
+    });
+}
+
+/// WE-E2, a derived unit two levels under the entity (fix round 5): an
+/// instantiation's `default_argument` unit is keyed under the entity, and
+/// the operand unit of what that default argument met is keyed under the
+/// `default_argument` unit. A name in an unevaluated operand of a written
+/// type there (`sizeof(decltype(make(1)))`) is in neither tree nor in the
+/// `default_argument` unit's own stream (it writes the type's canonical
+/// form): only the operand unit at depth two shows that `make` now
+/// resolves to another overload, so the flat side reads every depth.
+#[test]
+fn fr5_we_e2_a_derived_unit_two_levels_under_the_entity_decides() {
+    on_walk_stack(|| {
+        let body = "template<class T> int f(T, int a = sizeof(decltype(make(1)))) { return a; }\n\
+                    int u = f(1);\n";
+        let a_src = format!("int make(long);\n{body}");
+        let b_src = format!("int make(long);\nint make(int);\n{body}");
+        let inst = |v: &FlatTrees| {
+            v.iter().find(|(n, _, d, ..)| n == "f" && d.is_some()).cloned().expect("f<int>")
+        };
+        let (_, ta, da, sa, sda) = inst(&flat_trees(&a_src));
+        let (_, tb, db, sb, sdb) = inst(&flat_trees(&b_src));
+        assert_eq!(holed_at_places(&ta, &[]), holed_at_places(&tb, &[]), "the tree is equal");
+        // The `default_argument` unit and its operand unit.
+        assert_eq!((sa.derived_len(), sb.derived_len()), (2, 2));
+        assert_eq!(tree_verdict((&ta, &sa, &[]), (&tb, &sb, &[])), Verdict::DerivedDiffers);
+        assert_eq!(tree_verdict((&ta, &sa, &[]), (&ta, &sa, &[])), Verdict::Aligned);
+        // The body does not hold it: the definition's verdict is aligned.
+        let (da, db, sda, sdb) = (da.unwrap(), db.unwrap(), sda.unwrap(), sdb.unwrap());
+        assert_eq!(tree_verdict((&da, &sda, &[]), (&db, &sdb, &[])), Verdict::Aligned);
+    });
+}
+
+/// SF-E1's reproduction (re-check e, `zz_e10`): in a lambda in a generic
+/// lambda's requires-clause, the flat walk marks the call operator's unit
+/// and its `definition` unit `undeclared_local`; the trees paired by those
+/// keys take the key's cause (fix round 5), so the entity tree and the
+/// definition tree of the call operator are indeterminate. The control, a
+/// requires-clause with no inner lambda, is determinate throughout.
+#[test]
+fn fr5_sf_e1_a_tree_whose_key_is_indeterminate_is_indeterminate() {
+    on_walk_stack(|| {
+        let src = "int f() { return []<class T>(T a) \
+                   requires ([] { return sizeof(T) > 0; }()) { return a; }(1); }\n";
+        let ft = flat_trees(src);
+        let undeclared =
+            |t: &EntityTree| t.cause.is_some_and(|c| c.to_string().contains("undeclared_local"));
+        // Every tree whose flat side is indeterminate is indeterminate.
+        let mut defs = 0;
+        for (name, t, d, s, sd) in &ft {
+            if s.cause().is_some() {
+                assert!(t.cause.is_some(), "{name}: flat {:?}, tree determinate", s.cause());
+            }
+            if let (Some(d), Some(sd)) = (d, sd) {
+                if sd.cause().is_some() {
+                    assert!(undeclared(d), "{name}: definition tree {:?}", d.cause);
+                    defs += 1;
+                }
+            }
+        }
+        assert!(defs >= 1, "the call operator's definition tree is paired");
+        assert!(ft.iter().filter(|(_, t, ..)| undeclared(t)).count() >= 1);
+        let control =
+            "int f() { return []<class T>(T a) requires (sizeof(T) > 0) { return a; }(1); }\n";
+        for (name, t, d, s, sd) in &flat_trees(control) {
+            assert!(t.cause.is_none() && s.cause().is_none(), "{name}");
+            assert!(d.as_ref().is_none_or(|d| d.cause.is_none()), "{name}");
+            assert!(sd.as_ref().is_none_or(|s| s.cause().is_none()), "{name}");
+        }
+    });
+}
+
+/// SF-E2's reproduction (re-check e, `zz_e15`): a spine built for the
+/// declarator `xx` in `int xx, yy;` (64 padding statements, so the spine is
+/// pruned) and located at the narrower range `x` is refused (rule (d) in
+/// the spine path, at a childless node), so `int xx` against `int xz` is
+/// never equal spine to spine.
+#[test]
+fn fr5_sf_e2_a_spine_located_narrower_than_its_build_place_refuses() {
+    on_walk_stack(|| {
+        let pad: String = (0..64).map(|i| format!("g2({i}); ")).collect();
+        let a_src = format!("{FR5_PRE}void h() {{ int xx, yy; {pad}}}\n");
+        let b_src = format!("{FR5_PRE}void h() {{ int xz, yy; {pad}}}\n");
+        let a = nth_tree(&a_src, "h", 0).unwrap();
+        let b = nth_tree(&b_src, "h", 0).unwrap();
+        let build = fr5_place(&a_src, &a, "xx");
+        let narrow = ByteRange::new(build.offset, 1);
+        let spa = Spine::decode(&spine(&a, &[build]).unwrap().encode()).unwrap();
+        let spb = Spine::decode(&spine(&b, &[build]).unwrap().encode()).unwrap();
+        assert!(!spa.is_full_tree());
+        assert_eq!(locate_in_tree(&a, narrow), Err(TreeError::Unaligned));
+        assert!(locate_in_spine(&spa, narrow).is_err());
+        let ha = holed_from_spine(&spa, a.t_root, a.a_root, &[narrow]);
+        let hb = holed_from_spine(&spb, b.t_root, b.a_root, &[narrow]);
+        assert!(ha.is_err() && hb.is_err(), "{ha:?} {hb:?}");
+        // The control: at the place the spine was built for, both locate
+        // and the holed digests differ (the second byte is inside it).
+        let (ha, hb) = (
+            holed_from_spine(&spa, a.t_root, a.a_root, &[build]),
+            holed_from_spine(&spb, b.t_root, b.a_root, &[build]),
+        );
+        assert!(ha.is_ok() && hb.is_ok(), "{ha:?} {hb:?}");
+    });
+}
+
+/// N-E1's reproduction (re-check e, `zz_d3`, `zz_d7`): `U u` in
+/// `A<3>::g`, whose tree holds no body and no written parameter, located
+/// to the empty run `[1..1)`; a non-empty range never locates to an empty
+/// run now (rule (f)), in any tree of `g`.
+#[test]
+fn fr5_n_e1_a_parameter_of_a_member_template_of_a_specialisation_is_no_empty_run() {
+    on_walk_stack(|| {
+        for body in [
+            "template<int N> struct A { template<class U> auto g(U u) -> decltype(f(u)) { return f(u); } };\nA<3> a3;\n",
+            "template<int> struct B { using type = int; };\n\
+             template<int N> struct A { template<class U> auto g(U u) -> typename B<N>::type { return f(u); } };\n\
+             A<3> a3;\n",
+        ] {
+            let src = format!("int f(int);\n{body}");
+            let mut seen = 0;
+            for (name, t, _) in all_trees(&src, false) {
+                if name != "g" {
+                    continue;
+                }
+                seen += 1;
+                let base = t.base_offset as usize;
+                let Some(o) = src[base..].find("U u") else { continue };
+                let r = ByteRange::new(o as u32, 3);
+                let got = locate_in_tree(&t, r);
+                assert!(
+                    !matches!(got, Ok(Hole::ListRun { start, end, .. }) if start == end),
+                    "`U u`: {got:?}"
+                );
+            }
+            assert!(seen >= 2, "the member template and its specialisation's member");
+        }
     });
 }
