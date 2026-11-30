@@ -182,6 +182,14 @@ const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
          edits nothing (fix round 4, OPEN-3)",
     ),
     (
+        "open3-",
+        "refuse(contested)",
+        "a renaming reading with no unit: the block's declarations in the renaming \
+         reading are none, or no unit (`static_assert`, a using-directive, `using enum`, \
+         an empty declaration), so the rejected replace has no subject and no `stay` \
+         takes it away; the run fails closed and edits nothing (fix round 5, OPEN-3)",
+    ),
+    (
         "sf-e1-unread-sfc1",
         "refuse(contested)",
         "a renaming reading with no unit left: once the pinned units stay, a skipped \
@@ -3006,4 +3014,87 @@ fn sf_e1_an_unread_group_beside_a_keeping_reading_is_uncurable() {
         [("a.cpp", &["-DX"]), ("a.cpp", &[]), ("a.cpp", &["-DNEVER"])];
     let lp = pin_loop("sf-e1-read-by-a-third", &rule(), "", &files, Some(&three));
     assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{:?}", lp.refusals);
+}
+
+#[test]
+fn open3_every_renaming_reading_with_no_unit_is_uncurable_and_edits_nothing() {
+    // Re-check e's five shapes (`e5-*`): the opening holds no unit in the reading
+    // that renames it, inside the group the keeping reading (`-DX`, root inline)
+    // skips, or in both readings. Each pre-image compiles in both readings; the loop
+    // ends `pin none` in round 1 with nothing edited, and staying everything does not
+    // cure it (`assert_pin_none_uncurable`, run by `pin_loop`).
+    let dep = "#pragma once\nnamespace d { enum E { e0 }; }\n";
+    for (t, body) in [
+        ("empty", ""),
+        ("static-assert", "static_assert(true);\n"),
+        ("using-directive", "using namespace d;\n"),
+        ("using-enum", "using enum d::E;\n"),
+        ("empty-decl", ";\n"),
+    ] {
+        let head = "#include \"dep/d.h\"\n#ifdef X\n#include \"dep/l.h\"\n#endif\n";
+        for (w, a) in [
+            ("group", format!("{head}namespace legacy {{\n#ifndef X\n{body}#endif\n}}\n")),
+            ("both", format!("{head}namespace legacy {{\n{body}}}\n")),
+        ] {
+            let files = [("dep/d.h", dep), ("dep/l.h", OPEN2_DEP), ("a.cpp", a.as_str())];
+            for (i, o) in both_orders(&["-DX"], &[]).iter().enumerate() {
+                let name = format!("open3-{t}-{w}-{i}");
+                let pre: BTreeMap<String, Vec<u8>> =
+                    files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+                compile_with(&format!("{name}-pre"), &pre, Some(o), &[]).unwrap();
+                let lp = pin_loop(&name, &rule(), "", &files, Some(o));
+                let none = BTreeSet::from(["refuse(contested) a.cpp:5:11 pin none".to_owned()]);
+                assert_eq!(
+                    (&lp.end, lp.rounds, &lp.refusals[0]),
+                    (&End::PinNone, 1, &none),
+                    "{name}"
+                );
+                assert_eq!(post(&lp, "a.cpp"), a, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn carried_to_wp_194_sf_e2_and_n_e1_record_today_s_behaviour() {
+    // Known deviations carried to WP-194 (`docs/wp/WP-194.md` "Carried from WP-193
+    // fix round 5"); WP-194 changes these expectations when it fixes them.
+    let o = both_orders(&["-DX"], &[]);
+    // SF-E2 (`e2-linkage-hidden`): the `#ifdef NEVER` group inside `extern "C++"` at
+    // member level is not seen (`09` §5.2 deviation), so the block is all stayers
+    // and kept whole.
+    let a = "namespace legacy {\nextern \"C++\" {\ninline int s() { return 0; }\n#ifdef NEVER\ninline int hidden() { return 1; }\n#endif\n}\n}\n";
+    let lp = pin_loop(
+        "sf-e2-linkage-hidden",
+        &rule(),
+        "stay legacy::s()\n",
+        &[("a.cpp", a)],
+        Some(&o[0]),
+    );
+    assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.to_owned()));
+    // Control (`e2-linkage-control`): the same group outside the linkage block is
+    // unread, so the block is `Mixed` and renamed whole (N-D2, WP-194).
+    let a = "namespace legacy {\ninline int s() { return 0; }\n#ifdef NEVER\ninline int hidden() { return 1; }\n#endif\n}\n";
+    let lp = pin_loop(
+        "sf-e2-linkage-control",
+        &rule(),
+        "stay legacy::s()\n",
+        &[("a.cpp", a)],
+        Some(&o[0]),
+    );
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1));
+    assert_eq!(post(&lp, "a.cpp"), a.replace("namespace legacy {", "namespace acme {"));
+    // N-E1 (`e1-decl-elsewhere`): OPEN-1's pin stays `f`, whose declaration in `h.h`
+    // sits in a `Mixed` block that is renamed whole (N-D2).
+    let h = "#pragma once\nnamespace legacy {\nint f();\ninline int g2() { return 2; }\n}\n";
+    let a = "#ifdef X\n#include \"dep/l.h\"\n#else\n#include \"h.h\"\n#endif\nnamespace legacy {\n#ifndef X\nint f() { return 1; }\n#endif\n}\n";
+    let files = [("dep/l.h", OPEN2_DEP), ("h.h", h), ("a.cpp", a)];
+    for (i, oo) in o.iter().enumerate() {
+        let lp = pin_loop(&format!("n-e1-decl-elsewhere-{i}"), &rule(), "", &files, Some(oo));
+        let r1 = BTreeSet::from(["refuse(contested) a.cpp:6:11 pin legacy::f()".to_owned()]);
+        assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::Converged, 2, &r1), "{i}");
+        assert_eq!(post(&lp, "a.cpp"), a, "{i}");
+        // The deviation: the stayed `f` is declared in `acme` and defined in `legacy`.
+        assert_eq!(post(&lp, "h.h"), h.replace("namespace legacy {", "namespace acme {"), "{i}");
+    }
 }
