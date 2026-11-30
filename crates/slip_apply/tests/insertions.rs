@@ -322,7 +322,6 @@ fn insert_at_directive_refused() {
         vec![],
         vec![
             ins(before_comment, Side::Before, 0, (konst, konst + 5), lit("// ok")),
-            ins(raw_hi + 2, Side::After, 0, (raw_lo, raw_hi), lit("/* ok3 */")),
             ins(raw_end, Side::Before, 0, (int_b, int_b + 3), lit("// ok2")),
         ],
     );
@@ -330,7 +329,21 @@ fn insert_at_directive_refused() {
     let post4 = String::from_utf8(built4.blobs[0].1.clone()).unwrap();
     assert_eq!(
         post4,
-        "int a;\n// ok\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\"\n/* ok3 */\n  ;\n// ok2\nint b;\n"
+        "int a;\n// ok\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\"  ;\n// ok2\nint b;\n"
+    );
+    // Fix round 12 (WA-l2): in ISO C there are no raw strings, so `R"(`
+    // is `R` and a string to the line's end, `#define ALSO_NOT` is a
+    // directive, and `"  ;` a string: the raw string's end is inside it,
+    // and the insertion bound to the raw string is refused. (Apply does not
+    // know the file is never read as C.)
+    let (set5, id5, mem5) = make_set(
+        b"/src/a.cc",
+        pre4.as_bytes(),
+        vec![],
+        vec![ins(raw_hi + 2, Side::After, 0, (raw_lo, raw_hi), lit("/* ok3 */"))],
+    );
+    assert!(
+        matches!(build(&set5, id5, &mem5), Err(ApplyError::Invalid(m)) if m.contains("inside a comment, a literal or a token"))
     );
 }
 
@@ -2902,7 +2915,12 @@ fn fr3_copy_cut_mid_crlf_at_both_ends() {
     let semi = fr3_find(pre, "2;") + 1;
     let lo = fr3_find(pre, "\\") + 2;
     let hi = semi + 2;
-    for at_after in [semi + 1, semi + 2] {
+    // Fix round 12, SF-l1: an offset between the `\r` and the `\n` is
+    // refused.
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let ie = ins(semi + 2, Side::After, 0, (semi, semi + 1), lit("int t = 0;"));
+    fr9_refused("mid-crlf-at", f, vec![], vec![ie], &[FR12_CRLF]);
+    for at_after in [semi + 1] {
         let inss = vec![
             ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0xd1, "#define G 2")),
             ins(at_after, Side::After, 0, (semi, semi + 1), fr3_sp(0xd2, "int t = 0;")),
@@ -5327,10 +5345,16 @@ fn fr8_split_variants() {
             for eol in ["\n", "\r\n"] {
                 let pre = lf.replace('\n', eol);
                 let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
-                let n = fr3_find(&pre, &needle.replace('\n', eol));
-                let ie = ins(n + rel, side, 0, (n + t_lo, n + t_hi), lit(text));
+                // Offsets in the LF source, moved past each `\r` added
+                // before them (fix round 12: `trigraph-before` had put its
+                // offset between a `\r` and its `\n`).
+                let n = fr3_find(lf, needle);
+                let at = |x: u64| {
+                    x + (eol.len() as u64 - 1) * lf[..x as usize].matches('\n').count() as u64
+                };
+                let ie = ins(at(n + rel), side, 0, (at(n + t_lo), at(n + t_hi)), lit(text));
                 let edits: Vec<Edit> =
-                    edit.iter().map(|&(lo, hi, by)| rep(n + lo, n + hi, lit(by))).collect();
+                    edit.iter().map(|&(lo, hi, by)| rep(at(n + lo), at(n + hi), lit(by))).collect();
                 let label = format!("{name} {eol:?} {text}");
                 let got = match fr3_image(f, edits, vec![ie], 0) {
                     Ok((img, _)) => {
@@ -5623,6 +5647,10 @@ fn fr9b_directive_only_clang_sees_refused() {
         }
     }
 }
+
+/// The cause of an offset between the `\r` and the `\n` of a CRLF (fix
+/// round 12, SF-l1).
+const FR12_CRLF: &str = "between the `\\r` and the `\\n` of a line ending";
 
 /// The cause of a run refused inside a directive of the post-image, and of
 /// an insertion with a directive in its gap.
@@ -6096,10 +6124,12 @@ fn fr11_directive_end_reads_literals_as_scan_does() {
 ///   `#define N 1'0 '` is `1` and the character literal `'0 '`, and a
 ///   comment after it continues the directive.
 ///
-/// Each is refused. Where clang reads `<` as a punctuator (in `#define`,
-/// as the second name of `#include`, in `#if 1 <`) or a `'` after an
-/// identifier as a literal, the directive ends at its first line, and
-/// the insertions on the second line are accepted. In a skipped group
+/// Each is refused. Where clang reads a `'` after an identifier as a
+/// literal, or `<` with no `>` after it as a punctuator (`#if 1 <a'b`),
+/// the directive ends at its first line, and the insertions on the
+/// second line are accepted. (Until fix round 12, `<a'b.h>` in `#define`
+/// and as the second name of `#include` was read as a punctuator only and
+/// accepted; it is read both ways now, WA-l1.) In a skipped group
 /// (`#if 0`) and in `#warning`, clang ends the directive at the first line
 /// too, but apply reads the header name or the comment, so it refuses
 /// (conservative).
@@ -6126,6 +6156,12 @@ fn fr11_header_names_and_both_separator_readings() {
         ("#if 1'0 > 2", tail_if, "||"),
         ("#if 0\n#include <a'b.h>", " /* c\n*/ + 1\n#endif\nint z = 0;\n", "+"),
         ("#warning a", tail, "+"),
+        // Fix round 12 (WA-l1): every `<` with a `>` after it on its line
+        // is read as a header name too, so these are refused now
+        // (conservative: clang reads `<` here as a punctuator).
+        ("#define H <a'b.h>", tail, "+"),
+        ("#define H __has_include(<a'b.h>)", tail, "+"),
+        ("#include <a.h> <a'b.h>", tail, "+"),
     ] {
         let pre = format!("{body}{tail}");
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
@@ -6133,13 +6169,7 @@ fn fr11_header_names_and_both_separator_readings() {
             fr9_refused(&format!("{body:?}-{shape}"), f, vec![], vec![ie], &FR10_DIRS);
         }
     }
-    for body in [
-        "#define H <a'b.h>",
-        "#define H __has_include(<a'b.h>)",
-        "#define A x1'000",
-        "#include <a.h> <a'b.h>",
-        "#if 1 <a'b",
-    ] {
+    for body in ["#define A x1'000", "#if 1 <a'b"] {
         let pre = format!("{body}{tail}");
         let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
         for (shape, ie) in fr11_three(&pre, "+") {
@@ -6322,4 +6352,203 @@ fn fr11_header_name_off_in_a_skipped_group() {
     let x = fr3_find(pre, "x y");
     let ie = ins(x + 1, Side::After, 0, (x, x + 1), lit("int c = 3;"));
     fr9_refused("skipped-include-tail", f, vec![], vec![ie], &FR10_DIRS);
+}
+
+/// Fix round 12, WA-l1 (the re-check's `lwa-*`): clang lexes a header
+/// name wherever `__has_include` (`__has_include_next`, `__has_embed`) and
+/// its `(`, or `include`, came before the `<`, from the file or from a
+/// macro, with an empty macro or none between. Apply read one only right
+/// after the literal words, so `#if HI(<q'z.h>) /* c⏎*/ || 1` (`HI` a
+/// macro for `__has_include`) ended at its first line for apply, at its
+/// second for clang, and text inserted before `||` cut the `#if` (the
+/// group dropped out silently). Every `<` with a `>` after it on its line
+/// is now read both as a header name and as a punctuator, and the latest
+/// end taken, each `<` on its own: one header name and another `<`
+/// (`HI(<q'z.h>) < /* >⏎*/ 0 || 1`) is clang's reading too. Each shape is
+/// refused, with `'`, `"` and `//` in the name. A `<` with no `>`, or
+/// with only white space and comments that do not span lines in between,
+/// ends the directive where it did: the insertion on the next line is
+/// accepted, and clang compiles the image.
+#[test]
+fn fr12_header_names_after_a_macro() {
+    let path: &[u8] = b"/src/a.cc";
+    let tail = " /* c\n*/ || 1\nint a = 1;\n#endif\nint z = 0;\n";
+    let mut cases: Vec<(String, &str)> = Vec::new();
+    for (m, name) in
+        [("__has_include", "q'z.h"), ("__has_include_next", "q'z.h"), ("__has_embed", "q'z.h")]
+            .into_iter()
+            .chain([("__has_include", "q\"z.h"), ("__has_include", "q//z.h")])
+    {
+        cases.push((format!("#define HI {m}\n#if HI(<{name}>){tail}"), "||"));
+    }
+    for body in [
+        "#define HI __has_include\n#if defined(HI) && HI(<q'z.h>)",
+        "#define HI __has_include\n#if HI /**/ (<q'z.h>)",
+        "#define E\n#if __has_include(E <q'z.h>)",
+        "#define E\n#if __has_include E (<q'z.h>)",
+    ] {
+        cases.push((format!("{body}{tail}"), "||"));
+    }
+    for name in ["a'b.h", "a\"b.h", "a//b.h"] {
+        cases.push((
+            format!("#define E\n#include E <{name}> /* c\n*/ int q = 1;\nint z = 0;\n"),
+            "int",
+        ));
+    }
+    for body in ["#if HI(<q'z.h>) < /* > \n*/ 0", "#if HI(<q'z.h>) && 1 < /* > \n*/ 0"] {
+        cases.push((
+            format!("#define HI __has_include\n{body} || 1\nint a = 1;\n#endif\nint z = 0;\n"),
+            "||",
+        ));
+    }
+    for (pre, op) in &cases {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let o = fr3_find(pre, op);
+        let n = if *op == "int" { 3 } else { 2 };
+        for text in ["/*INS*/", "int ins = 3;"] {
+            let ie = ins(o, Side::Before, 0, (o, o + n), lit(text));
+            fr9_refused(&format!("{pre:?}-{text}"), f, vec![], vec![ie], &FR10_DIRS);
+        }
+    }
+    for (k, pre) in [
+        "#if a < b // c\nint x;\n#endif\n",
+        "#if a < b && c > d /* x */\nint x;\n#endif\n",
+        "#define LT(a, b) ((a) < (b)) // it's\nint x;\n",
+        "#define CMP(a, b) a < b > c // don't\nint x;\n",
+        "#define T(x) V<x> /* a'b */\nint x;\n",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let x = fr3_find(pre, "int x");
+        let ie = ins(x, Side::Before, 0, (x, x + 3), lit("int ins = 3;"));
+        let (img, _) =
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
+        assert_eq!(String::from_utf8_lossy(&img), pre.replace("int x;", "int ins = 3;\nint x;"));
+        fr3_clang(&format!("fr12-lt-control-{k}"), &[("a.cc", &img)], &["-std=c++20"]);
+    }
+}
+
+/// Fix round 12, WA-l2 (the re-check's `l1d-c17-*`): clang 19 has no raw
+/// strings in ISO C (`-std=c89` to `c23`; the GNU C modes from gnu99 have
+/// them), where `R"x(a" /* ")x"` is `R`, the string `"x(a"` and a comment
+/// that runs to a later `*/`. Apply read a raw string in every dialect, so
+/// text inserted before `int b` on the next line was accepted, and the C
+/// compile swallowed it into that comment. Without raw strings is now a
+/// reading too: in a `#define`, in code, and in a skipped group (where the
+/// comment hides `#else`); with each raw prefix and through a splice,
+/// each refused. A raw string on one line whose ordinary reading ends at
+/// the same place takes an insertion after it: accepted, and clang
+/// compiles the image as C++ and as C.
+#[test]
+fn fr12_raw_strings_off_in_iso_c() {
+    let path: &[u8] = b"/src/a.cc";
+    let causes = [FR10_DIRS[0], FR10_DIRS[1], FR4_INSIDE, FR4_TOKEN];
+    for p in ["R", "uR", "u8R", "LR", "R\\\n"] {
+        for pre in [
+            format!("#define X {p}\"x(a\" /* \")x\"\nint b = 1;\n// */\nint c = 2;\n"),
+            format!(
+                "#define R\n#define uR\n#define u8R\n#define LR\n\
+                 const char *s = {p}\"x(a\" /* \")x\";\nint b = 1;\n// */;\nint c = 2;\n"
+            ),
+            format!("#if 0\n{p}\"x(a\" /* \")x\"\n#else\nint b = 1;\n// */\n#endif\nint c = 2;\n"),
+        ] {
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let ib = fr3_find(&pre, "int b");
+            for text in ["int ins = 3;", "/*INS*/"] {
+                let ie = ins(ib, Side::Before, 0, (ib, ib + 3), lit(text));
+                fr9_refused(&format!("{pre:?}-{text}"), f, vec![], vec![ie], &causes);
+            }
+        }
+    }
+    let pre = "#define R\nconst char *s = R\"(x)\";\nint b = 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let semi = fr3_find(pre, ";\nint b");
+    let ie = ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("int ins = 3;"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
+    fr3_clang("fr12-raw-control-cc", &[("a.cc", &img)], &["-std=c++20"]);
+    fr3_clang("fr12-raw-control-c", &[("a.cc", &img)], &["-x", "c", "-std=c17"]);
+}
+
+/// Fix round 12, WA-l3 (the re-check's `l3-cxx11-cm-afternum-t`): digit
+/// separators exist in C++14 and later and in C23 only. In C++11, C17 and
+/// gnu17, `S(1'0 /* ')` holds `1` and the character literal `'0 /* '`,
+/// and an insertion after `1'0` lands inside it: the comment then opens
+/// and swallows `int b = 1;` (clang compiles it with a warning only, so
+/// the earlier "always loud" premise was false). Without separators is
+/// now a reading in code as in directives: refused, after `1'0`,
+/// `1e+'0`, `0x1p-'0`, `1.'0`, a UCN before the `'`, a splice before
+/// it, and in `S(1'0 '⏎)`. The cost, in C++14 code: an `after` insertion
+/// bound to a token on a line after a separator, the line's rest a
+/// character literal for C++11, is refused; one bound to the next line's
+/// token is accepted, and clang compiles it.
+#[test]
+fn fr12_digit_separators_off_in_code() {
+    let path: &[u8] = b"/src/a.cc";
+    let causes = [FR4_INSIDE, FR4_TOKEN, FR10_DIRS[0], FR10_DIRS[1]];
+    for num in ["1'0", "1e+'0", "0x1p-'0", "1.'0", "1\\u00e9'0", "1\\u{e9}'0", "1\\\n'0"] {
+        for tail in [" /* ');\nint b = 1;\n// */ );\nint z = 0;\n", " '\n);\nint z = 0;\n"] {
+            let pre = format!("#define S(x) #x\nconst char *s = S({num}{tail}");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let l = fr3_find(&pre, "= S(") + 4;
+            let e = l + num.len() as u64;
+            for text in ["/*INS*/", "int ins;"] {
+                let ie = ins(e, Side::After, 0, (l, e), lit(text));
+                fr9_refused(&format!("{pre:?}-{text}"), f, vec![], vec![ie], &causes);
+            }
+        }
+    }
+    let pre = "const int k = 1'000;\nint x;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let semi = fr3_find(pre, ";\n");
+    for at in [semi + 1, semi + 2] {
+        let ie = ins(at, Side::After, 0, (semi, semi + 1), lit("int ins;"));
+        fr9_refused(&format!("cost-{at}"), f, vec![], vec![ie], &causes);
+    }
+    let x = fr3_find(pre, "int x");
+    let ie = ins(x, Side::Before, 0, (x, x + 3), lit("int ins;"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(String::from_utf8_lossy(&img), "const int k = 1'000;\nint ins;\nint x;\n");
+    fr3_clang("fr12-sep-control", &[("a.cc", &img)], &["-std=c++17"]);
+}
+
+/// Fix round 12, SF-l1 (the re-check's `l2-crlf-mid` and `lcr-*`): an
+/// offset between the `\r` and the `\n` of a CRLF, after a directive or
+/// in code, with or without a comment, is refused; clang read the same
+/// tokens, but the image had a lone `\r` line and mixed line endings. The
+/// offset after the `\n` is accepted.
+#[test]
+fn fr12_offset_inside_a_crlf_refused() {
+    let path: &[u8] = b"/src/a.cc";
+    for (pre, tok, at_in) in [
+        ("#include <a.h> // c\r\nint x;\r\n", ">", "c\r"),
+        ("#include <a.h>\r\nint x;\r\n", ">", ">\r"),
+        ("#define X 1 // c\r\nint y = X;\r\n", "1", "c\r"),
+        ("#define X 1 // c \\\r\nint x;\r\nint y = X;\r\n", "1", "\\\r"),
+        ("int a; // c\r\nint x;\r\n", ";", "c\r"),
+        ("int a;\r\nint x;\r\n", ";", ";\r"),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let t = fr3_find(pre, tok);
+        let at = fr3_find(pre, at_in) + at_in.len() as u64;
+        let ie = ins(at, Side::After, 0, (t, t + 1), lit("int ins;"));
+        fr9_refused(&format!("{pre:?}"), f, vec![], vec![ie], &[FR12_CRLF]);
+        if !at_in.starts_with('\\') {
+            let ie = ins(at + 1, Side::After, 0, (t, t + 1), lit("int ins;"));
+            let (img, _) =
+                fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
+            let line = &pre[..at as usize + 1];
+            assert_eq!(
+                String::from_utf8_lossy(&img),
+                format!("{line}int ins;\r\n{}", &pre[line.len()..])
+            );
+        }
+    }
+    // A `before` insertion there too.
+    let pre = "int a;\r\nint x;\r\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let x = fr3_find(pre, "int x");
+    let ie = ins(x - 1, Side::Before, 0, (x, x + 3), lit("int ins;"));
+    fr9_refused("before-mid-crlf", f, vec![], vec![ie], &[FR12_CRLF]);
 }

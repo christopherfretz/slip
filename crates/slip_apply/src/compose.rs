@@ -1270,9 +1270,12 @@ fn gap(ie: &InsertEdit) -> (u64, u64) {
 
 /// The source checks of the insertions of file `file_idx`, made where its
 /// bytes are read (`spec/edits.md` §4.2, §7.1), under both trigraph
-/// readings (apply does not know whether trigraphs are on) and both splice
-/// readings ([`Reading::of`]); any reading's finding counts:
+/// readings (apply does not know whether trigraphs are on), both splice
+/// readings, and with and without raw strings and digit separators
+/// ([`Reading::of`]); any reading's finding counts:
 ///
+/// - no offset lies between the `\r` and the `\n` of a line ending (fix
+///   round 12, SF-l1);
 /// - WP-174 decision 4: no preprocessing directive lies between the offset
 ///   and the bound token, nor strictly contains the offset
 ///   ([`check_directives`]; fix round 9 part b: under every reading, so
@@ -1296,6 +1299,18 @@ fn check_file_insertions(
     let hi = ins_ed.partition_point(|ie| ie.file <= f);
     if lo == hi {
         return Ok(());
+    }
+    // A `\r\n` is one line ending (fix round 12, SF-l1): an offset between
+    // its bytes would leave a lone `\r` line before the run.
+    for (idx, ie) in ins_ed[lo..hi].iter().enumerate() {
+        let at = ie.at as usize;
+        if at > 0 && bytes.get(at - 1) == Some(&b'\r') && bytes.get(at) == Some(&b'\n') {
+            return Err(ApplyError::Invalid(format!(
+                "sections.insertions.edits[{}]: the insertion offset lies between the `\\r` and \
+                 the `\\n` of a line ending (spec/edits.md §4.2)",
+                lo + idx
+            )));
+        }
     }
     let n = lay.edits();
     let mut clamps = Vec::new();
@@ -1496,6 +1511,16 @@ impl Near<'_> {
 /// newline (`#define X 1 \<NUL>` then `+ 2` on the next line is `1 + 2`
 /// to g++), which neither reading does; that needs a NUL in a source
 /// file, and is out of scope (spec/edits.md §4.2).
+///
+/// Two dialect features clang 19 lexes in some dialects only are readings
+/// too (fix round 12), since apply does not know which dialects compile a
+/// file (a header is read by C and C++ translation units alike): raw
+/// string literals (C++11 and later, and the GNU C modes from gnu99; not
+/// ISO C, where `R"x(a" /* ")x"` is `R`, a string and a comment), and
+/// digit separators (C++14 and later, and C23; in C++11 and C17, `1'0 '`
+/// is `1` and the character literal `'0 '`). Inside a directive each
+/// element is read with and without both, whatever the reading
+/// ([`directive_reach`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reading {
     trigraphs: bool,
@@ -1506,36 +1531,97 @@ struct Reading {
     /// the splice ends at the `\n`, as Kiln reads it, and the `\r`
     /// is a line ending of its own; and a NUL there keeps the comment open.
     wide: bool,
+    /// Raw string literals are read (`R"(…)"` and its prefixed kin).
+    raw: bool,
+    /// Digit separators are read in pp-numbers.
+    separators: bool,
+}
+
+/// The readings of [`Reading::of`] for one choice of its three questions
+/// (are wide, raw-strings-off and separators-off readings worth making),
+/// in the order of the reading's bits: trigraphs, wide, raw off,
+/// separators off.
+const fn readings<const N: usize>(wide: bool, raw_off: bool, sep_off: bool) -> [Reading; N] {
+    let mut out = [Reading::CXX; N];
+    let (mut n, mut k) = (0, 0);
+    while k < 16 {
+        let r = Reading {
+            trigraphs: k & 1 != 0,
+            wide: k & 2 != 0,
+            raw: k & 4 == 0,
+            separators: k & 8 == 0,
+        };
+        if (wide || !r.wide) && (raw_off || r.raw) && (sep_off || r.separators) {
+            out[n] = r;
+            n += 1;
+        }
+        k += 1;
+    }
+    assert!(n == N, "the table's size");
+    out
 }
 
 impl Reading {
-    /// The narrow readings, trigraphs off and on: those made of bytes
-    /// with no `\n\r` ([`Reading::of`]).
-    const NARROW: [Reading; 2] =
-        [Reading { trigraphs: false, wide: false }, Reading { trigraphs: true, wide: false }];
-    /// Every reading: the source checks ([`check_file_insertions`]), the
-    /// post-image check ([`check_level`]) and [`starts_directive`], where
-    /// a set is refused when any reading refuses it. The narrow readings
-    /// (Kiln's) find a directive after a `\r` that ends a splice's line;
-    /// the wide ones (clang's) one that a narrow comment hides (`*\\`,
-    /// `\n\r`, `/` closes a comment for clang only).
-    const ALL: [Reading; 4] = [
-        Reading { trigraphs: false, wide: false },
-        Reading { trigraphs: true, wide: false },
-        Reading { trigraphs: false, wide: true },
-        Reading { trigraphs: true, wide: true },
+    /// Trigraphs off, the narrow reading, raw strings and digit separators
+    /// on (C++14 and later).
+    const CXX: Reading = Reading { trigraphs: false, wide: false, raw: true, separators: true };
+    /// The narrow readings, trigraphs off and on, with raw strings and
+    /// separators: those made of bytes with no `\n\r`, NUL, raw string
+    /// or `'` after a pp-number's character ([`Reading::of`]).
+    const NARROW: [Reading; 2] = readings(false, false, false);
+    /// Trigraphs and both splice readings, with raw strings and separators.
+    const ALL: [Reading; 4] = readings(true, false, false);
+    /// Every set of readings [`Reading::of`] returns, by its three answers.
+    const TABLES: [&'static [Reading]; 8] = [
+        &Reading::NARROW,
+        &Reading::ALL,
+        &readings::<4>(false, true, false),
+        &readings::<8>(true, true, false),
+        &readings::<4>(false, false, true),
+        &readings::<8>(true, false, true),
+        &readings::<8>(false, true, true),
+        &readings::<16>(true, true, true),
     ];
 
-    /// The readings worth making of `bytes`: [`Reading::ALL`], or only the
-    /// narrow ones when `bytes` holds neither a `\n\r` nor a NUL, where the
-    /// wide reading is the narrow one.
+    /// The readings worth making of `bytes`, where a set is refused when
+    /// any reading refuses it: the source checks
+    /// ([`check_file_insertions`]), the post-image check ([`check_level`])
+    /// and [`starts_directive`]. The narrow readings (Kiln's) find a
+    /// directive after a `\r` that ends a splice's line; the wide ones
+    /// (clang's) one that a narrow comment hides (`*\\`, `\n\r`, `/`
+    /// closes a comment for clang only). Each is made with trigraphs off
+    /// and on; the wide one only when `bytes` hold a `\n\r` or a NUL
+    /// (otherwise it is the narrow one); one without raw strings only when
+    /// an `R` may be followed by a `"` ([`may_raw`]); and one without
+    /// digit separators only when a `'` may follow a pp-number's character
+    /// ([`may_separate`]).
     fn of(bytes: &[u8]) -> &'static [Reading] {
-        if bytes.contains(&0) || bytes.windows(2).any(|w| w == b"\n\r") {
-            &Reading::ALL
-        } else {
-            &Reading::NARROW
-        }
+        let wide = bytes.contains(&0) || bytes.windows(2).any(|w| w == b"\n\r");
+        let k = usize::from(wide) | usize::from(may_raw(bytes)) << 1;
+        Reading::TABLES[k | usize::from(may_separate(bytes)) << 2]
     }
+}
+
+/// Whether some `R` in `bytes` is followed by a `"`, through any splices
+/// (trigraphs and the wide reading taken): where a raw string reading and
+/// one without raw strings may differ.
+fn may_raw(bytes: &[u8]) -> bool {
+    let any = Reading { trigraphs: true, wide: true, ..Reading::CXX };
+    bytes
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'R' && bytes.get(skip_splices(bytes, i + 1, any)) == Some(&b'"'))
+}
+
+/// Whether some `'` in `bytes` follows a byte that a pp-number can end
+/// with (an identifier character, `.`, `+`, `-`, a UCN's `}`) or a line
+/// ending (a splice's): where readings with and without digit separators
+/// may differ.
+fn may_separate(bytes: &[u8]) -> bool {
+    bytes.windows(2).any(|w| {
+        w[1] == b'\''
+            && (ident_char(w[0]) || matches!(w[0], b'.' | b'+' | b'-' | b'}' | b'\n' | b'\r'))
+    })
 }
 
 /// The length of the line splice at `p` (`\\` or, with `rd.trigraphs`,
@@ -1933,11 +2019,18 @@ fn ud_suffix_end(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
 /// `word` ending at `end` begins as its prefix: a raw string after `R`,
 /// `uR`, `UR`, `LR` or `u8R` and a `"`; a string or character literal
 /// after `L`, `u`, `U` or `u8` and a quote (fix round 10, WA-j1); or
-/// `None`.
+/// `None`. Without `rd.raw` (ISO C; fix round 12, WA-l2) a raw prefix and
+/// the `"` after it begin an ordinary string literal, kept one element
+/// with the prefix (clang reads an identifier and a string: the wider
+/// element only refuses more).
 fn prefixed_literal_end(bytes: &[u8], end: usize, word: &[u8], rd: Reading) -> Option<usize> {
     match logical(bytes, end, rd) {
         Some((b'"', after)) if matches!(word, b"R" | b"uR" | b"UR" | b"LR" | b"u8R") => {
-            Some(raw_string_end(bytes, after - 1))
+            Some(if rd.raw {
+                raw_string_end(bytes, after - 1)
+            } else {
+                quoted_end(bytes, after - 1, rd)
+            })
         }
         Some((b'"' | b'\'', after)) if matches!(word, b"L" | b"u" | b"U" | b"u8") => {
             Some(quoted_end(bytes, after - 1, rd))
@@ -2008,8 +2101,8 @@ fn raw_string_end(bytes: &[u8], q: usize) -> usize {
 /// separator, not a character literal), `e`, `E`, `p` or `P` with a sign,
 /// and universal character names, up to white space ([`other_space`]
 /// included), as clang's `LexNumericConstant` reads them. Without
-/// `separators` (C++11 and C before C23), `'` ends it.
-fn pp_number_end(bytes: &[u8], i: usize, rd: Reading, separators: bool) -> usize {
+/// `rd.separators` (C++11 and C before C23), `'` ends it.
+fn pp_number_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
     let mut end = i + 1;
     while let Some((c, next)) = logical(bytes, end, rd) {
         if other_space(bytes, skip_splices(bytes, end, rd), rd) > 0 {
@@ -2023,7 +2116,7 @@ fn pp_number_end(bytes: &[u8], i: usize, rd: Reading, separators: bool) -> usize
         } else if ident_char(c) || c == b'.' {
             end = next;
         } else if c == b'\''
-            && separators
+            && rd.separators
             && let Some((d, after)) = logical(bytes, next, rd)
             && (d.is_ascii_alphanumeric() || d == b'_')
         {
@@ -2109,156 +2202,107 @@ fn starts_directive(bytes: &[u8], i: usize, readings: &[Reading]) -> bool {
 /// splices, comments and elements as [`scan`] reads them ([`element_end`]:
 /// a raw string may span lines, and `'` in a pp-number is no quote; fix
 /// round 11, WA-k1). A lone `\r` is taken not to end it, which only widens
-/// it. Two things clang reads one way or the other, by context or
-/// dialect, are read both ways and the wider end taken (a wider directive
-/// only refuses more): a header name (`<…>` where clang lexes one: after
-/// `include`, `include_next`, `import`, `embed` and `__include_macros`,
-/// after `__has_include`, `__has_include_next` and `__has_embed` or their
-/// `(` in `#if` and `#elif`, after `#pragma GCC dependency`, and in
-/// `#pragma include_alias(…, …)`; elsewhere, and in a skipped group, `<`
-/// is a punctuator), and digit separators (C++14 and C23; before, `'`
-/// after a digit is a quote).
+/// it. Where clang reads an element one way or another, by context or
+/// dialect, every way is read and the latest end taken (a wider directive
+/// only refuses more; [`directive_reach`]).
 fn directive_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
-    let end = directive_end_as(bytes, i, rd, true, true).0;
-    // The readings differ only at a `'` or a `<`.
-    if !bytes[i..end].iter().any(|&b| b == b'\'' || b == b'<') {
+    let mut p = i;
+    let end = loop {
+        match directive_next(bytes, p, rd) {
+            Ok(q) => p = element_end(bytes, q, rd).1,
+            Err(end) => break end,
+        }
+    };
+    // The readings differ only at a `'`, a `<` or a `"`.
+    if !bytes[i..end].iter().any(|&b| matches!(b, b'\'' | b'<' | b'"')) {
         return end;
     }
-    [(true, false), (false, true), (false, false)]
-        .into_iter()
-        .map(|(headers, separators)| directive_end_as(bytes, i, rd, headers, separators).0)
-        .fold(end, usize::max)
+    directive_reach(bytes, i, rd, None).0
 }
 
-/// A word of a directive that decides where clang lexes a header name
-/// ([`directive_end`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DirWord {
-    /// `include`, `include_next`, `import`, `embed`, `__include_macros`.
-    Include,
-    Export,
-    If,
-    Pragma,
-    Gcc,
-    Dependency,
-    IncludeAlias,
-    /// `__has_include`, `__has_include_next`, `__has_embed`.
-    Has,
-    LParen,
-    Comma,
-    Other,
-}
-
-impl DirWord {
-    fn of(bytes: &[u8], lo: usize, hi: usize, rd: Reading) -> DirWord {
-        let mut w = [0u8; 20];
-        let (mut n, mut j) = (0, lo);
-        while j < hi
-            && let Some((c, next)) = logical(bytes, j, rd)
-        {
-            if n == w.len() {
-                return DirWord::Other;
-            }
-            w[n] = c;
-            n += 1;
-            j = next;
-        }
-        match &w[..n] {
-            b"include" | b"include_next" | b"import" | b"embed" | b"__include_macros" => {
-                DirWord::Include
-            }
-            b"export" => DirWord::Export,
-            b"if" | b"elif" => DirWord::If,
-            b"pragma" => DirWord::Pragma,
-            b"GCC" => DirWord::Gcc,
-            b"dependency" => DirWord::Dependency,
-            b"include_alias" => DirWord::IncludeAlias,
-            b"__has_include" | b"__has_include_next" | b"__has_embed" => DirWord::Has,
-            b"(" => DirWord::LParen,
-            b"," => DirWord::Comma,
-            _ => DirWord::Other,
-        }
-    }
-}
-
-/// [`directive_end`] under one reading: with `headers`, a `<` where clang
-/// lexes a header name is one (to its `>` on the line; without one, a
-/// `<`); with `separators`, pp-numbers take digit separators. Also the end
-/// of the directive's last element that is not a comment.
-fn directive_end_as(
-    bytes: &[u8],
-    mut i: usize,
-    rd: Reading,
-    headers: bool,
-    separators: bool,
-) -> (usize, usize) {
-    let mut last = i;
-    // The directive's first words, and the two tokens before `i`.
-    let mut words = [DirWord::Other; 5];
-    let (mut n, mut p1, mut p2) = (0usize, DirWord::Other, DirWord::Other);
-    while i < bytes.len() {
-        let sl = splice_len(bytes, i, rd);
+/// From `p` in a directive, the start of its next element past white
+/// space, splices and comments (`Ok`), or the directive's end (`Err`): a
+/// `\n`, a `\r\n` or the end of `bytes`.
+fn directive_next(bytes: &[u8], mut p: usize, rd: Reading) -> Result<usize, usize> {
+    loop {
+        let sl = splice_len(bytes, p, rd);
         if sl > 0 {
-            i += sl;
+            p += sl;
             continue;
         }
-        match bytes[i] {
-            b'\n' => break,
-            b'\r' if bytes.get(i + 1) == Some(&b'\n') => break,
-            b' ' | b'\t' | 0x0b | 0x0c | b'\r' => {
-                i += 1;
+        match bytes.get(p) {
+            None | Some(b'\n') => return Err(p),
+            Some(b'\r') if bytes.get(p + 1) == Some(&b'\n') => return Err(p),
+            Some(b' ' | b'\t' | 0x0b | 0x0c | b'\r') => {
+                p += 1;
                 continue;
             }
-            _ => {}
+            Some(_) => {}
         }
-        let w = other_space(bytes, i, rd);
+        let w = other_space(bytes, p, rd);
         if w > 0 {
-            i += w;
+            p += w;
             continue;
         }
-        if let Some((end, _)) = comment_at(bytes, i, rd) {
-            i = end;
-            continue;
+        match comment_at(bytes, p, rd) {
+            Some((end, _)) => p = end,
+            None => return Ok(p),
         }
-        let header = headers
-            && bytes[i] == b'<'
-            && match words {
-                // `import <…>`.
-                [DirWord::Include, ..] => n == 1,
-                // `# include <…>`, `export import <…>`.
-                [_, DirWord::Include, ..] => n == 2,
-                [_, DirWord::If, ..] => {
-                    p1 == DirWord::Has || p1 == DirWord::LParen && p2 == DirWord::Has
-                }
-                [_, DirWord::Pragma, DirWord::Gcc, DirWord::Dependency, ..] => n == 4,
-                [_, DirWord::Pragma, DirWord::IncludeAlias, DirWord::LParen, ..] => {
-                    n == 4 || n == 6 && p1 == DirWord::Comma
-                }
-                _ => false,
-            };
-        let end = match header.then(|| header_name_end(bytes, i, rd)).flatten() {
-            Some(end) => end,
-            None => element_end(bytes, i, rd, separators).1,
-        };
-        let word = DirWord::of(bytes, i, end, rd);
-        if n < words.len() {
-            words[n] = word;
-        }
-        (n, p2, p1) = (n + 1, p1, word);
-        i = end;
-        last = end;
     }
-    (i, last)
 }
 
-/// Whether, under every reading of [`directive_end`], the last element of
-/// the directive starting at `i` that is not a comment ends at `x`: then
-/// `x` ends a token of the directive, and only white space, comments and
-/// splices follow it to the directive's end (fix round 11).
+/// Every reading of the directive starting at `i` that clang may make,
+/// by context or dialect, element by element (fix round 12, WA-l1):
+///
+/// - a `<` with a `>` later on its logical line is a header name to that
+///   `>` ([`header_name_end`]) or a punctuator. Clang lexes a header name
+///   wherever `include` (and its kin), `__has_include` (and its kin) or
+///   their `(` came before it, from the file or from a macro, with an
+///   empty macro or none between (`#define HI __has_include` then `#if
+///   HI(<a'b.h>)`); apply does not expand macros, so it reads both ways at
+///   each `<`, and so also covers a skipped group, where clang reads `<`
+///   as a punctuator;
+/// - raw strings and digit separators are read and not read
+///   ([`Reading`]).
+///
+/// Returns the latest end of the directive over every reading, and, for
+/// `x`, whether under every reading the directive's last element that is
+/// not a comment ends at `x` (then `x` ends a token of the directive,
+/// and only white space, comments and splices follow it to the
+/// directive's end; fix round 11). The readings are walked as a set of
+/// positions in the directive, each with whether the last element read
+/// before it ends at `x`, so each position is read once.
+fn directive_reach(bytes: &[u8], i: usize, rd: Reading, x: Option<usize>) -> (usize, bool) {
+    let dialects = [(true, true), (true, false), (false, true), (false, false)]
+        .map(|(raw, separators)| Reading { raw, separators, ..rd });
+    let mut todo = std::collections::BTreeSet::from([(i, false)]);
+    let (mut end, mut at_x) = (i, true);
+    while let Some((p, ends_x)) = todo.pop_first() {
+        let p = match directive_next(bytes, p, rd) {
+            Ok(p) => p,
+            Err(e) => {
+                end = end.max(e);
+                at_x &= ends_x;
+                continue;
+            }
+        };
+        for d in dialects {
+            let e = element_end(bytes, p, d).1;
+            todo.insert((e, Some(e) == x));
+        }
+        if bytes[p] == b'<'
+            && let Some(e) = header_name_end(bytes, p, rd)
+        {
+            todo.insert((e, Some(e) == x));
+        }
+    }
+    (end, at_x)
+}
+
+/// Whether, under every reading of [`directive_reach`], the last element
+/// of the directive starting at `i` that is not a comment ends at `x`.
 fn directive_tokens_end_at(bytes: &[u8], i: usize, rd: Reading, x: usize) -> bool {
-    [(true, true), (true, false), (false, true), (false, false)]
-        .into_iter()
-        .all(|(headers, separators)| directive_end_as(bytes, i, rd, headers, separators).1 == x)
+    directive_reach(bytes, i, rd, Some(x)).1
 }
 
 /// The end of the header name whose `<` is at `i`, read as clang's
@@ -2284,10 +2328,11 @@ fn header_name_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
 
 /// The element that starts at `i` (a byte that is no white space, splice,
 /// line ending or comment opener) as [`scan`] reads it: its kind and end.
-/// An identifier, or a literal with its encoding or raw prefix and its
-/// ud-suffix; a pp-number (with digit separators when `separators`); a
-/// string or character literal with its ud-suffix; or a punctuator.
-fn element_end(bytes: &[u8], i: usize, rd: Reading, separators: bool) -> (Lex, usize) {
+/// An identifier, or a literal with its encoding or raw prefix (raw ones
+/// when `rd.raw`) and its ud-suffix; a pp-number (with digit separators
+/// when `rd.separators`); a string or character literal with its
+/// ud-suffix; or a punctuator.
+fn element_end(bytes: &[u8], i: usize, rd: Reading) -> (Lex, usize) {
     let b = bytes[i];
     if ident_start(b) || ucn_end(bytes, i, rd).is_some() {
         let (end, word, len) = identifier(bytes, i, rd);
@@ -2299,7 +2344,7 @@ fn element_end(bytes: &[u8], i: usize, rd: Reading, separators: bool) -> (Lex, u
     if b.is_ascii_digit()
         || (b == b'.' && logical(bytes, i + 1, rd).is_some_and(|c| c.0.is_ascii_digit()))
     {
-        return (Lex::Token, pp_number_end(bytes, i, rd, separators));
+        return (Lex::Token, pp_number_end(bytes, i, rd));
     }
     if b == b'"' || b == b'\'' {
         return (Lex::Literal, ud_suffix_end(bytes, quoted_end(bytes, i, rd), rd));
@@ -2371,7 +2416,7 @@ fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)], buffer: bool) -> Lexed {
         // A raw string literal, and a string or character literal after an
         // encoding prefix, are one literal with the prefix and any
         // ud-suffix (fix round 10, WA-j1).
-        let (kind, end) = element_end(bytes, i, rd, true);
+        let (kind, end) = element_end(bytes, i, rd);
         near.emit(kind, i, end);
         i = end;
     }
@@ -2584,8 +2629,8 @@ mod tests {
                         .map(|t| t.as_bytes().to_vec())
                         .collect();
                 let b = src.as_bytes();
-                let wide = tokens(b, Reading { trigraphs, wide: true });
-                let narrow = tokens(b, Reading { trigraphs, wide: false });
+                let wide = tokens(b, Reading { trigraphs, wide: true, ..Reading::CXX });
+                let narrow = tokens(b, Reading { trigraphs, wide: false, ..Reading::CXX });
                 assert_eq!(wide, joined, "{src:?} wide");
                 assert_eq!(narrow, if e == "\n\r" { split } else { joined }, "{src:?} narrow");
                 let readings = if e == "\n\r" { &Reading::ALL[..] } else { &Reading::NARROW[..] };
