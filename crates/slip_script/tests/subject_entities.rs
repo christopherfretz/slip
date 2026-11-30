@@ -23,7 +23,7 @@ use slip_script::kiln_subject::KilnSubject;
 use slip_script::subject::{
     Declaration, Entity, File, PlaceOf, Range, Subject, Unqualified, Value,
 };
-use slip_script::wire::{self, Errc};
+use slip_script::wire;
 
 // ---------------------------------------------------------------------------
 // Harness.

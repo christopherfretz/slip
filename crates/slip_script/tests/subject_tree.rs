@@ -213,6 +213,10 @@ fn wp181_pack_value_checked_error() {
 /// null-extent non-macro expressions) over W1–W10, SF3–SF6, R1/R3/R4/R5, and
 /// own variant probes.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end structural audit over all W1-W10 and variant fixtures"
+)]
 fn wp181_full_structural_audit_and_variants() {
     use std::collections::{HashMap, HashSet};
 
@@ -258,6 +262,7 @@ Outer w4_s5 = {1};
 Outer w4_s2{.a = 1};
 Outer w4_s3{1, 2, 3};
 Outer w4_s6{.in.u = 7};
+Outer w4_s7{.in.u = 7, .in.v = 8};
 Outer w4_s0{};
 
 template <class T> concept Pos = sizeof(T) > 0;
@@ -379,15 +384,15 @@ void sf6_nondep(int a) {
             if s.parent_node_of(n).is_none() && matches!(n, Value::Reference(_)) {
                 problems.push(format!("root reference: {}", text_of(n)));
             }
-            if matches!(n, Value::Expression(_)) && s.extent(n).ok().flatten().is_none() {
-                if let Value::Expression(x) = n {
-                    problems.push(format!(
-                        "null-extent non-macro expr: {:?} display=`{}` no_ext={:?}",
-                        s.syntax_of(n),
-                        s.display(n),
-                        s.no_extent(x)
-                    ));
-                }
+            if let Value::Expression(x) = n
+                && s.extent(n).ok().flatten().is_none()
+            {
+                problems.push(format!(
+                    "null-extent non-macro expr: {:?} display=`{}` no_ext={:?}",
+                    s.syntax_of(n),
+                    s.display(n),
+                    s.no_extent(x)
+                ));
             }
             if let Value::Declaration(d) = n
                 && let Some(ent) = s.entity_of_opt(d)
@@ -417,17 +422,17 @@ void sf6_nondep(int a) {
             let mut last_lo = 0u32;
             for &c in &kids {
                 if s.parent_node_of(c) != Some(n) {
-                    problems.push(format!("parent mismatch: {:?} under {:?}", c, n));
+                    problems.push(format!("parent mismatch: {c:?} under {n:?}"));
                 }
                 let pt = s.part_of(c);
                 let syn = s.syntax_of(n);
                 if syn.has_singular_part(pt) {
                     if s.child_of(n, pt) != Some(c) {
-                        problems.push(format!("child_of mismatch {pt:?}: {:?} under {:?}", c, n));
+                        problems.push(format!("child_of mismatch {pt:?}: {c:?} under {n:?}"));
                     }
                 } else if syn.has_list_part(pt) {
                     if s.children_of_part(n, pt).iter().filter(|&&x| x == c).count() != 1 {
-                        problems.push(format!("list mismatch {pt:?}: {:?}", c));
+                        problems.push(format!("list mismatch {pt:?}: {c:?}"));
                     }
                 } else {
                     problems.push(format!(
@@ -479,14 +484,14 @@ void sf6_nondep(int a) {
         let set: HashSet<Value> = all.iter().copied().collect();
         for &v in &all {
             match seen.get(&v) {
-                None => problems.push(format!("unreachable from roots: {:?} `{}`", v, text_of(v))),
-                Some(&k) if k > 1 => problems.push(format!("reached {k} times: {:?}", v)),
+                None => problems.push(format!("unreachable from roots: {v:?} `{}`", text_of(v))),
+                Some(&k) if k > 1 => problems.push(format!("reached {k} times: {v:?}")),
                 _ => {}
             }
         }
         for &v in seen.keys() {
             if !set.contains(&v) {
-                problems.push(format!("child not in nodes_of: {:?}", v));
+                problems.push(format!("child not in nodes_of: {v:?}"));
             }
         }
         assert!(problems.is_empty(), "structural audit failures:\n{}", problems.join("\n"));
@@ -563,4 +568,137 @@ fn wp181_tree_build_linear_scaling() {
         d2.as_secs_f64() < 5.0,
         "2000-stmt tree build should stay linear and fast, took {d2:?} (1000-stmt took {d1:?})"
     );
+}
+
+/// Cost benchmark on the 8-header standard-library TU (`<map>`, `<string>`,
+/// `<vector>`, `<algorithm>`, `<memory>`, `<functional>`, `<unordered_map>`,
+/// `<iostream>`) plus `gen2500` / `gen5000` (run manually with `--ignored --nocapture`).
+#[test]
+#[ignore = "cost benchmark requiring system C++ headers and /proc/self/status"]
+#[allow(
+    clippy::too_many_lines,
+    clippy::cast_precision_loss,
+    reason = "manual cost benchmark printing bytes/node ratios"
+)]
+fn wp181_cost_8_headers() {
+    use std::fmt::Write as _;
+    use std::time::Instant;
+
+    use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
+
+    let rss_kb = |field: &str| -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap_or_default()
+            .lines()
+            .find(|l| l.starts_with(field))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+
+    // 1. gen2500 and gen5000 (from findings.md MF1/MF2)
+    for n in [2500usize, 5000usize] {
+        let mut src = String::from("int f(int a) {\n  int x = 0;\n");
+        for i in 0..n {
+            let _ = writeln!(src, "  x = x + a * {i};");
+        }
+        src.push_str("  return x;\n}\n");
+        let files = [("main.cpp", src.as_str())];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[], std: "c++20" };
+        let t_parse = Instant::now();
+        parse_with_tables(&snippet, &Extra::default(), |p| {
+            let parse_dt = t_parse.elapsed();
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let owned = |_: &[u8]| true;
+            let s = KilnSubject::from_snippet(p, &owned).expect("subject");
+            let t0 = Instant::now();
+            let nodes = s.tree_node_count();
+            let build_dt = t0.elapsed();
+            let (nb, tb) = s.tree_retained_bytes();
+            println!(
+                "COST gen{n}: nodes={nodes} parse={parse_dt:?} build={build_dt:?} nodes_B/node={:.1} retained_B/node={:.1}",
+                nb as f64 / nodes.max(1) as f64,
+                tb as f64 / nodes.max(1) as f64,
+            );
+        })
+        .unwrap();
+    }
+
+    // 2. 8-header standard-library TU (same 8 headers as findings.md MF1).
+    let bench_dir = std::env::var("SLIP_BENCH_DIR").expect("SLIP_BENCH_DIR");
+    let tu_path = format!("{bench_dir}/eight_headers.cpp");
+    std::fs::write(
+        &tu_path,
+        concat!(
+            "#include <map>\n",
+            "#include <string>\n",
+            "#include <vector>\n",
+            "#include <algorithm>\n",
+            "#include <memory>\n",
+            "#include <functional>\n",
+            "#include <unordered_map>\n",
+            "#include <iostream>\n",
+            "int use_all() {\n",
+            "  std::vector<int> v{3, 1, 2};\n",
+            "  std::sort(v.begin(), v.end());\n",
+            "  std::map<std::string, int> m;\n",
+            "  std::unordered_map<int, int> u;\n",
+            "  auto p = std::make_unique<int>(42);\n",
+            "  std::function<int(int)> fn = [](int x) { return x + 1; };\n",
+            "  return v[0] + m.size() + u.size() + *p + fn(1);\n",
+            "}\n",
+        ),
+    )
+    .expect("write bench tu");
+
+    let observer = Observer {
+        id: Digest([7; 32]),
+        command: Command {
+            directory: bench_dir.into_bytes(),
+            argv: vec![
+                b"clang++-19".to_vec(),
+                b"-std=c++20".to_vec(),
+                b"-c".to_vec(),
+                b"eight_headers.cpp".to_vec(),
+            ],
+            env: Vec::new(),
+        },
+        language: Language::Cxx,
+        main: FileRef { path: Vec::new(), size: 0, content: Digest([0; 32]) },
+        cost_hint: 1,
+        origins: vec![Origin { configuration: 0, entry: 0 }],
+    };
+    let mut options = slip_kiln::ParseOptions::default();
+    options.written = true;
+    let t0 = Instant::now();
+    slip_kiln::parse_observer_with(&observer, Phase::Map, 0, options, |unit| {
+        let parsed = t0.elapsed();
+        let owned = |_: &[u8]| true;
+        let s = KilnSubject::new(unit, &owned).expect("subject with tables");
+        let mut nrefs = 0u32;
+        while s.is_live(Value::Reference(Reference(nrefs))) {
+            nrefs += 1;
+        }
+        let rss0 = rss_kb("VmRSS:");
+        let hwm0 = rss_kb("VmHWM:");
+        let t1 = Instant::now();
+        let nodes = s.tree_node_count();
+        let built = t1.elapsed();
+        let rss1 = rss_kb("VmRSS:");
+        let hwm1 = rss_kb("VmHWM:");
+        let (nb, tb) = s.tree_retained_bytes();
+        let t2 = Instant::now();
+        let calls = s.nodes_of(Syntax::Call, None).len();
+        let query = t2.elapsed();
+        println!(
+            "COST 8-headers: decls={} exprs={} refs={nrefs} nodes={nodes} calls={calls} parse={parsed:?} build={built:?} query={query:?} rss_before={rss0}kB rss_after={rss1}kB hwm_before={hwm0}kB hwm_after={hwm1}kB delta_rss={}kB delta_hwm={}kB nodes_B/node={:.1} retained_B/node={:.1}",
+            unit.ast().decls.len(),
+            unit.ast().exprs.len(),
+            rss1.saturating_sub(rss0),
+            hwm1.saturating_sub(hwm0),
+            nb as f64 / nodes.max(1) as f64,
+            tb as f64 / nodes.max(1) as f64,
+        );
+    })
+    .expect("parse 8-headers");
 }

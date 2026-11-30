@@ -912,11 +912,16 @@ consteval info entity_of(info declaration);
    the number of parameters is not provisional.
 3. `declarations_of`: the declarations of the entity that are written in
    the subject unit, in unit order: every redeclaration and the
-   definition; for a namespace, each of its bodies. Empty for an entity
-   with no written declaration. Throws `wrong_kind` for another sort and
-   `unsupported` for a parameter.
-4. `entity_of`: the entity a declaration declares. Throws `wrong_kind` for
-   another sort.
+   definition; for a namespace, each of its bodies; for a written function
+   or template parameter, its parameter declaration (round-tripping with
+   `entity_of`). Empty for an entity with no written declaration. Throws
+   `wrong_kind` for another sort.
+4. `entity_of`: the entity a declaration declares, or a null `info` for a
+   written declaration that declares no entity (`using enum`,
+   `static_assert`, using-directive, explicit instantiation). For a
+   template's pattern node (`part::pattern`, §6.9 rule 7), returns the
+   template entity (whose `declarations_of` returns its
+   `template_declaration` nodes). Throws `wrong_kind` for another sort.
 
 ### 6.5 References
 
@@ -1155,15 +1160,30 @@ packages land.)
    written (`op::none` for expressions that are not operator expressions;
    throws `wrong_kind` for non-expressions). Whether an operator resolved
    to a user-defined function is queried with `callee_of(e)`: a
-   user-defined operator (`operator&&`, rewritten `==`/`!=`/`<=>`, etc.)
-   returns its resolved function entity, while a built-in operator returns
-   a null `info`.
-7. **Templates.** The written tree contains a template's pattern once
-   (under its `syntax::template_declaration`); instantiations are never
-   walked.
+   user-defined operator (`operator&&`, `operator[]`, rewritten
+   `==`/`!=`/`<=>`, etc.) returns its resolved function entity, while a
+   built-in operator returns a null `info`. A user-defined `operator->`
+   on the base of a `member_access` (`p->v`) is unwrapped transparently so
+   `part::object` is the written receiver `p`, and `callee_of` on that
+   `member_access` returns the first-invoked user `operator->` function
+   entity (or null `info` for built-in `.` / `->`).
+7. **Templates and declarations.** A primary template is a wrapper node
+   (`syntax::template_declaration`) whose singular `part::pattern` child is
+   the pattern's own declaration node (`function_declaration`,
+   `class_definition`, `alias_declaration`, `variable_declaration`,
+   `member_declaration`, or `other_declaration`), so `nodes_of` for those
+   syntaxes finds template patterns once and alias templates expose
+   `part::type` through their pattern. Instantiations are never walked.
+   Explicit instantiations (`template class X<int>;`) are
+   `syntax::other_declaration` nodes without instantiated children. Forward
+   class declarations (`struct Fwd;`) and opaque enum declarations
+   (`enum class E : int;`) are `syntax::other_declaration`, not
+   `class_definition` or `enum_definition`.
 8. **Macros.** A node whose tokens come from a macro expansion is still a
    node; its `extent_of` is null when Kiln gives no exact tier 0 or tier 1
-   range (nothing in §6.9 refuses a macro node).
+   range (nothing in §6.9 refuses a macro node). When a macro repeats an
+   argument (`TWICE(f(1))`), each AST occurrence is a node at the same
+   extent, and later occurrences carry no duplicate reference leaf.
 9. **`nodes_of` and `enclosing_declaration_of`.** `nodes_of(s, within)`
    returns every node whose `syntax_of` is `s`, inside `within` (`within`
    itself included) or across the whole unit when `within` is null, in
@@ -1175,11 +1195,13 @@ packages land.)
     an entity where a node is required, or a non-expression to
     `operator_of`, throws `wrong_kind`. Passing `syntax::none` or an
     unknown enumerator to `nodes_of`, passing `part::none` or an unknown
-    enumerator to `child_of` / `children_of(n, part)`, passing a part that
-    `syntax_of(n)` does not have, passing a list part to `child_of`, or
-    passing a singular part to `children_of(n, part)` throws
-    `invalid_argument` — never returning a null `info` or empty sequence
-    that could be mistaken for "absent".
+    enumerator to `child_of` / `children_of(n, part)`, passing a list part
+    to `child_of`, or passing a singular part to `children_of(n, part)`
+    throws `invalid_argument`. A valid singular or list part of the right
+    arity that `syntax_of(n)` does not have returns a null `info` or an
+    empty sequence, not an error (`docs/design/08-transform-api-v1.md`
+    §3.1 rule 9). A subject whose arena number overflows the packed 29-bit
+    node index throws `limit_exceeded`.
 11. **Laziness.** The parent map is built at most once per subject unit,
     lazily on the first tree query, and never otherwise. The host emits
     the counter `api.tree_built` (`0` or `1`, §7.6 rule 6).
@@ -1210,27 +1232,53 @@ packages land.)
 | `size_query` | `operand` | `arguments`, `specifiers` |
 | `other_expression` | `operand`, `initializer` | `arguments`, `parameters`, `statements`, `specifiers`, `template_arguments` |
 | `namespace_definition` | *(none)* | `members`, `specifiers` |
-| `function_declaration` | `body` | `parameters`, `member_initializers`, `statements`, `specifiers` |
-| `variable_declaration` | `initializer` | `specifiers` |
-| `member_declaration` | `initializer` | `specifiers` |
-| `class_definition` | *(none)* | `bases`, `members`, `specifiers` |
-| `enum_definition` | *(none)* | `enumerators`, `specifiers` |
+| `function_declaration` | `body` | `parameters`, `member_initializers`, `statements`, `specifiers`, `template_parameters` |
+| `variable_declaration` | `initializer` | `specifiers`, `template_parameters` |
+| `member_declaration` | `initializer` | `specifiers`, `template_parameters` |
+| `class_definition` | *(none)* | `bases`, `members`, `specifiers`, `template_parameters` |
+| `enum_definition` | *(none)* | `enumerators`, `specifiers`, `template_parameters` |
 | `alias_declaration` | `type` | `specifiers` |
 | `using_declaration` | *(none)* | `specifiers` |
 | `using_directive` | *(none)* | `specifiers` |
 | `namespace_alias` | *(none)* | `specifiers` |
-| `template_declaration` | `body`, `initializer` | `template_parameters`, `parameters`, `member_initializers`, `statements`, `bases`, `members`, `specifiers` |
-| `parameter_declaration` | `initializer` | `specifiers` |
+| `template_declaration` | `pattern`, `initializer` | `template_parameters`, `bases`, `members`, `specifiers` |
+| `parameter_declaration` | `initializer` | `specifiers`, `template_parameters` |
 | `enumerator` | `initializer` | *(none)* |
-| `other_declaration` | `condition`, `operand` | `members`, `parameters`, `specifiers` |
+| `other_declaration` | `condition`, `operand` | `members`, `parameters`, `specifiers`, `template_parameters` |
+
+`syntax::construction` covers constructor calls (`T(3, 4)`), aggregate
+functional constructions (`N::T{a}`), dependent parenthesized initializers
+(`T t(1, 2)`), and C++20 parenthesized aggregate initializers (`Agg a(1, 2)`),
+all carrying their written initializer elements under `part::arguments`.
+
+#### Transitional API-T1 shape
 
 Statement (`compound`..`other_statement`), clause (`member_initializer`..`attribute`)
 and written-type/declarator (`type_specifier`..`name_declarator`) enumerators
-are declared in `syntax` and return empty sequences from `nodes_of` in API-T1.
-In API-T1, statements inside function and lambda bodies are walked
-transparently, attaching their written expressions and local declarations under
-`part::statements`; `part::body` on `function_declaration`,
-`template_declaration` and `lambda` returns null until statements become nodes.
+are declared in `syntax` and return empty sequences from `nodes_of` in API-T1
+(`__slip_lib_meta_tree == 202611L`). The following parent/part attachments are
+**transitional** and will move when API-T2 through API-T4 land (at which point
+`__slip_lib_meta_tree` will be bumped; transforms should guard on the macro
+value rather than assuming `part::body` stays null):
+
+- Statements inside function and lambda bodies are transparent in API-T1:
+  their expressions and local declarations attach under
+  `function_declaration.statements` / `lambda.statements`, and `part::body`
+  is null until API-T2 introduces statement nodes.
+- Constructor mem-initializer expressions attach directly under
+  `part::member_initializers` until API-T3 introduces `member_initializer`
+  clauses.
+- Init-capture expressions attach directly under `part::captures` (simple
+  captures are absent until API-T3, with their references under
+  `part::specifiers`).
+- Non-type template-argument expressions attach directly under
+  `part::template_arguments` until API-T3 introduces `template_argument`
+  clauses.
+- Written references and expressions from types, qualifiers, base specifiers,
+  mem-initializer targets, requires-clauses, structured-binding names,
+  attributes, `decltype` operands and array bounds attach under
+  `part::specifiers` until API-T3 and API-T4 introduce clause and written-type
+  nodes.
 
 ## 7. Effects
 
@@ -1804,7 +1852,7 @@ namespace slip { inline namespace v0 { /* every name of this specification */ } 
 | `__slip_lib_meta_edits` | `202611L` | §7.3 to §7.5 |
 | `__slip_lib_meta_scope_lookup` | `202611L` | §6.1 rule 8 |
 | `__slip_lib_meta_identifier` | `202611L` | §7.1 rule 7 |
-| `__slip_lib_meta_tree` | `202611L` | §6.9 (`syntax`, `part`, `op`, written-tree queries, `info::operator<=>`) |
+| `__slip_lib_meta_tree` | `202611L` | §6.9 (`syntax`, `part`, `op`, written-tree queries, `info::operator<=>`; API-T1 transitional shape — statements, clauses and written types transparent; value will bump when API-T2 lands) |
 
 1. A macro is defined by `<slip/meta.h>` exactly when the feature is
    present. Its value is the year and month in which the feature's
@@ -1986,6 +2034,12 @@ else: `insert`, `remove`, `create_file`, `before`, `after`, `relocate`,
 `path_of`, `type_of`, `operands_of`, `object_of`, `origin_of`,
 `template_of`, `statements_of`,
 `constant_value_of`, `expansions_of`, `tokens_of`.
+
+| Feature | Status in API-T1 (`__slip_lib_meta_tree == 202611L`) |
+|---|---|
+| Statements (`compound`..`other_statement`, `part::body`) | Transitional: statements are transparent in API-T1 and attach expressions/local declarations under `part::statements`; `__slip_lib_meta_tree` will bump when API-T2 lands |
+| Clauses (`member_initializer`..`attribute`) | Transitional: mem-initializer expressions, init-captures, template-argument expressions and requires-clauses attach directly to their parent until API-T3 |
+| Written types and declarators (`type_specifier`..`name_declarator`) | Transitional: type/qualifier/attribute/`decltype`/array-bound references sit under `part::specifiers` until API-T4 |
 
 ## Tests
 

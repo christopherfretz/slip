@@ -54,8 +54,8 @@ struct NodeEntry {
     part: u8,
     /// `Op as u8` (for operator expressions; `Op::None` otherwise).
     op: u8,
-    /// Reserved flags.
-    _flags: u8,
+    /// Node flags (bit 0: template pattern node).
+    flags: u8,
 }
 
 const _: () = assert!(size_of::<NodeEntry>() == 16);
@@ -184,15 +184,34 @@ impl Bits {
 /// One work item on the explicit walk stack (no recursion over AST depth).
 #[derive(Clone, Copy)]
 enum Walk {
-    Decl { d: DeclId, parent: Option<u32>, part: Part },
+    Decl {
+        d: DeclId,
+        parent: Option<u32>,
+        part: Part,
+    },
     /// The pattern declaration of a template wrapper (SF3): emitted directly
     /// under its `template_declaration` parent without calling `as_written`.
-    Pattern { d: DeclId, parent: u32 },
+    Pattern {
+        d: DeclId,
+        parent: u32,
+    },
     /// Range-for loop variable (W9): walked without its implicit `*__begin`
     /// initializer.
-    LoopVar { d: DeclId, parent: u32, part: Part },
-    Stmt { s: StmtId, owner: u32, part: Part },
-    Expr { e: ExprId, owner: u32, part: Part },
+    LoopVar {
+        d: DeclId,
+        parent: u32,
+        part: Part,
+    },
+    Stmt {
+        s: StmtId,
+        owner: u32,
+        part: Part,
+    },
+    Expr {
+        e: ExprId,
+        owner: u32,
+        part: Part,
+    },
 }
 
 /// Whether `d` is an explicit instantiation declaration or definition.
@@ -203,7 +222,9 @@ fn is_explicit_inst(ast: &Ast, d: DeclId) -> bool {
         .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
     matches!(
         spec,
-        Some(SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition)
+        Some(
+            SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition
+        )
     )
 }
 
@@ -387,7 +408,7 @@ impl<'a, 'u> Builder<'a, 'u> {
         // name) via O((R + S) log) sweep-line with an open-span stack.
         self.attach_remaining_refs()?;
 
-        self.flatten()
+        Ok(self.flatten())
     }
 
     fn visit_decl(
@@ -1102,8 +1123,7 @@ impl<'a, 'u> Builder<'a, 'u> {
                             push(req, Part::Specifiers, work);
                         }
                     }
-                    let op_fn =
-                        ast.template_info(tmpl).and_then(|t| t.pattern).unwrap_or(op_decl);
+                    let op_fn = ast.template_info(tmpl).and_then(|t| t.pattern).unwrap_or(op_decl);
                     if lam.explicit_params
                         && let Some(f) = ast.decls.function(op_fn)
                     {
@@ -1250,11 +1270,7 @@ impl<'a, 'u> Builder<'a, 'u> {
         let mut missing: Vec<(Loc, DeclId)> = Vec::new();
         for (d, ext) in ast.decl_extents.iter() {
             if !self.seen_decl.contains(d.index()) && is_explicit_inst(ast, d) {
-                let lo = if ext.full.lo.is_valid() {
-                    ext.full.lo
-                } else {
-                    ast.decls.get(d).loc()
-                };
+                let lo = if ext.full.lo.is_valid() { ext.full.lo } else { ast.decls.get(d).loc() };
                 missing.push((lo, d));
             }
         }
@@ -1405,7 +1421,8 @@ impl<'a, 'u> Builder<'a, 'u> {
     /// (computing ends lazily only on equal-start ties), flattens into
     /// pre-order `Vec<NodeEntry>` (16 bytes each), builds dense per-sort
     /// `Vec<u32>` maps, and builds the CSR `by_syntax` index.
-    fn flatten(self) -> Result<Tree, Errc> {
+    #[allow(clippy::too_many_lines, reason = "single-pass flatten + dense index + CSR build")]
+    fn flatten(self) -> Tree {
         enum Frame {
             Enter(u32, u32), // (draft_idx, flat_parent)
             Leave(u32),      // flat_idx
@@ -1478,7 +1495,7 @@ impl<'a, 'u> Builder<'a, 'u> {
                         syntax: d.syntax,
                         part: d.part,
                         op: d.op,
-                        _flags: d.flags,
+                        flags: d.flags,
                     });
                     match unpack_value(d.packed_value) {
                         Value::Declaration(Declaration(n)) => decl_idx[n as usize] = flat_idx,
@@ -1557,7 +1574,7 @@ impl<'a, 'u> Builder<'a, 'u> {
             }
         }
 
-        Ok(Tree { nodes, decl_idx, expr_idx, ref_idx, by_syntax, by_syntax_off })
+        Tree { nodes, decl_idx, expr_idx, ref_idx, by_syntax, by_syntax_off }
     }
 }
 
@@ -1613,7 +1630,8 @@ impl KilnSubject<'_> {
         let op = exprs.operand(e);
         let op_first = self.expr_first_loc(op);
         !n.loc().is_valid()
-            || (op_first.is_valid() && super::unit_order(self.sm, n.loc(), op_first) != Ordering::Less)
+            || (op_first.is_valid()
+                && super::unit_order(self.sm, n.loc(), op_first) != Ordering::Less)
     }
 
     /// Unwraps a chain of user `operator->` calls (`CXXOperatorCallExpr` with
@@ -2272,7 +2290,7 @@ impl KilnSubject<'_> {
                 let mut out: Vec<(Value, bool)> = tree.nodes[start..end]
                     .iter()
                     .filter(|n| n.syntax == target)
-                    .map(|n| (unpack_value(n.value), n._flags & DRAFT_PATTERN != 0))
+                    .map(|n| (unpack_value(n.value), n.flags & DRAFT_PATTERN != 0))
                     .collect();
                 if out.len() > 1 {
                     out.sort_by(|&a, &b| self.node_order(a, b));

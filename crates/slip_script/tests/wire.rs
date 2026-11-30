@@ -1872,6 +1872,7 @@ fn wp118_rebuilt_file_is_not_editable() {
 
 /// §6.9 (WP-181): wire operations 52..=60 through the host over a `FakeSubject`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "exercises all 9 written-tree wire ops and error paths")]
 fn s6_9_written_tree_wire_ops() {
     use slip_script::fake::FakeTreeNode;
     use slip_script::subject::Value;
@@ -1954,7 +1955,9 @@ fn s6_9_written_tree_wire_ops() {
     // W11 (08 §3.1 rule 9): a valid singular/list part the syntax lacks gives
     // null / empty, not an error.
     assert_eq!(v(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Left as u64]), 0);
-    assert!(ints(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::Members as u64], &[]).is_empty());
+    assert!(
+        ints(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::Members as u64], &[]).is_empty()
+    );
 
     // Errors: entity -> wrong_kind; none / unknown / list-singular mismatch -> invalid_argument.
     assert_eq!(status(&mut h, wire::OP_SYNTAX_OF, &[foo], &[]), errc(Errc::WrongKind));
@@ -1963,10 +1966,7 @@ fn s6_9_written_tree_wire_ops() {
         status(&mut h, wire::OP_CHILD_OF, &[call_h, Part::None as u64], &[]),
         errc(Errc::InvalidArgument)
     );
-    assert_eq!(
-        status(&mut h, wire::OP_CHILD_OF, &[call_h, 999], &[]),
-        errc(Errc::InvalidArgument)
-    );
+    assert_eq!(status(&mut h, wire::OP_CHILD_OF, &[call_h, 999], &[]), errc(Errc::InvalidArgument));
     assert_eq!(
         status(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Arguments as u64], &[]),
         errc(Errc::InvalidArgument)

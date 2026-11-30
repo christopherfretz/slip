@@ -95,6 +95,7 @@ Outer w4_s5 = {1};
 Outer w4_s2{.a = 1};
 Outer w4_s3{1, 2, 3};
 Outer w4_s6{.in.u = 7};
+Outer w4_s7{.in.u = 7, .in.v = 8};
 Outer w4_s0{};
 
 // W5: generic lambda, constrained generic lambda, and abbreviated auto lambda.
