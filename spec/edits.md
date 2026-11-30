@@ -702,26 +702,52 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   directive is a logical line whose first token is `#`, `%:` or `??=`
   (trigraphs on), or an `import`, `export import`, `module` or
   `export module` line ([cpp.pre]). It ends before its line's line
-  ending, `\n` or `\r\n` alike, and that end is found with the readers
-  used for the rest of the file: a line ending inside a comment, a
-  literal (raw strings with every prefix, under the reading that has
-  them) or a token does not end it. Clang's readings differ inside a
-  directive, and apply takes the latest end over all of them, element
-  by element: at each element any reading may be in force, so a
-  directive's end is the latest end of every path through those
-  choices. They are: a header name or `<` as a punctuator; raw strings
-  or none; and digit separators or none (above). A header name
-  (`<a'b.h>` is one token) is read by clang after `#include`,
-  `#include_next`, `#import`, `#embed`, `#__include_macros`, `import`
-  and `export import`, after `__has_include`, `__has_include_next` and
-  `__has_embed` or their `(` in `#if` and `#elif`, after `#pragma GCC
-  dependency`, and as either argument of `#pragma include_alias` (fix
-  round 11). Those names can come from a macro (`#define HI
-  __has_include` and `#if HI(<a'b.h>)`, or `#include E <a'b.h>` with an
-  `E` that expands to nothing), and apply does not expand macros, so it
-  reads every `<` with a later `>` on its logical line both ways, as a
-  header name to that `>` and as a punctuator (fix round 12, WA-l1). A
-  later end than clang's only refuses more. An `after` insertion bound to a
+  ending, `\n`, `\r\n` or a lone `\r` (fix round 13: a lone `\r` ends a
+  line for clang and Kiln), and that end is found with the readers used
+  for the rest of the file: a line ending inside a comment, a literal
+  (raw strings with every prefix, under the reading that has them) or a
+  token does not end it. A directive is read in its reading's dialect
+  throughout, as the code around it is. Within one reading, clang may
+  still read a directive more than one way, by context apply does not
+  know, and the ways may end it apart. Apply follows each way as a
+  reading of the rest of the file of its own: it reads the file as a set
+  of states, a state being a position at which it reads code and whether
+  a line starts there. A directive forks the state, one per end of its
+  ways, and states alike are one, so they rejoin (in real code at the
+  next line ending outside a comment or literal). An offset is taken
+  only where every state reads it as code, at the same boundary and
+  outside every directive any of them reads: a failure under any state
+  refuses the set. One end for all is not conservative, the latest
+  either: clang reads the bytes between its own end and a later one as
+  code, where a comment or literal it opens can run past the later end
+  (fix round 13, WA-m1, which round 12's latest end missed). The ways
+  are:
+  - a `<` with a later `>` on its logical line is a header name to that
+    `>` or a punctuator. A header name (`<a'b.h>` is one token) is read
+    by clang after `#include`, `#include_next`, `#import`, `#embed`,
+    `#__include_macros`, `import` and `export import`, after
+    `__has_include`, `__has_include_next` and `__has_embed` or their `(`
+    in `#if` and `#elif`, after `#pragma GCC dependency`, and as either
+    argument of `#pragma include_alias` (fix round 11). Those names can
+    come from a macro (`#define HI __has_include` and `#if
+    HI(<a'b.h>)`, or `#include E <a'b.h>` with an `E` that expands to
+    nothing), and apply does not expand macros, so it reads every such
+    `<` both ways (fix round 12, WA-l1), except in a `#define`, whose
+    body clang lexes as tokens, never with a header name (fix round 13);
+  - the rest of an `#error`, `#warning` or `#pragma mark` line, after
+    its name (and `mark`), is read by clang raw to its line ending in a
+    group it takes (no comments and no literals: `#warning it's` is one
+    line, and `#warning w /* x` opens no comment), and as tokens in a
+    skipped group. Apply reads it both ways (fix round 13, WA-m2).
+
+  More than 16 states at once is not code apply is made for: every
+  offset from the earliest of them to the latest, once they are 16 or
+  fewer again, is refused, and past 64 the rest of the file is refused
+  and apply reads no further (fix round 13). A `<=>` with a `=` right
+  after it is read as one token with that `=` too: before C++20 it is
+  `<=` and `>=`, so no offset between the `<=>` and the `=` is taken
+  (fix round 13, Q4). An `after` insertion bound to a
+An `after` insertion bound to a
   directive's last token (the closing `>` of an `#include <…>` wrapped
   as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
   `at` at that line's end: the run would be written inside the
