@@ -1029,16 +1029,30 @@ fn fold_wp217_mf1_out_of_line_holder_dtor_shapes() {
     }
 }
 
-/// Review SF-2 (X6): a translation unit whose use record is incomplete (here an
-/// `#include` that is not found) already counts every declared-only member it sees as
-/// used, so `new legacy::M[2]` is neither attributed nor refused, and `M` stays.
+/// Review SF-2 (X6): a translation unit whose use record is incomplete (here an error
+/// after the use, and an `#include` that is not found) already counts every
+/// declared-only member it sees as used, so `new legacy::M[2]`, which Kiln marks, is
+/// neither attributed nor refused. The control without the error attributes it.
 #[test]
 fn fold_wp217_incomplete_record_not_attributed() {
-    let u = "#include \"h.h\"\n#include \"missing.h\"\nvoid f() { auto *p = new legacy::M[2]; (void)p; }\n";
-    let f = try_extract("wp217_x6", &[("h.h", M_DTOR_DECLARED), ("u.cpp", u)], "u.cpp")
-        .expect("an incomplete use record does not refuse");
-    assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0));
-    assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)]);
+    let use_ = "#include \"h.h\"\nvoid f() { auto *p = new legacy::M[2]; (void)p; }\n";
+    for (tag, tail) in [
+        ("error", "int broken = not_declared_anywhere;\n"),
+        ("missing_include", "#include \"missing.h\"\n"),
+    ] {
+        let u = format!("{use_}{tail}");
+        let f = try_extract(
+            &format!("wp217_x6_{tag}"),
+            &[("h.h", M_DTOR_DECLARED), ("u.cpp", &u)],
+            "u.cpp",
+        )
+        .unwrap_or_else(|e| panic!("{tag}: an incomplete use record does not refuse: {e}"));
+        assert_eq!((f.used_attributed, f.used_unconfirmed), (0, 0), "{tag}");
+        assert_eq!(used_rows(&f), [("u.cpp".to_owned(), 0, true)], "{tag}");
+    }
+    let f = try_extract("wp217_x6_control", &[("h.h", M_DTOR_DECLARED), ("u.cpp", use_)], "u.cpp")
+        .expect("extract");
+    assert_eq!(f.used_attributed, 1);
 }
 
 /// WP-217 fix round 1: the variants of review MF-1's class (an implicit use that Kiln
