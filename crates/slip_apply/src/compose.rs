@@ -433,7 +433,11 @@ fn settle(raw: &Expansion, limit: u64, path: &[u8]) -> Result<Settled, ApplyErro
                 let Some(&(_, Mark::Item { eol: first_eol, .. })) = raw.marks.get(k) else {
                     unreachable!("a run starts with an insertion")
                 };
-                let line_start = out.bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+                // A BOM at the start of the file is no code (fix round 10,
+                // OR-j1).
+                let first = if out.bytes.starts_with(BOM) { BOM.len() } else { 0 };
+                let line_start =
+                    out.bytes.iter().rposition(|&b| b == b'\n').map_or(first, |i| i + 1);
                 let keep = out.spells.last().map_or(0, |s| s.1 as usize).max(line_start);
                 let mut ws = out.bytes.len();
                 while ws > keep && matches!(out.bytes[ws - 1], b' ' | b'\t') {
@@ -813,7 +817,7 @@ fn check_contexts(raw: &Expansion, path: &[u8]) -> Result<(), ApplyError> {
             Mark::End => {
                 let mut l = levels.pop().expect("an insertion is a level");
                 l.take(at);
-                check_level(raw, &l, path)?;
+                check_level(raw, &l, false, path)?;
             }
             Mark::Close => levels.last_mut().expect("a level is open").cur = at,
         }
@@ -821,11 +825,12 @@ fn check_contexts(raw: &Expansion, path: &[u8]) -> Result<(), ApplyError> {
     let mut top = levels.pop().expect("the post-image is a level");
     debug_assert!(levels.is_empty(), "every insertion ends");
     top.take(raw.bytes.len());
-    check_level(raw, &top, path)
+    check_level(raw, &top, true, path)
 }
 
-/// [`check_contexts`] for one level.
-fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError> {
+/// [`check_contexts`] for one level; `top`: the post-image, a whole buffer
+/// ([`scan`]), and not an insertion's text.
+fn check_level(raw: &Expansion, l: &Level, top: bool, path: &[u8]) -> Result<(), ApplyError> {
     if l.runs.is_empty() {
         return Ok(());
     }
@@ -847,7 +852,7 @@ fn check_level(raw: &Expansion, l: &Level, path: &[u8]) -> Result<(), ApplyError
         )))
     };
     for &rd in Reading::of(&text) {
-        let lexed = scan(&text, rd, &keep);
+        let lexed = scan(&text, rd, &keep, top);
         for &(p, (a0, a1)) in &l.runs {
             let p = p as u64;
             // The bound token of an `after` insertion of the run ends inside
@@ -1320,7 +1325,7 @@ fn check_file_insertions(
             .collect(),
     );
     for &rd in Reading::of(bytes) {
-        let lexed = scan(bytes, rd, &keep);
+        let lexed = scan(bytes, rd, &keep, true);
         check_directives(&lexed.directives, lo, &ins_ed[lo..hi])?;
         check_gaps(bytes, rd, &lexed.near, lo, &ins_ed[lo..hi])?;
         check_clamps(bytes, &lexed.near, &clamps)?;
@@ -1460,16 +1465,20 @@ impl Near<'_> {
     }
 }
 
-/// How the lexer reads the bytes: with or without trigraphs, and with the
-/// narrow or the wide line splice ([`splice_len`]). Apply does not know
-/// whether trigraphs are on, nor which compiler reads the image, so a check
-/// counts the finding of each reading it is made under.
+/// How the lexer reads the bytes: with or without trigraphs, and as clang
+/// reads them (the wide reading) or as Kiln and GCC do (the narrow one).
+/// Apply does not know whether trigraphs are on, nor which compiler reads
+/// the image, so a check counts the finding of each reading it is made
+/// under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reading {
     trigraphs: bool,
-    /// `\n\r` after a backslash is one splice, as clang reads it (fix
-    /// round 9, WA-i1); otherwise the splice ends at the `\n`, as Kiln and
-    /// GCC read it, and the `\r` is a line ending of its own.
+    /// Clang's reading. `\n\r` after a backslash is one splice (fix round
+    /// 9, WA-i1), and a NUL may lie in the white space of a splice between
+    /// the `*` and the `/` that close a block comment (fix round 10,
+    /// WA-j3: clang's `isEndOfBlockCommentWithEscapedNewLine`). Otherwise
+    /// the splice ends at the `\n`, as Kiln and GCC read it, and the `\r`
+    /// is a line ending of its own; and a NUL there keeps the comment open.
     wide: bool,
 }
 
@@ -1492,10 +1501,14 @@ impl Reading {
     ];
 
     /// The readings worth making of `bytes`: [`Reading::ALL`], or only the
-    /// narrow ones when `bytes` holds no `\n\r`, where the wide reading is
-    /// the narrow one.
+    /// narrow ones when `bytes` holds neither a `\n\r` nor a NUL, where the
+    /// wide reading is the narrow one.
     fn of(bytes: &[u8]) -> &'static [Reading] {
-        if bytes.windows(2).any(|w| w == b"\n\r") { &Reading::ALL } else { &Reading::NARROW }
+        if bytes.contains(&0) || bytes.windows(2).any(|w| w == b"\n\r") {
+            &Reading::ALL
+        } else {
+            &Reading::NARROW
+        }
     }
 }
 
@@ -1503,6 +1516,13 @@ impl Reading {
 /// `??/`, then `[ \t\f\v]*`, then `\r\n`, `\n` or `\r`, as Kiln and clang
 /// read them, and with `rd.wide` `\n\r` too, as clang reads it), or 0.
 fn splice_len(bytes: &[u8], p: usize, rd: Reading) -> usize {
+    splice_len_in(bytes, p, rd, false)
+}
+
+/// [`splice_len`], with NULs in the white space when `nul` is set: the
+/// splices between the `*` and the `/` that close a block comment, under
+/// clang's reading ([`comment_close`]).
+fn splice_len_in(bytes: &[u8], p: usize, rd: Reading, nul: bool) -> usize {
     let after = if bytes.get(p) == Some(&b'\\') {
         p + 1
     } else if rd.trigraphs && bytes[p..].starts_with(b"??/") {
@@ -1511,7 +1531,9 @@ fn splice_len(bytes: &[u8], p: usize, rd: Reading) -> usize {
         return 0;
     };
     let mut q = after;
-    while q < bytes.len() && matches!(bytes[q], b' ' | b'\t' | 0x0b | 0x0c) {
+    while q < bytes.len()
+        && (matches!(bytes[q], b' ' | b'\t' | 0x0b | 0x0c) || nul && bytes[q] == 0)
+    {
         q += 1;
     }
     match (bytes.get(q), bytes.get(q + 1)) {
@@ -1575,10 +1597,16 @@ fn pchar(bytes: &[u8], i: usize, rd: Reading) -> Option<(u8, usize)> {
     bytes.get(i).map(|&b| (b, i + 1))
 }
 
-/// The end of the universal character name at `i` (`\u` and 4 hex
-/// digits, `\U` and 8, `\u{…}` or `\N{…}`), read through splices,
-/// or `None`.
+/// The end of the universal character name at `i` ([`ucn`]), or `None`.
 fn ucn_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
+    ucn(bytes, i, rd).map(|u| u.0)
+}
+
+/// The universal character name at `i` (`\u` and 4 hex digits, `\U` and
+/// 8, `\u{…}` or `\N{…}`), read through splices: its end, and the code
+/// point it names where apply reads it (hex digits, or a name of
+/// [`SPACE_NAMES`]); or `None`.
+fn ucn(bytes: &[u8], i: usize, rd: Reading) -> Option<(usize, Option<u32>)> {
     let (b'\\', j) = pchar(bytes, i, rd)? else { return None };
     let (k, mut j) = pchar(bytes, j, rd)?;
     let digits = match k {
@@ -1591,12 +1619,25 @@ fn ucn_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
         && let Some((b'{', after)) = pchar(bytes, j, rd)
     {
         j = after;
+        let (mut name, mut len, mut value) = ([0u8; 32], 0usize, Some(0u32));
         while let Some((c, next)) = pchar(bytes, j, rd) {
             j = next;
             match c {
-                b'}' => return Some(j),
+                b'}' if k == b'N' => {
+                    let name = &name[..len.min(name.len())];
+                    let named = SPACE_NAMES.iter().find(|n| n.1 == name);
+                    return Some((j, named.map(|n| n.0)));
+                }
+                b'}' => return Some((j, value)),
                 b'\n' | b'\r' => return None,
-                _ => {}
+                _ => {
+                    if len < name.len() {
+                        name[len] = c;
+                    }
+                    len += 1;
+                    value = value
+                        .and_then(|v| v.checked_mul(16)?.checked_add(char::from(c).to_digit(16)?));
+                }
             }
         }
         return None;
@@ -1604,22 +1645,104 @@ fn ucn_end(bytes: &[u8], i: usize, rd: Reading) -> Option<usize> {
     if digits == 0 {
         return None;
     }
+    let mut value = 0u32;
     for _ in 0..digits {
         let (c, next) = pchar(bytes, j, rd)?;
-        if !c.is_ascii_hexdigit() {
-            return None;
-        }
+        value = value << 4 | char::from(c).to_digit(16)?;
         j = next;
     }
-    Some(j)
+    Some((j, Some(value)))
 }
 
+/// Clang 19's Unicode white space (`UnicodeWhitespaceCharRanges` in
+/// clang/lib/Lex/UnicodeCharSets.h; Kiln's `is_unicode_whitespace` is the
+/// same set). Outside literals and comments clang and Kiln skip it as
+/// white space ("treating Unicode character as whitespace"), in UTF-8 or
+/// as a universal character name (fix round 10, WA-j2).
+fn unicode_space(c: u32) -> bool {
+    matches!(
+        c,
+        0x85 | 0xa0 | 0x1680 | 0x180e | 0x2000
+            ..=0x200a | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000
+    )
+}
+
+/// The names `\N{…}` spells the characters of [`unicode_space`] with
+/// (U+0085 has none), as clang matches them: exactly.
+const SPACE_NAMES: [(u32, &[u8]); 19] = [
+    (0xa0, b"NO-BREAK SPACE"),
+    (0x1680, b"OGHAM SPACE MARK"),
+    (0x180e, b"MONGOLIAN VOWEL SEPARATOR"),
+    (0x2000, b"EN QUAD"),
+    (0x2001, b"EM QUAD"),
+    (0x2002, b"EN SPACE"),
+    (0x2003, b"EM SPACE"),
+    (0x2004, b"THREE-PER-EM SPACE"),
+    (0x2005, b"FOUR-PER-EM SPACE"),
+    (0x2006, b"SIX-PER-EM SPACE"),
+    (0x2007, b"FIGURE SPACE"),
+    (0x2008, b"PUNCTUATION SPACE"),
+    (0x2009, b"THIN SPACE"),
+    (0x200a, b"HAIR SPACE"),
+    (0x2028, b"LINE SEPARATOR"),
+    (0x2029, b"PARAGRAPH SEPARATOR"),
+    (0x202f, b"NARROW NO-BREAK SPACE"),
+    (0x205f, b"MEDIUM MATHEMATICAL SPACE"),
+    (0x3000, b"IDEOGRAPHIC SPACE"),
+];
+
+/// The code point of the UTF-8 sequence at `i` and its length, or `None`.
+/// Invalid UTF-8 outside a literal or comment is an error for clang, so
+/// how apply reads an overlong form does not matter.
+fn utf8_at(bytes: &[u8], i: usize) -> Option<(u32, usize)> {
+    let b = *bytes.get(i)?;
+    let (n, mut c) = match b {
+        0xc0..=0xdf => (2, u32::from(b & 0x1f)),
+        0xe0..=0xef => (3, u32::from(b & 0x0f)),
+        0xf0..=0xf7 => (4, u32::from(b & 0x07)),
+        _ => return None,
+    };
+    for &t in bytes.get(i + 1..i + n)? {
+        if t & 0xc0 != 0x80 {
+            return None;
+        }
+        c = c << 6 | u32::from(t & 0x3f);
+    }
+    Some((c, n))
+}
+
+/// The length of the white space at `i` that clang and Kiln skip between
+/// tokens besides `[ \t\f\v]`, line endings and splices, or 0: a NUL
+/// ("null character ignored"), or a [`unicode_space`] character, in UTF-8
+/// or as a universal character name read through splices (fix round 10,
+/// WA-j2).
+fn other_space(bytes: &[u8], i: usize, rd: Reading) -> usize {
+    match bytes.get(i) {
+        Some(0) => 1,
+        Some(b'\\' | b'?') => match ucn(bytes, i, rd) {
+            Some((end, Some(c))) if unicode_space(c) => end - i,
+            _ => 0,
+        },
+        Some(0x80..) => utf8_at(bytes, i).filter(|c| unicode_space(c.0)).map_or(0, |c| c.1),
+        _ => 0,
+    }
+}
+
+/// A UTF-8 byte order mark: skipped at the start of a buffer by clang and
+/// Kiln, and an unexpected character anywhere else.
+const BOM: &[u8] = b"\xef\xbb\xbf";
+
 /// The identifier starting at `i` (an [`ident_start`] byte or a UCN), read
-/// through splices: its end, and its first 8 logical bytes (a UCN is a 0)
-/// with its logical length.
+/// through splices up to white space ([`other_space`] included): its end,
+/// and its first 8 logical bytes (a UCN is a 0) with its logical length.
 fn identifier(bytes: &[u8], i: usize, rd: Reading) -> (usize, [u8; 8], usize) {
     let (mut word, mut len, mut end) = ([0u8; 8], 0usize, i);
     loop {
+        // Unicode white space ends an identifier (clang's
+        // `tryConsumeIdentifierUCN` and `tryConsumeIdentifierUTF8Char`).
+        if other_space(bytes, skip_splices(bytes, end, rd), rd) > 0 {
+            break;
+        }
         let (c, next) = match logical(bytes, end, rd) {
             Some((c, next)) if ident_char(c) => (c, next),
             _ => match ucn_end(bytes, end, rd) {
@@ -1729,9 +1852,9 @@ fn comment_at(bytes: &[u8], i: usize, rd: Reading) -> Option<(usize, bool)> {
                         saw_eol = true;
                         j += 1;
                     }
-                    b'*' => match logical(bytes, j + 1, rd) {
-                        Some((b'/', after)) => return Some((after, saw_eol)),
-                        _ => j += 1,
+                    b'*' => match comment_close(bytes, j + 1, rd) {
+                        Some(after) => return Some((after, saw_eol)),
+                        None => j += 1,
                     },
                     _ => j += 1,
                 }
@@ -1739,6 +1862,35 @@ fn comment_at(bytes: &[u8], i: usize, rd: Reading) -> Option<(usize, bool)> {
             Some((j, saw_eol))
         }
         _ => None,
+    }
+}
+
+/// The end of a block comment whose `*` lies right before `i`: after the
+/// `/` that follows it through splices, or `None`. Under clang's reading
+/// (`rd.wide`) the white space of those splices may hold NULs, as clang's
+/// `isEndOfBlockCommentWithEscapedNewLine` reads it (fix round 10, WA-j3);
+/// Kiln's `block_comment` does not take them.
+fn comment_close(bytes: &[u8], mut i: usize, rd: Reading) -> Option<usize> {
+    loop {
+        let n = splice_len_in(bytes, i, rd, rd.wide);
+        if n == 0 {
+            break;
+        }
+        i += n;
+    }
+    (bytes.get(i) == Some(&b'/')).then_some(i + 1)
+}
+
+/// The end of the ud-suffix that may follow a string or character literal
+/// ending at `i`: the identifier there, read through splices, or `i` when
+/// none starts there. For clang, in C++11 and later, it is one token with
+/// the literal ([lex.ext]; fix round 10, WA-j1); in C, or where clang takes
+/// it for a macro, it is a token of its own, and the wider element only
+/// refuses more.
+fn ud_suffix_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
+    match logical(bytes, i, rd) {
+        Some((c, _)) if c.is_ascii_digit() => i,
+        _ => identifier(bytes, i, rd).0,
     }
 }
 
@@ -1796,12 +1948,17 @@ fn raw_string_end(bytes: &[u8], q: usize) -> Option<usize> {
 
 /// The end of the pp-number starting at `i` (a digit, or `.` before one):
 /// digits, letters, `_`, `.`, `'` before a digit or letter (a digit
-/// separator, not a character literal), and `e`, `E`, `p` or `P` with a
-/// sign.
+/// separator, not a character literal), `e`, `E`, `p` or `P` with a sign,
+/// and universal character names, up to white space ([`other_space`]
+/// included), as clang's `LexNumericConstant` reads them.
 fn pp_number_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
     let mut end = i + 1;
     while let Some((c, next)) = logical(bytes, end, rd) {
-        if matches!(c, b'e' | b'E' | b'p' | b'P')
+        if other_space(bytes, skip_splices(bytes, end, rd), rd) > 0 {
+            break;
+        } else if let Some(after) = ucn_end(bytes, end, rd) {
+            end = after;
+        } else if matches!(c, b'e' | b'E' | b'p' | b'P')
             && let Some((b'+' | b'-', after)) = logical(bytes, next, rd)
         {
             end = after;
@@ -1820,8 +1977,9 @@ fn pp_number_end(bytes: &[u8], i: usize, rd: Reading) -> usize {
 }
 
 /// The index of the first byte of the next token at or after `i` on its
-/// logical line, past `[ \t\f\v]`, splices and block comments; `None` at
-/// a line ending, a line comment or the end.
+/// logical line, past `[ \t\f\v]`, the white space of [`other_space`],
+/// splices and block comments; `None` at a line ending, a line comment or
+/// the end.
 fn next_token(bytes: &[u8], mut i: usize, rd: Reading) -> Option<usize> {
     loop {
         i = skip_splices(bytes, i, rd);
@@ -1835,7 +1993,10 @@ fn next_token(bytes: &[u8], mut i: usize, rd: Reading) -> Option<usize> {
                 Some(_) => return None,
                 None => return Some(i),
             },
-            _ => return Some(i),
+            _ => match other_space(bytes, i, rd) {
+                0 => return Some(i),
+                n => i += n,
+            },
         }
     }
 }
@@ -1913,16 +2074,26 @@ fn directive_end(bytes: &[u8], mut i: usize, rd: Reading) -> usize {
 /// ([`introduces_directive`]); a line splice (`\\` or, with `rd.trigraphs`,
 /// `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n` or `\r`, and with `rd.wide`
 /// `\n\r`: [`splice_len`]) joins lines, and a lone `\r` ends one, as Kiln
-/// and clang read them. Comments, string,
-/// character and raw string literals and pp-numbers (with digit
-/// separators) are read whole, two-byte openers and closers through
-/// splices.
-fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)]) -> Lexed {
+/// and clang read them. White space is `[ \t\f\v]`, a NUL and Unicode
+/// white space ([`other_space`]), and, when `buffer` is set (`bytes` are a
+/// whole file or post-image), a BOM at offset 0, which keeps the line
+/// start and is reported as a token. Comments, string, character and raw
+/// string literals (with their encoding prefixes and ud-suffixes) and
+/// pp-numbers (with digit separators) are read whole, two-byte openers and
+/// closers through splices.
+fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)], buffer: bool) -> Lexed {
     let n = bytes.len();
     let mut directives = Vec::new();
     let mut near = Near { keep, k: 0, out: Vec::new() };
     let mut i = 0usize;
     let mut at_bol = true;
+    if buffer && bytes.starts_with(BOM) {
+        // Skipped by clang and Kiln, the line start kept (fix round 10,
+        // OR-j1). An element of its own: text written before it or inside
+        // it would move it off the start, where clang rejects it.
+        near.emit(Lex::Token, 0, BOM.len());
+        i = BOM.len();
+    }
     while i < n {
         let sl = splice_len(bytes, i, rd);
         if sl > 0 {
@@ -1937,6 +2108,11 @@ fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)]) -> Lexed {
         }
         if matches!(b, b' ' | b'\t' | 0x0b | 0x0c) {
             i += 1;
+            continue;
+        }
+        let w = other_space(bytes, i, rd);
+        if w > 0 {
+            i += w;
             continue;
         }
         if let Some((end, saw_eol)) = comment_at(bytes, i, rd) {
@@ -1954,11 +2130,21 @@ fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)]) -> Lexed {
         at_bol = false;
         if ident_start(b) || ucn_end(bytes, i, rd).is_some() {
             let (end, word, len) = identifier(bytes, i, rd);
-            let raw_prefix = matches!(&word[..len.min(8)], b"R" | b"uR" | b"UR" | b"LR" | b"u8R");
-            if raw_prefix
-                && let Some((b'"', after)) = logical(bytes, end, rd)
-                && let Some(lit_end) = raw_string_end(bytes, after - 1)
-            {
+            let word = &word[..len.min(8)];
+            // A raw string literal, and a string or character literal
+            // after an encoding prefix, are one literal with the prefix
+            // and any ud-suffix (fix round 10, WA-j1).
+            let lit_end = match logical(bytes, end, rd) {
+                Some((b'"', after)) if matches!(word, b"R" | b"uR" | b"UR" | b"LR" | b"u8R") => {
+                    raw_string_end(bytes, after - 1)
+                }
+                Some((b'"' | b'\'', after)) if matches!(word, b"L" | b"u" | b"U" | b"u8") => {
+                    Some(quoted_end(bytes, after - 1, rd))
+                }
+                _ => None,
+            };
+            if let Some(lit_end) = lit_end {
+                let lit_end = ud_suffix_end(bytes, lit_end, rd);
                 near.emit(Lex::Literal, i, lit_end);
                 i = lit_end;
                 continue;
@@ -1976,7 +2162,7 @@ fn scan(bytes: &[u8], rd: Reading, keep: &[(u64, u64)]) -> Lexed {
             continue;
         }
         if b == b'"' || b == b'\'' {
-            let end = quoted_end(bytes, i, rd);
+            let end = ud_suffix_end(bytes, quoted_end(bytes, i, rd), rd);
             near.emit(Lex::Literal, i, end);
             i = end;
             continue;
@@ -2177,7 +2363,7 @@ mod tests {
     #[test]
     fn wide_reading_pairs_lf_cr_after_a_splice() {
         let tokens = |b: &[u8], rd: Reading| -> Vec<Vec<u8>> {
-            let lexed = scan(b, rd, &[(0, b.len() as u64)]);
+            let lexed = scan(b, rd, &[(0, b.len() as u64)], true);
             lexed.near.iter().map(|&(lo, hi, _)| b[lo as usize..hi as usize].to_vec()).collect()
         };
         for (s, trigraphs) in [("\\", false), ("\\", true), ("\\ \t", false), ("??/", true)] {

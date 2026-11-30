@@ -1,0 +1,31 @@
+# WP-191 fix round 5: every unit of side A is refused for Kiln K6 or
+# K-e1 (`walk::refuse_k6_tu`); see `t.cpp`.
+indeterminate <order>
+indeterminate C
+indeterminate C::operator X<old::X>() const
+indeterminate H
+indeterminate H::H<T>(W<type-parameter-0-0>)
+indeterminate H::H<T>(type-parameter-0-0)
+indeterminate Pk
+indeterminate Pk::t
+indeterminate Pk<true>
+indeterminate Pk<true>::t
+indeterminate Un
+indeterminate Un::type
+indeterminate Un<W<type-parameter-0-0>>
+indeterminate Un<W<type-parameter-0-0>>::type
+indeterminate W
+indeterminate W::t
+indeterminate old
+indeterminate old::X
+indeterminate old::operator==<old::X>(const old::X &, const old::X &)
+indeterminate old::operator==<old::X>(const old::X &, const old::X &)::<definition>
+indeterminate operator==<old::X, old::X>(const old::X &, const old::X &)
+indeterminate tag
+indeterminate tag<H<W<type-parameter-0-0>>>
+indeterminate tag<H<W<type-parameter-0-0>>>::<value>
+indeterminate template <class, class> bool operator==(const type-parameter-0-0 &, const type-parameter-0-1 &)
+indeterminate template <class> C::operator type-parameter-0-0() const
+indeterminate template <class> bool old::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)
+indeterminate vc
+indeterminate vc::<operands>
