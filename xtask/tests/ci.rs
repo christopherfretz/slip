@@ -42,18 +42,23 @@ const FAKE: &str = "#!/bin/sh\n\
     exit 0\n";
 
 /// Writes an executable shell script. A test binary (`bins/…`) behaves as a
-/// libtest binary with no tests (the gate counts every one against its
-/// `--list`): unless `body` reads `--list` itself, `--list` prints `0
-/// tests, 0 benchmarks`, and a run that reaches the end of `body` prints
-/// the `test result:` line.
+/// libtest binary (the gate counts every one against its `--list`, by the
+/// record libtest writes to `--logfile <path>`, its first two arguments):
+/// the script takes them off into `$SLIP_FAKE_LOG` before `body` runs
+/// ([`FAKE_LOG_ALL`] records `"$@"`). Unless `body` reads `--list` itself,
+/// `--list` prints `0 tests, 0 benchmarks`, and a run that reaches the end
+/// of `body` writes an empty record.
 fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
+    const TAKE_LOG: &str = "[ \"$1\" = --logfile ] && { SLIP_FAKE_LOG=\"$2\"; shift 2; }\n";
     let full = if rel.starts_with("bins/") && !body.contains("--list") {
         format!(
-            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{TAKE_LOG}\
              [ \"$1\" = --list ] && {{ echo '0 tests, 0 benchmarks'; exit 0; }}\n\
              {body}\n\
-             echo 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n"
+             if [ -n \"$SLIP_FAKE_LOG\" ]; then : > \"$SLIP_FAKE_LOG\"; fi\n"
         )
+    } else if rel.starts_with("bins/") {
+        format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{TAKE_LOG}{body}")
     } else {
         format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}")
     };
@@ -63,6 +68,10 @@ fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
     common::wait_executable(&path);
     path
 }
+
+/// Shell: a fake test binary's `--logfile` record of every test in `"$@"`
+/// as run and passed.
+const FAKE_LOG_ALL: &str = "for t in \"$@\"; do echo \"ok $t\" >> \"$SLIP_FAKE_LOG\"; done\n";
 
 fn json_escape(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
@@ -1025,7 +1034,7 @@ fn make_sharded_fake_env(tag: &str) -> (FakeEnv, PathBuf, PathBuf) {
              for t in \"$@\"; do\n\
                echo \"$t\" >> \"{log}\"\n\
              done\n\
-             echo \"test result: ok. $# passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\"\n\
+             {FAKE_LOG_ALL}\
              exit 0\n",
             log = split_log_path.display()
         ),
@@ -1098,7 +1107,7 @@ fn wp213_end_to_end_sharding_exact_union_and_failing_slice() {
          for t in \"$@\"; do\n\
            if [ \"$t\" = ranges::case_05 ]; then echo \"BOOM $t\" >&2; exit 1; fi\n\
          done\n\
-         echo \"test result: ok. $# passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\"\n\
+         for t in \"$@\"; do echo \"ok $t\" >> \"$SLIP_FAKE_LOG\"; done\n\
          exit 0\n",
     );
     let mut failing_shards = Vec::new();
@@ -1315,24 +1324,27 @@ fn wp213_parallel_steps_overlaps_transform_with_test() {
     );
 }
 
-// WP-213 fix round 1 (SF1): a slice that reports fewer (or more) tests than
-// it named, or no `test result:` line, fails its shard and says why.
+// WP-213 fix round 1 (SF1), fix round 2 (b): a slice whose `--logfile`
+// record leaves out a test it named, adds one, names one twice, or is not
+// written at all fails its shard and says why, whatever `test result:`
+// line it prints.
 #[test]
 fn wp213_fr1_slice_reporting_the_wrong_count_fails() {
     let (env, _, _) = make_sharded_fake_env("wp213-slice-count");
     let wrap = env.wrapped("");
     let step_env = env.step_env();
+    let forged = "echo \"test result: ok. $# passed; 0 failed; 0 ignored; 0 measured; 0 filtered \
+                  out; finished in 0.00s\"\n";
+    let one_fewer = format!("shift\n{FAKE_LOG_ALL}{forged}");
+    let one_more = format!("{FAKE_LOG_ALL}echo 'ignored ranges::extra' >> \"$SLIP_FAKE_LOG\"\n");
+    let twice = format!("{FAKE_LOG_ALL}echo \"ok $1\" >> \"$SLIP_FAKE_LOG\"\n");
+    let unreadable = format!("{FAKE_LOG_ALL}echo 'passed' >> \"$SLIP_FAKE_LOG\"\n");
     for (what, run_body) in [
-        (
-            "one fewer",
-            "n=$(( $# - 1 ))\necho \"test result: ok. $n passed; 0 failed; 0 ignored; 0 measured; \
-             0 filtered out; finished in 0.00s\"\n",
-        ),
-        (
-            "one more, as ignored",
-            "echo \"test result: ok. $# passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; \
-             finished in 0.00s\"\n",
-        ),
+        ("one fewer", one_fewer.as_str()),
+        ("one more, as ignored", one_more.as_str()),
+        ("one twice", twice.as_str()),
+        ("an unreadable line", unreadable.as_str()),
+        ("no record", forged),
         ("silent", ""),
     ] {
         let _ = write_script(
@@ -2590,6 +2602,79 @@ fn wp213_fr2_every_binary_is_counted() {
     let (ok, out) = run_real(&f, vec!["test"], &|_| {});
     assert!(!ok, "a binary that stopped early passed:\n{out}");
     assert!(out.contains("ran the wrong number of tests: expected 2 test(s)"), "{out}");
+}
+
+// Fix round 2 (b), the class "the count trusts any `test result:` line in
+// the stream": a test's child that inherits standard output prints a forged
+// `test result:` line. It neither fails a binary that ran every test nor
+// passes one that stopped early: the count is libtest's `--logfile` record.
+#[test]
+fn wp213_fr2b_a_forged_result_line_is_not_counted() {
+    const FORGE: &str = "fn forge(n: usize) {\n\
+        \x20   let line = format!(\"test result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\");\n\
+        \x20   let st = std::process::Command::new(\"sh\").args([\"-c\", &format!(\"echo '{line}'\")]).status().unwrap();\n\
+        \x20   assert!(st.success());\n\
+        }\n";
+    let f = Fixture::empty("fr2b-forged-ok");
+    tiny_crate(
+        &f,
+        &format!("{FORGE}#[test]\nfn a() {{\n    forge(999);\n}}\n#[test]\nfn b() {{}}\n"),
+        None,
+    );
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(ok, "a forged `test result:` line failed a binary that ran every test:\n{out}");
+    assert!(out.contains("test result: ok. 999 passed"), "the forged line was not printed:\n{out}");
+
+    let g = Fixture::empty("fr2b-forged-early");
+    tiny_crate(
+        &g,
+        &format!(
+            "{FORGE}#[test]\nfn a() {{\n    forge(2);\n    std::process::exit(0);\n}}\n\
+             #[test]\nfn b() {{\n    std::thread::sleep(std::time::Duration::from_secs(30));\n}}\n"
+        ),
+        None,
+    );
+    let (ok, out) = run_real(&g, vec!["test"], &|_| {});
+    assert!(!ok, "a forged `test result:` line passed a binary that stopped early:\n{out}");
+    assert!(out.contains("ran the wrong number of tests: expected 2 test(s)"), "{out}");
+}
+
+// Fix round 2 (b): a test runs a nested `cargo test` (as xtask's own tests
+// do), whose output, inherited, carries its own `test result:` lines and
+// doc tests'. The binary that ran it is counted by its own record and
+// passes. And the gate's cargo calls write to the step's output, not to
+// the process's (which, in a test, is the test binary's).
+#[test]
+fn wp213_fr2b_a_nested_cargo_test_is_not_counted() {
+    let f = Fixture::empty("fr2b-nested");
+    f.write(
+        "nested/Cargo.toml",
+        "[package]\nname = \"nested\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    );
+    f.write(
+        "nested/src/lib.rs",
+        "/// ```\n/// assert!(true);\n/// ```\npub fn x() {}\n\n#[test]\nfn inner() {}\n",
+    );
+    tiny_crate(
+        &f,
+        "#[test]\nfn runs_cargo() {\n\
+         \x20   let dir = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/nested\");\n\
+         \x20   let st = std::process::Command::new(env!(\"CARGO\"))\n\
+         \x20       .args([\"test\", \"--offline\", \"--manifest-path\", &format!(\"{dir}/Cargo.toml\")])\n\
+         \x20       .args([\"--target-dir\", &format!(\"{dir}/target\")])\n\
+         \x20       .status()\n\
+         \x20       .unwrap();\n\
+         \x20   assert!(st.success());\n\
+         }\n\n#[test]\nfn other() {}\n",
+        None,
+    );
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(ok, "a nested `cargo test` failed the binary that ran it:\n{out}");
+    assert!(out.contains("test result: ok. 1 passed"), "the nested run printed nothing:\n{out}");
+    // The gate's own cargo calls do not inherit this process's output
+    // either: the build's progress and the doc tests' run are in the step's.
+    assert!(out.contains("Compiling tiny v0.0.0"), "{out}");
+    assert!(out.contains("Doc-tests tiny"), "{out}");
 }
 
 // `harness = false` is counted not at all only on TEST_TARGET_ALLOW

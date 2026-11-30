@@ -687,8 +687,9 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
 /// Where the output of a step's cargo children goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Children {
-    /// The inherited stdout and stderr, live.
-    Inherit,
+    /// Written to the step's writer as it comes (never inherited: a
+    /// child's output reaches only the writer).
+    Live,
     /// Captured and written to the step's writer when the child ends, so it
     /// stands under the step's own header (the buffered lane of
     /// `--parallel-steps`).
@@ -754,7 +755,7 @@ fn run_steps_sequential(
 ) -> Vec<&'static str> {
     let mut failed = Vec::new();
     for &name in &opts.steps {
-        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Live, out);
         if !ok {
             failed.push(name);
             if !opts.keep_going {
@@ -783,7 +784,7 @@ fn run_steps_parallel(
         if !matches!(name, "lint" | "fmt" | "clippy") {
             continue;
         }
-        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Live, out);
         if !ok {
             failed_set.insert(name);
             if !opts.keep_going {
@@ -808,7 +809,7 @@ fn run_steps_parallel(
     if lane_a.is_empty() || lane_b.is_empty() {
         for name in lane_a.into_iter().chain(lane_b) {
             let ok =
-                run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
+                run_single_step_logged(name, opts, root, cargo, env, pins, Children::Live, out);
             if !ok {
                 failed_set.insert(name);
                 if !opts.keep_going {
@@ -826,7 +827,7 @@ fn run_steps_parallel(
     }
 
     for name in post {
-        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Live, out);
         if !ok {
             failed_set.insert(name);
             if !opts.keep_going {
@@ -893,7 +894,7 @@ fn run_overlapped_lanes(
                 break;
             }
             let ok =
-                run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
+                run_single_step_logged(name, opts, root, cargo, env, pins, Children::Live, out);
             if !ok {
                 fail_a.push(name);
                 any_failed.store(true, Ordering::Release);
@@ -1589,7 +1590,7 @@ fn xtask_run(
         .collect();
     let what = format!("{} {}", program.to_string_lossy(), shown.join(" "));
     match children {
-        Children::Inherit => command_ok(&cmd, &what, out),
+        Children::Live => command_ok(&cmd, &what, out),
         Children::Capture => command_captured(&cmd, &what, out),
     }
 }
@@ -1597,6 +1598,16 @@ fn xtask_run(
 /// Runs `cmd` with the child's stdout and stderr captured together (one
 /// pipe, so their order is kept) and written to `out` when it ends.
 fn command_captured(cmd: &Command, what: &str, out: &mut dyn Write) -> bool {
+    command_piped(cmd, what, false, out)
+}
+
+/// Runs `cmd` with its stdout and stderr on one pipe (so their order is
+/// kept) whose bytes go to `out`: as they come when `live`, else when the
+/// child ends. The child inherits nothing: what it prints reaches only
+/// `out`, never this process's own standard output, which a test binary
+/// shares with the gate that runs it.
+fn command_piped(cmd: &Command, what: &str, live: bool, out: &mut dyn Write) -> bool {
+    let _ = out.flush();
     let pipe = std::io::pipe().and_then(|(r, w)| {
         let w2 = w.try_clone()?;
         Ok((r, w, w2))
@@ -1617,9 +1628,25 @@ fn command_captured(cmd: &Command, what: &str, out: &mut dyn Write) -> bool {
         }
     };
     let mut captured = Vec::new();
-    let read = reader.read_to_end(&mut captured);
+    let mut buf = [0u8; 8192];
+    let read = loop {
+        match reader.read(&mut buf) {
+            Ok(0) => break Ok(()),
+            Ok(n) if live => {
+                let _ = out.write_all(&buf[..n]);
+                let _ = out.flush();
+                captured.clear();
+                captured.push(buf[n - 1]);
+            }
+            Ok(n) => captured.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => break Err(e),
+        }
+    };
     let status = child.wait();
-    let _ = out.write_all(&captured);
+    if !live {
+        let _ = out.write_all(&captured);
+    }
     if !captured.is_empty() && !captured.ends_with(b"\n") {
         let _ = writeln!(out);
     }
@@ -1641,35 +1668,20 @@ fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> b
     command_ok(&cargo_command(cargo, root, args), &what, out)
 }
 
-/// Runs `cmd` with inherited stdin, stdout and stderr; `what` names it in
-/// messages.
+/// Runs `cmd` with its output streamed to `out` as it comes
+/// ([`command_piped`]); `what` names it in messages.
 fn command_ok(cmd: &Command, what: &str, out: &mut dyn Write) -> bool {
-    let _ = out.flush();
-    let io = Io { stdin: Stdio::inherit(), stdout: Stdio::inherit(), stderr: Stdio::inherit() };
-    let mut child = match Child::spawn(cmd, io, &Limits::default()) {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = writeln!(out, "cannot run `{what}`: {e}");
-            return false;
-        }
-    };
-    match child.wait() {
-        Ok(status) => status.success(),
-        Err(e) => {
-            let _ = writeln!(out, "cannot wait for `{what}`: {e}");
-            false
-        }
-    }
+    command_piped(cmd, what, true, out)
 }
 
-/// Runs `cargo` through [`slip_exec::process::Child`] with inherited stderr
-/// (so compiler progress and rendered diagnostics stream normally) and
-/// captures stdout, returning `Some(stdout)` only on exit status 0 with valid
+/// Runs `cargo` through [`slip_exec::process::Child`] with its stderr
+/// streamed to `out` (so compiler progress and rendered diagnostics show as
+/// they come) and captures stdout, returning `Some(stdout)` only on exit status 0 with valid
 /// UTF-8 and no pipe-read error.
 fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> Option<String> {
     let _ = out.flush();
     let cmd = cargo_command(cargo, root, args);
-    let io = Io { stdin: Stdio::inherit(), stdout: Stdio::piped(), stderr: Stdio::inherit() };
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::piped(), stderr: Stdio::piped() };
     let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
         Ok(c) => c,
         Err(e) => {
@@ -1678,8 +1690,33 @@ fn cargo_stdout(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) 
             return None;
         }
     };
-    let mut buf = Vec::new();
-    let read_err = child.take_stdout().and_then(|mut stdout| stdout.read_to_end(&mut buf).err());
+    // Standard output is read whole on a thread; standard error (compiler
+    // progress, diagnostics) goes to `out` as it comes, never to this
+    // process's own output, which a test binary shares with its gate.
+    let stdout = child.take_stdout();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let err = stdout.and_then(|mut s| s.read_to_end(&mut buf).err());
+        (buf, err)
+    });
+    if let Some(mut stderr) = child.take_stderr() {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match stderr.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let _ = out.write_all(&chunk[..n]);
+                    let _ = out.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+    }
+    let (buf, read_err) = match reader.join() {
+        Ok(r) => r,
+        Err(_) => (Vec::new(), Some(std::io::Error::other("the reader thread panicked"))),
+    };
     if let Some(e) = read_err {
         child.kill(Killed::Signal);
         let _ = child.wait();

@@ -135,9 +135,8 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   shard receiving 0 binaries says so and passes; the step header names the
   shard. A split binary's `--list` must end with exactly one libtest summary
   line (`<n> tests, <m> benchmarks`) whose `<n>` equals the names listed, and
-  list at least one; and each slice run must print exactly one
-  `test result:` line whose passed + failed + ignored equals the slice's
-  size. Otherwise the step fails.
+  list at least one; and each slice run must record exactly the slice's
+  names in its libtest `--logfile` (below). Otherwise the step fails.
 - `--record-durations <file>` writes measured unsplit per-binary durations to
   `<file>` (preserving `[splits]` and existing unmeasured durations); combining
   it with `--shard <i>/<n>` for `n > 1` is a usage error.
@@ -188,9 +187,13 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   <call>: a gate input changed`). Under `SLIP_CI=1` it refuses to start
   (`ci: cannot pin the gate's inputs: …`, then `ci: FAILED (inputs)`) on a
   cargo config outside the root's `.cargo/` or gate files that are not
-  clean. Every libtest binary must report its `--list`'s count on one
-  `test result:` line (the allow-listed `harness = false` targets are not
-  counted); `cargo metadata` must show no member target left out of
+  clean. Every libtest binary runs with `--logfile <scratch file>`, and
+  the record libtest writes there (`ok|failed|ignored <name>` per test)
+  must name each test of its `--list` (or of its slice) once and nothing
+  else; standard output, which the tests' children share, is not read for
+  this (the allow-listed `harness = false` targets are not counted). A
+  child process the gate runs never inherits its standard output: what it
+  prints goes to the step's output; `cargo metadata` must show no member target left out of
   `cargo test` outside `TEST_TARGET_ALLOW`; a build script's
   `cargo:rustc-env` must not set a variable of the gate's own
   (`docs/ci.md`, *Inputs pinned before the build*).

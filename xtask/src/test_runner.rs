@@ -169,23 +169,27 @@ pub struct BinarySpec {
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
     pub env_remove: Vec<OsString>,
-    /// How many tests the binary must report on libtest's one `test
-    /// result:` line (passed + failed + ignored).
+    /// The tests the binary must record in libtest's `--logfile`, each
+    /// once ([`check_logged_tests`]).
     pub expected_tests: ExpectedTests,
 }
 
-/// What a test binary's run is counted against.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a test binary's run is counted against. A counted binary runs with
+/// `--logfile <scratch file>`: libtest itself writes one line per test it
+/// ran there, apart from standard output, which the tests, their children
+/// (a nested `cargo test`) and anything else that inherits it share, and
+/// which can carry any `test result:` line.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpectedTests {
     /// A libtest binary run whole: its `--list` (through the runner),
-    /// taken just before the run. A binary that lists `n` tests and does
-    /// not report `n` once fails: a runner such as `true`, or a test that
-    /// ends the process early with status 0, runs fewer.
+    /// taken just before the run. A binary that lists these tests and does
+    /// not record each of them once fails: a runner such as `true`, or a
+    /// test that ends the process early with status 0, records fewer.
     Listed,
     /// A slice of a split binary (`--exact <names…>`): the names it was
     /// given. libtest exits 0 when `--exact` matches nothing, so a slice
     /// that ran fewer tests than it named fails instead.
-    Exact(usize),
+    Exact(Vec<String>),
     /// Not counted: a `harness = false` target on the allow-list, or a
     /// binary that is not libtest's.
     Uncounted,
@@ -2358,7 +2362,7 @@ pub fn materialize_shard_specs(
                 for name in slice {
                     spec.args.push(OsString::from(name));
                 }
-                spec.expected_tests = ExpectedTests::Exact(slice.len());
+                spec.expected_tests = ExpectedTests::Exact(slice.clone());
                 spec.name = format!("{} [{}/{}]", base.name, part_idx + 1, total_parts);
                 spec.display_path = format!(
                     "{} [part {}/{total_parts}, {} {}]",
@@ -2836,6 +2840,7 @@ fn execute_one(
     runner: Option<&[OsString]>,
     scratch_dir: &Path,
     job_id: usize,
+    logfile: Option<&Path>,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
     let out_path = scratch_dir.join(format!("job-{job_id}.stdout"));
     let err_path = scratch_dir.join(format!("job-{job_id}.stderr"));
@@ -2870,6 +2875,11 @@ fn execute_one(
         }
         _ => Command::new(&spec.executable),
     };
+    // `--logfile` first: libtest reads options anywhere, and a slice's
+    // `--exact <names…>` stays last.
+    if let Some(log) = logfile {
+        cmd.arg("--logfile").arg(log);
+    }
     cmd.args(&spec.args);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
@@ -2894,7 +2904,12 @@ fn execute_one(
 
     let status = child.wait();
     let stdout = std::fs::read(&out_path).unwrap_or_default();
-    let stderr = std::fs::read(&err_path).unwrap_or_default();
+    let mut stderr = std::fs::read(&err_path).unwrap_or_default();
+    if logfile.is_some()
+        && let Some(rest) = stderr.strip_prefix(LOGFILE_DEPRECATED.as_bytes())
+    {
+        stderr = rest.to_vec();
+    }
     let _ = std::fs::remove_file(&out_path);
     let _ = std::fs::remove_file(&err_path);
 
@@ -2908,75 +2923,106 @@ fn execute_one(
     }
 }
 
+/// What libtest prints on standard error, without a newline, when it is
+/// given `--logfile` (deprecated, still honoured): removed from a counted
+/// binary's captured standard error.
+const LOGFILE_DEPRECATED: &str = "warning: `--logfile` is deprecated";
+
 /// [`execute_one`], with the count of [`BinarySpec::expected_tests`]: a
 /// whole libtest binary is listed first, and every counted binary must
-/// report exactly the tests it was expected to run.
+/// record in its `--logfile` exactly the tests it was expected to run.
 fn run_counted(
     spec: &BinarySpec,
     runner: Option<&[OsString]>,
     scratch_dir: &Path,
     job_id: usize,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
-    let expected = match spec.expected_tests {
+    let expected = match &spec.expected_tests {
         ExpectedTests::Uncounted => None,
-        ExpectedTests::Exact(n) => Some(n),
+        ExpectedTests::Exact(names) => Some(names.clone()),
         ExpectedTests::Listed => match list_tests(spec, runner) {
-            Ok(names) => Some(names.len()),
+            Ok(names) => Some(names),
             Err(e) => {
                 let msg = format!("cannot list its tests: {e}");
                 return (Vec::new(), Vec::new(), Some(FailureReason::TestCount(msg)));
             }
         },
     };
-    let (stdout, stderr, mut failure) = execute_one(spec, runner, scratch_dir, job_id);
+    let Some(expected) = expected else {
+        return execute_one(spec, runner, scratch_dir, job_id, None);
+    };
+    // Absolute: the binary may run in another directory (`spec.cwd`).
+    let log = match std::path::absolute(scratch_dir.join(format!("job-{job_id}.testlog"))) {
+        Ok(p) => p,
+        Err(e) => {
+            let msg = format!("cannot name its --logfile: {e}");
+            return (Vec::new(), Vec::new(), Some(FailureReason::TestCount(msg)));
+        }
+    };
+    if let Err(e) = std::fs::remove_file(&log)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        let msg = format!("cannot remove a stale {}: {e}", log.display());
+        return (Vec::new(), Vec::new(), Some(FailureReason::TestCount(msg)));
+    }
+    let (stdout, stderr, mut failure) = execute_one(spec, runner, scratch_dir, job_id, Some(&log));
+    let record = std::fs::read_to_string(&log).ok();
+    let _ = std::fs::remove_file(&log);
     if failure.is_none()
-        && let Some(expected) = expected
-        && let Err(msg) = check_reported_test_count(expected, &stdout)
+        && let Err(msg) = check_logged_tests(&expected, record.as_deref())
     {
         failure = Some(FailureReason::TestCount(msg));
     }
     (stdout, stderr, failure)
 }
 
-/// Checks that libtest's output `stdout` has exactly one `test result:` line
-/// and that its passed + failed + ignored is `expected`.
-pub fn check_reported_test_count(expected: usize, stdout: &[u8]) -> Result<(), String> {
-    let text = String::from_utf8_lossy(stdout);
-    let lines: Vec<&str> =
-        text.lines().filter(|l| l.trim_start().starts_with("test result: ")).collect();
-    let [line] = lines.as_slice() else {
+/// Checks libtest's `--logfile` record `log` (`None`: no file was written)
+/// against the tests `expected` to run: one line `ok <name>`, `failed
+/// <name>` or `ignored <name>` for each, and nothing else. The record is
+/// written by libtest, not by what the tests print, so a `test result:` line
+/// a test or its child prints does not count, and a runner that does not
+/// run the binary, or a test that ends the process early, leaves tests out.
+pub fn check_logged_tests(expected: &[String], log: Option<&str>) -> Result<(), String> {
+    let Some(log) = log else {
         return Err(format!(
-            "expected {expected} test(s) and one `test result:` line, found {} such lines",
-            lines.len()
+            "expected {} test(s), and libtest wrote no --logfile record (the binary did not run, \
+             or it is not libtest's)",
+            expected.len()
         ));
     };
-    let Some(ran) = parse_libtest_result(line) else {
-        return Err(format!("cannot read `{}`", line.trim()));
-    };
-    if ran == expected {
-        Ok(())
-    } else {
-        Err(format!("named {expected} test(s), libtest reported {ran} (`{}`)", line.trim()))
-    }
-}
-
-/// passed + failed + ignored from `test result: <ok|FAILED>. <n> passed; <n>
-/// failed; <n> ignored; …`.
-fn parse_libtest_result(line: &str) -> Option<usize> {
-    let rest = line.trim_start().strip_prefix("test result: ")?;
-    let (_, counts) = rest.split_once(". ")?;
-    let mut fields: BTreeMap<&str, usize> = BTreeMap::new();
-    for part in counts.split("; ") {
-        let mut words = part.split_whitespace();
-        let (Some(n), Some(what)) = (words.next(), words.next()) else { continue };
-        if let Ok(n) = n.parse::<usize>() {
-            fields.insert(what, n);
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (idx, line) in log.lines().enumerate() {
+        let lineno = idx + 1;
+        let Some((outcome, name)) = line.split_once(' ') else {
+            return Err(format!("--logfile line {lineno}: cannot read `{line}`"));
+        };
+        if !matches!(outcome, "ok" | "failed" | "ignored") || name.is_empty() {
+            return Err(format!("--logfile line {lineno}: cannot read `{line}`"));
+        }
+        if !seen.insert(name) {
+            return Err(format!("--logfile line {lineno}: `{name}` recorded twice"));
         }
     }
-    let passed = *fields.get("passed")?;
-    let failed = *fields.get("failed")?;
-    let ignored = *fields.get("ignored")?;
-    Some(passed + failed + ignored)
+    let want: BTreeSet<&str> = expected.iter().map(String::as_str).collect();
+    let missing: Vec<&str> = want.difference(&seen).copied().collect();
+    let extra: Vec<&str> = seen.difference(&want).copied().collect();
+    if missing.is_empty() && extra.is_empty() {
+        return Ok(());
+    }
+    let show = |v: &[&str]| {
+        let shown = v.iter().take(5).map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+        if v.len() > 5 { format!("{shown} and {} more", v.len() - 5) } else { shown }
+    };
+    let mut parts =
+        vec![format!("expected {} test(s), libtest recorded {}", want.len(), seen.len())];
+    if !missing.is_empty() {
+        parts.push(format!("not run: {}", show(&missing)));
+    }
+    if !extra.is_empty() {
+        parts.push(format!("not expected: {}", show(&extra)));
+    }
+    let msg = parts.join("; ");
+    Err(msg)
 }
 
 fn status_failure(status: std::process::ExitStatus, has_runner: bool) -> FailureReason {

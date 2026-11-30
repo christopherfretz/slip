@@ -1983,34 +1983,36 @@ fn wp213_real_list_binary_tests_and_verify_shard_results() {
     assert!(test_runner::verify_shard_results_match_assigned(&dup, &assigned).is_err());
 }
 
-/// WP-213 fix round 1 (SF1): a slice's libtest output must carry exactly one
-/// `test result:` line whose passed + failed + ignored is the slice's size.
+/// WP-213 fix round 1 (SF1), fix round 2 (b): a counted binary's libtest
+/// `--logfile` record must name each expected test once (`ok`, `failed` or
+/// `ignored`) and nothing else; what the binary prints is not read.
 #[test]
-fn wp213_fr1_check_reported_test_count() {
-    let line = |p: usize, f: usize, i: usize| {
-        format!(
-            "test result: ok. {p} passed; {f} failed; {i} ignored; 0 measured; 0 filtered out; \
-             finished in 0.01s\n"
-        )
-    };
-    assert!(test_runner::check_reported_test_count(3, line(3, 0, 0).as_bytes()).is_ok());
-    assert!(test_runner::check_reported_test_count(3, line(1, 1, 1).as_bytes()).is_ok());
-    let with_noise = format!("running 3 tests\ntest a ... ok\n\n{}\n", line(2, 0, 1));
-    assert!(test_runner::check_reported_test_count(3, with_noise.as_bytes()).is_ok());
-    for (expected, out) in [
-        (3, line(2, 0, 0)),
-        (3, line(4, 0, 0)),
-        (1, line(0, 0, 0)),
-        (2, String::new()),
-        (2, "running 2 tests\n".to_owned()),
-        (2, format!("{}{}", line(1, 0, 0), line(1, 0, 0))),
-        (2, "test result: ok. two passed; 0 failed; 0 ignored\n".to_owned()),
+fn wp213_fr2b_check_logged_tests() {
+    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    let abc = names(&["a", "b", "c"]);
+    let ok = |want: &[String], log: &str| test_runner::check_logged_tests(want, Some(log));
+    assert!(ok(&abc, "ok a\nignored c\nok b\n").is_ok());
+    assert!(ok(&abc, "failed b\nok c\nok a").is_ok());
+    assert!(ok(&[], "").is_ok());
+    assert!(ok(&names(&["m::t one"]), "ok m::t one\n").is_ok());
+    for (want, log) in [
+        (&abc, "ok a\nok b\n"),
+        (&abc, "ok a\nok b\nok c\nok d\n"),
+        (&abc, "ok a\nok b\nok b\nok c\n"),
+        (&abc, "ok a\nok b\npassed c\n"),
+        (&abc, "ok a\nok b\nok\n"),
+        (&abc, "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"),
+        (&abc, ""),
     ] {
-        assert!(
-            test_runner::check_reported_test_count(expected, out.as_bytes()).is_err(),
-            "expected {expected} must reject `{out}`"
-        );
+        assert!(ok(want, log).is_err(), "{want:?} must reject `{log}`");
     }
+    let none = test_runner::check_logged_tests(&abc, None).unwrap_err();
+    assert!(none.contains("expected 3 test(s), and libtest wrote no --logfile record"), "{none}");
+    let short = ok(&abc, "ok a\nok z\n").unwrap_err();
+    assert_eq!(
+        short,
+        "expected 3 test(s), libtest recorded 2; not run: `b`, `c`; not expected: `z`"
+    );
 }
 
 /// WP-213 fix round 2 (N-B6): where `.cargo/` holds both `config` and
