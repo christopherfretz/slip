@@ -1,0 +1,127 @@
+llvm/Config/abi-breaking.h	2044	2048	L		acme
+llvm/ADT/ADL.h	490	494	L		acme
+llvm/ADT/Any.h	887	891	L		acme
+llvm/ADT/DenseMap.h	1054	1058	L		acme
+llvm/ADT/DenseMap.h	1777	1781	L		acme
+llvm/ADT/DenseMap.h	27213	27217	L		acme
+llvm/ADT/DenseMap.h	31549	31553	L		acme
+llvm/ADT/DenseMap.h	32615	32619	L		acme
+llvm/ADT/DenseMapInfo.h	717	721	L		acme
+llvm/ADT/EpochTracker.h	789	793	L		acme
+llvm/ADT/STLForwardCompat.h	791	795	L		acme
+llvm/ADT/STLForwardCompat.h	1238	1242	L		acme
+llvm/ADT/STLFunctionalExtras.h	759	763	L		acme
+llvm/ADT/SmallString.h	673	677	L		acme
+llvm/ADT/SmallVector.h	940	944	L		acme
+llvm/ADT/SmallVector.h	47066	47070	L		acme
+llvm/ADT/SmallVector.h	47147	47151	L		acme
+llvm/ADT/SmallVector.h	47330	47334	L		acme
+llvm/ADT/SmallVector.h	47361	47365	L		acme
+llvm/ADT/SmallVector.h	47530	47534	L		acme
+llvm/ADT/SmallVector.h	47560	47564	L		acme
+llvm/ADT/StringRef.h	768	772	L		acme
+llvm/ADT/bit.h	2091	2095	L		acme
+llvm/ADT/bit.h	4312	4316	L		acme
+llvm/ADT/bit.h	4360	4364	L		acme
+llvm/ADT/bit.h	6471	6475	L		acme
+llvm/ADT/bit.h	8160	8164	L		acme
+llvm/ADT/bit.h	8641	8645	L		acme
+llvm/ADT/bit.h	9092	9096	L		acme
+llvm/ADT/bit.h	9463	9467	L		acme
+llvm/ADT/bit.h	9844	9848	L		acme
+llvm/ADT/bit.h	10344	10348	L		acme
+llvm/ADT/bit.h	12013	12017	L		acme
+llvm/ADT/bit.h	12259	12263	L		acme
+llvm/ADT/iterator_range.h	970	974	L		acme
+llvm/ADT/iterator_range.h	1866	1870	L		acme
+llvm/ADT/iterator_range.h	2463	2467	L		acme
+llvm/Support/AlignOf.h	608	612	L		acme
+llvm/Support/ErrorHandling.h	722	726	L		acme
+llvm/Support/ErrorHandling.h	6608	6612	L		acme
+llvm/Support/ErrorHandling.h	6738	6742	L		acme
+llvm/Support/MathExtras.h	784	788	L		acme
+llvm/Support/MathExtras.h	11880	11884	L		acme
+llvm/Support/MathExtras.h	12040	12044	L		acme
+llvm/Support/MathExtras.h	12571	12575	L		acme
+llvm/Support/MathExtras.h	12609	12613	L		acme
+llvm/Support/MathExtras.h	13102	13106	L		acme
+llvm/Support/MathExtras.h	13140	13144	L		acme
+llvm/Support/MathExtras.h	13330	13334	L		acme
+llvm/Support/MathExtras.h	13741	13745	L		acme
+llvm/Support/MathExtras.h	13929	13933	L		acme
+llvm/Support/MathExtras.h	14195	14199	L		acme
+llvm/Support/MathExtras.h	14391	14395	L		acme
+llvm/Support/MemAlloc.h	840	844	L		acme
+llvm/Support/PointerLikeTypeTraits.h	789	793	L		acme
+llvm/Support/ReverseIteration.h	178	182	L		acme
+llvm/Support/raw_os_ostream.h	649	653	L		acme
+llvm/Support/raw_ostream.h	870	874	L		acme
+llvm/Support/type_traits.h	692	696	L		acme
+gtest/internal/custom/gtest-printers.h	2430	2434	L		acme
+gtest/internal/custom/gtest-printers.h	2457	2461	L		acme
+gtest/internal/custom/raw-ostream.h	2463	2467	L		acme
+gtest/internal/custom/raw-ostream.h	2903	2907	L		acme
+gtest/internal/custom/raw-ostream.h	3324	3328	L		acme
+AnyTest.cpp	438	442	L		acme
+AnyTest.cpp	584	588	L		acme
+AnyTest.cpp	599	603	L		acme
+AnyTest.cpp	617	621	L		acme
+AnyTest.cpp	635	639	L		acme
+AnyTest.cpp	659	663	L		acme
+AnyTest.cpp	759	773	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	876	890	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	917	931	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	990	1004	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1115	1129	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1165	1179	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1279	1293	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1323	1337	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1442	1446	L		acme
+AnyTest.cpp	1532	1546	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1572	1586	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1694	1698	L		acme
+AnyTest.cpp	1796	1810	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	1837	1851	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2027	2041	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2067	2081	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2269	2283	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2310	2324	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2370	2374	L		acme
+AnyTest.cpp	2385	2389	L		acme
+AnyTest.cpp	2403	2407	L		acme
+AnyTest.cpp	2421	2425	L		acme
+AnyTest.cpp	2445	2449	L		acme
+AnyTest.cpp	2550	2564	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2590	2604	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2640	2654	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2698	2712	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2750	2764	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2793	2807	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2822	2826	L		acme
+AnyTest.cpp	2853	2867	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2893	2907	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	2921	2925	L		acme
+AnyTest.cpp	2963	2977	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3003	3017	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3053	3067	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3093	3107	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3154	3168	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3194	3208	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3335	3349	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3548	3562	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3585	3589	L		acme
+AnyTest.cpp	3637	3651	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	3803	3807	L		acme
+AnyTest.cpp	3850	3864	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	4262	4266	L		acme
+AnyTest.cpp	4466	4470	L		acme
+AnyTest.cpp	4635	4639	L		acme
+AnyTest.cpp	4761	4765	L		acme
+AnyTest.cpp	4776	4780	L		acme
+AnyTest.cpp	4794	4798	L		acme
+AnyTest.cpp	4818	4822	L		acme
+AnyTest.cpp	4897	4911	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	4942	4956	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	4988	5002	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	5035	5049	S	llvm::any_cast	acme::any_cast
+AnyTest.cpp	5088	5102	S	llvm::any_cast	acme::any_cast

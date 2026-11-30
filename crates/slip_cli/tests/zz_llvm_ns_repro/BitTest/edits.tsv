@@ -1,0 +1,272 @@
+llvm/Config/abi-breaking.h	2044	2048	L		acme
+llvm/ADT/ADL.h	490	494	L		acme
+llvm/ADT/DenseMap.h	1054	1058	L		acme
+llvm/ADT/DenseMap.h	1777	1781	L		acme
+llvm/ADT/DenseMap.h	27213	27217	L		acme
+llvm/ADT/DenseMap.h	31549	31553	L		acme
+llvm/ADT/DenseMap.h	32615	32619	L		acme
+llvm/ADT/DenseMapInfo.h	717	721	L		acme
+llvm/ADT/EpochTracker.h	789	793	L		acme
+llvm/ADT/STLForwardCompat.h	791	795	L		acme
+llvm/ADT/STLForwardCompat.h	1238	1242	L		acme
+llvm/ADT/STLFunctionalExtras.h	759	763	L		acme
+llvm/ADT/SmallString.h	673	677	L		acme
+llvm/ADT/SmallVector.h	940	944	L		acme
+llvm/ADT/SmallVector.h	47066	47070	L		acme
+llvm/ADT/SmallVector.h	47147	47151	L		acme
+llvm/ADT/SmallVector.h	47330	47334	L		acme
+llvm/ADT/SmallVector.h	47361	47365	L		acme
+llvm/ADT/SmallVector.h	47530	47534	L		acme
+llvm/ADT/SmallVector.h	47560	47564	L		acme
+llvm/ADT/StringRef.h	768	772	L		acme
+llvm/ADT/bit.h	2091	2095	L		acme
+llvm/ADT/bit.h	4312	4316	L		acme
+llvm/ADT/bit.h	4360	4364	L		acme
+llvm/ADT/bit.h	6471	6475	L		acme
+llvm/ADT/bit.h	8160	8164	L		acme
+llvm/ADT/bit.h	8641	8645	L		acme
+llvm/ADT/bit.h	9092	9096	L		acme
+llvm/ADT/bit.h	9463	9467	L		acme
+llvm/ADT/bit.h	9844	9848	L		acme
+llvm/ADT/bit.h	10344	10348	L		acme
+llvm/ADT/bit.h	12013	12017	L		acme
+llvm/ADT/bit.h	12259	12263	L		acme
+llvm/ADT/iterator_range.h	970	974	L		acme
+llvm/ADT/iterator_range.h	1866	1870	L		acme
+llvm/ADT/iterator_range.h	2463	2467	L		acme
+llvm/Support/AlignOf.h	608	612	L		acme
+llvm/Support/ErrorHandling.h	722	726	L		acme
+llvm/Support/ErrorHandling.h	6608	6612	L		acme
+llvm/Support/ErrorHandling.h	6738	6742	L		acme
+llvm/Support/MathExtras.h	784	788	L		acme
+llvm/Support/MathExtras.h	11880	11884	L		acme
+llvm/Support/MathExtras.h	12040	12044	L		acme
+llvm/Support/MathExtras.h	12571	12575	L		acme
+llvm/Support/MathExtras.h	12609	12613	L		acme
+llvm/Support/MathExtras.h	13102	13106	L		acme
+llvm/Support/MathExtras.h	13140	13144	L		acme
+llvm/Support/MathExtras.h	13330	13334	L		acme
+llvm/Support/MathExtras.h	13741	13745	L		acme
+llvm/Support/MathExtras.h	13929	13933	L		acme
+llvm/Support/MathExtras.h	14195	14199	L		acme
+llvm/Support/MathExtras.h	14391	14395	L		acme
+llvm/Support/MemAlloc.h	840	844	L		acme
+llvm/Support/PointerLikeTypeTraits.h	789	793	L		acme
+llvm/Support/ReverseIteration.h	178	182	L		acme
+llvm/Support/raw_os_ostream.h	649	653	L		acme
+llvm/Support/raw_ostream.h	870	874	L		acme
+llvm/Support/type_traits.h	692	696	L		acme
+gtest/internal/custom/gtest-printers.h	2430	2434	L		acme
+gtest/internal/custom/gtest-printers.h	2457	2461	L		acme
+gtest/internal/custom/raw-ostream.h	2463	2467	L		acme
+gtest/internal/custom/raw-ostream.h	2903	2907	L		acme
+gtest/internal/custom/raw-ostream.h	3324	3328	L		acme
+BitTest.cpp	456	460	L		acme
+BitTest.cpp	555	569	S	llvm::bit_cast	acme::bit_cast
+BitTest.cpp	653	667	S	llvm::bit_cast	acme::bit_cast
+BitTest.cpp	785	799	S	llvm::bit_cast	acme::bit_cast
+BitTest.cpp	807	821	S	llvm::bit_cast	acme::bit_cast
+BitTest.cpp	947	961	S	llvm::bit_cast	acme::bit_cast
+BitTest.cpp	970	984	S	llvm::bit_cast	acme::bit_cast
+BitTest.cpp	1460	1474	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1475	1489	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1602	1616	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1617	1631	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1745	1759	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1760	1774	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1888	1902	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	1903	1917	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2298	2312	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2313	2327	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2435	2449	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2450	2464	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2573	2587	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2588	2602	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2711	2725	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2726	2740	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2880	2894	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	2895	2909	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3009	3023	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3024	3038	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3139	3153	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3154	3168	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3269	3283	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3284	3298	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3513	3527	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3575	3589	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3644	3658	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3740	3754	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3836	3850	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3896	3910	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	3963	3977	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	4056	4070	S	llvm::byteswap	acme::byteswap
+BitTest.cpp	4152	4172	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4194	4214	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4239	4259	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4282	4302	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4327	4347	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4368	4388	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4451	4471	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4564	4584	S	llvm::has_single_bit	acme::has_single_bit
+BitTest.cpp	4666	4681	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4712	4727	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4759	4774	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4806	4821	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4854	4869	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4900	4915	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4947	4962	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	4994	5009	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5042	5057	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5088	5103	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5135	5150	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5182	5197	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5230	5245	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5276	5291	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5323	5338	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5370	5385	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5418	5433	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5464	5479	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5511	5526	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5558	5573	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5609	5624	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5663	5678	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5724	5739	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5812	5827	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5883	5898	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5937	5952	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	5998	6013	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	6086	6101	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	6157	6172	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	6211	6226	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	6272	6287	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	6360	6375	S	llvm::bit_floor	acme::bit_floor
+BitTest.cpp	6455	6469	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6500	6514	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6546	6560	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6592	6606	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6639	6653	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6684	6698	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6730	6744	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6776	6790	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6823	6837	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6868	6882	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6914	6928	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	6960	6974	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7007	7021	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7052	7066	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7098	7112	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7144	7158	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7191	7205	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7236	7250	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7282	7296	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7328	7342	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7444	7458	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7497	7511	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7557	7571	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7644	7658	S	llvm::bit_ceil	acme::bit_ceil
+BitTest.cpp	7738	7753	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	7783	7798	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	7829	7844	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	7875	7890	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	7922	7937	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	7967	7982	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8013	8028	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8059	8074	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8106	8121	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8151	8166	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8197	8212	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8243	8258	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8290	8305	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8335	8350	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8381	8396	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8427	8442	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8474	8489	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8519	8534	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8565	8580	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8611	8626	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8658	8673	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8707	8722	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8759	8774	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8816	8831	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8883	8898	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8932	8947	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	8984	8999	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	9041	9056	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	9108	9123	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	9157	9172	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	9209	9224	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	9266	9281	S	llvm::bit_width	acme::bit_width
+BitTest.cpp	9441	9458	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9481	9498	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9522	9539	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9563	9580	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9690	9707	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9731	9748	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9773	9790	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9815	9832	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9857	9874	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	9905	9922	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	10004	10021	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	10053	10070	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	10111	10128	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	10209	10226	S	llvm::countl_zero	acme::countl_zero
+BitTest.cpp	10368	10385	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10408	10425	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10449	10466	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10490	10507	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10617	10634	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10657	10674	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10698	10715	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10739	10756	S	llvm::countr_zero	acme::countr_zero
+BitTest.cpp	10898	10914	S	llvm::countl_one	acme::countl_one
+BitTest.cpp	11047	11063	S	llvm::countl_one	acme::countl_one
+BitTest.cpp	11209	11225	S	llvm::countl_one	acme::countl_one
+BitTest.cpp	11445	11461	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11490	11506	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11536	11552	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11582	11598	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11706	11722	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11744	11760	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11783	11799	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11822	11838	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11944	11960	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	11982	11998	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	12021	12037	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	12060	12076	S	llvm::countr_one	acme::countr_one
+BitTest.cpp	12128	12142	S	llvm::popcount	acme::popcount
+BitTest.cpp	12164	12178	S	llvm::popcount	acme::popcount
+BitTest.cpp	12204	12218	S	llvm::popcount	acme::popcount
+BitTest.cpp	12242	12256	S	llvm::popcount	acme::popcount
+BitTest.cpp	12316	12330	S	llvm::popcount	acme::popcount
+BitTest.cpp	12386	12396	S	llvm::rotl	acme::rotl
+BitTest.cpp	12436	12446	S	llvm::rotl	acme::rotl
+BitTest.cpp	12486	12496	S	llvm::rotl	acme::rotl
+BitTest.cpp	12536	12546	S	llvm::rotl	acme::rotl
+BitTest.cpp	12590	12600	S	llvm::rotl	acme::rotl
+BitTest.cpp	12645	12655	S	llvm::rotl	acme::rotl
+BitTest.cpp	12700	12710	S	llvm::rotl	acme::rotl
+BitTest.cpp	12756	12766	S	llvm::rotl	acme::rotl
+BitTest.cpp	12818	12828	S	llvm::rotl	acme::rotl
+BitTest.cpp	12881	12891	S	llvm::rotl	acme::rotl
+BitTest.cpp	12945	12955	S	llvm::rotl	acme::rotl
+BitTest.cpp	13009	13019	S	llvm::rotl	acme::rotl
+BitTest.cpp	13085	13095	S	llvm::rotl	acme::rotl
+BitTest.cpp	13169	13179	S	llvm::rotl	acme::rotl
+BitTest.cpp	13254	13264	S	llvm::rotl	acme::rotl
+BitTest.cpp	13339	13349	S	llvm::rotl	acme::rotl
+BitTest.cpp	13434	13444	S	llvm::rotr	acme::rotr
+BitTest.cpp	13484	13494	S	llvm::rotr	acme::rotr
+BitTest.cpp	13534	13544	S	llvm::rotr	acme::rotr
+BitTest.cpp	13584	13594	S	llvm::rotr	acme::rotr
+BitTest.cpp	13638	13648	S	llvm::rotr	acme::rotr
+BitTest.cpp	13693	13703	S	llvm::rotr	acme::rotr
+BitTest.cpp	13748	13758	S	llvm::rotr	acme::rotr
+BitTest.cpp	13804	13814	S	llvm::rotr	acme::rotr
+BitTest.cpp	13866	13876	S	llvm::rotr	acme::rotr
+BitTest.cpp	13929	13939	S	llvm::rotr	acme::rotr
+BitTest.cpp	13993	14003	S	llvm::rotr	acme::rotr
+BitTest.cpp	14057	14067	S	llvm::rotr	acme::rotr
+BitTest.cpp	14133	14143	S	llvm::rotr	acme::rotr
+BitTest.cpp	14217	14227	S	llvm::rotr	acme::rotr
+BitTest.cpp	14302	14312	S	llvm::rotr	acme::rotr
+BitTest.cpp	14387	14397	S	llvm::rotr	acme::rotr
