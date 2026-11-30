@@ -1,0 +1,5 @@
+# WP-106 fix round 3 (ruling G): the type of `v` is the same, but side A's
+# `__typeof__(a)` names `a` in an operand unit (WP-156) that side B, with
+# `int`, has not.
+exact derived
+derived-removed v::<operands>
