@@ -25,10 +25,9 @@ use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
-use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, TokKind};
-use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, DefSource};
+use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Std, TokKind};
+use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, DefSource, IncContext, StackKind};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
@@ -37,20 +36,21 @@ use slip_model::edits::{
     TokenRange, tiers,
 };
 use slip_model::migrate::{
-    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BasisLookup, BasisPartLoader, BlockDecision, BlockDisposition,
-    BlockRefusalKind, MigrateRule, MixedRootMovers, NsWrapMetaBasis, StayerRun,
+    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BasisLookup, BasisPartLoader,
+    BlockDecision, BlockDisposition, BlockRefusalKind, MigrateRule, MixedRootMovers,
+    NsWrapMetaBasis, StayerRun,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, FileRef};
 
 use super::blocks::{
-    MigrateClaimBuilder, collect_block_movers, collect_block_sides, invocation_macro_site,
-    invocation_range, opening_anchor, opening_file_span, opening_forbids_multi_component_tail,
-    opening_start, owned_macro_body_token, rule_new_tail,
+    MigrateClaimBuilder, collect_block_movers, invocation_macro_site, invocation_range,
+    opening_anchor, opening_file_span, opening_forbids_multi_component_tail, opening_start,
+    owned_macro_body_token, rule_new_tail,
 };
 use super::opening::{
     HeaderTok, OpeningWriter, header_has_directive, name_copy_range, opening_writer,
-    owned_macro_header,
+    opening_writes_inline, owned_macro_header,
 };
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
@@ -226,6 +226,10 @@ pub struct FileCondMap {
     directive_ranges: Vec<(u64, u64)>,
     /// Merged sorted skipped conditional group spans `[lo, hi)`.
     skipped_spans: Vec<(u64, u64)>,
+    /// Every expansion whose outermost invocation is written in the file, as
+    /// `(inclusion base, offset, ExpIx)` sorted, made on first use (class D,
+    /// [`FileCondMap::header_macros_change`]).
+    macro_rows: std::cell::OnceCell<Vec<(u32, u64, u32)>>,
 }
 
 impl FileCondMap {
@@ -297,7 +301,12 @@ impl FileCondMap {
             }
         }
 
-        FileCondMap { events, directive_ranges, skipped_spans }
+        FileCondMap {
+            events,
+            directive_ranges,
+            skipped_spans,
+            macro_rows: std::cell::OnceCell::new(),
+        }
     }
 
     /// Returns the active conditional-group nesting stack at byte `offset`.
@@ -319,6 +328,105 @@ impl FileCondMap {
     pub fn is_skipped(&self, lo: u64, hi: u64) -> bool {
         let idx = self.skipped_spans.partition_point(|&(slo, _)| slo <= lo);
         idx.checked_sub(1).is_some_and(|i| hi <= self.skipped_spans[i].1)
+    }
+
+    /// The expansions written in the header of `op` (`op.open_offset..op.body_lo` of
+    /// this map's file, in the inclusion holding the opening), with every expansion
+    /// nested in them, and that inclusion's base: from Kiln's preprocessing record
+    /// (class D). `None` without a record or an opening location.
+    pub fn header_expansions(
+        &self,
+        unit: &Unit<'_>,
+        op: &ChainOpening,
+    ) -> Option<(u32, Vec<slip_kiln::kiln::pp::ExpIx>)> {
+        let pp = unit.pp_record()?;
+        let sm = unit.sm();
+        let ext = unit.ast().decl_extents.get(op.decl)?;
+        let hl = sm.expansion_loc(ext.full.lo);
+        let (hf, hoff) = sm.offset_of(hl)?;
+        if hf != op.file {
+            return None;
+        }
+        let hb = hl.to_raw() - hoff;
+        let rows = self.macro_rows.get_or_init(|| {
+            let mut rows: Vec<(u32, u64, u32)> = Vec::new();
+            for (i, e) in pp.exps().iter().enumerate() {
+                let l = sm.expansion_loc(e.name);
+                if let Some((f, off)) = sm.offset_of(l)
+                    && f == op.file
+                {
+                    rows.push((l.to_raw() - off, u64::from(off), i as u32));
+                }
+            }
+            rows.sort_unstable();
+            rows
+        });
+        let start = rows.partition_point(|&(b, off, _)| (b, off) < (hb, op.open_offset));
+        let exps = rows[start..]
+            .iter()
+            .take_while(|&&(b, off, _)| b == hb && off < op.body_lo)
+            .map(|&(_, _, e)| slip_kiln::kiln::pp::ExpIx::from_index(e as usize))
+            .collect();
+        Some((hb, exps))
+    }
+
+    /// Class D (WP-194 fix round 2, ruling 7): whether a copy at byte `at` of the
+    /// header of `op` (in this map's file, `op.open_offset..op.body_lo`) would not
+    /// mean what the header means. Read from Kiln's preprocessing record alone,
+    /// never by lexing: every expansion whose outermost invocation is written in
+    /// the header (and every expansion nested in it) must
+    ///
+    /// - not be a builtin's (`_Pragma`, `__LINE__`, `__COUNTER__`, ...: R-D2), and
+    /// - expand a definition still in effect at `at`: no `#define`, `#undef` or
+    ///   `pop_macro` of its name lies between the header's end and `at`, in this
+    ///   inclusion of the file or in one it includes there (R-D1).
+    ///
+    /// `true` (refuse) also when the unit has no record, or a record with gaps
+    /// while the header holds an expansion.
+    pub fn header_macros_change(&self, unit: &Unit<'_>, op: &ChainOpening, at: u64) -> bool {
+        let Some(pp) = unit.pp_record() else { return true };
+        let sm = unit.sm();
+        let Some((hb, exps)) = self.header_expansions(unit, op) else { return true };
+        let mut names = BTreeSet::new();
+        for &e in &exps {
+            let def = pp.def(pp.exp(e).def);
+            if def.source == DefSource::Builtin {
+                return true;
+            }
+            names.insert(def.def.name());
+        }
+        if exps.is_empty() {
+            return false;
+        }
+        if !pp.is_complete() {
+            return true;
+        }
+        // Whether the event at `l` happens between the header's end and `at` in this
+        // inclusion: walked out through the inclusions holding it to this one.
+        let between = |mut l: Loc| -> bool {
+            for _ in 0..4096 {
+                let fl = sm.expansion_loc(l);
+                let Some((f, off)) = sm.offset_of(fl) else { return true };
+                if f == op.file && fl.to_raw() - off == hb {
+                    return op.body_lo <= u64::from(off) && u64::from(off) < at;
+                }
+                match pp.inclusion_of(sm, fl) {
+                    IncContext::Inclusion(i) => l = pp.inc(i).hash,
+                    _ => return false,
+                }
+            }
+            true
+        };
+        pp.defs().iter().any(|d| {
+            d.source == DefSource::File && names.contains(&d.def.name()) && between(d.hash)
+        }) || pp
+            .undefs()
+            .iter()
+            .any(|u| u.source == DefSource::File && names.contains(&u.name) && between(u.hash))
+            || pp
+                .stack_events()
+                .iter()
+                .any(|ev| ev.kind() == StackKind::Pop && names.contains(&ev.name) && between(ev.at))
     }
 }
 
@@ -728,6 +836,26 @@ pub fn plan_wrap(
         });
     }
 
+    // Class D (WP-194 fix round 2, ruling 7): a header copied from the file at an
+    // insertion point must mean there what it meant where it is written.
+    for (levels, at) in [(lead_levels, lead_at), (trail_levels, trail_at)] {
+        for (idx, op) in chain[..levels].iter().enumerate() {
+            if matches!(header_source(unit, op, idx == 0), Some(HeaderSource::Copy))
+                && cond_map.header_macros_change(unit, op, at)
+            {
+                let hi = first_token_hi(text, op.open_offset, op.body_lo).unwrap_or(op.body_lo);
+                return Ok(WrapPlan::Refuse {
+                    file,
+                    lo: op.open_offset,
+                    hi,
+                    reason: Reason::Directive,
+                    tiers: tiers::T0,
+                    macro_site: None,
+                });
+            }
+        }
+    }
+
     let mut subjects = target.subjects.clone();
     subjects.sort();
     subjects.dedup();
@@ -1083,9 +1211,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
 
             let is_mismatch =
                 (from_is_inline && dest_has_non_inline) || (!from_is_inline && dest_has_inline);
-            let is_reopening = from_is_inline
-                && from_first_readonly
-                && !opening_wrote_inline_keyword(sm, ast, d, ext, open_file, open_offset);
+            let is_reopening =
+                from_is_inline && from_first_readonly && !opening_writes_inline(unit, d);
 
             if is_mismatch || is_reopening {
                 let movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
@@ -1213,52 +1340,49 @@ pub fn plan_wraps<L: BasisPartLoader>(
         }
     }
 
-    // 1c. `inline_reopening`, extended (`09` §5.3; WP-194 fix round 1, ruling 6): a
-    // namespace under `rule.from` some of whose openings write `inline` and some do
-    // not, where some opening moves (owned, with a mover) while another stays (not
-    // owned, or holding a stayer), would be first declared in `acme` or left in
-    // `legacy` by an opening whose `inline` differs from the namespace's. Each
-    // moving opening is refused, pinning its movers: once they stay, nothing of the
-    // namespace moves. (Pinning only the openings without `inline` would not cure
-    // the shape where the `inline` opening is the one that moves.)
+    // 1c. `inline_reopening`, the first-opening rule (`09` §5.3; WP-194 fix round 2,
+    // rulings 5 and 6). [namespace.def]: `inline` must be written on the opening
+    // that first defines a namespace and may be omitted on later ones. After the
+    // migration a namespace under `rule.from` is two namespaces, one per target
+    // (`acme`, `legacy`); in each target, the first opening in this unit's order
+    // that lands there must write `inline`. Each unit checks its own order, so the
+    // rule holds in every observer's order.
     for openings in openings_of.values() {
-        if openings.len() < 2 {
+        let wrote: Vec<bool> = openings.iter().map(|&d| opening_writes_inline(unit, d)).collect();
+        if !wrote.contains(&true) || !wrote.contains(&false) {
             continue;
         }
-        // Whether each opening WRITES `inline`: the semantic flag is the
-        // namespace's, shared by every redeclaration once one is inline.
-        let wrote_inline = |d: DeclId| {
-            ast.decl_extents.get(d).is_some_and(|ext| {
-                opening_start(sm, ext.full)
-                    .is_some_and(|(of, oo)| opening_wrote_inline_keyword(sm, ast, d, ext, of, oo))
-            })
-        };
-        let inline_count = openings.iter().filter(|&&d| wrote_inline(d)).count();
-        if inline_count == 0 || inline_count == openings.len() {
-            continue;
-        }
-        let mut moving: Vec<(DeclId, BTreeMap<Digest, String>)> = Vec::new();
-        let mut staying: Vec<DeclId> = Vec::new();
+        let mut lands: Vec<Landing> = Vec::with_capacity(openings.len());
         for &d in openings {
-            let Some(ext) = ast.decl_extents.get(d) else { continue };
-            let Some((of, _)) = opening_start(sm, ext.full) else { continue };
-            if !file_cache.is_owned(of) {
-                staying.push(d);
-                continue;
-            }
-            let (movers, has_stayer) =
-                collect_block_sides(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
-            if has_stayer {
-                staying.push(d);
-            }
-            if !movers.is_empty() {
-                moving.push((d, movers));
-            }
+            lands.push(opening_landing(ast, sm, rule, d, &mut ns_cache, &mut file_cache, basis)?);
         }
-        for (d, movers) in moving {
-            if !staying.iter().any(|&s| s != d) {
-                continue;
-            }
+        // The openings whose movers a violation pins.
+        let mut culprits: Vec<usize> = Vec::new();
+        // `legacy`: the first opening in this unit's order writes `inline` (the source
+        // is well-formed); when it lands only in `acme`, a later plain opening is first
+        // in `legacy`. Pin the first opening's movers: it then lands in `legacy`.
+        if let Some(first_legacy) = lands.iter().position(|l| l.legacy)
+            && !wrote[first_legacy]
+            && wrote[first_legacy + 1..].iter().chain(&wrote[..first_legacy]).any(|&w| w)
+        {
+            culprits.extend((0..first_legacy).filter(|&i| lands[i].acme));
+        }
+        // `acme`: the plain openings that land in `acme` before the first inline one
+        // that does (all of them when none does). Once pinned they land in `legacy`,
+        // after the first opening, which writes `inline`.
+        if let Some(first_acme) = lands.iter().position(|l| l.acme)
+            && !wrote[first_acme]
+        {
+            let first_inline_acme = (0..openings.len()).find(|&i| lands[i].acme && wrote[i]);
+            culprits.extend(
+                (first_acme..first_inline_acme.unwrap_or(openings.len()))
+                    .filter(|&i| lands[i].acme && !wrote[i]),
+            );
+        }
+        culprits.sort_unstable();
+        culprits.dedup();
+        for i in culprits {
+            let d = openings[i];
             let Some(ext) = ast.decl_extents.get(d) else { continue };
             let Some((open_file, open_offset)) = opening_start(sm, ext.full) else { continue };
             let close_offset = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
@@ -1266,6 +1390,29 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
             if !inline_checked_anchors.insert((anc_file, anc_lo, Reason::InlineReopening)) {
                 continue;
+            }
+            // The opening's movers; an empty opening's are its root's (`lands.acme`
+            // means its root is renamed, so the root has a mover).
+            let mut movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
+            if movers.is_empty()
+                && let Some(root) = lands[i].root
+            {
+                movers = collect_block_movers(ast, sm, root, keys, &mut file_cache, &ties, basis)?;
+                if movers.is_empty()
+                    && let Some((path, off)) = lands[i].root_at.as_ref()
+                {
+                    for k in mixed_root_movers(basis, path, *off)? {
+                        movers.insert(k, format!("{k}"));
+                    }
+                }
+            }
+            if movers.is_empty() {
+                return Err(format!(
+                    "inconsistent basis: the opening at {}:{open_offset} lands in `{}` with no \
+                     mover to pin",
+                    String::from_utf8_lossy(lands[i].root_at.as_ref().map_or(&[][..], |r| &r.0)),
+                    String::from_utf8_lossy(rule.to.last().map_or(&[][..], Vec::as_slice)),
+                ));
             }
             for (&k, disp) in &movers {
                 builder.ensure_subject(k, disp.clone());
@@ -1482,8 +1629,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 .map_or(&[], |m| m.movers.as_slice());
             // WP-194 FR2 (ruling 3): with no mover in this unit, the root's movers over
             // every observer (the basis, kind 41), never a unit-local keep-whole.
-            let basis_root_movers: Vec<Digest> = if decision.disposition
-                == BlockDisposition::Mixed
+            let basis_root_movers: Vec<Digest> = if decision.disposition == BlockDisposition::Mixed
                 || root_decision.is_some_and(|rd| rd.disposition == BlockDisposition::Mixed)
             {
                 mixed_root_movers(basis, &root_rec.file_path, root_rec.chain_op.open_offset)?
@@ -1641,7 +1787,9 @@ pub fn plan_wraps<L: BasisPartLoader>(
                     Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site }
                         if pins.is_empty() =>
                     {
-                        builder.push_refuse_hidden_group(rf, lo, hi, reason, tier, macro_site, files)?;
+                        builder.push_refuse_hidden_group(
+                            rf, lo, hi, reason, tier, macro_site, files,
+                        )?;
                         refused += 1;
                     }
                     Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site } => {
@@ -1717,6 +1865,77 @@ fn mixed_root_movers<L: BasisPartLoader>(
     let roots =
         MixedRootMovers::from_bytes(&bytes).map_err(|e| format!("mixed root movers basis: {e}"))?;
     Ok(roots.movers(open_offset).map(<[Digest]>::to_vec).unwrap_or_default())
+}
+
+/// Where an opening of a namespace under `rule.from` lands after the migration
+/// (WP-194 fix round 2, rulings 5 and 6), from the basis alone.
+struct Landing {
+    /// Some of its text ends in `rule.to` (its root is renamed and it holds a mover,
+    /// or it is empty in a renamed root).
+    acme: bool,
+    /// Some of its text stays in `rule.from` (not owned, its root is not renamed, or
+    /// it holds a stayer, wrapped with a copy of its header).
+    legacy: bool,
+    /// Its root opening (the one whose path is `rule.from`), when owned.
+    root: Option<DeclId>,
+    /// Its root opening's file and offset, when owned.
+    root_at: Option<(Vec<u8>, u64)>,
+}
+
+/// [`Landing`] of opening `d`: the basis's block decisions of `d` and of its root.
+/// A mixed opening lands in both targets: its original header in `rule.to`, the
+/// copies wrapping its stayers in `rule.from`, each writing `inline` as it does.
+#[allow(clippy::too_many_arguments)]
+fn opening_landing<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    rule: &MigrateRule,
+    d: DeclId,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<Landing, String> {
+    let stays = Landing { acme: false, legacy: true, root: None, root_at: None };
+    let Some(ext) = ast.decl_extents.get(d) else { return Ok(stays) };
+    let Some((of, oo)) = opening_start(sm, ext.full) else { return Ok(stays) };
+    if !file_cache.is_owned(of) {
+        return Ok(stays);
+    }
+    let Some(path) = file_cache.path(of).map(<[u8]>::to_vec) else { return Ok(stays) };
+    // The root: the outermost enclosing opening whose path is `rule.from`.
+    let mut root = None;
+    let mut cur = Some(d);
+    while let Some(c) = cur {
+        if ast.decls.get(c).kind() == DeclKind::Namespace
+            && ns_cache.path_with_anon(ast, c) == rule.from
+        {
+            root = Some(c);
+        }
+        cur = ast.decls.lexical_ctx(c).or_else(|| ast.decls.get(c).ctx());
+    }
+    let Some(root) = root else { return Ok(stays) };
+    let Some(rext) = ast.decl_extents.get(root) else { return Ok(stays) };
+    let Some((rf, ro)) = opening_start(sm, rext.full) else { return Ok(stays) };
+    let Some(rpath) = file_cache.path(rf).map(<[u8]>::to_vec) else { return Ok(stays) };
+    let Some(rd) = basis.block_decision(&rpath, ro)? else { return Ok(stays) };
+    let renamed =
+        rd.disposition != BlockDisposition::AllStayers && !rd.refusals.iter().any(|r| r.lo == ro);
+    let root_at = Some((rpath, ro));
+    if !renamed {
+        return Ok(Landing { acme: false, legacy: true, root: Some(root), root_at });
+    }
+    let Some(dd) = basis.block_decision(&path, oo)? else {
+        return Ok(Landing { acme: false, legacy: true, root: Some(root), root_at });
+    };
+    Ok(match dd.disposition {
+        BlockDisposition::AllMovers => {
+            Landing { acme: true, legacy: false, root: Some(root), root_at }
+        }
+        BlockDisposition::AllStayers => {
+            Landing { acme: false, legacy: true, root: Some(root), root_at }
+        }
+        BlockDisposition::Mixed => Landing { acme: true, legacy: true, root: Some(root), root_at },
+    })
 }
 
 /// The error of a refusal in a mixed block that would pin nothing: the basis
@@ -1897,114 +2116,6 @@ fn next_line_after_directive(bytes: &[u8], after_last_tok: u64) -> Option<u64> {
         }
     }
     None
-}
-
-/// Returns `true` iff namespace opening `d` explicitly wrote the `inline`
-/// keyword in its own header (`inline namespace v1 {` or `namespace a::inline v1 {`).
-fn opening_wrote_inline_keyword(
-    sm: &SourceManager,
-    ast: &Ast,
-    d: DeclId,
-    ext: &DeclExtent,
-    open_file: FileId,
-    open_offset: u64,
-) -> bool {
-    let text = sm.text(open_file);
-    // If `ext.qual` is valid, `d` is a later component of a C++20 nested-form
-    // opening (`namespace a::inline b {`): check for `inline` between the last
-    // `::` before `ext.name` and `ext.name`.
-    if ext.qual.is_valid() {
-        let Some((nf, nlo, _)) = opening_file_span(sm, ext.name) else {
-            return ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
-        };
-        if nf != open_file || nlo <= open_offset {
-            return false;
-        }
-        let Some(slice) = text.get(open_offset as usize..nlo as usize) else {
-            return false;
-        };
-        return slice_has_inline_after_last_coloncolon(slice);
-    }
-
-    // First/only component (`inline namespace v1 {`): check before `namespace`
-    // (or in `[open_offset, name_lo)`).
-    let end = opening_file_span(sm, ext.name)
-        .filter(|&(nf, nlo, _)| nf == open_file && nlo > open_offset)
-        .map(|(_, nlo, _)| nlo)
-        .or_else(|| {
-            opening_file_span(sm, ext.body)
-                .filter(|&(bf, blo, _)| bf == open_file && blo > open_offset)
-                .map(|(_, blo, _)| blo)
-        });
-    if let Some(end) = end
-        && let Some(slice) = text.get(open_offset as usize..end as usize)
-        && slice_has_inline_before_namespace(slice)
-    {
-        return true;
-    }
-    // Also check macro-spelled `inline` at `ext.full.lo` (`#define INLINE inline`).
-    if ext.full.lo.is_macro() {
-        let sp = sm.spelling_loc(ext.full.lo);
-        if let Some((sf, slo)) = sm.offset_of(sp)
-            && sm.text(sf).get(slo as usize..).is_some_and(|s| s.starts_with("inline"))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn slice_has_inline_before_namespace(slice: &str) -> bool {
-    let vsm = SourceManager::new();
-    let Ok(vfile) = vsm.add_virtual("<ns-inline>", slice.to_owned()) else {
-        return false;
-    };
-    let interner = Interner::new();
-    let base = vsm.loc(vfile, 0);
-    let mut lx = Lexer::new(&vsm, &interner, vfile, base, LexOptions::new(Std::Cxx26));
-    loop {
-        let tok = lx.next();
-        match tok.kind {
-            TokKind::Eof => return false,
-            _ => {
-                if let (Some((_, lo)), Some((_, hi))) =
-                    (vsm.offset_of(tok.span.lo), vsm.offset_of(tok.span.hi))
-                {
-                    match slice.get(lo as usize..hi as usize) {
-                        Some("namespace") => return false,
-                        Some("inline") => return true,
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn slice_has_inline_after_last_coloncolon(slice: &str) -> bool {
-    let vsm = SourceManager::new();
-    let Ok(vfile) = vsm.add_virtual("<ns-nested-inline>", slice.to_owned()) else {
-        return false;
-    };
-    let interner = Interner::new();
-    let base = vsm.loc(vfile, 0);
-    let mut lx = Lexer::new(&vsm, &interner, vfile, base, LexOptions::new(Std::Cxx26));
-    let mut seen_inline_since_cc = false;
-    loop {
-        let tok = lx.next();
-        match tok.kind {
-            TokKind::Eof => return seen_inline_since_cc,
-            TokKind::Punct(Punct::ColonColon) => seen_inline_since_cc = false,
-            _ => {
-                if let (Some((_, lo)), Some((_, hi))) =
-                    (vsm.offset_of(tok.span.lo), vsm.offset_of(tok.span.hi))
-                    && slice.get(lo as usize..hi as usize) == Some("inline")
-                {
-                    seen_inline_since_cc = true;
-                }
-            }
-        }
-    }
 }
 
 fn opening_body_bounds(

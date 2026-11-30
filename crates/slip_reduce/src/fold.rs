@@ -14,17 +14,18 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
-    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
-    ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
-    FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY,
-    FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
-    MigrateRule, MixedRootMoverSet, MixedRootMovers, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart,
-    StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
-    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
-    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
-    normalise_signature, parse_namespace_path,
+    BASIS_EXT_NS_WRAP_META, BASIS_FILE_EXT_MIXED_ROOT_MOVERS, BarrierKind, BasisFilePartRef,
+    BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind,
+    Consulted, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_DEFINED, FACT_KIND_EXISTING,
+    FACT_KIND_MEMBERS, FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
+    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier,
+    MemberUnit, MembersFact, MigrateRule, MixedRootMoverSet, MixedRootMovers, NsInlineBasisEntry,
+    NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
+    PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart, StayEntry, StayReason,
+    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
+    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
+    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
+    parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -1483,6 +1484,28 @@ fn fold_from_summary(
             //   (`AllStayers`, skipped groups or not): nothing in their text changes, so a
             //   disagreement of views or of nesting cannot break them.
             let mut keep_whole = vec![false; n];
+            // WP-194 FR2 (ruling 3, WB2; FR1's F3 and C3 decided here, never by one
+            // unit): a root with no mover over every observer, mixed only for a group no
+            // observer parses, holding a stayer no wrap may serve, is kept whole (as
+            // SF-E1 keeps a root whole for an empty block-level refusal): a refusal
+            // there would pin nothing. A stayer no wrap may serve is one written through
+            // a macro expansion (`crossing`) or one a conditional crosses, so that its
+            // first and last tokens lie in different groups (`conditional_split`).
+            for r in 0..n {
+                if root_of[r] != r
+                    || !subtree_movers[r].is_empty()
+                    || dispositions[r] != BlockDisposition::Mixed
+                {
+                    continue;
+                }
+                let unservable = (0..n).filter(|&i| root_of[i] == r).any(|i| {
+                    let acc = ordered[i].1;
+                    direct_stayers[i].iter().any(|m| unservable_stayer(acc, m.lo, m.hi))
+                });
+                if unservable {
+                    keep_whole[r] = true;
+                }
+            }
             for i in 0..n {
                 let (open_offset, acc) = ordered[i];
                 let empty: Vec<(u64, u64, BlockRefusalKind)> = refusal_maps[i]
@@ -2072,6 +2095,17 @@ fn nesting_split_roots(
         }
     }
     flagged
+}
+
+/// Whether no wrap may serve the stayer at `lo..hi` of the opening `acc`, read on
+/// the members fact alone (WP-194 fix round 2, ruling 3): its span is a macro
+/// expansion's (`09` §5.3 `crossing`) or carries a `conditional_split` barrier (its
+/// first and last tokens lie in different conditional groups).
+fn unservable_stayer(acc: &BlockAcc, lo: u64, hi: u64) -> bool {
+    acc.barriers.iter().any(|b| match b.kind {
+        BarrierKind::MacroExpansion | BarrierKind::ConditionalSplit => (b.lo, b.hi) == (lo, hi),
+        _ => false,
+    })
 }
 
 /// Whether some skipped conditional group of the opening `acc` hides text from

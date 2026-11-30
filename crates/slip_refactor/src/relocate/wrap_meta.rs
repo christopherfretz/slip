@@ -169,8 +169,7 @@ fn foreign_uses(
     by_file: &mut BTreeMap<Vec<u8>, FileMetaAcc>,
 ) {
     let sm = unit.sm();
-    let Some(old) = std::str::from_utf8(old_ident).ok().and_then(|s| unit.interner().get(s))
-    else {
+    let Some(old) = std::str::from_utf8(old_ident).ok().and_then(|s| unit.interner().get(s)) else {
         return;
     };
     let mut foreign_defs = BTreeSet::new();

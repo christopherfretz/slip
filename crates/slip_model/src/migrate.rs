@@ -1055,6 +1055,10 @@ pub enum BarrierKind {
     /// there, never at their own spans), and on every opening inside it over the whole
     /// body. The fold keeps the root whole.
     ForeignOpening = 6,
+    /// A member whose first and last tokens lie in different conditional groups, or
+    /// either inside a conditional directive line (WP-194 fix round 2): over the
+    /// member's span. No wrap may serve it (`09` §5.3 `conditional_split`).
+    ConditionalSplit = 7,
 }
 
 impl BarrierKind {
@@ -1070,6 +1074,7 @@ impl BarrierKind {
             4 => Some(BarrierKind::Unrecognised),
             5 => Some(BarrierKind::SkippedGroup),
             6 => Some(BarrierKind::ForeignOpening),
+            7 => Some(BarrierKind::ConditionalSplit),
             _ => None,
         }
     }

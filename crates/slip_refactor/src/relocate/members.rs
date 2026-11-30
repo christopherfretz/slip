@@ -24,6 +24,7 @@ use slip_model::migrate::{
 use slip_model::transform::FileClass;
 
 use super::opening::opening_writer;
+use super::wrap::FileCondMap;
 use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
     unit_key_why,
@@ -315,6 +316,9 @@ pub(super) fn collect(
     // files that actually contain owned namespace openings under `--from`.
     let pp_by_file: HashMap<FileId, FilePpRecords> =
         unit.pp_record().map(|pp| bucket_pp_records(sm, pp, &opening_files)).unwrap_or_default();
+    // WP-194 FR2 (ruling 3): conditional-group maps of the files whose openings hold a
+    // conditional directive, built once per file.
+    let mut cond_maps: HashMap<FileId, FileCondMap> = HashMap::new();
 
     // MF-F1: where the units of each foreign namespace are recorded (`(cand_idx, lo, hi)`,
     // the part of its text in its enclosing opening's inclusion), and the barriers it puts.
@@ -1001,6 +1005,30 @@ pub(super) fn collect(
                         lo: dlo,
                         hi: dlo,
                         kind: BarrierKind::Directive,
+                    });
+                }
+            }
+        }
+        // WP-194 FR2 (ruling 3): a member whose first and last tokens lie in different
+        // conditional groups (or either inside a conditional line) carries a
+        // `conditional_split` barrier over its span: no wrap may serve it (`09` §5.3),
+        // and the fold reads that from the fact, never from one unit's plan.
+        let body_has_cond = pp_by_file.get(&file).is_some_and(|p| {
+            let i = p.conds.partition_point(|c| c.lo < body_lo);
+            i < p.conds.len() && p.conds[i].lo <= body_hi
+        });
+        if body_has_cond {
+            let map = cond_maps.entry(file).or_insert_with(|| FileCondMap::build(unit, file));
+            for m in &st.members_set {
+                if m.lo < m.hi
+                    && (map.strictly_in_directive(m.lo)
+                        || map.strictly_in_directive(m.hi)
+                        || map.cond_group(m.lo) != map.cond_group(m.hi))
+                {
+                    st.barriers_set.insert(MemberBarrier {
+                        lo: m.lo,
+                        hi: m.hi,
+                        kind: BarrierKind::ConditionalSplit,
                     });
                 }
             }

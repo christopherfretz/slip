@@ -97,8 +97,14 @@ const A_VARIANTS: &[Variant] = &[
         files: &[
             ("dep/cfg.h", "#pragma once\n#define RO_BEGIN OWN_BEGIN\n"),
             ("own.h", "#pragma once\n#define OWN_BEGIN namespace legacy {\n"),
-            ("a.h", "#pragma once\n#include \"own.h\"\nOWN_BEGIN\ninline int m() { return 0; }\n}\n"),
-            ("b.h", "#pragma once\n#include \"own.h\"\n#include <cfg.h>\nRO_BEGIN\ninline int s() { return 0; }\n}\n"),
+            (
+                "a.h",
+                "#pragma once\n#include \"own.h\"\nOWN_BEGIN\ninline int m() { return 0; }\n}\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"own.h\"\n#include <cfg.h>\nRO_BEGIN\ninline int s() { return 0; }\n}\n",
+            ),
             ("a.cpp", "#include \"a.h\"\n"),
             ("b.cpp", "#include \"b.h\"\n"),
         ],
@@ -133,7 +139,10 @@ const A_VARIANTS: &[Variant] = &[
         name: "q4j2-nsname-qualifier-in-another-observer",
         policy: "",
         files: &[
-            ("a.h", "#pragma once\n#define NSNAME legacy\nnamespace NSNAME {\ninline int m() { return 0; }\n}\n"),
+            (
+                "a.h",
+                "#pragma once\n#define NSNAME legacy\nnamespace NSNAME {\ninline int m() { return 0; }\n}\n",
+            ),
             ("a.cpp", "#include \"a.h\"\n"),
             ("b.cpp", "#include \"a.h\"\ninline int use() { return NSNAME::m(); }\n"),
         ],
@@ -316,35 +325,528 @@ fn class_b_c_keep_whole_comes_from_the_basis() {
 }
 
 /// A block mixed only by a group no observer parses, holding a stayer no wrap can
-/// serve and no mover: no pin cures it. The refusal is `pin none` with the user
-/// action in its note (ruling 3: "a different refusal that names the user action"),
-/// never a driver error and never a silent wrong answer.
+/// serve (written through a macro: `crossing`, or split by a conditional:
+/// `conditional_split`) and no mover: the fold keeps the root whole, read on the
+/// members fact (ruling 3). Nothing is written and nothing is refused.
 #[test]
-fn hidden_group_with_crossing_stayer_names_the_user_action() {
-    let r = run_once(
-        "fr2-hidden-group-crossing",
-        "stay legacy::s()\n",
-        &[
-            (
-                "h.h",
-                "#pragma once\n#define PRE static_assert(true); inline int\nnamespace legacy {\n#if 0\ninline int hidden() { return 0; }\n#endif\nPRE s() { return 0; }\n}\n",
-            ),
-            ("a.cpp", "#include \"h.h\"\n"),
-        ],
-        None,
-    );
+fn hidden_group_with_unservable_stayer_keeps_the_root_whole() {
+    let cases: &[(&str, &str)] = &[
+        (
+            "fr2-hidden-group-crossing",
+            "#pragma once\n#define PRE static_assert(true); inline int\nnamespace legacy {\n#if 0\ninline int hidden() { return 0; }\n#endif\nPRE s() { return 0; }\n}\n",
+        ),
+        (
+            "fr2-hidden-group-conditional-split",
+            "#pragma once\nnamespace legacy {\n#if 0\ninline int hidden() { return 0; }\n#endif\ninline int s() {\n#if 1\n  return 1;\n}\n#else\n  return 2;\n}\n#endif\n}\n",
+        ),
+    ];
+    for &(name, h) in cases {
+        let files: &'static [(&str, &str)] =
+            Box::leak(Box::new([("h.h", h), ("a.cpp", "#include \"h.h\"\n")]));
+        let r = run_once(name, "stay legacy::s()\n", files, None);
+        assert!(r.fold_error.is_none(), "{name}: {:?}", r.fold_error);
+        assert!(r.rendered_refusals.is_empty(), "{name}: {}", r.summary());
+        assert_eq!(r.actual_post["h.h"].as_slice(), h.as_bytes(), "{name}");
+    }
+}
+
+/// The residue the fold cannot read on the members fact: a block mixed only by a
+/// group no observer parses, no mover, and a stayer whose wrap would copy a header
+/// holding a directive (`directive`). No pin cures it: the refusal is `pin none`
+/// with the user action in its note (ruling 3: "a different refusal that names the
+/// user action"), never a driver error and never a silent wrong answer.
+#[test]
+fn hidden_group_with_unwrappable_header_names_the_user_action() {
+    let h = "#pragma once\nnamespace legacy\n#define X 1\n{\n#if 0\ninline int hidden() { return 0; }\n#endif\ninline int s() { return 0; }\n}\n";
+    let files: &'static [(&str, &str)] =
+        Box::leak(Box::new([("h.h", h), ("a.cpp", "#include \"h.h\"\n")]));
+    let r = run_once("fr2-hidden-group-directive", "stay legacy::s()\n", files, None);
     assert!(r.fold_error.is_none(), "{:?}", r.fold_error);
     assert_eq!(
         r.rendered_refusals.iter().cloned().collect::<Vec<_>>(),
-        vec!["refuse(crossing) h.h:7:1 pin none".to_owned()],
+        vec!["refuse(directive) h.h:2:1 pin none".to_owned()],
         "{}",
         r.summary()
     );
-    assert!(
-        r.claim_notes.iter().any(|n| n.contains("no observer parses")),
-        "{:?}",
-        r.claim_notes
-    );
-    // Nothing is written.
-    assert_eq!(r.actual_post["h.h"].as_slice(), b"#pragma once\n#define PRE static_assert(true); inline int\nnamespace legacy {\n#if 0\ninline int hidden() { return 0; }\n#endif\nPRE s() { return 0; }\n}\n".as_slice());
+    assert!(r.claim_notes.iter().any(|n| n.contains("no observer parses")), "{:?}", r.claim_notes);
+    assert_eq!(r.actual_post["h.h"].as_slice(), h.as_bytes());
+}
+
+// ---------------------------------------------------------------------------
+// Class C: the first-opening rule for inline namespaces (WB4, MF-B1). In each
+// target namespace the first opening in TU order that lands there must write
+// `inline` ([namespace.def]); an empty opening counts (spec row 35). A violation
+// pins the openings that land before the first good one, and the loop converges.
+
+const F6_VARIANTS: &[Variant] = &[
+    // q3c: one inline opening that stays, two plain that move, a sibling that is
+    // not inline. `acme::v1` would open plain first: both plain openings are pinned.
+    Variant {
+        class: "C",
+        name: "q3c-f6-three-openings",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\nnamespace legacy { inline int other() { return 3; } }\n",
+            ),
+            (
+                "c.h",
+                "#pragma once\n#include \"b.h\"\nnamespace legacy { namespace v1 {\ninline int m3() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"c.h\"\n"),
+        ],
+        views: None,
+        include: &["c.h"],
+        checks: &[
+            f("legacy::v1::s()", "s"),
+            f("legacy::v1::m()", "m"),
+            f("legacy::v1::m3()", "m3"),
+            f("legacy::other()", "other"),
+        ],
+        first: &[
+            "refuse(inline_reopening) b.h:3:20 pin legacy::v1::m()",
+            "refuse(inline_reopening) c.h:3:20 pin legacy::v1::m3()",
+        ],
+        pre_ill_formed: false,
+    },
+    // q3d (MF-B1): the inline opening is mixed; it lands in both targets, first in
+    // each, so the plain opening after it is no violation: no pin, and the movers
+    // move in the first round.
+    Variant {
+        class: "C",
+        name: "q3d-f6-mixed-inline-opening",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\ninline int a1() { return 1; }\ninline int a2() { return 1; }\n} }\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["b.h"],
+        checks: &[
+            f("legacy::v1::s()", "s"),
+            f("legacy::v1::a1()", "a1"),
+            f("legacy::v1::a2()", "a2"),
+            f("legacy::v1::m()", "m"),
+        ],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // q3g (WB4): an EMPTY first `inline` opening in a block of stayers stays in
+    // `legacy`; the plain opening of `v1` in `acme` would come first there: pinned.
+    Variant {
+        class: "C",
+        name: "q3g-f6-empty-inline-first-opening-stays",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy {\ninline int s() { return 1; }\ninline namespace v1 {}\n}\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["b.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::v1::m()", "m")],
+        first: &["refuse(inline_reopening) b.h:3:20 pin legacy::v1::m()"],
+        pre_ill_formed: false,
+    },
+    // q3g2: the empty inline opening alone in its block; everything moves.
+    Variant {
+        class: "C",
+        name: "q3g2-f6-empty-inline-opening-alone",
+        policy: "",
+        files: &[
+            ("a.h", "#pragma once\nnamespace legacy { inline namespace v1 {} }\n"),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["b.h"],
+        checks: &[f("legacy::v1::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // q3e: every opening writes `inline`: the namespace splits with no refusal.
+    Variant {
+        class: "C",
+        name: "q3e-all-inline-split",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nnamespace legacy { inline namespace v1 {\ninline int m() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["b.h"],
+        checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // q3f: the empty inline opening is first in each TU; the inline opening of the
+    // stayer is read in one TU only.
+    Variant {
+        class: "C",
+        name: "q3f-inline-opening-in-one-tu",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {} }\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n#include \"b.h\"\n"),
+            ("b.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h", "b.h"],
+        checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+    // q3h: the inline opening moves and a plain opening stays: `legacy::v1` would
+    // be opened plain first. The pin is the mover of the acme-landing inline opening
+    // before the first legacy-landing one.
+    Variant {
+        class: "C",
+        name: "q3h-f6-inline-opening-moves-plain-stays",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m() { return 1; }\n} }\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int s() { return 2; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["b.h"],
+        checks: &[f("legacy::v1::s()", "s"), f("legacy::v1::m()", "m")],
+        first: &["refuse(inline_reopening)"],
+        pre_ill_formed: false,
+    },
+];
+
+#[test]
+fn class_c_first_opening_rule_cures() {
+    for v in F6_VARIANTS {
+        let rounds = run_variant(v);
+        if v.first.is_empty() {
+            assert!(
+                rounds[0].rendered_refusals.is_empty(),
+                "{}: {:?}",
+                v.name,
+                rounds[0].rendered_refusals
+            );
+        }
+        // Something moves in the final round (MF-B1: a cure keeps the movers it can),
+        // except in q3g and q3h, whose only mover is the pinned one.
+        let last = rounds.last().unwrap();
+        let moved = v.files.iter().any(|&(k, text)| last.actual_post[k] != text.as_bytes());
+        assert_eq!(
+            moved,
+            !(v.name.starts_with("q3g-") || v.name.starts_with("q3h-")),
+            "{}",
+            v.name
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Class D: a header copied from the file means at the copy point what it means
+// where it is written (WB5, MF-B2). Every expansion in it expands a definition
+// still in effect there (no `#define`, `#undef` or `pop_macro` of its name in
+// between, in the file or in a header it includes there), and none is a
+// builtin's (`_Pragma`). Read from Kiln's preprocessing record. A refusal pins
+// the block's movers; once pinned, nothing is written.
+
+const D_VARIANTS: &[Variant] = &[
+    // q4a: `_Pragma("push_macro")` produced by a macro in the header.
+    Variant {
+        class: "D",
+        name: "q4a-pragma-from-macro-in-header",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define X 1\n#define PUSHX _Pragma(\"push_macro(\\\"X\\\")\")\nnamespace legacy PUSHX {\n#undef X\n#define X 2\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n#pragma pop_macro(\"X\")\nstatic_assert(X == 1);\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(directive) a.h:4:1 pin legacy::m(), legacy::m2()"],
+        pre_ill_formed: false,
+    },
+    // q4b: a `%:` digraph directive in the header (still refused).
+    Variant {
+        class: "D",
+        name: "q4b-digraph-directive-in-header",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define X 1\nnamespace legacy\n%:pragma push_macro(\"X\")\n%:undef X\n%:define X 2\n{\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n#pragma pop_macro(\"X\")\nstatic_assert(X == 1);\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(directive) a.h:3:1"],
+        pre_ill_formed: false,
+    },
+    // q4c: a header macro (`SEP`, the nested form's `::`) redefined in the body.
+    Variant {
+        class: "D",
+        name: "q4c-header-macro-redefined-in-body",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define SEP ::\nnamespace legacy SEP v1 {\n#undef SEP\n#define SEP\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[
+            f("legacy::v1::s()", "v1::s"),
+            f("legacy::v1::m()", "v1::m"),
+            f("legacy::v1::m2()", "v1::m2"),
+        ],
+        first: &["refuse(directive) a.h:3:1 pin legacy::v1::m(), legacy::v1::m2()"],
+        pre_ill_formed: false,
+    },
+    // q4d: an attribute macro (`VIS`) redefined in the body (the ABI changes).
+    Variant {
+        class: "D",
+        name: "q4d-attr-macro-redefined-in-body",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define VIS __attribute__((visibility(\"hidden\")))\nnamespace VIS legacy {\n#undef VIS\n#define VIS __attribute__((deprecated))\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(directive) a.h:3:1 pin legacy::m(), legacy::m2()"],
+        pre_ill_formed: false,
+    },
+    // q4i: the same redefinition made by a header the body includes before `s`.
+    Variant {
+        class: "D",
+        name: "q4i-attr-macro-redefined-in-included-header",
+        policy: "stay legacy::s()\n",
+        files: &[
+            ("redef.h", "#undef VIS\n#define VIS __attribute__((deprecated))\n"),
+            (
+                "a.h",
+                "#pragma once\n#define VIS __attribute__((visibility(\"hidden\")))\nnamespace VIS legacy {\ninline int m() { return 0; }\n#include \"redef.h\"\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(directive) a.h:3:1 pin legacy::m(), legacy::m2()"],
+        pre_ill_formed: false,
+    },
+    // q4k: `pop_macro` of a header macro in the body.
+    Variant {
+        class: "D",
+        name: "q4k-header-macro-popped-in-body",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define VIS\n#pragma push_macro(\"VIS\")\n#undef VIS\n#define VIS __attribute__((visibility(\"hidden\")))\nnamespace VIS legacy {\ninline int m() { return 0; }\n#pragma pop_macro(\"VIS\")\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(directive) a.h:6:1 pin legacy::m(), legacy::m2()"],
+        pre_ill_formed: false,
+    },
+    // control: an unchanged header macro is copied; an unrelated macro redefined
+    // in the body does not matter.
+    Variant {
+        class: "D",
+        name: "control-unchanged-header-macro-copies",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define VIS __attribute__((visibility(\"hidden\")))\n#define OTHER 1\nnamespace VIS legacy {\ninline int m() { return 0; }\n#undef OTHER\n#define OTHER 2\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &[],
+        pre_ill_formed: false,
+    },
+];
+
+#[test]
+fn class_d_copied_header_means_the_same() {
+    for v in D_VARIANTS {
+        let rounds = run_variant(v);
+        let last = rounds.last().unwrap();
+        if v.name.contains("control") {
+            assert!(rounds.len() == 1 && rounds[0].rendered_refusals.is_empty(), "{}", v.name);
+            let post = String::from_utf8_lossy(&last.actual_post["a.h"]).into_owned();
+            assert!(post.contains("} namespace VIS legacy {"), "{}: {post}", v.name);
+        } else {
+            for &(k, text) in v.files {
+                assert_eq!(last.actual_post[k], text.as_bytes(), "{}: {k}", v.name);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SF-B1: the mutants re-check b saw survive (B1, B2, B5, B6), each killed here.
+
+const SF_B1_VARIANTS: &[Variant] = &[
+    // B1: the writer predicate reads the closing brace. A file opening closed by a
+    // read-only macro's `}` is not written by the file: its wrap refuses
+    // `macro_body` (`08` §4.9 rule 4) and the refusal cures.
+    Variant {
+        class: "A",
+        name: "b1-read-only-closing-brace",
+        policy: "stay legacy::s()\n",
+        files: &[
+            ("dep/end.h", "#pragma once\n#define END_NS }\n"),
+            (
+                "a.h",
+                "#pragma once\n#include <end.h>\nnamespace legacy {\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\nEND_NS\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(macro_body)"],
+        pre_ill_formed: false,
+    },
+    // B2: nested-form components share one brace pair; the merged opening's writer
+    // is the least trusted of theirs. `v1` spelled by a read-only macro makes the
+    // whole `namespace legacy::V {` header not the file's: `macro_body`.
+    Variant {
+        class: "A",
+        name: "b2-nested-form-read-only-component",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            ("dep/ver.h", "#pragma once\n#define V v1\n"),
+            (
+                "a.h",
+                "#pragma once\n#include <ver.h>\nnamespace legacy::V {\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[
+            f("legacy::v1::s()", "v1::s"),
+            f("legacy::v1::m()", "v1::m"),
+            f("legacy::v1::m2()", "v1::m2"),
+        ],
+        first: &["refuse(macro_body)"],
+        pre_ill_formed: false,
+    },
+    // B5: an owned `NSNAME` invoked with a line splice inside the invocation: the
+    // invocation's bytes are not the macro's name, so a copy that respells the
+    // name over them is not taken (`name_copy_range`).
+    Variant {
+        class: "A",
+        name: "b5-spliced-name-macro-invocation",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define NSNAME legacy\nnamespace NS\\\nNAME {\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m2()", "m2")],
+        first: &["refuse(macro_body) a.h:3:1 pin legacy::m(), legacy::m2()"],
+        pre_ill_formed: false,
+    },
+    // B6: an opening in a file that is not owned lands in `legacy` (it is never
+    // renamed). The read-only inline opening of `v1` is first in `legacy`; the
+    // owned plain one would be first in `acme`: refused, pinned, cured.
+    Variant {
+        class: "C",
+        name: "b6-read-only-inline-opening-stays",
+        policy: "",
+        files: &[
+            (
+                "dep/v.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 { inline int d() { return 0; } } }\n",
+            ),
+            (
+                "a.h",
+                "#pragma once\n#include <v.h>\nnamespace legacy { namespace v1 {\ninline int m() { return 1; }\n} }\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::v1::m()", "m"), f("legacy::v1::d()", "d")],
+        first: &["refuse(inline_reopening) a.h:3:20 pin legacy::v1::m()"],
+        pre_ill_formed: false,
+    },
+];
+
+#[test]
+fn sf_b1_surviving_mutants_are_killed() {
+    for v in SF_B1_VARIANTS {
+        // Each refuses in the first round and, once its movers are pinned, nothing
+        // is written.
+        let rounds = run_variant(v);
+        let last = rounds.last().unwrap();
+        for &(k, text) in v.files {
+            assert_eq!(last.actual_post[k], text.as_bytes(), "{}: {k}", v.name);
+        }
+    }
 }

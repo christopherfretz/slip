@@ -564,10 +564,8 @@ pub fn plan_blocks<L: BasisPartLoader>(
             continue;
         };
 
-        let needs_rename = matches!(
-                decision.disposition,
-                BlockDisposition::AllMovers | BlockDisposition::Mixed
-            );
+        let needs_rename =
+            matches!(decision.disposition, BlockDisposition::AllMovers | BlockDisposition::Mixed);
 
         // W1: when the opening needs rename, honour every block-level refusal recorded in
         // `decision.refusals` (`lo == open_offset`), writing `refuse` with its basis pins
@@ -911,16 +909,7 @@ pub fn plan_unit<L: BasisPartLoader>(
         subject_path,
         &mut builder,
     )?;
-    plan_blocks(
-        unit,
-        rule,
-        ownership,
-        &mut keys,
-        &mut basis,
-        files,
-        subject_path,
-        &mut builder,
-    )?;
+    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
 
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();

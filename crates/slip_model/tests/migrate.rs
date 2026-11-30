@@ -493,7 +493,15 @@ fn fact_blob_and_payload_reader_guards() {
     );
     assert_eq!(MembersFact::from_bytes(&ok.to_bytes()).unwrap(), ok);
     assert_eq!(BarrierKind::ForeignOpening.code(), 6);
-    let err = MembersFact::from_bytes(with_barrier(7).as_bytes()).unwrap_err();
+    // WP-194 FR2: `conditional_split` is code 7; 8 is unlisted.
+    let cs = MembersFact::from_bytes(with_barrier(7).as_bytes()).unwrap();
+    assert_eq!(
+        cs.openings[0].barriers,
+        vec![MemberBarrier { lo: 11, hi: 15, kind: BarrierKind::ConditionalSplit }]
+    );
+    assert_eq!(MembersFact::from_bytes(&cs.to_bytes()).unwrap(), cs);
+    assert_eq!(BarrierKind::ConditionalSplit.code(), 7);
+    let err = MembersFact::from_bytes(with_barrier(8).as_bytes()).unwrap_err();
     assert_eq!(err.kind, ErrorKind::Malformed);
     // FR10: `unkeyed` round-trips after `in_included_root`; an entry outside the body,
     // empty, unnamed or out of order is malformed, and a blob written before the field

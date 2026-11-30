@@ -190,11 +190,7 @@ pub fn cure_loop(
     }
     panic!(
         "{name}: no fixed point in {MAX_ROUNDS} rounds: {}",
-        rounds
-            .iter()
-            .map(|r| format!("{:?}", r.rendered_refusals))
-            .collect::<Vec<_>>()
-            .join(" | ")
+        rounds.iter().map(|r| format!("{:?}", r.rendered_refusals)).collect::<Vec<_>>().join(" | ")
     );
 }
 

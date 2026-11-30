@@ -8,6 +8,7 @@
 //! (`plan_wraps`) and the shared routine (`plan_wrap_member`). Two sites that
 //! decided the same fact with two tests disagreed on M4 (review F1).
 
+use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -420,4 +421,27 @@ fn lex_slice(slice: &str) -> Option<Vec<SliceTok<'_>>> {
 /// Words that lex as identifiers but cannot be a namespace's name here.
 fn is_reserved_word(text: &str) -> bool {
     matches!(text, "inline" | "namespace" | "export" | "extern")
+}
+
+/// Whether opening `d` writes `inline` ([namespace.def]: required on the original
+/// definition, optional on a later one), in the token stream the parser read:
+/// the token at the opening's start (`inline namespace v1 {`, `INL namespace v1 {`
+/// with `INL` expanding to `inline`), or before it, or, for a later component of a
+/// nested form (`namespace a::inline b {`), the token before the name. Kiln's AST
+/// records the namespace's semantic `inline` on every redeclaration, not the
+/// keyword each opening wrote, so this asks Kiln's token kinds through
+/// [`slip_kiln::Tokens`]; who writes the keyword is [`opening_writer`]'s question.
+/// WP-194 fix round 2, class A: this replaces a re-lex of the header's bytes in
+/// `wrap.rs` (a second reader).
+pub(super) fn opening_writes_inline(unit: &Unit<'_>, d: DeclId) -> bool {
+    let ast = unit.ast();
+    let Some(ext) = ast.decl_extents.get(d) else { return false };
+    let Some(kw) = unit.interner().get("inline") else { return false };
+    let toks = unit.tokens();
+    let is_inline = |k: Option<TokKind>| k == Some(TokKind::Identifier(kw));
+    if ext.qual.is_valid() {
+        return is_inline(toks.expanded_kinds_around(ext.name.lo, ext.name.hi).0);
+    }
+    is_inline(toks.kind_of(ext.full.lo))
+        || is_inline(toks.expanded_kinds_around(ext.full.lo, ext.full.hi).0)
 }

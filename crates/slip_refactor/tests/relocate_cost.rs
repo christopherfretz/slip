@@ -27,7 +27,8 @@ use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
 use slip_refactor::relocate::{
-    BlobSink, digest_options, extract_facts_from_digest, plan_unit, publish_facts,
+    BlobSink, ChainOpening, FileCondMap, OpeningWriter, digest_options, extract_facts_from_digest,
+    plan_unit, publish_facts,
 };
 
 #[derive(Default)]
@@ -299,5 +300,118 @@ fn migrate_map_cost_on_lib_support() {
     );
     for (k, v) in counters.iter().filter(|(k, _)| k.starts_with("m4.")) {
         eprintln!("COUNTER|{k}|{v}");
+    }
+}
+
+/// WP-194 fix round 2, ruling 7 (class D): how often the copied-header rule
+/// refuses on real code. Over the units of `SLIP_COST_ONLY` (default
+/// `/llvm/lib/Support/`), every namespace opening written in an owned file:
+/// how many headers hold an expansion, and how many of those a copy at the
+/// opening's closing brace (the farthest copy point) would refuse. Each opening
+/// counts once over every unit (refused if any unit refuses).
+#[test]
+#[ignore = "by hand, in release mode: needs the LLVM corpus (SLIP_CORPUS_DIR)"]
+fn class_d_over_refusal_on_corpus() {
+    let Some(corpus) = std::env::var_os("SLIP_CORPUS_DIR").map(PathBuf::from) else {
+        eprintln!("SKIP: SLIP_CORPUS_DIR is not set");
+        return;
+    };
+    let only = std::env::var("SLIP_COST_ONLY").unwrap_or_else(|_| "/llvm/lib/Support/".to_owned());
+    let jobs: usize =
+        std::env::var("SLIP_COST_JOBS").ok().and_then(|v| v.parse().ok()).unwrap_or(6).clamp(1, 8);
+    let obs = observers(&corpus, &only);
+    assert!(!obs.is_empty(), "no unit matches {only}");
+    let src = corpus.join("llvm").join("src").to_string_lossy().into_owned().into_bytes();
+    let opts = || {
+        let mut o = ParseOptions::default();
+        o.pp_record = true;
+        o.written = true;
+        o
+    };
+    type Row = ((Vec<u8>, u64), (bool, bool, bool));
+    let per_unit: Vec<Option<Vec<Row>>> = par_map(&obs, jobs, &|o: &Observer| {
+        let (_, res) = slip_kiln::parse_observer_with(o, Phase::Map, 0, opts(), |unit| {
+            let ast = unit.ast();
+            let sm = unit.sm();
+            let mut maps: BTreeMap<FileId, FileCondMap> = BTreeMap::new();
+            let mut rows = Vec::new();
+            let mut skip = [0usize; 5];
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() != slip_kiln::kiln::ast::decl::DeclKind::Namespace {
+                    continue;
+                }
+                let Some(ext) = ast.decl_extents.get(d) else {
+                    skip[0] += 1;
+                    continue;
+                };
+                if ext.full.lo.is_macro() {
+                    skip[1] += 1;
+                    continue;
+                }
+                let (Some((f, lo, hi)), Some((bf, blo, bhi))) =
+                    (sm.editable_file_range(ext.full), sm.editable_file_range(ext.body))
+                else {
+                    skip[2] += 1;
+                    continue;
+                };
+                let Some(path) = unit.real_path(f) else {
+                    skip[3] += 1;
+                    continue;
+                };
+                if f != bf || !path.starts_with(&src) || bhi <= blo + 1 {
+                    skip[4] += 1;
+                    continue;
+                }
+                let op = ChainOpening {
+                    decl: d,
+                    root_name_decl: Some(d),
+                    file: f,
+                    open_offset: u64::from(lo),
+                    body_lo: u64::from(blo) + 1,
+                    body_hi: u64::from(bhi) - 1,
+                    close_offset: u64::from(hi),
+                    writer: OpeningWriter::File,
+                };
+                let map = maps.entry(f).or_insert_with(|| FileCondMap::build(unit, f));
+                let has = map.header_expansions(unit, &op).is_some_and(|(_, e)| !e.is_empty());
+                let at_lo = has && map.header_macros_change(unit, &op, op.body_lo);
+                let at_hi = has && map.header_macros_change(unit, &op, op.body_hi);
+                rows.push(((path.to_vec(), op.open_offset), (has, at_lo, at_hi)));
+            }
+            if rows.is_empty() {
+                eprintln!("CLASS_D_SKIP|{skip:?}");
+            }
+            rows
+        })
+        .unwrap();
+        res
+    });
+    let mut all: BTreeMap<(Vec<u8>, u64), (bool, bool, bool)> = BTreeMap::new();
+    let mut failed = 0usize;
+    for r in per_unit {
+        let Some(rows) = r else {
+            failed += 1;
+            continue;
+        };
+        for (k, (a, b, c)) in rows {
+            let e = all.entry(k).or_default();
+            *e = (e.0 || a, e.1 || b, e.2 || c);
+        }
+    }
+    let with_exp = all.values().filter(|v| v.0).count();
+    let refused_lo = all.values().filter(|v| v.1).count();
+    let refused_hi = all.values().filter(|v| v.2).count();
+    eprintln!(
+        "CLASS_D|units={}|failed={failed}|openings={}|headers_with_expansion={with_exp}|refused_at_body_lo={refused_lo}|refused_at_close={refused_hi}",
+        obs.len(),
+        all.len()
+    );
+    for ((path, off), v) in all.iter().filter(|(_, v)| v.0).take(40) {
+        eprintln!(
+            "CLASS_D_ROW|{}:{off}|refused_lo={}|refused_close={}",
+            String::from_utf8_lossy(path),
+            v.1,
+            v.2
+        );
     }
 }
