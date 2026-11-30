@@ -1156,13 +1156,32 @@ int use() { legacy::B b; legacy::C c; return eq(b, b) + eq(c, c); }
         BTreeSet::from([legacy_row(&[w]), (true, BTreeSet::new(), Vec::new())]),
         "pack expansion: the second expression fails closed (WB1)"
     );
+
+    // The same, beside `alleq<W2>`, whose own expression has W2's set at the same token:
+    // a row is matched on its specialisation, so `alleq<W, W2>`'s second expression does
+    // not borrow `alleq<W2>`'s set (it stays unknown; `alleq<W2>` writes {W2, legacy}).
+    let fold2 = format!(
+        "{WB1_CONV_TYPES}template<class... T> bool alleq(const T&... a) {{ return ((a == a) && ...); }}\n\
+         int use() {{ legacy::W x; legacy::W2 p; return alleq(x, p) + alleq(p); }}\n"
+    );
+    let fx =
+        SurveyFixture::build("wp192-fr2-fold2", &[("f.cpp", &fold2)], &[("f.cpp", &[])], false);
+    let w = key_of_entity(&fx, 0, "f.cpp", "legacy::W");
+    let w2 = key_of_entity(&fx, 0, "f.cpp", "legacy::W2");
+    assert_eq!(
+        op_rows(&fx, 0, "f.cpp", "operator=="),
+        BTreeSet::from([legacy_row(&[w]), legacy_row(&[w2]), (true, BTreeSet::new(), Vec::new())]),
+        "a row never takes another specialisation's expression (WB1)"
+    );
 }
 
-/// WB1 class, kinds 21, 24 and 27: these rows are unions over the instantiations' rows, so
-/// two instantiations that resolve one dependent call to two different functions contribute
-/// both (clang: `f<int>` calls `pick(int)`, `f<long>` calls `pick(long)`).
+/// WB1 class, kinds 21, 24, 27 and 28: these rows are unions over the instantiations' rows,
+/// so two instantiations that resolve one dependent call to two different functions
+/// contribute both (clang: `f<int>` calls `pick(int)`, `f<long>` calls `pick(long)`). Kind
+/// 28 read no per-specialisation row before fix round 2, so a rebuilt template's dependent
+/// call gave no key.
 #[test]
-fn survey_kinds_21_24_27_union_over_instantiations() {
+fn survey_kinds_21_24_27_28_union_over_instantiations() {
     let files: &[(&str, &str)] = &[
         (
             "p.h",
@@ -1172,31 +1191,41 @@ fn survey_kinds_21_24_27_union_over_instantiations() {
             "a.cpp",
             r#"#include "p.h"
 #include "dep/ro.h"
+#include "gen/g.h"
 namespace GL = legacy::in;
 template<class T> int viaalias(T t) { return GL::pick(t); }
 namespace u { using namespace legacy::in; template<class T> int viadir(T t) { return pick(t); } }
-int use() { return viaalias(1) + viaalias(1L) + u::viadir(1) + u::viadir(1L) + ro(1) + ro(1L); }
+int use() { return viaalias(1) + viaalias(1L) + u::viadir(1) + u::viadir(1L) + ro(1) + ro(1L)
+  + gt(1) + gt(1L); }
 "#,
         ),
         (
             "dep/ro.h",
             "#pragma once\ntemplate<class T> int ro(T t) { return legacy::in::pick(t); }\n",
         ),
+        (
+            "gen/g.h",
+            "#pragma once\ntemplate<class T> int gt(T t) { return legacy::in::pick(t); }\n",
+        ),
     ];
-    let fx = SurveyFixture::build("wp192-fr2-union", files, &[("a.cpp", &[])], false);
+    let fx = SurveyFixture::build("wp192-fr2-union", files, &[("a.cpp", &[])], true);
     let pi = key_of_entity(&fx, 0, "p.h", "legacy::in::pick(int)");
     let pl = key_of_entity(&fx, 0, "p.h", "legacy::in::pick(long)");
+    let both = vec![pi.min(pl), pi.max(pl)];
 
     let aliases = fx.aliases(0, "a.cpp");
     let gl = aliases.aliases.iter().find(|a| a.name == b"GL").expect("GL row");
-    assert_eq!(gl.reached, vec![pi.min(pl), pi.max(pl)], "kind 24: both instantiations: {gl:?}");
+    assert_eq!(gl.reached, both, "kind 24: both instantiations: {gl:?}");
 
     let dirs = fx.directives(0, "a.cpp");
     assert_eq!(dirs.entries.len(), 1, "{dirs:?}");
-    assert_eq!(dirs.entries[0].reached, vec![pi.min(pl), pi.max(pl)], "kind 21: {dirs:?}");
+    assert_eq!(dirs.entries[0].reached, both, "kind 21: {dirs:?}");
 
     let ro: BTreeSet<Digest> = fx.readonly_refs(0, "dep/ro.h").refs.iter().map(|r| r.key).collect();
     assert_eq!(ro, BTreeSet::from([pi, pl]), "kind 27: one row per instantiation's key");
+
+    let generated = fx.generated(0, "gen/g.h");
+    assert_eq!(generated.referenced_keys, both, "kind 28 (WB1 class): {generated:?}");
 }
 
 /// Kinds 18 (`names`) & 20 (`shadows`) row-level tests and variant probes (WA2 parity, kills O5):
@@ -1963,6 +1992,39 @@ const char* probe(void* h) {
             .iter()
             .any(|e| e.kind == StringsRttiKind::SymbolLookup && e.text.contains("dlsym"))
     );
+}
+
+/// N-B3 (fix round 2): a stringised argument whose string survives (`STR(legacy::dbgs())`)
+/// is a kind-26 string literal, not a kind-25 `unsubstituted_arg`; one whose string is
+/// dropped (`DROP(#X)`) is an `unsubstituted_arg` (`spec/migrate.md` kind 25, `09` §9.4).
+#[test]
+fn survey_kinds_25_26_stringised_argument() {
+    let src = r"namespace legacy { int dbgs(); }
+#define DROP(X) 0
+#define STR(X) #X
+#define DSTR(X) DROP(#X)
+const char* f4() { return STR(legacy::dbgs()); }
+int f6() { return DSTR(legacy::dbgs()); }
+";
+    let fx = SurveyFixture::build("wp192-fr2-nb3", &[("m.cpp", src)], &[("m.cpp", &[])], false);
+    let str_at = src.find("STR(legacy").unwrap(); // the literal spans the invocation
+    let dstr_at = src.find("DSTR(legacy").unwrap() + 5;
+    let lits: Vec<_> = fx
+        .strings_rtti(0, "m.cpp")
+        .entries
+        .into_iter()
+        .filter(|e| e.kind == StringsRttiKind::StringLiteral)
+        .collect();
+    assert_eq!(lits.len(), 1, "only STR's string survives: {lits:?}");
+    assert_eq!((lits[0].lo, lits[0].text.as_str()), (str_at as u64, "legacy::dbgs()"));
+    let ranges: Vec<u64> = fx
+        .uncovered(0, "m.cpp")
+        .ranges
+        .iter()
+        .filter(|r| r.cause == UncoveredCause::UnsubstitutedArg)
+        .map(|r| r.lo)
+        .collect();
+    assert_eq!(ranges, vec![dstr_at as u64], "only DSTR's argument is dropped");
 }
 
 /// Kind 27 (`readonly_refs`) row-level tests and variant probes (SF2 + kills O1!):

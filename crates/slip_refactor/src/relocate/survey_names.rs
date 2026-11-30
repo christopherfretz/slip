@@ -460,7 +460,9 @@ pub(super) fn collect(
     }
 
     // Also check per-specialisation rows (`ast.written_refs.specs()`) in read-only templates
-    // for `ReadOnlyRefsFact` (checking `under_from` before any path/line allocation).
+    // for `ReadOnlyRefsFact` (checking `under_from` before any path/line allocation), and in
+    // rebuilt templates for `GeneratedFact::referenced_keys` (WP-192 fix round 2, WB1 class:
+    // a dependent reference resolved only in instantiations has no main-entry entity).
     for (_, inst) in ast.written_refs.specs() {
         let Some(raw_ent) = inst.entity else { continue };
         if ast.decls.get(raw_ent).kind() == DeclKind::Namespace
@@ -473,6 +475,16 @@ pub(super) fn collect(
             continue;
         }
         let Some((fid, class)) = file_cache.loc_class(sm, e.range.lo) else { continue };
+        if class == FileClass::Rebuilt {
+            if let Holder::Unit(ref_unit) = unit_holding(ast, keys, &mut params, raw_ent)
+                && ns_cache.under_from(ast, ref_unit)
+                && let Some(key) = unit_key(ast, sm, keys, file_cache, ref_unit)
+                && let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec)
+            {
+                gen_by_file.entry(file).or_default().referenced_keys.insert(key);
+            }
+            continue;
+        }
         if class != FileClass::ReadOnly {
             continue;
         }
