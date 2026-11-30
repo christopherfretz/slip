@@ -764,24 +764,26 @@ indeterminate for `kiln/placeholder-constraint-spec-rows`
 (`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
 R27).
 
-Kiln records no specialisation's row either for a dependent name in a
-template-head (a non-type parameter's type, its placeholder's
-type-constraint: `template <class T, C<typename T::X> auto V>`,
-`template <class T, decltype(mk(T{})) *P>`) or in a deduction guide's
-explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
-round 7, the sixth review's WA-1). A holder with such an entry,
-`DEPENDENT` and with no row, within one of its own template-heads
-(`<` through `>`: the head of the template it is the pattern of, of
-the template it is, or of the partial specialisation it is) or, for a
-deduction guide, before its name, is a gap holder whether or not a
-placeholder deduced its type. Every declaration instantiated from it
-fails closed as above, for `kiln/template-head-spec-rows`; an alias
-template, which has no instances, fails closed in its own operand
-unit, where the rows of its uses are written
-(`tests/indeterminate/_/operands-template-head-*`, its cause
-`tests/differ/_/operands-template-head-cause`, the control
-`tests/differ/_/operands-template-head-not-dependent-control`;
-pitfall R29). Kiln's K1 (rows for these entries) closes it. A unit
+Kiln WP-3743 (pin `fba458ceb`) records per-specialisation `SpecRef` rows
+for dependent names in template-heads (a non-type parameter's type,
+including inside template-template parameter heads, and its
+placeholder's type-constraint: `template <class T, C<typename T::X> auto V>`,
+`template <class T, decltype(mk(T{})) *P>`) and in deduction-guide and
+constructor `explicit(expr)` specifiers (`explicit(sizeof(typename T::X) > 0)`),
+making `tests/differ/_/operands-template-head-{alias,guide-explicit,nttp-constraint,nttp-type}`,
+`operands-explicit-specialisation`, and pitfall R29 determinate. One
+remaining gap — a 2-level member function template's non-type parameter
+type (`M2<int>::g<n::S, 0>` in
+`tests/indeterminate/_/operands-template-head-member-enable-if`) — still
+produces no `SpecRef` row. Because `TEMPLATE_HEAD` in `operands/ledger.rs`
+is already gated on `!with_rows.contains(&id)`, it stays in place as a
+narrowed fail-closed guard for any holder with an unrowed `DEPENDENT`
+entry within one of its own template-heads (`<` through `>`) or, for a
+deduction guide, before its name: declarations instantiated from such a
+gap holder fail closed for `kiln/template-head-spec-rows` (an alias
+template in its own operand unit; cause test
+`tests/differ/_/operands-template-head-cause`, control
+`tests/differ/_/operands-template-head-not-dependent-control`). A unit
 that is a gap of both kinds takes the placeholder's cause.
 
 **Conservation.** Every entry that takes part is decided by its
@@ -801,7 +803,11 @@ the digest's tests (§13 item 9).
 `kiln/template-head-spec-rows` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
-`_BitInt(e)`, whose width Kiln keeps as a profile); `operands/splice`;
+`_BitInt(e)`, whose width Kiln keeps as a profile);
+`kiln/coawait-no-oper-set` (a pattern's `co_await` or `co_yield` with
+no `operator co_await` set, §8.1); `kiln/fold-arrow-star-no-oper-set`
+(a pattern's fold over `->*` with no `operator->*` set, §8.1);
+`operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
 (a site-9 entry naming a local the unit's numbering never met, which
 is not self-contained). A local no numbering met is declared in an
@@ -1888,7 +1894,7 @@ and taints) with at least one site produces a `RelaxedUnit { class, key,
 digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
 order), returned for the groups the walk gives detail for.
 
-#### G-pat set sites, the operator join, Option 2 (`non_overloadable`), and Option A (`constraint_spine`) (WP-189)
+#### G-pat set sites and the operator join (WP-189)
 
 In production (`Relax::production` for step 1 post-image, `Relax::for_pre` for
 step 4 pre-image carrying step 1's used-namespace-rule `RelaxScope`), G-pat set
@@ -1913,45 +1919,62 @@ no `RelaxedUnit` is emitted.
   operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
   `requires`-expression, `decltype`, `typeof(expr)`) in a generic lambda's body.
   Candidates there stay strict and increment `digest.relax.sites.not_admitted`.
-- **Option 2 — `non_overloadable` operator expressions (KG2 interim).**
-  An `oper_lookups` candidate (`BinaryOperator`, `CompoundAssignOperator`,
-  `UnaryOperator`, or `CXXFoldExpr`; never `DependentCoawaitExpr`) with no
-  `PatternNode::Oper` is admitted with flag `non_overloadable` (counted
-  separately in `digest.relax.sites.non_overloadable`) iff every operand's
-  type, as written at the definition (unwrapping `ImplicitCastExpr`), after
-  stripping references and cv-qualifiers and desugaring type sugar (unwrapping
-  `Decltype`/`TypeOf` to their underlying type when non-dependent), has a
-  canonical form in the positive allowlist: concrete scalar `Builtin` (NOT
-  `Enum`, NOT `Dependent`, NOT `Void`/`Overload`/`BoundMember`/`Error`),
-  `Pointer`, `MemberPointer`, array (`ConstantArray`, `IncompleteArray`,
-  `VariableArray`, `DependentSizedArray`), or `Function`, whatever the template
-  arguments are (`[over.match.oper]/1`).
-  - Qualify: `T*`, `typename T::type*`, `T*&`, `decltype(sizeof(T))`.
-  - Do NOT qualify (stay strict): `T`, `typename T::type`, `decltype(expr)` of
-    a dependent expression, a placeholder (`auto` / `decltype(auto)` / CTAD),
-    an `Enum`, a class/record (`Record`), and any `Dependent` or unknown type.
-  - For a `CXXFoldExpr`, every written operand (the pattern operand, and the
-    init operand for a binary fold) must qualify.
-  - Admitted `non_overloadable` sites carry an empty `sel`, `rows = 1`
-    (vacuously witnessed), and **still go through conditions 1 and 2 on `elems`**
-    (`verify.md` §4 step 2r).
-- **Option A — `constraint_spine` logical operators (C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).**
-  A `BinaryOperator` with `BinaryOp::LAnd` or `BinaryOp::LOr` is admitted with
-  flag `constraint_spine` (counted separately in
-  `digest.relax.sites.constraint_spine`, distinct from `non_overloadable`) when
-  it lies on the unparenthesized top-level constraint spine — i.e., reached
-  from the root of a non-lambda `requires`-clause (template-head or trailing)
-  or a `concept` definition's `constraint-expression` through `LAnd`/`LOr`
-  nodes only. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
-  `RequiresExpr`) clears/stops the spine immediately. Note on `ParenExpr`
-  (N3): by `[temp.constr.normal]/1`, the normal form of `(E)` is the normal
-  form of `E` (parentheses do not make a conjunction atomic); Option A stops at
-  `ParenExpr` as a conservative syntactic boundary, whereas `!`, calls, casts,
-  and fold expressions `(T::v && ...)` genuinely enter atomic constraints where
-  user-defined `operator&&`/`operator||` can be selected (a fold stays strict
-  for pre-P2963 soundness as well, N2). A lambda's `requires`-clause stays
-  excluded by S6. Admitted `constraint_spine` sites carry an empty `sel`,
-  `rows = 1`, and **still go through conditions 1 and 2 on `elems`**.
+- **No set where no operator can be selected (Kiln pin `fba458ceb`).** Kiln
+  records no `oper_lookups` entry for an operator expression none of whose
+  operands can select a user-defined operator (`[over.match.oper]/1`: every
+  operand of a non-dependent, non-class, non-enumeration type, such as
+  `T* != T*`, `T* += n` or a fold over `bool`), and none for a `&&` / `||` on
+  the constraint normalization spine of a `requires`-clause or a `concept`
+  definition, parenthesised or not, including a nested requirement and a
+  lambda's `requires`-clause (`[temp.constr.op]`; Kiln `spec/ast.md` §8.5).
+  Such an expression is not a candidate: it has no set site and stays in the
+  strict digest, where it is equal when the operands are. WP-189's two
+  interims for these shapes (Option 2 `non_overloadable` and Option A
+  `constraint_spine`) were retired at that pin (`docs/wp/WP-189.md`, "Retired
+  at pin fba458ceb"): a candidate with no `PatternNode::Oper` is refused
+  (`not_admitted`).
+  - **Except `co_await` and `co_yield` (PR #61 fix round 2, WC1).** Kiln's
+    gate asks whether the written operand can overload, but the argument
+    of `operator co_await` is `promise.await_transform(e)` or
+    `promise.yield_value(e)` (`[expr.await]/3.2-3.3`), which can be a
+    class whatever `e` is: Kiln at `fba458ceb` drops a set that decides
+    the instantiation, and its instantiation then looks the operator up
+    at the point of instantiation. So a pattern's `DependentCoawaitExpr`,
+    and a pattern's `CoyieldExpr` (Kiln's form holding the operand alone),
+    with no `oper_lookups` entry is **indeterminate**,
+    `kiln/coawait-no-oper-set`, never equal in the strict digest. This is
+    a workaround while Kiln is frozen (`docs/requests/kiln-workarounds.md`
+    row 1): once Kiln records the set for every pattern `co_await` and
+    `co_yield`, it is removed and such pairs differ (`Changed`) through
+    their sets.
+    The cost: a coroutine template whose `co_await` or `co_yield` operand
+    cannot overload (a pointer, a scalar) never verifies, even between
+    identical trees, until Kiln WP-3842 lands. LLVM 19.1.7's
+    `llvm/lib/Support` and the libc++ headers have no `co_await` or
+    `co_yield` (`llvm/lib` and `llvm/include` name them only in comments
+    and in the demangler's strings), so the corpus does not pay it.
+  - **Except a fold over `->*` (PR #61 fix round 3, WD1).** Kiln's gate
+    asks whether a fold's written operands (the pattern, the init) can
+    overload, but a fold's later `->*` takes an intermediate result as an
+    argument: built-in `p->*m` is an lvalue of the member's type, which
+    can be a class or an enumeration whatever the written operands are
+    (`(p ->* ... ->* m)` with `T* p` and `X T::*... m`, where `p->*m1` is
+    a class `D` and the next `->*` calls a user `operator->*(D&, int C::*)`).
+    Kiln at `fba458ceb` drops that set, and its instantiation then looks
+    the operator up at the point of instantiation. So a pattern's
+    `CXXFoldExpr` whose operator is `->*`, with no `oper_lookups` entry, is
+    **indeterminate**, `kiln/fold-arrow-star-no-oper-set`, in the full
+    walk and in a profile, never equal in the strict digest; it is decided
+    from Kiln's fold node and its operator field. No other fold-operator
+    makes a class or an enumeration from operands of neither: comma gives
+    the right operand's type, an assignment the left's, `.*` is not
+    overloadable, and the rest give arithmetic, pointer or `bool` results
+    (`<=>` is no fold-operator). This is a workaround while Kiln is frozen
+    (`docs/requests/kiln-workarounds.md` row 2): once Kiln records the set
+    for every pattern fold over `->*`, it is removed and such pairs differ
+    (`Changed`) through their sets. A fold over `->*` whose intermediates
+    are all pointers, or that is instantiated with one element, is refused
+    too (the pattern alone cannot tell).
 - **`sel`, `rows`, `scoped`, and `hider`.**
   - For each `SpecRef` row of a joined pattern site's `(slot, entry)` pairs
     (`slot = 0` for `PatternNode::Expr` and `PatternNode::Oper(_, 0)`, `slot = 1`
@@ -2817,6 +2840,68 @@ Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
 baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
 `scheme = 3`.
 
+The Kiln pin move `fd3b10ed0` → `fba458ceb` (Kiln PRs #963–#994, PCH
+`FORMAT_VERSION` 205, BMI `IMAGE_VERSION` 113) updates schema tables and
+retires interims closed at the pin while keeping `scheme = 3`:
+- **WP-106 K1/K2/CTAD retired (K9 retained):** Kiln WP-3735 (`typeof_unqual`
+  strips `_Atomic` and address spaces), WP-3736 (dependent `typeof_unqual(T)`
+  canonicalizes as `TypeOfOperand::Type` when `unqual` is set;
+  `DependentBitInt` keeps written width as `ExprOperand::Expr` sugar), and
+  WP-3710 (dependent CTAD placeholders canonicalize per template with
+  `deduced == Some(QualType::DEPENDENT)`) retire `lost_sugar`, `refuse_k1_tu`,
+  `unkept_args`, and `expr_profile`'s `ctad` workaround; `TypeOfOperand::Type`
+  (when `unqual`) and `DeducedTemplateSpecialization.deduced` (as `bool`
+  `dependent`) become `in`. WP-106 FR5's K9 refusal (`refuse_k9_tu`,
+  `arena_holds_addr_space`) stays untouched.
+- **WP-122 K1 tripwire retired & W1 un-pended:** Kiln WP-3733/WP-3737
+  (`41741ec90`) emit `FriendForm` rows with `heads` for unqualified member
+  friend class templates (read through `write_friend_heads_key`), retiring
+  `KILN_K1_TRIPWIRE` and `KILN_K1_REFUSED` in `tests/reach.rs` (0 unaccounted
+  nodes and 0 net refusals across all pair fixtures and both libstdc++ 14
+  stdlib TUs). Kiln WP-3740 (#972) keeps each redeclared partial
+  specialisation's own `PartialSpecInfo` and `args_as_written`, un-pending
+  `differ/_/spelling-redecl-partial-spec-{args,requires}`.
+- **WP-3743 narrows `TEMPLATE_HEAD`** (§2.4 above), making 4
+  `operands-template-head-*` pairs, `operands-explicit-specialisation`, and
+  all four R29 bad trees determinate while keeping `TEMPLATE_HEAD` gated on
+  unrowed entries for the remaining 2-level member-template NTTP-type gap.
+- **WP-3717 / WP-3775:** parenthesised `requires` spines and concept
+  definitions emit no spurious `operator` written-ref entries, and
+  non-overloadable operators / block-scope `extern` ADL suppression hold at
+  the pin (`equal/_/wp3775-parenthesised-requires-spine`,
+  `differ/_/wp3775-concept-def-parenthesised-spine`,
+  `equal/_/wp3717-non-overloadable-operators`).
+- **Known Kiln-vs-clang divergences at `fba458ceb`:**
+  1. *Kiln 3711 part 2 (= WP-3738 & WP-3744, `4782dd2a3` / PR #973,
+     `kiln/spec/sema-templates.md` §4.8):* constrained qualified friend
+     function templates against unconstrained members (`[temp.over.link]/6`,
+     `[dcl.meaning]/1`) and `[temp.friend]/5` member friend class template
+     inner-head checks — Kiln and GCC reject mismatched constraints/heads
+     across non-template, explicit-specialization, and dependent qualifiers,
+     whereas clang 19 and 22 diverge (silently dropping or accepting
+     template-scoped mismatches with `-Wunsupported-friend`).
+  2. *Kiln WP-3736 (`34bc540c3` / PR #970, `kiln/spec/types.md` §5.3):*
+     dependent `typeof_unqual(T*)` / `typeof_unqual(W<T>)` (concrete outer
+     type over a dependent operand) — Kiln keeps every dependent
+     `typeof_unqual` canonical over `canonical(T)`, whereas clang 19
+     simplifies concrete-outer forms to `T*` / `W<T>`; conservative in Slip
+     (at most a false difference, never a wrong equal:
+     `differ/_/typeof-unqual-{pointer,class-template}`).
+  3. *Open Kiln defect at `41741ec90` (`kiln_sema/src/templ/subst/decls.rs:2531-2556`,
+     `Substituter::friend_head`):* instantiating a nested class template
+     (`O<int>::S<long>`) whose enclosing-member friend class template carries
+     a matching `requires`-clause or type-constraint spuriously fails head
+     comparison (4 valid-C++20 `equal/_/wp126-*` pairs marked `# pending`).
+  4. *Kiln WP-3706 (`OperLookups::by_stmt` on dependent `CXXForRangeStmt`):*
+     Slip reads `OperLookups::by_stmt` into `CXXForRangeStmt`'s digest stream
+     as `ref*sorted?` (closing the wrong-equal on definition-context operator
+     changes: `differ/OperLookups/by_stmt`). When instantiated with an iterator
+     whose namespace provides an ADL template `operator!=` alongside a
+     definition-context `operator!=`, Kiln currently selects the
+     definition-context overload (matching GCC 14) whereas clang 19 selects the
+     ADL template (conservative in Slip: safe false-differ direction; reported
+     to `kiln-helper`).
+
 WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
 WP-3200): every constructor's stream writes, after `ColdDeclData`
 `ctor_inits`, the presence byte of the record and, for a constructor
@@ -3025,7 +3110,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
-| `digest.relax.sites.sets`, `.non_overloadable`, `.constraint_spine`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted (total), subset admitted via Option 2 `non_overloadable`, subset admitted via Option A `constraint_spine`, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
+| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the

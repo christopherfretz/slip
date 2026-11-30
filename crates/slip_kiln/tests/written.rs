@@ -1826,19 +1826,22 @@ fn s5_5_origin_does_not_follow_a_friend_that_does_not_define() {
             assert_eq!(u.ast().first(o), u.ast().first(f), "{name}: the origin is the function's");
         });
     }
+    // Kiln WP-3709 stopped registering `FriendKind::Declared` in qualified
+    // lookup, so `n::f(1)` resolves to the namespace declaration; an
+    // unqualified ADL call `f(a)` to a hidden friend defined in the class
+    // template still resolves to the instantiated friend whose `origin` is
+    // the pattern's defined friend.
     let src = "\
 namespace n {
-void f(int);
-template <class T> struct A { friend void f(int) {} T x{}; };
+template <class T> struct A { friend void f(A) {} T x{}; };
 }
 n::A<int> a;
-void h() { n::f(1); }
+void h() { f(a); }
 ";
     with_unit("origin-friend-defined", src, |u| {
         let r = written_refs(u);
-        let call =
-            r.iter().find(|x| bytes(u, x.name) == at(src, "n::f(1)", "f")).expect("the call");
-        let friend = decl_at(u, at(src, "friend void f(int) {}", "f").0);
+        let call = r.iter().find(|x| bytes(u, x.name) == at(src, "f(a)", "f")).expect("the call");
+        let friend = decl_at(u, at(src, "friend void f(A) {}", "f").0);
         assert_eq!(origin(u, call.referent), friend, "the defined friend is followed");
     });
 }
@@ -2192,10 +2195,9 @@ Agg use_agg() { return make<Agg>(1, 2); }
             "expected instantiated CXXParenListInitExpr for T(a, b) with Agg"
         );
         for e in paren_inits {
-            assert_eq!(
-                ee.written_extent(e),
-                None,
-                "WP-3724 not at this pin: instantiated CXXParenListInitExpr must fail closed (None)"
+            assert!(
+                ee.written_extent(e).is_some(),
+                "WP-3724 is at this pin: instantiated CXXParenListInitExpr now has a written extent"
             );
         }
     });

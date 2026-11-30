@@ -9,9 +9,7 @@ indeterminate MacU
 indeterminate mac_as
 indeterminate mac_atomic
 indeterminate mac_choose()
-indeterminate mac_choose()::<operands>
 indeterminate mac_stmt()
-indeterminate mac_stmt()::<operands>
 indeterminate template <class> decltype(_Generic((t), typeof_unqual(T): 1, default: 2.)) mac_gen_expr(type-parameter-0-0)
 indeterminate template <class> decltype(_Generic((t), typeof_unqual(T): 1, default: 2.)) mac_gen_expr(type-parameter-0-0)::<operands>
 indeterminate template <class> decltype(_Generic(MacU<T>, int: 1, default: 2.)) mac_gen_type(type-parameter-0-0)

@@ -83,7 +83,7 @@ pub const SCOPED_EXISTING: u64 = 5;
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "six independent per-site flags: keep, hider, clear, non_overloadable, constraint_spine, main"
+    reason = "four independent per-site flags: keep, hider, clear, main"
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelaxedSite {
@@ -119,17 +119,6 @@ pub struct RelaxedSite {
     pub hider_refs: Vec<Vec<u8>>,
     /// Kind 1 (set): elements ascending by `ref_bytes` (§1.1, §3.1).
     pub elems: Vec<SetElem>,
-    /// Kind 1 (set): `true` when admitted via WP-189 Option 2's
-    /// `non_overloadable` rule (no `PatternNode::Oper`, all operands provably
-    /// non-overloadable per C++ `[over.match.oper]/1`, empty `sel`, still
-    /// subject to conditions 1 and 2).
-    pub non_overloadable: bool,
-    /// Kind 1 (set): `true` when admitted via WP-189 Option A's
-    /// `constraint_spine` rule (`BinaryOp::LAnd`/`LOr` on the unparenthesized
-    /// top-level constraint spine of a non-lambda `requires`-clause or
-    /// `concept` definition per C++20 `[temp.constr.normal]/1`,
-    /// `[temp.constr.op]`; empty `sel`, still subject to conditions 1 and 2).
-    pub constraint_spine: bool,
     /// Kind 1 (set): `true` when the site is written in the observer's main
     /// file itself, not in an inclusion (WP-189 FR2 MF3). Every instantiation
     /// of a template defined there is in this translation unit, so `sel`
@@ -189,10 +178,12 @@ pub struct ChangedSite {
     pub flags: u64,
 }
 
-/// `ChangedSite::flags` bit 0: the site can select a user-defined function
-/// (neither `non_overloadable` nor `constraint_spine`), so §8's limit for an
-/// instantiation outside the run applies and the key gets a
-/// `pattern_accepted` note (WP-189 FR2 N-d).
+/// `ChangedSite::flags` bit 0: the site can select a user-defined function,
+/// so §8's limit for an instantiation outside the run applies and the key
+/// gets a `pattern_accepted` note (WP-189 FR2 N-d). Every changed set site
+/// has it: the sites that had not (WP-189's `non_overloadable` and
+/// `constraint_spine`) were retired at Kiln pin `fba458ceb`, where Kiln
+/// records no set for them. Readers still honour a record without it.
 pub const CHANGED_EXPOSED: u64 = 1;
 /// `ChangedSite::flags` bit 1: a lost non-moving member of a source namespace
 /// passed only because the site is written in the observer's main file

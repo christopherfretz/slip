@@ -11,3 +11,4 @@ indeterminate template <class> S::operator type-parameter-0-0() const
 indeterminate template <class> bool operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)
 indeterminate vk3
 indeterminate vk3::<value>
+indeterminate S::operator X<a::X>() const::<operands>

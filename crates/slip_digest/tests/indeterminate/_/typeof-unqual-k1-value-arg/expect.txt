@@ -1,6 +1,0 @@
-indeterminate <order>
-indeterminate X
-indeterminate X<false>
-indeterminate X<false>::<operands>
-indeterminate X<false>::a
-indeterminate m

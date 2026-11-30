@@ -1,0 +1,11 @@
+changed DefDep
+changed d1
+changed d2
+changed R1
+changed R2
+changed template <class> int caller(type-parameter-0-0)
+changed template <class, class> void fn_def(type-parameter-0-0)
+added template <class> type-parameter-0-0 * hp(type-parameter-0-0)
+removed template <class> typeof_unqual(type-parameter-0-0) * hp(type-parameter-0-0)
+added template <class> type-parameter-0-0 h(type-parameter-0-0)
+removed template <class> typeof_unqual(type-parameter-0-0) h(type-parameter-0-0)

@@ -1,0 +1,6 @@
+# WP-3775: parenthesised requires-clause spine and concept definition differ
+# between C2/a+a (A) and C3/a-a (B).
+changed Both
+removed template <class> requires ((Both<T>) && (requires (T a) { a + a; })) int fn(type-parameter-0-0)
+added template <class> requires ((Both<T>) && (requires (T a) { a - a; })) int fn(type-parameter-0-0)
+changed call()

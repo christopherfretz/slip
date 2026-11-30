@@ -33,5 +33,6 @@ derived-changed i_Ca<n::S>::a::<operands>
 derived-changed i_M2<n::S>::<definition>::<operands>
 derived-changed i_M<n::S>::<definition>::<operands>
 derived-changed i_R::<operands>
+derived-changed i_W::i_W<n::S>(n::S)::<definition>::<operands>
 derived-changed i_body2<n::S>()::<definition>::<operands>
 derived-changed i_par<n::S>(n::S, char (*)[4])::<operands>
