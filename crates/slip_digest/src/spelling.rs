@@ -804,7 +804,7 @@ fn collisions(
         let mut keys = HashSet::new();
         let mut with_unit = HashSet::new();
         for u in written {
-            if u.kind == KeyKind::Order || u.owner.is_some() {
+            if u.kind == KeyKind::Order || u.owner().is_some() {
                 continue;
             }
             with_unit.insert(u.key);
@@ -814,11 +814,11 @@ fn collisions(
         }
         let mut again: Vec<crate::units::Written> = written.to_vec();
         for u in again.iter_mut().filter(|u| u.kind == KeyKind::Order) {
-            u.cause = None;
+            u.set_cause(None);
         }
         crate::keys::mark_mapped_collisions(w, input, &mut again);
         let unitless =
-            again.iter().any(|u| u.kind == KeyKind::Order && u.cause == Some(Cause::Collision));
+            again.iter().any(|u| u.kind == KeyKind::Order && u.cause() == Some(Cause::Collision));
         let names = output.names.into_iter().collect();
         Collisions { keys, with_unit, unitless, names }
     })
@@ -905,7 +905,11 @@ mod tests {
                     owned_lists: false,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
-                    written.iter().filter(|u| u.owner.is_some()).map(|u| u.key).collect::<Vec<_>>()
+                    written
+                        .iter()
+                        .filter(|u| u.owner().is_some())
+                        .map(|u| u.key)
+                        .collect::<Vec<_>>()
                 });
                 assert!(parts.len() >= 3, "parts: {}", parts.len());
                 assert!(parts.iter().all(|k| !origins.contains(k)));

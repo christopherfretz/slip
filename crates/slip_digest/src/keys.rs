@@ -386,8 +386,8 @@ impl Walk<'_> {
                 let kind = key.kind;
                 let (key, rec) = self.apply_key_rules(e, view, key, rank);
                 keyed = rec;
-                self.bytes += key.to_bytes().len() as u64;
-                KeyRes::Key { id: key.id(), kind, cause }
+                let id = self.key_id(&key);
+                KeyRes::Key { id, kind, cause }
             }
             Err(cause) => {
                 crate::rule_use::forget(self, e, view, rank);
@@ -1553,8 +1553,11 @@ impl Walk<'_> {
         let scope = ast.decls.get(e).ctx()?;
         let scope = self.entity(scope);
         if self.ordinal_scopes.insert(scope) {
-            let mut holders: Vec<DeclId> =
-                if ast.decls.redecl(scope).is_some() { self.redecls(scope) } else { vec![scope] };
+            let mut holders = if ast.decls.redecl(scope).is_some() {
+                self.redecls(scope)
+            } else {
+                crate::units::SmallDecls::one(scope)
+            };
             holders.reverse();
             let (mut types, mut nfields) = (0u64, 0u64);
             let mut stack: Vec<DeclId> = Vec::new();
@@ -1621,6 +1624,18 @@ impl Walk<'_> {
                 crate::templ::template_head(self, s, i.params);
                 match i.pattern {
                     Some(p) => {
+                        // WP-191 fix round 5 N-e1: a deduction guide
+                        // template is keyed on the template it deduces,
+                        // as a `deduction_guide` is (its name has no
+                        // payload): a user guide for `G` and the guide
+                        // Kiln (as clang) synthesizes from it for an
+                        // alias template `GA` have the same head,
+                        // parameters and return type.
+                        if let DeclNameView::DeductionGuide(t) =
+                            ast.names.view(ast.decls.get(p).name())
+                        {
+                            self.write_ref_opt(s, Some(t));
+                        }
                         let befriended = self.friend_class(e).is_some();
                         self.function_disc(s, p, befriended);
                         let ret = ast.decls.get(p).ty().and_then(|q| {
@@ -1964,14 +1979,15 @@ pub(crate) fn mark_mapped_collisions(
         if classes.len() < 2 || classes.iter().all(|c| c.1) {
             continue;
         }
-        let already = written.iter().any(|u| u.key == id && u.cause == Some(Cause::Collision));
+        let already = written.iter().any(|u| u.key == id && u.cause() == Some(Cause::Collision));
         let mut marked = false;
         for u in written.iter_mut().filter(|u| u.key == id) {
             crate::units::collide(u);
             marked = true;
         }
         if !marked && let Some(u) = written.iter_mut().find(|u| u.kind == KeyKind::Order) {
-            u.cause = Some(crate::units::merge(u.cause, Cause::Collision));
+            let next = crate::units::merge(u.cause(), Cause::Collision);
+            u.set_cause(Some(next));
         }
         if !already {
             collisions += 1;

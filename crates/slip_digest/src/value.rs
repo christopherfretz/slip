@@ -1089,12 +1089,12 @@ pub(crate) fn string_of(w: &Walk<'_>, v: ConstValueId) -> Option<StringLitId> {
 /// The memo of content digests for the walk's mode: one written with
 /// name-derived values by value ([`Walk::by_value`]) differs from one
 /// written with them symbolically.
-fn memo<'w>(w: &'w Walk<'_>) -> &'w HashMap<u32, (Hashed, u32)> {
+fn memo<'w>(w: &'w Walk<'_>) -> &'w crate::walk::FastMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &w.const_memo_by_value } else { &w.const_memo }
 }
 
 /// [`memo`], to insert into.
-fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut HashMap<u32, (Hashed, u32)> {
+fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut crate::walk::FastMap<u32, (Hashed, u32)> {
     if w.by_value > 0 { &mut w.const_memo_by_value } else { &mut w.const_memo }
 }
 
