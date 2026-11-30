@@ -1535,6 +1535,18 @@ impl Walk<'_> {
                 crate::templ::template_head(self, s, i.params);
                 match i.pattern {
                     Some(p) => {
+                        // WP-191 fix round 5 N-e1: a deduction guide
+                        // template is keyed on the template it deduces,
+                        // as a `deduction_guide` is (its name has no
+                        // payload): a user guide for `G` and the guide
+                        // Kiln (as clang) synthesizes from it for an
+                        // alias template `GA` have the same head,
+                        // parameters and return type.
+                        if let DeclNameView::DeductionGuide(t) =
+                            ast.names.view(ast.decls.get(p).name())
+                        {
+                            self.write_ref_opt(s, Some(t));
+                        }
                         let befriended = self.friend_class(e).is_some();
                         self.function_disc(s, p, befriended);
                         let ret = ast.decls.get(p).ty().and_then(|q| {
