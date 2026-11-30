@@ -1,6 +1,6 @@
 transform <id>
 report - note "a declaration: wrong_kind"
-report - note "a parameter: unsupported"
+report - note "a parameter: 1 declarations"
 report - note "the specialisation tf<int>: 0 declarations"
 report h.h:1:6-1:7 note "f #0"
 report t.cpp:2:6-2:7 note "f #1"

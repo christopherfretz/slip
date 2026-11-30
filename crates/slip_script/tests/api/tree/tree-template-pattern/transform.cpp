@@ -22,7 +22,11 @@ consteval void transform() {
                " tparams=" + dec(children_of(t, part::template_parameters).size()));
   }
 
-  // No instantiated `Pair<int>` or `Pair<double>` in class_definition nodes.
+  // Pattern of `Pair` is a `class_definition` once (never instantiated
+  // `Pair<int>` or `Pair<double>`); pattern of `add` is a `function_declaration`
+  // once (SF3).
   report(severity::note,
          "classes=" + dec(nodes_of(syntax::class_definition).size()));
+  report(severity::note,
+         "functions=" + dec(nodes_of(syntax::function_declaration).size()));
 }

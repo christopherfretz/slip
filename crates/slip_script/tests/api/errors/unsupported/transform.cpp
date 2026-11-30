@@ -1,8 +1,8 @@
 // spec: §4 table unsupported
 // `unsupported` (spec/api.md §4, the table): the request is meaningful and
 // this version cannot serve it; each case is listed where it arises: a
-// component of a qualified name with `$` (§6.1 rule 1), `declarations_of`
-// a parameter (§6.4 rule 3), `extent_of` a declaration (§6.6 rule 4). The
+// component of a qualified name with `$` (§6.1 rule 1), `spell` of a
+// parameter (§7.1 rule 4), `extent_of` a declaration (§6.6 rule 4). The
 // value is 5.
 #include <slip/meta.h>
 
@@ -42,6 +42,6 @@ consteval std::string errc_name(errc c) {
 consteval void transform() {
   info f = lookup("f")[0];
   report(severity::note, "lookup(\"a$\"): " + OUTCOME(lookup("a$")));
-  report(severity::note, "declarations_of(parameter): " + OUTCOME(declarations_of(parameters_of(f)[0])));
+  report(severity::note, "spell(parameter): " + OUTCOME(spell(parameters_of(f)[0])));
   report(severity::note, "extent_of(declaration): " + OUTCOME(extent_of(declarations_of(f)[0])));
 }

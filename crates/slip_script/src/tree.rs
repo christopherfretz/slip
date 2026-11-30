@@ -170,10 +170,10 @@ impl Syntax {
     }
 
     /// Bitmask of singular parts (`child_of`) that this syntax has.
-    pub const fn singular_parts(self) -> u32 {
+    pub const fn singular_parts(self) -> u64 {
         use Part as P;
-        const fn m(p: P) -> u32 {
-            1u32 << (p as u8)
+        const fn m(p: P) -> u64 {
+            1u64 << (p as u8)
         }
         match self {
             Syntax::Name => m(P::Name),
@@ -195,17 +195,17 @@ impl Syntax {
             | Syntax::ParameterDeclaration
             | Syntax::Enumerator => m(P::Initializer),
             Syntax::AliasDeclaration => m(P::Type),
-            Syntax::TemplateDeclaration => m(P::Body) | m(P::Initializer),
+            Syntax::TemplateDeclaration => m(P::Pattern) | m(P::Initializer),
             Syntax::OtherDeclaration => m(P::Condition) | m(P::Operand),
             _ => 0,
         }
     }
 
     /// Bitmask of list parts (`children_of(node, part)`) that this syntax has.
-    pub const fn list_parts(self) -> u32 {
+    pub const fn list_parts(self) -> u64 {
         use Part as P;
-        const fn m(p: P) -> u32 {
-            1u32 << (p as u8)
+        const fn m(p: P) -> u64 {
+            1u64 << (p as u8)
         }
         match self {
             Syntax::Name | Syntax::MemberAccess => m(P::Specifiers) | m(P::TemplateArguments),
@@ -214,13 +214,13 @@ impl Syntax {
                 m(P::Arguments) | m(P::Specifiers)
             }
             Syntax::Cast
-            | Syntax::VariableDeclaration
-            | Syntax::MemberDeclaration
             | Syntax::AliasDeclaration
             | Syntax::UsingDeclaration
             | Syntax::UsingDirective
-            | Syntax::NamespaceAlias
-            | Syntax::ParameterDeclaration => m(P::Specifiers),
+            | Syntax::NamespaceAlias => m(P::Specifiers),
+            Syntax::VariableDeclaration
+            | Syntax::MemberDeclaration
+            | Syntax::ParameterDeclaration => m(P::Specifiers) | m(P::TemplateParameters),
             Syntax::Lambda => {
                 m(P::Captures)
                     | m(P::Parameters)
@@ -237,32 +237,36 @@ impl Syntax {
             }
             Syntax::NamespaceDefinition => m(P::Members) | m(P::Specifiers),
             Syntax::FunctionDeclaration => {
-                m(P::Parameters) | m(P::MemberInitializers) | m(P::Statements) | m(P::Specifiers)
-            }
-            Syntax::ClassDefinition => m(P::Bases) | m(P::Members) | m(P::Specifiers),
-            Syntax::EnumDefinition => m(P::Enumerators) | m(P::Specifiers),
-            Syntax::TemplateDeclaration => {
-                m(P::TemplateParameters)
-                    | m(P::Parameters)
+                m(P::Parameters)
                     | m(P::MemberInitializers)
                     | m(P::Statements)
-                    | m(P::Bases)
-                    | m(P::Members)
                     | m(P::Specifiers)
+                    | m(P::TemplateParameters)
             }
-            Syntax::OtherDeclaration => m(P::Members) | m(P::Parameters) | m(P::Specifiers),
+            Syntax::ClassDefinition => {
+                m(P::Bases) | m(P::Members) | m(P::Specifiers) | m(P::TemplateParameters)
+            }
+            Syntax::EnumDefinition => {
+                m(P::Enumerators) | m(P::Specifiers) | m(P::TemplateParameters)
+            }
+            Syntax::TemplateDeclaration => {
+                m(P::TemplateParameters) | m(P::Bases) | m(P::Members) | m(P::Specifiers)
+            }
+            Syntax::OtherDeclaration => {
+                m(P::Members) | m(P::Parameters) | m(P::Specifiers) | m(P::TemplateParameters)
+            }
             _ => 0,
         }
     }
 
     /// Whether `part` is a singular part of this syntax.
     pub const fn has_singular_part(self, part: Part) -> bool {
-        (self.singular_parts() & (1u32 << (part as u8))) != 0
+        (self.singular_parts() & (1u64 << (part as u8))) != 0
     }
 
     /// Whether `part` is a list part of this syntax.
     pub const fn has_list_part(self, part: Part) -> bool {
-        (self.list_parts() & (1u32 << (part as u8))) != 0
+        (self.list_parts() & (1u64 << (part as u8))) != 0
     }
 }
 
@@ -271,7 +275,7 @@ impl Syntax {
 #[repr(u8)]
 pub enum Part {
     None = 0,
-    // Singular (one-node) parts (1..=17)
+    // Singular (one-node) parts (1..=17, 32)
     Condition = 1,
     ThenBranch = 2,
     ElseBranch = 3,
@@ -304,11 +308,13 @@ pub enum Part {
     Specifiers = 29,
     Qualifiers = 30,
     Attributes = 31,
+    // Singular part added for template pattern wrapper (SF3).
+    Pattern = 32,
 }
 
 impl Part {
     /// Total number of declared `Part` enumerators (including `None`).
-    pub const COUNT: usize = 32;
+    pub const COUNT: usize = 33;
 
     /// Every enumerator in discriminant order.
     pub const ALL: [Part; Self::COUNT] = [
@@ -344,6 +350,7 @@ impl Part {
         Part::Specifiers,
         Part::Qualifiers,
         Part::Attributes,
+        Part::Pattern,
     ];
 
     /// Decodes a wire integer; `None` for any unknown value.
@@ -358,7 +365,8 @@ impl Part {
 
     /// Whether this part is a list part (18..=31).
     pub const fn is_list(self) -> bool {
-        (self as u8) >= (Part::Arguments as u8)
+        let v = self as u8;
+        v >= (Part::Arguments as u8) && v <= (Part::Attributes as u8)
     }
 }
 

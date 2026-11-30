@@ -1951,11 +1951,20 @@ fn s6_9_written_tree_wire_ops() {
     assert_eq!(v(&mut h, wire::OP_ENCLOSING_DECLARATION_OF, &[args[0]]), main_d);
     assert_eq!(v(&mut h, wire::OP_ENCLOSING_DECLARATION_OF, &[main_d]), 0);
 
-    // Errors: entity -> wrong_kind; invalid part / list-singular mismatch -> invalid_argument.
+    // W11 (08 §3.1 rule 9): a valid singular/list part the syntax lacks gives
+    // null / empty, not an error.
+    assert_eq!(v(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Left as u64]), 0);
+    assert!(ints(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::Members as u64], &[]).is_empty());
+
+    // Errors: entity -> wrong_kind; none / unknown / list-singular mismatch -> invalid_argument.
     assert_eq!(status(&mut h, wire::OP_SYNTAX_OF, &[foo], &[]), errc(Errc::WrongKind));
     assert_eq!(status(&mut h, wire::OP_OPERATOR_OF, &[main_d], &[]), errc(Errc::WrongKind));
     assert_eq!(
-        status(&mut h, wire::OP_CHILD_OF, &[call_h, Part::Left as u64], &[]),
+        status(&mut h, wire::OP_CHILD_OF, &[call_h, Part::None as u64], &[]),
+        errc(Errc::InvalidArgument)
+    );
+    assert_eq!(
+        status(&mut h, wire::OP_CHILD_OF, &[call_h, 999], &[]),
         errc(Errc::InvalidArgument)
     );
     assert_eq!(
@@ -1964,6 +1973,10 @@ fn s6_9_written_tree_wire_ops() {
     );
     assert_eq!(
         status(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::Callee as u64], &[]),
+        errc(Errc::InvalidArgument)
+    );
+    assert_eq!(
+        status(&mut h, wire::OP_CHILDREN_OF_PART, &[call_h, Part::None as u64], &[]),
         errc(Errc::InvalidArgument)
     );
     assert_eq!(

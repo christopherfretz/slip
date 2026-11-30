@@ -1,8 +1,9 @@
 // spec: §6.9 rule 10
 
-// Wrong sort (`wrong_kind`), null handle (`invalid_handle`), and a
-// part the syntax does not have or list/singular mismatch (`invalid_argument`)
-// MUST fail, never returning null/empty that could be read as "absent".
+// Wrong sort (`wrong_kind`), null handle (`invalid_handle`), and `part::none`,
+// unknown enumerators, or list/singular misuse (`invalid_argument`) throw; a
+// valid part of the right arity that the syntax lacks returns null / empty
+// (08 §3.1 rule 9).
 #include <slip/meta.h>
 
 using namespace slip;
@@ -57,16 +58,31 @@ consteval void transform() {
   CHECK_ERR("decl operator_of", operator_of(fn_decl));
   CHECK_ERR("ref operator_of", operator_of(ref));
 
-  // Invalid parts / list-singular mismatch / unknown enum values.
-  CHECK_ERR("lit child_of operand", child_of(lit, part::operand));
-  CHECK_ERR("bin child_of operand", child_of(bin, part::operand));
+  // Valid part of the right arity that the syntax lacks -> null / empty (W11).
+  report(severity::note,
+         std::string("lit child_of operand: ") +
+             (child_of(lit, part::operand) ? "node" : "null"));
+  report(severity::note,
+         std::string("bin child_of operand: ") +
+             (child_of(bin, part::operand) ? "node" : "null"));
+  report(severity::note,
+         std::string("ref child_of name: ") +
+             (child_of(ref, part::name) ? "node" : "null"));
+  report(severity::note,
+         std::string("ref children_of specifiers: ") +
+             (children_of(ref, part::specifiers).empty() ? "empty" : "non-empty"));
+  report(severity::note,
+         std::string("call children_of members: ") +
+             (children_of(call, part::members).empty() ? "empty" : "non-empty"));
+
+  // List-singular mismatch, part::none, unknown enumerators -> invalid_argument.
   CHECK_ERR("call child_of arguments", child_of(call, part::arguments));
   CHECK_ERR("bin children_of left", children_of(bin, part::left));
   CHECK_ERR("call child_of none", child_of(call, part::none));
   CHECK_ERR("call children_of none", children_of(call, part::none));
   CHECK_ERR("call child_of 999", child_of(call, static_cast<part>(999)));
+  CHECK_ERR("call children_of 999", children_of(call, static_cast<part>(999)));
+  CHECK_ERR("call children_of pattern", children_of(call, part::pattern));
   CHECK_ERR("nodes_of none", nodes_of(syntax::none));
   CHECK_ERR("nodes_of 999", nodes_of(static_cast<syntax>(999)));
-  CHECK_ERR("ref child_of name", child_of(ref, part::name));
-  CHECK_ERR("ref children_of specifiers", children_of(ref, part::specifiers));
 }

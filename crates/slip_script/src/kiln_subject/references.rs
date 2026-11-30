@@ -709,7 +709,12 @@ impl KilnSubject<'_> {
 
     /// §6.6 rule 1 of a declaration.
     pub(super) fn declaration_name_range(&self, d: DeclId) -> Option<Range> {
-        self.names().decls.get(&d.index()).and_then(|p| p.name).map(|g| g.0)
+        self.names()
+            .decls
+            .get(&d.index())
+            .or_else(|| self.names().decls.get(&self.as_written(d).index()))
+            .and_then(|p| p.name)
+            .map(|g| g.0)
     }
 
     /// §6.6 rules 2 and 4 of a reference.

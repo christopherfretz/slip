@@ -33,8 +33,7 @@ consteval void transform() {
          "ctor params=" + dec(params.size()) +
              " param0=" + identifier_of(param0) +
              " param0_init=" + source_text_of(extent_of(child_of(param0, part::initializer))) +
-             " mem_inits=" + dec(children_of(ctor, part::member_initializers).size()) +
-             " body=" + (child_of(ctor, part::body) ? "some" : "null"));
+             " mem_inits=" + dec(children_of(ctor, part::member_initializers).size()));
 
   // Check enclosing_declaration_of chain from expression inside `local = x + 1`.
   info bin = nodes_of(syntax::binary, ctor)[0];
@@ -71,10 +70,13 @@ consteval void transform() {
          "ns_alias=" + dec(nodes_of(syntax::namespace_alias).size()));
 
   info tmpl = nodes_of(syntax::template_declaration)[0];
+  info pat = child_of(tmpl, part::pattern);
   report(severity::note,
          "template " + identifier_of(tmpl) +
              " tparams=" + dec(children_of(tmpl, part::template_parameters).size()) +
-             " params=" + dec(children_of(tmpl, part::parameters).size()));
+             " pattern=" +
+             (pat && syntax_of(pat) == syntax::function_declaration ? "fn" : "other") +
+             " params=" + dec(children_of(pat, part::parameters).size()));
 
   auto others = nodes_of(syntax::other_declaration);
   report(severity::note,

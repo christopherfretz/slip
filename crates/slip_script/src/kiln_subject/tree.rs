@@ -5,23 +5,23 @@
 //! tree query).
 //!
 //! Each node is stored in a flat pre-order [`Vec<NodeEntry>`] of **16 bytes
-//! per node** (`NODE_ENTRY_BYTES == 16`), with no per-node heap allocation:
-//! the children of node `i` are the immediate subtrees spanning
-//! `i + 1 .. nodes[i].subtree_end`, already sorted in source order of their
-//! first written token.
+//! per node** (`NODE_ENTRY_BYTES == 16`), with dense per-sort `Vec<u32>` lookup
+//! tables and no per-node heap allocation: the children of node `i` are the
+//! immediate subtrees spanning `i + 1 .. nodes[i].subtree_end`, already sorted
+//! in source order of their first written token.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::mem::size_of;
 
-use slip_kiln::kiln::ast::attr::{AttrKind, AttrNode};
-use slip_kiln::kiln::ast::decl::{DeclKind, Defaulted, FriendTarget};
+use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted, FriendTarget};
 use slip_kiln::kiln::ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
-use slip_kiln::kiln::ast::names::OverloadedOperator;
+use slip_kiln::kiln::ast::expr_extent::WrittenExtents;
+use slip_kiln::kiln::ast::names::{DeclNameKind, OverloadedOperator};
 use slip_kiln::kiln::ast::stmt::StmtKind;
-use slip_kiln::kiln::ast::templates::Requirement;
-use slip_kiln::kiln::ast::{AttrId, DeclId, ExprId, StmtId};
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::ast::templates::{PatternMemInitArgs, Requirement, SpecKind};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId};
+use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::written::Role;
 
 use super::KilnSubject;
@@ -36,7 +36,7 @@ pub const NODE_ENTRY_BYTES: usize = size_of::<NodeEntry>();
 
 const TAG_SHIFT: u32 = 29;
 const NUM_MASK: u32 = (1 << TAG_SHIFT) - 1;
-const NO_PARENT: u32 = u32::MAX;
+const NO_NODE: u32 = u32::MAX;
 
 /// One node in the flat pre-order parent map (16 bytes).
 #[repr(C)]
@@ -44,7 +44,7 @@ const NO_PARENT: u32 = u32::MAX;
 struct NodeEntry {
     /// Packed sort tag (top 3 bits) and subject number (low 29 bits).
     value: u32,
-    /// Index of the parent in `Tree::nodes`, or `NO_PARENT` for a root.
+    /// Index of the parent in `Tree::nodes`, or `NO_NODE` for a root.
     parent: u32,
     /// Exclusive end index in `Tree::nodes` of this node's subtree.
     subtree_end: u32,
@@ -60,10 +60,15 @@ struct NodeEntry {
 
 const _: () = assert!(size_of::<NodeEntry>() == 16);
 
+/// Packs a [`Value`] into 32 bits (3-bit tag + 29-bit subject number),
+/// returning [`Errc::LimitExceeded`] if the subject number overflows 29 bits.
 #[inline]
-fn pack_value(v: Value) -> u32 {
-    debug_assert!(v.number() <= NUM_MASK, "subject number exceeds 29 bits");
-    (u32::from(v.tag()) << TAG_SHIFT) | (v.number() & NUM_MASK)
+pub fn try_pack_value(v: Value) -> Result<u32, Errc> {
+    let num = v.number();
+    if num > NUM_MASK {
+        return Err(Errc::LimitExceeded);
+    }
+    Ok((u32::from(v.tag()) << TAG_SHIFT) | num)
 }
 
 #[inline]
@@ -78,8 +83,10 @@ fn unpack_value(raw: u32) -> Value {
 pub(super) struct Tree {
     /// All written nodes in pre-order (each parent's children in source order).
     nodes: Vec<NodeEntry>,
-    /// Packed `Value` -> index in `nodes`.
-    index: HashMap<u32, u32>,
+    /// Dense per-sort arena-number -> index in `nodes` (`NO_NODE` = absent).
+    decl_idx: Vec<u32>,
+    expr_idx: Vec<u32>,
+    ref_idx: Vec<u32>,
     /// Node indices grouped by `Syntax`, each bucket sorted in source order of
     /// first written token (outermost first on tie).
     by_syntax: Vec<u32>,
@@ -89,19 +96,36 @@ pub(super) struct Tree {
 
 impl Tree {
     pub(super) fn has_expr(&self, n: u32) -> bool {
-        self.index.contains_key(&pack_value(Value::Expression(Expression(n))))
+        self.expr_idx.get(n as usize).copied().is_some_and(|i| i != NO_NODE)
     }
 
     pub(super) fn has_decl(&self, n: u32) -> bool {
-        self.index.contains_key(&pack_value(Value::Declaration(Declaration(n))))
+        self.decl_idx.get(n as usize).copied().is_some_and(|i| i != NO_NODE)
     }
 
     pub(super) fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Retained heap bytes: `(nodes_bytes, total_retained_bytes)`.
+    pub(super) fn retained_bytes(&self) -> (usize, usize) {
+        let nodes_bytes = self.nodes.capacity() * size_of::<NodeEntry>();
+        let idx_bytes = (self.decl_idx.capacity()
+            + self.expr_idx.capacity()
+            + self.ref_idx.capacity()
+            + self.by_syntax.capacity())
+            * size_of::<u32>();
+        (nodes_bytes, nodes_bytes + idx_bytes)
+    }
+
     fn idx(&self, v: Value) -> Option<usize> {
-        self.index.get(&pack_value(v)).map(|&i| i as usize)
+        let raw = match v {
+            Value::Declaration(Declaration(n)) => self.decl_idx.get(n as usize).copied(),
+            Value::Expression(Expression(n)) => self.expr_idx.get(n as usize).copied(),
+            Value::Reference(Reference(n)) => self.ref_idx.get(n as usize).copied(),
+            Value::Entity(_) => None,
+        }?;
+        (raw != NO_NODE).then_some(raw as usize)
     }
 
     pub(super) fn iter_expressions(&self) -> impl Iterator<Item = u32> + '_ {
@@ -112,18 +136,26 @@ impl Tree {
     }
 }
 
-/// Temporary mutable node used during the single build walk before flattening
-/// into the compact 16-byte pre-order `Vec<NodeEntry>`.
+/// Temporary compact node used during the single build walk before flattening
+/// into the 16-byte pre-order `Vec<NodeEntry>`. Uses intrusive sibling links
+/// so there are zero per-node heap allocations.
+#[derive(Clone, Copy)]
 struct Draft {
-    value: Value,
-    syntax: Syntax,
-    part: Part,
-    op: Op,
+    packed_value: u32,
     first: Loc,
-    end: Loc,
-    parent: Option<u32>,
-    children: Vec<u32>,
+    parent: u32,
+    first_child: u32,
+    next_sibling: u32,
+    syntax: u8,
+    part: u8,
+    op: u8,
+    /// Set when this node is a template pattern (`part == Part::Pattern`) so
+    /// its end loc / start loc are computed cleanly without conflating with
+    /// the enclosing `template_declaration`.
+    flags: u8,
 }
+
+const DRAFT_PATTERN: u8 = 1;
 
 /// Compact bitset for arena deduplication during the single walk.
 struct Bits(Vec<u64>);
@@ -153,8 +185,68 @@ impl Bits {
 #[derive(Clone, Copy)]
 enum Walk {
     Decl { d: DeclId, parent: Option<u32>, part: Part },
+    /// The pattern declaration of a template wrapper (SF3): emitted directly
+    /// under its `template_declaration` parent without calling `as_written`.
+    Pattern { d: DeclId, parent: u32 },
+    /// Range-for loop variable (W9): walked without its implicit `*__begin`
+    /// initializer.
+    LoopVar { d: DeclId, parent: u32, part: Part },
     Stmt { s: StmtId, owner: u32, part: Part },
     Expr { e: ExprId, owner: u32, part: Part },
+}
+
+/// Whether `d` is an explicit instantiation declaration or definition.
+fn is_explicit_inst(ast: &Ast, d: DeclId) -> bool {
+    let spec = ast
+        .spec_info(d)
+        .map(|(_, s)| s.kind)
+        .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
+    matches!(
+        spec,
+        Some(SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition)
+    )
+}
+
+/// O((S + Q) log(S + Q)) sweep-line finding, for each query `(q_loc, q_id)`,
+/// the innermost span `(lo, end, idx)` with `lo <= q_loc <= end` (preferring
+/// strictly later `lo`, then strictly earlier `end`, then largest `idx`).
+fn sweep_innermost(
+    sm: &SourceManager,
+    spans: &mut [(Loc, Loc, u32)],
+    queries: &mut [(Loc, usize)],
+    out_len: usize,
+) -> Vec<Option<u32>> {
+    let mut owners = vec![None; out_len];
+    if spans.is_empty() || queries.is_empty() {
+        return owners;
+    }
+    spans.sort_by(|a, b| {
+        super::unit_order(sm, a.0, b.0)
+            .then_with(|| super::unit_order(sm, b.1, a.1))
+            .then(a.2.cmp(&b.2))
+    });
+    queries.sort_by(|a, b| super::unit_order(sm, a.0, b.0).then(a.1.cmp(&b.1)));
+
+    let mut open: Vec<(Loc, Loc, u32)> = Vec::new();
+    let mut sp = 0usize;
+    for &(q_loc, q_id) in queries.iter() {
+        while sp < spans.len() && super::unit_order(sm, spans[sp].0, q_loc) != Ordering::Greater {
+            let s = spans[sp];
+            sp += 1;
+            if super::unit_order(sm, s.1, q_loc) != Ordering::Less {
+                open.push(s);
+            }
+        }
+        while let Some(&(_, end, _)) = open.last() {
+            if super::unit_order(sm, end, q_loc) == Ordering::Less {
+                open.pop();
+            } else {
+                break;
+            }
+        }
+        owners[q_id] = open.last().map(|&(_, _, idx)| idx);
+    }
+    owners
 }
 
 /// Temporary builder state for [`KilnSubject::build_tree`].
@@ -193,6 +285,7 @@ impl<'a, 'u> Builder<'a, 'u> {
         }
     }
 
+    #[allow(clippy::too_many_arguments, reason = "compact draft node construction")]
     fn add_node(
         &mut self,
         value: Value,
@@ -200,48 +293,77 @@ impl<'a, 'u> Builder<'a, 'u> {
         syntax: Syntax,
         part: Part,
         op: Op,
-        locs: (Loc, Loc),
-    ) -> u32 {
-        let (first, end) = locs;
-        let id = self.drafts.len() as u32;
+        first: Loc,
+        flags: u8,
+    ) -> Result<u32, Errc> {
+        let packed_value = try_pack_value(value)?;
+        let id = u32::try_from(self.drafts.len()).map_err(|_| Errc::LimitExceeded)?;
+        if id == NO_NODE {
+            return Err(Errc::LimitExceeded);
+        }
+        let parent_raw = parent.unwrap_or(NO_NODE);
+        let next_sibling = if let Some(p) = parent {
+            let prev_first = self.drafts[p as usize].first_child;
+            self.drafts[p as usize].first_child = id;
+            prev_first
+        } else {
+            NO_NODE
+        };
         self.drafts.push(Draft {
-            value,
-            syntax,
-            part: if parent.is_some() { part } else { Part::None },
-            op,
+            packed_value,
             first,
-            end,
-            parent,
-            children: Vec::new(),
+            parent: parent_raw,
+            first_child: NO_NODE,
+            next_sibling,
+            syntax: syntax as u8,
+            part: if parent.is_some() { part as u8 } else { Part::None as u8 },
+            op: op as u8,
+            flags,
         });
-        if let Some(p) = parent {
-            self.drafts[p as usize].children.push(id);
-        }
-        id
+        Ok(id)
     }
 
-    fn attach_ref(&mut self, r: Reference, parent: u32, part: Part) {
+    fn attach_ref(&mut self, r: Reference, parent: u32, part: Part) -> Result<(), Errc> {
         if !self.seen_ref.insert(r.0) {
-            return;
+            return Ok(());
         }
-        let locs = self.subj.reference_locs(r);
-        self.add_node(Value::Reference(r), Some(parent), Syntax::None, part, Op::None, locs);
+        let (first, _) = self.subj.reference_locs(r);
+        self.add_node(Value::Reference(r), Some(parent), Syntax::None, part, Op::None, first, 0)?;
+        Ok(())
     }
 
-    fn attach_expr_refs(&mut self, e: ExprId, node_id: u32) {
-        let Some(entry_idx) = self.subj.reference_index(e) else { return };
+    fn attach_expr_refs(&mut self, e: ExprId, node_id: u32) -> Result<(), Errc> {
+        let Some(entry_idx) = self.subj.reference_index(e) else { return Ok(()) };
         let wr = &self.subj.refs[entry_idx as usize];
         if let Some(r) = self.subj.reference_at(wr.name.lo) {
-            self.attach_ref(r, node_id, Part::Name);
+            self.attach_ref(r, node_id, Part::Name)?;
         }
         if let Some(nns_refs) = self.nns_by_first.get(&wr.first.to_raw()).cloned() {
             for r_id in nns_refs {
-                self.attach_ref(Reference(r_id), node_id, Part::Specifiers);
+                self.attach_ref(Reference(r_id), node_id, Part::Specifiers)?;
             }
         }
+        Ok(())
     }
 
-    fn run(mut self) -> Tree {
+    fn drain_stack(&mut self) -> Result<(), Errc> {
+        while let Some(item) = self.stack.pop() {
+            match item {
+                Walk::Decl { d, parent, part } => self.visit_decl(d, parent, part, false, false)?,
+                Walk::Pattern { d, parent } => {
+                    self.visit_decl(d, Some(parent), Part::Pattern, true, false)?;
+                }
+                Walk::LoopVar { d, parent, part } => {
+                    self.visit_decl(d, Some(parent), part, false, true)?;
+                }
+                Walk::Stmt { s, owner, part } => self.visit_stmt(s, owner, part),
+                Walk::Expr { e, owner, part } => self.visit_expr(e, owner, part)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn run(mut self) -> Result<Tree, Errc> {
         let ast = self.subj.ast();
         // Seed top-level declarations from the translation unit in reverse
         // order so popping visits them left-to-right.
@@ -249,34 +371,68 @@ impl<'a, 'u> Builder<'a, 'u> {
         for m in members.into_iter().rev() {
             self.stack.push(Walk::Decl { d: m, parent: None, part: Part::None });
         }
+        self.drain_stack()?;
 
-        while let Some(item) = self.stack.pop() {
-            match item {
-                Walk::Decl { d, parent, part } => self.visit_decl(d, parent, part),
-                Walk::Stmt { s, owner, part } => self.visit_stmt(s, owner, part),
-                Walk::Expr { e, owner, part } => self.visit_expr(e, owner, part),
-            }
-        }
+        // W8: attach any written explicit instantiations that were not members
+        // of their lexical namespace list (e.g. already implicitly instantiated
+        // or explicit member instantiations `template void X<int>::f();`).
+        self.attach_remaining_explicit_insts()?;
 
-        // Attach remaining live references (type/base/mem-init/qualifier/template
-        // references not already attached as a DeclRefExpr/MemberExpr name) to
-        // their innermost enclosing node that accepts `Part::Specifiers`.
-        self.attach_remaining_refs();
+        // W8: attach written template parameters from out-of-line enclosing
+        // template heads (`template<class T> void X<T>::f() {}`).
+        self.attach_out_of_line_template_params()?;
+
+        // MF1: attach remaining live references (type/base/mem-init/qualifier/
+        // template references not already attached as a DeclRefExpr/MemberExpr
+        // name) via O((R + S) log) sweep-line with an open-span stack.
+        self.attach_remaining_refs()?;
 
         self.flatten()
     }
 
-    fn visit_decl(&mut self, d: DeclId, parent: Option<u32>, part: Part) {
+    fn visit_decl(
+        &mut self,
+        d: DeclId,
+        parent: Option<u32>,
+        part: Part,
+        is_pattern: bool,
+        skip_var_init: bool,
+    ) -> Result<(), Errc> {
         let s = self.subj;
         let ast = s.ast();
-        let d = s.as_written(d);
+        let d = if is_pattern { d } else { s.as_written(d) };
         if !self.seen_decl.insert(d.index()) {
-            return;
+            return Ok(());
         }
-        if d != ast.tu && s.instantiated_or_implicit(d) {
-            return;
+        let explicit_inst = is_explicit_inst(ast, d);
+        if d != ast.tu && !explicit_inst && s.instantiated_or_implicit(d) {
+            return Ok(());
         }
         let k = s.kind(d);
+
+        // Explicit instantiation declaration/definition (W8): emit as a single
+        // `other_declaration` node without walking instantiated members/body.
+        if explicit_inst {
+            if ast.decl_extent(d).is_none() {
+                return Ok(());
+            }
+            let first = s.decl_first_loc(d, false);
+            let node_id = self.add_node(
+                Value::Declaration(Declaration(d.index())),
+                parent,
+                Syntax::OtherDeclaration,
+                part,
+                Op::None,
+                first,
+                0,
+            )?;
+            if let Some(args) = ast.templates.args_as_written(d) {
+                let mut work = Vec::new();
+                self.collect_targ_exprs(args, node_id, Part::Specifiers, &mut work);
+                self.stack.extend(work.into_iter().rev());
+            }
+            return Ok(());
+        }
 
         // Transparent declaration wrappers: descend directly under the same
         // parent and part.
@@ -286,7 +442,7 @@ impl<'a, 'u> Builder<'a, 'u> {
                 for m in members.into_iter().rev() {
                     self.stack.push(Walk::Decl { d: m, parent, part });
                 }
-                return;
+                return Ok(());
             }
             DeclKind::Friend => {
                 match slip_kiln::written::friend_target(ast, d) {
@@ -295,7 +451,7 @@ impl<'a, 'u> Builder<'a, 'u> {
                     }
                     FriendTarget::Type { owned_tag: None, .. } => {}
                 }
-                return;
+                return Ok(());
             }
             DeclKind::Empty
             | DeclKind::AccessSpec
@@ -311,34 +467,36 @@ impl<'a, 'u> Builder<'a, 'u> {
             | DeclKind::ImplicitConceptSpecialization
             | DeclKind::TemplateParamObject
             | DeclKind::FriendTemplate
-            | DeclKind::ConstevalBlock => return,
+            | DeclKind::ConstevalBlock => return Ok(()),
             _ => {}
         }
 
         // Filter out non-written declarations. Parameters and template
         // parameters are written whenever their enclosing declaration is
-        // reached by the walk; all other declarations must have a written
-        // declaration-extent row (which excludes explicit instantiations and
-        // compiler-synthesized declarations).
+        // reached by the walk; patterns share their template's extent row;
+        // all other declarations must have a written declaration-extent row.
         let is_param = k == DeclKind::ParmVar || template_parm_kind(k);
-        if !is_param && !s.written(d) {
-            return;
+        if !is_param && !is_pattern && !s.written(d) {
+            return Ok(());
         }
 
         let syntax = s.decl_syntax(d);
-        let locs = s.decl_locs(d);
+        let first = s.decl_first_loc(d, is_pattern);
+        let flags = if is_pattern { DRAFT_PATTERN } else { 0 };
         let node_id = self.add_node(
             Value::Declaration(Declaration(d.index())),
             parent,
             syntax,
             part,
             Op::None,
-            locs,
-        );
+            first,
+            flags,
+        )?;
 
         let mut work: Vec<Walk> = Vec::new();
-        self.collect_decl_children(d, node_id, syntax, &mut work);
+        self.collect_decl_children(d, node_id, syntax, skip_var_init, &mut work);
         self.stack.extend(work.into_iter().rev());
+        Ok(())
     }
 
     fn collect_decl_children(
@@ -346,6 +504,7 @@ impl<'a, 'u> Builder<'a, 'u> {
         d: DeclId,
         owner: u32,
         syntax: Syntax,
+        skip_var_init: bool,
         work: &mut Vec<Walk>,
     ) {
         let s = self.subj;
@@ -353,13 +512,15 @@ impl<'a, 'u> Builder<'a, 'u> {
         let decls = &ast.decls;
         let k = s.kind(d);
 
-        // Template head parameters and pattern (for templates and partial
-        // specialisations).
-        let mut body_decl = d;
+        // SF3: primary templates are wrappers around their pattern (`part::pattern`).
         if let Some(t) = ast.template_info(d) {
             let list = ast.templates.param_list(t.params);
             for p in ast.lists.iter::<DeclId>(list.params) {
                 work.push(Walk::Decl { d: p, parent: Some(owner), part: Part::TemplateParameters });
+            }
+            // W7: template head requires-clause.
+            if let Some(req) = list.requires {
+                work.push(Walk::Expr { e: req, owner, part: Part::Specifiers });
             }
             if k == DeclKind::Concept
                 && let Some(c) = t.constraint
@@ -367,66 +528,87 @@ impl<'a, 'u> Builder<'a, 'u> {
                 work.push(Walk::Expr { e: c, owner, part: Part::Initializer });
             }
             if let Some(pat) = t.pattern {
-                self.seen_decl.insert(pat.index());
-                body_decl = pat;
+                work.push(Walk::Pattern { d: pat, parent: owner });
             }
-        } else if let Some((_, pi)) = ast.partial_spec_info(d) {
+            return;
+        }
+
+        // Partial specializations have no separate pattern DeclId in Kiln; walk
+        // their head params, head requires-clause, written partial-spec args,
+        // and body/initializer directly on the `template_declaration`.
+        if let Some((_, pi)) = ast.partial_spec_info(d) {
             let list = ast.templates.param_list(pi.params);
             for p in ast.lists.iter::<DeclId>(list.params) {
                 work.push(Walk::Decl { d: p, parent: Some(owner), part: Part::TemplateParameters });
             }
+            if let Some(req) = list.requires {
+                work.push(Walk::Expr { e: req, owner, part: Part::Specifiers });
+            }
+            let args = ast.templates.args_as_written(d).unwrap_or(pi.args);
+            self.collect_targ_exprs(args, owner, Part::Specifiers, work);
         }
 
-        // Template parameter default argument (non-type template parameter).
-        if template_parm_kind(k)
-            && let Some(arg) = ast.templates.defaults.get(d)
-            && let slip_kiln::kiln::ast::types::ArgView::Expr { expr, .. } = arg.view()
-        {
-            work.push(Walk::Expr { e: expr, owner, part: Part::Initializer });
+        // Template parameter children: default argument (NTTP) and nested
+        // template parameter list (TTP). Note: `pi.constraint` (`template<C T>`)
+        // is a `type-constraint` (synthetic `ConceptSpecializationExpr` with
+        // implicit first arg `T`), not a written expression; its reference `C`
+        // attaches to the parameter under `Part::Specifiers`.
+        if template_parm_kind(k) {
+            if let Some(arg) = ast.templates.defaults.get(d)
+                && let slip_kiln::kiln::ast::types::ArgView::Expr { expr, .. } = arg.view()
+            {
+                work.push(Walk::Expr { e: expr, owner, part: Part::Initializer });
+            }
+            if let Some(pi) = ast.template_parm(d)
+                && let Some(pl_id) = pi.params
+            {
+                let list = ast.templates.param_list(pl_id);
+                for p in ast.lists.iter::<DeclId>(list.params) {
+                    work.push(Walk::Decl {
+                        d: p,
+                        parent: Some(owner),
+                        part: Part::TemplateParameters,
+                    });
+                }
+                if let Some(req) = list.requires {
+                    work.push(Walk::Expr { e: req, owner, part: Part::Specifiers });
+                }
+            }
+            return;
         }
 
-        let bk = s.kind(body_decl);
-        if function_kind(bk) {
-            self.collect_function_children(body_decl, owner, work);
-        } else if bk == DeclKind::ParmVar {
-            if let Some(e) = decls.param(body_decl).and_then(|p| p.default_arg) {
+        if function_kind(k) || k == DeclKind::CXXDeductionGuide {
+            self.collect_function_children(d, owner, work);
+        } else if k == DeclKind::ParmVar {
+            if let Some(e) = decls.param(d).and_then(|p| p.default_arg) {
                 work.push(Walk::Expr { e, owner, part: Part::Initializer });
             }
-        } else if let Some(v) = decls.var(body_decl) {
-            if let Some(e) = v.init {
+        } else if let Some(v) = decls.var(d) {
+            if !skip_var_init && let Some(e) = v.init {
                 work.push(Walk::Expr { e, owner, part: Part::Initializer });
             }
-        } else if let Some(f) = decls.field(body_decl) {
+        } else if let Some(f) = decls.field(d) {
             if let Some(e) = f.init {
                 work.push(Walk::Expr { e, owner, part: Part::Initializer });
             }
-        } else if let Some(x) = decls.enumerator(body_decl) {
+        } else if let Some(x) = decls.enumerator(d) {
             if let Some(e) = x.init {
                 work.push(Walk::Expr { e, owner, part: Part::Initializer });
             }
-        } else if let Some(sa) = decls.static_assert(body_decl) {
+        } else if let Some(sa) = decls.static_assert(d) {
             work.push(Walk::Expr { e: sa.cond, owner, part: Part::Condition });
             if let Some(msg) = sa.message {
                 work.push(Walk::Expr { e: msg, owner, part: Part::Operand });
             }
-        } else if decls.member_list(body_decl).is_some() {
+        } else if decls.member_list(d).is_some() {
             let member_part = match syntax {
                 Syntax::EnumDefinition => Part::Enumerators,
                 _ => Part::Members,
             };
-            for m in decls.members(body_decl) {
+            for m in decls.members(d) {
                 work.push(Walk::Decl { d: m, parent: Some(owner), part: member_part });
             }
         }
-
-        // Attributes with written expressions (`alignas(expr)`, `assume(expr)`):
-        // attach only if the syntax allows `Part::Specifiers`? In API-T1,
-        // attributes are not nodes (API-T3/T4), so skip attribute expressions
-        // unless needed; wait — `alignas(expr)` expressions inside declarations
-        // shouldn't appear under a disallowed part. Only walk if `has_list_part(Specifiers)`?
-        // Actually `Specifiers` accepts expressions too if needed, or we only
-        // walk `AttrKind::ASSUME` in statements (handled in `visit_stmt`).
-        let _ = (AttrKind::ALIGNED, AttrNode::IMPLICIT, AttrId::try_new(0));
     }
 
     fn collect_function_children(&mut self, fdecl: DeclId, owner: u32, work: &mut Vec<Walk>) {
@@ -435,8 +617,28 @@ impl<'a, 'u> Builder<'a, 'u> {
         for p in ast.lists.iter::<DeclId>(f.params) {
             work.push(Walk::Decl { d: p, parent: Some(owner), part: Part::Parameters });
         }
+        // W7: trailing requires-clause (`void f(T t) requires (...)`).
+        if let Some(&req) = ast.templates.trailing_requires.get(fdecl) {
+            work.push(Walk::Expr { e: req, owner, part: Part::Specifiers });
+        }
+        // Non-template constructor mem-initializers.
         for init in ast.ctor_inits(fdecl).filter(|i| i.is_written()) {
             work.push(Walk::Expr { e: init.init, owner, part: Part::MemberInitializers });
+        }
+        // W6: constructor mem-initializers of a template pattern (Kiln WP-3026).
+        if let Some(pm) = ast.pattern_mem_inits(fdecl) {
+            for init in &pm.inits {
+                match &init.init {
+                    PatternMemInitArgs::Paren { args, .. } => {
+                        for &a in args {
+                            work.push(Walk::Expr { e: a, owner, part: Part::MemberInitializers });
+                        }
+                    }
+                    PatternMemInitArgs::List(l) => {
+                        work.push(Walk::Expr { e: *l, owner, part: Part::MemberInitializers });
+                    }
+                }
+            }
         }
         if f.spec.defaulted() == Defaulted::No
             && let Some(b) = f.body
@@ -487,16 +689,24 @@ impl<'a, 'u> Builder<'a, 'u> {
             StmtKind::IfStmt => {
                 let i = *stmts.if_data(s);
                 push_st(i.init, &mut work);
-                push_var(i.cond_var, &mut work);
-                push_ex(i.cond, &mut work);
+                // W1: when `cond_var` is present, `cond` is its implicit use.
+                if i.cond_var.is_some() {
+                    push_var(i.cond_var, &mut work);
+                } else {
+                    push_ex(i.cond, &mut work);
+                }
                 push_st(i.then, &mut work);
                 push_st(i.els, &mut work);
             }
             StmtKind::SwitchStmt => {
                 let w = *stmts.switch_data(s);
                 push_st(w.init, &mut work);
-                push_var(w.cond_var, &mut work);
-                push_ex(Some(w.cond), &mut work);
+                // W1: when `cond_var` is present, `cond` is its implicit use.
+                if w.cond_var.is_some() {
+                    push_var(w.cond_var, &mut work);
+                } else {
+                    push_ex(Some(w.cond), &mut work);
+                }
                 push_st(Some(w.body), &mut work);
             }
             StmtKind::CaseStmt => {
@@ -513,15 +723,21 @@ impl<'a, 'u> Builder<'a, 'u> {
             StmtKind::WhileStmt | StmtKind::ForStmt | StmtKind::DoStmt => {
                 let l = *stmts.loop_data(s);
                 push_st(l.init, &mut work);
-                push_var(l.cond_var, &mut work);
-                push_ex(l.cond, &mut work);
+                // W1: when `cond_var` is present, `cond` is its implicit use.
+                if l.cond_var.is_some() {
+                    push_var(l.cond_var, &mut work);
+                } else {
+                    push_ex(l.cond, &mut work);
+                }
                 push_ex(l.inc, &mut work);
                 push_st(l.body, &mut work);
             }
             StmtKind::CXXForRangeStmt => {
                 let r = *stmts.range_for_data(s);
                 push_st(r.init, &mut work);
-                push_var(Some(r.loop_var), &mut work);
+                // W9: walk the loop variable without its implicit `*__begin`
+                // initializer.
+                work.push(Walk::LoopVar { d: r.loop_var, parent: owner, part });
                 push_ex(ast.decls.var(r.range).and_then(|v| v.init), &mut work);
                 push_st(Some(r.body), &mut work);
             }
@@ -568,45 +784,54 @@ impl<'a, 'u> Builder<'a, 'u> {
         self.stack.extend(work.into_iter().rev());
     }
 
-    fn visit_expr(&mut self, e: ExprId, owner: u32, part: Part) {
+    fn visit_expr(&mut self, e: ExprId, owner: u32, part: Part) -> Result<(), Errc> {
         let s = self.subj;
         let ast = s.ast();
         let exprs = &ast.exprs;
 
         // Unwrap compiler-added transparent wrappers; never unwrap ParenExpr!
-        let Some(e) = s.unwrap_written_expr(e) else { return };
-
-        // Special pass-through for designated `InitListExpr` without braces of
-        // its own: its written children attach to `owner` under `part`.
-        let n = exprs.get(e);
-        if n.kind() == ExprKind::InitListExpr && n.has(ExprFlags::DESIGNATED) {
-            let list = exprs.syntactic_list(e).unwrap_or(e);
-            let inits: Vec<ExprId> =
-                ast.lists.iter::<ExprId>(exprs.init_list_inits(list)).collect();
-            for c in inits.into_iter().rev() {
-                self.stack.push(Walk::Expr { e: c, owner, part });
-            }
-            return;
-        }
+        let Some(e) = s.unwrap_written_expr(e) else { return Ok(()) };
 
         if !self.seen_expr.insert(e.index()) {
-            return;
+            return Ok(());
+        }
+
+        // W4: drop any `InitListExpr` with no written braces of its own
+        // (designated sub-list, compiler-synthesized empty list with invalid
+        // locs, or brace-elided sub-aggregate with `rbrace == lbrace`), passing
+        // any written children straight through to `owner` under `part`.
+        let n = exprs.get(e);
+        if n.kind() == ExprKind::InitListExpr {
+            let no_written_braces = n.has(ExprFlags::DESIGNATED)
+                || !n.loc().is_valid()
+                || exprs.end_loc(e).is_none_or(|r| !r.is_valid() || r == n.loc());
+            if no_written_braces {
+                let list = exprs.syntactic_list(e).unwrap_or(e);
+                let inits: Vec<ExprId> =
+                    ast.lists.iter::<ExprId>(exprs.init_list_inits(list)).collect();
+                for c in inits.into_iter().rev() {
+                    self.stack.push(Walk::Expr { e: c, owner, part });
+                }
+                return Ok(());
+            }
         }
 
         let (syntax, op) = s.classify_expr(e);
-        let locs = s.expr_locs(e);
+        let first = s.expr_first_loc(e);
         let node_id = self.add_node(
             Value::Expression(Expression(e.index())),
             Some(owner),
             syntax,
             part,
             op,
-            locs,
-        );
+            first,
+            0,
+        )?;
 
         let mut work: Vec<Walk> = Vec::new();
-        self.collect_expr_children(e, node_id, syntax, &mut work);
+        self.collect_expr_children(e, node_id, syntax, &mut work)?;
         self.stack.extend(work.into_iter().rev());
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per ExprKind")]
@@ -616,7 +841,7 @@ impl<'a, 'u> Builder<'a, 'u> {
         node_id: u32,
         syntax: Syntax,
         work: &mut Vec<Walk>,
-    ) {
+    ) -> Result<(), Errc> {
         let subj = self.subj;
         let ast = subj.ast();
         let exprs = &ast.exprs;
@@ -644,7 +869,7 @@ impl<'a, 'u> Builder<'a, 'u> {
             | ExprKind::CXXScalarValueInitExpr => {}
 
             ExprKind::DeclRefExpr => {
-                self.attach_expr_refs(expr, node_id);
+                self.attach_expr_refs(expr, node_id)?;
                 if let Some(extra) = exprs.decl_ref_extra(expr)
                     && let Some(targs) = extra.template_args
                 {
@@ -660,9 +885,11 @@ impl<'a, 'u> Builder<'a, 'u> {
             }
             ExprKind::MemberExpr => {
                 if syntax == Syntax::MemberAccess {
-                    push(exprs.operand(expr), Part::Object, work);
+                    // W3: unwrap transparent user `operator->` chain on the base.
+                    let base = subj.unwrap_arrow_chain(exprs.operand(expr));
+                    push(base, Part::Object, work);
                 }
-                self.attach_expr_refs(expr, node_id);
+                self.attach_expr_refs(expr, node_id)?;
                 if let Some(name) = ast.member_access_name(expr)
                     && let Some(targs) = name.template_args
                 {
@@ -673,6 +900,7 @@ impl<'a, 'u> Builder<'a, 'u> {
                 if syntax == Syntax::MemberAccess
                     && let Some(base) = exprs.first_child(expr, &ast.lists)
                 {
+                    let base = subj.unwrap_arrow_chain(base);
                     push(base, Part::Object, work);
                 }
                 if let Some(&targs) = ast.templates.expr_targs.get(expr) {
@@ -687,7 +915,11 @@ impl<'a, 'u> Builder<'a, 'u> {
                     && let Some(first_arg) = args.next()
                     && kind == Object::Before
                 {
-                    push(first_arg, Part::Object, work);
+                    // W3 & W10: unwrap user `operator->` (if any); implicit `*`
+                    // on `this->get()` / `p->get()` is stripped by
+                    // `unwrap_written_expr`.
+                    let obj = subj.unwrap_arrow_chain(first_arg);
+                    push(obj, Part::Object, work);
                 }
                 for a in args {
                     if exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr {
@@ -775,37 +1007,46 @@ impl<'a, 'u> Builder<'a, 'u> {
                 push(then_e, Part::ThenBranch, work);
                 push(else_e, Part::ElseBranch, work);
             }
+            // W2: GNU `a ?: b` stores `[common, cond_over_opaque, true_over_opaque, false_arm]`.
             ExprKind::BinaryConditionalOperator => {
-                let kids = exprs.children(expr, &ast.lists);
-                if let Some(&cond) = kids.first() {
-                    push(cond, Part::Condition, work);
-                }
-                if let Some(&el) = kids.get(1) {
-                    push(el, Part::ElseBranch, work);
-                }
+                let [common, _, _, false_arm] = exprs.binary_conditional_operands(expr, &ast.lists);
+                push(common, Part::Condition, work);
+                push(false_arm, Part::ElseBranch, work);
             }
             ExprKind::ArraySubscriptExpr => {
                 let [base, idx] = exprs.operands(expr);
                 push(base, Part::Object, work);
                 push(idx, Part::Arguments, work);
             }
+            // SF6: functional-cast constructions (`T(a, b)`, `N::T{a}`, `N::T(a, b)`)
+            // flatten their inner unwritten construction / brace list / paren list
+            // directly into `Part::Arguments`.
             ExprKind::CXXFunctionalCastExpr => {
                 let op_e = exprs.operand(expr);
                 if syntax == Syntax::Construction {
-                    // Functional cast constructing a class type: flatten an
-                    // unwritten `CXXConstructExpr` so its written arguments
-                    // become `Part::Arguments` directly.
                     let inner = subj.unwrap_transparent_only(op_e);
-                    if exprs.get(inner).kind() == ExprKind::CXXConstructExpr
-                        && exprs.end_loc(inner).is_none()
-                    {
-                        for a in ast.lists.iter::<ExprId>(exprs.construct_args(inner)) {
-                            if exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr {
+                    match exprs.get(inner).kind() {
+                        ExprKind::CXXConstructExpr if exprs.end_loc(inner).is_none() => {
+                            for a in ast.lists.iter::<ExprId>(exprs.construct_args(inner)) {
+                                if exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr {
+                                    push(a, Part::Arguments, work);
+                                }
+                            }
+                        }
+                        ExprKind::InitListExpr => {
+                            let list = exprs.syntactic_list(inner).unwrap_or(inner);
+                            for a in ast.lists.iter::<ExprId>(exprs.init_list_inits(list)) {
                                 push(a, Part::Arguments, work);
                             }
                         }
-                    } else {
-                        push(op_e, Part::Arguments, work);
+                        ExprKind::CXXParenListInitExpr | ExprKind::ParenListExpr => {
+                            for a in exprs.children(inner, &ast.lists) {
+                                if exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr {
+                                    push(a, Part::Arguments, work);
+                                }
+                            }
+                        }
+                        _ => push(op_e, Part::Arguments, work),
                     }
                 } else {
                     push(op_e, Part::Operand, work);
@@ -813,6 +1054,15 @@ impl<'a, 'u> Builder<'a, 'u> {
             }
             ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
                 for a in ast.lists.iter::<ExprId>(exprs.construct_args(expr)) {
+                    if exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr {
+                        push(a, Part::Arguments, work);
+                    }
+                }
+            }
+            // SF6: dependent `T t(1, 2)` and parenthesized aggregate `S s(1, 2)`
+            // are `construction` with `arguments`.
+            ExprKind::ParenListExpr | ExprKind::CXXParenListInitExpr => {
+                for a in exprs.children(expr, &ast.lists) {
                     if exprs.get(a).kind() != ExprKind::CXXDefaultArgExpr {
                         push(a, Part::Arguments, work);
                     }
@@ -836,7 +1086,10 @@ impl<'a, 'u> Builder<'a, 'u> {
                     }
                 }
                 if let Some(op_decl) = lam.call_op {
-                    if let Some(t) = ast.template_info(op_decl) {
+                    // W5: for a generic lambda, `lam.call_op` is the `CXXMethod`
+                    // pattern whose template is `ast.described_template(op_decl)`.
+                    let tmpl = ast.described_template(op_decl).unwrap_or(op_decl);
+                    if let Some(t) = ast.template_info(tmpl) {
                         let list = ast.templates.param_list(t.params);
                         for p in ast.lists.iter::<DeclId>(list.params) {
                             work.push(Walk::Decl {
@@ -845,9 +1098,12 @@ impl<'a, 'u> Builder<'a, 'u> {
                                 part: Part::TemplateParameters,
                             });
                         }
+                        if let Some(req) = list.requires {
+                            push(req, Part::Specifiers, work);
+                        }
                     }
                     let op_fn =
-                        ast.template_info(op_decl).and_then(|t| t.pattern).unwrap_or(op_decl);
+                        ast.template_info(tmpl).and_then(|t| t.pattern).unwrap_or(op_decl);
                     if lam.explicit_params
                         && let Some(f) = ast.decls.function(op_fn)
                     {
@@ -858,6 +1114,9 @@ impl<'a, 'u> Builder<'a, 'u> {
                                 part: Part::Parameters,
                             });
                         }
+                    }
+                    if let Some(&req) = ast.templates.trailing_requires.get(op_fn) {
+                        push(req, Part::Specifiers, work);
                     }
                 }
                 if let Some(b) = lam.body {
@@ -871,7 +1130,12 @@ impl<'a, 'u> Builder<'a, 'u> {
                         push(a, Part::Arguments, work);
                     }
                 }
-                if let Some(sz) = nx.array_size {
+                // Skip compiler-synthesized array bound for `new int[]{1, 2}`
+                // (integer literal stamped at `type_loc`; matches WrittenExtents).
+                if let Some(sz) = nx.array_size
+                    && !(exprs.get(sz).kind() == ExprKind::IntegerLiteral
+                        && exprs.get(sz).loc() == nx.type_loc)
+                {
                     push(sz, Part::Operand, work);
                 }
                 if let Some(init) = nx.init {
@@ -900,8 +1164,16 @@ impl<'a, 'u> Builder<'a, 'u> {
                     part: Part::Statements,
                 });
             }
+            // W7: requires-expression parameters and requirements.
             ExprKind::RequiresExpr => {
                 if let Some(req) = ast.requires_of(expr) {
+                    for p in ast.lists.iter::<DeclId>(req.params) {
+                        work.push(Walk::Decl {
+                            d: p,
+                            parent: Some(node_id),
+                            part: Part::Parameters,
+                        });
+                    }
                     for q in ast.templates.requirements(req) {
                         match *q {
                             Requirement::Simple(x)
@@ -914,8 +1186,25 @@ impl<'a, 'u> Builder<'a, 'u> {
                     }
                 }
             }
-            ExprKind::CoawaitExpr | ExprKind::CoyieldExpr => {
+            ExprKind::CoawaitExpr | ExprKind::CoyieldExpr | ExprKind::DependentCoawaitExpr => {
                 push(exprs.coawait_operand(expr, &ast.lists), Part::Operand, work);
+            }
+            ExprKind::GenericSelectionExpr => {
+                use slip_kiln::kiln::ast::expr::GenericControl;
+                if let GenericControl::Expr(c) = exprs.generic_control(expr, &ast.lists) {
+                    push(c, Part::Operand, work);
+                }
+                for a in exprs.generic_assocs(expr, &ast.lists) {
+                    push(a.expr, Part::Arguments, work);
+                }
+            }
+            ExprKind::PackIndexingExpr => {
+                if let Some(pack) = ExprId::try_new(node.a()) {
+                    push(pack, Part::Arguments, work);
+                }
+                if let Some(idx) = ExprId::try_new(node.b()) {
+                    push(idx, Part::Arguments, work);
+                }
             }
             _ => {
                 for child in exprs.children(expr, &ast.lists) {
@@ -923,6 +1212,7 @@ impl<'a, 'u> Builder<'a, 'u> {
                 }
             }
         }
+        Ok(())
     }
 
     fn collect_targ_exprs(
@@ -944,74 +1234,158 @@ impl<'a, 'u> Builder<'a, 'u> {
         }
     }
 
-    /// Attaches live references not already claimed as a `DeclRefExpr` or
-    /// `MemberExpr` name to their innermost enclosing written node that
-    /// accepts `Part::Specifiers`.
-    fn attach_remaining_refs(&mut self) {
-        let total = self.subj.reference_count();
-        let mut unattached: Vec<Reference> = Vec::new();
-        for i in 0..total {
-            if !self.seen_ref.contains(i as u32) {
-                unattached.push(Reference(i as u32));
+    /// Computes the end `Loc` of a draft node lazily (only when building sweep
+    /// spans or breaking `first`-location ties). Pure AST, never lexes.
+    fn draft_end_loc(&self, d: &Draft) -> Loc {
+        let v = unpack_value(d.packed_value);
+        self.subj.value_end_loc(v, d.flags & DRAFT_PATTERN != 0)
+    }
+
+    /// W8: attaches any explicit instantiations recorded in `decl_extents`
+    /// that were not reached through `ast.decls.members` (e.g. a class already
+    /// implicitly instantiated earlier, or an explicit member instantiation
+    /// `template void X<int>::f();`).
+    fn attach_remaining_explicit_insts(&mut self) -> Result<(), Errc> {
+        let ast = self.subj.ast();
+        let mut missing: Vec<(Loc, DeclId)> = Vec::new();
+        for (d, ext) in ast.decl_extents.iter() {
+            if !self.seen_decl.contains(d.index()) && is_explicit_inst(ast, d) {
+                let lo = if ext.full.lo.is_valid() {
+                    ext.full.lo
+                } else {
+                    ast.decls.get(d).loc()
+                };
+                missing.push((lo, d));
+            }
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let mut ns_spans: Vec<(Loc, Loc, u32)> = Vec::new();
+        for (idx, d) in self.drafts.iter().enumerate() {
+            if d.syntax == Syntax::NamespaceDefinition as u8 && d.first.is_valid() {
+                let end = self.draft_end_loc(d);
+                if end.is_valid() {
+                    ns_spans.push((d.first, end, idx as u32));
+                }
+            }
+        }
+        let mut queries: Vec<(Loc, usize)> = missing
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(lo, _))| lo.is_valid())
+            .map(|(i, &(lo, _))| (lo, i))
+            .collect();
+        let owners = sweep_innermost(self.subj.sm, &mut ns_spans, &mut queries, missing.len());
+        for ((_, d), owner) in missing.into_iter().zip(owners) {
+            let part = if owner.is_some() { Part::Members } else { Part::None };
+            self.stack.push(Walk::Decl { d, parent: owner, part });
+        }
+        self.drain_stack()
+    }
+
+    /// W8: attaches written template parameters from out-of-line enclosing
+    /// template heads (`template<class T> void X<T>::f() {}`,
+    /// `template<class T> template<class U> void X<T>::g(U) {}`, etc.) to their
+    /// innermost enclosing declaration node accepting `Part::TemplateParameters`.
+    fn attach_out_of_line_template_params(&mut self) -> Result<(), Errc> {
+        let s = self.subj;
+        let ast = s.ast();
+        let mut unattached: Vec<(Loc, DeclId)> = Vec::new();
+        for d in ast.decls.ids() {
+            let k = s.kind(d);
+            if !template_parm_kind(k) || self.seen_decl.contains(d.index()) {
+                continue;
+            }
+            // Skip implicit (`auto` invented) and instantiated template params
+            // (including member-template params inside instantiated classes).
+            if !s.is_declaration(d) {
+                continue;
+            }
+            let loc = ast.decls.get(d).loc();
+            if loc.is_valid() {
+                unattached.push((loc, d));
             }
         }
         if unattached.is_empty() {
-            return;
+            return Ok(());
+        }
+        let mut spans: Vec<(Loc, Loc, u32)> = Vec::new();
+        for (idx, d) in self.drafts.iter().enumerate() {
+            let Some(syn) = Syntax::from_u8(d.syntax) else { continue };
+            if !syn.has_list_part(Part::TemplateParameters) {
+                continue;
+            }
+            if !matches!(unpack_value(d.packed_value), Value::Declaration(_)) {
+                continue;
+            }
+            if d.first.is_valid() {
+                let end = self.draft_end_loc(d);
+                if end.is_valid() {
+                    spans.push((d.first, end, idx as u32));
+                }
+            }
+        }
+        let mut queries: Vec<(Loc, usize)> =
+            unattached.iter().enumerate().map(|(i, &(loc, _))| (loc, i)).collect();
+        let owners = sweep_innermost(s.sm, &mut spans, &mut queries, unattached.len());
+        for ((_, p), owner) in unattached.into_iter().zip(owners) {
+            if let Some(parent_idx) = owner {
+                self.stack.push(Walk::Decl {
+                    d: p,
+                    parent: Some(parent_idx),
+                    part: Part::TemplateParameters,
+                });
+            }
+        }
+        self.drain_stack()
+    }
+
+    /// MF1: attaches live references not already claimed as a `DeclRefExpr` or
+    /// `MemberExpr` name to their innermost enclosing written node that
+    /// accepts `Part::Specifiers`, in O((R + S) log(R + S)) time via a sweep
+    /// line with a stack of open spans.
+    fn attach_remaining_refs(&mut self) -> Result<(), Errc> {
+        let total = self.subj.reference_count();
+        let mut unattached: Vec<(Loc, Reference)> = Vec::new();
+        for i in 0..total {
+            if !self.seen_ref.contains(i as u32) {
+                let r = Reference(i as u32);
+                let (r_first, _) = self.subj.reference_locs(r);
+                unattached.push((r_first, r));
+            }
+        }
+        if unattached.is_empty() {
+            return Ok(());
         }
 
         // Collect (start_loc, end_loc, draft_idx) for all candidate owners that
-        // accept `Part::Specifiers`, sorted by start_loc (outermost first on tie).
-        let sm = self.subj.sm;
+        // accept `Part::Specifiers`, computing ends lazily only for those nodes.
         let mut spans: Vec<(Loc, Loc, u32)> = Vec::new();
         for (idx, d) in self.drafts.iter().enumerate() {
-            if !d.syntax.has_list_part(Part::Specifiers) {
+            let Some(syn) = Syntax::from_u8(d.syntax) else { continue };
+            if !syn.has_list_part(Part::Specifiers) {
                 continue;
             }
-            if d.first.is_valid() && d.end.is_valid() {
-                spans.push((d.first, d.end, idx as u32));
+            if d.first.is_valid() {
+                let end = self.draft_end_loc(d);
+                if end.is_valid() {
+                    spans.push((d.first, end, idx as u32));
+                }
             }
         }
-        spans.sort_by(|a, b| {
-            super::unit_order(sm, a.0, b.0)
-                .then_with(|| super::unit_order(sm, b.1, a.1))
-                .then(a.2.cmp(&b.2))
-        });
 
-        // For each unattached reference, pick the innermost enclosing span
-        // containing `ref_first` (using `unit_order` on expansion/file locs).
-        for r in unattached {
-            let (r_first, r_end) = self.subj.reference_locs(r);
-            let owner = if r_first.is_valid() {
-                // Find the last span starting at or before `r_first` whose `end`
-                // is at or after `r_first` (preferring the narrowest span).
-                let hi = spans.partition_point(|&(lo, _, _)| {
-                    super::unit_order(sm, lo, r_first) != Ordering::Greater
-                });
-                let mut best: Option<(Loc, Loc, u32)> = None;
-                for &(lo, end, idx) in spans[..hi].iter().rev() {
-                    if super::unit_order(sm, r_first, end) != Ordering::Greater {
-                        let better = match best {
-                            None => true,
-                            Some((blo, bend, _)) => {
-                                // Prefer strictly later start, or same start
-                                // and strictly earlier end (innermost).
-                                super::unit_order(sm, lo, blo) == Ordering::Greater
-                                    || (super::unit_order(sm, lo, blo) == Ordering::Equal
-                                        && super::unit_order(sm, end, bend) == Ordering::Less)
-                            }
-                        };
-                        if better {
-                            best = Some((lo, end, idx));
-                        }
-                    }
-                }
-                best.map(|(_, _, idx)| idx)
-            } else {
-                None
-            };
+        let mut queries: Vec<(Loc, usize)> = unattached
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(r_first, _))| r_first.is_valid())
+            .map(|(i, &(r_first, _))| (r_first, i))
+            .collect();
+        let owners = sweep_innermost(self.subj.sm, &mut spans, &mut queries, unattached.len());
 
+        for ((r_first, r), owner) in unattached.into_iter().zip(owners) {
             if let Some(parent_idx) = owner {
-                self.attach_ref(r, parent_idx, Part::Specifiers);
+                self.attach_ref(r, parent_idx, Part::Specifiers)?;
             } else if self.seen_ref.insert(r.0) {
                 self.add_node(
                     Value::Reference(r),
@@ -1019,74 +1393,115 @@ impl<'a, 'u> Builder<'a, 'u> {
                     Syntax::None,
                     Part::None,
                     Op::None,
-                    (r_first, r_end),
-                );
+                    r_first,
+                    0,
+                )?;
             }
         }
+        Ok(())
     }
 
-    /// Sorts every parent's children by source order of first written token,
-    /// flattens into pre-order `Vec<NodeEntry>` (16 bytes each), and builds
-    /// the CSR `by_syntax` index sorted strictly in source order.
-    fn flatten(mut self) -> Tree {
+    /// Sorts every parent's children by source order of first written token
+    /// (computing ends lazily only on equal-start ties), flattens into
+    /// pre-order `Vec<NodeEntry>` (16 bytes each), builds dense per-sort
+    /// `Vec<u32>` maps, and builds the CSR `by_syntax` index.
+    fn flatten(self) -> Result<Tree, Errc> {
         enum Frame {
             Enter(u32, u32), // (draft_idx, flat_parent)
             Leave(u32),      // flat_idx
         }
-        let sm = self.subj.sm;
-        let cmp_draft = |a: u32, b: u32, drafts: &[Draft]| -> Ordering {
+        let subj = self.subj;
+        let sm = subj.sm;
+        let drafts = self.drafts;
+        let drafts_len = drafts.len();
+
+        let cmp_draft = |a: u32, b: u32| -> Ordering {
             let da = &drafts[a as usize];
             let db = &drafts[b as usize];
             super::unit_order(sm, da.first, db.first)
-                .then_with(|| super::unit_order(sm, db.end, da.end))
+                .then_with(|| {
+                    let ea = subj.value_end_loc(
+                        unpack_value(da.packed_value),
+                        da.flags & DRAFT_PATTERN != 0,
+                    );
+                    let eb = subj.value_end_loc(
+                        unpack_value(db.packed_value),
+                        db.flags & DRAFT_PATTERN != 0,
+                    );
+                    super::unit_order(sm, eb, ea)
+                })
                 .then(a.cmp(&b))
         };
 
-        // Sort each parent's children in source order.
+        // Collect and sort roots, and track max subject numbers per sort for
+        // tightly sized dense lookup maps (SF1).
         let mut roots: Vec<u32> = Vec::new();
-        for (i, d) in self.drafts.iter().enumerate() {
-            if d.parent.is_none() {
+        let mut max_decl = 0usize;
+        let mut max_expr = 0usize;
+        let mut max_ref = 0usize;
+        for (i, d) in drafts.iter().enumerate() {
+            if d.parent == NO_NODE {
                 roots.push(i as u32);
             }
-        }
-        let drafts_len = self.drafts.len();
-        for i in 0..drafts_len {
-            let mut kids = std::mem::take(&mut self.drafts[i].children);
-            if kids.len() > 1 {
-                kids.sort_by(|&a, &b| cmp_draft(a, b, &self.drafts));
+            match unpack_value(d.packed_value) {
+                Value::Declaration(Declaration(n)) => max_decl = max_decl.max(n as usize + 1),
+                Value::Expression(Expression(n)) => max_expr = max_expr.max(n as usize + 1),
+                Value::Reference(Reference(n)) => max_ref = max_ref.max(n as usize + 1),
+                Value::Entity(_) => {}
             }
-            self.drafts[i].children = kids;
         }
-        roots.sort_by(|&a, &b| cmp_draft(a, b, &self.drafts));
+        roots.sort_by(|&a, &b| cmp_draft(a, b));
 
-        // Iterative pre-order flattening into `nodes`.
+        // Iterative pre-order flattening into `nodes` using one reusable child
+        // scratch buffer (zero per-node Vec allocations).
         let mut nodes: Vec<NodeEntry> = Vec::with_capacity(drafts_len);
-        let mut index: HashMap<u32, u32> = HashMap::with_capacity(drafts_len);
-        let mut flat_locs: Vec<(Loc, Loc)> = Vec::with_capacity(drafts_len);
+        let mut decl_idx = vec![NO_NODE; max_decl];
+        let mut expr_idx = vec![NO_NODE; max_expr];
+        let mut ref_idx = vec![NO_NODE; max_ref];
+        let mut flat_first: Vec<Loc> = Vec::with_capacity(drafts_len);
+        let mut flat_flags: Vec<u8> = Vec::with_capacity(drafts_len);
         let mut stack: Vec<Frame> = Vec::with_capacity(64);
+        let mut scratch: Vec<u32> = Vec::new();
         for &r in roots.iter().rev() {
-            stack.push(Frame::Enter(r, NO_PARENT));
+            stack.push(Frame::Enter(r, NO_NODE));
         }
 
         while let Some(frame) = stack.pop() {
             match frame {
                 Frame::Enter(d_idx, flat_parent) => {
                     let flat_idx = nodes.len() as u32;
-                    let d = &self.drafts[d_idx as usize];
-                    let packed = pack_value(d.value);
+                    let d = &drafts[d_idx as usize];
                     nodes.push(NodeEntry {
-                        value: packed,
+                        value: d.packed_value,
                         parent: flat_parent,
                         subtree_end: flat_idx + 1,
-                        syntax: d.syntax as u8,
-                        part: d.part as u8,
-                        op: d.op as u8,
-                        _flags: 0,
+                        syntax: d.syntax,
+                        part: d.part,
+                        op: d.op,
+                        _flags: d.flags,
                     });
-                    index.insert(packed, flat_idx);
-                    flat_locs.push((d.first, d.end));
+                    match unpack_value(d.packed_value) {
+                        Value::Declaration(Declaration(n)) => decl_idx[n as usize] = flat_idx,
+                        Value::Expression(Expression(n)) => expr_idx[n as usize] = flat_idx,
+                        Value::Reference(Reference(n)) => ref_idx[n as usize] = flat_idx,
+                        Value::Entity(_) => {}
+                    }
+                    flat_first.push(d.first);
+                    flat_flags.push(d.flags);
                     stack.push(Frame::Leave(flat_idx));
-                    for &child in d.children.iter().rev() {
+
+                    // Gather children from intrusive sibling chain and sort by
+                    // source order of first written token.
+                    scratch.clear();
+                    let mut c = d.first_child;
+                    while c != NO_NODE {
+                        scratch.push(c);
+                        c = drafts[c as usize].next_sibling;
+                    }
+                    if scratch.len() > 1 {
+                        scratch.sort_by(|&a, &b| cmp_draft(a, b));
+                    }
+                    for &child in scratch.iter().rev() {
                         stack.push(Frame::Enter(child, flat_idx));
                     }
                 }
@@ -1095,9 +1510,14 @@ impl<'a, 'u> Builder<'a, 'u> {
                 }
             }
         }
+        // Release builder drafts before allocating `by_syntax` to lower peak RSS.
+        drop(drafts);
+        drop(scratch);
+        drop(roots);
+        drop(stack);
 
         // Build CSR `by_syntax`, each bucket sorted strictly in source order
-        // of first written token (outermost first on tie).
+        // of first written token (outermost first on tie, ends computed lazily).
         let mut counts = [0u32; Syntax::COUNT];
         for n in &nodes {
             counts[n.syntax as usize] += 1;
@@ -1118,23 +1538,44 @@ impl<'a, 'u> Builder<'a, 'u> {
             let hi = by_syntax_off[s + 1] as usize;
             if hi - lo > 1 {
                 by_syntax[lo..hi].sort_by(|&a, &b| {
-                    let (fa, ea) = flat_locs[a as usize];
-                    let (fb, eb) = flat_locs[b as usize];
+                    let fa = flat_first[a as usize];
+                    let fb = flat_first[b as usize];
                     super::unit_order(sm, fa, fb)
-                        .then_with(|| super::unit_order(sm, eb, ea))
+                        .then_with(|| {
+                            let ea = subj.value_end_loc(
+                                unpack_value(nodes[a as usize].value),
+                                flat_flags[a as usize] & DRAFT_PATTERN != 0,
+                            );
+                            let eb = subj.value_end_loc(
+                                unpack_value(nodes[b as usize].value),
+                                flat_flags[b as usize] & DRAFT_PATTERN != 0,
+                            );
+                            super::unit_order(sm, eb, ea)
+                        })
                         .then(a.cmp(&b))
                 });
             }
         }
 
-        Tree { nodes, index, by_syntax, by_syntax_off }
+        Ok(Tree { nodes, decl_idx, expr_idx, ref_idx, by_syntax, by_syntax_off })
     }
 }
 
 impl KilnSubject<'_> {
+    /// Pure-AST written expression token locations (`WrittenExtents`), built
+    /// lazily on first written-tree build. Never invokes the lexer (avoids
+    /// Kiln 3802's `next_special` rescan).
+    fn written_extents(&self) -> &WrittenExtents<'_> {
+        self.written_extents.get_or_init(|| WrittenExtents::new(self.ast))
+    }
+
     /// Builds the written tree on first tree query and caches it.
-    pub(super) fn tree(&self) -> &Tree {
-        self.tree.get_or_init(|| Builder::new(self).run())
+    pub(super) fn try_tree(&self) -> Result<&Tree, Errc> {
+        self.tree.get_or_init(|| Builder::new(self).run()).as_ref().map_err(|&e| e)
+    }
+
+    fn tree_ok(&self) -> Option<&Tree> {
+        self.try_tree().ok()
     }
 
     /// Whether the written tree has been built for this subject (0 or 1).
@@ -1144,19 +1585,88 @@ impl KilnSubject<'_> {
 
     /// Number of nodes in the written tree (builds the tree if needed). For tests.
     pub fn tree_node_count(&self) -> usize {
-        self.tree().len()
+        self.tree_ok().map_or(0, Tree::len)
+    }
+
+    /// Retained heap bytes `(nodes_bytes, total_retained_bytes)` of the written
+    /// tree (builds the tree if needed). For tests and cost measurements.
+    pub fn tree_retained_bytes(&self) -> (usize, usize) {
+        self.tree_ok().map_or((0, 0), Tree::retained_bytes)
+    }
+
+    /// Whether `DeclRefExpr` `e` names an implicitly declared variable
+    /// (range-for `__range`/`__begin`/`__end`, coroutine promise, etc.).
+    fn names_implicit_var(&self, e: ExprId) -> bool {
+        let d = self.ast.decls.get(self.ast.exprs.decl(e));
+        d.kind() == DeclKind::Var && d.has(DeclFlags::IMPLICIT)
+    }
+
+    /// Whether `UnaryOperator` `e` is an implicit dereference synthesized by
+    /// Kiln (e.g. `this->get()` / `p->get()` / `sp->get()` for an explicit
+    /// object member call): no `*` token precedes its operand.
+    fn is_implicit_deref(&self, e: ExprId) -> bool {
+        let exprs = &self.ast.exprs;
+        let n = exprs.get(e);
+        if n.kind() != ExprKind::UnaryOperator || exprs.unary_op(e) != UnaryOp::Deref {
+            return false;
+        }
+        let op = exprs.operand(e);
+        let op_first = self.expr_first_loc(op);
+        !n.loc().is_valid()
+            || (op_first.is_valid() && super::unit_order(self.sm, n.loc(), op_first) != Ordering::Less)
+    }
+
+    /// Unwraps a chain of user `operator->` calls (`CXXOperatorCallExpr` with
+    /// `OverloadedOperator::Arrow`) and implicit dereferences through
+    /// transparent wrappers (W3, W10).
+    fn unwrap_arrow_chain(&self, mut e: ExprId) -> ExprId {
+        let ast = self.ast;
+        let exprs = &ast.exprs;
+        for _ in 0..self.chain_bound() {
+            let cur = self.unwrap_transparent_only(e);
+            if self.is_implicit_deref(cur) {
+                e = exprs.operand(cur);
+            } else if exprs.get(cur).kind() == ExprKind::CXXOperatorCallExpr
+                && exprs.operator_call_op(cur) == OverloadedOperator::Arrow
+                && let Some(arg0) = ast.lists.at::<ExprId>(exprs.call_args(cur), 0)
+            {
+                e = arg0;
+            } else {
+                return e;
+            }
+        }
+        e
+    }
+
+    /// If `base` (of a `MemberExpr`) passes through one or more user
+    /// `operator->` calls, returns the callee entity of the first-invoked
+    /// `operator->` on the written receiver (W3).
+    fn arrow_chain_callee(&self, mut e: ExprId) -> Option<crate::subject::Entity> {
+        let ast = self.ast;
+        let exprs = &ast.exprs;
+        let mut first_arrow: Option<ExprId> = None;
+        for _ in 0..self.chain_bound() {
+            let cur = self.unwrap_transparent_only(e);
+            if exprs.get(cur).kind() == ExprKind::CXXOperatorCallExpr
+                && exprs.operator_call_op(cur) == OverloadedOperator::Arrow
+            {
+                first_arrow = Some(cur);
+                if let Some(arg0) = ast.lists.at::<ExprId>(exprs.call_args(cur), 0) {
+                    e = arg0;
+                    continue;
+                }
+            }
+            break;
+        }
+        first_arrow.and_then(|arrow| self.operator_call_callee(arrow))
     }
 
     /// Unwraps compiler-added transparent wrappers (`ImplicitCastExpr`,
     /// `MaterializeTemporaryExpr`, `CXXBindTemporaryExpr`, `ExprWithCleanups`,
     /// `ConstantExpr`, `CXXStdInitializerListExpr`, implicit conversion
     /// `CXXMemberCallExpr`, unwritten 1-arg converting `CXXConstructExpr`,
-    /// `DesignatedInitExpr`, `PseudoObjectExpr`), and returns `None` for
-    /// compiler-synthesized nothing-written nodes (`CXXDefaultArgExpr`,
-    /// `CXXDefaultInitExpr`, `ImplicitValueInitExpr`, `NoInitExpr`,
-    /// `ArrayInitLoopExpr`, `ArrayInitIndexExpr`, `OpaqueValueExpr`,
-    /// `CXXInheritedCtorInitExpr`, implicit `CXXThisExpr`, implicit
-    /// `CoawaitExpr`, unwritten 0-arg `CXXConstructExpr`).
+    /// `DesignatedInitExpr`, `PseudoObjectExpr`, implicit `UnaryOp::Deref`),
+    /// and returns `None` for compiler-synthesized nothing-written nodes.
     ///
     /// `ParenExpr` is NEVER stripped (`syntax::parenthesized` is a node).
     fn unwrap_written_expr(&self, mut e: ExprId) -> Option<ExprId> {
@@ -1175,6 +1685,16 @@ impl KilnSubject<'_> {
                 | ExprKind::CXXInheritedCtorInitExpr => return None,
                 ExprKind::CXXThisExpr if exprs.this_is_implicit(e) => return None,
                 ExprKind::CoawaitExpr if exprs.coawait_is_implicit(e) => return None,
+                // W9: compiler-synthesized implicit variable reference (`__begin`,
+                // `__end`, coroutine promise) has nothing written.
+                ExprKind::DeclRefExpr if self.names_implicit_var(e) => return None,
+                // Constrained parameter pack synthetic fold (`C... Ts`).
+                ExprKind::CXXFoldExpr if exprs.end_loc(e) == Some(n.loc()) => return None,
+                // W10: implicit dereference synthesized for explicit-object arrow
+                // calls (`this->get()`, `p->get()`, `sp->get()`).
+                ExprKind::UnaryOperator if self.is_implicit_deref(e) => {
+                    e = exprs.operand(e);
+                }
                 ExprKind::DesignatedInitExpr => {
                     e = exprs.designated_init(e);
                 }
@@ -1201,6 +1721,18 @@ impl KilnSubject<'_> {
                         // or multiple arguments (e.g. `S s(1, 2)`): written!
                         _ => return Some(e),
                     }
+                }
+                ExprKind::CallExpr if exprs.end_loc(e) == Some(n.loc()) => {
+                    // Unwritten call (coroutine handle, range-for `begin`,
+                    // structured binding `get`): drop unless it is a UDL.
+                    let callee = self.strip_parens(exprs.callee(e));
+                    let is_udl = exprs.get(callee).kind() == ExprKind::DeclRefExpr
+                        && ast.decls.get(exprs.decl(callee)).name().kind()
+                            == DeclNameKind::LiteralOperator;
+                    if is_udl {
+                        return Some(e);
+                    }
+                    return None;
                 }
                 _ => {
                     if let Some(inner) = self.transparent(e) {
@@ -1280,8 +1812,22 @@ impl KilnSubject<'_> {
                 if in_class { Syntax::MemberDeclaration } else { Syntax::VariableDeclaration }
             }
             DeclKind::Field | DeclKind::IndirectField => Syntax::MemberDeclaration,
-            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => Syntax::ClassDefinition,
-            DeclKind::Enum => Syntax::EnumDefinition,
+            // SF5: forward class and opaque enum declarations are `other_declaration`,
+            // not `class_definition` / `enum_definition`.
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
+                if self.is_definition(d) {
+                    Syntax::ClassDefinition
+                } else {
+                    Syntax::OtherDeclaration
+                }
+            }
+            DeclKind::Enum => {
+                if self.is_definition(d) {
+                    Syntax::EnumDefinition
+                } else {
+                    Syntax::OtherDeclaration
+                }
+            }
             DeclKind::Typedef | DeclKind::TypeAlias => Syntax::AliasDeclaration,
             DeclKind::Using
             | DeclKind::UnresolvedUsingValue
@@ -1370,8 +1916,20 @@ impl KilnSubject<'_> {
             | ExprKind::CXXDynamicCastExpr
             | ExprKind::BuiltinBitCastExpr => (Syntax::Cast, Op::None),
 
+            // SF6: aggregate `N::T{a}`, parenthesized aggregate `N::T(a)`,
+            // and class constructor `T(a)` are `construction`; scalar casts
+            // `int(x)` stay `cast`.
             ExprKind::CXXFunctionalCastExpr => {
-                if exprs.cast_kind(e) == CastKind::ConstructorConversion {
+                let inner = self.unwrap_transparent_only(exprs.operand(e));
+                let is_construct = exprs.cast_kind(e) == CastKind::ConstructorConversion
+                    || matches!(
+                        exprs.get(inner).kind(),
+                        ExprKind::CXXConstructExpr
+                            | ExprKind::InitListExpr
+                            | ExprKind::CXXParenListInitExpr
+                            | ExprKind::ParenListExpr
+                    );
+                if is_construct {
                     (Syntax::Construction, Op::None)
                 } else {
                     (Syntax::Cast, Op::None)
@@ -1380,11 +1938,13 @@ impl KilnSubject<'_> {
             ExprKind::CXXConstructExpr
             | ExprKind::CXXTemporaryObjectExpr
             | ExprKind::CXXUnresolvedConstructExpr
-            | ExprKind::CXXScalarValueInitExpr => (Syntax::Construction, Op::None),
+            | ExprKind::CXXScalarValueInitExpr
+            // SF6: dependent `T t(1, 2)` and C++20 parenthesized aggregate init
+            // are `construction` (with `arguments`).
+            | ExprKind::ParenListExpr
+            | ExprKind::CXXParenListInitExpr => (Syntax::Construction, Op::None),
 
-            ExprKind::InitListExpr | ExprKind::CXXParenListInitExpr | ExprKind::ParenListExpr => {
-                (Syntax::BracedList, Op::None)
-            }
+            ExprKind::InitListExpr => (Syntax::BracedList, Op::None),
             ExprKind::LambdaExpr => (Syntax::Lambda, Op::None),
             ExprKind::CXXNewExpr => (Syntax::NewExpression, Op::None),
             ExprKind::CXXDeleteExpr => (Syntax::DeleteExpression, Op::None),
@@ -1397,69 +1957,133 @@ impl KilnSubject<'_> {
         }
     }
 
-    /// First and end `Loc` of declaration `d`, for source ordering and
-    /// reference containment.
-    fn decl_locs(&self, d: DeclId) -> (Loc, Loc) {
+    /// First `Loc` of declaration `d` (pure AST). For a template's pattern
+    /// (`is_pattern == true`), starts right after the template head so the
+    /// pattern sorts after its template parameters and head requires-clause
+    /// while remaining nested inside the enclosing `template_declaration`.
+    fn decl_first_loc(&self, d: DeclId, is_pattern: bool) -> Loc {
+        let ast = self.ast;
+        if is_pattern
+            && let Some(tmpl) = ast.described_template(d)
+            && let Some(ti) = ast.template_info(tmpl)
+        {
+            let list = ast.templates.param_list(ti.params);
+            let after_head = list
+                .requires
+                .map(|r| self.expr_end_loc(r))
+                .filter(|l| l.is_valid())
+                .unwrap_or(list.r_angle);
+            let own = ast
+                .decl_extent(d)
+                .map(|e| e.own.lo)
+                .filter(|l| l.is_valid())
+                .unwrap_or_else(|| ast.decls.get(d).loc());
+            if after_head.is_valid() {
+                if !own.is_valid()
+                    || super::unit_order(self.sm, after_head, own) != Ordering::Greater
+                {
+                    return after_head;
+                }
+                return own;
+            }
+            if own.is_valid() {
+                return own;
+            }
+        }
+        if let Some(ext) = ast.decl_extent(d) {
+            if ext.full.lo.is_valid() {
+                return ext.full.lo;
+            }
+            if ext.own.lo.is_valid() {
+                return ext.own.lo;
+            }
+        }
+        ast.decls.get(d).loc()
+    }
+
+    /// End `Loc` of declaration `d` (pure AST, computed lazily).
+    fn decl_end_loc(&self, d: DeclId, is_pattern: bool) -> Loc {
         let ast = self.ast;
         if let Some(ext) = ast.decl_extent(d) {
-            let lo = if ext.full.lo.is_valid() {
-                ext.full.lo
-            } else if ext.own.lo.is_valid() {
-                ext.own.lo
-            } else {
-                ast.decls.get(d).loc()
-            };
-            let hi = if ext.full.hi.is_valid() {
-                ext.full.hi
-            } else if ext.own.hi.is_valid() {
-                ext.own.hi
-            } else {
-                lo
-            };
-            return (lo, hi);
+            if ext.full.hi.is_valid() {
+                return ext.full.hi;
+            }
+            if ext.own.hi.is_valid() {
+                return ext.own.hi;
+            }
         }
-        let loc = ast.decls.get(d).loc();
-        (loc, loc)
+        self.decl_first_loc(d, is_pattern)
     }
 
-    /// First and last token `Loc` of expression `e`, for source ordering and
-    /// reference containment. Never triggers `call_index`.
-    fn expr_locs(&self, e: ExprId) -> (Loc, Loc) {
-        if let Ok((first, last)) = self.expr_tokens(e) {
-            return (first, last);
+    /// First token `Loc` of expression `e` using pure-AST `WrittenExtents`
+    /// (MF2: never calls `ExprExtents::written_extent` / `token_end` /
+    /// `next_special`, and never triggers `call_index`).
+    fn expr_first_loc(&self, e: ExprId) -> Loc {
+        if let Some((first, _)) = self.written_extents().get(e) {
+            return first;
         }
-        let lo = self.ast.begin_loc(e);
-        let hi = self.ast.exprs.end_loc(e).unwrap_or(lo);
-        (lo, hi)
+        self.ast.begin_loc(e)
     }
 
-    fn node_locs(&self, v: Value) -> (Loc, Loc) {
+    /// Last token `Loc` of expression `e` using pure-AST `WrittenExtents`
+    /// (MF2: computed lazily only for span owners and tie-breaks; never lexes).
+    fn expr_end_loc(&self, e: ExprId) -> Loc {
+        if let Some((_, last)) = self.written_extents().get(e) {
+            return last;
+        }
+        self.ast.exprs.end_loc(e).unwrap_or_else(|| self.ast.begin_loc(e))
+    }
+
+    fn value_first_loc(&self, v: Value, is_pattern: bool) -> Loc {
         match v {
             Value::Declaration(Declaration(n)) => {
-                self.decl(n).map_or((Loc::INVALID, Loc::INVALID), |d| self.decl_locs(d))
+                self.decl(n).map_or(Loc::INVALID, |d| self.decl_first_loc(d, is_pattern))
             }
             Value::Expression(Expression(n)) => {
-                self.expr(n).map_or((Loc::INVALID, Loc::INVALID), |e| self.expr_locs(e))
+                self.expr(n).map_or(Loc::INVALID, |e| self.expr_first_loc(e))
             }
-            Value::Reference(r) => self.reference_locs(r),
-            Value::Entity(_) => (Loc::INVALID, Loc::INVALID),
+            Value::Reference(r) => self.reference_locs(r).0,
+            Value::Entity(_) => Loc::INVALID,
         }
     }
 
-    fn node_order(&self, a: Value, b: Value) -> Ordering {
-        let (fa, ea) = self.node_locs(a);
-        let (fb, eb) = self.node_locs(b);
-        self.order(fa, fb).then_with(|| self.order(eb, ea)).then(a.cmp(&b))
+    fn value_end_loc(&self, v: Value, is_pattern: bool) -> Loc {
+        match v {
+            Value::Declaration(Declaration(n)) => {
+                self.decl(n).map_or(Loc::INVALID, |d| self.decl_end_loc(d, is_pattern))
+            }
+            Value::Expression(Expression(n)) => {
+                self.expr(n).map_or(Loc::INVALID, |e| self.expr_end_loc(e))
+            }
+            Value::Reference(r) => self.reference_locs(r).1,
+            Value::Entity(_) => Loc::INVALID,
+        }
+    }
+
+    fn node_order(&self, a: (Value, bool), b: (Value, bool)) -> Ordering {
+        let fa = self.value_first_loc(a.0, a.1);
+        let fb = self.value_first_loc(b.0, b.1);
+        self.order(fa, fb)
+            .then_with(|| {
+                let ea = self.value_end_loc(a.0, a.1);
+                let eb = self.value_end_loc(b.0, b.1);
+                self.order(eb, ea)
+            })
+            .then(a.0.cmp(&b.0))
     }
 
     // ---- Subject queries (§6.9) ---------------------------------------------
 
     pub(super) fn tree_entity_of_opt(&self, d: Declaration) -> Option<crate::subject::Entity> {
         let decl = self.decl(d.0)?;
+        if is_explicit_inst(self.ast, decl) {
+            return None;
+        }
         value_kind(self.kind(decl)).then(|| crate::subject::Entity(self.entity(decl).index()))
     }
 
-    /// `callee_of` extended for operators and general calls (`spec/api.md` §6.7, §6.9).
+    /// `callee_of` extended for operators, member access with user
+    /// `operator->`, and general calls (`spec/api.md` §6.7, §6.9).
     /// Does NOT trigger `self.tree` construction.
     pub(super) fn tree_callee_or_operator(
         &self,
@@ -1478,6 +2102,23 @@ impl KilnSubject<'_> {
             }
             ExprKind::CXXOperatorCallExpr => Ok(self.operator_call_callee(e)),
             ExprKind::CXXRewrittenBinaryOperator => Ok(self.rewritten_operator_callee(e)),
+            // W3: `member_access` reports user `operator->` through `callee_of`,
+            // or null for built-in `.` / `->`. Implicit-`this` `MemberExpr` is
+            // `syntax::name` (not a `member_access`) and stays `WrongKind`.
+            ExprKind::MemberExpr => {
+                let base = exprs.operand(e);
+                if self.is_implicit_this_base(base) {
+                    Err(Errc::WrongKind)
+                } else {
+                    Ok(self.arrow_chain_callee(base))
+                }
+            }
+            ExprKind::UnresolvedMemberExpr | ExprKind::CXXDependentScopeMemberExpr => {
+                let has_explicit_base = exprs
+                    .first_child(e, &self.ast.lists)
+                    .is_some_and(|b| !self.is_implicit_this_base(b));
+                if has_explicit_base { Ok(None) } else { Err(Errc::WrongKind) }
+            }
             ExprKind::UnaryOperator
             | ExprKind::BinaryOperator
             | ExprKind::CompoundAssignOperator
@@ -1545,31 +2186,31 @@ impl KilnSubject<'_> {
     }
 
     pub(super) fn tree_syntax_of(&self, v: Value) -> Syntax {
-        let tree = self.tree();
+        let Some(tree) = self.tree_ok() else { return Syntax::None };
         tree.idx(v).and_then(|i| Syntax::from_u8(tree.nodes[i].syntax)).unwrap_or(Syntax::None)
     }
 
     pub(super) fn tree_operator_of(&self, x: Expression) -> Op {
-        let tree = self.tree();
+        let Some(tree) = self.tree_ok() else { return Op::None };
         tree.idx(Value::Expression(x))
             .and_then(|i| Op::from_u8(tree.nodes[i].op))
             .unwrap_or(Op::None)
     }
 
     pub(super) fn tree_parent_node_of(&self, v: Value) -> Option<Value> {
-        let tree = self.tree();
+        let tree = self.tree_ok()?;
         let i = tree.idx(v)?;
         let p = tree.nodes[i].parent;
-        (p != NO_PARENT).then(|| unpack_value(tree.nodes[p as usize].value))
+        (p != NO_NODE).then(|| unpack_value(tree.nodes[p as usize].value))
     }
 
     pub(super) fn tree_part_of(&self, v: Value) -> Part {
-        let tree = self.tree();
+        let Some(tree) = self.tree_ok() else { return Part::None };
         tree.idx(v).and_then(|i| Part::from_u8(tree.nodes[i].part)).unwrap_or(Part::None)
     }
 
     pub(super) fn tree_child_of(&self, v: Value, part: Part) -> Option<Value> {
-        let tree = self.tree();
+        let tree = self.tree_ok()?;
         let i = tree.idx(v)?;
         let end = tree.nodes[i].subtree_end as usize;
         let mut c = i + 1;
@@ -1584,7 +2225,7 @@ impl KilnSubject<'_> {
     }
 
     pub(super) fn tree_children_of_part(&self, v: Value, part: Part) -> Vec<Value> {
-        let tree = self.tree();
+        let Some(tree) = self.tree_ok() else { return Vec::new() };
         let Some(i) = tree.idx(v) else { return Vec::new() };
         let end = tree.nodes[i].subtree_end as usize;
         let mut out = Vec::new();
@@ -1600,7 +2241,7 @@ impl KilnSubject<'_> {
     }
 
     pub(super) fn tree_children_of(&self, v: Value) -> Vec<Value> {
-        let tree = self.tree();
+        let Some(tree) = self.tree_ok() else { return Vec::new() };
         let Some(i) = tree.idx(v) else { return Vec::new() };
         let end = tree.nodes[i].subtree_end as usize;
         let mut out = Vec::new();
@@ -1614,7 +2255,7 @@ impl KilnSubject<'_> {
     }
 
     pub(super) fn tree_nodes_of(&self, syntax: Syntax, within: Option<Value>) -> Vec<Value> {
-        let tree = self.tree();
+        let Some(tree) = self.tree_ok() else { return Vec::new() };
         let target = syntax as u8;
         match within {
             None => {
@@ -1628,25 +2269,25 @@ impl KilnSubject<'_> {
             Some(root) => {
                 let Some(start) = tree.idx(root) else { return Vec::new() };
                 let end = tree.nodes[start].subtree_end as usize;
-                let mut out: Vec<Value> = tree.nodes[start..end]
+                let mut out: Vec<(Value, bool)> = tree.nodes[start..end]
                     .iter()
                     .filter(|n| n.syntax == target)
-                    .map(|n| unpack_value(n.value))
+                    .map(|n| (unpack_value(n.value), n._flags & DRAFT_PATTERN != 0))
                     .collect();
                 if out.len() > 1 {
                     out.sort_by(|&a, &b| self.node_order(a, b));
                 }
-                out
+                out.into_iter().map(|(v, _)| v).collect()
             }
         }
     }
 
     pub(super) fn tree_enclosing_declaration_of(&self, v: Value) -> Option<Declaration> {
-        let tree = self.tree();
+        let tree = self.tree_ok()?;
         let mut cur = tree.idx(v)?;
         loop {
             let p = tree.nodes[cur].parent;
-            if p == NO_PARENT {
+            if p == NO_NODE {
                 return None;
             }
             cur = p as usize;
@@ -1659,7 +2300,7 @@ impl KilnSubject<'_> {
     /// Tiers of ranges belonging to written-tree expressions (built lazily
     /// only if `tree` was already built and `tiers` is queried).
     pub(super) fn tree_expression_tiers(&self, r: Range) -> Option<[bool; 2]> {
-        let tree = self.tree.get()?;
+        let tree = self.tree.get()?.as_ref().ok()?;
         self.tree_tiers
             .get_or_init(|| {
                 let mut map: HashMap<Range, [bool; 2]> = HashMap::new();

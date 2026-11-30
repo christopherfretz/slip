@@ -348,6 +348,9 @@ enum class part : unsigned {
   specifiers = 29,
   qualifiers = 30,
   attributes = 31,
+
+  // Singular part for a template declaration's wrapped pattern (32).
+  pattern = 32,
 };
 
 // The operator written on an operator expression (`none` for what has none).
@@ -377,14 +380,16 @@ consteval info parent_node_of(info __node);
 // Which part of its parent a node fills (`part::none` for a root).
 consteval part part_of(info __node);
 
-// The child in a singular part of `node`, or null when that part is absent.
-// Fails with `invalid_argument` if `syntax_of(node)` does not have this
-// singular part.
+// The child in a singular part of `node`, or null when that part is absent
+// (including when `syntax_of(node)` does not have that singular part).
+// Fails with `invalid_argument` for `part::none`, an unknown enumerator, or
+// a list part.
 consteval info child_of(info __node, part __part);
 
 // The children in a list part of `node`, in source order of first written
-// token. Fails with `invalid_argument` if `syntax_of(node)` does not have
-// this list part.
+// token (empty when absent or when `syntax_of(node)` does not have that list
+// part). Fails with `invalid_argument` for `part::none`, an unknown
+// enumerator, or a singular part.
 consteval std::vector<info> children_of(info __node, part __list);
 
 // Every child of `node` across all parts, in source order of first written

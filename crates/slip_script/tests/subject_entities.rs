@@ -629,7 +629,7 @@ fn s6_4_rule3_namespace_bodies() {
 /// §6.4 rules 1 and 2: parameters, in order, of an entity (its first
 /// declaration's) and of one declaration; a parameter's parent is its
 /// function (for a function template, the template); `declarations_of` a
-/// parameter is `unsupported`; a non-function has none.
+/// written parameter round-trips to its declaration; a non-function has none.
 #[test]
 fn s6_4_rule2_parameters() {
     with(&[("main.cpp", S)], |_, s| {
@@ -646,7 +646,9 @@ fn s6_4_rule2_parameters() {
         for &x in ps.iter().chain(&last) {
             assert_eq!(s.parent(x), Some(rd), "rule 1");
             assert!(is(s, x, wire::KIND_PARAMETER));
-            assert_eq!(s.declarations(x), Err(Errc::Unsupported), "rule 3");
+            let pds = s.declarations(x).expect("rule 3: written parameter round-trips");
+            assert_eq!(pds.len(), 1);
+            assert_eq!(s.entity_of_opt(pds[0]), Some(x));
         }
         let tp = one(s, "sn::tp");
         let tps = s.parameters(Value::Entity(tp)).unwrap();

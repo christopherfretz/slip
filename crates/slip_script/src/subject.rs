@@ -314,6 +314,12 @@ pub trait Subject {
         0
     }
 
+    /// Ensures the written tree can be built (returning `Err(Errc::LimitExceeded)`
+    /// if a subject handle overflows the packed 29-bit node index).
+    fn tree_check(&self) -> Result<(), Errc> {
+        Ok(())
+    }
+
     /// §6.9: the syntactic kind of a written-tree node (declaration,
     /// expression or reference). Returns `Syntax::None` for a reference.
     fn syntax_of(&self, _v: Value) -> Syntax {

@@ -754,6 +754,9 @@ impl<'s> Host<'s> {
             }
             wire::OP_SYNTAX_OF => {
                 let v = self.node_arg(ints[0])?;
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Word(s.syntax_of(v) as u64)
             }
             wire::OP_OPERATOR_OF => {
@@ -761,14 +764,23 @@ impl<'s> Host<'s> {
                 let Value::Expression(x) = v else {
                     return Err(self.wrong_kind(v, "an expression"));
                 };
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Word(s.operator_of(x) as u64)
             }
             wire::OP_PARENT_NODE_OF => {
                 let v = self.node_arg(ints[0])?;
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Info(s.parent_node_of(v))
             }
             wire::OP_PART_OF => {
                 let v = self.node_arg(ints[0])?;
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Word(s.part_of(v) as u64)
             }
             wire::OP_CHILD_OF => {
@@ -776,13 +788,19 @@ impl<'s> Host<'s> {
                 let Some(part) = Part::from_u64(ints[1]).filter(|&p| p != Part::None) else {
                     return refuse(Errc::InvalidArgument, "not a valid part");
                 };
-                let syntax = s.syntax_of(v);
-                if !syntax.has_singular_part(part) {
+                if part.is_list() {
                     return Err(self.refusal_at(
                         v,
                         Errc::InvalidArgument,
-                        format!("syntax {syntax:?} has no singular part {part:?}"),
+                        format!("part {part:?} is a list part; use children_of"),
                     ));
+                }
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
+                let syntax = s.syntax_of(v);
+                if !syntax.has_singular_part(part) {
+                    return Ok(Answer::Info(None));
                 }
                 Answer::Info(s.child_of(v, part))
             }
@@ -791,18 +809,27 @@ impl<'s> Host<'s> {
                 let Some(part) = Part::from_u64(ints[1]).filter(|&p| p != Part::None) else {
                     return refuse(Errc::InvalidArgument, "not a valid part");
                 };
-                let syntax = s.syntax_of(v);
-                if !syntax.has_list_part(part) {
+                if !part.is_list() {
                     return Err(self.refusal_at(
                         v,
                         Errc::InvalidArgument,
-                        format!("syntax {syntax:?} has no list part {part:?}"),
+                        format!("part {part:?} is a singular part; use child_of"),
                     ));
+                }
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
+                let syntax = s.syntax_of(v);
+                if !syntax.has_list_part(part) {
+                    return Ok(Answer::Values(Vec::new()));
                 }
                 Answer::Values(s.children_of_part(v, part))
             }
             wire::OP_CHILDREN_OF => {
                 let v = self.node_arg(ints[0])?;
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Values(s.children_of(v))
             }
             wire::OP_NODES_OF => {
@@ -810,10 +837,16 @@ impl<'s> Host<'s> {
                     return refuse(Errc::InvalidArgument, "not a valid syntax");
                 };
                 let within = if ints[1] == 0 { None } else { Some(self.node_arg(ints[1])?) };
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Values(s.nodes_of(syntax, within))
             }
             wire::OP_ENCLOSING_DECLARATION_OF => {
                 let v = self.node_arg(ints[0])?;
+                if let Err(e) = s.tree_check() {
+                    return refuse(e, "written tree exceeds 29-bit node limit");
+                }
                 Answer::Info(s.enclosing_declaration_of(v).map(Value::Declaration))
             }
             _ if row.effect => self.effect(row, ints, bytes)?,
