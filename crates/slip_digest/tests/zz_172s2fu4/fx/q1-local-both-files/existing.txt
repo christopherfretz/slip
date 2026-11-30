@@ -1,0 +1,2 @@
+acme::s() @ h.h
+acme::s() @ main.cpp

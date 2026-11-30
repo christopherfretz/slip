@@ -7044,3 +7044,6 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
         item9_code_semantics(wrong_form, &unlisted_diffs, &unlisted_sp).unwrap_err();
     }
 }
+
+#[path = "zz_172s2fu4/probes.rs"]
+mod zz_172s2fu4_probes;
