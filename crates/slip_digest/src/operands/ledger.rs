@@ -395,6 +395,10 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
 /// template of a class (`friend struct In;`, `friend struct O::In;`) is
 /// left to its class: Kiln keeps no head of the unqualified form (its
 /// K4) and the class holds the names of both forms.
+/// A friend class template's head span in preprocessed translation-unit order
+/// (`[lo, hi]`) together with its `Friend` declaration.
+type HeadSpan = (Vec<Loc>, Vec<Loc>, DeclId);
+
 #[derive(Debug, Default)]
 struct FriendHeads {
     /// A holder that is a friend's own class template redeclaration, or
@@ -402,18 +406,16 @@ struct FriendHeads {
     redecl: HashMap<DeclId, Option<DeclId>>,
     /// A class: the heads of its resolved friend class templates of
     /// namespace scope written with a row (the first head's `template`
-    /// through the befriended name, in file locations: [`file_span`]),
-    /// and the friend.
-    spans: HashMap<DeclId, Vec<(Loc, Loc, DeclId)>>,
+    /// through the befriended name, in preprocessed translation-unit order:
+    /// [`tu_path`]), and the friend.
+    spans: HashMap<DeclId, Vec<HeadSpan>>,
 }
 
 impl FriendHeads {
     /// The friend whose unit takes an entry at `lo` held by `d`, if any:
-    /// the one friend whose head's span holds `lo`'s file location. One
-    /// macro invocation that writes two such friends gives them one span:
-    /// an entry there stays with `d` (written where no stream meets it,
-    /// never met by the wrong friend's stream: a mark is a location and an
-    /// entity).
+    /// the one friend whose head's preprocessed-stream span holds `lo`.
+    /// Entries whose span is ambiguous (overlapping spans) stay with `d`
+    /// (D1: fail closed).
     fn friend_of(&mut self, sm: &SourceManager, ast: &Ast, d: DeclId, lo: Loc) -> Option<DeclId> {
         if let Some(f) = *self.redecl.entry(d).or_insert_with(|| redeclaring_friend(ast, d)) {
             return Some(f);
@@ -423,23 +425,65 @@ impl FriendHeads {
         if spans.is_empty() {
             return None;
         }
-        let at = sm.expansion_loc(lo);
-        if at == Loc::INVALID {
+        let at = tu_path(sm, lo)?;
+        pick_unique_span(spans, &at)
+    }
+}
+
+/// The unique friend whose span `[lo, hi]` holds `at`, or `None` when none or
+/// more than one span matches (D1: fail closed on overlap).
+fn pick_unique_span(spans: &[HeadSpan], at: &[Loc]) -> Option<DeclId> {
+    let mut found = spans.iter().filter(|(a, b, _)| a.as_slice() <= at && at <= b.as_slice());
+    match (found.next(), found.next()) {
+        (Some(&(_, _, f)), None) => Some(f),
+        _ => None,
+    }
+}
+
+/// The position of `loc` in preprocessed translation-unit order, from the
+/// outermost file inclusion down to the innermost macro expansion (WP-211,
+/// MF-C and mid-head `#include`).
+///
+/// Two valid locations compare in the order the parser read their tokens:
+/// an `#include` in the middle of a friend head lands between the enclosing
+/// file's `template` and name, and several friends in one macro invocation
+/// occupy disjoint intervals within that expansion entry.
+fn tu_path(sm: &SourceManager, mut loc: Loc) -> Option<Vec<Loc>> {
+    if !loc.is_valid() {
+        return None;
+    }
+    let mut path = Vec::new();
+    for _ in 0..crate::operands::MAX_DEPTH {
+        if !loc.is_macro() {
+            break;
+        }
+        let info = sm.expansion_info(loc)?;
+        path.push(loc);
+        loc = info.expansion.lo;
+        if !loc.is_valid() {
             return None;
         }
-        let mut found = spans.iter().filter(|&&(a, b, _)| a <= at && at <= b);
-        match (found.next(), found.next()) {
-            (Some(&(_, _, f)), None) => Some(f),
-            _ => None,
-        }
     }
+    if loc.is_macro() {
+        return None;
+    }
+    for _ in 0..crate::operands::MAX_DEPTH {
+        path.push(loc);
+        let inc = sm.include_loc(loc);
+        if !inc.is_valid() {
+            path.reverse();
+            return Some(path);
+        }
+        loc = inc;
+    }
+    None
 }
 
 /// [`FriendHeads`]: the `Friend` whose target is `d` (a class template,
 /// or its pattern), declared by it in a class that is not its semantic
 /// context, with no written form beyond the target
 /// (`FriendFormAnswer::None`).
-fn redeclaring_friend(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(crate) fn redeclaring_friend(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let t = if ast.decls.get(d).kind() == DeclKind::ClassTemplate {
         d
     } else {
@@ -461,7 +505,7 @@ fn redeclaring_friend(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// `Class`, resolved (not `DEPENDENT`), with a head of their own, whose
 /// target is a class template whose semantic context is no class; each
 /// with its span, from its first head's `template` through its name.
-fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<(Loc, Loc, DeclId)> {
+fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<HeadSpan> {
     let mut out = Vec::new();
     for m in ast.members(r) {
         if ast.decls.get(m).kind() != DeclKind::Friend {
@@ -481,11 +525,13 @@ fn friend_head_spans(sm: &SourceManager, ast: &Ast, r: DeclId) -> Vec<(Loc, Loc,
         let Some(first) = ast.lists.iter::<TemplateParamListId>(form.heads).next() else {
             continue;
         };
-        let lo = sm.expansion_loc(ast.templates.param_list(first).template_loc);
-        let hi = sm.expansion_span(form.name_loc).hi;
-        if lo != Loc::INVALID && hi != Loc::INVALID {
-            out.push((lo, hi, m));
-        }
+        let Some(lo) = tu_path(sm, ast.templates.param_list(first).template_loc) else {
+            continue;
+        };
+        let Some(hi) = tu_path(sm, form.name_loc) else {
+            continue;
+        };
+        out.push((lo, hi, m));
     }
     out
 }
@@ -818,5 +864,29 @@ mod tests {
             },
         )
         .expect("parses");
+    }
+
+    /// WP-211 (D1): `pick_unique_span` returns the matching friend only when
+    /// exactly one span contains `at`; overlapping spans fail closed (`None`)
+    /// so an ambiguous head name is never given to the wrong friend.
+    #[test]
+    fn pick_unique_span_rejects_overlap() {
+        use slip_kiln::kiln::ast::DeclId;
+        use slip_kiln::kiln::source::Loc;
+
+        let f1 = DeclId::new(1);
+        let f2 = DeclId::new(2);
+        let loc = |n: u32| Loc::from_raw(n);
+        let disjoint = vec![(vec![loc(10)], vec![loc(20)], f1), (vec![loc(30)], vec![loc(40)], f2)];
+        assert_eq!(super::pick_unique_span(&disjoint, &[loc(5)]), None);
+        assert_eq!(super::pick_unique_span(&disjoint, &[loc(15)]), Some(f1));
+        assert_eq!(super::pick_unique_span(&disjoint, &[loc(35)]), Some(f2));
+        assert_eq!(super::pick_unique_span(&disjoint, &[loc(25)]), None);
+
+        let overlapping =
+            vec![(vec![loc(10)], vec![loc(30)], f1), (vec![loc(20)], vec![loc(40)], f2)];
+        assert_eq!(super::pick_unique_span(&overlapping, &[loc(15)]), Some(f1));
+        assert_eq!(super::pick_unique_span(&overlapping, &[loc(25)]), None);
+        assert_eq!(super::pick_unique_span(&overlapping, &[loc(35)]), Some(f2));
     }
 }

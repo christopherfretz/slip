@@ -35,6 +35,7 @@ use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 use crate::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
 mod agreement;
+mod cmdline_skipped;
 mod common;
 mod declared;
 mod digests;

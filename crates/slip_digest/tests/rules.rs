@@ -4818,6 +4818,14 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DOWN_H"], |_| {});
     assert_eq!(cause(&out, ok), None, "K1: {:?}", out.causes);
     assert!(made(&out), "K1 (named limit (b), known wrong): {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "K1 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["OWN_H"]);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
 
     // K2: a dependency switch on the observer's command line (named limit).
     let dep2 =
@@ -4829,6 +4837,13 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
     assert_eq!(cause(&out, ok), None, "K2: {:?}", out.causes);
     assert!(made(&out), "K2 (named limit (b), known wrong): {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "K2 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_NO_OWN"]);
 
     // K3: an owned #undef and #define of the command-line macro: refused.
     let main3 = format!("#undef DEP_NO_OWN\n#define DEP_NO_OWN 1\n{main}");
@@ -4838,6 +4853,11 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
     assert_eq!(cause(&out, ok), wa1, "K3: {:?}", out.causes);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "K3 refused, not cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
 
     // V11: `-D` then `-U` on the command line: the name is left undefined
     // by the command line, not cleared by an owned directive (named limit).
@@ -4851,6 +4871,13 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
         wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1", b"-UDEP_WANT_Y"], |_| {});
     assert_eq!(cause(&out, ok), None, "V11: {:?}", out.causes);
     assert!(made(&out), "V11: {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "V11 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
 
     // V11b: an owned #undef of a command-line definition (WA-C2): refused.
     let main11b = "#include \"own/own.h\"\n#undef DEP_WANT_Y\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
@@ -4860,6 +4887,230 @@ fn wp180_fr3_command_line_macros_are_a_named_limit() {
     );
     let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1"], |_| {});
     assert_eq!(cause(&out, ok), wa1, "V11b: {:?}", out.causes);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "V11b refused, not cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+}
+
+/// WP-180 limit (iii) option (c) adversarial variant sweep across macro
+/// origins (`-D`, `-U`, `-U -D`, `<built-in>` predefines, read-only override,
+/// `push_macro`/`pop_macro`), directive forms (`#if`, `#ifdef`/`#else`,
+/// `#ifndef`, `#elif`), owned vs read-only headers & chains & main file,
+/// compound conditions, multiplicity, and mixed owned+cmdline headers.
+#[allow(clippy::too_many_lines, reason = "12-case adversarial variant sweep for limit (iii)")]
+#[test]
+fn wp180_limit_iii_cmdline_skipped_variants() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+
+    // 1. Plain `-U` (never defined) on `#ifdef` -> counted + noted, not refused.
+    let dep_u =
+        "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-plain-u",
+        &[("own/own.h", own), ("dep/dep.h", dep_u), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
+
+    // 2. `-U` then `-D` on `#ifndef` -> counted + noted, not refused.
+    let dep_ud =
+        "#ifndef DEP_NO_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-u-then-d",
+        &[("own/own.h", own), ("dep/dep.h", dep_ud), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_NO_Y", b"-DDEP_NO_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_NO_Y"]);
+
+    // 3. `<built-in>` predefines (`__cplusplus`, `_WIN32`, `__linux__`) -> ZERO cmdline groups!
+    let dep_predef = "#ifndef __cplusplus\nint never1();\n#endif\n\
+                      #ifdef _WIN32\nint never2();\n#endif\n\
+                      #if !defined(__cplusplus)\nint never3();\n#endif\n\
+                      namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-predef",
+        &[("own/own.h", own), ("dep/dep.h", dep_predef), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "predefines must not count as cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 4. Directive forms: `#ifdef ... #else`, `#if ... #elif ... #else`, `#if 0 / #elif defined(CMD) / #else`.
+    let dep_forms = "#ifdef CMD_A\nint a_on();\n#else\nint a_off();\n#endif\n\
+                     #if CMD_B == 1\nint b1();\n#elif CMD_C\nint b2();\n#else\nint b3();\n#endif\n\
+                     #if 0\nint zero();\n#elif defined(CMD_D)\nint d_on();\n#else\nint d_off();\n#endif\n\
+                     namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-forms",
+        &[("own/own.h", own), ("dep/dep.h", dep_forms), ("main.cpp", main)],
+    );
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_A=1", b"-DCMD_B=1", b"-DCMD_D=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    // Skipped sites: line 3 (#else of CMD_A), line 8 (#elif of CMD_B), line 10 (#else of CMD_B),
+    // line 17 (#else of CMD_D). Line 13 (#if 0) read no cmdline macro so must NOT be recorded!
+    let lines_and_macros: Vec<(u64, Vec<String>)> =
+        out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
+    assert_eq!(
+        lines_and_macros,
+        vec![
+            (3, vec!["CMD_A".to_owned()]),
+            (8, vec!["CMD_B".to_owned()]),
+            (10, vec!["CMD_B".to_owned()]),
+            (17, vec!["CMD_D".to_owned()]),
+        ],
+        "unexpected sites: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 5. Compound `-DA=1 -DB=1` -> one site with sorted `["A", "B"]`; compound owned + cmdline -> refused, not cmdline.
+    let dep_cmp = "#if !defined(B_CMD) && !defined(A_CMD)\nint skipped();\n#endif\n\
+                   namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-compound",
+        &[("own/own.h", own), ("dep/dep.h", dep_cmp), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DB_CMD=1", b"-DA_CMD=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["A_CMD", "B_CMD"]);
+
+    let dep_own_cmd = "#if !defined(OWN_M) && !defined(CMD_M)\nint skipped();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let main_own = format!("#define OWN_M 1\n{main}");
+    let root = wp180_fr3_case(
+        "wp180-iii-own-and-cmd",
+        &[("own/own.h", own), ("dep/dep.h", dep_own_cmd), ("main.cpp", &main_own)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_M=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "already refused: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 6. Two separate groups in one read-only header: group 1 hits owned (refused),
+    // group 2 hits `-D` (still counted & noted!).
+    let dep_both = "#ifdef OWN_M\n#else\nint g1();\n#endif\n\
+                    #ifndef CMD_M\nint g2();\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-both-groups",
+        &[("own/own.h", own), ("dep/dep.h", dep_both), ("main.cpp", &main_own)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_M=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(
+        (out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].macros.as_slice()),
+        (5, &["CMD_M".to_owned()][..])
+    );
+
+    // 7. Read-only `#undef` of `-D` and read-only `#define` overriding `-U`: NOT cmdline.
+    let dep_override = "#undef CMD_D\n#ifdef CMD_D\nint s1();\n#endif\n\
+                        #define CMD_U 1\n#ifndef CMD_U\nint s2();\n#endif\n\
+                        namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-ro-override",
+        &[("own/own.h", own), ("dep/dep.h", dep_override), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "{:?}", out.cmdline_skipped_groups);
+
+    // 8. `push_macro`/`pop_macro` restoring `-D` and restoring `-U` in read-only header -> counted!
+    let dep_pushpop = "#pragma push_macro(\"CMD_D\")\n#undef CMD_D\n#pragma pop_macro(\"CMD_D\")\n\
+                       #ifndef CMD_D\nint s1();\n#endif\n\
+                       #pragma push_macro(\"CMD_U\")\n#define CMD_U 1\n#pragma pop_macro(\"CMD_U\")\n\
+                       #ifdef CMD_U\nint s2();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-pushpop",
+        &[("own/own.h", own), ("dep/dep.h", dep_pushpop), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    let lm: Vec<(u64, Vec<String>)> =
+        out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
+    assert_eq!(lm, vec![(4, vec!["CMD_D".to_owned()]), (10, vec!["CMD_U".to_owned()])]);
+
+    // 9. Owned header and owned main file reading `-D` -> ZERO cmdline groups!
+    let own_cmd = "#pragma once\n#ifndef CMD_OWN\nint skipped_in_own();\n#endif\n\
+                   namespace acme { struct T { int v; }; }\n";
+    let main_cmd = "#ifndef CMD_OWN\nint skipped_in_main();\n#endif\n\
+                    #include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let root =
+        wp180_fr3_case("wp180-iii-owned-only", &[("own/own.h", own_cmd), ("main.cpp", main_cmd)]);
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_OWN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "owned must not count: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 10. Owned header entered on a read-only chain reading `-D` -> counted!
+    let mid =
+        "#ifndef CMD_CHAIN\nint skipped_on_ro_chain();\n#endif\nnamespace dep_ns { void m(); }\n";
+    let dep_chain = "#include \"../own/mid.h\"\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-ro-chain",
+        &[("own/own.h", own), ("own/mid.h", mid), ("dep/dep.h", dep_chain), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_CHAIN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.cmdline_skipped_groups[0].file).ends_with("own/mid.h"),
+        "{:?}",
+        out.cmdline_skipped_groups[0]
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_CHAIN"]);
+
+    // 11. Read-only main file reading `-D` -> counted!
+    let ro_main =
+        "#ifndef CMD_RO_MAIN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root =
+        wp180_fr3_case("wp180-iii-ro-main", &[("own/own.h", own), ("dep/main.cpp", ro_main)]);
+    let (out, ok) = wp180_disk_digest(&root, "dep/main.cpp", &[b"-DCMD_RO_MAIN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.cmdline_skipped_groups[0].file).ends_with("dep/main.cpp"),
+        "{:?}",
+        out.cmdline_skipped_groups[0]
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_RO_MAIN"]);
+
+    // 12. Unguarded read-only header included TWICE in one TU -> 1 merged site with count == 2!
+    let dep_twice = "#ifndef CMD_TWICE\nint skipped();\n#endif\n";
+    let main_twice = "#include \"own/own.h\"\n#include \"dep/twice.h\"\n#include \"dep/twice.h\"\n\
+                      int u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-twice",
+        &[("own/own.h", own), ("dep/twice.h", dep_twice), ("main.cpp", main_twice)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_TWICE=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 2));
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_TWICE"]);
 }
 
 /// WP-180 fix round 3, SF-C3 (review C probe H2): an import of a
@@ -4980,7 +5231,12 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
         let inc = unit.inclusions().expect("pp_record");
         let rec = unit.pp_record().expect("pp_record");
         let t = std::time::Instant::now();
-        let again = slip_kiln::inclusions::Inclusions::from_record(rec, unit.sm(), inc.main_file);
+        let again = slip_kiln::inclusions::Inclusions::from_record(
+            rec,
+            unit.sm(),
+            unit.interner(),
+            inc.main_file,
+        );
         let from = t.elapsed();
         assert_eq!(again.rows.len(), inc.rows.len());
         let subject = |p: &[u8]| p.to_vec();
