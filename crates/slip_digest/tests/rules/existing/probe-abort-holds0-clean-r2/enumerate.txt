@@ -1,2 +1,2 @@
-differs: hand-lists-unmoved-space produced source namespace acme (relocate acme => modern) is excluded by enumeration; hand-written existing.txt lists acme::x() deliberately left behind to hold holds[0] clean
+differs: produced-space-member-stays acme is moved (m(acme) = legacy) and produced by relocate acme => :: modern, so enumerate lists none of its members (a package limit: it cannot know which stay); hand-written existing.txt lists acme::x() deliberately left behind to hold holds[0] clean
 -wide acme::x()

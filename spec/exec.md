@@ -1727,7 +1727,10 @@ as a `DECL` container to `--out`.
     `<file>` and renames it into place (first line `source <map run>
     files <files id> observers <n> lists <n>`, then one line per entry
     sorted by `(name, key)`: `whole`, `entity`, `local`, `given`,
-    `unlisted`). `--existing-list` without `enumerate` is a usage error.
+    `unlisted`, `members`, where `given` names an `existing` entry the
+    enumeration did not list itself and `members <key, 16 hex> <name>
+    <entries>` reports each produced space overridden by an explicit
+    `members` line). `--existing-list` without `enumerate` is a usage error.
   - `--members-only` disables whole-namespace entries (W6: every target
     space is enumerated by its members). `--members-only` without
     `enumerate` is a usage error.
@@ -1812,6 +1815,7 @@ kept <n>
 existing <n>           when either `existing` list is not empty (WP-144)
 existing_local <n>     when either `existing` list is not empty (WP-144)
 enumerated <whole> <keys> <local> from <lists> lists of <observers> observers, <skipped> without an ok map shard   with `enumerate` (WP-172)
+members <key, 16 hex> <name> <entries>   one per produced space overridden by an explicit `members` line, sorted by `(name, key)` (WP-172)
 ```
 
 A `relocate` line that writes no rule (`spec/verify.md` §2.3: an entity
