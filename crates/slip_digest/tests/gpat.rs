@@ -6466,6 +6466,14 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             vec![gl, ("c4.h", "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\n", true)],
             s, false, false, false,
         ),
+        // FR5's recorded over-refusal, kept: a using-declaration of the global
+        // `f` on the chain in one image, the hider `NS::f(double)` in the
+        // other. The image that has the globals is not `clear` (the hider is
+        // not in its set), so they are refused in the main file too; the
+        // main file does not excuse `clear`. Clang
+        // (`.build/impl-189-fr5/cxxh/<label>/`): 3, 1 -> 3, 4 and 3, 4 -> 3, 1.
+        ("fr5-using-g-vs-decl", cat(&[FR5H_U, t]), cat(&[FR5H_H, t]), vec![gl], s, false, false, false),
+        ("fr5-decl-vs-using-g", cat(&[FR5H_H, t]), cat(&[FR5H_U, t]), vec![gl], s, false, false, false),
         // Controls. The hider truly gone from the other image: the source
         // hider is lost as `scoped` 3 (refused in a header, accepted in the
         // main file with the flag; 3, 4 -> 3, 1); an existing destination
