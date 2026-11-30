@@ -1076,7 +1076,7 @@ pub(super) fn root_inline_unclear(ast: &Ast, sm: &SourceManager, d: DeclId) -> b
 ///
 /// The run is the text from the opening's first token to its name: where both
 /// are spelled, in one file and in order, else where both expand when the name
-/// is not from a macro. The answer is `Inline` or `Plain` only when the run meets
+/// begins every macro expansion it is in ([`opening_run`]). The answer is `Inline` or `Plain` only when the run meets
 /// all of these, and `Unclear` (the caller refuses) otherwise:
 /// - (bytes) only ASCII letters, digits, `_`, `:` and blanks (space, tab, `\n`,
 ///   `\r`, `\v`, `\f`): no comment, directive, splice, trigraph, digraph,
@@ -1122,9 +1122,10 @@ fn is_blank(c: u8) -> bool {
 
 /// The text from the opening's first token to its name ([`opening_inline`]): in
 /// their spelling when both are spelled in one file in order, else where both
-/// expand when the name is not from a macro (a name from a macro body can follow
-/// tokens of that body the expansion point does not show: `#define IL inline
-/// legacy`, `namespace a::IL {`). `None` otherwise.
+/// expand when the name begins every macro expansion it is in (a name later in
+/// a macro body follows tokens of that body the expansion point does not show:
+/// `#define IL inline legacy`, `namespace a::IL {`; `#define N legacy`,
+/// `namespace N {` reads `namespace `). `None` otherwise.
 fn opening_run<'a>(sm: &'a SourceManager, ext: &DeclExtent) -> Option<&'a [u8]> {
     let (lo, name) = (ext.full.lo, ext.name.lo);
     if !lo.is_valid() || !name.is_valid() {
@@ -1137,8 +1138,11 @@ fn opening_run<'a>(sm: &'a SourceManager, ext: &DeclExtent) -> Option<&'a [u8]> 
     };
     let spelled = |loc: Loc| at(if loc.is_macro() { sm.spelling_loc(loc) } else { loc });
     let expanded = |loc: Loc| at(if loc.is_macro() { sm.expansion_loc(loc) } else { loc });
+    // Kiln's `file_loc_at_macro_start` (clang `isAtStartOfMacroExpansion`): the
+    // name begins every expansion it is in, so no token of them precedes it.
+    let name_starts = !name.is_macro() || sm.file_loc_at_macro_start(name).is_some();
     run(spelled(lo), spelled(name))
-        .or_else(|| if name.is_macro() { None } else { run(expanded(lo), expanded(name)) })
+        .or_else(|| if name_starts { run(expanded(lo), expanded(name)) } else { None })
 }
 
 /// A token of an opening run that has passed the byte whitelist.

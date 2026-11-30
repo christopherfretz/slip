@@ -903,10 +903,26 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
     assert!(set.edit_set.as_ref().unwrap().pins.is_empty());
 
     // Two observers: `-DX` refuses `inline_mismatch` (an inline root, a non-inline
-    // `acme` in a dependency), the other `crossing` (the name is a macro argument);
-    // both reasons reach the edit set's pin entry. (Until fix round 3 this was
-    // `nested_opening` under `-DX`; that is now a basis refusal every observer
-    // writes, below.)
+    // `acme` in a dependency), and the header's two views refuse `include_split`;
+    // both reasons reach the opening's site. (Until fix round 7 the second reason
+    // was `crossing`, from an opening `OPEN(legacy)` whose name is a macro
+    // argument; such an opening is now outside `opening_inline`'s whitelist and
+    // refuses `inline_mismatch` in both observers, below.)
+    let h = "#pragma once\ninline namespace legacy {\ninline int k() { return 3; }\n}\n";
+    let a = "#ifdef X\n#include \"dep/acme.h\"\n#include \"h.h\"\n#else\nnamespace other {\n#include \"h.h\"\n}\n#endif\n";
+    let acme = "#pragma once\nnamespace acme { inline int x; }\n";
+    let files = [("h.h", h), ("a.cpp", a), ("dep/acme.h", acme)];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
+    let lp = pin_loop("n-b2-two-observers", &rule(), "", &files, Some(obs));
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from([
+            "refuse(include_split) h.h:2:1 pin legacy::k()".to_owned(),
+            "refuse(inline_mismatch) h.h:2:1 pin legacy::k()".to_owned(),
+        ])
+    );
+    assert_converged("n-b2-two-observers", &lp, Some(obs));
+    // The old fixture: both observers now refuse `inline_mismatch` at the opening.
     let a = concat!(
         "#ifdef X\n#include \"dep/acme.h\"\n#define INL inline\n#else\n#define INL\n#endif\n",
         "#define OPEN(N) INL namespace N {\n",
@@ -914,14 +930,13 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
         "inline int k() { return 3; }\n",
         "}\n",
     );
-    let files = [("a.cpp", a), ("dep/acme.h", "#pragma once\nnamespace acme { inline int x; }\n")];
-    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
-    let lp = pin_loop("n-b2-two-observers", &rule(), "", &files, Some(obs));
-    let first = &lp.refusals[0];
-    let reasons: BTreeSet<&str> = first.iter().map(|l| &l[..l.find(' ').unwrap()]).collect();
-    assert!(reasons.contains("refuse(inline_mismatch)"), "{first:?}");
-    assert!(reasons.contains("refuse(crossing)"), "{first:?}");
-    assert_converged("n-b2-two-observers", &lp, Some(obs));
+    let files = [("a.cpp", a), ("dep/acme.h", acme)];
+    let lp = pin_loop("n-b2-macro-opening", &rule(), "", &files, Some(obs));
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:8:1 pin legacy::k()".to_owned()])
+    );
+    assert_converged("n-b2-macro-opening", &lp, Some(obs));
 
     // WC3 (FR3): `nested_opening` is the fold's, pinned to the block's movers across
     // every observer, so both observers write it with the same pins.
@@ -933,10 +948,7 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
         "}\n",
     );
     let lp = pin_loop("n-b2-nested-basis", &multi(), "", &[("a.cpp", a)], Some(obs));
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(nested_opening) a.cpp:7:1 pin legacy::k()".to_owned()])
-    );
+    assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:7:1", "legacy::k()"));
     assert_converged("n-b2-nested-basis", &lp, Some(obs));
 }
 
@@ -1408,6 +1420,17 @@ fn wc2_block_scope_names_that_stay_in_the_block_rename() {
     }
 }
 
+/// `nested_opening` at `site` with `pins`, and (WP-193 fix round 7) the
+/// `inline_mismatch` an opening outside `opening_inline`'s whitelist (an attribute,
+/// a macro, `_Pragma`) refuses with the same pins: an over-refusal until Kiln
+/// records the written-inline bit, cured by the same stays.
+fn nested_and_a1(site: &str, pins: &str) -> BTreeSet<String> {
+    BTreeSet::from([
+        format!("refuse(inline_mismatch) {site} pin {pins}"),
+        format!("refuse(nested_opening) {site} pin {pins}"),
+    ])
+}
+
 #[test]
 fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
     // `-DX` sees the attributed opening and no member; the other observer renames.
@@ -1422,11 +1445,7 @@ fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
     for (i, o) in orders.iter().enumerate() {
         let name = format!("wc3-attr-{i}");
         let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
-        assert_eq!(
-            lp.refusals[0],
-            BTreeSet::from(["refuse(nested_opening) a.cpp:6:1 pin legacy::f()".to_owned()]),
-            "{name}"
-        );
+        assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::f()"), "{name}");
         assert_converged(&name, &lp, Some(o));
         assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()), "{name}");
     }
@@ -1438,12 +1457,7 @@ fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
     );
     let o: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
     let lp = probe("wc3-local-pins-then-keep", &multi(), "", &[("a.cpp", a)], Some(o));
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(
-            ["refuse(nested_opening) a.cpp:6:1 pin legacy::k(), legacy::m()".to_owned()]
-        )
-    );
+    assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::k(), legacy::m()"));
     assert_converged("wc3-local-pins-then-keep", &lp, Some(o));
     assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
     // The same with `inline` from a configuration macro.
@@ -1478,10 +1492,7 @@ fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
     );
     let files = [("body.h", body), ("a.cpp", a)];
     let lp = probe("wc3-movers-in-unincluded-header", &multi(), "", &files, Some(o));
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(nested_opening) a.cpp:6:1 pin legacy::m()".to_owned()])
-    );
+    assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::m()"));
     assert_converged("wc3-movers-in-unincluded-header", &lp, Some(o));
     assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
 }
@@ -1498,11 +1509,7 @@ fn wc3_attribute_variants() {
     for (i, o) in orders.iter().enumerate() {
         let name = format!("wc3-visibility-{i}");
         let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
-        assert_eq!(
-            lp.refusals[0],
-            BTreeSet::from(["refuse(nested_opening) a.cpp:6:1 pin legacy::f()".to_owned()]),
-            "{name}"
-        );
+        assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:6:1", "legacy::f()"), "{name}");
         assert_converged(&name, &lp, Some(o));
         assert_eq!(post(&lp, "a.cpp"), a, "{name}");
     }
@@ -1518,11 +1525,7 @@ fn wc3_attribute_variants() {
         let name = format!("wc3-{tag}");
         let a = format!("namespace {attr} legacy {{\ninline int f() {{ return 1; }}\n}}\n");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-        assert_eq!(
-            lp.refusals[0],
-            BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin legacy::f()".to_owned()]),
-            "{name}"
-        );
+        assert_eq!(lp.refusals[0], nested_and_a1("a.cpp:1:1", "legacy::f()"), "{name}");
         assert_eq!((&lp.end, post(&lp, "a.cpp")), (&End::Converged, a.clone()), "{name}");
         if tag != "alignas" {
             compile(&name, &lp.last.as_ref().unwrap().actual_post, None).unwrap();
@@ -1609,7 +1612,9 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
     );
     compile_with("sf-c1-kept", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
 
-    // Controls: an inline reopening, written directly or through a macro, renames.
+    // Control: an inline reopening renames. Written through a macro, it is outside
+    // `opening_inline`'s whitelist (fix round 7): every opening of the root refuses
+    // `inline_mismatch` (an over-refusal), and the stays keep both.
     for (tag, open) in [("inline", "inline namespace legacy"), ("macro", "INL namespace legacy")] {
         let name = format!("sf-c1-ok-{tag}");
         let a = format!(
@@ -1617,7 +1622,19 @@ fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
         );
         let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
         assert_converged(&name, &lp, None);
-        assert_eq!(lp.rounds, 1, "{name}");
+        if tag == "inline" {
+            assert_eq!(lp.rounds, 1, "{name}");
+        } else {
+            assert_eq!(
+                lp.refusals[0],
+                BTreeSet::from([
+                    "refuse(inline_mismatch) a.cpp:2:1 pin legacy::s()".to_owned(),
+                    "refuse(inline_mismatch) a.cpp:5:1 pin legacy::m()".to_owned(),
+                ]),
+                "{name}"
+            );
+            assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.clone()), "{name}");
+        }
     }
 }
 
@@ -2031,8 +2048,9 @@ fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
             let a =
                 format!("{pre}namespace {open} legacy {{\ninline int f() {{ return 1; }}\n}}\n");
             let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-            let refused = format!("refuse(nested_opening) {site} pin legacy::f()");
-            assert_refused_then_kept(&name, &lp, &[refused.as_str()], &[("a.cpp", &a)], None);
+            let refused = nested_and_a1(site, "legacy::f()");
+            let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+            assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], None);
             assert!(f_once.contains(&lp.policy), "{name}: {}", lp.policy);
         }
         let cond = format!("#ifdef X\n#define ATTR {at}\n#else\n#define ATTR\n#endif\n");
@@ -2041,7 +2059,10 @@ fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
             let name = format!("wd3-macro-one-{t}-o{i}");
             let a = format!("{cond}namespace ATTR legacy {{\ninline int f() {{ return 1; }}\n}}\n");
             let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
-            let refused = ["refuse(nested_opening) a.cpp:6:1 pin legacy::f()"];
+            let refused = [
+                "refuse(inline_mismatch) a.cpp:6:1 pin legacy::f()",
+                "refuse(nested_opening) a.cpp:6:1 pin legacy::f()",
+            ];
             assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], Some(obs));
             // The member only in the plain reading (`d3-attr-*`).
             let name = format!("wd3-attr-{t}-o{i}");
@@ -2056,7 +2077,10 @@ fn wd3_any_macro_in_the_opening_s_header_forbids_the_multi_component_tail() {
                 "{cond}namespace ATTR legacy {{\ninline int k() {{ return 1; }}\n#ifndef X\ninline int m() {{ return 2; }}\n#endif\n}}\n"
             );
             let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], Some(obs));
-            let refused = ["refuse(nested_opening) a.cpp:6:1 pin legacy::k(), legacy::m()"];
+            let refused = [
+                "refuse(inline_mismatch) a.cpp:6:1 pin legacy::k(), legacy::m()",
+                "refuse(nested_opening) a.cpp:6:1 pin legacy::k(), legacy::m()",
+            ];
             assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], Some(obs));
         }
     }
@@ -2104,12 +2128,18 @@ fn wd3_variants_pragma_function_like_and_empty_macros() {
         let name = format!("wd3-v-{t}");
         let a = format!("{pre}{hdr}\ninline int f() {{ return 1; }}\n}}\n");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-        let refused = format!("refuse(nested_opening) {site} pin {pin}");
-        assert_refused_then_kept(&name, &lp, &[refused.as_str()], &[("a.cpp", &a)], None);
+        let refused = nested_and_a1(site, pin);
+        let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
+        assert_refused_then_kept(&name, &lp, &refused, &[("a.cpp", &a)], None);
     }
-    // Controls: a comment is not a token, and the plain header.
-    for (t, hdr) in [("comment", "namespace /* [[x]] */ legacy {"), ("plain", "namespace legacy {")]
-    {
+    // A comment is not a token, so no `nested_opening`; but it is outside
+    // `opening_inline`'s whitelist (fix round 7): an `inline_mismatch` over-refusal.
+    let a = "namespace /* [[x]] */ legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = pin_loop("wd3-comment", &multi(), "", &[("a.cpp", a)], None);
+    let refused = ["refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()"];
+    assert_refused_then_kept("wd3-comment", &lp, &refused, &[("a.cpp", a)], None);
+    // Control: the plain header.
+    for (t, hdr) in [("plain", "namespace legacy {")] {
         let name = format!("wd3-ok-{t}");
         let a = format!("{hdr}\ninline int f() {{ return 1; }}\n}}\n");
         let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
@@ -2167,6 +2197,10 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
             &name,
             &lp,
             &[
+                // The readings that start at `I1` or `I2` are outside `opening_inline`'s
+                // whitelist (fix round 7); the one starting at `namespace` is not.
+                "refuse(inline_mismatch) a.cpp:11:1 pin legacy::k(), legacy::n()",
+                "refuse(inline_mismatch) a.cpp:11:4 pin legacy::k(), legacy::m()",
                 "refuse(nested_opening) a.cpp:11:1 pin legacy::k(), legacy::n()",
                 "refuse(nested_opening) a.cpp:11:4 pin legacy::k(), legacy::m()",
                 "refuse(nested_opening) a.cpp:11:7 pin legacy::k(), legacy::m(), legacy::n()",

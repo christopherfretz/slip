@@ -558,13 +558,16 @@ fn move_crossing_block_name_refused_and_pins_movers() {
         )],
         &[],
         "refused",
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::mover()"],
+        // WP-193 fix round 7: an opening whose name is a macro argument is outside
+        // `opening_inline`'s whitelist and refuses `inline_mismatch` (an over-refusal
+        // until Kiln's written-inline bit lands; then `crossing` again), same pins.
+        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::sub::mover()"],
         None,
     )
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
-    assert_eq!(set.refusals[0].reason, Reason::Crossing);
+    assert_eq!(set.refusals[0].reason, Reason::InlineMismatch);
     assert_eq!(set.pins.len(), 1);
     assert_eq!(set.pins[0].pins.len(), 1);
 }
@@ -1048,6 +1051,11 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[],
         "refused",
         &[
+            // WP-193 fix round 7: the attributed opening is outside `opening_inline`'s
+            // whitelist, so every opening of the root also refuses `inline_mismatch`
+            // with the same pins (an over-refusal until Kiln's written-inline bit).
+            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
+            "refuse(inline_mismatch) a.cpp:4:1 pin legacy::g()",
             "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
             "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
         ],
@@ -1131,6 +1139,9 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[],
         "refused",
         &[
+            // WP-193 fix round 7: `[[]]` is outside `opening_inline`'s whitelist.
+            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
+            "refuse(inline_mismatch) a.cpp:4:1 pin legacy::g()",
             "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
             "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
         ],
@@ -1154,6 +1165,9 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[],
         "refused",
         &[
+            // WP-193 fix round 7: `INL` and `DEPR` are outside `opening_inline`'s whitelist.
+            "refuse(inline_mismatch) a.cpp:3:1 pin legacy::f()",
+            "refuse(inline_mismatch) a.cpp:6:1 pin legacy::g()",
             "refuse(nested_opening) a.cpp:3:1 pin legacy::f()",
             "refuse(nested_opening) a.cpp:6:1 pin legacy::g()",
         ],
@@ -1219,23 +1233,22 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
     );
     assert_post_compiles_cxx20("var-b6-cxx20", &r_b6.actual_post);
 
-    // Variant B7: comment containing `[[deprecated]]` in header is NOT an attribute -> renames cleanly!
+    // Variant B7: a comment containing `[[deprecated]]` in the header is NOT an
+    // attribute, so no `nested_opening`; but a comment is outside `opening_inline`'s
+    // whitelist (WP-193 fix round 7): it refuses `inline_mismatch`, an over-refusal
+    // until Kiln's written-inline bit lands (then it renames cleanly again).
     let r_b7 = run_inline_case(
         "var-b7-comment-not-attr",
         multi_rule,
         "",
         &[("a.cpp", "namespace /* [[deprecated]] */ legacy {\ninline int f() { return 1; }\n}\n")],
-        &[(
-            "a.cpp",
-            "namespace /* [[deprecated]] */ acme::v2 {\ninline int f() { return 1; }\n}\n",
-        )],
-        "verified",
         &[],
+        "refused",
+        &["refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()"],
         None,
     )
     .unwrap();
     assert!(r_b7.passed, "{}", r_b7.summary());
-    assert_post_compiles_cxx20("var-b7-cxx20", &r_b7.actual_post);
 }
 
 #[test]
@@ -1381,7 +1394,10 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
         &[("a.cpp", a_c1)],
         &[],
         "refused",
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
+        // WP-193 fix round 7: an opening whose name is a macro argument is outside
+        // `opening_inline`'s whitelist and refuses `inline_mismatch` (an over-refusal
+        // until Kiln's written-inline bit lands; then `crossing` again), same pins.
+        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
@@ -1468,7 +1484,10 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
         &[("a.cpp", a)],
         &[],
         "refused",
-        &["refuse(crossing) a.cpp:2:1 pin legacy::sub::m()"],
+        // WP-193 fix round 7: an opening whose name is a macro argument is outside
+        // `opening_inline`'s whitelist and refuses `inline_mismatch` (an over-refusal
+        // until Kiln's written-inline bit lands; then `crossing` again), same pins.
+        &["refuse(inline_mismatch) a.cpp:2:1 pin legacy::sub::m()"],
         None,
     )
     .unwrap();
