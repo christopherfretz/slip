@@ -2555,20 +2555,6 @@ this spec says:
   (`Unsupported("typedef/alignment-by-declaration")`, `digest-kinds.md`
   §4.2 rule 9: Kiln's `alignof` and its cached layout read different
   declarations);
-- it holds a constructor definition whose mem-initializers the AST does
-  not hold: one Kiln did not check because its class or the definition
-  itself is in a template (`DEPENDENT_CTX`) or it is invalid, with a
-  ctor-initializer or without, since the AST does not say which
-  (`Unsupported("kiln/pattern-mem-initializers")`,
-  `spec/landed/digest/WP-124.md`); an instantiation's constructor holds
-  its own list and is not one. A local class is in the unit of what
-  holds it, so the unit is the constructor's own only for a class
-  member; for a local class it is the holder's: a function or member
-  function (its body, or a lambda in it), a friend's body, a data
-  member (a lambda in its default member initialiser), a member function
-  (a lambda in a default argument), a class template (a lambda in a
-  default template argument), a concept, a variable template, and a
-  function that is not a template whose expansion statement holds one;
 - its key collides with another entity's (§3.4);
 - it holds demand-driven state that `digest-kinds.md` could not assign to a
   derived unit;
@@ -2830,6 +2816,17 @@ trailing `requires` (Q4; non-template non-dependent friend functions wait on
 Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
 baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
 `scheme = 3`.
+
+WP-214 reads `TemplateTables` `pattern_mem_inits` (Kiln WP-3026,
+WP-3200): every constructor's stream writes, after `ColdDeclData`
+`ctor_inits`, the presence byte of the record and, for a constructor
+definition in a template, the record (`digest-kinds.md` §9.5). Every
+constructor unit's digest changes by that byte; a pattern constructor
+that was indeterminate (`kiln/pattern-mem-initializers`, retired) is
+determinate. No comparison goes from a difference to equal: the units
+that change were indeterminate, or change on both sides alike.
+No baseline of scheme 3 has been recorded since WP-050, so WP-214
+shares `scheme = 3` (to be confirmed by the supervisor at the merge).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

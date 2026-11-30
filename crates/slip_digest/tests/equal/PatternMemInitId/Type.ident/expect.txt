@@ -1,0 +1,1 @@
+# §9.5 `Type.ident` is out (WP-214 fix round 2): the identifier is a non-dependent name, bound at the definition, and `Type.ty` is what it found. Clang 19 gives the same result on both sides (with T1 declaring `typedef Q P`, both print P(int)).

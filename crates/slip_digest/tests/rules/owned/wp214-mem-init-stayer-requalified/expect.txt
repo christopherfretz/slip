@@ -1,0 +1,1 @@
+# Equal: the stayer requalified in the base list and the mem-initializer.
