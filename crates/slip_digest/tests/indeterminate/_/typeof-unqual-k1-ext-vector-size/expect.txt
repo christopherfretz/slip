@@ -1,3 +1,0 @@
-indeterminate <order>
-indeterminate V
-indeterminate v

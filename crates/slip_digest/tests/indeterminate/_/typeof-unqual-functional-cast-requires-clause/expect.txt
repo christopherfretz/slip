@@ -1,3 +1,0 @@
-indeterminate U
-indeterminate template <class> void g(type-parameter-0-0) requires (sizeof (U<T>(t)) > 0)
-indeterminate template <class> void caller_g(type-parameter-0-0)

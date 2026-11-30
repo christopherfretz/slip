@@ -508,16 +508,12 @@ fn wp172_map_task_files_errors_and_cache() {
     assert!(store_b.read_blob(&list_id).unwrap().is_some(), "store switch cleared published cache");
 }
 
-/// WP-106 fix round 4 (the coordinator's ruling on MF): a translation unit
-/// the walk refuses whole for Kiln K1 (`walk::refuse_k1_tu`) has its owned
-/// lists refused too. Here Kiln keeps only the folded `_BitInt` width (K8)
-/// and reads `__typeof_unqual__(_Atomic int)` as `_Atomic int` (K1), so the
-/// key of `shared::f` is `f(_BitInt(8))` where clang reads `f(_BitInt(9))`.
-/// The map shard of `k1.cpp` publishes no list, sets
-/// `map.owned.incomplete`, and names the K1 cause; `plain.cpp`, in the same
-/// run and the same owned directory, keeps its list.
+/// Kiln WP-3735 (`5cc1184e4`) fixed K1: `__typeof_unqual__(_Atomic int)` now
+/// strips `_Atomic` matching clang (`f(_BitInt(9))`), so `walk::refuse_k1_tu`
+/// is gone and `k1.cpp` publishes its owned list cleanly alongside `plain.cpp`.
+/// (`wp106_fr5_k9_tu_owned_lists_are_incomplete` below still pins K9.)
 #[test]
-fn wp106_fr4_k1_tu_owned_lists_are_incomplete() {
+fn wp106_fr4_k1_tu_owned_lists_are_complete_at_wp3735() {
     const K1: &str = "map.owned.cause.unaccounted.typeview.typeof_unqual_k1_tu";
     let fx = Fixture::new("k1-tu");
     fx.write(
@@ -556,21 +552,13 @@ fn wp106_fr4_k1_tu_owned_lists_are_incomplete() {
         assert_eq!(shard.outcome.status, Status::Ok, "{main}");
         let counter = |name: &str| shard.counters.iter().find(|c| c.name == name).map(|c| c.value);
         let ol = shard.owned_lists.as_ref().expect("section 43 present");
-        if main.ends_with("k1.cpp") {
-            seen.insert("k1");
-            assert!(ol.lists.is_empty(), "{main}: no list may be published: {ol:?}");
-            assert_eq!(counter("map.owned.incomplete"), Some(1), "{main}");
-            assert_eq!(counter(K1), Some(1), "{main}: {:?}", shard.counters);
-            assert_eq!(counter("map.owned.lists"), Some(0), "{main}");
-        } else {
-            seen.insert("plain");
-            assert_eq!(ol.lists.len(), 1, "{main}");
-            let raw = store.read_blob(&ol.lists[0]).unwrap().expect("list blob exists");
-            let list: OwnedList = decode_owned_list(&raw).unwrap();
-            list.validate().unwrap();
-            assert_eq!(counter("map.owned.incomplete"), None, "{main}");
-            assert_eq!(counter(K1), None, "{main}");
-        }
+        seen.insert(if main.ends_with("k1.cpp") { "k1" } else { "plain" });
+        assert_eq!(ol.lists.len(), 1, "{main}");
+        let raw = store.read_blob(&ol.lists[0]).unwrap().expect("list blob exists");
+        let list: OwnedList = decode_owned_list(&raw).unwrap();
+        list.validate().unwrap();
+        assert_eq!(counter("map.owned.incomplete"), None, "{main}");
+        assert_eq!(counter(K1), None, "{main}");
     }
     assert_eq!(seen.len(), 2);
 }

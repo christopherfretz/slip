@@ -1,2 +1,0 @@
-indeterminate U
-indeterminate template <class> requires C<U<T>> void g(type-parameter-0-0)

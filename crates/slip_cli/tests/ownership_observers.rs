@@ -1780,7 +1780,7 @@ fn wp180_fr3_cross_tu_external_guard_and_launder() {
 fn wp180_fr3_shared_header(
     observers: &'static [(&'static str, &'static [&'static str])],
 ) -> Shape<'static> {
-    let dep = "#ifdef Y_H\n#define DEP_SKIP_Y 1\n#endif\n#ifndef DEP_SKIP_Y\nnamespace depns { int off(); }\n#endif\nnamespace depns { void consume(int); }\n";
+    let dep = "#ifdef Y_H\n#define DEP_SKIP_Y 1\n#endif\n#ifndef DEP_SKIP_Y\n#include \"../own/user_types.h\"\nnamespace depns { int off(); }\n#endif\nnamespace depns { void consume(int); }\n";
     let u2 = "#define Y_H 1\n#include \"dep/dep.h\"\nint user2() { return 2; }\n";
     let pre: &'static [(&str, &str)] = Box::leak(Box::new([
         (

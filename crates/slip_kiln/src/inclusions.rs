@@ -921,4 +921,34 @@ mod fr4_tests {
         assert!(!any_within(&points, 31, 99));
         assert!(!any_within(&[], 0, 99));
     }
+
+    /// Kiln WP-3729: `PpRecordScope::Structure` drops macro read/def detail
+    /// that WP-180 needs, so `Inclusions::from_record` must fail closed as
+    /// `incomplete == true` (while `PpRecordScope::Full` stays complete).
+    #[test]
+    fn structure_scope_pp_record_fails_closed_as_incomplete() {
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Interner, Std, TokKind};
+        use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
+        use kiln_source::SourceManager;
+
+        for (scope, want_incomplete) in
+            [(PpRecordScope::Structure, true), (PpRecordScope::Full, false)]
+        {
+            let interner = Interner::new();
+            let sm = SourceManager::new();
+            let fid = sm.add_virtual("m.cpp", "int x;\n".to_owned()).unwrap();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let mut opts = PpOptions::new(Std::Cxx20);
+            opts.pp_record = true;
+            opts.pp_record_scope = scope;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+            pp.enter_main_file(fid);
+            while pp.next().kind != TokKind::Eof {}
+            let rec = pp.record().expect("record enabled");
+            assert_eq!(rec.scope(), scope);
+            let inc = super::Inclusions::from_record(rec, &sm, Some(fid));
+            assert_eq!(inc.incomplete, want_incomplete, "scope={scope:?}");
+        }
+    }
 }

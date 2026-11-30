@@ -107,10 +107,25 @@ pub const UNPARSED: &[(&str, Side, &str)] = &[
     ("differ/_/module-imported-unit-as-main", Side::A, KF5),
     ("equal/_/module-linkage-one-name-two-modules", Side::A, KF5),
     ("equal/_/module-linkage-one-name-two-modules", Side::B, KF5),
+    // Kiln 41741ec90 (`Substituter::friend_head` bug on instantiated nested
+    // class templates befriending a constrained enclosing member class
+    // template; clang++-19 -std=c++20 accepts all 8 sides):
+    ("equal/_/wp126-fr3-member-requires-nttp-in-tmpl", Side::A, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-fr3-member-requires-nttp-in-tmpl", Side::B, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-fr3-member-type-constraint-arg", Side::A, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-fr3-member-type-constraint-arg", Side::B, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-sweep-constraint-requires-expr", Side::A, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-sweep-constraint-requires-expr", Side::B, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-sweep-deep-nested-inst", Side::A, KILN_FRIEND_HEAD),
+    ("equal/_/wp126-sweep-deep-nested-inst", Side::B, KILN_FRIEND_HEAD),
 ];
 
 /// Why WP-048's pending module tests do not digest.
 const KF5: &str = "a module unit from memory needs Kiln (docs/requests/KF5)";
+
+/// Why 4 valid-C++20 WP-126 nested-template friend tests fail to parse at Kiln 41741ec90.
+const KILN_FRIEND_HEAD: &str =
+    "Kiln Substituter::friend_head defect on instantiated nested class templates (kiln_sema/src/templ/subst/decls.rs:2531-2556)";
 
 /// The fewest directories a sweep walks: a floor, so that it cannot pass
 /// on nothing (a moved root, a broken directory filter).

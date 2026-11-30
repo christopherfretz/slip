@@ -1,0 +1,2 @@
+# Kiln WP-3743 now records SpecRef rows for this template-head / guide explicit-specifier position.
+derived-changed AT::<operands>

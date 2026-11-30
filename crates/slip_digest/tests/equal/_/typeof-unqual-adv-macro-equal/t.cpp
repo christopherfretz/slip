@@ -1,9 +1,8 @@
 #include "side.h"
-// WP-106 FR2 adversarial sweep (Axis 2 negative control: macro expansion):
-// Concrete pointer / non-dependent cv-only typeof_unqual via macro stays equal and determinate.
+// WP-106 FR2 / Kiln WP-3735: non-dependent cv and _Atomic typeof_unqual via macro stays equal and determinate.
 #define UNQUAL(X) __typeof_unqual__(X)
 #ifdef B
-template <class T> struct S { T *p; int v; _Atomic(int) *ap; };
+template <class T> struct S { int *p; int v; int a; _Atomic(int) *ap; };
 #else
-template <class T> struct S { UNQUAL(T *) p; UNQUAL(const int) v; UNQUAL(_Atomic(int) *) ap; };
+template <class T> struct S { UNQUAL(int *) p; UNQUAL(const int) v; UNQUAL(_Atomic(int)) a; UNQUAL(_Atomic(int) *) ap; };
 #endif

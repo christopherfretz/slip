@@ -13,7 +13,7 @@ use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
     AssocSet, AssocSetResult, AssocUnknown, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_NO_KILN_ROW,
-    CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef,
+    CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef,
     FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
     all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
     operator_exprs, written_refs,
@@ -1865,35 +1865,28 @@ int use_ops(outer_ns::Outer::Inner i, outer_ns::Outer o) {
     });
 }
 
-/// Verifies WP-191 item 3's release cross-check against Kiln WP-3730:
-/// at Kiln pin `fd3b10ed0`, Kiln's KM1 ADL collector skips the bases of a class
-/// first reached as an enclosing class (`i - o` and `i * o` omit `base_ns` and
-/// `B`), while Slip's WA1-fixed walk includes both. The release cross-check
-/// MUST fail closed with `AssocUnknown::KilnWalkDisagreement` on `i - o` /
-/// `i * o` and yield `Known` on `o - i` / `o * i`.
+/// Verifies WP-191 item 3's release cross-check at Kiln WP-3730: Kiln's KM1 ADL
+/// collector now includes bases of a class first reached as an enclosing class,
+/// so both `i - o` / `o - i` and `i * o` / `o * i` yield `Known` with identical
+/// sets containing `base_ns` and `B`.
 fn assert_wp3730_disagreement_cross_check(u: &Unit<'_>, src: &str, base_ns: DeclId, rec_b: DeclId) {
     for tok in ["-", "*"] {
         let ops = walked_with_text(u, src, tok);
         assert_eq!(ops.len(), 2);
         let raw_rows = op_refs_with_text(u, src, tok);
         assert_eq!(raw_rows.len(), 2);
-        let kiln_first_adl = raw_rows[0].adl.as_ref().expect("KM1 adl on non-member operator");
-        assert!(
-            !kiln_first_adl.namespaces.contains(&base_ns),
-            "Kiln WP-3730 fixed on `i {tok} o`? Update this test if Kiln now includes base_ns"
-        );
+        for (i, (op, raw)) in ops.iter().zip(&raw_rows).enumerate() {
+            let kiln_adl = raw.adl.as_ref().expect("KM1 adl on non-member operator");
+            assert!(kiln_adl.namespaces.contains(&base_ns), "op {i} `{tok}` missing base_ns");
+            let assoc = op.assoc.as_known().expect("known assoc");
+            assert!(assoc.namespaces.contains(&base_ns), "op {i} `{tok}` missing base_ns");
+            assert!(assoc.classes.contains(&rec_b), "op {i} `{tok}` missing rec_b");
+        }
         assert_eq!(
-            ops[0].assoc,
-            AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-            "`i {tok} o` must fail closed on Kiln WP-3730 disagreement, never take Kiln's smaller set"
+            sorted_assoc(ops[0].assoc.as_known().unwrap()),
+            sorted_assoc(ops[1].assoc.as_known().unwrap()),
+            "both operand orders for `{tok}` must have identical assoc sets"
         );
-        assert_eq!(ops[0].assoc.cause_str(), Some("assoc/kiln-walk-disagreement"));
-
-        let kiln_second_adl = raw_rows[1].adl.as_ref().expect("KM1 adl on non-member operator");
-        assert!(kiln_second_adl.namespaces.contains(&base_ns));
-        let assoc = ops[1].assoc.as_known().expect("known assoc for `o <op> i`");
-        assert!(assoc.namespaces.contains(&base_ns), "`o {tok} i` missing base_ns");
-        assert!(assoc.classes.contains(&rec_b));
     }
 }
 
@@ -3198,19 +3191,18 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
         assert_eq!(ops.len(), 2, "expected 2 `{tok}` ops");
         let raw_rows = op_refs_with_text(u, src, tok);
         assert_eq!(raw_rows.len(), 2);
-        let kiln_first_adl = raw_rows[0].adl.as_ref().expect("KM1 adl on non-member operator");
-        assert!(
-            !kiln_first_adl.namespaces.contains(&first_base_ns),
-            "Kiln WP-3730 fixed on `{tok}`? Switch to asserting ops[0].assoc == ops[1].assoc"
-        );
+        for (i, (op, raw)) in ops.iter().zip(&raw_rows).enumerate() {
+            let kiln_adl = raw.adl.as_ref().expect("KM1 adl on non-member operator");
+            assert!(kiln_adl.namespaces.contains(&first_base_ns), "op {i} `{tok}`");
+            let known = op.assoc.as_known().expect("known assoc at WP-3730");
+            assert!(known.namespaces.contains(&first_base_ns));
+            assert!(known.classes.contains(&first_base_rec));
+        }
         assert_eq!(
-            ops[0].assoc,
-            AssocSetResult::Unknown(AssocUnknown::KilnWalkDisagreement),
-            "expected fail-closed WP-3730 disagreement on first `{tok}`"
+            sorted_assoc(ops[0].assoc.as_known().unwrap()),
+            sorted_assoc(ops[1].assoc.as_known().unwrap()),
+            "both operand orders for `{tok}` must agree at WP-3730"
         );
-        let rev_known = ops[1].assoc.as_known().expect("known assoc on outer-first op");
-        assert!(rev_known.namespaces.contains(&first_base_ns));
-        assert!(rev_known.classes.contains(&first_base_rec));
     }
 
     // 4. See `assert_rewritten_lt_gt`.
@@ -4752,12 +4744,14 @@ fn sf5_check(src: &str, mac: bool) {
         // `p` is a `T*`: the `->` cannot be overloaded, so no entry, and
         // its DEPENDENT row is visited (not reported).
         assert!(entries(at("p->~T()", "->")).is_empty(), "{main:#?}");
+        // Kiln WP-3736 exposes `DependentBitInt`'s written width in `written_exprs`,
+        // so `T::w & 7` is now walked as `OperatorCallee::Dependent` (zero unwalked rows).
         let bi = entries(at("T::w & 7", "&"));
-        assert_eq!(bi.len(), 1, "mac={mac}: the unwalked row is reported: {main:#?}");
-        assert_eq!(bi[0].callee, OperatorCallee::Unknown(CAUSE_UNWALKED_DEPENDENT_ROW));
+        assert_eq!(bi.len(), 1, "mac={mac}: DependentBitInt width walked: {main:#?}");
+        assert_eq!(bi[0].callee, OperatorCallee::Dependent);
         let reported: Vec<_> =
             main.iter().filter(|e| matches!(e.callee, OperatorCallee::Unknown(_))).collect();
-        assert_eq!(reported.len(), 1, "mac={mac}: only that row is reported: {reported:#?}");
+        assert!(reported.is_empty(), "mac={mac}: no unwalked dependent rows: {reported:#?}");
     });
 }
 
