@@ -12,6 +12,7 @@
 
 pub mod apply;
 pub mod check;
+pub mod guard;
 pub mod lines;
 pub mod map;
 pub mod reduce;
