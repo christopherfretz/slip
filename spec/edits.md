@@ -3258,6 +3258,8 @@ declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 agreement: stale <n>, unused rules <n>
+ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
+ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
 residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
@@ -3277,6 +3279,8 @@ report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <
 failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
 ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (section 47, WP-180 limit (iii) option (c)); omitted when 0
+note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
 stale <display>: still declared under its old name in <main file>
 spelling <why>: <path>:<line>:<column>: meant <key, first 16 digits>[, found <name>] (<n> observer(s))
 exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]

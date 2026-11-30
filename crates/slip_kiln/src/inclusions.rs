@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 
-use crate::kiln::lex::Symbol;
+use crate::kiln::lex::{Interner, Symbol};
 use crate::kiln::pp::{
-    CondIx, CondKind, CondOutcome, DefEnd, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags,
-    StackKind,
+    CondIx, CondKind, CondOutcome, DefEnd, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
+    RecordFlags, StackKind,
 };
 use crate::kiln::source::{FileId, Loc, SourceManager};
 
@@ -119,7 +119,9 @@ pub enum PpEventKind {
     /// A `#define` (or `-D`) of [`PpStream::defs`]`[def]`.
     Define { def: u32 },
     /// An `#undef` (or `-U`) of name `name`, ending definition `ended`.
-    Undef { name: u32, ended: Option<u32> },
+    /// `cmdline` is true iff the undef came from `-U` / `PpOptions::undefines`
+    /// (`DefSource::CommandLine`; WP-180 limit (iii)).
+    Undef { name: u32, ended: Option<u32>, cmdline: bool },
     /// A `push_macro` of `name`.
     Push { name: u32 },
     /// A `pop_macro` of `name`: `matched` is false when nothing was pushed
@@ -167,6 +169,9 @@ pub struct PpDef {
     pub file: Option<FileId>,
     /// The definition it replaced by a redefinition (`DefEnd::Replaced`).
     pub prev: Option<u32>,
+    /// Whether this definition came from the command line (`-D` /
+    /// `PpOptions::defines`, `DefSource::CommandLine`; WP-180 limit (iii)).
+    pub cmdline: bool,
 }
 
 /// The translation unit's conditional directives and the `#define`,
@@ -184,8 +189,14 @@ pub struct PpStream {
     pub defs: Vec<PpDef>,
     /// The number of distinct names read by any condition.
     pub names: u32,
+    /// The spelling of each name in `0..names` (WP-180 limit (iii), for
+    /// per-site notes naming the command-line macros read).
+    pub name_strs: Vec<Box<str>>,
     /// One past the largest `CondIx` in `events`.
     pub conds: u32,
+    /// Whether any definition or undef in the stream came from the command
+    /// line (`DefSource::CommandLine`; WP-180 limit (iii) fast path).
+    pub has_cmdline: bool,
     /// Some instance holding a directive could not be placed in the order
     /// (its inclusion or import location was not found): its directives
     /// follow everything else, and the walk fails closed.
@@ -277,17 +288,18 @@ impl Inclusions {
     pub fn from_record(
         record: &PpRecord,
         sm: &SourceManager,
+        interner: &Interner,
         main_file: Option<FileId>,
     ) -> Inclusions {
         let mut rows = inclusion_rows(record);
 
-        let names = read_names(record);
+        let (names, name_strs) = read_names(record, interner);
         let def_origin = collect_def_origins(record, sm, main_file, &rows, &names);
 
         let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
             skipped_conds(record, sm, &mut rows, &def_origin);
 
-        let stream = build_stream(record, sm, main_file, &rows, &names, &def_origin);
+        let stream = build_stream(record, sm, main_file, &rows, &names, name_strs, &def_origin);
         let gaps = record.gaps();
         // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
         // events, and condition reads, which `PpRecordScope::Structure` omits
@@ -309,16 +321,20 @@ impl Inclusions {
     }
 }
 
-/// Every macro name some condition reads, with a dense index.
-fn read_names(record: &PpRecord) -> HashMap<Symbol, u32> {
+/// Every macro name some condition reads, with a dense index and its spelling.
+fn read_names(record: &PpRecord, interner: &Interner) -> (HashMap<Symbol, u32>, Vec<Box<str>>) {
     let mut names: HashMap<Symbol, u32> = HashMap::new();
+    let mut name_strs: Vec<Box<str>> = Vec::new();
     for c in 0..record.conds().len() {
         for r in record.reads(CondIx::from_index(c)) {
-            let next = names.len() as u32;
-            names.entry(r.name).or_insert(next);
+            if !names.contains_key(&r.name) {
+                let next = names.len() as u32;
+                names.insert(r.name, next);
+                name_strs.push(interner.as_str(r.name).into());
+            }
         }
     }
-    names
+    (names, name_strs)
 }
 
 /// Records where each `#define` of a name some condition reads occurred,
@@ -585,6 +601,7 @@ fn compact_defs(
                 name,
                 file: def_origin.get(i).copied().flatten().map(DefOrigin::file),
                 prev: None,
+                cmdline: def.source == DefSource::CommandLine,
             });
         }
     }
@@ -694,7 +711,11 @@ fn event_kind(
         Item::Def(i) => PpEventKind::Define { def: def_map[i as usize] },
         Item::Undef(i) => {
             let u = &record.undefs()[i as usize];
-            PpEventKind::Undef { name: names[&u.name], ended: compact(u.ended) }
+            PpEventKind::Undef {
+                name: names[&u.name],
+                ended: compact(u.ended),
+                cmdline: u.source == DefSource::CommandLine,
+            }
         }
         Item::Stack(i) => {
             let ev = &record.stack_events()[i as usize];
@@ -725,6 +746,7 @@ fn build_stream(
     main_file: Option<FileId>,
     rows: &[InclusionRow],
     names: &HashMap<Symbol, u32>,
+    name_strs: Vec<Box<str>>,
     def_origin: &[Option<DefOrigin>],
 ) -> PpStream {
     const NONE: u32 = NO_DEF;
@@ -817,7 +839,18 @@ fn build_stream(
             walk(&mut events, slot, &mut visited);
         }
     }
-    PpStream { events, reads, defs, names: names.len() as u32, conds: max_cond, unordered }
+    let has_cmdline = defs.iter().any(|d| d.cmdline)
+        || events.iter().any(|e| matches!(e.kind, PpEventKind::Undef { cmdline: true, .. }));
+    PpStream {
+        events,
+        reads,
+        defs,
+        names: names.len() as u32,
+        name_strs,
+        conds: max_cond,
+        has_cmdline,
+        unordered,
+    }
 }
 
 /// Whether the directives of slot `slot`, not reached by the walk of the

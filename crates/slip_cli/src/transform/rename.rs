@@ -171,12 +171,22 @@ pub(crate) fn main(
         Some((_, Applied::Written(_) | Applied::Patch(_))) => true,
         Some((action, Applied::NotPermitted(state))) => {
             let asked = if **action == ApplyAction::Write { "--write" } else { "--patch" };
+            let allow = Allow {
+                residue: a.options.allow_residue,
+                errors: a.options.allow_errors,
+                partial: a.options.allow_partial,
+            };
             let _ = writeln!(
                 err,
-                "slip: result {}: its state `{}` does not permit `{asked}` with the options \
-                 given; nothing was written",
-                checked.result_id,
-                state.name()
+                "{}",
+                super::report::not_permitted_message(
+                    checked.result_id,
+                    *state,
+                    asked,
+                    &checked.result,
+                    checked.report.as_ref(),
+                    allow,
+                )
             );
             false
         }

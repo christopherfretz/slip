@@ -183,12 +183,14 @@ fn differences(got: &Output, want: &Output) -> Vec<String> {
     if bytes(got) < bytes(want) {
         out.push(format!("{BYTES}: {:?} (without rules {:?})", bytes(got), bytes(want)));
     }
-    // `ownership_pending` is outside the digests by design: the
-    // skipped-group causes a table that matches nothing drops, carried for
-    // the run (`spec/verify.md` §2.1 rule (2), WP-180 fix round 4, MF-D1).
+    // `ownership_pending` and `cmdline_skipped_groups` are outside the digests
+    // by design: the skipped-group causes a table that matches nothing drops
+    // (WP-180 fix round 4, MF-D1) and the informational command-line skipped
+    // groups (WP-180 limit (iii) option (c)) are carried for the run.
     let strip = |o: &Output| Output {
         counters: o.counters.iter().filter(|c| c.name != BYTES).cloned().collect(),
         ownership_pending: None,
+        cmdline_skipped_groups: Vec::new(),
         ..o.clone()
     };
     let (got, want) = (&strip(got), &strip(want));

@@ -76,6 +76,7 @@ fn verify_shard(ownership: Option<Vec<Digest>>) -> Shard {
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 
