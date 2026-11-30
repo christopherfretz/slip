@@ -128,6 +128,7 @@ fn strict_digests_and_counters_unchanged_with_relax_on() {
                     rows: 1,
                     hider: false,
                     clear: false,
+                    hider_refs: Vec::new(),
                     elem_meta: dummy_meta(c),
                     sel_rows: vec![b"row-a".to_vec()],
                 })
@@ -178,6 +179,7 @@ fn unresolved_lookup_and_oper_lookups_splice_matches_across_set_change() {
                 rows: 1,
                 hider: false,
                 clear: false,
+                hider_refs: Vec::new(),
                 elem_meta: dummy_meta(c),
                 sel_rows: vec![b"same-sel".to_vec()],
             })
@@ -233,6 +235,7 @@ fn fact_list_empty_to_nonempty_splices_equal_list_prime() {
             rows: 1,
             hider: false,
             clear: false,
+            hider_refs: Vec::new(),
             elem_meta: dummy_meta(c),
             sel_rows: vec![b"sel".to_vec()],
         }),

@@ -6120,6 +6120,11 @@ const FR5H_GLOBAL: (&str, &str, bool) =
 /// `tpl.h`; `main`: in `main.cpp`). `w.h` (read-only) declares `::f(long)`
 /// (2) and `adl::f(S)` (3); the run calls `NS::g(adl::S{})`.
 fn fr5h_run(case: &Fr5hCase<'_>, place: &str) -> (PairResult, Digest) {
+    fr5h_run_with(case, place, "NS::g(adl::S{})")
+}
+
+/// [`fr5h_run`] with the run's call `call` (`NS` is the rule's namespace).
+fn fr5h_run_with(case: &Fr5hCase<'_>, place: &str, call: &str) -> (PairResult, Digest) {
     let (_, pre_body, post_body, extra) = *case;
     let w = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
     let mut incs = String::from("#include \"w.h\"\n");
@@ -6134,7 +6139,7 @@ fn fr5h_run(case: &Fr5hCase<'_>, place: &str) -> (PairResult, Digest) {
             v.push(((*n).into(), if *ro { (*t).into() } else { t.replace("NS", ns) }));
         }
         let b = format!("{incs}{}", body.replace("NS", ns));
-        let u = format!("int in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+        let u = format!("int in_run() {{ return {}; }}\n", call.replace("NS", ns));
         if place == "header" {
             v.push(("tpl.h".into(), format!("#pragma once\n{b}")));
             v.push(("main.cpp".into(), format!("#include \"tpl.h\"\n{u}")));
@@ -6234,6 +6239,218 @@ fn fr5_scoped_1_passes_only_by_the_hider_alone() {
     };
     assert_eq!(site(&res.pre_out), vec![(false, true)], "pre: no hider, clear");
     assert_eq!(site(&res.post_out), vec![(true, false)], "post: the hider, not clear");
+}
+
+/// One WP-189 FR6 row: label, pre body, post body, extra files, the run's
+/// call, header accepted, main accepted, the main-file flag when accepted.
+type Fr6Row<'a> =
+    (&'a str, String, String, Vec<(&'a str, &'a str, bool)>, &'a str, bool, bool, bool);
+
+/// The rows of [`fr6_hider_reached_off_chain_never_passes`]. Clang++-19
+/// `-std=c++20` binding (in-run call; out-of-run `g(1)`), before -> after,
+/// from `.build/impl-189-fr6/cxx/<label>/use.cpp` (log `cxx/run.log`).
+fn fr6_rows() -> Vec<Fr6Row<'static>> {
+    let t = FR5H_T;
+    let ti = "namespace NS { inline namespace in { template <class T> int g(T t) { return f(t); } } }\n";
+    let gl = FR5H_GLOBAL;
+    let l = "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\n";
+    let lr: (&str, &str, bool) = ("lr.h", l, true);
+    let od = "using namespace ::legacy;\n";
+    let s = "NS::g(adl::S{})";
+    let cat = |v: &[&str]| v.concat();
+    vec![
+        // Re-check e WE1 (`ro-src-hider-global-dir`, `-udecl`): a read-only
+        // `legacy::f(double)` and a global `using namespace legacy;` or
+        // `using legacy::f;`. The pre-image's hider is in the post-image's
+        // set. Clang: 3, 4 -> 3, 1.
+        (
+            "we1-dir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("legdir.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nusing namespace legacy;\n", true)],
+            s, false, false, false,
+        ),
+        (
+            "we1-udecl",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("legud.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nusing legacy::f;\n", true)],
+            s, false, false, false,
+        ),
+        // Re-check e's four variants. Clang: 3, 4 -> 3, 1 each.
+        (
+            "we1-transitive",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("tr.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace zz2 { using namespace legacy; }\nusing namespace zz2;\n", true)],
+            s, false, false, false,
+        ),
+        (
+            "we1-global-inline-ns",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("in.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\ninline namespace compat { using namespace legacy; }\n", true)],
+            s, false, false, false,
+        ),
+        ("we1-owned-directive-kept", cat(&[od, t]), cat(&[od, t]), vec![gl, lr], s, false, false, false),
+        ("we1-directive-added", cat(&[t]), cat(&[od, t]), vec![gl, lr], s, false, false, false),
+        // N-E1 (`dest-hider-global-dir`): a read-only `acme::f(double)` and
+        // a global `using namespace acme;`. The post-image's hider is in the
+        // pre-image's set. Clang: 3, 1 -> 3, 4.
+        (
+            "ne1-dest-hider-global-dir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("acmedir.h", "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nusing namespace acme;\n", true)],
+            s, false, false, false,
+        ),
+        // The brief's variants.
+        // A using-directive in an enclosing namespace that is not the global
+        // one: on the chain, so the post-image is not `clear`. 3, 4 -> 3, 1.
+        (
+            "v1-dir-enclosing-ns",
+            cat(&[ti]),
+            cat(&["namespace NS { using namespace ::legacy; }\n", ti]),
+            vec![gl, lr],
+            s, false, false, false,
+        ),
+        // A using-declaration of the hider in an enclosing namespace that is
+        // not the global one: lookup stops there in both images, and the
+        // sets do not differ. 3, 4 -> 3, 4.
+        (
+            "v2-udecl-enclosing-ns",
+            cat(&[ti]),
+            cat(&["namespace NS { using ::legacy::f; }\n", ti]),
+            vec![gl, lr],
+            s, false, false, false,
+        ),
+        // A directive written after the site (two-phase lookup does not see
+        // it): the post set lacks the hider, which is lost as `scoped` 3 and
+        // passes only in the main file. 3, 4 -> 3, 1.
+        ("v3-dir-after-site", cat(&[t]), cat(&[t, od]), vec![gl, lr], s, false, true, true),
+        // `using namespace` in an inline namespace inline in another inline
+        // namespace in the global one. 3, 4 -> 3, 1.
+        (
+            "v4-nested-inline-ns-dir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("inl2.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\ninline namespace a { inline namespace b { using namespace legacy; } }\n", true)],
+            s, false, false, false,
+        ),
+        // A namespace alias whose target holds the hider, then a global
+        // directive or using-declaration through it. 3, 4 -> 3, 1.
+        (
+            "v5-alias-dir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("al.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace LA = legacy;\nusing namespace LA;\n", true)],
+            s, false, false, false,
+        ),
+        (
+            "v5-alias-udecl",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("al2.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace LA = legacy;\nusing LA::f;\n", true)],
+            s, false, false, false,
+        ),
+        // The hider reached by ADL in the post-image, through the run's
+        // template argument (`box::B<legacy::X>`) or argument
+        // (`legacy::X`). ADL is not part of the definition-context set, so
+        // the post set lacks the hider's declarations: they are lost as
+        // `scoped` 3, refused in a header and accepted in the main file by
+        // its exemption (every instantiation is in the unit, and `sel`
+        // covers the run's). 5, 4 -> 5, 1.
+        (
+            "v6-adl-targ",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("box.h", "#pragma once\nnamespace box { template <class T> struct B {}; }\nnamespace legacy { struct X {}; inline int f(double) { return 4; } template <class T> int f(box::B<T>) { return 5; } }\n", true)],
+            "NS::g(box::B<legacy::X>{})", false, true, true,
+        ),
+        (
+            "v6-adl-direct",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("x.h", "#pragma once\nnamespace legacy { struct X {}; inline int f(double) { return 4; } inline int f(X) { return 5; } }\n", true)],
+            "NS::g(legacy::X{})", false, true, true,
+        ),
+        // A C-linkage hider declared in `legacy` and in another namespace:
+        // the global one, or one a global directive nominates (one entity,
+        // so the post set holds the hider); and without the directive (the
+        // hider lost). 3, 4 -> 3, 1 each.
+        (
+            "v7-c-global-and-legacy",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("c2.h", "#pragma once\nextern \"C\" inline int f(double) { return 4; }\nnamespace legacy { extern \"C\" int f(double); }\n", true)],
+            s, false, false, false,
+        ),
+        (
+            "v7-c-other-and-legacy-dir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("c3.h", "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\nusing namespace other;\n", true)],
+            s, false, false, false,
+        ),
+        (
+            "v7-c-other-and-legacy-nodir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("c4.h", "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\n", true)],
+            s, false, false, false,
+        ),
+        // Controls. The hider truly gone from the other image: the source
+        // hider is lost as `scoped` 3 (refused in a header, accepted in the
+        // main file with the flag; 3, 4 -> 3, 1); an existing destination
+        // hider with a global directive that does not reach it is gained as
+        // `scoped` 5, the §8 limit (accepted anywhere, no flag; 3, 1 -> 3, 4).
+        ("ctl-ro-src-hider-nodir", cat(&[t]), cat(&[t]), vec![gl, lr], s, false, true, true),
+        (
+            "ctl-dest-hider-unrelated-dir",
+            cat(&[t]),
+            cat(&[t]),
+            vec![gl, ("dest.h", "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nnamespace zz3 { inline int other(int) { return 9; } }\nusing namespace zz3;\n", true)],
+            s, true, true, false,
+        ),
+    ]
+}
+
+/// WP-189 FR6 (re-check e WE1, N-E1; `spec/digest.md` §8.1): a differing
+/// `scoped` 1 element passes only when none of the hider's declarations
+/// (the lacking image's) is in the set of the image that has the element.
+/// The image that has it reached the hider by a path the lexical chain does
+/// not show: a using-directive or using-declaration in the global namespace
+/// (transitive, through an inline namespace, through a namespace alias, the
+/// edit's own or kept), ADL, or another declaration of a C-linkage hider.
+/// Then the hider did not alone make the difference, and the out-of-run
+/// `g(1)` changes binding. Each row's clang binding is in [`fr6_rows`].
+#[test]
+fn fr6_hider_reached_off_chain_never_passes() {
+    let mut report = Vec::new();
+    let mut bad = Vec::new();
+    for (label, pre, post, extra, call, in_header, in_main, flag) in &fr6_rows() {
+        let case: Fr5hCase<'_> = (label, pre, post, extra);
+        for place in ["header", "main"] {
+            let (res, key) = fr5h_run_with(&case, place, call);
+            let label = format!("{label}/{place}");
+            assert!(res.ns_used, "{label}: the namespace rule is used");
+            let diff = fr2_diff(&res, key);
+            if label.starts_with("v2-") {
+                // Nothing differs: no finding and nothing to accept.
+                assert_eq!(diff, (vec![], vec![]), "{label}: the sets agree");
+                assert!(res.findings().iter().all(|f| f.key != Some(key)), "{label}: no finding");
+                continue;
+            }
+            let (accepted, by_main) = fr5_outcome(&res, key);
+            report.push(format!("{label}: {diff:?} accepted={accepted} main_flag={by_main}"));
+            let want = if place == "header" { *in_header } else { *in_main };
+            if accepted != want || (accepted && place == "main" && by_main != *flag) {
+                bad.push(format!("{label}: accepted={accepted} main_flag={by_main} want {want}"));
+            }
+        }
+    }
+    println!("{}", report.join("\n"));
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 // spec/harness.md §11.5: this test binary's work directories follow the rule.

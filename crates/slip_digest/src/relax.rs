@@ -248,6 +248,8 @@ pub struct SetSiteData {
     pub hider: bool,
     /// `RelaxedSite::clear` (WP-189 FR5).
     pub clear: bool,
+    /// `RelaxedSite::hider_refs` (WP-189 FR6).
+    pub hider_refs: Vec<Vec<u8>>,
     /// Per-element `(key, scoped)` metadata, parallel to
     /// [`Candidate::encoded_refs`]. Must match `encoded_refs.len()` (else the
     /// candidate fails closed as `NotAdmitted`).
@@ -1048,6 +1050,7 @@ impl Walk<'_> {
                     rows: data.rows,
                     hider: data.hider,
                     clear: data.clear,
+                    hider_refs: data.hider_refs,
                     elems,
                     non_overloadable: false,
                     constraint_spine: false,
@@ -1109,6 +1112,7 @@ impl Walk<'_> {
                             rows: 0,
                             hider: false,
                             clear: false,
+                            hider_refs: Vec::new(),
                             elems: Vec::new(),
                             non_overloadable: false,
                             constraint_spine: false,
@@ -1144,6 +1148,7 @@ impl Walk<'_> {
                     rows: 0,
                     hider: false,
                     clear: false,
+                    hider_refs: Vec::new(),
                     elems: Vec::new(),
                     non_overloadable: false,
                     constraint_spine: false,
@@ -1186,6 +1191,7 @@ impl Walk<'_> {
                     rows: data.rows,
                     hider: data.hider,
                     clear: data.clear,
+                    hider_refs: data.hider_refs,
                     elems,
                     non_overloadable: false,
                     constraint_spine: false,
@@ -1566,8 +1572,7 @@ fn finalize_set_site(
             let chain = entries.first().map_or(crate::gpat::Chain::Closed, |&(_, id)| {
                 rule_scope.chain_on_lexical_chain(w.ast, w.sm, w.rules, id, *site_name)
             });
-            let (hider, clear) =
-                (chain == crate::gpat::Chain::Hider, chain == crate::gpat::Chain::Clear);
+            let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
             Some((
                 RelaxedSite {
                     kind: SiteKind::Set,
@@ -1576,6 +1581,7 @@ fn finalize_set_site(
                     rows,
                     hider,
                     clear,
+                    hider_refs,
                     elems,
                     non_overloadable: false,
                     constraint_spine: false,
@@ -1588,8 +1594,7 @@ fn finalize_set_site(
         SetJoin::NonOverloadable { site_name, site_loc, enclosing } => {
             let chain =
                 rule_scope.chain_at(w.ast, w.sm, w.rules, *enclosing, *site_loc, *site_name);
-            let (hider, clear) =
-                (chain == crate::gpat::Chain::Hider, chain == crate::gpat::Chain::Clear);
+            let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
             Some((
                 RelaxedSite {
                     kind: SiteKind::Set,
@@ -1598,6 +1603,7 @@ fn finalize_set_site(
                     rows: 1,
                     hider,
                     clear,
+                    hider_refs,
                     elems,
                     non_overloadable: true,
                     constraint_spine: false,
@@ -1610,8 +1616,7 @@ fn finalize_set_site(
         SetJoin::ConstraintSpine { site_name, site_loc, enclosing } => {
             let chain =
                 rule_scope.chain_at(w.ast, w.sm, w.rules, *enclosing, *site_loc, *site_name);
-            let (hider, clear) =
-                (chain == crate::gpat::Chain::Hider, chain == crate::gpat::Chain::Clear);
+            let (hider, clear, hider_refs) = site_chain(w, chain, *site_name);
             Some((
                 RelaxedSite {
                     kind: SiteKind::Set,
@@ -1620,6 +1625,7 @@ fn finalize_set_site(
                     rows: 1,
                     hider,
                     clear,
+                    hider_refs,
                     elems,
                     non_overloadable: false,
                     constraint_spine: true,
@@ -1630,6 +1636,26 @@ fn finalize_set_site(
             ))
         }
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
+    }
+}
+
+/// A set site's `(hider, clear, hider_refs)` from its chain (WP-189 FR5,
+/// FR6): a hider whose declarations cannot all be written, or that has none,
+/// is no hider (fail closed: a differing `scoped` 1 element then refuses).
+fn site_chain(
+    w: &mut Walk<'_>,
+    chain: crate::gpat::Chain,
+    site_name: Option<slip_kiln::kiln::ast::names::DeclName>,
+) -> (bool, bool, Vec<Vec<u8>>) {
+    match (chain, site_name) {
+        (crate::gpat::Chain::Hider(ns), Some(name)) => {
+            match RuleScope::hider_refs(w, ns, name) {
+                Some(refs) if !refs.is_empty() => (true, false, refs),
+                _ => (false, false, Vec::new()),
+            }
+        }
+        (crate::gpat::Chain::Clear, _) => (false, true, Vec::new()),
+        _ => (false, false, Vec::new()),
     }
 }
 
@@ -1656,6 +1682,7 @@ mod tests {
             rows: 0,
             hider: false,
             clear: false,
+            hider_refs: Vec::new(),
             elems: Vec::new(),
             non_overloadable: false,
             constraint_spine: false,

@@ -48,6 +48,8 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         rows,
         hider,
         clear: !hider,
+        // The hider's declarations (WP-189 FR6): one that no set holds.
+        hider_refs: if hider { vec![b"hider-decl".to_vec()] } else { Vec::new() },
         elems,
         non_overloadable: false,
         constraint_spine: false,
@@ -64,6 +66,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         rows: 0,
         hider: false,
         clear: false,
+        hider_refs: Vec::new(),
         elems: Vec::new(),
         non_overloadable: false,
         constraint_spine: false,
@@ -342,6 +345,60 @@ fn step_2r_no_site_diff_and_keep_refusal() {
     .unwrap();
     assert_eq!(ok.accepted.len(), 1, "control: without keep accepted: {:?}", ok.findings);
     assert_eq!(cmp_k.relaxed_stats.refused, 1);
+}
+
+/// WP-189 FR6 (re-check e WE1, N-E1): a differing `scoped` 1 element passes
+/// only when none of the lacking image's hider's declarations (`hider_refs`)
+/// is in the set of the image that has the element, lost or gained. A hider
+/// with no declarations recorded never passes (fail closed). Control: the
+/// hider's declaration only in the lacking image (gained there as `scoped`
+/// 5, the §8 limit) passes.
+#[test]
+fn step_2r_fr6_hider_in_the_having_set_refuses() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let holds = |_: u64| true;
+    let g1 = SetElem { ref_bytes: b"g".to_vec(), key: Some(d(0x60)), scoped: 1 };
+    let h = SetElem { ref_bytes: b"h".to_vec(), key: Some(d(0x61)), scoped: SCOPED_EXISTING };
+    let hider = |elems: Vec<SetElem>, refs: Vec<Vec<u8>>| {
+        let mut s = set_site(false, 1, true, elems);
+        s.hider_refs = refs;
+        s
+    };
+    let unit = |dig: u8, site: RelaxedSite| {
+        vec![relaxed_unit(GroupClass::Declared, 1, dig, b"sp", vec![site])]
+    };
+    let run = |pre_u: &[RelaxedUnit], post_u: &[RelaxedUnit]| {
+        let cx = RelaxedContext {
+            pre: pre_u,
+            post: post_u,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        };
+        compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
+    };
+    // Lost: the pre-image has `g` and the post-image's hider `h` (N-E1).
+    let having = unit(0x10, set_site(false, 1, false, vec![g1.clone(), h.clone()]));
+    let lacking = unit(0x11, hider(vec![h.clone()], vec![b"h".to_vec()]));
+    assert!(run(&having, &lacking).accepted.is_empty(), "lost: the hider in the having set");
+    // Gained: the post-image has `g` and the pre-image's hider `h` (WE1).
+    let lacking = unit(0x10, hider(vec![h.clone()], vec![b"h".to_vec()]));
+    let having = unit(0x11, set_site(false, 1, false, vec![g1.clone(), h.clone()]));
+    assert!(run(&lacking, &having).accepted.is_empty(), "gained: the hider in the having set");
+    // Any one of the hider's declarations in the having set refuses.
+    let lacking = unit(0x10, hider(vec![h.clone()], vec![b"a".to_vec(), b"h".to_vec()]));
+    assert!(run(&lacking, &having).accepted.is_empty(), "gained: one of two declarations");
+    // A hider without declarations never passes.
+    let having = unit(0x10, set_site(false, 1, false, vec![g1.clone()]));
+    let lacking = unit(0x11, hider(vec![], vec![]));
+    assert!(run(&having, &lacking).accepted.is_empty(), "a hider with no declarations");
+    // Control: the hider only in the lacking image, gained there as `scoped` 5.
+    let having = unit(0x10, set_site(false, 1, false, vec![g1]));
+    let lacking = unit(0x11, hider(vec![h], vec![b"h".to_vec()]));
+    let ok = run(&having, &lacking);
+    assert_eq!(ok.accepted.len(), 1, "control: the hider gone from the having image");
 }
 
 #[test]
@@ -958,6 +1015,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         rows: 1,
         hider: false,
         clear: false,
+        hider_refs: Vec::new(),
         elems: vec![e_post.clone(), e_post],
         non_overloadable: false,
         constraint_spine: false,

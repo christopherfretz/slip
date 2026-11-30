@@ -57,7 +57,8 @@ pub const SCOPED_UNRELATED: u64 = 0;
 /// `scoped` 1: a member of a namespace that encloses a used rule's namespace
 /// (the global one included). A differing element passes only with `hider`
 /// true in the image that lacks it and `clear` true in the image that has it
-/// (WP-189 FR5, WA-fr5-u).
+/// (WP-189 FR5, WA-fr5-u), and none of the lacking image's `hider_refs` in
+/// the having image's set (FR6).
 pub const SCOPED_ENCLOSING: u64 = 1;
 /// `scoped` 2: at a site whose context moved, a mover (pre-image: an owned
 /// source-namespace member that moved; post-image: a destination member whose
@@ -106,6 +107,16 @@ pub struct RelaxedSite {
     /// only when the image that has it is `clear` and the image that lacks it
     /// has `hider`: the difference is the hider's and nothing else's.
     pub clear: bool,
+    /// Kind 1 (set): with `hider`, the hider's declarations: the `ref_bytes`
+    /// of every member of the hiding namespace with the site's name (not a
+    /// using-shadow, not only an undeclared friend), ascending (WP-189 FR6,
+    /// re-check e WE1). A differing [`SCOPED_ENCLOSING`] element passes only
+    /// when none of these is in the set of the image that has it: that image
+    /// must not reach the hider by a path the lexical chain does not show (a
+    /// using-directive or using-declaration in the global namespace, say).
+    /// Empty without `hider`; `hider` with none never passes. Like `clear`,
+    /// in memory only: not part of any shard section.
+    pub hider_refs: Vec<Vec<u8>>,
     /// Kind 1 (set): elements ascending by `ref_bytes` (§1.1, §3.1).
     pub elems: Vec<SetElem>,
     /// Kind 1 (set): `true` when admitted via WP-189 Option 2's

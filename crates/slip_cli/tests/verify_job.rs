@@ -5767,6 +5767,95 @@ fn wp189_fr5_hider_in_one_observer_e2e() {
     }
 }
 
+/// WP-189 FR6 (re-check e WE1, N-E1) end-to-end: the moved template in an
+/// owned header `tpl.h`, with a read-only `dep.h`. The image that has the
+/// differing globals (`scoped` 1) reaches the other image's hider through
+/// the global scope, so a differing `scoped` 1 element must not pass:
+/// `Mismatch`. Clang++-19 (`.build/impl-189-fr6/cxx/<label>/`, in-run
+/// `g(adl::S{})` and out-of-run `g(1)`, before -> after):
+/// - `dir`, `udecl` (`we1-dir`, `we1-udecl`): `legacy::f(double)` and a
+///   global `using namespace legacy;` or `using legacy::f;`: 3, 4 -> 3, 1;
+/// - `transitive`, `inline-ns`: the directive through `zz2` or an inline
+///   namespace: 3, 4 -> 3, 1;
+/// - `owned-kept`, `owned-added`: the directive in `tpl.h`, kept by the edit
+///   or added by it: 3, 4 -> 3, 1;
+/// - `ne1` (`ne1-dest-hider-global-dir`): `acme::f(double)` and a global
+///   `using namespace acme;`: 3, 1 -> 3, 4.
+///
+/// Control (`ctl-dest-hider-unrelated-dir`): `acme::f(double)` with a global
+/// directive that does not reach it (3, 1 -> 3, 4, the §8 limit): `Verified`.
+#[test]
+fn wp189_fr6_global_using_keeps_the_hider_e2e() {
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let gl = "#pragma once\ninline int f(int) { return 1; }\n";
+    let l = "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\n";
+    let a = "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\n";
+    let od = "using namespace ::legacy;\n";
+    let dir = format!("{l}using namespace legacy;\n");
+    let udecl = format!("{l}using legacy::f;\n");
+    let trans = format!("{l}namespace zz2 {{ using namespace legacy; }}\nusing namespace zz2;\n");
+    let inl = format!("{l}inline namespace compat {{ using namespace legacy; }}\n");
+    let ne1 = format!("{a}using namespace acme;\n");
+    let ctl = format!(
+        "{a}namespace zz3 {{ inline int other(int) {{ return 9; }} }}\nusing namespace zz3;\n"
+    );
+    // (label, dep.h, the directive in tpl.h before / after, the verdict)
+    let rows: [(&str, &str, &str, &str, VerdictKind); 8] = [
+        ("dir", &dir, "", "", VerdictKind::Mismatch),
+        ("udecl", &udecl, "", "", VerdictKind::Mismatch),
+        ("transitive", &trans, "", "", VerdictKind::Mismatch),
+        ("inline-ns", &inl, "", "", VerdictKind::Mismatch),
+        ("owned-kept", l, od, od, VerdictKind::Mismatch),
+        ("owned-added", l, "", od, VerdictKind::Mismatch),
+        ("ne1", &ne1, "", "", VerdictKind::Mismatch),
+        ("ctl", &ctl, "", "", VerdictKind::Verified),
+    ];
+    let tpl = |ns: &str, pre: &str| {
+        format!(
+            "#pragma once\n#include \"w.h\"\n#include \"gl.h\"\n#include \"dep.h\"\n{pre}\
+             namespace {ns} {{ template <class T> int g(T t) {{ return f(t); }} }}\n"
+        )
+    };
+    let call = |ns: &str| format!("#include \"tpl.h\"\nint in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+    for (label, dep, before, after, want) in rows {
+        let tree = Tree::new(
+            &format!("wp189_fr6_we1_{label}"),
+            &[
+                ("w.h", w),
+                ("gl.h", gl),
+                ("dep.h", dep),
+                ("tpl.h", &tpl("legacy", before)),
+                ("a.cpp", &call("legacy")),
+            ],
+        );
+        write(&tree.post.join("tpl.h"), &tpl("acme", after));
+        write(&tree.post.join("a.cpp"), &call("acme"));
+        let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+        let owned = Ownership {
+            owned: ["tpl.h", "a.cpp"].iter().map(|f| path(f)).collect(),
+            readonly: vec![path("w.h"), path("gl.h"), path("dep.h")],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let obs = tree.observer_of("a.cpp", &[]);
+        let _ = tree.map(&obs);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        assert_eq!(kind(&v), want, "{label}: {findings:?} {:?}", v.relaxed);
+        if want == VerdictKind::Mismatch {
+            assert!(
+                findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+                "{label}: the template's changed finding: {findings:?}"
+            );
+        }
+    }
+}
+
 /// WP-189 FR2 MF3 end-to-end (probe R1): `w == 0` in a moved `ELFT` template
 /// whose found set loses a read-only `legacy::operator==`.
 /// 1. The template is written in `a.cpp`, the observer's main file, and no

@@ -53,9 +53,10 @@ pub(crate) const SCOPED_STAYER: u64 = slip_model::relaxed::SCOPED_STAYER;
 /// WA-fr5-u; `spec/digest.md` §8.1): `hider` is `Hider`, `clear` is `Clear`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Chain {
-    /// A used rule's namespace on the chain declares the name before the
-    /// site, with no using on the chain below it: ordinary lookup stops there.
-    Hider,
+    /// A used rule's namespace on the chain (the one carried) declares the
+    /// name before the site, with no using on the chain below it: ordinary
+    /// lookup stops there.
+    Hider(DeclId),
     /// A using-directive, or a using-declaration of the name, on the chain
     /// before the site, or a chain that cannot be named (fail closed).
     Closed,
@@ -1099,7 +1100,7 @@ impl RuleScope {
                         rloc.is_valid() && declared_before_site(sm, rloc, site_loc)
                     });
                     if has_visible_before {
-                        return Chain::Hider;
+                        return Chain::Hider(primary);
                     }
                 }
             }
@@ -1108,6 +1109,55 @@ impl RuleScope {
         }
         // Chain limit exceeded: fail closed.
         Chain::Closed
+    }
+
+    /// The hider's declarations (WP-189 FR6, re-check e WE1): the
+    /// `ref_bytes` of every member of the hiding namespace `ns` (its
+    /// redeclarations and inline namespaces included) named `site_name` that
+    /// is not a using-shadow and not only an undeclared friend, ascending and
+    /// without duplicates. A superset of what ordinary lookup from the site
+    /// found there, so a member declared after the site counts too (fail
+    /// closed). A differing `scoped` 1 element passes only when none of these
+    /// is in the set of the image that has the element (`spec/digest.md`
+    /// §8.1): the image that has it must not reach the hider by some other
+    /// path, such as a using-directive or using-declaration in the global
+    /// namespace. `None` when a reference cannot be written (a cause, or a
+    /// local): the site then has no hider (fail closed).
+    pub(crate) fn hider_refs(
+        w: &mut Walk<'_>,
+        ns: DeclId,
+        site_name: DeclName,
+    ) -> Option<Vec<Vec<u8>>> {
+        let ast = w.ast;
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        for cand in ast.lookup_local(ns, site_name).iter() {
+            if ast.decls.get(cand).kind() == DeclKind::UsingShadow {
+                continue;
+            }
+            let declared = ast.redecls_of(cand).any(|r| {
+                let rn = ast.decls.get(r);
+                if rn.misc().friend() == FriendKind::Undeclared {
+                    return false;
+                }
+                !(rn.kind() == DeclKind::FunctionTemplate
+                    && ast.template_info(r).and_then(|ti| ti.pattern).is_some_and(|p| {
+                        ast.decls.get(p).misc().friend() == FriendKind::Undeclared
+                    }))
+            });
+            if !declared {
+                continue;
+            }
+            let mut one = Stream::new();
+            let before_locals = w.unit.local_uses;
+            w.write_ref(&mut one, cand);
+            if one.cause().is_some() || w.unit.local_uses != before_locals {
+                return None;
+            }
+            out.push(one.as_bytes().to_vec());
+        }
+        out.sort();
+        out.dedup();
+        Some(out)
     }
 
     fn ns_is_scoped_2(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {

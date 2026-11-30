@@ -893,27 +893,36 @@ fn find_relaxed(
 /// the post-image's set; FR4: a gained one is present only there, so an
 /// instantiation outside the run may lose or gain it); `SCOPED_EXISTING` passes
 /// when gained (the §8 limit); `SCOPED_ENCLOSING` passes with `lacks_hider`
-/// true and `has_clear` true (WP-189 FR5, WA-fr5-u: the image that lacks it
-/// has a hider, and ordinary lookup in the image that has it reaches it with
-/// no hider and no using on the chain, so the hider alone made the
-/// difference); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
+/// (the lacking image's hider's declarations, `RelaxedSite::hider_refs`)
+/// non-empty, `has_clear` true, and none of those declarations in `has`
+/// (WP-189 FR5, WA-fr5-u; FR6, WE1: the image that lacks it has a hider,
+/// ordinary lookup in the image that has it reaches it with no hider and no
+/// using on the chain, and that image does not reach the hider by any other
+/// path, such as a using in the global namespace; so the hider alone made the
+/// difference, and the hider's own declarations differ and are judged by
+/// their own class); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
 /// hider; `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass. A keyless
 /// differing element (`None`) refuses. `Some(true)` when some element passed
 /// by the main-file exemption alone.
 #[allow(
     clippy::fn_params_excessive_bools,
-    reason = "four independent facts of one site pair: the lacking hider, the having clear, lost, main"
+    reason = "three independent facts of one site pair: the having clear, lost, main"
 )]
 fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],
-    lacks_hider: bool,
+    lacks_hider: &[Vec<u8>],
     has_clear: bool,
     lost: bool,
     main: bool,
     created: &[Digest],
 ) -> Option<bool> {
     let mut by_main = false;
+    // FR6 (WE1): the hider made the difference alone only when the image that
+    // has the element does not reach the hider's declarations itself.
+    let hider_alone = !lacks_hider.is_empty()
+        && has_clear
+        && !lacks_hider.iter().any(|h| has.iter().any(|o| &o.ref_bytes == h));
     for e in has {
         if lacks.iter().any(|o| o.ref_bytes == e.ref_bytes) {
             continue;
@@ -932,7 +941,7 @@ fn differing_elems_pass(
                 by_main = true;
                 true
             }
-            SCOPED_ENCLOSING => lacks_hider && has_clear,
+            SCOPED_ENCLOSING => hider_alone,
             _ => false,
         };
         if !ok {
@@ -940,6 +949,12 @@ fn differing_elems_pass(
         }
     }
     Some(by_main)
+}
+
+/// The hider's declarations of a set site (WP-189 FR6): its `hider_refs`
+/// when `hider` is true, else none (a `scoped` 1 element then refuses).
+fn hider_of(s: &RelaxedSite) -> &[Vec<u8>] {
+    if s.hider { &s.hider_refs } else { &[] }
 }
 
 /// Clips `s` to at most `REASON_MAX` (4096) bytes at a UTF-8 character boundary.
@@ -1001,7 +1016,7 @@ fn site_passes(
             let lost_by_main = differing_elems_pass(
                 &pre_s.elems,
                 &post_s.elems,
-                post_s.hider,
+                hider_of(post_s),
                 pre_s.clear,
                 true,
                 main,
@@ -1010,7 +1025,7 @@ fn site_passes(
             let gained_by_main = differing_elems_pass(
                 &post_s.elems,
                 &pre_s.elems,
-                pre_s.hider,
+                hider_of(pre_s),
                 post_s.clear,
                 false,
                 main,
