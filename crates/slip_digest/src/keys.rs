@@ -347,8 +347,8 @@ impl Walk<'_> {
                         mapped
                     }
                 };
-                self.bytes += key.to_bytes().len() as u64;
-                KeyRes::Key { id: key.id(), kind, cause }
+                let id = self.key_id(&key);
+                KeyRes::Key { id, kind, cause }
             }
             Err(cause) => {
                 crate::rule_use::forget(self, e, view);
@@ -1467,8 +1467,11 @@ impl Walk<'_> {
         let scope = ast.decls.get(e).ctx()?;
         let scope = self.entity(scope);
         if self.ordinal_scopes.insert(scope) {
-            let mut holders: Vec<DeclId> =
-                if ast.decls.redecl(scope).is_some() { self.redecls(scope) } else { vec![scope] };
+            let mut holders = if ast.decls.redecl(scope).is_some() {
+                self.redecls(scope)
+            } else {
+                crate::units::SmallDecls::one(scope)
+            };
             holders.reverse();
             let (mut types, mut nfields) = (0u64, 0u64);
             let mut stack: Vec<DeclId> = Vec::new();
@@ -1846,14 +1849,15 @@ pub(crate) fn mark_mapped_collisions(
         if classes.len() < 2 || classes.iter().all(|c| c.1) {
             continue;
         }
-        let already = written.iter().any(|u| u.key == id && u.cause == Some(Cause::Collision));
+        let already = written.iter().any(|u| u.key == id && u.cause() == Some(Cause::Collision));
         let mut marked = false;
         for u in written.iter_mut().filter(|u| u.key == id) {
             crate::units::collide(u);
             marked = true;
         }
         if !marked && let Some(u) = written.iter_mut().find(|u| u.kind == KeyKind::Order) {
-            u.cause = Some(crate::units::merge(u.cause, Cause::Collision));
+            let next = crate::units::merge(u.cause(), Cause::Collision);
+            u.set_cause(Some(next));
         }
         if !already {
             collisions += 1;

@@ -1028,7 +1028,9 @@ moves a key away from the pre-image's (a finding):
    members stay, so it leaves the produced space unlisted by default (fails
    closed). List staying members by hand with `existing`, or opt in for the
    space with an explicit `members <namespace>` line (and `unlisted` for
-   its moving members), together with `kept` (§2.3).
+   its moving members), together with `kept` (§2.3). An unnamed namespace
+   in a produced space's scope cannot be opted in, so its staying members
+   always fail closed.
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -1169,12 +1171,14 @@ Line order between `existing` and `relocate` does not matter.
   with `kept`.
 - `members <entity>` names a namespace (resolved in the pre-images with no
   rules) that `enumerate` must not list whole (W5), enumerating its members
-  instead. On a produced space (or a space beneath one), an explicit
+  instead. In a produced space's scope (a produced space or a descendant
+  whose scope has not been reset at a matched target), an explicit
   `members <entity>` line overrides `Produced` for that space alone (its
-  descendants stay produced), enumerates its own non-produced, non-unlisted
-  members, and is reported both in `--existing-list` and on standard output
-  (`members <key, 16 hex> <name> <entries>`, `spec/exec.md` §8.8); the
-  implicit parent expansion of a non-namespace `unlisted` entity never
+  descendants stay in the produced scope), enumerates its own non-produced,
+  non-unlisted members, and is reported both in `--existing-list` and on
+  standard output (`members <key, 16 hex> <name> <entries>`, printing `0`
+  entries when the space is not moved or is `unlisted`, `spec/exec.md` §8.8);
+  the implicit parent expansion of a non-namespace `unlisted` entity never
   overrides `Produced`. Without `enumerate` it is `Syntax` (`members
   without enumerate`); naming a non-namespace, or a namespace listed whole
   by (or beneath) an explicit `existing` namespace, is `Refused`; a second

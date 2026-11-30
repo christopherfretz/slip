@@ -139,10 +139,10 @@ struct Record {
 #[derive(Debug, Default)]
 pub(crate) struct LocalState {
     record: Record,
-    numberings: HashMap<DeclId, Numbering>,
+    numberings: crate::walk::FastMap<DeclId, Numbering>,
     /// Owners whose numbering is being computed (an owner whose stream
     /// source needs a key that needs its own numbering).
-    in_progress: HashSet<DeclId>,
+    in_progress: crate::walk::FastSet<DeclId>,
     /// What [`numbering`] answers when it cannot number: cut.
     empty: Numbering,
     /// How many owners were numbered (computed, not read from the memo).
@@ -154,15 +154,15 @@ pub(crate) struct LocalState {
     /// How many type digests are being written ([`LAMBDA_IN_TYPE`]).
     pub in_type: u32,
     /// The template of each template parameter, built on first use.
-    param_templates: Option<HashMap<DeclId, DeclId>>,
+    param_templates: Option<crate::walk::FastMap<DeclId, DeclId>>,
     /// How many keys were computed under [`SELF_KEY`]: a key, type or
     /// value computed while it grows is not memoised for other units.
     pub self_rooted: u64,
     /// The consteval block at each location, built with
     /// `param_templates`: `None` for a location two blocks share.
-    blocks: HashMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
+    blocks: crate::walk::FastMap<slip_kiln::kiln::source::Loc, Option<DeclId>>,
     /// [`unit_of`], memoised.
-    units: HashMap<DeclId, Option<DeclId>>,
+    units: crate::walk::FastMap<DeclId, Option<DeclId>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -180,9 +180,9 @@ pub(crate) struct UnitLocals {
     /// which has no holder: what `own_spelling::templated_at` asks of it.
     pub content: Option<DeclId>,
     /// The local types this stream declared: met again, `n` alone.
-    written: HashSet<DeclId>,
+    written: crate::walk::FastSet<DeclId>,
     /// Per owner, the number the next local type it declares must have.
-    next: HashMap<DeclId, u64>,
+    next: crate::walk::FastMap<DeclId, u64>,
     /// The named local types whose streams are being written in place,
     /// outermost first ([`write_scope_names`]).
     scopes: Vec<DeclId>,
@@ -192,6 +192,34 @@ pub(crate) struct UnitLocals {
     pub generic: u32,
     /// The state above is put aside ([`detached`]).
     pub detached: bool,
+}
+
+impl UnitLocals {
+    /// Resets all fields for reuse in `Walk::unit_pool` (WP-210).
+    /// The destructuring names every field, so one added to the struct
+    /// fails to compile here until its reset is written.
+    pub(crate) fn clear_for_pool(&mut self) {
+        let UnitLocals { holder, content, written, next, scopes, generic, detached } = self;
+        *holder = None;
+        *content = None;
+        if written.capacity() > 64 {
+            *written = crate::walk::FastSet::default();
+        } else {
+            written.clear();
+        }
+        if next.capacity() > 64 {
+            *next = crate::walk::FastMap::default();
+        } else {
+            next.clear();
+        }
+        if scopes.capacity() > 64 {
+            *scopes = Vec::new();
+        } else {
+            scopes.clear();
+        }
+        *generic = 0;
+        *detached = false;
+    }
 }
 
 /// The numbering mode is on: what the mode skips returns at once.
@@ -412,8 +440,8 @@ pub(crate) fn param_templates(w: &mut Walk<'_>) {
         return;
     }
     let ast = w.ast;
-    let mut m = HashMap::new();
-    let mut blocks = HashMap::new();
+    let mut m = crate::walk::FastMap::default();
+    let mut blocks = crate::walk::FastMap::default();
     for d in ast.decls.ids() {
         if crate::units::in_failed_substitution(ast, d) {
             continue;
@@ -1947,6 +1975,30 @@ mod tests {
         out
     }
 
+    /// WP-210 fix round 2 (SF-D, mutant M8): the one input that fills
+    /// `ColdDeclData.alignment` (`define_aggregate` with `.alignment`) is in
+    /// the digest: alignment 8 and 16 give two translation-unit digests.
+    /// The `differ` fixture `ColdDeclData/alignment` is pending (its
+    /// `meta.h` units are indeterminate), so this test is what pins it.
+    #[test]
+    fn a_member_alignment_is_in_the_digest() {
+        let meta = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/meta.h"),
+        )
+        .expect("tests/support/meta.h");
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/differ/ColdDeclData/alignment/t.cpp"),
+        )
+        .expect("the fixture");
+        let tu = |side: &str| {
+            let files = [("main.cpp", src.as_str()), ("side.h", side), ("meta.h", meta.as_str())];
+            run_files(&files, "c++26", |_, _, o| o.digests.tu).expect("the fixture parses")
+        };
+        let (a, b) = (tu(""), tu("#define B 1\n"));
+        assert_ne!(a, b, "alignment 8 and 16 digest alike");
+    }
+
     // digest §4.3 "One order": over every pair-test source, both sides, the
     // local types the walk declares in place, per owner, are its owner's
     // numbering (once per stream that writes the owner's stream), and a
@@ -2054,7 +2106,7 @@ mod tests {
 
     /// Every written unit's key and digest, sorted.
     fn keys_and_digests(written: &[Written]) -> Vec<(Digest, Digest, Option<Cause>)> {
-        let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause)).collect();
+        let mut v: Vec<_> = written.iter().map(|u| (u.key, u.digest, u.cause())).collect();
         v.sort();
         v
     }

@@ -223,28 +223,27 @@ fn written(key: u8, digest: u8, kind: KeyKind) -> Written {
         key: Digest([key; 32]),
         kind,
         digest: Digest([digest; 32]),
-        cause: None,
         class: GroupClass::Declared,
-        file: b"f".to_vec(),
-        resolved: None,
-        default_argument: None,
-        owner: None,
+        file: std::sync::Arc::from(&b"f"[..]),
         collided: false,
         view: None,
         stays: false,
-        denotes: None,
         emitted: false,
         templated_stream: false,
         operands: None,
-        relaxed: None,
-        alternates: Vec::new(),
+        part: None,
+        cold: None,
     }
 }
 
 /// A part (`KeyKind::Resolved`) of the unit keyed `owner`, of entity `e`.
 fn part(key: u8, digest: u8, owner: u8, e: u32) -> Written {
     let mut u = written(key, digest, KeyKind::Resolved);
-    u.owner = Some(Digest([owner; 32]));
+    u.part = Some(Box::new(crate::units::WrittenPart {
+        owner: Digest([owner; 32]),
+        resolved: None,
+        default_argument: None,
+    }));
     u.entity = <slip_kiln::kiln::ast::DeclId as slip_kiln::kiln::ast::RawId>::from_raw(e);
     u
 }
@@ -275,9 +274,10 @@ fn part_collisions() {
         // A part of a non-colliding owner, alone: not marked.
         part(21, 10, 2, 3),
     ];
-    assert_eq!(mark_collisions(&mut w), 1);
-    assert_eq!(mark_part_collisions(&mut w), 2);
-    let marked: Vec<bool> = w.iter().map(|u| u.cause == Some(Cause::Collision)).collect();
+    let runs = crate::units::multi_runs(&w);
+    assert_eq!(mark_collisions(&mut w, &runs), 1);
+    assert_eq!(mark_part_collisions(&mut w, &runs), 2);
+    let marked: Vec<bool> = w.iter().map(|u| u.cause() == Some(Cause::Collision)).collect();
     assert_eq!(
         marked,
         vec![true, true, true, true, true, true, false, true, true, true, true, false]
@@ -300,8 +300,9 @@ fn collisions() {
         written(4, 7, KeyKind::Function),
         written(5, 1, KeyKind::Variable),
     ];
-    assert_eq!(mark_collisions(&mut w), 2);
-    let causes: Vec<_> = w.iter().map(|u| u.cause).collect();
+    let runs = crate::units::multi_runs(&w);
+    assert_eq!(mark_collisions(&mut w, &runs), 2);
+    let causes: Vec<_> = w.iter().map(Written::cause).collect();
     let c = Some(Cause::Collision);
     assert_eq!(causes, vec![c, c, None, None, None, None, c, c, None]);
 }
@@ -705,7 +706,7 @@ fn a_unit_without_a_key_is_kept() {
         let crate::keys::KeyRes::Key { id: parent, .. } = w.key(s) else { panic!("S has a key") };
         w.keys.insert(m, crate::keys::KeyRes::None(Some(Cause::Unaccounted("key/test"))));
         let u = crate::units::write(w, m, crate::units::UnitClass::Declared).expect("written");
-        assert_eq!(u.cause, Some(Cause::Unaccounted("key/test")));
+        assert_eq!(u.cause(), Some(Cause::Unaccounted("key/test")));
         assert_eq!(u.kind, KeyKind::Field);
         let want = Key {
             kind: KeyKind::Field,

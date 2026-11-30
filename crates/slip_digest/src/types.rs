@@ -1297,7 +1297,7 @@ mod tests {
                             let _ = &options;
                             written
                                 .into_iter()
-                                .map(|u| (u.key, (u.digest, u.cause)))
+                                .map(|u| (u.key, (u.digest, u.cause())))
                                 .collect::<BTreeMap<_, _>>()
                         };
                         (collect(false), collect(true))

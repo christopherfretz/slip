@@ -1,6 +1,7 @@
 //! Groups, detail and counters (`spec/digest.md` §11, §12).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use slip_model::digests::{
     AltDigests, AltGroupSum, Alternate, Digests, Group, GroupClass, GroupSum, SCHEME, Unit,
@@ -10,6 +11,7 @@ use slip_model::keys::KeyKind;
 use slip_model::{Counter, Digest};
 
 use crate::units::Written;
+use crate::walk::FastMap;
 use crate::{Cause, Detail};
 
 /// What the counters count, after grouping.
@@ -31,28 +33,19 @@ struct Entry {
 
 /// The `digests` section of the written units.
 pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Totals) {
-    let mut by_group: BTreeMap<(GroupClass, Vec<u8>), Vec<Entry>> = BTreeMap::new();
+    // The rule of `ns_refs::alternates` (WP-106 fix round 5, SF-B):
+    // every refusal, the whole-TU ones too (`walk::refuse_k9_tu`,
+    // `walk::refuse_k6_tu`), runs before the alternates, so an
+    // indeterminate unit never has one.
+    #[cfg(debug_assertions)]
     for u in written {
-        // The rule of `ns_refs::alternates` (WP-106 fix round 5, SF-B):
-        // every refusal, the whole-TU ones too (`walk::refuse_k9_tu`,
-        // `walk::refuse_k6_tu`), runs before the alternates, so an
-        // indeterminate unit never has one.
         debug_assert!(
-            u.cause.is_none() || u.alternates.is_empty(),
+            u.cause().is_none() || u.alternates().is_empty(),
             "an indeterminate unit has alternates (cause {:?})",
-            u.cause
+            u.cause()
         );
-        let flags = if u.cause.is_some() { Unit::INDETERMINATE } else { 0 };
-        // The mark (`emitted.rs`, WP-155): part of no digest.
-        let flags = if u.emitted { flags | Unit::EMITTED } else { flags };
-        // An operand unit (§2.4, WP-156 fix round 5): `verify.md` §4
-        // step 3 reads one on one side only against its parent.
-        let flags = if u.kind == KeyKind::Operands { flags | Unit::OPERAND } else { flags };
-        by_group.entry((u.class, u.file.clone())).or_default().push(Entry {
-            unit: Unit { key: u.key, digest: u.digest, flags },
-            alternates: u.alternates.clone(),
-        });
     }
+    let any_alts = written.iter().any(|u| !u.alternates().is_empty());
     let differing: Option<Vec<GroupSum>> = match detail {
         Detail::Differing(sums) => {
             let mut v = sums.to_vec();
@@ -61,12 +54,39 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
         }
         Detail::None | Detail::All | Detail::Groups(_) => None,
     };
+    if !any_alts {
+        return build_plain(written, detail, differing.as_deref());
+    }
+    build_with_alternates(written, detail, differing.as_deref())
+}
+
+fn build_with_alternates(
+    written: &[Written],
+    detail: &Detail<'_>,
+    differing: Option<&[GroupSum]>,
+) -> (Digests, Totals) {
+    let mut by_group: BTreeMap<(GroupClass, &[u8]), Vec<Entry>> = BTreeMap::new();
+    for u in written {
+        let flags = unit_flags(u);
+        let alternates = u.alternates().to_vec();
+        by_group
+            .entry((u.class, u.file.as_ref()))
+            .or_default()
+            .push(Entry { unit: Unit { key: u.key, digest: u.digest, flags }, alternates });
+    }
     let mut totals = Totals::default();
     let mut groups: Vec<Group> = Vec::with_capacity(by_group.len());
     let mut alt_groups: Vec<AltGroupSum> = Vec::new();
     let mut all_alternates: Vec<Alternate> = Vec::new();
     for ((class, file), mut entries) in by_group {
-        entries.sort_by_key(|e| (e.unit.key, e.unit.digest, e.unit.flags));
+        let file = file.to_vec();
+        entries.sort_unstable_by(|a, b| {
+            a.unit
+                .key
+                .cmp(&b.unit.key)
+                .then_with(|| a.unit.digest.cmp(&b.unit.digest))
+                .then_with(|| a.unit.flags.cmp(&b.unit.flags))
+        });
         // Two units of one group with the same key and digest are one
         // unit (§11); it is indeterminate if either is. WP-143 F6: a unit
         // has an alternate only if EVERY declaration that writes it offers it.
@@ -99,8 +119,7 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
             units.push(e.unit);
         }
         let count = units.len() as u64;
-        let indeterminate = units.iter().filter(|u| u.is_indeterminate()).count() as u64;
-        let emitted = units.iter().filter(|u| u.is_emitted()).count() as u64;
+        let (indeterminate, emitted) = count_unit_flags(&units);
         let digest = group_digest(&units);
         let alt_sum = if indeterminate == 0 && !group_alts.is_empty() {
             let alt_units = alt_group_units(&units, &group_alts);
@@ -114,20 +133,14 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
             None
         };
         let mut g = Group { class, file, count, indeterminate, digest, units: None };
-        if keep_units(detail, differing.as_deref(), &g, alt_sum.as_ref()) {
+        if keep_units(detail, differing, &g, alt_sum.as_ref()) {
             g.units = Some(units);
         }
         if let Some(a) = alt_sum {
             alt_groups.push(a);
         }
         all_alternates.extend(group_alts);
-        totals.units += count;
-        if class == GroupClass::Derived {
-            totals.derived += count;
-            totals.derived_emitted += emitted;
-        }
-        totals.indeterminate += indeterminate;
-        totals.groups += 1;
+        record_group_totals(&mut totals, class, count, indeterminate, emitted);
         groups.push(g);
     }
     let tu = tu_digest(&groups);
@@ -140,6 +153,105 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
         Some(AltDigests { tu: tu_alt, groups: alt_groups, alternates: all_alternates })
     };
     (Digests { scheme: SCHEME, tu, groups, alt }, totals)
+}
+
+fn count_unit_flags(units: &[Unit]) -> (u64, u64) {
+    let mut indeterminate = 0u64;
+    let mut emitted = 0u64;
+    for u in units {
+        if u.is_indeterminate() {
+            indeterminate += 1;
+        }
+        if u.is_emitted() {
+            emitted += 1;
+        }
+    }
+    (indeterminate, emitted)
+}
+
+fn record_group_totals(
+    totals: &mut Totals,
+    class: GroupClass,
+    count: u64,
+    indeterminate: u64,
+    emitted: u64,
+) {
+    totals.units += count;
+    if class == GroupClass::Derived {
+        totals.derived += count;
+        totals.derived_emitted += emitted;
+    }
+    totals.indeterminate += indeterminate;
+    totals.groups += 1;
+}
+
+type PtrBuckets = FastMap<(GroupClass, usize), (Arc<[u8]>, Vec<Unit>)>;
+
+#[inline]
+fn unit_flags(u: &Written) -> u64 {
+    let flags = if u.cause().is_some() { Unit::INDETERMINATE } else { 0 };
+    // The mark (`emitted.rs`, WP-155): part of no digest.
+    let flags = if u.emitted { flags | Unit::EMITTED } else { flags };
+    // An operand unit (§2.4, WP-156 fix round 5): `verify.md` §4
+    // step 3 reads one on one side only against its parent.
+    if u.kind == KeyKind::Operands { flags | Unit::OPERAND } else { flags }
+}
+
+/// Fast path of [`build`] when no unit carries alternates (every plain
+/// `slip parse` walk; WP-210): buckets directly into `Vec<Unit>` keyed by
+/// interned `(class, file_ptr)` to avoid per-unit `BTreeMap` path
+/// comparisons and `Entry` allocations, then merges by `(class, file)`.
+fn build_plain(
+    written: &[Written],
+    detail: &Detail<'_>,
+    differing: Option<&[GroupSum]>,
+) -> (Digests, Totals) {
+    let mut by_ptr: PtrBuckets = FastMap::default();
+    for u in written {
+        let key = (u.class, u.file.as_ptr() as usize);
+        let entry = by_ptr.entry(key).or_insert_with(|| (Arc::clone(&u.file), Vec::new()));
+        entry.1.push(Unit { key: u.key, digest: u.digest, flags: unit_flags(u) });
+    }
+    let mut by_group: BTreeMap<(GroupClass, Vec<u8>), Vec<Unit>> = BTreeMap::new();
+    for ((class, _), (file, units)) in by_ptr {
+        match by_group.entry((class, file.to_vec())) {
+            std::collections::btree_map::Entry::Vacant(v) => {
+                v.insert(units);
+            }
+            std::collections::btree_map::Entry::Occupied(mut o) => {
+                o.get_mut().extend(units);
+            }
+        }
+    }
+    let mut totals = Totals::default();
+    let mut groups: Vec<Group> = Vec::with_capacity(by_group.len());
+    for ((class, file), mut units) in by_group {
+        units.sort_unstable_by(|a, b| {
+            a.key
+                .cmp(&b.key)
+                .then_with(|| a.digest.cmp(&b.digest))
+                .then_with(|| a.flags.cmp(&b.flags))
+        });
+        units.dedup_by(|b, a| {
+            if a.key == b.key && a.digest == b.digest {
+                a.flags |= b.flags;
+                true
+            } else {
+                false
+            }
+        });
+        let count = units.len() as u64;
+        let (indeterminate, emitted) = count_unit_flags(&units);
+        let digest = group_digest(&units);
+        let mut g = Group { class, file, count, indeterminate, digest, units: None };
+        if keep_units(detail, differing, &g, None) {
+            g.units = Some(units);
+        }
+        record_group_totals(&mut totals, class, count, indeterminate, emitted);
+        groups.push(g);
+    }
+    let tu = tu_digest(&groups);
+    (Digests { scheme: SCHEME, tu, groups, alt: None }, totals)
 }
 
 fn keep_units(

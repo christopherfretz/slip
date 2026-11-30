@@ -83,7 +83,7 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                     // parent's kind.
                     let kind = u.operands.unwrap_or(u.kind);
                     let mut name = n.unit(u.read.unwrap_or(e), e, kind);
-                    if let Some(i) = u.default_argument {
+                    if let Some(i) = u.default_argument() {
                         name.push_str("::<default_argument ");
                         name.push_str(&i.to_string());
                         name.push('>');
@@ -98,14 +98,14 @@ pub(crate) fn names(w: &Walk<'_>, written: &[Written]) -> Vec<(Digest, String)> 
                         } else {
                             "dependency's"
                         };
-                        name = match &u.denotes {
+                        name = match u.denotes() {
                             Some(d) => format!("{d} (the {part} part of {name})"),
                             None => format!("{name} (the {part} part)"),
                         };
                     }
                     // The part a using-directive names (WP-141).
                     crate::ns_refs::part_name(w, u, &mut name);
-                    if let Some(r) = u.resolved {
+                    if let Some(r) = u.resolved() {
                         name.push_str("::<");
                         name.push_str(r.property.word());
                         if let Some(i) = r.disc {

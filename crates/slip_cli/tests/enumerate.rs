@@ -2276,7 +2276,7 @@ fn wp172_followup_f3_f4_f5_silent_amendments_end_to_end() {
              int q() { return 2; }\n\
              struct C { int m() { return 3; } struct Inner { int n() { return 4; } }; };\n\
              enum E { V = 1 };\n\
-             namespace inner { int z() { return 5; } }\n\
+             namespace inner { int z() { return 5; } namespace deep { int d() { return 6; } } }\n\
            }\n\
          }\n",
     );
@@ -2290,7 +2290,7 @@ fn wp172_followup_f3_f4_f5_silent_amendments_end_to_end() {
              int q() { return 2; }\n\
              struct C { int m() { return 3; } struct Inner { int n() { return 4; } }; };\n\
              enum E { V = 1 };\n\
-             namespace inner { int z() { return 5; } }\n\
+             namespace inner { int z() { return 5; } namespace deep { int d() { return 6; } } }\n\
            }\n\
          }\n",
     );
@@ -2315,8 +2315,18 @@ fn wp172_followup_f3_f4_f5_silent_amendments_end_to_end() {
             "acme::newlib",
         ),
         (
+            "f3_depth2",
+            "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner::deep::d()\n",
+            "acme::newlib",
+        ),
+        (
             "f4",
             "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner\n",
+            "acme::newlib",
+        ),
+        (
+            "f4_depth2",
+            "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner::deep\n",
             "acme::newlib",
         ),
         (

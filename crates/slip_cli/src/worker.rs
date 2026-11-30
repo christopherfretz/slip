@@ -370,8 +370,14 @@ fn map_shard_with_reach_net(
     parse.lookups = negatives;
     // Every digested parse records the written-reference table: the
     // digest's ledger of written names reads it (`spec/digest.md` §2.4,
-    // WP-156 fix round 3, L0).
-    parse.written = true;
+    // WP-156 fix round 3, L0). Plain `slip parse` never reads
+    // `decl_extents` (WP-210); transform map jobs, and the reach net
+    // (`ensure_reach_net_written`), enable full `written` (both tables).
+    if transform.is_some() {
+        parse.written = true;
+    } else {
+        parse.written_refs = true;
+    }
     ensure_reach_net_written(&mut parse, options.reach_net);
     // An owned walk classifies files under per-file ownership, which reads
     // the inclusion rows of the preprocessing record (`spec/verify.md`

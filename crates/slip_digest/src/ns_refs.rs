@@ -1141,8 +1141,8 @@ pub(crate) fn notes(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Vec<
     for u in written {
         let Some(d) = u.entity else { continue };
         if u.view.is_some()
-            || u.resolved.is_some()
-            || u.default_argument.is_some()
+            || u.resolved().is_some()
+            || u.default_argument().is_some()
             || u.operands.is_some()
         {
             continue;
@@ -1217,11 +1217,11 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
     }
     let ast = w.ast;
     for u in written.iter_mut() {
-        if u.cause.is_some()
+        if u.cause().is_some()
             || u.class == GroupClass::Derived
             || u.view.is_some()
-            || u.resolved.is_some()
-            || u.default_argument.is_some()
+            || u.resolved().is_some()
+            || u.default_argument().is_some()
         {
             continue;
         }
@@ -1298,11 +1298,14 @@ pub(crate) fn alternates(w: &mut Walk<'_>, written: &mut [crate::units::Written]
                 u.key
             };
             if (alt_key, hashed.digest) != (u.key, u.digest) {
-                u.alternates.push((alt_key, hashed.digest));
+                u.alternates_mut().push((alt_key, hashed.digest));
             }
         }
-        u.alternates.sort_unstable();
-        u.alternates.dedup();
+        if !u.alternates().is_empty() {
+            let alts = u.alternates_mut();
+            alts.sort_unstable();
+            alts.dedup();
+        }
     }
 }
 
@@ -1323,7 +1326,7 @@ pub(crate) fn openings(
     let mut out = Vec::new();
     for u in written {
         let Some(d) = u.entity else { continue };
-        if u.view.is_some() || u.resolved.is_some() || u.default_argument.is_some() {
+        if u.view.is_some() || u.resolved().is_some() || u.default_argument().is_some() {
             continue;
         }
         let kind = ast.decls.get(d).kind();
@@ -1378,7 +1381,7 @@ pub(crate) fn surplus(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Ve
     let mut counts: BTreeMap<u64, u64> = BTreeMap::new();
     for u in written {
         let Some(d) = u.entity else { continue };
-        if u.view.is_some() || u.resolved.is_some() || u.default_argument.is_some() {
+        if u.view.is_some() || u.resolved().is_some() || u.default_argument().is_some() {
             continue;
         }
         let kind = ast.decls.get(d).kind();

@@ -52,7 +52,6 @@ CallConv/SysV
 CaptureKind/VlaBound
 CastKind/AddressSpaceConversion
 CastKind/ToUnion
-ColdDeclData/alignment
 ColdDeclData/conversion_spec_target
 ColdDeclData/decl_qualifier
 ColdDeclData/deprecation

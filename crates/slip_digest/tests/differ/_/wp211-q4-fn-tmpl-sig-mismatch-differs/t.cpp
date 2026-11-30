@@ -1,7 +1,8 @@
 // std: c++20
 #include "side.h"
-// WP-211 (Q4 meaning change, scratch/k1.cpp): N::peek takes `const T &`, friend takes `T *`;
-// unqualified declares a new hidden friend while qualified fails to match at instantiation.
+// WP-211 (fail-closed pin, Q4 signature mismatch): N::peek takes `const T &`, friend
+// takes `T *`; clang++-19 gives both sides one meaning inside the class template
+// (declaring an undeclared friend N::peek(T *)), while Slip fails closed so the pair differs.
 namespace N {
 template<class T> int peek(const T &);
 template<class V> struct S {
