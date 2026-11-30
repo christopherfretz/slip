@@ -632,10 +632,7 @@ fn edts_section_3_reader_guards_every_field() {
     editset_broken(|x| x.pins[0].pins = vec![d(1), d(1)], "sections.pins[0].pins[1]");
 
     // 6. SF6: pin key not in `EditSet.subjects` is refused (validate, JSON, binary).
-    let m = editset_broken(
-        |x| x.pins[0].pins = vec![d(1), d(0x99)],
-        "sections.pins[0].pins[1]",
-    );
+    let m = editset_broken(|x| x.pins[0].pins = vec![d(1), d(0x99)], "sections.pins[0].pins[1]");
     assert!(m.contains("not a subject"), "{m}");
     let mut enc = Encoder::new();
     enc.count(1).uv(0).uv(0).uv(10).uv(20).count(1).digest(&d(0x99));

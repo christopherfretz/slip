@@ -471,7 +471,11 @@ fn move_owned_macro_block_name_votes() {
         None,
     )
     .unwrap();
-    assert!(res_p05.passed, "p05 must fail closed on bb5542b31 without special-casing: {}", res_p05.summary());
+    assert!(
+        res_p05.passed,
+        "p05 must fail closed on bb5542b31 without special-casing: {}",
+        res_p05.summary()
+    );
 
     let res_p05b = run_inline_case(
         "p05b-owned-begin-stayer-block",
@@ -818,7 +822,9 @@ fn assert_post_compiles_cxx20(tag: &str, post_files: &BTreeMap<String, Vec<u8>>)
     let root = tree.root();
     let inc = format!("-I{}", root.display());
     for rel in post_files.keys() {
-        if !rel.ends_with(".cpp") || rel.starts_with("dep/") {
+        if !std::path::Path::new(rel).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("cpp"))
+            || rel.starts_with("dep/")
+        {
             continue;
         }
         let status = std::process::Command::new("clang++-19")
@@ -860,7 +866,10 @@ fn fr1_w1_p08_header_under_two_views_refuses_include_split_and_cures() {
     assert!(r1.passed, "{}", r1.summary());
     assert_eq!(r1.actual_post["x.h"], x_h.as_bytes());
     let set = r1.edit_set.as_ref().unwrap();
-    assert_eq!(set.refusals.iter().find(|r| r.cause == Cause::SiteRefused).unwrap().reason, Reason::IncludeSplit);
+    assert_eq!(
+        set.refusals.iter().find(|r| r.cause == Cause::SiteRefused).unwrap().reason,
+        Reason::IncludeSplit
+    );
     assert_eq!(set.pins.len(), 1);
     assert_eq!(set.pins[0].pins.len(), 1);
 
@@ -951,7 +960,10 @@ fn fr1_w3_p09c_and_variants_unrecorded_split_root_never_skips_silently() {
     .unwrap();
     assert!(r1.passed, "{}", r1.summary());
     let set = r1.edit_set.as_ref().unwrap();
-    assert_eq!(set.refusals.iter().find(|r| r.cause == Cause::SiteRefused).unwrap().reason, Reason::IncludeSplit);
+    assert_eq!(
+        set.refusals.iter().find(|r| r.cause == Cause::SiteRefused).unwrap().reason,
+        Reason::IncludeSplit
+    );
 
     // Round 2: pinning `legacy::sub::m()` cures `p09c` cleanly!
     let r2 = run_inline_case(
@@ -1001,6 +1013,7 @@ fn fr1_w3_p09c_and_variants_unrecorded_split_root_never_skips_silently() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "p04b plus adversarial grammar/piece variants B1-B7")]
 fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
     let multi_rule = MigrateRule::parse("legacy", "acme::v2").unwrap();
 
@@ -1021,10 +1034,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_p04b)],
         &[],
         "refused",
-        &[
-            "refuse(nested_opening) a.cpp:1:1 pin none",
-            "refuse(nested_opening) a.cpp:4:1 pin none",
-        ],
+        &["refuse(nested_opening) a.cpp:1:1 pin none", "refuse(nested_opening) a.cpp:4:1 pin none"],
         None,
     )
     .unwrap();
@@ -1090,10 +1100,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_b2)],
         &[],
         "refused",
-        &[
-            "refuse(nested_opening) a.cpp:1:1 pin none",
-            "refuse(nested_opening) a.cpp:4:1 pin none",
-        ],
+        &["refuse(nested_opening) a.cpp:1:1 pin none", "refuse(nested_opening) a.cpp:4:1 pin none"],
         None,
     )
     .unwrap();
@@ -1113,10 +1120,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_b3)],
         &[],
         "refused",
-        &[
-            "refuse(nested_opening) a.cpp:3:1 pin none",
-            "refuse(nested_opening) a.cpp:6:1 pin none",
-        ],
+        &["refuse(nested_opening) a.cpp:3:1 pin none", "refuse(nested_opening) a.cpp:6:1 pin none"],
         None,
     )
     .unwrap();
@@ -1185,7 +1189,10 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         multi_rule,
         "",
         &[("a.cpp", "namespace /* [[deprecated]] */ legacy {\ninline int f() { return 1; }\n}\n")],
-        &[("a.cpp", "namespace /* [[deprecated]] */ acme::v2 {\ninline int f() { return 1; }\n}\n")],
+        &[(
+            "a.cpp",
+            "namespace /* [[deprecated]] */ acme::v2 {\ninline int f() { return 1; }\n}\n",
+        )],
         "verified",
         &[],
         None,
@@ -1196,6 +1203,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "p18, p11c, p20c, p06b plus Class C variants C1-C2")]
 fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge() {
     let dep_n = "#pragma once\n#define NSNAME legacy\n";
 
@@ -1304,19 +1312,20 @@ fn fr1_w4_p18_p11c_p20c_p06b_and_variants_empty_local_movers_keep_and_converge()
     assert!(r_p20c.passed, "{}", r_p20c.summary());
 
     // `p06b`: read-only `#define NSNAME legacy` without macro braces (kills mutant M10!).
-    let a_p06b = "#include \"dep/n.h\"\nnamespace NSNAME {\ninline int m() { return 1; }\n}\n";
-    let r_p06b = run_inline_case(
+    let src_readonly_define =
+        "#include \"dep/n.h\"\nnamespace NSNAME {\ninline int m() { return 1; }\n}\n";
+    let res_readonly_define = run_inline_case(
         "p06b-readonly-define-name",
         rule(),
         "",
-        &[("dep/n.h", dep_n), ("a.cpp", a_p06b)],
+        &[("dep/n.h", dep_n), ("a.cpp", src_readonly_define)],
         &[],
         "refused",
         &["refuse(macro_body) a.cpp:2:11 pin legacy::m()"],
         None,
     )
     .unwrap();
-    assert!(r_p06b.passed, "{}", r_p06b.summary());
+    assert!(res_readonly_define.passed, "{}", res_readonly_define.summary());
 
     // Variant C1: Tier-1 `crossing` (`#define NS_SUB(N) namespace N::sub`, `NS_SUB(legacy) {`)
     // with skipped group converges on round 2 when `m()` is pinned!
@@ -1434,8 +1443,7 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
     // 2. Read-only `#define NSNAME legacy` with file `{` and mover only inside nested
     //    `namespace sub`: exercises `collect_block_movers` directly (kills reviewer mutant M12!).
     let dep_n = "#pragma once\n#define NSNAME legacy\n";
-    let a_nested =
-        "#include \"dep/n.h\"\nnamespace NSNAME {\nnamespace sub {\ninline int m() { return 1; }\n}\n}\n";
+    let a_nested = "#include \"dep/n.h\"\nnamespace NSNAME {\nnamespace sub {\ninline int m() { return 1; }\n}\n}\n";
     let res_nested = run_inline_case(
         "p19-readonly-nested-mover-pin",
         rule(),
@@ -1451,4 +1459,33 @@ fn fr1_sf2_p19_refused_block_pins_nested_namespace_movers() {
     let set_nested = res_nested.edit_set.as_ref().unwrap();
     assert_eq!(set_nested.pins.len(), 1);
     assert_eq!(set_nested.pins[0].pins.len(), 1);
+}
+
+#[test]
+fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
+    // Kills reviewer mutant M11 ("rename keyed on local mover_keys instead of basis"):
+    // `a.h` has a mover only under `-DCFG` and no local movers without `-DCFG`.
+    // Both observers MUST follow the basis disposition (`AllMovers` -> `replace`),
+    // never contesting the header with a local `keep` vote!
+    let a_h =
+        "#pragma once\nnamespace legacy {\n#ifdef CFG\ninline int m() { return 1; }\n#endif\n}\n";
+    let post_h =
+        "#pragma once\nnamespace acme {\n#ifdef CFG\ninline int m() { return 1; }\n#endif\n}\n";
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DCFG"]), ("a.cpp", &[])];
+    let res = run_inline_case(
+        "m11-two-configs-agree",
+        rule(),
+        "",
+        &[("a.h", a_h), ("a.cpp", "#include \"a.h\"\nint use() { return 0; }\n")],
+        &[("a.h", post_h)],
+        "verified",
+        &[],
+        Some(obs),
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    assert_eq!(set.edits.len(), 1);
+    assert_eq!(set.edits[0].observers, 2);
+    assert_post_compiles_cxx20("m11-cxx20", &res.actual_post);
 }

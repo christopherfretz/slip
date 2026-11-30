@@ -1449,20 +1449,6 @@ impl Builder {
         // Pin sets (EDTS section 3, WP-193): per-site join over refusing
         // observers, with empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3).
         let mut pin_map: BTreeMap<PinSite, BTreeSet<Digest>> = BTreeMap::new();
-        let merge_pins = |map: &mut BTreeMap<PinSite, BTreeSet<Digest>>, site: PinSite, ps: &[Digest]| {
-            match map.entry(site) {
-                std::collections::btree_map::Entry::Vacant(e) => {
-                    e.insert(ps.iter().copied().collect());
-                }
-                std::collections::btree_map::Entry::Occupied(mut e) => {
-                    if ps.is_empty() || e.get().is_empty() {
-                        e.get_mut().clear();
-                    } else {
-                        e.get_mut().extend(ps.iter().copied());
-                    }
-                }
-            }
-        };
         for r in &site_refusals {
             if let Some(ps) = &r.pins {
                 let site =
@@ -1511,6 +1497,21 @@ impl Builder {
                 refusals: insert_refusals,
             },
             pins,
+        }
+    }
+}
+
+fn merge_pins(map: &mut BTreeMap<PinSite, BTreeSet<Digest>>, site: PinSite, ps: &[Digest]) {
+    match map.entry(site) {
+        std::collections::btree_map::Entry::Vacant(e) => {
+            e.insert(ps.iter().copied().collect());
+        }
+        std::collections::btree_map::Entry::Occupied(mut e) => {
+            if ps.is_empty() || e.get().is_empty() {
+                e.get_mut().clear();
+            } else {
+                e.get_mut().extend(ps.iter().copied());
+            }
         }
     }
 }

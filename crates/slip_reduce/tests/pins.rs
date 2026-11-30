@@ -348,8 +348,8 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
     )
     .unwrap();
     let dir_rev = common::scratch("pins_absorb_rev");
-    let rev = reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s2, s1]), &Options::new(dir_rev))
-        .unwrap();
+    let rev =
+        reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s2, s1]), &Options::new(dir_rev)).unwrap();
 
     let expected = vec![
         PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
@@ -369,6 +369,10 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "tests both unselected-only and mixed selected/unselected cases"
+)]
 fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
     // SF3: a refusal whose subjects are all unselected (`Role::Candidate` not linked
     // to any `Seed`) is dropped by `outcome.rs`, and its pin entry MUST NOT appear in
@@ -437,8 +441,9 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
     );
 
     let dir1 = common::scratch("pins_unselected_only");
-    let res1 = reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s_only_unsel]), &Options::new(dir1))
-        .unwrap();
+    let res1 =
+        reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s_only_unsel]), &Options::new(dir1))
+            .unwrap();
     assert_eq!(res1.edits.state, SetState::Accepted);
     assert!(res1.edits.refusals.is_empty());
     assert!(res1.edits.insertions.refusals.is_empty());
@@ -461,10 +466,7 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
         ],
         Vec::new(),
         Some(vec![
-            PinEntry {
-                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
-                pins: vec![k_sel],
-            },
+            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k_sel] },
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
                 pins: vec![k_unsel],

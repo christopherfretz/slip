@@ -528,7 +528,14 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // `namespace [[attr]] a::b` are ill-formed in C++; refuse with a named
             // reason and `pin none`.
             if new_tail.len() > 1
-                && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, open_offset)
+                && opening_forbids_multi_component_tail(
+                    ast,
+                    sm,
+                    d,
+                    ext.body,
+                    open_file,
+                    open_offset,
+                )
             {
                 let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                     opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);

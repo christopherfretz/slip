@@ -16,9 +16,8 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, consulted, digests, edits,
     existing_use, facts, found, insertions, names, negatives, open, owned_lists, ownership,
-    ownership_pending, pins,
-    read_container, rebuilt_use, relaxed, render_container, seal, spellings, token_use, verdict,
-    watched,
+    ownership_pending, pins, read_container, rebuilt_use, relaxed, render_container, seal,
+    spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;

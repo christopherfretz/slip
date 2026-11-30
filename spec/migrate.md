@@ -796,16 +796,19 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line
   order does not affect the basis digest.
 
-## 8. Refusal pin sets (shard section 44 and EDTS section 3)
+## 8. Refusal pin sets (shard section 45 and EDTS section 3)
 
 Every `refuse` claim written by a namespace migration carries a **pin set**:
 the set of unit keys whose staying would cure the refusal, or the empty list
-(`pin none`, `09` §11.3). Neither shard section 32 (`edits`) nor EDTS sections
-1–2 change payload; pin sets are carried in companion critical sections:
+(`pin none`, `09` §11.3, meaning incurable). Neither shard section 32 (`edits`)
+nor EDTS sections 1–2 change payload; pin sets are carried in companion
+critical sections:
 
-- **Shard section 44** (`pins`, `spec/model.md` §8): phase `map`, status `ok`,
-  present only with `edits` (32) when `failure` is absent, and omitted when
-  empty.
+- **Shard section 45** (`pins`, `spec/model.md` §8; moved from 44 after WP-180
+  fix round 4 took 44 for `ownership_pending`): phase `map`, status `ok`,
+  present only with `edits` (32) when `failure` is absent, required whenever
+  section 41 (`consulted`) is present and `edits` carries any `Refuse` claim,
+  and omitted when empty.
 - **Edit-set section EDTS 3** (`pins`, `spec/edits.md` §6): optional critical
   section, omitted when empty so edit sets without pin sets keep their exact
   bytes and content ids.
@@ -817,7 +820,7 @@ Both sections carry the same canonical payload:
 ```
 Pins     := list<PinEntry>        non-empty; strictly ascending by `site`
 PinEntry := site: PinSite
-            pins: list<KeyId>     strictly ascending (may be empty = `pin none`)
+            pins: list<KeyId>     strictly ascending (empty = `pin none`, incurable)
 PinSite  := tag = 0, place: Place           range site (edits.claims / set.refusals)
           | tag = 1, site:  InsertSite      insertion site (insertions.claims / insertions.refusals)
 ```
@@ -844,7 +847,7 @@ In JSON (`sections.pins`):
 
 Checked in order:
 
-**Shard section 44 (`pins`)**
+**Shard section 45 (`pins`)**
 
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
@@ -855,7 +858,9 @@ Checked in order:
 | 5 | each `entry.site` is within `edits.files` (`Place`: `lo <= hi <= size`; `InsertSite`: `at <= size`) | `site` tag byte | `sections.pins[i].site` |
 | 6 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
 | 7 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
-| 8 | bijection with `edits`: every `entry.site` has a `Refuse` claim in `edits.claims` or `edits.insertions`, and every such `Refuse` claim has a pin entry | `site` tag byte, else payload start | `sections.pins[i].site`, else `sections.pins` |
+| 8 | every key in `entry.pins` is a subject of `edits.subjects` | offending digest | `sections.pins[i].pins[j]` |
+| 9 | bijection with `edits`: every `entry.site` has a `Refuse` claim in `edits.claims` or `edits.insertions`, and every such `Refuse` claim has a pin entry | `site` tag byte, else payload start | `sections.pins[i].site`, else `sections.pins` |
+| 10 | when section 41 (`consulted`) is present and `edits` (`failure` absent) has any `Refuse` claim in `edits.claims` or `edits.insertions`, section 45 (`pins`) MUST be present | first byte of `edits` payload | `sections.pins` |
 
 **Edit-set section EDTS 3 (`pins`)**
 
@@ -865,17 +870,31 @@ Checked in order:
 | 2 | each `entry.site` is within `set.files` | `site` tag byte | `sections.pins[i].site` |
 | 3 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
 | 4 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
-| 5 | every `entry.site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | `site` tag byte | `sections.pins[i].site` |
+| 5 | every key in `entry.pins` is a subject of `set.subjects` | offending digest | `sections.pins[i].pins[j]` |
+| 6 | every `entry.site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | `site` tag byte | `sections.pins[i].site` |
 
-### 8.3 Union in reduce
+### 8.3 Join in reduce
 
-When `slip_reduce::reduce` reads map shards carrying section 44 (`pins`), it
+When `slip_reduce::reduce` reads map shards carrying section 45 (`pins`), it
 attaches each shard's pin set for a `Refuse` claim to that claim's site key
 (in both range and insertion streams). Joining `Refuse` claims over observers
-unions their pin sets per site (`Some(a) ∪ Some(b)`), preserving `Some([])`
-(`pin none`) separately from `None` (no pin set). A refusal dropped because
-its subject was unselected is not emitted into EDTS 3. When no surviving
-refusal carries a pin set, EDTS 3 is omitted.
+combines their pin sets per site as a commutative, associative join:
+
+- An empty pin set (`Some([])`, `pin none`) means **incurable** and **absorbs**
+  in the join: `Some([]) ⊕ Some(x) = Some([])` and `Some(x) ⊕ Some([]) = Some([])`.
+  Block-level and block-name refusals never emit an empty pin set (when an
+  observer sees no local movers at an uneditable block name, it writes `keep`,
+  §9); empty pin sets are reserved for genuinely incurable refusals (such as
+  `nested_opening`, `operator_unknown`, or R5).
+- Two non-empty pin sets union: `Some(a) ⊕ Some(b) = Some(a ∪ b)`.
+- `Some([])` (`pin none`) remains distinct from `None` (absent pin set, e.g.
+  from a non-migration shard): `Some(x) ⊕ None = Some(x)`, `None ⊕ None = None`.
+  While `09` §11.2's text output renders both absent and empty pin sets as
+  `pin none`, `--format json` and `EDTS` JSON (`sections.pins`) keep the two
+  distinct (an absent pin set omits the entry/section; an empty pin set writes
+  `"pins": []`).
+- A refusal dropped because its subject was unselected is not emitted into
+  EDTS 3. When no surviving refusal carries a pin set, EDTS 3 is omitted.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 
@@ -886,10 +905,28 @@ Under a folded `BasisRoot` (`§5`), `slip_refactor::relocate::blocks::plan_block
 for every unit in the opening's subtree — recording every positive and negative
 lookup into shard section 41 (`consulted`):
 
+- **Unrecorded / cross-file openings (`09` §5.3)**: an owned opening under
+  `rule.from` with no basis decision (including an opening whose braces span
+  `#include` files) is never skipped silently. If its subtree holds movers, it
+  emits `refuse(include_split)` (`Reason::IncludeSplit = 24`) at the opening's
+  anchor pinning those movers; if no movers remain, it writes `keep` at the
+  name token if editable.
+- **Basis block-level refusals (`decision.refusals`)**: when `needs_rename` is
+  true (`AllMovers` or `Mixed`), every block-level refusal recorded by the fold
+  (`lo == open_offset`) is emitted as `refuse(include_split)` or
+  `refuse(macro_body)` at the opening's anchor with its basis pins (every pin
+  registered in `edits.subjects`).
+- **Multi-component `--to` openings (`Reason::NestedOpening = 25`)**: when the
+  replaced tail has more than one component (`--to acme::v2`) and `needs_rename`
+  is true, `inline` openings and openings carrying written attributes (`[[...]]`,
+  empty `[[]]`, GNU `__attribute__`, or macro-expanded attributes in the opening
+  header; excluding out-of-header `#pragma` attributes) are refused with
+  `Reason::NestedOpening` and `pin none` at the opening's anchor. Valid
+  multi-component replacements are built as structured pieces (`Piece::Identifier`
+  interleaved with `Piece::Literal("::")`), never string-joined code.
 - **M1 (`BlockDisposition::AllMovers`)**: emits `replace` at the root opening's
-  name token (`ext.name`) with `Piece::Identifier { text: rule.to[0], key: None }`
-  (or `Piece::Literal` for multi-component destinations) and `subjects` equal
-  to the sorted mover keys in the opening's subtree (never naming any stayer).
+  name token (`ext.name`) with structured name pieces and `subjects` equal to
+  the sorted mover keys in the opening's subtree (never naming any stayer).
   Both `namespace legacy {` and nested-form `namespace legacy::a::b {` share
   `open_offset` on their root component (`kiln/spec/ast.md` §19.4); nested
   openings inside a renamed block (`path_with_anon != rule.from`) receive no
@@ -905,20 +942,30 @@ lookup into shard section 41 (`consulted`):
   using-directives, namespace aliases, unnamed namespaces, and `extern "C"`
   linkage specifications inside a renamed opening move with it as bytes.
 - **Refusals of a block name (`09` §9.1–§9.3, §11.2)**:
-  - An owned macro body (`#define BEGIN_NS namespace legacy {` in an owned
-    file) votes (`replace` when `AllMovers`/`Mixed`, `keep` when `AllStayers`)
-    at the macro body's `legacy` token (`09` §9.3 row 1).
-  - A read-only macro body (`MacroBody`) or a macro argument / crossing token
-    (`Crossing`) on a block that needs rename refuses with `Reason::MacroBody`
-    or `Reason::Crossing`, anchored at the outermost macro invocation in the
-    expanding file (`09` §11.2), with pin set equal to every mover unit in the
-    opening (strictly excluding stayers).
+  - An owned macro body (`#define NSNAME legacy` in an owned file) votes
+    (`replace` when `AllMovers`/`Mixed`, `keep` when `AllStayers`) at the macro
+    body's `legacy` token with `tiers::T2` (`spec/edits.md` §4.7, `09` §9.3 row 1).
+  - A read-only macro body (`MacroBody`), a macro argument / crossing token
+    (`Crossing`), or any other uneditable name token on a block that needs
+    rename checks the observer's local `mover_keys`: when non-empty, it refuses
+    with `Reason::MacroBody` / `Reason::Crossing` (etc.), anchored at the
+    outermost macro invocation in the expanding file (`09` §11.2), pinning
+    `mover_keys` (strictly excluding stayers); when local `mover_keys` is empty,
+    it writes `keep` instead so no empty-pin block refusal is emitted and
+    multi-round `--pin` converges.
 
 ### 9.1 Counters (`m4.m1a.*`)
 
-Map shards emitted by M4-M1a record deterministic counters:
-`m4.m1a.openings`, `m4.m1a.renamed`, `m4.m1a.kept`, `m4.m1a.macro_votes`, and
-`m4.m1a.refused`.
+Map shards emitted by M4-M1a record five deterministic counters (registered
+here per `spec/model.md` §8):
+
+| Counter | Definition |
+|---|---|
+| `m4.m1a.openings` | Owned root namespace openings (`path_with_anon == rule.from`) inspected by `plan_blocks` in this observer |
+| `m4.m1a.renamed` | Tier-0 `replace` claims emitted for root namespace openings |
+| `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, and empty-local-mover uneditable block names) |
+| `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
+| `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals, unrecorded `include_split`, `nested_opening`, and read-only/crossing block-name refusals) |
 
 ## Tests
 
@@ -928,21 +975,23 @@ Map shards emitted by M4-M1a record deterministic counters:
   basis parts, `Policy::parse`, `BasisLookup`, and unlisted section ids `35..=39`.
 - `crates/slip_model/tests/pins.rs` — binary/JSON round trips, byte
   preservation when absent, and a reader-guard row for every field of shard
-  section 44 (`pins`) and edit-set section EDTS 3 (`pins`).
+  section 45 (`pins`) and edit-set section EDTS 3 (`pins`), including subject
+  membership and missing-section-45 enforcement when section 41 is present.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
   chains, pluggable `FoldRule` extensibility, `basis_stale` checks,
   consulted-entry negative-lookup remapping, and the 2,400-shard / 3,000-blob
   cost-guide benchmark plus lazy per-file part loading verification.
-- `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set union in
-  `reduce`, `pin none` preservation, unselected-subject dropping, and EDTS 3
-  omission when absent.
+- `crates/slip_reduce/tests/pins.rs` — multi-observer pin-set join in
+  `reduce`, absorbing `pin none` in both observer orders, absent vs empty
+  distinction, unselected-subject refusal/pin dropping, and EDTS 3 omission.
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
 - `crates/slip_refactor/tests/relocate_blocks.rs` — M4-M1a block disposition
-  and rename tests, owned vs read-only macro body votes/refusals, crossing
-  refusals, two-observer identical claims, consulted negative-lookup remapping,
-  and the in-process migration case driver (`tests/common/migrate_driver.rs`).
+  and rename tests, W1–W4 and SF2 probes plus adversarial variants, owned vs
+  read-only macro body votes/refusals, crossing refusals, two-observer identical
+  claims, consulted negative-lookup remapping, and the in-process migration case
+  driver (`tests/common/migrate_driver.rs`).
 
 ## Open questions
 

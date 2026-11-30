@@ -516,6 +516,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | file_recoded = 6 | not_plain = 7 | mixed_set = 8 | mixed_instances = 9
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
+        | include_split = 24 | nested_opening = 25
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -545,9 +546,14 @@ whose pre-image rows all bind a subject, at least one of which has no
 witness in a matched unit, so the rename leaves it `unresolved` rather
 than editing it. Unlike every other non-`none` reason, `outcome_only` is
 allowed only on a claim of stance `unresolved` and is refused on
-`refuse` (and in `EditSet` refusals). Both were added without a change
-of shard format version, as `instantiated`, `rebuilt` and
-`captured_at_instance` were.
+`refuse` (and in `EditSet` refusals). `include_split` = 24 (WP-193): a
+namespace block or included header split across `#include` boundaries or
+read under disagreeing views (`09-namespace-migration.md` §5.3).
+`nested_opening` = 25 (WP-193): a multi-component `--to` tail cannot be
+written onto an `inline` or attributed namespace opening (`inline
+namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++). All
+were added without a change of shard format version, as `instantiated`,
+`rebuilt` and `captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
@@ -585,8 +591,9 @@ in that key are one claim (§4.3). A `replace` claim is an **edit**, and
 its identity is `(file path, lo, hi, pieces)`, with the file of a copy
 piece taken as its path: this is the edit of `api.md` §7.6.
 
-- A `replace` claim has `lo < hi`, tiers 0 and 1 only, and is in an
-  owned file. Its `pieces` may be empty.
+- A `replace` claim has `lo < hi`, tiers 0, 1 and 2 only (tier 2 for
+  owned macro-body votes per `09-namespace-migration.md` §9.2–§9.3), and
+  is in an owned file. Its `pieces` may be empty.
 - **Insertion claims** (WP-174; `docs/design/09-namespace-migration.md`
   §5.4) insert text at a file byte offset (`lo = hi = at`) without
   replacing bytes, at tier 0 in an owned file. They are carried in
@@ -629,8 +636,9 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   and the bound token, nor strictly contain `at`. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
-- `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
-  is a token's file range (§2.3).
+- `keep` claims have tiers 0, 1 and 2 only (tier 2 for owned macro-body
+  votes per `09` §9.2–§9.3); `unresolved` claims have tiers 0 and 1 only;
+  their range is a token's file range (§2.3).
 - A `refuse` claim's range is where a person must look: for `macro_body`
   the token's bytes in the macro definition; for `not_owned`,
   `rebuilt` and `not_plain` the range Kiln gave for the name (§2.2), in whatever file
@@ -804,7 +812,7 @@ the job.
 | `pieces` empty unless `replace`; no empty literal or spelled text; an identifier piece's `text` one plain identifier; a dependent piece's `text` and `was` plain identifiers with `text != was`; no two literals adjacent; a copy's place is within its file and not empty | that piece's first byte, or the `pieces` field | `sections.edits.claims[i].pieces[j]` |
 | `reason` is `none` for `replace` and `keep`; `none` or `outcome_only` for `unresolved`; not `none` and not `outcome_only` for `refuse` | the `reason` field | `sections.edits.claims[i].reason` |
 | `subjects` and `notes` strictly ascending | the field | `sections.edits.claims[i].subjects`, `sections.edits.claims[i].notes` |
-| `tiers` not 0, bits above 4 are 0, bits 2 to 4 only for `refuse`; `macro` absent if `tiers` is 1 | the `tiers` field | `sections.edits.claims[i].tiers` |
+| `tiers` not 0, bits above 4 are 0, bit 2 (tier 2) only for `replace`, `keep` or `refuse` (`09` §9.2–§9.3 owned macro-body votes), bits 3 and 4 only for `refuse`; `macro` absent if `tiers` is 1 | the `tiers` field | `sections.edits.claims[i].tiers` |
 | `votes` at least 1 | the `votes` field | `sections.edits.claims[i].votes` |
 | `claims` strictly ascending in the sort key | that claim's first byte | `sections.edits.claims[i]` |
 | a group has two or more members, strictly ascending, each the index of a `replace` claim; no index in two groups; `groups` strictly ascending | that group's first byte | `sections.edits.groups[i]` |
@@ -1373,7 +1381,7 @@ row's rules and messages).
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
-| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending; every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
+| `pins` (section 3, WP-193, `migrate.md` §8.2): non-empty when present (omitted when empty); each `site` within `set.files`; entries strictly ascending by `site`; each entry's `pins` strictly ascending and every pin key present in `set.subjects`; every `site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | that record or field | `sections.pins`, `sections.pins[i]`, `….site`, `….pins[j]` |
 
 Not checked by the format: the order of `unparsed` and of a `first`
 list (plan order, which needs the plan), the values of `observers` and
