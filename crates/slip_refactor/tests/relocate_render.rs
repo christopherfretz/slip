@@ -5227,6 +5227,21 @@ fn render_fr12_keyless_alias_qualifier() {
         &[("none", "")],
         held("x.h"),
     );
+    // the alias as the outer component of a longer qualifier: `L::in::rf`, `L` in another
+    // header beside a mover
+    let ao = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nstruct P { int v = 1; };\n}\n";
+    let co = "#include \"a.h\"\n#include \"y.h\"\nnamespace legacy {\nint caller() { return L::in::rf(0); }\nint other() \
+              { return $(P|legacy::P){}.v; }\n}\n";
+    fr11_case(
+        "fr12_wk2_outer_component",
+        &[("x.h", &xn), ("a.h", ao), ("y.h", y), ("c.cpp", co), ("m.cpp", ma)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), ("stay_p", "stay legacy::P\n")],
+        |pn, d| {
+            assert!(stays_either(d, "legacy::caller"), "{pn}: the caller moves:\n{}", d.summary());
+            assert!(alias_stays(d, "a.h"), "{pn}: L moves:\n{}", d.summary());
+        },
+    );
     // the alias in the middle of an absolute qualifier: `legacy::L::rf` (the holder is
     // not tied by the spelling; the alias still is)
     let cm = "#include \"x.h\"\n#include \"y.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nint other() { return 1; }\n}\n\
@@ -5307,4 +5322,79 @@ fn render_fr12_keyless_holder_rows() {
         &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
         stays(&["legacy::tcall"]),
     );
+}
+
+/// WK1 and WK2 fail closed when the declaration the tie needs is held by no unit: ADL
+/// through a closure written in an explicit instantiation's declarator (a parameter of
+/// no function), and a namespace alias declared in a `static_assert`'s lambda (owned by
+/// the namespace's own text). Both pre images compile, link and run.
+#[test]
+fn render_fr12_keyless_unheld_fails_closed() {
+    let x = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ntemplate <class T> int sp(T t) { return rf(t); }\n}\n";
+    let r = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
+    let y = "#include \"r.h\"\nnamespace legacy {\ntemplate int sp(decltype([] { return 0; }));\nstruct Q { int v = 2; };\n}\n\
+             int yv() { return legacy::Q{}.v; }\n";
+    let m = "#include \"r.h\"\nint yv();\nint main() { return yv() == 2 && legacy::K{}.v == 0 ? 0 : 1; }\n";
+    let e = fold_error(
+        "fr12_wk1_unheld",
+        &[("x.h", x), ("r.h", &r), ("y.cpp", y), ("m.cpp", m)],
+        &[("y.cpp", &[]), ("m.cpp", &[])],
+        "",
+    );
+    assert!(
+        e.starts_with(
+            "extract: unit_unknown: legacy::rf under --from has no unit key and is found by \
+             argument-dependent lookup through a closure type owned by no declaration"
+        ),
+        "{e}"
+    );
+    let rfc =
+        "template <class T> requires ([] { return true; }()) constexpr int rf(T) { return 3; }\n";
+    let x2 = format!("#pragma once\nnamespace legacy {{\n{rfc}struct K {{ int v; }};\n}}\n");
+    let y2 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nstatic_assert([] { namespace L = ::legacy; return \
+              L::rf(0) == 3; }());\nstruct Q { int v = 2; };\n}\n";
+    let m2 = "#include \"y.h\"\nint main() { return legacy::Q{}.v == 2 && legacy::K{}.v == 0 ? 0 : 1; }\n";
+    let e = fold_error(
+        "fr12_wk2_unheld",
+        &[("x.h", &x2), ("y.h", y2), ("m.cpp", m2)],
+        &one("m.cpp"),
+        "",
+    );
+    assert!(
+        e.starts_with(
+            "extract: unit_unknown: a use of legacy::rf (under --from, no unit key) is qualified \
+             by namespace alias L under --from, which no unit holds"
+        ),
+        "{e}"
+    );
+    if let Some(cc) = compiler() {
+        let t = Tree::new(
+            &common::work_root(),
+            "fr12_unheld_pre",
+            &[
+                ("x.h", x.as_bytes()),
+                ("r.h", r.as_bytes()),
+                ("y.cpp", y.as_bytes()),
+                ("m.cpp", m.as_bytes()),
+                ("x2.h", x2.replace("x.h", "x2.h").as_bytes()),
+                ("y2.h", y2.replace("x.h", "x2.h").as_bytes()),
+                ("m2.cpp", m2.replace("y.h", "y2.h").as_bytes()),
+            ],
+        )
+        .expect("create tree");
+        for (srcs, exe) in [(&["y.cpp", "m.cpp"][..], "a.out"), (&["m2.cpp"][..], "b.out")] {
+            let dir = t.root();
+            let o = std::process::Command::new(&cc)
+                .args(["-std=c++20", "-Wno-everything"])
+                .arg(format!("-I{}", dir.display()))
+                .args(srcs.iter().map(|m| dir.join(m)))
+                .arg("-o")
+                .arg(dir.join(exe))
+                .output()
+                .expect("run clang++");
+            assert!(o.status.success(), "{exe}: {}", String::from_utf8_lossy(&o.stderr));
+            let st = std::process::Command::new(dir.join(exe)).status().expect("run");
+            assert!(st.success(), "{exe} exits {st}");
+        }
+    }
 }
