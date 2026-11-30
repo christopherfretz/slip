@@ -1,0 +1,2 @@
+# WP-214 fix round 1 (review Q3): an unqualified dependent call in a pattern mem-initializer, made qualified by the migration.
+relocate legacy => :: acme

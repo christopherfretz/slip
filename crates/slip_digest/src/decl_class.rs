@@ -16,10 +16,12 @@ use slip_kiln::kiln::ast::decl::{
     EnumeratorData, FieldData, RecordData, TagKind, TypedefData,
 };
 use slip_kiln::kiln::ast::ids::TypeId;
+use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::templates::{
     PatternMemInit, PatternMemInitArgs, PatternMemInitId, PatternMemInits, SpecKind,
 };
 use slip_kiln::kiln::ast::{DeclId, QualType};
+use slip_kiln::kiln::source::symbol::Symbol;
 use slip_model::Digest;
 
 use crate::Cause;
@@ -336,6 +338,13 @@ pub(crate) const PATTERN_IDENT: Cause = Cause::Unsupported("PatternMemInitId/Ide
 /// between [`mem_inits_outside_ast`] and Kiln's `check_mem_inits_of`.
 pub(crate) const PATTERN_MISSING: Cause = Cause::Unaccounted("PatternMemInits/missing");
 
+/// The cause of a constructor Kiln resolved ([`mem_inits_outside_ast`]
+/// false) that has a `PatternMemInits` record anyway: the other
+/// disagreement with `check_mem_inits_of`, whose stream would otherwise
+/// say "no pattern" for a constructor Kiln instantiates from a pattern
+/// (WP-214 fix round 1, N2).
+pub(crate) const PATTERN_UNEXPECTED: Cause = Cause::Unaccounted("PatternMemInits/unexpected");
+
 /// Whether `d` is a constructor definition whose mem-initializers Kiln
 /// does not resolve, and keeps as written in `TemplateTables`
 /// `pattern_mem_inits` (Kiln WP-3026; `spec/digest-kinds.md` §9.5).
@@ -364,6 +373,13 @@ pub(crate) fn mem_inits_outside_ast(w: &Walk<'_>, d: DeclId) -> bool {
 /// self-delimiting list keeps a pattern's bytes apart from those of a
 /// constructor that is no pattern.
 pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    ctor_inits_with(w, s, d, w.ast.pattern_mem_inits(d));
+}
+
+/// [`ctor_inits`] with `d`'s `pattern_mem_inits` record given, so a unit
+/// test can pair a constructor with a record Kiln never gives it (the
+/// guards below are unreachable from source).
+fn ctor_inits_with(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, rec: Option<&PatternMemInits>) {
     let inits: Vec<_> = w.ast.ctor_inits(d).copied().collect();
     s.count(inits.len());
     for init in &inits {
@@ -375,6 +391,9 @@ pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let pattern = mem_inits_outside_ast(w, d);
     s.opt(pattern);
     if !pattern {
+        if rec.is_some() {
+            s.indeterminate(PATTERN_UNEXPECTED);
+        }
         return;
     }
     if !inits.is_empty() {
@@ -383,8 +402,8 @@ pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     if w.ast.decls.get(d).has(DeclFlags::INVALID) {
         s.indeterminate(crate::units::invalid_cause(w.ast, d).unwrap_or(Cause::Error));
     }
-    match w.ast.pattern_mem_inits(d) {
-        Some(rec) => pattern_mem_inits(w, s, rec),
+    match rec {
+        Some(rec) => pattern_mem_inits(w, s, d, rec),
         None => {
             s.count(0).indeterminate(PATTERN_MISSING);
         }
@@ -394,20 +413,21 @@ pub(crate) fn ctor_inits(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// `record PatternMemInits` (§9.5): `colon` is out, `failed` is
 /// unsupported, then `inits`, each `record PatternMemInit` in written
 /// order.
-fn pattern_mem_inits(w: &mut Walk<'_>, s: &mut Stream, rec: &PatternMemInits) {
+fn pattern_mem_inits(w: &mut Walk<'_>, s: &mut Stream, ctor: DeclId, rec: &PatternMemInits) {
     let PatternMemInits { colon: _, failed, inits } = rec;
     if *failed {
         s.indeterminate(PATTERN_FAILED);
     }
     s.count(inits.len());
     for init in inits {
-        pattern_mem_init(w, s, init);
+        pattern_mem_init(w, s, ctor, init);
     }
 }
 
 /// `record PatternMemInit` (§9.5): `id`, `pack_expansion`, `init`; `loc`
-/// and `end` are out.
-fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, init: &PatternMemInit) {
+/// and `end` are out. `ctor` is the constructor, whose class decides
+/// whether `Type.ident` is written ([`relookup_is_bound`]).
+fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, ctor: DeclId, init: &PatternMemInit) {
     let PatternMemInit { id, loc: _, end: _, pack_expansion, init } = init;
     s.tag(pattern_mem_init_id::row(id));
     match *id {
@@ -423,8 +443,12 @@ fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, init: &PatternMemInit) {
         PatternMemInitId::Type { ty, ident } => {
             crate::operands::written_type(w, ty);
             w.write_type(s, ty);
-            s.opt(ident.is_some());
-            if let Some(n) = ident {
+            // Only an identifier that an instantiation can resolve to
+            // something else is a meaning; the others write as a bound
+            // id (spec/digest-kinds.md §9.5 `Type.ident`).
+            let relooked = ident.filter(|&n| !relookup_is_bound(w, ctor, n));
+            s.opt(relooked.is_some());
+            if let Some(n) = relooked {
                 w.write_sym(s, n);
             }
         }
@@ -440,6 +464,114 @@ fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, init: &PatternMemInit) {
         }
         PatternMemInitArgs::List(e) => crate::expr::child(w, s, *e),
     }
+}
+
+/// Whether each instantiation of the constructor `ctor` that looks up
+/// the mem-initializer-id `name` again (Kiln `Sema::mem_init_named`; the
+/// definition resolved it in `pattern_mem_init_id`) is bound to find
+/// what the definition found, so that `Type.ty` says it all
+/// (`spec/digest-kinds.md` §9.5 `Type.ident`, WP-214 fix round 1).
+///
+/// The instantiation's lookup takes, in order: a data member of the
+/// class (then the id is a `Member`, not a `Type`), the class-scope step
+/// (`mem_init_class_member_type`: class member lookup in the class and
+/// its bases, used when it finds one type declaration), then ordinary
+/// lookup from the scope Kiln instantiates in (`classify_name`). The
+/// class-scope step finds at an instantiation what it found at the
+/// definition when no class in the hierarchy is dependent: the members
+/// of a dependent base, unknown at the definition, can hide the name or
+/// make it ambiguous (`differ/_/wp214-fr1-relookup-virtual-dominance`).
+/// The last step can find another declaration: one of a dependent base
+/// of an enclosing class (`differ/_/wp214-fr1-relookup-enclosing-dependent-base`),
+/// or one declared after the definition
+/// (`differ/_/wp214-fr1-relookup-later-namespace-typedef`). Clang binds
+/// all of these at the definition; Kiln does not (a Kiln defect).
+///
+/// So the lookup is bound when the class-scope step, done here as Kiln
+/// does it, searches no dependent class and finds only typedefs, aliases
+/// and classes that designate one class: the class's own members
+/// (whatever its bases), else its injected-class-name, else what its
+/// bases find (the first class on each path that declares the name).
+/// Anything else (a dependent base searched, a hidden using-declaration,
+/// two classes, none, a non-type) is not bound, on the safe side.
+fn relookup_is_bound(w: &Walk<'_>, ctor: DeclId, name: Symbol) -> bool {
+    let ast = w.ast;
+    let Some(class) = ast.decls.get(ctor).ctx() else { return false };
+    let Some(def) = ast.definition(class) else { return false };
+    let mut found = Vec::new();
+    if !class_scope_hits(w, def, DeclName::ident(name), 0, &mut found) {
+        return false;
+    }
+    // Kiln merges the paths by the type each declaration designates
+    // (`Sema::class_hit`, [class.member.lookup]/3), and
+    // `mem_init_class_member_type` takes a typedef, an alias or a class.
+    // A typedef of a dependent type (`using A = B<T>;`) designates its
+    // canonical type; one of a class, and a class, the class.
+    let designated = |d: DeclId| -> Option<Result<DeclId, QualType>> {
+        match ast.decls.get(d).kind() {
+            DeclKind::Typedef | DeclKind::TypeAlias => {
+                let t = ast.types.canonical(ast.decls.get(d).ty()?);
+                Some(ast.types.as_record(t).map(|r| ast.first(r)).ok_or(t))
+            }
+            DeclKind::CXXRecord => Some(Ok(ast.first(d))),
+            _ => None,
+        }
+    };
+    let mut class = None;
+    for &d in &found {
+        let Some(c) = designated(d) else { return false };
+        if class.replace(c).is_some_and(|prev| prev != c) {
+            return false;
+        }
+    }
+    class.is_some()
+}
+
+/// Kiln's class member lookup of `name` in `def` (`Sema::class_leaves`),
+/// pushing what each path finds: the class's own members, else its
+/// injected-class-name, else what each direct base finds. `false` when a
+/// base it searches is dependent (or incomplete, or the hierarchy is too
+/// deep), where an instantiation can find something else.
+fn class_scope_hits(
+    w: &Walk<'_>,
+    def: DeclId,
+    name: DeclName,
+    depth: u32,
+    found: &mut Vec<DeclId>,
+) -> bool {
+    let ast = w.ast;
+    if depth > 64 {
+        return false;
+    }
+    let own: Vec<DeclId> = ast.lookup_local(def, name).iter_ordinary().collect();
+    if !own.is_empty() {
+        for d in own {
+            if ast.decls.hidden_shadow(d).is_some() {
+                return false;
+            }
+            found.push(ast.strip_shadow(d));
+        }
+        return true;
+    }
+    if ast.decls.get(def).name() == name {
+        // The injected-class-name ([class.pre]/2).
+        found.push(def);
+        return true;
+    }
+    for spec in ast.decls.bases(def, &ast.lists) {
+        let b = match ast.types.as_record(spec.ty) {
+            Some(b) if !spec.pack_expansion && !ast.types.is_dependent(spec.ty) => b,
+            _ => return false,
+        };
+        if ast.decls.get(b).has(DeclFlags::DEPENDENT_CTX) {
+            return false;
+        }
+        let Some(bdef) = ast.definition(b) else { return false };
+        if !class_scope_hits(w, bdef, name, depth + 1, found) {
+            return false;
+        }
+    }
+    true
 }
 
 /// `record CtorInit` (§5.5): one constructor initialiser, for
@@ -1836,6 +1968,43 @@ mod tests {
             assert_eq!(s_bytes, &vec![0, 1, 0], "S::S(): the empty list, 1, the empty record");
             assert_eq!(&q_bytes[..3], &[0, 1, 1], "Q::Q(): the empty list, 1, one initializer");
             assert!(!q_bytes.starts_with(&plain.1), "the forms share no prefix");
+        });
+    }
+
+    // WP-214 fix round 1 (N2): a constructor Kiln resolved whose
+    // `pattern_mem_inits` record exists anyway is `PATTERN_UNEXPECTED`,
+    // not "no pattern". Kiln never makes one (its `check_mem_inits_of` and
+    // `mem_inits_outside_ast` agree), so the pair is built here: the plain
+    // `P::P()` given the record of the pattern `S::S()`.
+    #[test]
+    fn pattern_record_on_a_resolved_constructor_is_unaccounted() {
+        let src = "
+            struct P { int a; P() : a(1) {} };
+            template <class T> struct S { int a; S() : a(1) {} };
+        ";
+        with_walk(src, |w| {
+            let ctor = |w: &Walk<'_>, pattern: bool| {
+                w.ast
+                    .decls
+                    .ids()
+                    .find(|&d| {
+                        let n = w.ast.decls.get(d);
+                        n.kind() == DeclKind::CXXConstructor
+                            && w.ast.definition(d) == Some(d)
+                            && !n.has(DeclFlags::IMPLICIT)
+                            && mem_inits_outside_ast(w, d) == pattern
+                    })
+                    .expect("the constructor")
+            };
+            let (plain, pattern) = (ctor(w, false), ctor(w, true));
+            let rec = w.ast.pattern_mem_inits(pattern).expect("S::S() has its record");
+            assert!(w.ast.pattern_mem_inits(plain).is_none(), "Kiln gives P::P() none");
+            let mut s = Stream::new();
+            ctor_inits(w, &mut s, plain);
+            assert_eq!(s.cause(), None, "P::P() as Kiln gives it is determinate");
+            let mut s = Stream::new();
+            ctor_inits_with(w, &mut s, plain, Some(rec));
+            assert_eq!(s.cause(), Some(PATTERN_UNEXPECTED), "P::P() with a record");
         });
     }
 }

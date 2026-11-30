@@ -1,0 +1,4 @@
+# Kiln looks XX up again from O<T1>, whose base T1 declares XX: its instantiation initialises Y on side A, X on side B. Clang 19 binds XX at the definition (X=1 Y=0 on both sides): a Kiln defect, which `Type.ident` keeps visible in the pattern.
+exact derived
+changed O::I::I()
+derived-changed O<T1>::I::I()::<definition>

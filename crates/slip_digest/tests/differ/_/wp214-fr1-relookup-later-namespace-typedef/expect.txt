@@ -1,0 +1,4 @@
+# Kiln looks XX up again from the instantiation and finds N::XX, declared after the definition: its instantiation initialises Y on side A, X on side B. Clang 19 binds XX at the definition (X=1 Y=0 on both sides): a Kiln defect, which `Type.ident` keeps visible in the pattern, though M has no dependent base.
+exact derived
+changed N::M::M<T>()
+derived-changed N::M<int>::M()::<definition>

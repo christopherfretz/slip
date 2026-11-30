@@ -1,0 +1,4 @@
+# Kiln looks P up again in S<T1>: T1 : virtual P declares typedef Q P, which dominates the injected-class-name of the virtual base P: its instantiation initialises Q on side A, P on side B. Clang 19 binds P at the definition (P=1 Q=0 on both sides): a Kiln defect, which `Type.ident` keeps visible in the pattern.
+exact derived
+changed S::S<T>()
+derived-changed S<T1>::S()::<definition>
