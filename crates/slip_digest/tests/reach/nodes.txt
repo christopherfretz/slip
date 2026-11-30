@@ -1575,6 +1575,8 @@ read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-a
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:4:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:6:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:8:16 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp3775-concept-def-parenthesised-spine (A) main.cpp:23:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp3775-concept-def-parenthesised-spine (B) main.cpp:23:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
@@ -1859,6 +1861,10 @@ read_elsewhere sema_resolved_lookup equal/_/wp126-wp149-s1-a1 (A) main.cpp:7:44 
 read_elsewhere sema_resolved_lookup equal/_/wp126-wp149-s1-a1 (B) main.cpp:7:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp126-wp149-s1-a2 (A) main.cpp:7:44 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/wp126-wp149-s1-a2 (B) main.cpp:7:44 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp3717-non-overloadable-operators (A) main.cpp:25:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp3717-non-overloadable-operators (B) main.cpp:23:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp3775-parenthesised-requires-spine (A) main.cpp:31:26 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup equal/_/wp3775-parenthesised-requires-spine (B) main.cpp:29:26 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Annotation (A) meta.h:34:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Annotation (B) meta.h:34:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Annotation.0 (A) meta.h:34:69 UnresolvedLookupExpr
