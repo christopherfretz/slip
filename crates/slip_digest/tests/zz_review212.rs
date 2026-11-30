@@ -781,3 +781,110 @@ fn q3_kiln_gap_dump() {
         "template <class U> void f(U) {}\nvoid f(int) {}\ntemplate <void (*p)(int)> int ei() { return 0; }\nint x = ei<f>();\n",
     );
 }
+
+#[test]
+fn q2_deep_chain_innermost_overload_names_unique() {
+    // H<&H<...&H<X>::k...>::k>: innermost X = &f<int> (template) or &f (f(int)).
+    for depth in [1usize, 4, 8, 12, 16, 24, 32, 48] {
+        let mut src = String::from(
+            "template <class U> void f(U) {}\nvoid f(int) {}\n\
+             template <void (*p)(int)> struct H { static void k(int) {} };\n",
+        );
+        for (i, inner) in ["&f<int>", "static_cast<void(*)(int)>(&f)"].iter().enumerate() {
+            let mut arg = (*inner).to_string();
+            for _ in 0..depth {
+                arg = format!("&H<{arg}>::k");
+            }
+            src.push_str(&format!("void use{i}(H<{arg}>) {{}}\n"));
+        }
+        let t = std::time::Instant::now();
+        let rows = one(&src, "c++20");
+        let el = t.elapsed();
+        let u: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.name.starts_with("use") && !r.name.contains("::<"))
+            .map(|r| r.name.as_str())
+            .collect();
+        let maxlen = rows.iter().map(|r| r.name.len()).max().unwrap_or(0);
+        eprintln!("depth {depth}: {el:?} maxlen {maxlen} use names: {}", u.len());
+        if depth <= 2 {
+            eprintln!("  {u:?}");
+        }
+        let names: Vec<String> = u.iter().map(|n| n[4..].to_string()).collect();
+        assert!(names.len() == 2 && names[0] != names[1], "depth {depth}: {u:#?}");
+        assert!(collisions(&rows).is_empty(), "depth {depth}: {:?}", collisions(&rows));
+    }
+}
+
+#[test]
+fn q1_call_with_explicit_overloaded_nttp_differs() {
+    let src = r"
+template <class U> void f(U) {}
+#ifdef B
+void f(int) {}
+#endif
+template <void (*p)(int)> int ei() { return 0; }
+int x = ei<f>();
+auto q = &ei<f>;
+";
+    let d = diff(src);
+    show("call", &d);
+    assert!(d.removed.iter().any(|n| n == "ei<&(void f<int>(int))>()"), "{d:#?}");
+    assert!(d.added.iter().any(|n| n == "ei<&f(int)>()"), "{d:#?}");
+    assert!(d.changed.iter().any(|n| n == "x"), "{d:#?}");
+    assert!(d.changed.iter().any(|n| n == "q"), "{d:#?}");
+    let d = diff_std(src, "c++20", true);
+    show("call reach-net", &d);
+}
+
+#[test]
+fn q2_display_name_vs_walk_name() {
+    let src = r"
+namespace std { using size_t = unsigned long; }
+template <class T, bool B = false> struct Pr { using type = T; static void g() {} };
+template struct Pr<double>;
+template <class R> R sto(R (*conv)(const char*), std::size_t n) {
+    struct Chk { static void k() {} };
+    Chk::k();
+    return conv(nullptr) + R(n);
+}
+double cv(const char*) { return 0; }
+double use() { return sto<double>(cv, 1); }
+";
+    let files = [("main.cpp", src)];
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra::default();
+    slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let rules = RuleTable::empty();
+        let opts = Options {
+            rules: &rules,
+            read_only: ReadOnly::NO_FILE,
+            existing: &[],
+            existing_local: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: false,
+            reach_net: false,
+            owned_lists: false,
+        };
+        let out = slip_digest::digest(&input, &opts);
+        let mut walk: Vec<&str> = out.names.iter().map(|(_, n)| n.as_str()).filter(|n| n.contains("Pr<") || n.contains("sto")).collect();
+        walk.sort();
+        let mut disp: Vec<String> = p
+            .ast
+            .decls
+            .ids()
+            .map(|d| slip_digest::display_name(p.ast, d))
+            .filter(|n| n.contains("Pr<") || n.contains("sto"))
+            .collect();
+        disp.sort();
+        disp.dedup();
+        eprintln!("WALK {walk:#?}\nDISPLAY {disp:#?}");
+    })
+    .expect("parses");
+}
