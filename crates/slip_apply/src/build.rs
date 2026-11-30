@@ -136,7 +136,8 @@ pub fn build_into(
                 hi: s.hi,
                 key: s.key,
             });
-        });
+        })
+        .map_err(map_layout_error)?;
     }
     spellings.sort_unstable();
     assert!(

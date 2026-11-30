@@ -86,7 +86,8 @@ pub struct Layout<'a> {
     pub copy_at: Vec<usize>,
     pub copies: Vec<CopyRef>,
     /// For each copy `c`, the insertion nodes (`E + i`) directly carried by
-    /// `c`, sorted by `(at.clamp(c.lo, c.hi), side, rank)`.
+    /// `c`, sorted by `(at, side, rank)`: the claims' order. An offset outside
+    /// the copy is clamped to its range only when the text is written.
     pub carried_inserts: Vec<Vec<usize>>,
     /// For each file `f`, the insertion nodes (`E + i`) emitted at the file's
     /// root, sorted by `(at, side, rank)`.
@@ -191,18 +192,38 @@ impl Layout<'_> {
     }
 
     /// Computes every spelled and dependent landing across all files that have
-    /// an edit, without reading any file bytes.
-    pub fn landings(&self) -> Landings {
+    /// an edit, without reading any file bytes. Refuses a layout with
+    /// insertions, as [`landings`] does: their landings depend on file bytes.
+    pub fn landings(&self) -> Result<Landings, LayoutError> {
+        self.refuse_insertions()?;
         let mut spelled = Vec::new();
         let mut dependent = Vec::new();
         self.collect_landings(true, true, |s| spelled.push(s), |d| dependent.push(d));
-        Landings { spelled, dependent }
+        Ok(Landings { spelled, dependent })
     }
 
     /// Streams every spelled landing across all files that have an edit,
-    /// without allocating or cloning dependent landings.
-    pub fn for_each_spelled(&self, on_spelled: impl FnMut(SpelledLanding)) {
+    /// without allocating or cloning dependent landings. Refuses a layout
+    /// with insertions, before calling `on_spelled`, as [`landings`] does.
+    pub fn for_each_spelled(
+        &self,
+        on_spelled: impl FnMut(SpelledLanding),
+    ) -> Result<(), LayoutError> {
+        self.refuse_insertions()?;
         self.collect_landings(true, false, on_spelled, |_| {});
+        Ok(())
+    }
+
+    /// `Invalid` when the layout has insertions (WP-174 FR3, N-3): landings
+    /// computed from the edit set alone would be pre-insertion offsets.
+    fn refuse_insertions(&self) -> Result<(), LayoutError> {
+        if self.inserts() == 0 {
+            return Ok(());
+        }
+        if has_dependent(self.set) {
+            return Err(LayoutError::DependentWithInsertions);
+        }
+        Err(LayoutError::Invalid(WITH_INSERTIONS.into()))
     }
 
     /// Computes every dependent landing across all files that have an edit,
@@ -822,9 +843,13 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
                 carried_inserts[ci].push(n + idx);
                 carried_anywhere[idx] = true;
             }
+            // The root's order (WP-174 FR3, SF-D): by offset, then side and
+            // rank, never by the clamped offset, which puts two offsets a copy
+            // clamps together in rank order. Clamping keeps this order, so
+            // the insertions at one clamped offset stay together.
             carried_inserts[ci].sort_by_key(|&node| {
                 let ie = &ins_ed[node - n];
-                (ie.at.clamp(c.lo, c.hi), ie.side, ie.rank)
+                (ie.at, ie.side, ie.rank)
             });
         }
         for (idx, ie) in ins_ed.iter().enumerate() {
@@ -872,16 +897,12 @@ pub fn layout(set: &EditSet) -> Result<Layout<'_>, LayoutError> {
 /// [`LayoutError::Invalid`]) because post-image offsets with insertions depend
 /// on file bytes.
 pub fn landings(set: &EditSet) -> Result<Landings, LayoutError> {
-    let lay = layout(set)?;
-    if lay.inserts() > 0 {
-        return Err(LayoutError::Invalid(
-            "post-image landings with insertions depend on file bytes and cannot be computed \
-             from the edit set alone"
-                .into(),
-        ));
-    }
-    Ok(lay.landings())
+    layout(set)?.landings()
 }
+
+/// The refusal of landings computed from an edit set with insertions.
+const WITH_INSERTIONS: &str = "post-image landings with insertions depend on file bytes and \
+                               cannot be computed from the edit set alone";
 
 /// Computes all dependent landings of an accepted edit set without reading any
 /// file bytes or allocating spelled landings. Refuses with
