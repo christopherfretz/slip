@@ -1,0 +1,2 @@
+added h(long)
+changed template <class> void f(void *)

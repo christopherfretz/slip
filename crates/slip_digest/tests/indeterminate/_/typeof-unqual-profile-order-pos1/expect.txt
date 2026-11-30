@@ -1,0 +1,6 @@
+indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0)
+indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g1(type-parameter-0-0)::<operands>
+indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0)
+indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g2(type-parameter-0-0)::<operands>
+indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)
+indeterminate template <class> decltype(static_cast<typeof_unqual(T)>(t)) g3(type-parameter-0-0)::<operands>

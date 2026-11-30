@@ -1,0 +1,2 @@
+removed template <class> decltype(_Generic(T, int: 1, default: 2.)) g(type-parameter-0-0)
+added template <class> decltype(_Generic(T, long: 1, default: 2.)) g(type-parameter-0-0)

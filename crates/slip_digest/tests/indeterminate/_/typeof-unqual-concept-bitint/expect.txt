@@ -1,0 +1,3 @@
+indeterminate U
+indeterminate template <class> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1)) g(type-parameter-0-0)
+indeterminate template <class> decltype(static_cast<_BitInt(8 + C<U<T>>)>(1)) g(type-parameter-0-0)::<operands>
