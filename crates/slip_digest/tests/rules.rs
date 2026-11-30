@@ -5220,6 +5220,11 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_TWICE"]);
 }
 
+/// A case of [`wp216_limit_iii_only_a_group_with_a_skipped_inclusion`]:
+/// case directory, the read-only header's groups, command line, the
+/// `<order>` cause, command-line groups counted.
+type Wp216Case = (&'static str, &'static str, &'static [&'static [u8]], Option<Cause>, u64);
+
 /// WP-216 (D2 narrowed): a read-only skipped group that a command-line
 /// `-D` or `-U` governs makes `<order>` indeterminate
 /// (`kiln/skipped-include-rows`) only when Kiln's record shows a skipped
@@ -5234,7 +5239,7 @@ fn wp216_limit_iii_only_a_group_with_a_skipped_inclusion() {
     let main =
         "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
     let tail = "namespace dep_ns { void k(); }\n";
-    let cases: &[(&str, &str, &[&[u8]], Option<Cause>, u64)] = &[
+    let cases: &[Wp216Case] = &[
         // `stdint.h` / `assert.h` (LLVM's own `-D`s): no inclusion in the
         // skipped groups -> determinate, both groups counted.
         (
