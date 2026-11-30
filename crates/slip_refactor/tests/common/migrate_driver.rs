@@ -521,6 +521,17 @@ fn run_pipeline(
             None => return Err(format!("observer {tu_rel} produced no unit")),
         };
 
+        for (k, (disp, pos)) in decl_positions {
+            entity_display.entry(k).or_insert(disp);
+            entity_first_decl
+                .entry(k)
+                .and_modify(|cur| {
+                    if pos < *cur {
+                        *cur = pos.clone();
+                    }
+                })
+                .or_insert(pos);
+        }
         for (blob, _) in obs_facts.blobs.values() {
             if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
                 let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
@@ -532,17 +543,6 @@ fn run_pipeline(
                     entity_display.entry(lk).or_insert(e.name);
                 }
             }
-        }
-        for (k, (disp, pos)) in decl_positions {
-            entity_display.entry(k).or_insert(disp);
-            entity_first_decl
-                .entry(k)
-                .and_modify(|cur| {
-                    if pos < *cur {
-                        *cur = pos.clone();
-                    }
-                })
-                .or_insert(pos);
         }
 
         shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
@@ -908,7 +908,7 @@ fn collect_first_decl_positions(
             raw
         };
         let pos = (rel, u64::from(off));
-        let disp = slip_digest::display_name(ast, e);
+        let disp = display_with_inline_ns(ast, e);
         if disp.is_empty() {
             continue;
         }
@@ -920,6 +920,82 @@ fn collect_first_decl_positions(
             })
             .or_insert((disp, pos));
     }
+    out
+}
+
+/// Formats `e`'s display name preserving enclosing inline namespace components
+/// (e.g. `legacy::v1::S`) and namespace qualifiers around `extern "C"` entities
+/// (e.g. `legacy::c_mover()`), matching `09` §11.2 pin rendering.
+fn display_with_inline_ns(
+    ast: &slip_kiln::kiln::ast::Ast,
+    e: slip_kiln::kiln::ast::ids::DeclId,
+) -> String {
+    use slip_kiln::kiln::ast::decl::NamespaceData;
+    use slip_kiln::kiln::ast::types::TypeNames;
+
+    let disp = slip_digest::display_name(ast, e);
+    if disp.is_empty() {
+        return disp;
+    }
+    let mut ns_segs: Vec<String> = Vec::new();
+    let mut cur = ast.decls.get(e).ctx();
+    for _ in 0..128 {
+        let Some(c) = cur else { break };
+        let node = ast.decls.get(c);
+        match node.kind() {
+            DeclKind::TranslationUnit => break,
+            DeclKind::Namespace => {
+                let is_anon = ast
+                    .decls
+                    .namespace(c)
+                    .is_some_and(|n| n.flags & NamespaceData::ANONYMOUS != 0);
+                if is_anon {
+                    return disp;
+                }
+                let mut seg = String::new();
+                ast.write_decl_name(c, false, &mut seg);
+                if seg.is_empty() {
+                    return disp;
+                }
+                ns_segs.push(seg);
+            }
+            _ => {}
+        }
+        cur = node.ctx();
+    }
+    if ns_segs.is_empty() {
+        return disp;
+    }
+    ns_segs.reverse();
+    let paren = disp.find('(').unwrap_or(disp.len());
+    let base = &disp[..paren];
+    let tail = &disp[paren..];
+    let segs: Vec<&str> = base.split("::").collect();
+    if segs.len() == 1 {
+        let mut out = ns_segs.join("::");
+        out.push_str("::");
+        out.push_str(&disp);
+        return out;
+    }
+    let mut matched = 0usize;
+    let mut ns_i = 0usize;
+    while matched + 1 < segs.len() && ns_i < ns_segs.len() {
+        if let Some(pos) = ns_segs[ns_i..].iter().position(|s| s.as_str() == segs[matched]) {
+            ns_i += pos + 1;
+            matched += 1;
+        } else {
+            break;
+        }
+    }
+    if matched == ns_segs.len() {
+        return disp;
+    }
+    let mut out = ns_segs.join("::");
+    for seg in &segs[matched..] {
+        out.push_str("::");
+        out.push_str(seg);
+    }
+    out.push_str(tail);
     out
 }
 

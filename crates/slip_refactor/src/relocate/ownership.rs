@@ -125,8 +125,15 @@ pub(super) fn collect(
         let e = keys.entity(d);
         let is_internal_unit =
             is_internal_linkage(ast, e) && namespace_scope_unit(ast, keys, d) == e;
+        let is_linkage_spec_unit =
+            in_linkage_spec(ast, e) && namespace_scope_unit(ast, keys, d) == e;
 
-        if meta.len() >= needed_keys.len() && !is_spec && !is_guide && !is_internal_unit {
+        if meta.len() >= needed_keys.len()
+            && !is_spec
+            && !is_guide
+            && !is_internal_unit
+            && !is_linkage_spec_unit
+        {
             continue;
         }
         let Some((id, key_kind)) =
@@ -152,15 +159,20 @@ pub(super) fn collect(
         } else if !is_internal_unit && meta.len() < needed_keys.len() {
             under_from_decls.push((d, e, id, key_kind));
         }
-        // SF1 / S1 / W3 / MF-B: record written specialisations, written deduction guides
-        // (classified by `Keys::owned` of the template they guide), and internal-linkage
-        // namespace-scope units. Internal-linkage units are filed under `e`'s first declaring
-        // file in `OwnershipFact::local` so unrelated TUs with the same local name stay disjoint.
-        if (is_spec || is_guide || (is_internal_unit && !needed_keys.contains(&id)))
+        // SF1 / S1 / W3 / MF-B / M4-M1b linkage-block: record written specialisations,
+        // written deduction guides (classified by `Keys::owned` of the template they guide),
+        // internal-linkage namespace-scope units, and linkage-spec (`extern "C"`) units
+        // whose C-linkage key is not in `digest_out.made` (`move-linkage-block-refused`).
+        if (is_spec
+            || is_guide
+            || ((is_internal_unit || is_linkage_spec_unit) && !needed_keys.contains(&id)))
             && seen_extra.insert(e)
         {
-            let loc =
-                if is_internal_unit { ast.decls.get(e).loc() } else { ast.decls.get(d).loc() };
+            let loc = if is_internal_unit || is_linkage_spec_unit {
+                ast.decls.get(e).loc()
+            } else {
+                ast.decls.get(d).loc()
+            };
             if let Some((file, _)) = file_cache.loc_file(sm, loc) {
                 let dependency = !keys.owned(e) || guide_template.is_some_and(|t| !keys.owned(t));
                 let ns = ns_cache
@@ -421,4 +433,19 @@ fn is_skipped_row(ast: &Ast, kind: DeclKind, d: DeclId) -> bool {
         return ast.decls.get(d).has(DeclFlags::INVALID);
     }
     is_synthetic_or_invalid(ast, d)
+}
+
+/// Returns `true` iff `e` sits inside a `LinkageSpec` (e.g. `extern "C" { ... }`)
+/// at namespace scope.
+fn in_linkage_spec(ast: &Ast, e: DeclId) -> bool {
+    let mut cur = ast.decls.get(e).ctx();
+    for _ in 0..64 {
+        let Some(c) = cur else { return false };
+        match ast.decls.get(c).kind() {
+            DeclKind::LinkageSpec => return true,
+            DeclKind::Export => cur = ast.decls.get(c).ctx(),
+            _ => return false,
+        }
+    }
+    false
 }

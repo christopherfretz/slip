@@ -1725,7 +1725,19 @@ fn resolve_policy(
             if let Some(paren) = norm.find('(') {
                 by_base.entry(norm[..paren].to_owned()).or_default().push(key);
             }
-            by_full.entry(norm).or_default().push(key);
+            by_full.entry(norm.clone()).or_default().push(key);
+            // WP-194: also index the full namespace-qualified name including any inline
+            // namespace components omitted by `slip_digest::display_name` (e.g.,
+            // `stay legacy::v1::s()` when `display_name` is `legacy::s()` and
+            // `namespace_path` is `["legacy", "v1"]`).
+            if let Some(with_inline) = full_inline_ns_name(&norm, &info.namespace_path)
+                && with_inline != norm
+            {
+                if let Some(paren) = with_inline.find('(') {
+                    by_base.entry(with_inline[..paren].to_owned()).or_default().push(key);
+                }
+                by_full.entry(with_inline).or_default().push(key);
+            }
         }
         if need_ns {
             for len in 1..=info.namespace_path.len() {
@@ -1852,6 +1864,47 @@ pub fn check_ties(
         }
     }
     Ok(())
+}
+
+/// Rebuilds `norm` with all named components of `namespace_path` (including any
+/// inline namespace segments that `slip_digest::display_name` elides).
+fn full_inline_ns_name(norm: &str, namespace_path: &[Vec<u8>]) -> Option<String> {
+    if namespace_path.is_empty()
+        || namespace_path.iter().any(|s| s.is_empty() || s.as_slice() == b"(anonymous)")
+    {
+        return None;
+    }
+    let ns_strs: Vec<&str> =
+        namespace_path.iter().map(|s| std::str::from_utf8(s).ok()).collect::<Option<_>>()?;
+    let paren = norm.find('(').unwrap_or(norm.len());
+    let base = &norm[..paren];
+    let tail = &norm[paren..];
+    let segs: Vec<&str> = base.split("::").collect();
+    if segs.len() < 2 {
+        return None;
+    }
+    // Count leading segments of `segs` (excluding the entity's own name) that appear
+    // in order as a subsequence of `ns_strs`.
+    let mut matched = 0usize;
+    let mut ns_i = 0usize;
+    while matched + 1 < segs.len() && ns_i < ns_strs.len() {
+        if let Some(pos) = ns_strs[ns_i..].iter().position(|&s| s == segs[matched]) {
+            ns_i += pos + 1;
+            matched += 1;
+        } else {
+            break;
+        }
+    }
+    if matched == 0 || matched == ns_strs.len() {
+        return None;
+    }
+    let mut out = ns_strs.join("::");
+    for seg in &segs[matched..] {
+        out.push_str("::");
+        out.push_str(seg);
+    }
+    out.push_str(tail);
+    Some(normalise_signature(&out))
 }
 
 // ---------------------------------------------------------------------------
