@@ -77,6 +77,53 @@ struct Fixture {
     extracted: Vec<ObserverFacts>,
 }
 
+/// Parses observer `obs` on a thread with the digest's stack and extracts its
+/// raw facts: the shard and the extract's result.
+fn extract_observer(
+    obs: &slip_model::Observer,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+) -> (Shard, Result<ObserverFacts, String>) {
+    let (obs, rule, ownership) = (obs.clone(), rule.clone(), ownership.clone());
+    let (shard, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            slip_kiln::parse_observer_with(
+                &obs,
+                slip_model::Phase::Map,
+                1,
+                {
+                    let mut opts = ParseOptions::default();
+                    opts.pp_record = true;
+                    opts.written = true;
+                    opts
+                },
+                |unit| {
+                    let subject_path = |f: FileId| -> Vec<u8> {
+                        unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+                    };
+                    extract_facts(unit, &rule, &ownership, &subject_path)
+                },
+            )
+        })
+        .expect("spawn thread")
+        .join()
+        .expect("join thread")
+        .expect("parse observer");
+    (shard, facts.expect("unit produced"))
+}
+
+/// The tree of `files` with every file owned, and the extract of its observer `main`.
+fn try_extract(name: &str, files: &[(&str, &str)], main: &str) -> Result<ObserverFacts, String> {
+    let bytes: Vec<(&str, &[u8])> = files.iter().map(|&(p, s)| (p, s.as_bytes())).collect();
+    let tree = Tree::new(&common::work_root(), name, &bytes).expect("create tree");
+    let root = tree.root().to_string_lossy().into_owned();
+    let ownership =
+        Ownership { owned: vec![root.into_bytes()], readonly: Vec::new(), rebuilt: Vec::new() };
+    let obs = tree.observer(main, "c++20", &[]);
+    extract_observer(&obs, &rule(), &ownership).1
+}
+
 impl Fixture {
     fn build(name: &str, files: &[(&str, &str)], observers: &[(&str, &[&str])]) -> Fixture {
         let owned_files: Vec<(&str, &[u8])> =
@@ -100,39 +147,8 @@ impl Fixture {
 
         for &(main, extra_args) in observers {
             let obs = tree.observer(main, "c++20", extra_args);
-            let mut opts = ParseOptions::default();
-            opts.pp_record = true;
-            opts.written = true;
-            let r_clone = r.clone();
-            let own_clone = ownership.clone();
-            let (mut shard, obs_facts) = std::thread::Builder::new()
-                .stack_size(slip_digest::STACK_SIZE)
-                .spawn({
-                    let obs_c = obs.clone();
-                    let root_p = tree.root().to_path_buf();
-                    move || {
-                        // Re-open parse via parse_observer_with directly using obs_c.
-                        let _ = root_p;
-                        slip_kiln::parse_observer_with(
-                            &obs_c,
-                            slip_model::Phase::Map,
-                            1,
-                            opts,
-                            |unit| {
-                                let subject_path = |f: FileId| -> Vec<u8> {
-                                    unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
-                                };
-                                extract_facts(unit, &r_clone, &own_clone, &subject_path)
-                            },
-                        )
-                    }
-                })
-                .expect("spawn thread")
-                .join()
-                .expect("join thread")
-                .expect("parse observer");
-
-            let obs_facts = obs_facts.expect("unit produced").expect("extract_facts succeeded");
+            let (mut shard, obs_facts) = extract_observer(&obs, &r, &ownership);
+            let obs_facts = obs_facts.expect("extract_facts succeeded");
             let facts_section = publish_facts(&obs_facts, &mut store).expect("publish_facts");
             shard.facts = Some(facts_section);
             let shard_bytes = shard.to_bytes();
@@ -902,6 +918,53 @@ fn fold_s2_class_members_cxx_rules() {
             "expected {name} to stay via S2DeclaredOnly"
         );
     }
+}
+
+/// WP-217 (audit row 3, R4): the S2 use scan is cross-checked against Kiln's
+/// `DeclFlags::USED`. `new legacy::M[2]` odr-uses `M`'s destructor ([expr.new]/28: the
+/// elements already built are destroyed if a constructor throws), which Kiln marks and
+/// the scan does not emulate. Before WP-217 the extract passed and `M` could move away
+/// from a destructor defined in a binary that is not rebuilt; now it fails closed,
+/// naming the member. `delete[]`, which the scan reads, places the same use.
+#[test]
+fn fold_wp217_used_unplaced_refuses() {
+    let h = "namespace legacy { struct M { M(); ~M(); }; }\n";
+    let Err(err) = try_extract(
+        "wp217_unplaced",
+        &[
+            ("h.h", h),
+            ("u.cpp", "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; (void)p; }\n"),
+        ],
+        "u.cpp",
+    ) else {
+        panic!("the extract does not refuse");
+    };
+    assert!(err.starts_with("unit_unknown: use_unplaced: legacy::M::~M()"), "{err}");
+    let ok = try_extract(
+        "wp217_placed",
+        &[
+            ("h.h", h),
+            (
+                "u.cpp",
+                "#include \"h.h\"\nvoid f() { legacy::M *p = new legacy::M[2]; delete[] p; }\n",
+            ),
+        ],
+        "u.cpp",
+    );
+    assert_eq!(ok.map(|f| f.used_unconfirmed), Ok(0));
+}
+
+/// WP-217: a use the scan finds and Kiln does not mark odr-used (an unevaluated
+/// operand) is counted in `used_unconfirmed`, not refused; an evaluated use is not.
+#[test]
+fn fold_wp217_used_unconfirmed_counted() {
+    let h = "namespace legacy { struct M { static int s; }; }\n";
+    let count = |tag: &str, body: &str| {
+        let u = format!("#include \"h.h\"\nint f() {{ return {body}; }}\n");
+        try_extract(tag, &[("h.h", h), ("u.cpp", &u)], "u.cpp").map(|f| f.used_unconfirmed)
+    };
+    assert_eq!(count("wp217_unevaluated", "sizeof(legacy::M::s)"), Ok(1));
+    assert_eq!(count("wp217_evaluated", "legacy::M::s"), Ok(0));
 }
 
 // ---------------------------------------------------------------------------

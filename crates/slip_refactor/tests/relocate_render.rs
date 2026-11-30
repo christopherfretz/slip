@@ -5621,6 +5621,54 @@ fn render_fr12_keyless_alias_qualifier() {
     );
 }
 
+/// WP-217 (audit row 2): ADL's partners are read from Kiln's associated set. `rf(A{})`
+/// from file scope finds the keyless `rf` only by ADL, through `A`, which is in the
+/// inline namespace `legacy::v1` and so brings `legacy` ([basic.lookup.argdep]/3). `A`
+/// is tied to `rf`'s pin and stays. Before WP-217 the class-path prefix test did not see
+/// `A` as bringing `rf`'s namespace and the extract failed `unit_unknown`; moved
+/// alone, `acme::A` would not find `legacy::rf` and the post image would not compile.
+#[test]
+fn render_wp217_adl_partner_through_inline_namespace() {
+    let x = rf_x(true, false);
+    let a = "#pragma once\nnamespace legacy {\ninline namespace v1 { struct A { int v; }; }\n}\n";
+    let c = "#include \"x.h\"\n#include \"a.h\"\nint caller() { return rf($(legacy::A){}); }\n";
+    let m = "#include \"x.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "wp217_adl_inline",
+        &[("x.h", &x), ("a.h", a), ("c.cpp", c), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K],
+        |pn, d| assert!(stays_either(d, "legacy::A"), "{pn}: A moves:\n{}", d.summary()),
+    );
+}
+
+/// WP-217 (audit row 2): a class in a namespace enclosing the keyless `rf`'s brings only
+/// its own namespace, not `rf`'s: `X` is no partner of `legacy::d::rf` and moves, while
+/// `Y` (in `rf`'s namespace) is tied and stays. The class-path prefix test before
+/// WP-217 tied `X` too (an over-pin). The post image calls `rf(acme::X{},
+/// legacy::d::Y{})`, which ADL still resolves through `Y`.
+#[test]
+fn render_wp217_adl_no_partner_from_enclosing_namespace() {
+    let rf2 =
+        "template <class T, class U> requires ([] { return true; }()) int rf(T, U) { return 3; }\n";
+    let x = "#pragma once\nnamespace legacy {\nstruct X { int v; };\n}\n";
+    let r = format!(
+        "#pragma once\nnamespace legacy {{\nnamespace d {{\nstruct Y {{ int v; }};\n{rf2}}}\nstruct K {{ int v; }};\n}}\n"
+    );
+    let c = "#include \"x.h\"\n#include \"r.h\"\nint caller() { return rf($(legacy::X){}, legacy::d::Y{}); }\n";
+    let m = "#include \"r.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "wp217_adl_enclosing",
+        &[("x.h", x), ("r.h", &r), ("c.cpp", c), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", "")],
+        |pn, d| {
+            assert!(stays_either(d, "legacy::d::Y"), "{pn}: Y moves:\n{}", d.summary());
+            assert!(!stays_either(d, "legacy::X"), "{pn}: X is pinned:\n{}", d.summary());
+        },
+    );
+}
+
 /// SF-K1 (KM1, KM3, KM4) and SF-K2 (KM5): the holder ties re-check k's mutants showed
 /// untested. KM1: an ordinary-plus-ADL call (`rf(dep::D{})` from `legacy`: ADL finds
 /// nothing, ordinary lookup finds `rf`) ties its holder. KM3: a use in a lambda at
@@ -5638,8 +5686,10 @@ fn render_fr12_keyless_holder_rows() {
         }
     };
     // KM1: `A` is in an inline namespace inside `legacy`, so the call is ordinary-plus-ADL
-    // (`Both`) while ADL's tie does not reach `A` (SF-K3); only the holder tie keeps
-    // `dcall`. (`rf(dep::D{})`, whose ADL finds nothing, is recorded as unqualified.)
+    // (`Both`). The holder tie keeps `dcall`; WP-217: `A` brings `legacy` through `v1`
+    // (Kiln's set holds `legacy`), so ADL's tie keeps `A` too (before WP-217 the
+    // class-path prefix test did not reach `A`: SF-K3). (`rf(dep::D{})`, whose ADL finds
+    // nothing, is recorded as unqualified.)
     let x = rf_x(true, false);
     let a1 = "#pragma once\nnamespace legacy {\ninline namespace v1 { struct A { int v; }; }\n}\n";
     let c1 = "#include \"x.h\"\n#include \"a.h\"\nnamespace legacy {\nint dcall() { return rf($(A|legacy::A){}); }\n\
@@ -5651,7 +5701,7 @@ fn render_fr12_keyless_holder_rows() {
         &[("x.h", &x), ("a.h", a1), ("c.cpp", c1), ("m.cpp", m1)],
         &["c.cpp", "m.cpp"],
         &[("none", ""), P_K, ("stay_o", "stay legacy::other\n")],
-        stays(&["legacy::dcall"]),
+        stays(&["legacy::dcall", "legacy::A"]),
     );
     // KM3
     let y3 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ninline auto v = [] { return rf(0); };\nint g();\n}\n";

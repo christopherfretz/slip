@@ -63,6 +63,9 @@ pub struct ObserverFacts {
     pub pp_complete: bool,
     /// Per-file [`FactBlob`]s keyed by their content digest `BLAKE3(bytes)`.
     pub blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)>,
+    /// WP-217: declared-only members the S2 use scan found used that Kiln does not mark
+    /// odr-used (`DeclFlags::USED`): a counter, not a refusal (ledger row 13).
+    pub used_unconfirmed: u64,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -94,7 +97,11 @@ pub fn digest_options<'a>(rules: &'a RuleTable, ro_files: &'a ReadOnlyFiles) -> 
 /// Returns `Err` if `rule` is invalid, if the unit was not parsed with
 /// declaration extents (`ParseOptions::written`), or (`unit_unknown`, MF-F1) if an
 /// owned unit is written in a namespace opened by one included file and closed by
-/// another, inside no opening of any file (`spec/migrate.md` §4.3).
+/// another, inside no opening of any file (`spec/migrate.md` §4.3). Also `unit_unknown`
+/// when a keyless unit is found by argument-dependent lookup whose recorded set does not
+/// say which classes it depends on (WP-217, `keyless.rs`), and `use_unplaced` when Kiln
+/// marks a declared-only member under `--from` odr-used and the S2 use scan found no
+/// use of it (WP-217, `defined.rs`).
 pub fn extract_facts_from_digest(
     unit: &Unit<'_>,
     digest_out: &slip_digest::Output,
@@ -122,8 +129,8 @@ pub fn extract_facts_from_digest(
 
     let mut own_rows =
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
-    let (def_rows, used_rows) =
-        defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
+    let defined::Collected { defined: def_rows, used: used_rows, used_unconfirmed } =
+        defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache)?;
     let mut ties = friend_ties(unit, &mut keys, &mut ns_cache, &mut file_cache);
     block_scope_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     keyless::specialisation_ties(unit, &mut keys, &mut ns_cache, &mut file_cache, &mut ties);
@@ -176,7 +183,7 @@ pub fn extract_facts_from_digest(
         blobs.insert(id, (blob, bytes));
     }
 
-    Ok(ObserverFacts { rule: rule.clone(), pp_complete, blobs })
+    Ok(ObserverFacts { rule: rule.clone(), pp_complete, blobs, used_unconfirmed })
 }
 
 /// Convenience wrapper over [`extract_facts_from_digest`] for callers that do
