@@ -327,11 +327,14 @@ fn verify(
             }
         }
     }
-    ownership_fold
+    let peak = ownership_fold
         .finish(&mut report, input.findings as usize, &|pos| {
             input.plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(|e| CommandError::Input(format!("check: {e}")))?;
+    if report.has_rules() {
+        report.set_ownership_counters(peak.counters());
+    }
     record.steps.push(clock.end(run_id(&summary.run_path)));
     let _ = err.write_all(report.error_lines().as_bytes());
     if let Some(path) = input.report {

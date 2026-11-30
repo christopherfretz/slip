@@ -79,6 +79,8 @@ fn map_shard(owned_lists: Option<OwnedLists>) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists,
+        ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 
@@ -776,4 +778,38 @@ fn ownership_v3_blob_round_trip_and_invariants() {
         assert!(err.what.contains(substr), "expected `{substr}` in `{}`", err.what);
         assert!(bad.validate().unwrap_err().contains(substr));
     }
+}
+
+#[test]
+fn existing_record_roundtrip_and_errors() {
+    use slip_model::owned_lists::ExistingRecord;
+
+    let rec = ExistingRecord {
+        map_run: d(0xaa),
+        files: d(0xbb),
+        whole: 3,
+        keys: 42,
+        local: 17,
+        lists: 99,
+        observers: 12,
+        skipped: 1,
+    };
+    let bytes = rec.to_bytes();
+    assert_eq!(ExistingRecord::from_bytes(&bytes).unwrap(), rec);
+
+    // Every strict prefix is truncated.
+    for cut in 0..bytes.len() {
+        assert!(ExistingRecord::from_bytes(&bytes[..cut]).is_err(), "cut {cut}");
+    }
+    // Trailing byte refused.
+    let mut extra = bytes.clone();
+    extra.push(0);
+    assert_eq!(ExistingRecord::from_bytes(&extra).unwrap_err().kind, ErrorKind::Malformed);
+    // Unsupported format version refused.
+    let mut bad_ver = bytes;
+    bad_ver[0] = 2;
+    assert_eq!(
+        ExistingRecord::from_bytes(&bad_ver).unwrap_err().kind,
+        ErrorKind::UnsupportedVersion
+    );
 }

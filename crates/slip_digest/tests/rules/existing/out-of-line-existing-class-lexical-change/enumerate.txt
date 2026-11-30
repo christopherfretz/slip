@@ -1,0 +1,2 @@
+differs: hand-lists-unmoved-space hand-written existing.txt lists source namespace member outer::h() (outer is not a rule target)
+-wide outer::h()

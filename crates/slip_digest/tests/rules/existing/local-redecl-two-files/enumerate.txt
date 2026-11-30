@@ -1,0 +1,2 @@
+differs: deliberately-wrong deliberately incomplete existing.txt lists acme::helper() only in h.h and omits main.cpp
++local acme::helper()

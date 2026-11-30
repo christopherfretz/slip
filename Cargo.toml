@@ -106,3 +106,8 @@ codegen-units = 16
 incremental = true
 debug-assertions = false
 overflow-checks = false
+
+# WP-206: optimise dependencies (Kiln, hashbrown) in tests while workspace crates
+# stay at opt-level = 0 so debug_assert!, overflow checks and debugging are unchanged.
+[profile.dev.package."*"]
+opt-level = 1

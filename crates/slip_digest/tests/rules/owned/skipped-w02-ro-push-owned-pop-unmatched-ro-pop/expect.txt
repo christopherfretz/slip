@@ -1,0 +1,6 @@
+# WP-180 fix round 4, SF-D4 (review D's e09): a read-only push_macro, an owned pop_macro takes it, a
+# read-only redefinition, a read-only pop_macro unmatched here (it restores DEP_V 1 in the dependency's
+# build): refused. Kills M_stolen (macro_walk.rs).
+indeterminate <order>
+use 1 via 1 direct 0
+made acme::CondY

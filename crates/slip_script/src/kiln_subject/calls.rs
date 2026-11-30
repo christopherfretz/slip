@@ -1022,32 +1022,11 @@ impl KilnSubject<'_> {
     }
 
     /// The first and last token locations of `e` as written, from Kiln's
-    /// `kiln_parse::ExprExtents` (Kiln WP-2327).
-    ///
-    /// One Kiln gap handled here (filed under "For Kiln" in WP-148): for a
-    /// member call to an explicit-object-parameter function (`s.f(2)`),
-    /// `WrittenExtents` takes `CallExpr`'s `first_child` (`f`) rather than
-    /// the object argument (`s`, `call_args[0]`), so `first` is adjusted to
-    /// the object's first token.
+    /// `kiln_parse::ExprExtents` (Kiln WP-2327; explicit-object-parameter
+    /// member calls `s.f(2)` start at `s` since Kiln WP-3691).
     pub(super) fn expr_tokens(&self, e: ExprId) -> Result<(Loc, Loc), NoExtent> {
         let kind = self.ast.exprs.get(e).kind();
-        let (mut first, last) = self
-            .expr_extents()
-            .written_extent(e)
-            .ok_or(NoExtent::new(kind, "no written extent"))?;
-        if self.explicit_object(e) == Some(Object::Before) {
-            let obj = self
-                .ast
-                .lists
-                .at::<ExprId>(self.ast.exprs.call_args(e), 0)
-                .ok_or(NoExtent::new(kind, "no object"))?;
-            first = self
-                .expr_extents()
-                .written_extent(obj)
-                .ok_or(NoExtent::new(kind, "no written extent"))?
-                .0;
-        }
-        Ok((first, last))
+        self.expr_extents().written_extent(e).ok_or(NoExtent::new(kind, "no written extent"))
     }
 
     /// The location of the first token of `e`.

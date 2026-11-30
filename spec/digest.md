@@ -278,15 +278,17 @@ member).
 
 Kiln's account of what in the AST exists only because the translation unit
 used it (Kiln `62afe3289`), and where each goes. At the pinned
-`040bc36bf` (WP-173; `60fb5ab9d` from WP-163, `4a83f6e3c` from WP-066) it
-still holds: what Kiln added since (the definition-context operator sets,
-the names of an overloaded member access, the shadows of a
-using-declaration, the owner of a closure, the checked mark of an
-attribute, `ColdDeclData::written_decl_type` for deduced placeholders) is
-recorded where the source is parsed, whatever the unit uses, and the
-written-reference, declaration-extent and static-initialization-fact
-tables exist only when a client turns them on, as does the preprocessing
-record, which is the preprocessor's and not the AST's.
+`fd3b10ed0` (WP-191; `040bc36bf` from WP-173, `60fb5ab9d` from WP-163,
+`4a83f6e3c` from WP-066) it still holds: what Kiln added since (the
+definition-context operator sets, the names of an overloaded member access,
+the shadows of a using-declaration, the owner of a closure, the checked mark
+of an attribute, `ColdDeclData::written_decl_type` for deduced placeholders,
+`ColdDeclData::decl_qualifier`, `TemplateTables::explicit_inst_qualifiers`,
+`CallExpr` `ExprFlags::MEMBER_SYNTAX`, `DeclArena::decl_gen`) is recorded
+where the source is parsed, whatever the unit uses, and the written-reference,
+declaration-extent and static-initialization-fact tables exist only when a
+client turns them on, as does the preprocessing record, which is the
+preprocessor's and not the AST's.
 Every digested parse turns the written-reference table on (WP-156 fix
 round 3; §2.4 site 9): it is what the source wrote, the same whatever
 the unit uses.
@@ -458,12 +460,12 @@ a standard container (`spec/landed/digest/WP-153.md` §12). The design
 that removes the limit is `spec/landed/digest/WP-153.md`; what it needs
 of Kiln is `docs/requests/KR9-substitution-bindings.md`.
 
-**A limit: a friend definition not instantiated** (found by the review
-of WP-158, its finding F1). A friend function defined in a class
-template, and declared again by another declaration that an
-instantiation also makes, is called; Kiln does not instantiate its
-definition when the redeclaration instantiated *later* is the one the
-call names:
+**A former limit (closed at Kiln `fd3b10ed0` by WP-3686, WP-191): a friend
+definition not instantiated** (found by the review of WP-158, its finding F1).
+Before Kiln WP-3686, a friend function defined in a class template and declared
+again by another declaration that an instantiation also makes was not
+instantiated when the redeclaration instantiated *later* was the one the call
+named:
 
 ```cpp
 struct D;
@@ -493,12 +495,13 @@ declaration itself whenever it was instantiated from a pattern; the
 search for the redeclaration whose pattern has a body (`:2329`) is
 reached only for a declaration that was not, so the later friend's
 pattern, which has no body, is the one instantiated, and nothing is.
-The request to Kiln is in `docs/wp/WP-158.md` ("Fix round 1", "For
-Kiln"). Nothing guards it in Slip (Kiln is parked, and the guard the
-review sketched would read the same missing definition). The rules
-pairs `rules/wp158/friend-two-classes-rev` (equal today: the limit) and
-`friend-twice-one-class-rev` (the collision) and the pitfall row R26
-pin it; each changes when Kiln instantiates the definition.
+Kiln WP-3686 (PR #948 `60449e5d9`, pinned in WP-191) fixed this: in both
+two-class orders `fr(X, D *)::<definition>` is instantiated and differs
+(`rules/wp158/friend-two-classes-rev`, pitfall R26 `bad/`). The original
+request to Kiln is recorded in `docs/wp/WP-158.md` ("Fix round 1", "For
+Kiln"). The rules pairs `rules/wp158/friend-two-classes-rev` (now
+differing) and `friend-twice-one-class-rev` (failing closed via the
+collision) and the pitfall row R26 pin this behaviour.
 
 ### 2.4 Operand units
 
@@ -626,6 +629,35 @@ its entity is no namespace or namespace alias. Its unit is the unit
 that holds its holder (for a declarator group's shared entry, each
 declaration's); one the translation unit holds, or a declaration no
 unit holds (a parameter of a function type), belongs to `<order>`.
+
+**A friend class template's own head** (WP-126 fix round 3, WP-211). An entry
+written in the template-head of a friend that names a class template of
+no class is the friend's unit's, on both spellings of the friend. An
+unqualified friend (`FriendFormAnswer::None`) redeclares its target, and
+the redeclaration holds the entries of its head (Kiln `spec/ast.md`
+§18.3), so each entry that redeclaration holds is the friend's, and
+`operands::begin` skips that redeclaration on the target's own unit while
+`operands::friend_form` scans the head of an uninstantiated unqualified
+friend class template on the friend's unit (never scanning defaults, since a
+friend template cannot carry default template arguments and member targets'
+defaults belong to their own declaration). A qualified one (a resolved `Class` row of
+`Ast::friend_form` with a head of its own) leaves them to the befriending
+class, so an entry that class holds is the friend's when its preprocessed
+translation-unit position (`operands::ledger::tu_path`, climbing macro
+expansions and `#include` sites from outermost to innermost) lies in
+exactly one such friend's span, from its first head's `template` through
+its name (covering several friends in one macro invocation and an
+`#include` in the middle of a head; any overlapping span still fails
+closed to `None`). The friend's key-form head
+(`own_spelling::write_friend_heads_key`) meets the names its expressions
+write in its own stream, concept-ids included, not those of a key or a
+type's digest it computes (`type_nesting == 0`): a non-dependent name in a
+dependent written type of the head (`decltype(U{}, K)*`) stays a site-9
+entry of the friend's operand unit on both sides. An instantiated friend
+of a class template whose `FriendFormAnswer` is `None` normalises its head
+to the target's representative (`Walk::representative`) so unqualified and
+qualified spellings agree in the specialisation (while dependent member
+types in an instantiated friend head still wait on Kiln K1).
 
 **A specialisation's own rows** (WP-156 fix round 4, the fourth
 review's WRONG-ANSWER 1). A dependent entry of a pattern takes no part
@@ -1074,7 +1106,17 @@ and its namespaces theirs, with only what its discriminators mention
 mapped. (Because a rule's parent is written in mapped terms without the
 existing lists, a rule on a member of an existing entity cannot match
 either and fails closed; `verify.md` §2.1 limit 1,
-`rules/existing/member-of-existing-renamed`.) The definition and the reason are `verify.md` §2.1 "Rules rename
+`rules/existing/member-of-existing-renamed`.) An owned entity every
+declaration of which was **made by instantiation** (a hidden friend Kiln
+declares in an instantiation of a class template: a member of the
+namespace, [namespace.memdef]/3, that no declaration in source writes) is
+named by neither list, and is existing iff the class each of its
+declarations was instantiated in is (WP-172: starting from the
+declaration's lexical class, climbing semantic contexts (`ctx()`) through
+enclosing classes and from each class specialisation to its template to
+the first class or class template keyed directly under a namespace,
+`Walk::instantiating_class`; not existing when there is none). The
+definition and the reason are `verify.md` §2.1 "Rules rename
 owned entities only" and "Entities that were already there". A file may
 also be **rebuilt** (`verify.md` §2.1, WP-118): for everything in this
 section it is read as an owned file, except that an entity with C
@@ -1083,7 +1125,17 @@ above is therefore: a parent that is not a namespace has its own key; a
 namespace parent is mapped from the point of view of the entity being
 keyed: the same namespace can have two keys in one walk, one in the
 **mapped** (owned, moved) view and one in the **unmapped** (dependency or
-existing) view, and its own unit has the key of its own view.
+existing) view, and its own unit has the key of its own view. Likewise,
+a stream row that writes an enclosing namespace scope
+(`ColdDeclData::lexical_ctx`, WP-209) writes that namespace in the same
+view — mapped or unmapped — as the entity's semantic parent chain uses
+for its enclosing namespaces (`Walk::key_namespace_view`), rather than
+in the namespace's own view: an out-of-line member defined inside a
+namespace opening (`namespace acme { int C::f() {…} }`) writes the
+opening in the mapped view when its class moves and in the unmapped view
+when its class stays (existing or dependency), whatever `Declared.existing`
+holds, while any real lexical change (moving to file scope, to another
+opening, or into an unmoved namespace) still differs.
 
 **A namespace's unit in each view** (WP-140, WP-144). A namespace is
 owned iff none of its openings lies in a read-only file (`verify.md`
@@ -1900,16 +1952,27 @@ same candidates and of the exact same kinds, and equal `sel`:
      own stream), so it emits no site byte; the outer `stream'` sees only its
      fixed-size digest or strict bytes.
    - **Same-stream states determined by grammar position.** `spelling_off`,
-     `profile` (`unit.expr.profile.is_some()`), and `numbering`
-     (`local::numbering_mode`) can suppress site bytes while writing into the
-     same stream. This is sound because each of these states is uniquely
-     determined by grammar position in the stream: `spelling_off` and `profile`
-     are entered and exited only at fixed, tagged profile-expression productions
-     (`expr_dep::profile_expr`), so the decoder knows from enclosing grammar
-     position alone that strict bytes with no site byte appear throughout that
-     sub-production; and `numbering` runs only during the `local::number_all`
-     pre-pass (before any kept unit stream is opened), never inside a kept unit
-     stream. Hence at every byte offset of `stream'` the decoder knows
+     `profile` (`unit.expr.profile.is_some()`), `detached`
+     (`unit.local.detached`), and `numbering` (`local::numbering_mode`) can
+     suppress site bytes while writing into the same stream. This is sound
+     because each of these states is uniquely determined by grammar position in
+     the stream:
+     - `spelling_off` is raised and lowered only around fixed, grammar-determined
+       canonical sub-productions: canonical profile expressions and
+       requires-clauses (`expr_dep::profile_expr`, `expr_dep.rs:442`, `:475`),
+       canonical nested-name-specifiers (`Walk::write_written_nns`,
+       `types.rs:748`), canonical template argument lists (`Walk::write_args`,
+       `types.rs:829`), template-parameter default canonical writes
+       (`templ::decl_maps`, `templ.rs:609`), and own-spelling profile writes
+       (`own_spelling.rs:864`, `:887`, which also write into fresh streams);
+     - `profile` is entered and exited only at `expr_dep::profile_expr`;
+     - `detached` (`local::detached`) is entered and exited only when walking
+       dependent expressions inside types (`Walk::write_type_expr`,
+       `types.rs:929`, `:931`, which also runs under `type_nesting > 0` in a
+       type stream);
+     - `numbering` runs only during the `local::number_all` pre-pass (before
+       any kept unit stream is opened), never inside a kept unit stream.
+     Hence at every byte offset of `stream'` the decoder knows
      deterministically whether a candidate carries a site byte or raw strict
      bytes.
 9. **Conclusion and strict-equality corollary.** By structural induction over
@@ -2162,12 +2225,65 @@ The names digest is never part of a unit's digest, a group's or `tu`:
 no unit digest changes by it. Its mutations and the cases that pin each
 decision are in `spec/landed/verify/WP-112.md`.
 
-**Stringised literal candidate (`Relax`).** Under `Relax` (§8.1), every
-`StringLiteral` written into a unit's own stream is an `(L)` candidate spanning
-its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte `0`
-keeps the strict payload; byte `2` replaces it with marked content carrying the
-literal's `StringKind`, element type without array bound, part count, and
-length-prefixed unmarked stretches (`uv 0`) and marked runs (`uv 1`).
+**Stringised literal candidate (`Relax`, G-str; WP-188).** Under `Relax` (§8.1),
+every `StringLiteral` written into a unit's own stream is an `(L)` candidate
+spanning its contiguous strict payload (`ty`, `StringKind`, and `string`). Byte
+`0` keeps the strict payload; byte `2` replaces it with marked content carrying
+the literal's `StringKind` tag, element type digest (without array bound, read
+from `type_memo` with no side effect on the strict walk), part count, and in
+order `uv 0, uv len, bytes` for each maximal unmarked stretch and
+`uv 1, uv len, payload` for each marked run (`marks` records the claim ids in
+order).
+
+A **markable edit** (WP-188: claim kind 1 only; kinds 2 and 3 come with WP-190)
+is a span of an `OVLY` version 2 overlay (`edits.md` §7.1) with a non-empty pre
+range (`pre_lo < pre_hi`) whose post range `[post_lo, post_hi)` is **exact**ly
+the range of one spelled obligation `(file, lo, hi, key)` and no second
+obligation at that range; its marker payload is `uv 1, key`. `Relax.edits` is
+empty without a namespace rule, for a version 1 overlay, or in the tree form;
+the pre-image walk reads `[pre_lo, pre_hi)` and the post-image walk reads
+`[post_lo, post_hi)`.
+
+A `StringLiteral` candidate is admitted as a **string site** (byte `2`) iff all
+five conditions hold (any failure keeps byte `0`, strict):
+
+1. **Decayed.** Operand, through parentheses only, of an `ArrayToPointerDecay`
+   written in the same stream (`decayed && by_value == 0`). A literal whose
+   array bound or object is read (`sizeof`, array initialisation, reference to
+   array, `constexpr` pointer) is strict.
+2. **Stringise origin.** Ordinary `StringKind`; `pp.origin(sm, loc)` is
+   `Origin::Made { exp: Some(e), kind: MadeKind::Stringize, .. }`;
+   `pp.made(sm, loc)` has `arg` and neither `va_opt` nor `invalid`; `e` is not
+   `REGROUPED`.
+3. **One token (KG1 interim).** `ast.exprs.end_loc(expr)` is absent or equal to
+   `loc`, and `kiln_lex::literal::decode_string` of `pp.made_text(sm, loc)`
+   succeeds as an ordinary string with no ud-suffix whose bytes equal the AST
+   `StringLiteral`'s bytes. Adjacent concatenation (`"x" #e`, `#e ""`) fails
+   here.
+4. **Alignment (KG5 interim).** With `t_1 … t_n` the tokens of `args(e)[arg]`
+   (`n >= 1`) and `sp_j` the raw bytes at each token's spelling location
+   (measured by `kiln_lex::token_end` with a fresh interner, none beginning with
+   `' '`), the literal's bytes are uniquely `sp_1 s_2 sp_2 … s_n sp_n` with each
+   `s_j` empty or one ASCII space.
+5. **Edited tokens and run boundaries.** Each `t_j` spelled in a real,
+   un-recoded file (`!is_written_in_scratch_space`, `load_report.is_clean()`)
+   matching a markable edit `m` whose range for this image contains `t_j`
+   completely is edited by `m`; a partly covered token fails closed. Each
+   maximal monotonic run of consecutive tokens edited by one `m` must begin at
+   `m`'s `lo` and end at `m`'s `hi` (else the literal is strict). At least one
+   marked run is required. Every separator `s_j` outside a marked run (between
+   unmarked tokens, immediately before or after a marked run, and between two
+   adjacent marked runs) is written into unmarked content so that no byte
+   outside the markable spans is dropped; only separators strictly inside one
+   marked run are absorbed into that marker.
+
+Fail-closed shapes (accepted at the cost of a `changed` finding): a span on
+`legacy::g` inside a global-qualified `::legacy::g` (only a span covering the
+full `::legacy::g` matches `whole_written_range`), a span covering a full
+template-id such as `legacy::f<int>` (only a span covering the template name
+`legacy::f` matches the written reference), and a requalified macro body
+forwarded through `XSTR` (the edited tokens sit on a `#define` directive line,
+which produces no written-reference file range).
 
 ## 10. Indeterminate units
 
@@ -2210,7 +2326,16 @@ this spec says:
   symbol's visibility depends on where each use is
   (`visibility_by_use`, WP-113);
 - it holds a use of a default too large for the walk to follow
-  (`Unsupported("default/reach-limit")`, §9 "Defaults at a use").
+  (`Unsupported("default/reach-limit")`, §9 "Defaults at a use");
+- it holds an operator whose callee or associated set
+  `slip_kiln::written::operator_exprs` gives as `Unknown`
+  (`OperatorCallee::Unknown`, `AssocSetResult::Unknown`;
+  `spec/landed/edits/WP-176.md`, `spec/landed/digest-kinds/WP-191.md` §8),
+  for any consumer that reads those facts. An `Unknown` associated set is
+  never an empty one: a consumer that reads it as empty would claim that
+  no namespace or class can supply a candidate, which is what the set
+  could not establish. No consumer reads these facts at this pin; the
+  rule binds the first one (WP-191 fix round 2 N-1).
 
 **No unit vanishes.** An entity that §2.1 makes a unit and whose key
 cannot be formed (an unexpected parent or name, a cycle, a kind whose key
@@ -2410,6 +2535,50 @@ units, closing wrong equals where an instantiated class's virtual member
 changes whether or what it overrides through a one-sided derived member
 (WA-2). No baseline of scheme 3 is recorded since WP-156, so it shares
 the number 3. The supervisor confirms that at the merge.
+
+WP-126 reads `Ast::friend_form` (Kiln WP-3164) in `own_spelling::friend_name`
+(turning previously indeterminate `spelling/friend-name` friends determinate,
+and writing own `heads` and `requires` on resolved rows that carry them;
+`NotCarried` from a module image stays indeterminate) and writes the unit
+own-spelling list at the end of resolved and `default_argument` unit streams
+(`demand::write_part`, closing wrong equals where a resolved `definition` or
+`default_argument` unit pushed spelling facts such as `Fact::Chosen` or
+`Fact::Found`; `spec/landed/digest/WP-126.md`). **Ruled: `scheme` stays 3:**
+no baseline of scheme 3 has been recorded (`bench/baselines` dates from
+WP-050), so WP-126 shares `scheme = 3`.
+
+WP-191 (the Kiln pin `fd3b10ed0`) adds four rows: `ColdDeclData`
+`decl_qualifier` (`unsupported`, WP-156 / WP-126), `TemplateTables`
+`explicit_inst_qualifiers` (`unsupported`, WP-156 / WP-126), `DeclArena`
+`decl_gen` (`out`, monotonic declaration generation counter invalidating
+memoised substitution failures after new declarations, Kiln WP-3697), and
+`CallExpr` `bits-member-syntax` (`out`, `location`,
+`ExprFlags::MEMBER_SYNTAX`, read only by `Ast::begin_loc` /
+`WrittenExtents`). No stream reads any of the four;
+two Kiln fixes change outcomes on previously-defective cases — WP-3686
+instantiates the friend definition in `rules/wp158/friend-two-classes-rev`
+(closing the wrong-equal limit of §2.3) and WP-3697 clears
+`ClassPartialAmbiguity` on a later explicit specialisation (moving
+`subst-failed-class-partial-ambiguity-then-explicit-spec` from
+indeterminate to equal). No existing determinate non-defective unit's
+stream, key or tag changes (`spec/landed/digest-kinds/WP-191.md`);
+`scheme` stays 3 (to be confirmed by the supervisor at the merge).
+
+WP-211 closes the friend-head over-refusals left by WP-126's re-check d
+(`spec/landed/digest/WP-211.md`): friend-head written-type operands belong to
+the friend unit on both spellings (MF-A), instantiated friend class templates
+normalise to `Walk::representative` on `FriendFormAnswer::None` (MF-B; dependent
+member-type spec rows wait on Kiln K1), friend-head spans compare in
+preprocessed translation-unit order `tu_path` (MF-C and mid-head `#include`),
+and friend function templates in class templates whose qualifier names the
+befriending class's innermost enclosing namespace (`home_namespace`, inline
+namespaces not transparent) agree across unqualified and qualified spellings
+when every other `lookup_local` entry in that namespace is a direct visible
+`FunctionTemplate` and one matches by relative-depth signature including
+trailing `requires` (Q4; non-template non-dependent friend functions wait on
+Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
+baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
+`scheme = 3`.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
@@ -2690,7 +2859,6 @@ true by mechanism, not by review alone.
    (`demand::tests::unheld_reads_what_kiln_instantiated`) shows that the
    count reads Kiln's facts: with no unit written, it counts every
    instantiated body and default argument of the four shapes of WP-158.
-
 8. **Operand sites** (WP-156). The operand sites are a class of their
    own (`digest-kinds.md` §11.11), listed by name: what a written type
    holds as an expression. Each holder of §2.4 and each site is a
@@ -2710,6 +2878,36 @@ true by mechanism, not by review alone.
    (`operands::census::SLOTS`) gives every stored written type of
    Kiln's role tables and schema descriptors a row, and its test holds
    the two together.
+10. **Every dependent-lookup expression is reached or accounted for** (WP-122,
+    `reach.rs`, `spec/landed/digest/WP-122.md`). An opt-in reach record
+    (`ReachBits`, one bit per `Ast::exprs` node, `None` on the ordinary walk)
+    marks every expression node the walk writes (first writing and
+    back-reference) or reads via `own_spelling`, changing zero output bytes.
+    `reach::audit` checks every unreached node of the audited `ExprKind`s
+    (an exhaustive 98-variant ledger with no wildcard) against the accounted
+    verdict classes (*read elsewhere*, *not part of the program*,
+    *instantiation copy*), verifying exact AST `DeclId` ownership
+    (`ExprOwnerMap`) so instantiation copies at the same raw `Loc` cannot hide
+    live lookups; anything in no class lands in `unaccounted` and fails
+    closed. The gate test `tests/reach.rs` enforces zero unaccounted nodes
+    (save exactly the blessed Kiln K1 tripwire, which fails when it vanishes)
+    and checks the `(class, construct, count, example)` table against
+    `tests/reach/expected.txt`, and each node's class against
+    `tests/reach/nodes.txt`, over both sides of every pair directory.
+    Behind `Options::reach_net` (off by default; implies `parse.written = true`
+    in the worker so exact `decl_extents` are populated), `UnitLocator`
+    locates strictly by exact `Ast::decl_extents` (never a fallback span,
+    giving explicit instantiations their own written extents): any unit
+    (templated or non-templated) whose exact extent holds an unaccounted
+    unreached audited node becomes indeterminate with
+    `Cause::Unaccounted("spelling/unreached")`, and any unaccounted node with
+    no exact owner (`None`, including when the locator skipped a non-friend
+    `Derived` owner) fails closed across every unit of the TU (and is counted
+    by `digest.reach.unowned_unaccounted` and `digest.reach.tu_wide_triggers`
+    when `reach_net` is enabled). A locator that cannot be built (an extent it
+    cannot record, an inclusion chain it cannot follow) also fails closed
+    across the TU, under its own cause `Cause::Unaccounted("reach/locator-broken")`,
+    counted by `digest.reach.locator_broken`.
 
 ## 14. What the tests must show
 
@@ -2803,6 +3001,8 @@ A pair test's directory (`spec/digest-kinds.md` §1.5) may hold
 - `crates/slip_digest/tests/runner.rs` — §14.1, the runners' reading of
   `expect.txt`, over the fixtures of `tests/runner/`.
 - `crates/slip_digest/tests/records.rs`, `trace.rs` — §4.4.
+- `crates/slip_digest/tests/reach.rs`, `tests/reach/expected.txt` — §13
+  item 10, the reach audit gate and reach net (WP-122).
 - `crates/slip_digest/tests/names.rs` and the `names-changed` lines of
   the pairs — §9 "The names digest" (WP-112).
 - `frames_fit_the_stack` in `crates/slip_digest/src/expr.rs` and the

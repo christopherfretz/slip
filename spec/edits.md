@@ -625,8 +625,58 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   shards is `(file path, at, side, rank, token, pieces)` under its own
   domain tag (`slip.reduce.insert.v1`), leaving `replace` edit identities
   unchanged. Map-side rule (checked by `slip_apply` / `slip check` where
-  source bytes are read): no preprocessing directive may lie between `at`
-  and the bound token, nor strictly contain `at`. Pure `replace` groups
+  source bytes are read): the **gap** between `at` and the bound token
+  (`[at, token.lo)` for `before`, `[token.hi, at)` for `after`) is white
+  space only: spaces, tabs, form feeds, vertical tabs, line endings, line
+  splices, whole comments and the other white space clang skips between
+  tokens: a NUL, a BOM at the start of the file, and Unicode white space
+  (clang 19's set: U+0085, U+00A0, U+1680, U+180E, U+2000 to U+200A,
+  U+2028, U+2029, U+202F, U+205F and U+3000), in UTF-8 or as a universal
+  character name (`\u00A0`, `\U000000A0`, `\u{A0}`, `\N{NO-BREAK
+  SPACE}`). A `#` behind such white space at a line start begins a
+  directive; Unicode white space ends an identifier and a pp-number; and
+  an offset before the end of a BOM at the file's start is inside a
+  token (text there would move the BOM off the start, where clang
+  rejects it) (fix round 10). No token or literal lies in it; neither
+  end of it, and neither end of the bound token, lies inside a comment,
+  a literal or a token; and no preprocessing directive lies in it or
+  strictly contains `at`. Tokens are read as the lexer reads them:
+  punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
+  as `<` then `::` unless `:` or `>` follows), identifiers with their
+  universal character names, a string or character literal with its
+  encoding prefix (`L`, `u`, `U`, `u8`, and the raw prefixes) and its
+  ud-suffix (`"ab"_s`), a pp-number through universal character names,
+  all through line splices and under both trigraph readings. Line
+  splices are read as clang reads them: `\` or
+  `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
+  Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
+  line ending of its own; that narrow reading is checked too, and a
+  failure under either reading refuses the set. That holds for the rule
+  on directives too: a directive either reading finds in the gap, or
+  around `at`, refuses the set. Clang can see a directive the narrow
+  reading does not (`*\`, `\n\r`, `/` closes a comment for clang only),
+  and the narrow reading, Kiln's, one clang does not (after a `\r` that
+  ends a splice's line) (fix round 9 of `spec/landed/edits/WP-174.md`).
+  Clang's reading also takes NULs in the splice white space of a block
+  comment's closer (`*\`, NUL, `\n`, `/` closes it, as clang's
+  `isEndOfBlockCommentWithEscapedNewLine` reads it); Kiln's does not, so
+  a file holding a NUL is read under both readings too (fix round 10).
+  One cut inside a punctuator is allowed here: right
+  after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
+  that closes a template argument list into two tokens (apply does not
+  parse, so it takes such a cut for that split). A run of insertions
+  written there is refused by the post-image's check while the
+  post-image still holds that punctuator (§7.1, *Context*). A
+  directive is a logical line whose first token is `#`, `%:` or `??=`
+  (trigraphs on), or an `import`, `export import`, `module` or
+  `export module` line ([cpp.pre]). It ends before its line's line
+  ending, `\n` or `\r\n` alike. An `after` insertion bound to a
+  directive's last token (the closing `>` of an `#include <…>` wrapped
+  as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
+  `at` at that line's end: the run would be written inside the
+  directive, and apply refuses it (§7.1, *Context*). Producers bind such
+  an insertion at the next line's start, `at` just after the line
+  ending, with the line ending in its gap. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
 - `keep` and `unresolved` claims have tiers 0 and 1 only, and their range
@@ -1422,7 +1472,13 @@ refused one has none.
   `dependent_landings`) and `slip_reduce::declared` fail closed
   (`LayoutError::DependentWithInsertions`) whenever an edit set has both
   any insertion and any `dependent` piece (whether in a replace edit or
-  inside an insertion).
+  inside an insertion). The calculations that give post-image offsets
+  of spelled text from the edit set alone (`slip_model::landings::landings`,
+  `Layout::landings` and `Layout::for_each_spelled`) refuse any edit set
+  with an insertion, dependent pieces or not: `LayoutError::Invalid`, or
+  `LayoutError::DependentWithInsertions` when the set also has a
+  `dependent` piece. With insertions, only apply's composition knows
+  where text lands (§7.1).
 
 That `Declared` is derived by untrusted code is the design: a rule that is
 wrong or missing cannot make two different programs compare equal
@@ -1499,21 +1555,161 @@ exchanged; and an edit inside another edit's range is not applied at its
 own place: it appears wherever a copy carries it.
 
 **Insertions** (WP-174). Before composing a file with insertions, apply
-checks that no preprocessing directive lies between any insertion's offset
-and its bound token (nor strictly contains the offset), refusing the set
-as `Invalid` if one does. An insertion travels with every copy whose range
+checks §4.2's map-side rule for every insertion (its gap, and no
+directive in it or around its offset) and the clamp rule below, refusing
+the set as `Invalid` if one fails. The check lexes the file: comments
+(their openers and closers read through splices), string, character and
+raw string literals (with their encoding or raw prefixes and their
+ud-suffixes, so `L"x"` and `"ab"_s` are one literal each; fix round 10),
+pp-numbers (with digit separators and universal character names) and
+other tokens, with §4.2's white space between them (a NUL, a BOM at the
+file's start, Unicode white space). It reads a line splice as `\` or `??/`,
+then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
+a line ending (the narrow reading), and, when the file holds a `\n\r`,
+also with `\n\r` as the splice's line ending, as clang reads it (the
+wide reading; §4.2); when the file holds a NUL, the wide reading also
+takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
+lexes the file under each splice reading twice, once reading `??/` and
+`??=` as trigraphs and once not; a failure under any reading refuses the
+set, §4.2's rule on directives included. An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
 contains the whole bound token); if a root replace edit covers its bound
 token and a copy carries the insertion, it is emitted only in the copy
-and does not remain at the old offset. At one offset, insertions are
-written in `(side, rank)` order — `after` before `before`, ascending
-`rank` — each on a line of its own with the leading `[ \t]*` indentation
-and line ending of the line of its bound token (breaking the line after
-code or a preceding backslash-newline line splice, and moving leading
-`[ \t]*` indentation after the insertion identically on root and copy
-paths). Every `spelled` piece (or keyed `identifier` piece) inside an
+and does not remain at the old offset.
+
+*Order.* At one offset, insertions are written in `(side, rank)` order:
+`after` before `before`, then ascending `rank`. A copy writes the
+insertions it carries in the same `(at, side, rank)` order as the root.
+An insertion whose offset lies outside the copied range is written at
+the nearer end of the range (it is **clamped**), and only when the bytes
+between its offset and that end are spaces and tabs, none in a comment
+or literal. Otherwise (a token, a comment or part of one, part of a
+literal, a line ending or a splice lies there) the set is refused as
+`Invalid`: the copy would write the run where the root does not, across
+a line or into a comment or literal. Runs that meet, with only spaces
+and tabs and no spelled text between them, are one run, whatever wrote
+them: the file's own text, one copy, two adjacent copies, a copy and
+the text around it, at any depth. The spaces and tabs between the runs
+move after it. Its insertions keep the order they were written in,
+except within one **source gap**: insertions of one file whose offsets
+have only spaces and tabs between them in that file (the root writes
+them as one run). Each stretch of insertions of one source gap is
+written in the claims' `(at, side, rank)` order, since copies can split
+a gap and the root writes all of it in that order. Insertions of
+different gaps (insertions of two files are always of different gaps)
+meet only because the copies' layout puts them side by side, as in an
+exchange `[copy(b), copy(a)]` or a duplicate `[copy(a), copy(a)]`; each
+copy writes its own as the root of the rearranged file would, so they
+keep the copies' order. One insertion reached twice (a duplicate)
+keeps both places.
+
+*Context.* A run of insertions is written as code, on lines of its own.
+Apply lexes the post-image (and each insertion's own text, when a copy
+in it carries insertions) without its runs, under both trigraph
+readings and both splice readings (§4.2: the wide one only matters where
+the text holds a `\n\r` or a NUL), and refuses the set as `Invalid` when, under
+any reading, a run would land:
+
+- inside a preprocessing directive after its first byte, its
+  continuation lines included;
+- strictly inside a comment, a literal (raw string literals and
+  prefixed literals included, each with its prefix and its ud-suffix)
+  or a token. There is no exception for
+  Kiln's `>` splits. A run right after one of the leading `>`s of a
+  `>>`, `>=` or `>>=` of the post-image is refused with its own cause,
+  whatever the source says there and wherever its bytes came from,
+  even when the bound token ends or starts at the split (§4.2 allows
+  that cut in the source). Kiln splits such a punctuator only when its
+  `>` closes a template argument list. Whether it does is decided by a
+  parse of the post-image, which apply does not make, and any change in
+  the set can alter it: an edit on the same line, a declaration edited
+  on another line or in another file (a variable template made a
+  variable), or insertions alone (a wrap that shadows the template's
+  name). Then the `<` before the split is a less-than, and an operand
+  inserted at the split makes an image that compiles with another
+  meaning: `c<n>>1` with `0` inserted reads `c < n > 0 > 1`, where the
+  edits alone read `c < n >> 1`. No rule over a window of tokens can
+  see such a change (fix round 8 of `spec/landed/edits/WP-174.md`, which
+  drops the exemption that rounds 5 to 7 made). A run that touches the
+  punctuator's edge without being inside it (before the `>>` or after
+  it) is not refused by this rule, nor is a run at a source split that
+  the edits undo, so that the post-image has no such punctuator there
+  (the second `>` rewritten ` >`). No insertion of the namespace
+  migration is bound at a `>` split
+  (`docs/design/09-namespace-migration.md` §5.1, M3 and M4, and §5.4:
+  its insertions are the wrap halves around runs of namespace members,
+  bound at members' first and last tokens, braces and directive ends);
+- at the end of a comment, a literal or a directive that holds the
+  bound token of one of its `after` insertions (a `//` comment, an
+  unterminated literal, a directive at its line's end; a block comment
+  or a literal before its closer), or where that token is cannot be
+  told. The token would be commented out, quoted or in the directive,
+  and the insertion's text would not be.
+
+An `after` insertion whose bound token is before such an element, with
+the element in its gap (`int a; // c` and the insertion after the
+comment, bound to `;`), and a `before` insertion are not refused for an
+element that ends where the run lands. The bound token's place is
+known when it is in the file's own text where the run is written;
+copies and other edits between them are measured by what they write.
+
+*Lines.* Each insertion is written as three parts: the leading `[ \t]*`
+of its bound token's line (lines end at `\n`), its text, and that line's
+line ending (`\r\n` when the line ends in one, else `\n`). Apply decides
+the line structure around each run of insertions once, over the
+file's whole post-image, after every copy is expanded. So a run is
+written the same way whether the file's own text reaches it or a copy
+does, at any depth and cut anywhere. For each run, in order:
+
+- The `[ \t]*` that ends the post-image line before the run moves after
+  the run, unless spelled text lies in it. This happens after code too.
+  If code is left on that line, the first insertion's line ending is
+  written before the run.
+- A line splice is open when the bytes written so far, after at most one
+  line ending (`\n`, `\r`, `\r\n` or `\n\r`), end in `\` or `??/`
+  followed by `[ \t\f\v]*`. Clang and Kiln read the spaced form as a
+  splice, and `??/` counts whether or not trigraphs are on. A splice
+  can be open before the run, or after an insertion's line ending,
+  including one the insertion's own text opens. Then the line ending is
+  written again, at most twice, so the next insertion, or the text after
+  the run, starts a logical line of its own.
+- The last insertion's line ending is left out in one case. The run
+  follows code on its line, the next post-image byte after `[ \t]*` is
+  a line ending (or the end of an insertion that contains the run), and
+  no splice is open. In every other case it is written, so the text after the run
+  starts a line of its own. This includes the text after a lone
+  insertion, or after a run's last insertion, whose text ends in a
+  splice: an extra line ending closes the splice, and the set is not
+  refused.
+- When that line ending is written after a run that followed code, the
+  text after the run starts a line it did not start before. If that
+  text, under either trigraph reading, begins a directive (`#`, `%:` or
+  `??=`, as in `IGN(a # b)`, or an `import`, `export import`, `module`
+  or `export module` line), the set is refused as `Invalid`: the text
+  would become a directive. (An insertion's own text is its claim's,
+  and may begin one.)
+
+The root path and every copy path write byte-identical post-images
+around every insertion; no shape is an exception. A copy of exactly
+the bytes it replaces (an identity copy, at any depth, cut anywhere)
+writes the same bytes as the root, or the set is refused at the root
+too, or the copy's range or offset clamps an insertion across more than
+spaces and tabs (the clamp rule above). A run inside a `>>`, `>=` or
+`>>=` is refused at the root and through every copy alike (the context
+rule above). A copy that rearranges
+the file writes what the root writes on the file rearranged, up to
+indentation and line endings: each carried insertion moved with its
+bound token, clamped to the copy's edges, in the order above. The
+tokens are the same; the white space may not be, because a carried
+insertion keeps the indentation and line ending of its bound token's
+line in the source (*Lines* above), where the rearranged root would
+take those of the line the token is on after the rearrangement. A shape where a copy could not write those bytes is
+refused (the clamp rule and the context rule above). Apart from the
+directive and context rules above, no shape is refused for its line
+structure.
+Every `spelled` piece (or keyed `identifier` piece) inside an
 insertion produces an `Obligation` in `Overlay.spellings` at its exact
 post-image byte range, identical to one in a replacement (`verify.md` §10).
 
@@ -1549,19 +1745,41 @@ Overlay := edits:     digest                  the edit set id
            files:     list<OverlayFile>       sorted by path, no two equal; not empty
            spellings: list<Obligation>        verify.md §10.1; sorted by (file, lo, hi, key), no two equal
 
-OverlayFile := path: path                     real path: canonical, not `/` (§2.1)
-               pre:  Content
-               post: Content
+OverlayFile := path:  path                    real path: canonical, not `/` (§2.1)
+               pre:   Content
+               post:  Content
+               spans: list<Span>              version 2 only (WP-188): strictly ascending and disjoint in both coordinates
+
+Span := pre_lo: uv, pre_hi: uv, post_lo: uv, post_hi: uv   pre_lo <= pre_hi <= pre.size, post_lo <= post_hi <= post.size, not empty in both
 
 Content := size: uv, content: digest
 ```
 
-Kind `OVLY`, version 1, deterministic, one required section `overlay`
-(id 1). The **overlay id** is the container's content id. Invariants,
-checked in this order, each over its whole list: `files` not empty;
-every `path` canonical (`transform::is_canonical`); `files` strictly
-ascending by path; `spellings` strictly ascending; each `file` an index
-of `files`; `lo < hi <= post.size`.
+Kind `OVLY`, version 1 or 2, deterministic, one required section `overlay`
+(id 1). The **overlay id** is the container's content id. A writer writes
+version 2 iff at least one file carries a `Span` (as `slip_apply` does for
+every applied edit, one span per landed top-level edit — the edit's own
+pre/post byte ranges, never a minimised diff; a multi-piece edit therefore
+produces one span covering all its pieces and is never markable by G-str;
+WP-188; with insertions, each batch of insertions at one offset is one span
+too, its `pre` empty or the `[ \t]*` its run moves after it, and edits and
+batches whose runs meet, or that the moved white space reaches, are one span;
+WP-174), and version 1 otherwise (preserving version 1 bytes and content ids). Invariants, checked in this order, each over
+its whole list: `files` not empty; every `path` canonical
+(`transform::is_canonical`); `files` strictly ascending by path; a version 1
+container has no span and a version 2 container has at least one span; every
+span's `pre_lo <= pre_hi <= pre.size`, `post_lo <= post_hi <= post.size`, not
+empty in both coordinates (`pre_lo < pre_hi || post_lo < post_hi`), and spans
+of each file strictly ascending and disjoint in both coordinates; `spellings`
+strictly ascending; each `file` an index of `files`; `lo < hi <= post.size`.
+
+**Span guard (trusted base, WP-188).** `slip_model`'s reader checks structural
+span invariants only; the verify job checks the spans against the pre and post
+bytes for every loaded file of a version 2 overlay (`verify.md` §5.3): outside
+the spans `pre` and `post` must be byte-for-byte equal gap by gap and end with
+equal remaining tails, else `unverifiable` with reason
+`overlay: spans do not match the contents`. A version 1 overlay and the tree
+form carry no span, and G-str fails closed (does nothing).
 
 An overlay replaces the content of existing files. It creates and removes
 none (later versions). A file whose edits leave its bytes as they were is
@@ -3061,6 +3279,8 @@ declared <id>: rules <n>, exempt <n>
 overlay <id>: files <n>, spellings <n>
 verify: verified <n>, unchanged <n>, mismatch <n>, not_parsed <n>, unverifiable <n>, never_parsed <n>, failed <n>
 agreement: stale <n>, unused rules <n>
+ownership: conflicts <n>, unkeyable <n> (folded <n> observer(s))   omitted when both are 0 (WP-150)
+ownership pending: <n> observer(s)        omitted when 0 (WP-180 re-check e, N-E2)
                                           then the `rebuilt`, `unused rebuilt`, `rebuilt file` and `hint:` lines of verify.md §9.4
 spellings: passed <n>, failed <n>
 residue: dependent <n>, not_compiled <n>, not_planned <n>; mentions <n>
@@ -3079,6 +3299,9 @@ refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
 failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
+ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
+note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (section 47, WP-180 limit (iii) option (c)); omitted when 0
+note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
 stale <display>: still declared under its old name in <main file>
 spelling <why>: <path>:<line>:<column>: meant <key, first 16 digits>[, found <name>] (<n> observer(s))
 exempt <key, first 16 digits> <reason>: <path>:<line>:<column>[ (not in force)]

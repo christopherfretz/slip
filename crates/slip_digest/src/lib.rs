@@ -226,6 +226,7 @@ mod fp;
 mod groups;
 mod keys;
 mod local;
+mod macro_walk;
 pub mod map;
 mod names;
 mod ns_refs;
@@ -237,9 +238,11 @@ mod own_spelling;
 mod owned;
 mod owned_lists;
 pub mod query;
+pub mod reach;
 pub mod records;
 mod refs;
 pub mod relax;
+pub mod relax_str;
 mod rule_use;
 pub mod spelling;
 mod stmt;
@@ -260,9 +263,10 @@ pub use own_lists::{Fixed, FixedAs, Made};
 pub use owned::{Class, ReadOnly, ReadOnlyFiles};
 pub use relax::{
     Candidate, CandidateKind, MarkedPart, Relax, RelaxMissing, RelaxTables, RelaxedSite,
-    RelaxedUnit, SetElem, SetSiteData, SiteDecision, SiteKind, SitePredicate, StringSiteData,
-    encode_marked_content, encode_sel,
+    RelaxedUnit, SetElem, SetElemMeta, SetSiteData, SiteDecision, SiteKind, SitePredicate,
+    StringSiteData, encode_marked_content, encode_sel,
 };
+pub use relax_str::{MarkableEdit, RelaxSide, markable_edits_from_overlay};
 pub use rule_use::{Declares, RebuiltOutput};
 pub use walk::STACK_SIZE;
 
@@ -273,6 +277,12 @@ pub struct Input<'a> {
     /// The subject path of a buffer (digest §11): the caller knows the
     /// roots. Empty for a buffer that is no file.
     pub subject_path: &'a dyn Fn(kiln::source::FileId) -> Vec<u8>,
+    /// The translation unit's inclusion directives (`spec/verify.md` §2.1,
+    /// WP-180), read under a non-empty rule table (or ownership query) to
+    /// account for guard-skipped inclusions. `None` when not recorded (empty
+    /// rule table walks do not read it; a walk under rules with per-file
+    /// ownership fails closed if absent).
+    pub inclusions: Option<&'a slip_kiln::inclusions::Inclusions>,
 }
 
 impl std::fmt::Debug for Input<'_> {
@@ -294,6 +304,10 @@ pub enum Detail<'a> {
 
 /// How to walk.
 #[derive(Clone, Copy, Debug)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent switches (names, rule use, the reach net, owned lists), set one at a time"
+)]
 pub struct Options<'a> {
     pub rules: &'a slip_model::keys::RuleTable,
     /// Which files of the image are read-only (`spec/verify.md` §2.1):
@@ -318,6 +332,18 @@ pub struct Options<'a> {
     pub names: bool,
     /// Fill `Output::rule_use` (`spec/verify.md` §9.1, §9.5).
     pub rule_use: bool,
+    /// Enable the reach net (`reach.rs`, WP-122): record every expression node
+    /// the walk writes or reads, and make any templated unit whose extent holds
+    /// an unreached audited node in no accounted class indeterminate with
+    /// `Cause::Unaccounted("spelling/unreached")`. Off by default.
+    ///
+    /// Requires the parse's `decl_extents` and written-reference tables
+    /// (Kiln's `decl_extents` and `written_refs`, both turned on by
+    /// `slip_kiln`'s `ParseOptions::written`): without `decl_extents` no node
+    /// can be placed in a unit, and every unit is refused with
+    /// `Cause::Unaccounted("reach/no-extents")` (`reach::REACH_NO_EXTENTS`,
+    /// WP-122 FR3 SF4).
+    pub reach_net: bool,
     /// Fill `Output::owned_lists` and `Output::owned_unkeyed`
     /// (`spec/model.md` §8.10, WP-172): run only when `rules` is empty and
     /// `read_only` is the run's files; inert (`false` reads nothing and
@@ -382,6 +408,12 @@ pub struct Output {
     /// section 34); empty when `rule_use` is not asked for or the table is
     /// empty.
     pub existing_use: slip_model::ExistingUse,
+    /// When `<order>` is indeterminate with
+    /// `ownership/skipped-group-in-tainted-file` (WP-180 fix round 1, W1) or
+    /// `ownership/skipped-group-reads-owned-macro` (WP-180 fix round 2,
+    /// WA1–WA3), the `(subject_path, line, column)` of the skipped group's
+    /// opener; `None` otherwise.
+    pub skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
     /// Relaxed digest records of determinate units with at least one site
     /// in the groups this walk gives detail for (`spec/digest.md` §8;
     /// work package WP-187), sorted by `(class, key, digest)`. Empty when
@@ -399,6 +431,66 @@ pub struct Output {
     /// formed during `Options::owned_lists` collection (`map.owned.unkeyed`);
     /// 0 when `Options::owned_lists` is false or `rules` is not empty.
     pub owned_unkeyed: u64,
+    /// Fail-closed causes recorded while forming `owned_lists` (post-`Output`
+    /// ownership/inclusion taints, aborts, or unkeyed candidates; sorted and
+    /// deduplicated). Non-empty (or `owned_unkeyed > 0`) means this observer's
+    /// owned lists are incomplete and must not be trusted by enumeration.
+    /// Empty when `Options::owned_lists` is false or `rules` is not empty.
+    pub owned_causes: Vec<Cause>,
+    /// The skipped-group causes of `<order>` the walk dropped because no
+    /// rule matched a key of the translation unit (`spec/verify.md` §2.1
+    /// rule (2), "The deferral and the run"; `spec/digest.md` §3.4; WP-180
+    /// fix round 4, MF-D1), with their opener: never in the digests, so
+    /// they stay the empty table's, and read by the run (`slip verify`'s
+    /// report and every consumer of it), which is not verified while any
+    /// observer carries one. `None` under the empty table, when no such
+    /// cause was found, and when the causes were applied to `<order>`.
+    pub ownership_pending: Option<OwnershipPending>,
+    /// Read-only skipped conditional groups whose condition (or an earlier
+    /// branch) read a command-line `-D` definition or `-U` undefine, and
+    /// which were not already refused by rule (2) (`spec/verify.md` §2.1
+    /// limit (iii); WP-180 limit (iii) option (c)). Strictly ascending by
+    /// `(file, line, column)`. Outside the digests (empty under the empty
+    /// table); recorded as counter `verify.ownership.cmdline_skipped_groups`
+    /// and per-site notes without refusing the run.
+    pub cmdline_skipped_groups: Vec<CmdlineSkippedGroup>,
+}
+
+/// One read-only skipped conditional group hidden by a command-line `-D` or
+/// `-U` ([`Output::cmdline_skipped_groups`], `spec/verify.md` §2.1 limit (iii)).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CmdlineSkippedGroup {
+    /// Subject path of the skipped directive's opener (empty if unknown).
+    pub file: Vec<u8>,
+    /// 1-based line of the opener; 0 iff `column` is 0.
+    pub line: u64,
+    /// 1-based column of the opener; 0 iff `line` is 0.
+    pub column: u64,
+    /// Number of occurrences at this site in this translation unit (>= 1).
+    pub count: u64,
+    /// Distinct command-line macro names read, strictly ascending.
+    pub macros: Vec<String>,
+}
+
+/// The skipped-group finding a walk dropped under the deferral of
+/// `spec/digest.md` §3.4 ([`Output::ownership_pending`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnershipPending {
+    /// The dropped causes, in the order the walk found them, without
+    /// duplicates: `ownership/skipped-group-in-tainted-file`,
+    /// `ownership/skipped-group-reads-owned-macro`.
+    pub causes: Vec<Cause>,
+    /// The `(subject_path, line, column)` of the first skipped group's
+    /// opener; `None` when the record gave it no line.
+    pub opener: Option<(Vec<u8>, u64, u64)>,
+}
+
+impl Output {
+    /// Whether `owned_lists` collection failed closed (any unkeyed owned
+    /// candidate/opening or any ownership/inclusion/abort cause).
+    pub fn owned_lists_incomplete(&self) -> bool {
+        self.owned_unkeyed > 0 || !self.owned_causes.is_empty()
+    }
 }
 
 /// The names digest of one key (`Output::name_strings`), with what a note

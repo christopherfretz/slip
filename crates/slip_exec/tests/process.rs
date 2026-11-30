@@ -318,3 +318,62 @@ fn s4_failed_spawn_is_an_error() {
     let e = Child::spawn(&Command::new("/nonexistent/slip-x"), Io::null(), &Limits::default());
     assert_eq!(e.unwrap_err().kind(), std::io::ErrorKind::NotFound);
 }
+
+/// Shared `ETXTBSY` spawn-retry helper: retries transient `ETXTBSY` with
+/// backoff, returns non-`ETXTBSY` errors immediately, and rides out concurrent
+/// fork-inherited write fds on freshly written scripts.
+#[test]
+fn etxtbsy_spawn_retry_helper() {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // 1. Synthetic transient ETXTBSY (3 failures then Ok).
+    let mut attempts = 0usize;
+    let val = process::retry_etxtbsy(|| {
+        attempts += 1;
+        if attempts <= 3 { Err(std::io::Error::from_raw_os_error(26)) } else { Ok(42usize) }
+    })
+    .unwrap();
+    assert_eq!(val, 42);
+    assert_eq!(attempts, 4);
+
+    // 2. Non-ETXTBSY error returns immediately on attempt 1.
+    let mut err_attempts = 0usize;
+    let err = process::retry_etxtbsy::<()>(|| {
+        err_attempts += 1;
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+    assert_eq!(err_attempts, 1);
+
+    // 3. Real concurrent fork + script-write + exec stress test.
+    let dir = common::work_root().join(format!("slip-exec-etxtbsy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_bg = Arc::clone(&stop);
+    let forker = std::thread::spawn(move || {
+        while !stop_bg.load(Ordering::Relaxed) {
+            let _ = Command::new("true").status();
+        }
+    });
+    for i in 0..30 {
+        let script = dir.join(format!("s-{i}.sh"));
+        {
+            let mut f = std::fs::File::create(&script).unwrap();
+            f.write_all(b"#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\necho ok\n").unwrap();
+        }
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let probe = process::wait_executable(&script).unwrap();
+        assert!(probe.success());
+        let out = process::output_retry_etxtbsy(&mut Command::new(&script)).unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"ok\n");
+    }
+    stop.store(true, Ordering::Relaxed);
+    forker.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,0 +1,2 @@
+differs: whole-namespace-receives-moved hand-written existing.txt lists dep-opened acme::newlib whole while legacy::newlib maps to it (W3 expands to members)
+-whole acme::newlib

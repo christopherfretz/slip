@@ -139,6 +139,7 @@ fn format_lists(lists: &[OwnedList], unkeyed: u64) -> String {
     if lines.is_empty() { String::new() } else { format!("{}\n", lines.join("\n")) }
 }
 
+#[allow(clippy::too_many_lines, reason = "runs and compares plain and owned-lists walks")]
 fn run_case(dir: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     collect_files(dir, dir, &mut files);
@@ -150,7 +151,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (out_with, out_without, out_every) =
         slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "{}: parse errors:\n{}", dir.display(), p.diagnostics);
@@ -161,12 +162,12 @@ fn run_case(dir: &Path) -> Result<(), String> {
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-            let (ast, sm) = (p.ast, p.sm);
+            let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
             common::on_walk_stack(|| {
                 let path = |f: slip_kiln::kiln::source::FileId| {
                     paths.get(f.index()).cloned().unwrap_or_default()
                 };
-                let input = Input { ast, sm, subject_path: &path };
+                let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
                 let ro_files = ReadOnlyFiles::new(Some(&ownership), sm, &path);
                 let rules = RuleTable::empty();
                 let with = slip_digest::digest(
@@ -179,6 +180,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: true,
                     },
                 );
@@ -192,6 +194,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -205,6 +208,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -217,9 +221,22 @@ fn run_case(dir: &Path) -> Result<(), String> {
     if out_without != out_every {
         return Err(format!("{}: P1 violated (ReadOnly::files != EVERY_FILE)", dir.display()));
     }
-    let stripped = Output { owned_lists: Vec::new(), owned_unkeyed: 0, ..out_with.clone() };
+    let stripped = Output {
+        owned_lists: Vec::new(),
+        owned_unkeyed: 0,
+        owned_causes: Vec::new(),
+        ..out_with.clone()
+    };
     if stripped != out_without {
         return Err(format!("{}: inertness violated (owned_lists changed Output)", dir.display()));
+    }
+    if out_with.owned_lists_incomplete() {
+        return Err(format!(
+            "{}: owned_lists unexpectedly incomplete: unkeyed={}, causes={:?}",
+            dir.display(),
+            out_with.owned_unkeyed,
+            out_with.owned_causes
+        ));
     }
 
     check_roundtrip(dir, &out_with.owned_lists)?;
@@ -275,6 +292,22 @@ fn wp172_owned_lists_fixtures() {
     );
 }
 
+/// Entries of `tests/rules/existing/` that no owned list carries, on
+/// purpose: instantiated hidden friends, which the lists leave out and
+/// `existing_res` decides by their class template (WP-172 S1), listed to
+/// show that such an entry changes nothing
+/// (`rules.rs::wp172_instantiated_friend_entries_unused`).
+const P3_UNLISTED: &[(&str, &str)] = &[
+    (
+        "rules/existing/hidden-friend-of-existing-template-instances-listed",
+        "acme::hf(acme::S<int>)",
+    ),
+    (
+        "rules/existing/hidden-friend-of-existing-template-instances-listed",
+        "acme::operator==(acme::S<int>, acme::S<int>)",
+    ),
+];
+
 /// WP-172 Probe P3: in `tests/rules/existing/`, for every fixture whose
 /// `existing.txt` names pre-image entities, the key the pre-image walk
 /// memoised (and placed into its owned lists / digests) equals the key
@@ -296,10 +329,12 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
         let Ok(text) = std::fs::read_to_string(&existing_path) else {
             continue;
         };
+        let rel = common::rel(dir);
         let pre_lines: Vec<String> = text
             .lines()
             .map(|l| l.split('#').next().unwrap_or("").trim())
             .filter(|l| !l.is_empty() && !l.starts_with("post "))
+            .filter(|l| !P3_UNLISTED.contains(&(rel.as_str(), *l)))
             .map(str::to_owned)
             .collect();
         if pre_lines.is_empty() {
@@ -325,6 +360,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: true,
                 },
             );
@@ -441,7 +477,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
@@ -450,12 +486,12 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let run =
                 |rules: &RuleTable, existing: &[Digest], rule_use: bool, owned_lists: bool| {
                     slip_digest::digest(
@@ -468,6 +504,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                             detail: Detail::All,
                             names: true,
                             rule_use,
+                            reach_net: false,
                             owned_lists,
                         },
                     )
@@ -625,12 +662,12 @@ fn wp172_instantiated_hidden_friend_variants() {
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let out = slip_digest::digest(
                 &input,
                 &Options {
@@ -641,6 +678,7 @@ fn wp172_instantiated_hidden_friend_variants() {
                     detail: Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: true,
                 },
             );

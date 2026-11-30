@@ -1,0 +1,4 @@
+removed template <class> decltype(_Generic(T, int: 1, default: 2.)) g_type(type-parameter-0-0)
+added template <class> decltype(_Generic(T, default: 2., int: 1)) g_type(type-parameter-0-0)
+removed template <class> decltype(_Generic(t, int: 1, default: 2.)) g_expr(type-parameter-0-0)
+added template <class> decltype(_Generic(t, default: 2., int: 1)) g_expr(type-parameter-0-0)

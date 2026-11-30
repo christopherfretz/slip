@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 mod declared;
+pub mod existing;
 mod geometry;
 mod groups;
 mod meter;
@@ -113,6 +114,11 @@ pub enum ReduceError {
     Io(String),
     /// The [`Options`] are not usable: `fan_in` below 2 or `threads` 0.
     Options(String),
+    /// The accepted edit set has both an insertion and a `dependent` piece,
+    /// whose landings cannot then be computed from the edit set alone, so
+    /// it has no `Declared` (`spec/edits.md` §6.2; WP-174 MF1). Reduce
+    /// publishes nothing.
+    DependentWithInsertions,
 }
 
 impl std::fmt::Display for ReduceError {
@@ -123,6 +129,11 @@ impl std::fmt::Display for ReduceError {
             }
             ReduceError::Io(m) => write!(f, "reduce: {m}"),
             ReduceError::Options(m) => write!(f, "reduce: the options: {m}"),
+            ReduceError::DependentWithInsertions => write!(
+                f,
+                "reduce: the edit set's declared changes: {}",
+                slip_model::landings::LayoutError::DependentWithInsertions
+            ),
         }
     }
 }
@@ -726,6 +737,14 @@ fn run(
     });
     set.validate()
         .map_err(|e| ReduceError::Io(format!("reduce made an edit set its reader refuses: {e}")))?;
+    // The one refusal of `declared` that a set reduce makes can meet, by
+    // its own name (the same test `slip_model::landings::layout` makes).
+    if set.state == slip_model::editset::SetState::Accepted
+        && !set.insertions.edits.is_empty()
+        && slip_model::landings::has_dependent(&set)
+    {
+        return Err(ReduceError::DependentWithInsertions);
+    }
     let declared = declared(&set, &request.ownership).map_err(ReduceError::Io)?;
     Ok(Reduced { edits: set, declared, peak: meter.peak(unparsed_held) })
 }

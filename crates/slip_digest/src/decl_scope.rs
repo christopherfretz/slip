@@ -185,6 +185,9 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         // here (parity with the old pin, which did not keep expressions
         // around a deduced placeholder).
         written_decl_type: _,
+        // `unsupported` (§5.7, WP-126 / WP-156 read it; Kiln WP-3690,
+        // WP-3721): not read here (parity with the old pin).
+        decl_qualifier: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
     // The chain of `d`'s declarations, the first first (§2.3).
@@ -397,7 +400,25 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         let written = written_scope(w, x);
         if written != semantic_scope(w, x) {
             let mut one = Stream::new();
-            w.write_ref_opt(&mut one, written);
+            // WP-209 (`spec/digest.md` §3.4): when the lexical scope is a
+            // namespace, write it in the same view (mapped or unmapped) as
+            // the entity's semantic parent chain rather than the namespace's
+            // own view.
+            match written {
+                Some(scope)
+                    if ast.decls.get(scope).kind() == DeclKind::Namespace
+                        && w.ns_rules()
+                        && w.probe == 0
+                        && !crate::local::numbering_mode(w) =>
+                {
+                    if let Some((view, cause)) = w.key_namespace_view(x) {
+                        w.write_ns_in_view(&mut one, scope, view, cause);
+                    } else {
+                        w.write_ref(&mut one, scope);
+                    }
+                }
+                _ => w.write_ref_opt(&mut one, written),
+            }
             s.absorb(one.cause());
             encoded.push(one.as_bytes().to_vec());
         }

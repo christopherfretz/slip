@@ -344,3 +344,229 @@ fn s9_6_set_ownership_without_rules_panics() {
     let mut r = run.report();
     r.set_ownership(OwnershipFoldResult::default());
 }
+
+// §9.6: `set_ownership_counters` panics in a run without rules.
+#[test]
+#[should_panic(expected = "Report::set_ownership_counters in a run without rules")]
+fn s9_6_set_ownership_counters_without_rules_panics() {
+    let run = Run::new(vec![], None);
+    let mut r = run.report();
+    r.set_ownership_counters([("verify.ownership.peak.part_bytes", 1)]);
+}
+
+// §9.6: `set_ownership_counters` emits `ownership.counters` in JSON without
+// affecting the verdict, and omits `counters` when empty.
+#[test]
+fn s9_6_ownership_counters_in_json() {
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut r = run.report();
+    let s0 = run.ok(0xa0, run.verdict(VerdictKind::Verified), &[], &[]);
+    r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+    r.set_ownership(OwnershipFoldResult { folded_observers: 1, ..OwnershipFoldResult::default() });
+    assert!(r.to_json().get("ownership").and_then(|o| o.get("counters")).is_none());
+
+    r.set_ownership_counters([
+        ("verify.ownership.peak.meta_bytes", 128),
+        ("verify.ownership.peak.part_bytes", 512),
+    ]);
+    assert_eq!(r.ownership_counters().get("verify.ownership.peak.meta_bytes"), Some(&128));
+    assert_eq!(r.ownership_counters().get("verify.ownership.peak.part_bytes"), Some(&512));
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    let j = r.to_json();
+    let c = j.get("ownership").and_then(|o| o.get("counters")).expect("ownership.counters");
+    assert_eq!(c.get("verify.ownership.peak.meta_bytes").and_then(json::Value::as_u64), Some(128));
+    assert_eq!(c.get("verify.ownership.peak.part_bytes").and_then(json::Value::as_u64), Some(512));
+    assert!(c.get("verify.ownership.cmdline_skipped_groups").is_none());
+}
+
+// WP-180 limit (iii) option (c): section 47 (`cmdline_skipped`) folds
+// deterministically across observers regardless of arrival order, exposes
+// `verify.ownership.cmdline_skipped_groups` and per-site notes in JSON and
+// text, and NEVER refuses the run.
+#[allow(clippy::too_many_lines, reason = "tests forward/reverse fold, JSON, text, and counters")]
+#[test]
+fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
+    use slip_model::ownership::CmdlineSkipped;
+    use slip_verify::run::CMDLINE_SKIPPED_COUNTER;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut s0 = run.ok(0xb0, run.verdict(VerdictKind::Verified), &[], &[]);
+    s0.cmdline_skipped = Some(vec![
+        CmdlineSkipped {
+            file: b"/src/dep/dep.h".to_vec(),
+            line: 1,
+            column: 1,
+            count: 2,
+            macros: vec!["DEP_A".to_owned()],
+        },
+        CmdlineSkipped {
+            file: b"/src/dep/other.h".to_vec(),
+            line: 5,
+            column: 1,
+            count: 1,
+            macros: vec!["DEP_Z".to_owned()],
+        },
+    ]);
+    let mut s1 = run.ok(0xb1, run.verdict(VerdictKind::Verified), &[], &[]);
+    s1.cmdline_skipped = Some(vec![CmdlineSkipped {
+        file: b"/src/dep/dep.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 1,
+        macros: vec!["DEP_B".to_owned()],
+    }]);
+    let s2 = run.ok(0xb2, run.verdict(VerdictKind::Verified), &[], &[]);
+
+    let build = |reverse: bool| {
+        let mut r = run.report();
+        if reverse {
+            r.add_at(2, &s2.observer, b"/src/u2.cpp", Some(&s2), common::MAP_OK);
+            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+            r.set_ownership_counters([("verify.ownership.peak.meta_bytes", 64)]);
+        } else {
+            r.set_ownership_counters([("verify.ownership.peak.meta_bytes", 64)]);
+            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+            r.add_at(2, &s2.observer, b"/src/u2.cpp", Some(&s2), common::MAP_OK);
+        }
+        r.set_ownership(OwnershipFoldResult {
+            folded_observers: 3,
+            ..OwnershipFoldResult::default()
+        });
+        r
+    };
+
+    let fwd = build(false);
+    let rev = build(true);
+    assert_eq!(fwd.verdict(), RunVerdict::Verified);
+    assert_eq!(rev.verdict(), RunVerdict::Verified);
+    assert_eq!(fwd.cmdline_skipped_groups(), 4);
+    assert_eq!(rev.cmdline_skipped_groups(), 4);
+    assert_eq!(fwd.cmdline_skipped(), rev.cmdline_skipped());
+    assert_eq!(fwd.to_text(), rev.to_text());
+    assert_eq!(fwd.to_json(), rev.to_json());
+
+    let sites = fwd.cmdline_skipped();
+    assert_eq!(sites.len(), 2);
+    assert_eq!(sites[0].file, b"/src/dep/dep.h");
+    assert_eq!((sites[0].line, sites[0].column), (1, 1));
+    assert_eq!(sites[0].macros, vec!["DEP_A", "DEP_B"]);
+    assert_eq!((sites[0].groups, sites[0].observers), (3, 2));
+    assert_eq!(
+        (sites[0].first_position, sites[0].first.as_slice()),
+        (0, b"/src/u0.cpp".as_slice())
+    );
+    assert_eq!(sites[1].file, b"/src/dep/other.h");
+    assert_eq!(sites[1].macros, vec!["DEP_Z"]);
+    assert_eq!((sites[1].groups, sites[1].observers), (1, 1));
+
+    assert_eq!(fwd.ownership_counters().get(CMDLINE_SKIPPED_COUNTER), Some(&4));
+    assert_eq!(fwd.ownership_counters().get("verify.ownership.peak.meta_bytes"), Some(&64));
+
+    let j = fwd.to_json();
+    let cs = j
+        .get("agreement")
+        .and_then(|a| a.get("cmdline_skipped"))
+        .expect("agreement.cmdline_skipped");
+    assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(4));
+    assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(2));
+    let listed = cs.get("listed").and_then(json::Value::as_array).expect("listed");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(
+        j.get("ownership")
+            .and_then(|o| o.get("counters"))
+            .and_then(|c| c.get(CMDLINE_SKIPPED_COUNTER))
+            .and_then(json::Value::as_u64),
+        Some(4)
+    );
+
+    let txt = fwd.to_text();
+    assert!(
+        txt.contains(
+            "note: verify.ownership.cmdline_skipped_groups 4 across 2 site(s) (command-line macro \
+             skipped read-only conditional group; not refused, limit (iii))\n"
+        ),
+        "{txt}"
+    );
+    assert!(
+        txt.contains(
+            "note: cmdline skipped group at /src/dep/dep.h:1:1 (DEP_A, DEP_B) in 2 observer(s) \
+             (first /src/u0.cpp)\n"
+        ),
+        "{txt}"
+    );
+    assert!(
+        txt.contains(
+            "note: cmdline skipped group at /src/dep/other.h:5:1 (DEP_Z) in 1 observer(s) \
+             (first /src/u0.cpp)\n"
+        ),
+        "{txt}"
+    );
+}
+
+// WP-180 limit (iii): section 47 in a run without rules is refused as not this
+// run's shard (`State::Failed`), and absence produces no JSON/text/counter.
+#[test]
+fn wp180_limit_iii_cmdline_skipped_refused_without_rules_and_absent_when_empty() {
+    use slip_model::ownership::CmdlineSkipped;
+    use slip_verify::run::State;
+
+    let run_no_rules = Run::new(vec![], None);
+    let mut s = run_no_rules.ok(0xc0, run_no_rules.verdict(VerdictKind::Verified), &[], &[]);
+    s.cmdline_skipped = Some(vec![CmdlineSkipped {
+        file: b"/src/dep/dep.h".to_vec(),
+        line: 1,
+        column: 1,
+        count: 1,
+        macros: vec!["DEP_NO_Y".to_owned()],
+    }]);
+    let mut r = run_no_rules.report();
+    r.add_at(0, &s.observer, b"/src/u0.cpp", Some(&s), common::MAP_OK);
+    let failed = State::ALL.iter().position(|&st| st == State::Failed).unwrap();
+    assert_eq!(r.states()[failed], 1);
+    assert!(r.error_lines().contains("cmdline_skipped"), "{}", r.error_lines());
+
+    // Absence under rules: no counter, no JSON field, no note line.
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let s_clean = run.ok(0xc1, run.verdict(VerdictKind::Verified), &[], &[]);
+    let mut r2 = run.report();
+    r2.add_at(0, &s_clean.observer, b"/src/u0.cpp", Some(&s_clean), common::MAP_OK);
+    r2.set_ownership(OwnershipFoldResult { folded_observers: 1, ..OwnershipFoldResult::default() });
+    assert_eq!(r2.verdict(), RunVerdict::Verified);
+    assert_eq!(r2.cmdline_skipped_groups(), 0);
+    assert!(r2.cmdline_skipped().is_empty());
+    assert!(r2.to_json().get("agreement").and_then(|a| a.get("cmdline_skipped")).is_none());
+    assert!(!r2.to_text().contains("cmdline"));
+}
+
+// WP-180 limit (iii): truncation at TEXT_MAX (100) caps text and JSON listed
+// entries while keeping exact `sites` and `groups`.
+#[test]
+fn wp180_limit_iii_cmdline_skipped_truncates_at_100() {
+    use slip_model::ownership::CmdlineSkipped;
+
+    let run = Run::new(vec![rule(KeyKind::Namespace, "old", "fresh")], None);
+    let mut s = run.ok(0xc2, run.verdict(VerdictKind::Verified), &[], &[]);
+    s.cmdline_skipped = Some(
+        (1..=105)
+            .map(|line| CmdlineSkipped {
+                file: b"/src/dep/dep.h".to_vec(),
+                line,
+                column: 1,
+                count: 1,
+                macros: vec!["M".to_owned()],
+            })
+            .collect(),
+    );
+    let mut r = run.report();
+    r.add_at(0, &s.observer, b"/src/u0.cpp", Some(&s), common::MAP_OK);
+    assert_eq!(r.verdict(), RunVerdict::Verified);
+    assert_eq!(r.cmdline_skipped_groups(), 105);
+    let txt = r.to_text();
+    assert!(txt.contains("note: cmdline skipped group: 5 more (see the report)\n"), "{txt}");
+    let cs = r.to_json().get("agreement").and_then(|a| a.get("cmdline_skipped")).unwrap().clone();
+    assert_eq!(cs.get("groups").and_then(json::Value::as_u64), Some(105));
+    assert_eq!(cs.get("sites").and_then(json::Value::as_u64), Some(105));
+    assert_eq!(cs.get("listed").and_then(json::Value::as_array).unwrap().len(), 100);
+}

@@ -153,6 +153,7 @@ const CONTROL: &[&str] = &[
     "relocate.txt",
     "kept.txt",
     "existing.txt",
+    "enumerate.txt",
     "rebuilt.txt",
     "expect-undeclared.txt",
     "expect-as-owned.txt",
@@ -602,6 +603,7 @@ fn digest_with(
             detail: Detail::All,
             names: true,
             rule_use,
+            reach_net: false,
             owned_lists: false,
         },
         kept,
@@ -1451,7 +1453,7 @@ fn fixed_through_entries(
     .unwrap();
     let snippet =
         slip_kiln::snippet::Snippet { files, main: "main.cpp", include: &[""], std: "c++20" };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let ownership = Ownership {
         owned: vec![b"/s".to_vec()],
         readonly: readonly.iter().map(|r| format!("/s/{r}").into_bytes()).collect(),
@@ -1463,7 +1465,7 @@ fn fixed_through_entries(
             .file_ids()
             .map(|f| p.path(f).map(|s: &str| format!("/s/{s}").into_bytes()).unwrap_or_default())
             .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         let out = std::thread::scope(|scope| {
             std::thread::Builder::new()
                 .stack_size(slip_digest::STACK_SIZE)
@@ -1472,7 +1474,12 @@ fn fixed_through_entries(
                         paths.get(file.index()).cloned().unwrap_or_default()
                     };
                     let ro = ReadOnlyFiles::new(Some(&ownership), sm, &subject_path);
-                    let input = Input { ast, sm, subject_path: &subject_path };
+                    let input = Input {
+                        ast,
+                        sm,
+                        subject_path: &subject_path,
+                        inclusions: Some(inclusions),
+                    };
                     let options = Options {
                         rules: &rules,
                         read_only: ReadOnly::files(&ro),
@@ -1481,6 +1488,7 @@ fn fixed_through_entries(
                         detail: Detail::All,
                         names: false,
                         rule_use: true,
+                        reach_net: false,
                         owned_lists: false,
                     };
                     slip_digest::digest(&input, &options)
@@ -1646,6 +1654,39 @@ fn wp144_shared_detail_view_name_and_existing_use() {
     );
 }
 
+/// WP-172 S1: on `existing/hidden-friend-of-existing-template-instances-listed`
+/// the instantiated friends `acme::hf(acme::S<int>)` and `acme::operator==`
+/// are existing through `acme::S`, the class template whose instantiation
+/// declared them, and not through their own entries: `existing_use` holds
+/// the entries of `acme::S` and `acme::si` alone. The friends' entries are
+/// unused (the report lists them, and no verdict changes, `spec/verify.md`
+/// §9.2), as no list carries such an entity (Probe P3 leaves them out).
+#[test]
+fn wp172_instantiated_friend_entries_unused() {
+    let dir = common::manifest()
+        .join("tests/rules/existing/hidden-friend-of-existing-template-instances-listed");
+    let pre = common::with_side(&dir, Side::A, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let plain = common::with_side(&dir, Side::B, |input| {
+        records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
+    })
+    .unwrap()
+    .unwrap();
+    let (existing, _) = existing_of(&dir, &pre, &plain).unwrap();
+    assert_eq!(existing.len(), 4, "{existing:?}");
+    let index = |name: &str| {
+        let id = pre.iter().find(|r| r.name == name).unwrap_or_else(|| panic!("{name}")).id;
+        existing.binary_search(&id).unwrap() as u64
+    };
+    let mut want = vec![index("acme::S"), index("acme::si")];
+    want.sort_unstable();
+    let o = post_side(&dir, &pre, &[], &Own::All, false).unwrap().digested.output;
+    assert_eq!(o.existing_use, slip_model::ExistingUse { existing: want, local: Vec::new() });
+}
+
 /// WP-144 M1: a dep-opened namespace listed whole in `existing` (even with no
 /// owned members of its own) sets `stays` (propagating to `acme`, naming its
 /// view unit `legacy (the moved part of acme)`) and records `existing_use`.
@@ -1737,7 +1778,12 @@ fn wp144_probe_abort_on_using_directive() {
                     |p| {
                         let path =
                             |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                        let input = Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &path,
+                            inclusions: Some(p.inclusions()),
+                        };
                         let plain =
                             records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
                                 .unwrap();
@@ -1915,7 +1961,12 @@ fn wp144_probe_abort_clean_and_aborted_directives() {
                 slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
                     let plain =
                         records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
                             .unwrap();
@@ -2118,7 +2169,12 @@ fn wp144_probe_abort_deep_namespace_listed() {
                 slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
                     let path =
                         |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
                     let plain =
                         records(&input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])
                             .unwrap();
@@ -2442,8 +2498,10 @@ const JOINS: &[Join] = &[
     Join::No("s14-u1", "s14-u0"),
     Join::No("s15-u0", "s15-u0"),
     Join::No("s16-u0", "s16-u0"),
+    // WP-180 closed S17 per observer: both direct-first and through-first now
+    // mark fresh::UserData fixed M (and fail with Mismatch), so neither makes it.
     Join::No("s17-direct-first", "s17-direct-first"),
-    Join::M("s17-direct-first", "fresh::UserData", "s17-through-first", "fresh::UserData"),
+    Join::No("s17-direct-first", "s17-through-first"),
     Join::M("s18-own-macro", "fresh::Thing", "s18-dep-macro", "fresh::Thing"),
     Join::No("s19-u0", "s19-u1"),
     Join::No("s20-u0", "s20-u1"),
@@ -2556,4 +2614,3720 @@ fn rules_txt_forms() {
     ] {
         assert!(read(bad).is_err(), "{bad}");
     }
+}
+
+/// WP-180 Decision 5 (`spec/verify.md` §2.1): an unmatched skipped inclusion
+/// in a read-only chain (or transitive closure), an incomplete inclusion
+/// record, or a missing inclusion record under per-file ownership makes
+/// `<order>` indeterminate and answers read-only for every file (never owned
+/// by default), with `made` and `fixed` agreeing with the walk.
+///
+/// Pair: under `ReadOnly::NO_FILE` (every file owned) the same unmatched
+/// record has no effect and `made` holds the moved entity; under
+/// `ReadOnly::EVERY_FILE` the digests equal the empty-table digests with no
+/// indeterminate units.
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end check of every Decision 5 fail-closed case")]
+fn skipped_unmatched_indeterminate() {
+    use slip_digest::{FixedAs, digest};
+    use slip_kiln::inclusions::InclusionOutcome;
+    use slip_kiln::snippet::{Snippet, parse};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let own_h = "#pragma once\nnamespace NS { struct Thing { int v; }; }\n";
+    let dep_h = "#include \"own.h\"\nnamespace dep_ns { void keep(); }\n";
+    let pre_src = "#define NS legacy\n#include \"own.h\"\n#include \"dep.h\"\nint u(legacy::Thing* p) { return p->v; }\n";
+    let post_src = "#define NS acme\n#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Thing* p) { return p->v; }\n";
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let order_unit = |out: &Output| {
+                out.digests
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.units.iter().flatten())
+                    .find(|u| u.key == order_key)
+                    .copied()
+                    .expect("<order> unit")
+            };
+            let order_cause = |out: &Output| -> Option<Cause> {
+                out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c)
+            };
+            let empty_table = RuleTable::empty();
+            let empty_opts = Options {
+                rules: &empty_table,
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: false,
+                reach_net: false,
+                owned_lists: false,
+            };
+            let pre_files = [("main.cpp", pre_src), ("own.h", own_h), ("dep.h", dep_h)];
+            let pre_snip =
+                Snippet { files: &pre_files, main: "main.cpp", include: &[""], std: "c++20" };
+            let pre_out = parse(&pre_snip, |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &empty_opts,
+                )
+            })
+            .expect("pre parses");
+
+            let post_files = [("main.cpp", post_src), ("own.h", own_h), ("dep.h", dep_h)];
+            let post_snip =
+                Snippet { files: &post_files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse(&post_snip, |p| {
+                let post_subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let post_empty = digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &post_subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &empty_opts,
+                );
+                let ro_files = ReadOnlyFiles::new(Some(&ownership), p.sm, &post_subj);
+                let run = |inclusions: Option<&slip_kiln::inclusions::Inclusions>,
+                           ro: ReadOnly<'_>| {
+                    let opts = Options {
+                        rules: &table,
+                        read_only: ro,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: true,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    digest(
+                        &Input { ast: p.ast, sm: p.sm, subject_path: &post_subj, inclusions },
+                        &opts,
+                    )
+                };
+
+                // 1. Control pair (matched): <order> is determinate, Thing is fixed M (read-only).
+                let matched = run(Some(p.inclusions()), ReadOnly::files(&ro_files));
+                assert_eq!(order_unit(&matched).flags & 1, 0, "matched skipped row is determinate");
+                assert!(
+                    matched.made.is_empty(),
+                    "matched: Thing must not be made: {:?}",
+                    matched.made
+                );
+                assert!(
+                    matched.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Thing"),
+                    "matched: Thing must be fixed M: {:?}",
+                    matched.fixed
+                );
+                assert_ne!(matched.digests, pre_out.digests);
+
+                // 2. Unmatched skipped row (`file: None`): <order> indeterminate, Thing fixed M.
+                let mut unmatched_none = p.inclusions().clone();
+                let mut cleared = 0usize;
+                for row in &mut unmatched_none.rows {
+                    if row.outcome == InclusionOutcome::SkippedOnce {
+                        row.file = None;
+                        cleared += 1;
+                    }
+                }
+                assert_eq!(cleared, 1, "expected exactly one SkippedOnce row");
+                let out_none = run(Some(&unmatched_none), ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_none).flags & 1,
+                    0,
+                    "unmatched (None) must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_none),
+                    Some(Cause::Unaccounted("owned/unmatched-skipped-inclusion"))
+                );
+                assert!(out_none.made.is_empty(), "unmatched (None): must never default to owned");
+                assert!(
+                    out_none.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Thing"),
+                    "unmatched (None): Thing must be fixed M: {:?}",
+                    out_none.fixed
+                );
+
+                // 3. Pair under ReadOnly::NO_FILE (every file owned): equal to pre, determinate.
+                let owned_pair = run(Some(&unmatched_none), ReadOnly::NO_FILE);
+                assert_eq!(order_unit(&owned_pair).flags & 1, 0, "NO_FILE stays determinate");
+                assert_eq!(owned_pair.digests, pre_out.digests, "NO_FILE pair equals pre");
+                assert!(
+                    owned_pair.made.iter().any(|m| m.name == "acme::Thing"),
+                    "NO_FILE pair: Thing is made: {:?}",
+                    owned_pair.made
+                );
+                assert!(owned_pair.fixed.is_empty(), "NO_FILE pair: fixed must be empty");
+
+                // 4. Under ReadOnly::EVERY_FILE: equals empty-table digests, determinate.
+                let every_pair = run(Some(&unmatched_none), ReadOnly::EVERY_FILE);
+                assert_eq!(order_unit(&every_pair).flags & 1, 0, "EVERY_FILE stays determinate");
+                assert_eq!(every_pair.digests, post_empty.digests, "EVERY_FILE equals empty table");
+
+                // 5. Unmatched skipped row pointing at a FileId that was never entered.
+                let unentered = p.sm.add_virtual("ghost.h", String::new()).expect("virtual buffer");
+                let mut unmatched_fid = p.inclusions().clone();
+                for row in &mut unmatched_fid.rows {
+                    if row.outcome == InclusionOutcome::SkippedOnce {
+                        row.file = Some(unentered);
+                    }
+                }
+                let out_fid = run(Some(&unmatched_fid), ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_fid).flags & 1,
+                    0,
+                    "unentered FileId must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_fid),
+                    Some(Cause::Unaccounted("owned/unmatched-skipped-inclusion"))
+                );
+                assert!(out_fid.made.is_empty(), "unentered FileId: must never default to owned");
+                assert!(
+                    out_fid.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Thing"),
+                    "unentered FileId: Thing must be fixed M"
+                );
+
+                // 6. Incomplete inclusion record (`inc.incomplete = true`): fail closed.
+                let mut incomplete = p.inclusions().clone();
+                incomplete.incomplete = true;
+                let out_inc = run(Some(&incomplete), ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_inc).flags & 1,
+                    0,
+                    "incomplete record must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_inc),
+                    Some(Cause::Unaccounted("owned/incomplete-inclusions"))
+                );
+                assert!(out_inc.made.is_empty(), "incomplete record: must never default to owned");
+
+                // 7. Missing inclusion record (`inclusions: None`): fail closed.
+                let out_missing = run(None, ReadOnly::files(&ro_files));
+                assert_ne!(
+                    order_unit(&out_missing).flags & 1,
+                    0,
+                    "missing record must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&out_missing),
+                    Some(Cause::Unaccounted("owned/no-inclusions"))
+                );
+                assert!(out_missing.made.is_empty(), "missing record: must never default to owned");
+            })
+            .expect("post parses");
+
+            // 8. Unmatched row reached via transitive closure (Decision 2 + Decision 5):
+            //    dep.h -> x.h (matched), x.h -> y.h (file: None).
+            let y_h = "#pragma once\nnamespace acme { struct Deep { int v; }; }\n";
+            let x_h = "#pragma once\n#include \"y.h\"\n";
+            let dep_x = "#include \"x.h\"\n";
+            let tr_src =
+                "#include \"x.h\"\n#include \"dep.h\"\nint u(acme::Deep* p) { return p->v; }\n";
+            let tr_files = [("main.cpp", tr_src), ("y.h", y_h), ("x.h", x_h), ("dep.h", dep_x)];
+            let tr_snip =
+                Snippet { files: &tr_files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse(&tr_snip, |p| {
+                let tr_subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let tr_ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &tr_subj);
+                let mut tr_inc = p.inclusions().clone();
+                let mut cleared_y = 0usize;
+                for row in &mut tr_inc.rows {
+                    if row.written.as_ref() == "\"y.h\"" {
+                        row.file = None;
+                        cleared_y += 1;
+                    }
+                }
+                assert_eq!(cleared_y, 1);
+                let tr_opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&tr_ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                    reach_net: false,
+                    owned_lists: false,
+                };
+                let tr_out = digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &tr_subj,
+                        inclusions: Some(&tr_inc),
+                    },
+                    &tr_opts,
+                );
+                assert_ne!(
+                    order_unit(&tr_out).flags & 1,
+                    0,
+                    "unmatched transitive row must taint <order>"
+                );
+                assert_eq!(
+                    order_cause(&tr_out),
+                    Some(Cause::Unaccounted("owned/unmatched-skipped-inclusion"))
+                );
+                assert!(
+                    tr_out.made.is_empty(),
+                    "unmatched transitive row: must never default to owned"
+                );
+            })
+            .expect("transitive parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 STOP check 1 (real disk): verifies that Kiln's skipped inclusion
+/// rows match the entered `FileId` even when the read-only file includes the
+/// owned header through a symlink or through a different path spelling
+/// (`../sub/../own/own.h`). No hard links are created.
+#[test]
+#[allow(clippy::too_many_lines, reason = "real-disk fixture for symlink and dotdot path spellings")]
+fn wp180_symlink_and_path_spelling_match() {
+    use slip_digest::FixedAs;
+    use slip_kiln::inclusions::InclusionOutcome;
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::hash::content_digest;
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+    use slip_model::{Command, FileRef, Language, Observer, Phase};
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-symlink-spelling");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::create_dir_all(root.join("sub")).unwrap();
+    std::fs::create_dir_all(root.join("alias")).unwrap();
+
+    std::fs::write(
+        root.join("own/own.h"),
+        "#pragma once\nnamespace acme { struct SymType { int v; }; }\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("../own/own.h", root.join("alias/sym_own.h")).unwrap();
+    std::fs::write(root.join("dep/dep_sym.h"), "#include \"../alias/sym_own.h\"\n").unwrap();
+    std::fs::write(root.join("dep/dep_dotdot.h"), "#include \"../sub/../own/own.h\"\n").unwrap();
+
+    let real_root = std::fs::canonicalize(&root).unwrap();
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    for (case, dep_hdr) in [("symlink", "dep/dep_sym.h"), ("dotdot", "dep/dep_dotdot.h")] {
+        let main_path = root.join(format!("main_{case}.cpp"));
+        let src = format!(
+            "#include \"own/own.h\"\n#include \"{dep_hdr}\"\nint u(acme::SymType* p) {{ return p->v; }}\n"
+        );
+        std::fs::write(&main_path, &src).unwrap();
+        let real_main = std::fs::canonicalize(&main_path).unwrap();
+        let real_main_bytes = real_main.as_os_str().as_encoded_bytes().to_vec();
+        let command = Command {
+            directory: real_root.as_os_str().as_encoded_bytes().to_vec(),
+            argv: vec![
+                b"clang++".to_vec(),
+                b"-std=c++20".to_vec(),
+                b"-c".to_vec(),
+                real_main_bytes.clone(),
+            ],
+            env: Vec::new(),
+        };
+        let obs = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef {
+                path: real_main_bytes,
+                size: src.len() as u64,
+                content: content_digest(src.as_bytes()),
+            },
+            cost_hint: src.len() as u64,
+            origins: Vec::new(),
+        };
+        let mut p_opts = ParseOptions::default();
+        p_opts.pp_record = true;
+        let (_shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
+            let inc = unit.inclusions().expect("pp_record enabled");
+            let skipped_count = inc
+                .rows
+                .iter()
+                .filter(|r| r.outcome == InclusionOutcome::SkippedOnce && r.file.is_some())
+                .count();
+            assert_eq!(
+                skipped_count, 1,
+                "{case}: expected 1 matched SkippedOnce row: {:?}",
+                inc.rows
+            );
+            let subject = |p: &[u8]| p.to_vec();
+            let subj_id = |f: slip_kiln::kiln::source::FileId| {
+                unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+            };
+            let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
+            let d_opts = Options {
+                rules: &table,
+                read_only: ReadOnly::files(&ro),
+                existing: &[],
+                existing_local: &[],
+                detail: Detail::All,
+                names: true,
+                rule_use: true,
+                reach_net: false,
+                owned_lists: false,
+            };
+            slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
+        })
+        .expect("parse");
+        let out = res.expect("ok parse");
+        let ord = out
+            .digests
+            .groups
+            .iter()
+            .flat_map(|g| g.units.iter().flatten())
+            .find(|u| u.key == order_key)
+            .copied()
+            .expect("<order>");
+        assert_eq!(
+            ord.flags & 1,
+            0,
+            "{case}: Kiln matched symlink/spelling so <order> must be determinate; causes={:?}",
+            out.causes
+        );
+        assert!(out.made.is_empty(), "{case}: SymType must be read-only (not made)");
+        assert!(
+            out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::SymType"),
+            "{case}: SymType must be fixed M: {:?}",
+            out.fixed
+        );
+    }
+}
+
+/// WP-180 FR1 W1 (interim fail-closed): a tainted file whose entered instance
+/// has any skipped conditional group makes `<order>` indeterminate with cause
+/// `ownership/skipped-group-in-tainted-file` and records the opener's
+/// `file:line`.
+#[test]
+fn wp180_w1_skipped_group_in_tainted_file_cause_and_opener() {
+    use slip_kiln::snippet::{Snippet, parse};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    let x_h = "#pragma once\n#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n";
+    let y_h = "#pragma once\nnamespace acme { struct CondY { int v; }; }\n";
+    let dep_h = "#define DEP_WANTS_Y 1\n#include \"x.h\"\n";
+    let main_cpp = "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::CondY* p) { return p->v; }\n";
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let files = [("main.cpp", main_cpp), ("x.h", x_h), ("y.h", y_h), ("dep.h", dep_h)];
+            let snip = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse(&snip, |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                let opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                    reach_net: false,
+                    owned_lists: false,
+                };
+                let out = slip_digest::digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &opts,
+                );
+                let cause = out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c);
+                assert_eq!(
+                    cause,
+                    Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file")),
+                    "W1 must taint <order> with skipped-group-in-tainted-file; causes={:?}",
+                    out.causes
+                );
+                assert_eq!(
+                    out.skipped_group_opener,
+                    Some((b"/case/x.h".to_vec(), 2, 1)),
+                    "W1 must record file:line of the skipped group's opener"
+                );
+            })
+            .expect("snippet parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 FR1 M1 (`zz_p13`): an `Entered` inclusion whose body was read does
+/// not seed a file-wide taint; owned `funcs.def` included in `dep_ns` by
+/// read-only `dep.h` and in `acme` by `main.cpp` stays `made` in both orders.
+#[test]
+fn wp180_m1_zz_p13_xmacro_both_orders() {
+    use slip_kiln::snippet::{Snippet, parse};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    let funcs_def = "void inc_fn();\n";
+    let dep_h = "namespace dep_ns {\n#include \"funcs.def\"\n}\n";
+    let cases = [
+        (
+            "dep-first",
+            "#include \"dep.h\"\nnamespace acme {\n#include \"funcs.def\"\n}\nvoid u() { dep_ns::inc_fn(); acme::inc_fn(); }\n",
+        ),
+        (
+            "owned-first",
+            "namespace acme {\n#include \"funcs.def\"\n}\n#include \"dep.h\"\nvoid u() { dep_ns::inc_fn(); acme::inc_fn(); }\n",
+        ),
+    ];
+
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            for (label, main_cpp) in cases {
+                let files = [("main.cpp", main_cpp), ("funcs.def", funcs_def), ("dep.h", dep_h)];
+                let snip =
+                    Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+                parse(&snip, |p| {
+                    let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                        let n = p.sm.file_name(f);
+                        if n.starts_with('<') {
+                            Vec::new()
+                        } else {
+                            format!("/case/{n}").into_bytes()
+                        }
+                    };
+                    let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                    let opts = Options {
+                        rules: &table,
+                        read_only: ReadOnly::files(&ro),
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: true,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    let out = slip_digest::digest(
+                        &Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &subj,
+                            inclusions: Some(p.inclusions()),
+                        },
+                        &opts,
+                    );
+                    assert!(
+                        !out.causes.iter().any(|(k, _)| *k == order_key),
+                        "{label}: <order> must be determinate: {:?}",
+                        out.causes
+                    );
+                    assert!(
+                        out.made.iter().any(|m| m.name == "acme::inc_fn()"),
+                        "{label}: acme::inc_fn() must be made: {:?}",
+                        out.made
+                    );
+                    assert!(
+                        out.fixed.is_empty(),
+                        "{label}: fixed must be empty (dep_ns::inc_fn is untouched): {:?}",
+                        out.fixed
+                    );
+                })
+                .expect("snippet parses");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 FR1 S2: `Fixed.through` names the read-only dependency cutter for
+/// skip-tainted files — direct skip, transitive 2+ levels (`zz_p03`), and
+/// through an owned intermediate (`m11`).
+#[test]
+fn wp180_s2_fixed_through_skip_tainted() {
+    let want = |name: &str, file: &str, through: &str| {
+        vec![(name.to_owned(), file.to_owned(), through.to_owned())]
+    };
+
+    // 1. Direct skip: main.cpp enters own/h.h, then dep/r1.h skips own/h.h.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "#pragma once\nnamespace fresh { int f(int); }\n"),
+                ("dep/r1.h", "#include \"../own/h.h\"\n"),
+                ("main.cpp", "#include \"own/h.h\"\n#include \"dep/r1.h\"\nint a = fresh::f(1);\n"),
+            ],
+            &["dep"],
+        ),
+        want("fresh::f(int)", "own/h.h", "dep/r1.h"),
+    );
+
+    // 2. Transitive 2+ levels deep (zz_p03): dep/r1.h skips own/l1.h -> own/l2.h -> own/l3.h.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/l3.h", "#pragma once\nnamespace fresh { int deep(int); }\n"),
+                ("own/l2.h", "#pragma once\n#include \"l3.h\"\n"),
+                ("own/l1.h", "#pragma once\n#include \"l2.h\"\n"),
+                ("dep/r1.h", "#include \"../own/l1.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/l1.h\"\n#include \"dep/r1.h\"\nint a = fresh::deep(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::deep(int)", "own/l3.h", "dep/r1.h"),
+    );
+
+    // 3. Through an owned intermediate (m11): dep/r1.h -> own/mid.h -> skipped own/h.h.
+    assert_eq!(
+        fixed_through_entries(
+            &[
+                ("own/h.h", "#pragma once\nnamespace fresh { int via_mid(int); }\n"),
+                ("own/mid.h", "#include \"h.h\"\n"),
+                ("dep/r1.h", "#include \"../own/mid.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own/h.h\"\n#include \"dep/r1.h\"\nint a = fresh::via_mid(1);\n",
+                ),
+            ],
+            &["dep"],
+        ),
+        want("fresh::via_mid(int)", "own/h.h", "dep/r1.h"),
+    );
+}
+
+/// Shared helper for WP-180 FR2 snippet tests with `relocate legacy => :: acme`
+/// and `readonly = ["/case/dep.h"]` (or custom readonly paths under `/case/`).
+fn wp180_snippet_digest(files: &[(&str, &str)], readonly: &[&str]) -> (Output, slip_model::Digest) {
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: readonly.iter().map(|p| format!("/case/{p}").into_bytes()).collect(),
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+    let owned_files: Vec<(String, String)> =
+        files.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+    let out = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let pairs: Vec<(&str, &str)> =
+                owned_files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+            let snip = Snippet { files: &pairs, main: "main.cpp", include: &[""], std: "c++20" };
+            parse_with_tables(&snip, &Extra::default(), |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                let opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                    reach_net: false,
+                    owned_lists: false,
+                };
+                slip_digest::digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(p.inclusions()),
+                    },
+                    &opts,
+                )
+            })
+            .expect("snippet parses")
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    (out, order_key)
+}
+
+/// WP-180 FR2 WA1 (`q01b`), WA1 earlier-branch (`#ifdef ... #else`), WA2
+/// (`q01`), WA3 (`q12`), plus negative control (`#ifdef _WIN32` in read-only):
+/// verifies the distinct cause `ownership/skipped-group-reads-owned-macro` and
+/// opener `(file, line, col)`.
+#[test]
+fn wp180_fr2_wa1_wa2_wa3_cause_and_opener() {
+    let want_cause = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+
+    // WA1 (q01b): external Lakos guard in read-only dep.h reading Y_H from owned y.h.
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            (
+                "y.h",
+                "#ifndef Y_H\n#define Y_H\nnamespace acme { struct CondY { int v; }; }\n#endif\n",
+            ),
+            (
+                "dep.h",
+                "#ifndef Y_H\n#include \"y.h\"\n#endif\nnamespace dep_ns { void take(int); }\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"dep.h\"\nint u(acme::CondY* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c), want_cause);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
+
+    // WA1 earlier-branch: `#ifdef Y_H` is taken, `#else` is skipped because the
+    // earlier branch read `Y_H` defined in owned `y.h` (kills dropping earlier-branch walk).
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            (
+                "y.h",
+                "#ifndef Y_H\n#define Y_H\nnamespace acme { struct CondY { int v; }; }\n#endif\n",
+            ),
+            (
+                "dep.h",
+                "#ifdef Y_H\nnamespace dep_ns { void take(int); }\n#else\n#include \"y.h\"\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"dep.h\"\nint u(acme::CondY* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c), want_cause);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 3, 1)));
+
+    // WA2 (q01): dispatch header with no declarations on a read-only chain.
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            (
+                "y.h",
+                "#ifndef Y_H\n#define Y_H\nnamespace acme { struct CondY { int v; }; }\n#endif\n",
+            ),
+            ("x.h", "#if DEP_WANTS_Y && !defined(Y_H)\n#include \"y.h\"\n#endif\n"),
+            ("dep.h", "#define DEP_WANTS_Y 1\n#include \"x.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::CondY* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c), want_cause);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/x.h".to_vec(), 1, 1)));
+
+    // WA3 (q12): foreign guard macro defined in main.cpp plus non-MI tail in own.h.
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            (
+                "own.h",
+                "#ifndef OWN_DONE\nnamespace acme { struct T { int v; }; }\n#endif\nnamespace xns { int own_tail(); }\n",
+            ),
+            ("dep.h", "#include \"own.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"own.h\"\n#define OWN_DONE 1\n#include \"dep.h\"\nint u(acme::T* p) { return p->v + xns::own_tail(); }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c), want_cause);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/own.h".to_vec(), 1, 1)));
+
+    // Control: `#ifdef _WIN32` in read-only dep.h reads no owned macro -> determinate.
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#ifdef _WIN32\n#include \"missing.h\"\n#endif\nnamespace dep_ns { void take(int); }\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == order_key), None, "{:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "{:?}", out.made);
+}
+
+/// WP-180 FR2 `n9`: the W1 check (`ownership/skipped-group-in-tainted-file`)
+/// excludes ONLY `skipped_by_own_macro` instances, never an entered instance
+/// whose skipped group did not read an earlier instance of itself (even if that
+/// instance has zero declarations, zero `#define`s, and zero child inclusions).
+#[test]
+fn wp180_fr2_n9_tainted_no_decl_instance_not_excluded() {
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            // Instance 0 (from main.cpp, before `FLAG` is defined): `#if FLAG` is
+            // skipped, zero decls, zero `#define`s, zero child includes, NOT
+            // `skipped_by_own_macro`. Instance 1 (from main.cpp with `FLAG=1`)
+            // defines `X_DONE`. Instance 2 (from read-only `dep.h`) is skipped
+            // by `X_DONE` (`skipped_by_own_macro` -> taints `x.h`).
+            // Instance 0 MUST trigger W1 (`skipped-group-in-tainted-file`).
+            (
+                "x.h",
+                "#if FLAG && !defined(X_DONE)\n#define X_DONE 1\nnamespace acme { struct S { int v; }; }\n#endif\n",
+            ),
+            ("dep.h", "#include \"x.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"x.h\"\n#define FLAG 1\n#include \"x.h\"\n#include \"dep.h\"\nint u(acme::S* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(
+        out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c),
+        Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file")),
+        "n9: non-skipped_by_own_macro instance must trigger W1; causes={:?}",
+        out.causes
+    );
+    assert_eq!(out.skipped_group_opener, Some((b"/case/x.h".to_vec(), 1, 1)));
+}
+
+/// WP-180 FR2 SF1 (`E3`, kills `n1`): when the main file itself is tainted by
+/// a skipped read-only inclusion and contains a skipped conditional group, W1
+/// checks `inc.main_file` and marks `<order>` indeterminate.
+#[test]
+fn wp180_fr2_sf1_e3_tainted_main_file() {
+    let (out, order_key) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#include \"main.cpp\"\n"),
+            (
+                "main.cpp",
+                "#ifndef MAIN_H\n#define MAIN_H\n#include \"dep.h\"\n#if 0\n#include \"never.h\"\n#endif\nnamespace acme { struct M { int v; }; }\nint u(acme::M* p) { return p->v; }\n#endif\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(
+        out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c),
+        Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file")),
+        "E3: tainted main file with skipped group must trigger W1; causes={:?}",
+        out.causes
+    );
+    assert_eq!(out.skipped_group_opener, Some((b"/case/main.cpp".to_vec(), 4, 1)));
+}
+
+/// Shared helper for WP-180 FR2 real-disk observer tests (`dep/` read-only,
+/// rule `relocate legacy => :: acme`).
+fn wp180_disk_digest(
+    root: &Path,
+    main_rel: &str,
+    extra_argv: &[&[u8]],
+    check_inc: impl FnOnce(&slip_kiln::inclusions::Inclusions) + Send,
+) -> (Output, slip_model::Digest) {
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::hash::content_digest;
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+    use slip_model::{Command, FileRef, Language, Observer, Phase};
+
+    let real_root = std::fs::canonicalize(root).unwrap();
+    let main_path = root.join(main_rel);
+    let main_src = std::fs::read_to_string(&main_path).unwrap();
+    let real_main = std::fs::canonicalize(&main_path).unwrap();
+    let real_main_bytes = real_main.as_os_str().as_encoded_bytes().to_vec();
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    };
+    let table = RuleTable::new(vec![rule]).expect("table");
+    let ownership = Ownership {
+        owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let mut argv = vec![b"clang++".to_vec(), b"-std=c++20".to_vec()];
+    argv.extend(extra_argv.iter().map(|a| (*a).to_vec()));
+    argv.push(b"-c".to_vec());
+    argv.push(real_main_bytes.clone());
+    let command = Command {
+        directory: real_root.as_os_str().as_encoded_bytes().to_vec(),
+        argv,
+        env: Vec::new(),
+    };
+    let obs = Observer {
+        id: command.observer_id(),
+        command,
+        language: Language::Cxx,
+        main: FileRef {
+            path: real_main_bytes,
+            size: main_src.len() as u64,
+            content: content_digest(main_src.as_bytes()),
+        },
+        cost_hint: main_src.len() as u64,
+        origins: Vec::new(),
+    };
+    let mut p_opts = ParseOptions::default();
+    p_opts.pp_record = true;
+    p_opts.written = true;
+    let (_shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
+        check_inc(unit.inclusions().expect("pp_record enabled"));
+        let subject = |p: &[u8]| p.to_vec();
+        let subj_id = |f: slip_kiln::kiln::source::FileId| {
+            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+        };
+        let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
+        let d_opts = Options {
+            rules: &table,
+            read_only: ReadOnly::files(&ro),
+            existing: &[],
+            existing_local: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: true,
+            reach_net: false,
+            owned_lists: false,
+        };
+        slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest")
+    })
+    .expect("parse");
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+    (res.expect("ok parse"), order_key)
+}
+
+/// WP-180 FR2 MF2 (probe D): a header-unit `import "../own/own.h";` inside
+/// read-only `dep/dep.h` produces an `Entered` row with `is_header_import`,
+/// which MUST seed like `Imported` so `acme::T` is pinned to `fixed M` (never
+/// `made`). Also verifies a skipped conditional group inside the imported
+/// header unit triggers W1 (`ownership/skipped-group-in-tainted-file`).
+#[test]
+fn wp180_fr2_mf2_header_unit_import_probe_d() {
+    use slip_digest::FixedAs;
+    use slip_kiln::inclusions::InclusionOutcome;
+
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-mf2-probe-d");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(
+        root.join("own/own.h"),
+        "#pragma once\nnamespace acme { struct T { int v; }; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("dep/dep.h"), "import \"../own/own.h\";\n").unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint use(acme::T* p) { return p->v; }\n",
+    )
+    .unwrap();
+
+    let (out, _) = wp180_disk_digest(&root, "main.cpp", &[], |inc| {
+        assert!(
+            inc.rows.iter().any(|r| {
+                r.is_header_import && matches!(r.outcome, InclusionOutcome::Entered { .. })
+            }),
+            "probe D must exercise an Entered HeaderImport row: {:?}",
+            inc.rows
+        );
+    });
+    assert!(out.made.is_empty(), "probe D: acme::T must NOT be made: {:?}", out.made);
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::T"),
+        "probe D: acme::T must be fixed M: {:?}",
+        out.fixed
+    );
+
+    // Second part: a skipped group inside a header unit imported from read-only
+    // dep/dep_cond.h MUST be seen (not dropped) and trigger W1.
+    std::fs::write(
+        root.join("own/own_cond.h"),
+        "#pragma once\n#if 0\n#include \"never.h\"\n#endif\nnamespace acme { struct T2 { int v; }; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("dep/dep_cond.h"), "import \"../own/own_cond.h\";\n").unwrap();
+    std::fs::write(
+        root.join("main_cond.cpp"),
+        "#include \"own/own_cond.h\"\n#include \"dep/dep_cond.h\"\nint use(acme::T2* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out_cond, order_key) = wp180_disk_digest(&root, "main_cond.cpp", &[], |_| {});
+    assert!(
+        out_cond.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::T2"),
+        "header unit with skipped group must still fix acme::T2: {:?}",
+        out_cond.fixed
+    );
+    let own_cond_real = std::fs::canonicalize(root.join("own/own_cond.h"))
+        .unwrap()
+        .as_os_str()
+        .as_encoded_bytes()
+        .to_vec();
+    assert_eq!(out_cond.skipped_group_opener, Some((own_cond_real, 2, 1)));
+    assert!(out_cond.causes.iter().any(|(k, _)| *k == order_key));
+}
+
+/// WP-180 FR2 MF2: `IncContext::Imported` skipped conditionals carried in
+/// `Inclusions::imported_skipped_conds` are never silently dropped:
+/// - imported non-read-only file from a read-only import site triggers W1;
+/// - imported read-only file reading an owned macro triggers WA1;
+/// - imported read-only file reading no owned macro stays determinate.
+#[test]
+fn wp180_fr2_mf2_imported_context_skipped_conds() {
+    use slip_kiln::inclusions::ImportedSkippedCond;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let table = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec(), b"/case/dep_sub.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let files = [
+                ("own.h", "namespace acme { struct S { int v; }; }\n"),
+                ("dep_sub.h", "namespace dep_sub { int k(); }\n"),
+                ("dep.h", "#include \"dep_sub.h\"\nnamespace dep_ns { int d(); }\n"),
+                (
+                    "main.cpp",
+                    "#include \"own.h\"\n#include \"dep.h\"\nint u(acme::S* p) { return p->v; }\n",
+                ),
+            ];
+            let snip = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse_with_tables(&snip, &Extra::default(), |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let find =
+                    |want: &str| p.sm.file_ids().find(|&f| p.sm.file_name(f) == want).unwrap();
+                let (own_file, dep_file, sub_file) =
+                    (find("own.h"), find("dep.h"), find("dep_sub.h"));
+                let import_at = p.sm.loc(dep_file, 0);
+                let run = |hash, file, read_def_files| {
+                    let mut inc = p.inclusions().clone();
+                    inc.imported_skipped_conds.push(ImportedSkippedCond {
+                        hash,
+                        cond: slip_kiln::inclusions::NO_COND,
+                        file,
+                        import_at,
+                        read_def_files,
+                    });
+                    let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                    let opts = Options {
+                        rules: &table,
+                        read_only: ReadOnly::files(&ro),
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: true,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    slip_digest::digest(
+                        &Input {
+                            ast: p.ast,
+                            sm: p.sm,
+                            subject_path: &subj,
+                            inclusions: Some(&inc),
+                        },
+                        &opts,
+                    )
+                };
+                let cause =
+                    |o: &Output| o.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c);
+
+                // Case A: imported non-read-only file on read-only import site -> W1.
+                let out_a = run(p.sm.loc(own_file, 0), Some(own_file), Vec::new());
+                assert_eq!(
+                    cause(&out_a),
+                    Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"))
+                );
+                assert_eq!(out_a.skipped_group_opener, Some((b"/case/own.h".to_vec(), 1, 1)));
+
+                // Case B: imported read-only file reading owned macro -> WA1.
+                let out_b = run(p.sm.loc(sub_file, 0), Some(sub_file), vec![own_file]);
+                assert_eq!(
+                    cause(&out_b),
+                    Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"))
+                );
+                assert_eq!(out_b.skipped_group_opener, Some((b"/case/dep_sub.h".to_vec(), 1, 1)));
+
+                // Case C (control): imported read-only file reading no owned macro -> determinate.
+                let out_c = run(p.sm.loc(sub_file, 0), Some(sub_file), Vec::new());
+                assert_eq!(cause(&out_c), None);
+            })
+            .expect("snippet parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// WP-180 FR2 W1 probe matrix from review B (`q02`, `q03`, `q04`, `q05`,
+/// `q06`, `q07`, `q07b`, `q08`).
+#[test]
+fn wp180_fr2_w1_probes_q02_to_q08() {
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let y_h = "#pragma once\nnamespace acme { struct Y { int v; }; }\n";
+    let main_xy = "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n";
+    let assert_w1 = |label: &str, files: &[(&str, &str)]| {
+        let (out, ok) = wp180_snippet_digest(files, &["dep.h"]);
+        assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "{label}");
+    };
+
+    // q02: skipped #else arm in tainted file.
+    assert_w1(
+        "q02",
+        &[
+            ("y.h", y_h),
+            ("x.h", "#pragma once\n#if 1\nint x_ok();\n#else\n#include \"y.h\"\n#endif\n"),
+            ("dep.h", "#include \"x.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v + x_ok(); }\n",
+            ),
+        ],
+    );
+    // q03: #ifndef of another file's guard in tainted file.
+    assert_w1(
+        "q03",
+        &[
+            ("y.h", "#ifndef Y_H\n#define Y_H\nnamespace acme { struct Y { int v; }; }\n#endif\n"),
+            ("x.h", "#pragma once\n#ifndef Y_H\n#include \"y.h\"\n#endif\n"),
+            ("dep.h", "#include \"x.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"x.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+    );
+    // q04: skipped group only in l3.h, two hops past the seed.
+    assert_w1(
+        "q04",
+        &[
+            ("y.h", y_h),
+            ("l3.h", "#pragma once\n#if DEP_Y\n#include \"y.h\"\n#endif\n"),
+            ("l2.h", "#pragma once\n#include \"l3.h\"\n"),
+            ("l1.h", "#pragma once\n#include \"l2.h\"\n"),
+            ("dep.h", "#define DEP_Y 1\n#include \"l1.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"l1.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+    );
+    // q05: __has_include condition in tainted file.
+    assert_w1(
+        "q05",
+        &[
+            ("y.h", y_h),
+            ("x.h", "#pragma once\n#if __has_include(\"no_such.h\")\n#include \"y.h\"\n#endif\n"),
+            ("dep.h", "#include \"x.h\"\n"),
+            ("main.cpp", main_xy),
+        ],
+    );
+    // q06: #include MACRO inside skipped group in tainted file.
+    assert_w1(
+        "q06",
+        &[
+            ("y.h", y_h),
+            ("x.h", "#pragma once\n#ifdef INC_HDR\n#include INC_HDR\n#endif\n"),
+            ("dep.h", "#define INC_HDR \"y.h\"\n#include \"x.h\"\n"),
+            ("main.cpp", main_xy),
+        ],
+    );
+    // q07 & q07b: #pragma once + guard / guard only in tainted file.
+    for (label, x_h) in [
+        (
+            "q07",
+            "#pragma once\n#ifndef X_H\n#define X_H\n#if DEP_Y\n#include \"y.h\"\n#endif\n#endif\n",
+        ),
+        ("q07b", "#ifndef X_H\n#define X_H\n#if DEP_Y\n#include \"y.h\"\n#endif\n#endif\n"),
+    ] {
+        assert_w1(
+            label,
+            &[
+                ("y.h", y_h),
+                ("x.h", x_h),
+                ("dep.h", "#define DEP_Y 1\n#include \"x.h\"\n"),
+                ("main.cpp", main_xy),
+            ],
+        );
+    }
+    // q08: tainted only through a skipped row of a tainted file.
+    assert_w1(
+        "q08",
+        &[
+            ("y.h", y_h),
+            ("b.h", "#pragma once\n#if DEP_Y\n#include \"y.h\"\n#endif\n"),
+            ("a.h", "#pragma once\n#include \"b.h\"\n"),
+            ("dep.h", "#define DEP_Y 1\n#include \"a.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"b.h\"\n#include \"a.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+    );
+}
+
+/// WP-180 FR2 M1 (`q10`, `q11`), N1 (`q14`), and real-disk `E1`/`E2`
+/// (`-include` + `#include_next` inside skipped group) probes from review B.
+#[test]
+fn wp180_fr2_m1_q14_and_e1_e2_probes() {
+    use slip_digest::FixedAs;
+
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let dep_def = "#define DECL(n) int dep_##n();\nnamespace dep_ns {\n#include \"items.def\"\n}\n#undef DECL\n";
+
+    // q10: .def included twice in owned code with different DECL -> made both, determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("items.def", "DECL(f1)\n"),
+            ("dep.h", dep_def),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\n#define DECL(n) void a_##n();\nnamespace acme {\n#include \"items.def\"\n}\n#undef DECL\n#define DECL(n) void b_##n();\nnamespace acme {\n#include \"items.def\"\n}\n#undef DECL\nvoid u() { acme::a_f1(); acme::b_f1(); }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok), None, "q10: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::a_f1()"), "q10: {:?}", out.made);
+    assert!(out.made.iter().any(|m| m.name == "acme::b_f1()"), "q10: {:?}", out.made);
+
+    // q11: .def owned first, then read-only -> made, determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("items.def", "DECL(f1)\n"),
+            ("dep.h", dep_def),
+            (
+                "main.cpp",
+                "#define DECL(n) void a_##n();\nnamespace acme {\n#include \"items.def\"\n}\n#undef DECL\n#include \"dep.h\"\nvoid u() { acme::a_f1(); }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok), None, "q11: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::a_f1()"), "q11: {:?}", out.made);
+
+    // q14 (N1): classic `#ifndef G / #define G / ... / #else / #endif` non-MI form.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "own.h",
+                "#ifndef OWN_G\n#define OWN_G\nnamespace acme { struct Classic { int v; }; }\n#else\n#endif\n",
+            ),
+            ("dep.h", "#include \"own.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Classic* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert!(out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Classic"), "q14");
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "q14");
+
+    // E1 (-include) & E2 (#include_next in skipped group) on real disk.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-e1-e2");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("inc1")).unwrap();
+    std::fs::create_dir_all(root.join("inc2")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(
+        root.join("inc1/x.h"),
+        "#pragma once\n#if DEP_Y\n#include_next \"y.h\"\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("inc2/y.h"),
+        "#pragma once\nnamespace acme { struct Y { int v; }; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("dep/dep.h"), "#define DEP_Y 1\n#include \"x.h\"\n").unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"y.h\"\n#include \"dep/dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, ok) = wp180_disk_digest(
+        &root,
+        "main.cpp",
+        &[b"-Iinc1", b"-Iinc2", b"-include", b"inc1/x.h"],
+        |_| {},
+    );
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "E1+E2");
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 1 (another file / transitive nesting):
+/// - V1a: owned macro in transitive owned header controlling skipped group in
+///   transitive read-only header -> WA1 with opener in inner RO header.
+/// - V1b: control — RO macro in transitive RO header controlling skipped group
+///   in another RO header -> determinate, `acme::Ok` made.
+/// - V1c: transitive owned intermediate on RO chain (`dep -> mid1 -> mid2`)
+///   reading owned macro -> WA1 with opener in `mid2.h`.
+/// - V1d: `-include own/pre.h` defining owned macro read by RO `dep/dep.h` -> WA1.
+#[test]
+fn wp180_sweep_axis1_transitive_files() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V1a: main.cpp -> own_outer.h -> own_inner.h (#define DEEP_OWN_M 1);
+    // dep_outer.h (RO) -> dep_inner.h (RO) skips #else reading DEEP_OWN_M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", "#pragma once\nnamespace acme { struct Y { int v; }; }\n"),
+            ("own_inner.h", "#pragma once\n#define DEEP_OWN_M 1\n"),
+            ("own_outer.h", "#pragma once\n#include \"own_inner.h\"\n"),
+            (
+                "dep_inner.h",
+                "#pragma once\n#ifdef DEEP_OWN_M\nnamespace dep_ns { int ok(); }\n#else\n#include \"y.h\"\n#endif\n",
+            ),
+            ("dep_outer.h", "#pragma once\n#include \"dep_inner.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"own_outer.h\"\n#include \"y.h\"\n#include \"dep_outer.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_outer.h", "dep_inner.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V1a: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep_inner.h".to_vec(), 4, 1)), "V1a opener");
+
+    // V1b (control): RO macro in transitive RO header controlling skipped group
+    // in another RO header -> determinate, acme::Ok made.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg_inner.h", "#pragma once\n#define DEP_DEEP_M 1\n"),
+            ("dep_cfg_outer.h", "#pragma once\n#include \"dep_cfg_inner.h\"\n"),
+            (
+                "dep_use.h",
+                "#pragma once\n#ifdef DEP_DEEP_M\nnamespace dep_ns { int ok(); }\n#else\n#include \"never.h\"\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep_cfg_outer.h\"\n#include \"dep_use.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v + dep_ns::ok(); }\n",
+            ),
+        ],
+        &["dep_cfg_inner.h", "dep_cfg_outer.h", "dep_use.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V1b control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V1b made: {:?}", out.made);
+
+    // V1c: transitive owned intermediate on RO chain (dep.h -> mid1.h -> mid2.h)
+    // where mid2.h skips #ifndef Y_H reading owned y.h's macro.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", "#ifndef Y_H\n#define Y_H\nnamespace acme { struct Y { int v; }; }\n#endif\n"),
+            ("mid2.h", "#ifndef Y_H\n#include \"y.h\"\n#endif\n"),
+            ("mid1.h", "#include \"mid2.h\"\n"),
+            ("dep.h", "#include \"mid1.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V1c: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/mid2.h".to_vec(), 1, 1)), "V1c opener");
+
+    // V1d: `-include own/pre.h` defining owned macro read by RO `dep/dep.h`.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v1d");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(root.join("own/pre.h"), "#define PRE_OWN 1\n").unwrap();
+    std::fs::write(root.join("own/y.h"), "#pragma once\nnamespace acme { struct Y { int v; }; }\n")
+        .unwrap();
+    std::fs::write(
+        root.join("dep/dep.h"),
+        "#ifndef PRE_OWN\n#include \"../own/y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"own/y.h\"\n#include \"dep/dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-include", b"own/pre.h"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "V1d: {:?}", out.causes);
+    let dep_real = std::fs::canonicalize(root.join("dep/dep.h"))
+        .unwrap()
+        .as_os_str()
+        .as_encoded_bytes()
+        .to_vec();
+    assert_eq!(out.skipped_group_opener, Some((dep_real, 1, 1)), "V1d opener");
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 2 (macro expansion):
+/// - V2a: function-like owned macro in RO `#if`.
+/// - V2b/V2c: indirect macros (`DEP_M -> OWN_M` and `OWN_M -> DEP_M`).
+/// - V2d: `#undef` / `pop_macro` of RO or command-line macro in owned file
+///   plus negative controls (owned-only define+undef, RO undef, undef after).
+/// - V2e: `#elif` chains (earlier taken owned, earlier false owned, unevaluated
+///   `#elif OWN_M` control, earlier RO false + `#elif OWN_ZERO`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "comprehensive Axis 2 macro-expansion variant matrix")]
+fn wp180_sweep_axis2_macro_expansion() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let y_h = "#pragma once\nnamespace acme { struct Y { int v; }; }\n";
+
+    // V2a: function-like owned macro.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#if OWN_FN(1)\n#include \"y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n"),
+            (
+                "main.cpp",
+                "#define OWN_FN(x) ((x) == 0)\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2a function-like: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)), "V2a opener");
+
+    // V2b: indirect macro DEP_M -> OWN_M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            (
+                "dep.h",
+                "#define DEP_M OWN_M\n#if DEP_M\n#include \"y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 0\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2b DEP_M->OWN_M: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)), "V2b opener");
+
+    // V2c: indirect macro OWN_M -> DEP_M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep_cfg.h", "#define DEP_M 0\n"),
+            ("dep.h", "#if OWN_M\n#include \"y.h\"\n#endif\nnamespace dep_ns { int ok(); }\n"),
+            (
+                "main.cpp",
+                "#include \"dep_cfg.h\"\n#define OWN_M DEP_M\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2c OWN_M->DEP_M: {:?}", out.causes);
+
+    // V2d_ro: owned `#undef DEP_WANTS_Y` suppressing RO `dep_cfg.h`'s `#define`
+    // across `#ifdef`, `#if defined(...)`, `#if DEP_WANTS_Y`, and `#ifndef ... #else`.
+    for (label, dep_h, want_line) in [
+        ("ifdef", "#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\n", 1u64),
+        ("if-defined", "#if defined(DEP_WANTS_Y)\n#include \"y.h\"\n#endif\n", 1u64),
+        ("if-left", "#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n", 1u64),
+        ("ifndef-else", "#ifndef DEP_WANTS_Y\nint ok();\n#else\n#include \"y.h\"\n#endif\n", 3u64),
+    ] {
+        let (out, ok) = wp180_snippet_digest(
+            &[
+                ("y.h", y_h),
+                ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+                ("dep.h", dep_h),
+                (
+                    "main.cpp",
+                    "#include \"y.h\"\n#include \"dep_cfg.h\"\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+                ),
+            ],
+            &["dep_cfg.h", "dep.h"],
+        );
+        assert_eq!(cause(&out, ok), wa1, "V2d_ro ({label}): {:?}", out.causes);
+        assert_eq!(
+            out.skipped_group_opener,
+            Some((b"/case/dep.h".to_vec(), want_line, 1)),
+            "V2d_ro ({label}) opener"
+        );
+    }
+
+    // V2d_redef_undef: RO defines DEP_WANTS_Y, owned redefines it then #undefs it.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+            ("dep.h", "#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#include \"dep_cfg.h\"\n#define DEP_WANTS_Y 2\n#undef DEP_WANTS_Y\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2d_redef_undef: {:?}", out.causes);
+
+    // V2d_cmd: `-DDEP_WANTS_Y=1` on command line, owned `#undef DEP_WANTS_Y`.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v2d-cmd");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(root.join("own/y.h"), y_h).unwrap();
+    std::fs::write(root.join("dep/dep.h"), "#ifdef DEP_WANTS_Y\n#include \"../own/y.h\"\n#endif\n")
+        .unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"own/y.h\"\n#undef DEP_WANTS_Y\n#include \"dep/dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANTS_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "V2d_cmd: {:?}", out.causes);
+
+    // V2d_pop_macro: owned push_macro before RO define + pop_macro restores undefined.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+            ("dep.h", "#ifdef DEP_WANTS_Y\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#pragma push_macro(\"DEP_WANTS_Y\")\n#include \"dep_cfg.h\"\n#pragma pop_macro(\"DEP_WANTS_Y\")\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2d_pop_macro: {:?}", out.causes);
+
+    // V2d_own_ctrl: owned define + owned undef of a macro never defined by RO/cmdline -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#ifdef OWN_TMP\n#include \"never.h\"\n#endif\n#if defined(OWN_TMP)\n#include \"never2.h\"\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_TMP 1\n#undef OWN_TMP\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2d_own_ctrl: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V2d_own_ctrl made");
+
+    // V2d_ro_undef_ctrl: RO define + RO undef -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg.h", "#define DEP_WANTS_Y 1\n"),
+            ("dep_off.h", "#undef DEP_WANTS_Y\n"),
+            ("dep.h", "#ifdef DEP_WANTS_Y\n#include \"never.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"dep_cfg.h\"\n#include \"dep_off.h\"\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep_off.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2d_ro_undef_ctrl: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V2d_ro_undef_ctrl made");
+
+    // V2d_undef_after_ctrl: owned #undef happens AFTER dep.h already tested DEP_LATE -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg.h", "#define DEP_LATE 1\n"),
+            ("dep.h", "#ifdef DEP_LATE\n#include \"never.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\n#include \"dep_cfg.h\"\n#undef DEP_LATE\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2d_undef_after_ctrl: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"), "V2d_undef_after_ctrl made");
+
+    // V2e: #elif chains.
+    // 1. Earlier taken branch read owned macro -> skipped #elif DEP_M (NotEvaluated) triggers WA1.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            (
+                "dep.h",
+                "#define DEP_M 1\n#if 0\nint a();\n#elif OWN_M\nint b();\n#elif DEP_M\n#include \"y.h\"\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2e earlier taken owned: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 6, 1)));
+
+    // 2. Earlier false branch read owned macro -> skipped #if OWN_ZERO triggers WA1.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#if OWN_ZERO\n#include \"y.h\"\n#elif 1\nint b();\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_ZERO 0\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2e earlier false owned: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
+
+    // 3. Control: earlier taken branch is constant `#if 1`; skipped `#elif OWN_M` was NEVER evaluated -> determinate!
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#if 1\nint b();\n#elif OWN_M\n#include \"never.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V2e unevaluated #elif OWN_M control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+
+    // 4. Earlier false RO branch `#if DEP_ZERO`, second `#elif OWN_ZERO` false, `#else` taken -> WA1 at line 3.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            (
+                "dep.h",
+                "#define DEP_ZERO 0\n#if DEP_ZERO\nint a();\n#elif OWN_ZERO\n#include \"y.h\"\n#else\nint c();\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_ZERO 0\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V2e RO false + owned #elif: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 4, 1)));
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 3 (templates / instantiation):
+/// - V3a: skipped template specialization in RO header controlled by owned macro -> WA1.
+/// - V3b: control — skipped template specialization in RO header controlled by RO macro,
+///   instantiated from owned TU with owned type -> determinate, owned type made.
+/// - V3c: MF1 X-macro `.def` generating template specializations in both RO and owned
+///   code -> determinate, owned specialization made.
+#[test]
+fn wp180_sweep_axis3_templates() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V3a: owned macro suppresses a template specialization in RO dep.h.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Box { T v; };\n#ifndef OWN_NO_SPEC\ntemplate <> struct Box<int> { int v; int tag; };\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_NO_SPEC 1\n#include \"dep.h\"\nnamespace acme { struct Own { int v; }; }\nint u(dep_ns::Box<int>* a, dep_ns::Box<acme::Own>* b) { return a->v + b->v.v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V3a template spec: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 3, 1)));
+
+    // V3b (control): RO macro controls template specialization in RO dep.h,
+    // instantiated from owned TU with owned acme::Own.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_cfg.h", "#define DEP_SPEC 1\n"),
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Box { T v; };\n#ifdef DEP_SPEC\ntemplate <> struct Box<double> { double v; };\n#else\ntemplate <> struct Box<float> { float v; };\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep_cfg.h\"\n#include \"dep.h\"\nnamespace acme { struct Own { int v; }; }\nint u(dep_ns::Box<acme::Own>* b) { return b->v.v; }\n",
+            ),
+        ],
+        &["dep_cfg.h", "dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V3b control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Own"), "V3b made: {:?}", out.made);
+
+    // V3c (MF1): X-macro .def with default `#ifndef DECL` generating template
+    // specializations in both RO dep.h and owned main.cpp.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("traits.def", "#ifndef DECL\n#define DECL(T)\n#endif\nDECL(int)\n#undef DECL\n"),
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Trait { static constexpr int k = 0; };\n#define DECL(T) template <> struct Trait<T> { static constexpr int k = 1; };\n#include \"traits.def\"\n}\n",
+            ),
+            (
+                "main.cpp",
+                "namespace acme {\ntemplate <class T> struct Trait { static constexpr int k = 0; };\n#define DECL(T) template <> struct Trait<T> { static constexpr int k = 2; };\n#include \"traits.def\"\n}\n#include \"dep.h\"\nint u() { return acme::Trait<int>::k + dep_ns::Trait<int>::k; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V3c MF1 template xmacro: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name.contains("acme::Trait")), "V3c made: {:?}", out.made);
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 4 (unnamed and inline namespaces):
+/// - V4a: skipped group in anonymous namespace in RO header controlled by owned macro -> WA1.
+/// - V4b: skipped group in inline namespace in RO header controlled by owned macro -> WA1.
+/// - V4c: control — anonymous & inline namespaces in RO header controlled by RO/foreign macro -> determinate.
+#[test]
+fn wp180_sweep_axis4_unnamed_and_inline_scopes() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V4a: anonymous namespace in RO header with owned-macro skipped group.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "namespace {\n#ifndef OWN_ANON\nint hidden() { return 1; }\n#endif\n}\n"),
+            (
+                "main.cpp",
+                "#define OWN_ANON 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V4a anon ns: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)));
+
+    // V4b: inline namespace in RO header with owned-macro `#ifdef ... #else`.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", "#pragma once\nnamespace acme { struct Y { int v; }; }\n"),
+            (
+                "dep.h",
+                "inline namespace v1 {\n#ifdef OWN_V1\nint f();\n#else\n#include \"y.h\"\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_V1 1\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V4b inline ns: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 4, 1)));
+
+    // V4c (control): anonymous + inline namespaces in RO header controlled by RO/undefined macros.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#define DEP_V1 1\nnamespace {\n#ifdef _WIN32\nint win();\n#endif\n}\ninline namespace v1 {\n#if DEP_V1\nint f();\n#else\nint g();\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V4c control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 5 (nesting):
+/// - V5a: control — nested `#ifdef OWN_M` inside skipped `#if 0` and `#ifdef _WIN32`
+///   (`Dead`, never evaluated) must NOT spuriously trigger WA1.
+/// - V5b: outer active owned macro with inner skipped owned macro (WA1 at inner),
+///   outer active owned macro with `#else` (WA1 at outer `#else`), and outer active
+///   owned macro (no `#else`) with inner `#if 0` (determinate control).
+/// - V5c: compound `reads_earlier_self` + foreign owned macro `Y_H` on RO chain -> WA1.
+/// - V5d: W1 + nested `#include "z.h"` inside taken branch beside skipped `#else` in
+///   tainted `x.h` -> `z.h` is `fixed M` AND W1 triggers at `#else`.
+#[test]
+fn wp180_sweep_axis5_nesting() {
+    use slip_digest::FixedAs;
+
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // V5a (control): nested `#ifdef OWN_M` inside `#if 0` and `#ifdef _WIN32` (Dead).
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#if 0\n#ifdef OWN_M\n#include \"never.h\"\n#endif\n#endif\n#ifdef _WIN32\n#ifdef OWN_M\n#include \"never2.h\"\n#endif\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V5a dead inner control: {:?}", out.causes);
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+
+    // V5b.1: outer active owned macro + inner skipped owned macro -> WA1 at inner line 2.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#ifdef OWN_OUTER\n#ifndef OWN_INNER\nint skipped();\n#endif\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_OUTER 1\n#define OWN_INNER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V5b.1 inner owned: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)));
+
+    // V5b.2: outer active owned macro with taken inner `#if 1` and outer skipped `#else` -> WA1 at `#else`.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep_sub.h", "int sub_ok();\n"),
+            (
+                "dep.h",
+                "#ifdef OWN_OUTER\n#if 1\n#include \"dep_sub.h\"\n#endif\n#else\nint never();\n#endif\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_OUTER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h", "dep_sub.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V5b.2 outer #else: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 5, 1)));
+
+    // V5b.3 (control): outer active owned macro (no `#else`) with inner `#if 0` -> determinate.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("dep.h", "#ifdef OWN_OUTER\n#if 0\nint never();\n#endif\n#endif\n"),
+            (
+                "main.cpp",
+                "#define OWN_OUTER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V5b.3 outer active + inner #if 0: {:?}", out.causes);
+
+    // V5c: compound `reads_earlier_self` + foreign owned macro `Y_H` on RO chain.
+    // Instance 0 of own.h has NO skipped conds (enters empty.h); Instance 1 from
+    // dep.h skips `#if !defined(OWN_G) || !defined(Y_H)` reading BOTH own.h's OWN_G
+    // and y.h's Y_H, hiding `#include M` ("y.h"). Must trigger WA1!
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("empty.h", "\n"),
+            ("y.h", "#pragma once\n#define Y_H 1\nnamespace acme { struct Y { int v; }; }\n"),
+            (
+                "own.h",
+                "#if !defined(OWN_G) || !defined(Y_H)\n#include M\n#endif\n#define OWN_G 1\n",
+            ),
+            ("dep.h", "#undef M\n#define M \"y.h\"\n#include \"own.h\"\n"),
+            (
+                "main.cpp",
+                "#define M \"empty.h\"\n#include \"own.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V5c compound self+foreign owned macro: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/own.h".to_vec(), 1, 1)));
+
+    // V5d: W1 + nested `#include "z.h"` inside taken branch beside skipped `#else` in tainted x.h.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("z.h", "#pragma once\nnamespace acme { struct Z { int v; }; }\n"),
+            ("y.h", "#pragma once\nnamespace acme { struct Y { int v; }; }\n"),
+            ("x.h", "#pragma once\n#if 1\n#include \"z.h\"\n#else\n#include \"y.h\"\n#endif\n"),
+            ("dep.h", "#include \"x.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\nint u(acme::Z* z, acme::Y* y) { return z->v + y->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), w1, "V5d W1: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/x.h".to_vec(), 4, 1)));
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Z"),
+        "V5d: z.h included in taken branch of tainted x.h must be fixed M: {:?}",
+        out.fixed
+    );
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 6 (both orders & MF2 import-only):
+/// - V6a: `#include "dep.h"` BEFORE vs AFTER `#define OWN_M`.
+/// - V6b: `#if OWN_M ... #else ... #endif` with `OWN_M=1` (skipped `#else`) vs
+///   `OWN_M=0` (skipped `#if`).
+/// - V6c.1: MF2 header-unit `import` WITHOUT prior direct `#include`.
+#[test]
+fn wp180_sweep_axis6_both_orders_and_mf2() {
+    use slip_digest::FixedAs;
+
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let y_h = "#pragma once\nnamespace acme { struct Y { int v; }; }\n";
+
+    // V6a.1: #include "dep.h" BEFORE #define OWN_M -> #ifndef OWN_M is Taken -> determinate, Y fixed M.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#ifndef OWN_M\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"dep.h\"\n#define OWN_M 1\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "V6a before #define: {:?}", out.causes);
+    assert!(out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Y"));
+    assert!(out.made.is_empty());
+
+    // V6a.2: #include "dep.h" AFTER #define OWN_M -> #ifndef OWN_M is NotTaken -> WA1.
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("y.h", y_h),
+            ("dep.h", "#ifndef OWN_M\n#include \"y.h\"\n#endif\n"),
+            (
+                "main.cpp",
+                "#include \"y.h\"\n#define OWN_M 1\n#include \"dep.h\"\nint u(acme::Y* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V6a after #define: {:?}", out.causes);
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
+
+    // V6b: #if taken / #else skipped vs #if skipped / #else taken.
+    for (val, want_line) in [(1, 3u64), (0, 1u64)] {
+        let main_cpp = format!(
+            "#define OWN_M {val}\n#include \"dep.h\"\nnamespace acme {{ struct Ok {{ int v; }}; }}\nint u(acme::Ok* p) {{ return p->v; }}\n"
+        );
+        let (out, ok) = wp180_snippet_digest(
+            &[("dep.h", "#if OWN_M\nint a();\n#else\nint b();\n#endif\n"), ("main.cpp", &main_cpp)],
+            &["dep.h"],
+        );
+        assert_eq!(cause(&out, ok), wa1, "V6b OWN_M={val}: {:?}", out.causes);
+        assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), want_line, 1)));
+    }
+
+    // V6c.1 (MF2): header-unit import ONLY from dep/dep.h (no direct #include in main.cpp).
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-sweep-v6c-import-only");
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    std::fs::write(
+        root.join("own/own.h"),
+        "#pragma once\nnamespace acme { struct ImpOnly { int v; }; }\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("dep/dep.h"), "import \"../own/own.h\";\n").unwrap();
+    std::fs::write(
+        root.join("main.cpp"),
+        "#include \"dep/dep.h\"\nint use(acme::ImpOnly* p) { return p->v; }\n",
+    )
+    .unwrap();
+    let (out, _) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert!(out.made.is_empty(), "V6c.1 must not be made: {:?}", out.made);
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::ImpOnly"),
+        "V6c.1 must be fixed M: {:?}",
+        out.fixed
+    );
+}
+
+/// WP-180 FR2 adversarial sweep — Axis 6 / MF2 (`V6c.2`):
+/// `imported_skipped_conds` with `import_at` inside a skip-tainted owned file
+/// `x.h` must still trigger W1 (`ownership/skipped-group-in-tainted-file`).
+#[test]
+fn wp180_sweep_axis6_mf2_tainted_import_site() {
+    use slip_kiln::inclusions::ImportedSkippedCond;
+    use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+    use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
+
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let table = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .expect("table");
+    let ownership = Ownership {
+        owned: vec![b"/case".to_vec()],
+        readonly: vec![b"/case/dep.h".to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let order_key =
+        Key { parent: Parent::Root, kind: KeyKind::Order, name: Name::Order, disc: None }.id();
+    std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let files = [
+                ("x.h", "#pragma once\nnamespace acme { struct X { int v; }; }\n"),
+                ("other.h", "#pragma once\nnamespace acme { struct O { int v; }; }\n"),
+                ("dep.h", "#include \"x.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"x.h\"\n#include \"other.h\"\n#include \"dep.h\"\nint u(acme::X* x, acme::O* o) { return x->v + o->v; }\n",
+                ),
+            ];
+            let snip = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse_with_tables(&snip, &Extra::default(), |p| {
+                let subj = |f: slip_kiln::kiln::source::FileId| -> Vec<u8> {
+                    let n = p.sm.file_name(f);
+                    if n.starts_with('<') { Vec::new() } else { format!("/case/{n}").into_bytes() }
+                };
+                let find =
+                    |want: &str| p.sm.file_ids().find(|&f| p.sm.file_name(f) == want).unwrap();
+                let (x_file, other_file) = (find("x.h"), find("other.h"));
+                let mut inc = p.inclusions().clone();
+                // import_at is in x.h (owned by path, clear include chain, but tainted by dep.h!).
+                inc.imported_skipped_conds.push(ImportedSkippedCond {
+                    hash: p.sm.loc(other_file, 0),
+                    cond: slip_kiln::inclusions::NO_COND,
+                    file: Some(other_file),
+                    import_at: p.sm.loc(x_file, 0),
+                    read_def_files: Vec::new(),
+                });
+                let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
+                let opts = Options {
+                    rules: &table,
+                    read_only: ReadOnly::files(&ro),
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: true,
+                    rule_use: true,
+                    reach_net: false,
+                    owned_lists: false,
+                };
+                let out = slip_digest::digest(
+                    &Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &subj,
+                        inclusions: Some(&inc),
+                    },
+                    &opts,
+                );
+                assert_eq!(
+                    out.causes.iter().find(|(k, _)| *k == order_key).map(|(_, c)| *c),
+                    w1,
+                    "V6c.2 imported_skipped_conds from tainted x.h must trigger W1: {:?}",
+                    out.causes
+                );
+            })
+            .expect("snippet parses");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// A fresh real-disk case directory `<CARGO_TARGET_TMPDIR>/<name>` with
+/// `own/` and `dep/` (read-only under [`wp180_disk_digest`]).
+fn wp180_fr3_case(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    if root.exists() {
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    std::fs::create_dir_all(root.join("own")).unwrap();
+    std::fs::create_dir_all(root.join("dep")).unwrap();
+    for (path, text) in files {
+        std::fs::write(root.join(path), text).unwrap();
+    }
+    root
+}
+
+/// WP-180 fix round 3, SF-C1 (review C probes K1, K2, K3) and the
+/// command-line variants: a command-line or predefined definition is not
+/// owned, so a skipped read-only group whose condition reads a macro
+/// defined, or left undefined, by a build's command line is not refused.
+/// That is `spec/verify.md` §9.2 named limit (b), pinned here as the
+/// known-wrong answer it is: in K1 and K2 the dependency's build (without
+/// `-DOWN_H` / `-DDEP_NO_OWN`) includes `own/own.h`, and `acme::T` is
+/// still `made`. An owned `#undef` / `#define` of a command-line macro
+/// (K3, V11b) is refused.
+#[test]
+fn wp180_fr3_command_line_macros_are_a_named_limit() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let made = |o: &Output| o.made.iter().any(|m| m.name == "acme::T");
+
+    // K1: the external guard on the observer's command line (named limit).
+    let root = wp180_fr3_case(
+        "wp180-fr3-k1",
+        &[
+            ("own/own.h", own),
+            (
+                "dep/dep.h",
+                "#ifndef OWN_H\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n",
+            ),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DOWN_H"], |_| {});
+    assert_eq!(cause(&out, ok), None, "K1: {:?}", out.causes);
+    assert!(made(&out), "K1 (named limit (b), known wrong): {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "K1 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["OWN_H"]);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
+
+    // K2: a dependency switch on the observer's command line (named limit).
+    let dep2 =
+        "#ifndef DEP_NO_OWN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-k2",
+        &[("own/own.h", own), ("dep/dep.h", dep2), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
+    assert_eq!(cause(&out, ok), None, "K2: {:?}", out.causes);
+    assert!(made(&out), "K2 (named limit (b), known wrong): {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "K2 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_NO_OWN"]);
+
+    // K3: an owned #undef and #define of the command-line macro: refused.
+    let main3 = format!("#undef DEP_NO_OWN\n#define DEP_NO_OWN 1\n{main}");
+    let root = wp180_fr3_case(
+        "wp180-fr3-k3",
+        &[("own/own.h", own), ("dep/dep.h", dep2), ("main.cpp", &main3)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_NO_OWN"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "K3: {:?}", out.causes);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "K3 refused, not cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // V11: `-D` then `-U` on the command line: the name is left undefined
+    // by the command line, not cleared by an owned directive (named limit).
+    let dep11 =
+        "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-v11",
+        &[("own/own.h", own), ("dep/dep.h", dep11), ("main.cpp", main)],
+    );
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1", b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None, "V11: {:?}", out.causes);
+    assert!(made(&out), "V11: {:?}", out.made);
+    assert_eq!(
+        out.cmdline_skipped_groups.len(),
+        1,
+        "V11 cmdline note: {:?}",
+        out.cmdline_skipped_groups
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
+
+    // V11b: an owned #undef of a command-line definition (WA-C2): refused.
+    let main11b = "#include \"own/own.h\"\n#undef DEP_WANT_Y\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-v11b",
+        &[("own/own.h", own), ("dep/dep.h", dep11), ("main.cpp", main11b)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1, "V11b: {:?}", out.causes);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "V11b refused, not cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+}
+
+/// WP-180 limit (iii) option (c) adversarial variant sweep across macro
+/// origins (`-D`, `-U`, `-U -D`, `<built-in>` predefines, read-only override,
+/// `push_macro`/`pop_macro`), directive forms (`#if`, `#ifdef`/`#else`,
+/// `#ifndef`, `#elif`), owned vs read-only headers & chains & main file,
+/// compound conditions, multiplicity, and mixed owned+cmdline headers.
+#[allow(clippy::too_many_lines, reason = "12-case adversarial variant sweep for limit (iii)")]
+#[test]
+fn wp180_limit_iii_cmdline_skipped_variants() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+
+    // 1. Plain `-U` (never defined) on `#ifdef` -> counted + noted, not refused.
+    let dep_u =
+        "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-plain-u",
+        &[("own/own.h", own), ("dep/dep.h", dep_u), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
+
+    // 2. `-U` then `-D` on `#ifndef` -> counted + noted, not refused.
+    let dep_ud =
+        "#ifndef DEP_NO_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-u-then-d",
+        &[("own/own.h", own), ("dep/dep.h", dep_ud), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-UDEP_NO_Y", b"-DDEP_NO_Y=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_NO_Y"]);
+
+    // 3. `<built-in>` predefines (`__cplusplus`, `_WIN32`, `__linux__`) -> ZERO cmdline groups!
+    let dep_predef = "#ifndef __cplusplus\nint never1();\n#endif\n\
+                      #ifdef _WIN32\nint never2();\n#endif\n\
+                      #if !defined(__cplusplus)\nint never3();\n#endif\n\
+                      namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-predef",
+        &[("own/own.h", own), ("dep/dep.h", dep_predef), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "predefines must not count as cmdline: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 4. Directive forms: `#ifdef ... #else`, `#if ... #elif ... #else`, `#if 0 / #elif defined(CMD) / #else`.
+    let dep_forms = "#ifdef CMD_A\nint a_on();\n#else\nint a_off();\n#endif\n\
+                     #if CMD_B == 1\nint b1();\n#elif CMD_C\nint b2();\n#else\nint b3();\n#endif\n\
+                     #if 0\nint zero();\n#elif defined(CMD_D)\nint d_on();\n#else\nint d_off();\n#endif\n\
+                     namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-forms",
+        &[("own/own.h", own), ("dep/dep.h", dep_forms), ("main.cpp", main)],
+    );
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_A=1", b"-DCMD_B=1", b"-DCMD_D=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    // Skipped sites: line 3 (#else of CMD_A), line 8 (#elif of CMD_B), line 10 (#else of CMD_B),
+    // line 17 (#else of CMD_D). Line 13 (#if 0) read no cmdline macro so must NOT be recorded!
+    let lines_and_macros: Vec<(u64, Vec<String>)> =
+        out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
+    assert_eq!(
+        lines_and_macros,
+        vec![
+            (3, vec!["CMD_A".to_owned()]),
+            (8, vec!["CMD_B".to_owned()]),
+            (10, vec!["CMD_B".to_owned()]),
+            (17, vec!["CMD_D".to_owned()]),
+        ],
+        "unexpected sites: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 5. Compound `-DA=1 -DB=1` -> one site with sorted `["A", "B"]`; compound owned + cmdline -> refused, not cmdline.
+    let dep_cmp = "#if !defined(B_CMD) && !defined(A_CMD)\nint skipped();\n#endif\n\
+                   namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-compound",
+        &[("own/own.h", own), ("dep/dep.h", dep_cmp), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DB_CMD=1", b"-DA_CMD=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["A_CMD", "B_CMD"]);
+
+    let dep_own_cmd = "#if !defined(OWN_M) && !defined(CMD_M)\nint skipped();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let main_own = format!("#define OWN_M 1\n{main}");
+    let root = wp180_fr3_case(
+        "wp180-iii-own-and-cmd",
+        &[("own/own.h", own), ("dep/dep.h", dep_own_cmd), ("main.cpp", &main_own)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_M=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "already refused: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 6. Two separate groups in one read-only header: group 1 hits owned (refused),
+    // group 2 hits `-D` (still counted & noted!).
+    let dep_both = "#ifdef OWN_M\n#else\nint g1();\n#endif\n\
+                    #ifndef CMD_M\nint g2();\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-both-groups",
+        &[("own/own.h", own), ("dep/dep.h", dep_both), ("main.cpp", &main_own)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_M=1"], |_| {});
+    assert_eq!(cause(&out, ok), wa1);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!(
+        (out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].macros.as_slice()),
+        (5, &["CMD_M".to_owned()][..])
+    );
+
+    // 7. Read-only `#undef` of `-D` and read-only `#define` overriding `-U`: NOT cmdline.
+    let dep_override = "#undef CMD_D\n#ifdef CMD_D\nint s1();\n#endif\n\
+                        #define CMD_U 1\n#ifndef CMD_U\nint s2();\n#endif\n\
+                        namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-ro-override",
+        &[("own/own.h", own), ("dep/dep.h", dep_override), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "{:?}", out.cmdline_skipped_groups);
+
+    // 8. `push_macro`/`pop_macro` restoring `-D` and restoring `-U` in read-only header -> counted!
+    let dep_pushpop = "#pragma push_macro(\"CMD_D\")\n#undef CMD_D\n#pragma pop_macro(\"CMD_D\")\n\
+                       #ifndef CMD_D\nint s1();\n#endif\n\
+                       #pragma push_macro(\"CMD_U\")\n#define CMD_U 1\n#pragma pop_macro(\"CMD_U\")\n\
+                       #ifdef CMD_U\nint s2();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-pushpop",
+        &[("own/own.h", own), ("dep/dep.h", dep_pushpop), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_D=1", b"-UCMD_U"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    let lm: Vec<(u64, Vec<String>)> =
+        out.cmdline_skipped_groups.iter().map(|g| (g.line, g.macros.clone())).collect();
+    assert_eq!(lm, vec![(4, vec!["CMD_D".to_owned()]), (10, vec!["CMD_U".to_owned()])]);
+
+    // 9. Owned header and owned main file reading `-D` -> ZERO cmdline groups!
+    let own_cmd = "#pragma once\n#ifndef CMD_OWN\nint skipped_in_own();\n#endif\n\
+                   namespace acme { struct T { int v; }; }\n";
+    let main_cmd = "#ifndef CMD_OWN\nint skipped_in_main();\n#endif\n\
+                    #include \"own/own.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let root =
+        wp180_fr3_case("wp180-iii-owned-only", &[("own/own.h", own_cmd), ("main.cpp", main_cmd)]);
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_OWN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "owned must not count: {:?}",
+        out.cmdline_skipped_groups
+    );
+
+    // 10. Owned header entered on a read-only chain reading `-D` -> counted!
+    let mid =
+        "#ifndef CMD_CHAIN\nint skipped_on_ro_chain();\n#endif\nnamespace dep_ns { void m(); }\n";
+    let dep_chain = "#include \"../own/mid.h\"\nnamespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-ro-chain",
+        &[("own/own.h", own), ("own/mid.h", mid), ("dep/dep.h", dep_chain), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_CHAIN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.cmdline_skipped_groups[0].file).ends_with("own/mid.h"),
+        "{:?}",
+        out.cmdline_skipped_groups[0]
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_CHAIN"]);
+
+    // 11. Read-only main file reading `-D` -> counted!
+    let ro_main =
+        "#ifndef CMD_RO_MAIN\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let root =
+        wp180_fr3_case("wp180-iii-ro-main", &[("own/own.h", own), ("dep/main.cpp", ro_main)]);
+    let (out, ok) = wp180_disk_digest(&root, "dep/main.cpp", &[b"-DCMD_RO_MAIN=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert!(
+        String::from_utf8_lossy(&out.cmdline_skipped_groups[0].file).ends_with("dep/main.cpp"),
+        "{:?}",
+        out.cmdline_skipped_groups[0]
+    );
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_RO_MAIN"]);
+
+    // 12. Unguarded read-only header included TWICE in one TU -> 1 merged site with count == 2!
+    let dep_twice = "#ifndef CMD_TWICE\nint skipped();\n#endif\n";
+    let main_twice = "#include \"own/own.h\"\n#include \"dep/twice.h\"\n#include \"dep/twice.h\"\n\
+                      int u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-iii-twice",
+        &[("own/own.h", own), ("dep/twice.h", dep_twice), ("main.cpp", main_twice)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCMD_TWICE=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(out.cmdline_skipped_groups.len(), 1);
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 2));
+    assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["CMD_TWICE"]);
+}
+
+/// WP-180 fix round 3, SF-C3 (review C probe H2): an import of a
+/// read-only header unit that includes an owned header entered first.
+/// The header unit's inclusion of `own/own.h` does not chain back to the
+/// import site, so the owned header is not tainted: `acme::T` is both
+/// `made` and `fixed M`, which is wrong; the unit is kept safe only by
+/// `<order>`'s `UnitInfo/imports` cause (every translation unit that
+/// imports a header unit is indeterminate, `spec/verify.md` §2.1, §9.2).
+/// The present list is pinned as known-wrong behind that cause.
+#[test]
+fn wp180_fr3_header_unit_known_wrong_behind_imports_h2() {
+    use slip_digest::FixedAs;
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let root = wp180_fr3_case(
+        "wp180-fr3-h2",
+        &[
+            ("own/own.h", "#pragma once\nnamespace acme { struct T { int v; }; }\n"),
+            ("dep/wrap.h", "#include \"../own/own.h\"\nnamespace dep_ns { void k(); }\n"),
+            ("dep/dep.h", "import \"wrap.h\";\n"),
+            (
+                "main.cpp",
+                "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n",
+            ),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[], |_| {});
+    assert_eq!(cause(&out, ok), Some(Cause::Unaccounted("UnitInfo/imports")), "{:?}", out.causes);
+    // Known wrong (the dependency's header unit was built against
+    // `acme::T`): only the cause above keeps the unit from a verdict.
+    assert!(out.made.iter().any(|m| m.name == "acme::T"), "H2 made: {:?}", out.made);
+    assert!(
+        out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::T"),
+        "H2 fixed: {:?}",
+        out.fixed
+    );
+}
+
+/// WP-180 fix round 3, SF-C2 (review C probe U2, mutant c6): a read-only
+/// main file whose skipped group reads an owned guard (`OWN_H`, defined
+/// by the owned `-include`d header) is refused.
+#[test]
+fn wp180_fr3_read_only_main_file_reads_owned_guard_u2() {
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let root = wp180_fr3_case(
+        "wp180-fr3-u2",
+        &[
+            (
+                "own/own.h",
+                "#ifndef OWN_H\n#define OWN_H\nnamespace acme { struct T { int v; }; }\n#endif\n",
+            ),
+            (
+                "dep/m.cpp",
+                "#ifndef OWN_H\n#include \"../own/own.h\"\n#endif\nint u(acme::T* p) { return p->v; }\n",
+            ),
+        ],
+    );
+    let forced = std::fs::canonicalize(root.join("own/own.h")).unwrap();
+    let forced = forced.as_os_str().as_encoded_bytes();
+    let (out, ok) = wp180_disk_digest(&root, "dep/m.cpp", &[b"-include", forced], |_| {});
+    assert_eq!(
+        cause(&out, ok),
+        Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro")),
+        "U2: {:?}",
+        out.causes
+    );
+}
+
+/// The time `Inclusions::from_record` takes on `main_rel`, and the
+/// digest's (`ReadOnly::files`, dependency `dep/`).
+fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::time::Duration) {
+    use slip_kiln::{ParseOptions, parse_observer_with};
+    use slip_model::hash::content_digest;
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+    use slip_model::{Command, FileRef, Language, Observer, Phase};
+
+    let real_root = std::fs::canonicalize(root).unwrap();
+    let main_path = root.join(main_rel);
+    let src = std::fs::read_to_string(&main_path).unwrap();
+    let real_main = std::fs::canonicalize(&main_path).unwrap();
+    let real_main = real_main.as_os_str().as_encoded_bytes().to_vec();
+    let argv = vec![b"clang++".to_vec(), b"-std=c++20".to_vec(), b"-c".to_vec(), real_main.clone()];
+    let command = Command {
+        directory: real_root.as_os_str().as_encoded_bytes().to_vec(),
+        argv,
+        env: Vec::new(),
+    };
+    let obs = Observer {
+        id: command.observer_id(),
+        command,
+        language: Language::Cxx,
+        main: FileRef {
+            path: real_main,
+            size: src.len() as u64,
+            content: content_digest(src.as_bytes()),
+        },
+        cost_hint: src.len() as u64,
+        origins: Vec::new(),
+    };
+    let table = RuleTable::new(vec![Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: Name::Identifier(b"acme".to_vec()),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: Name::Identifier(b"legacy".to_vec()),
+    }])
+    .unwrap();
+    let ownership = Ownership {
+        owned: vec![real_root.as_os_str().as_encoded_bytes().to_vec()],
+        readonly: vec![real_root.join("dep").as_os_str().as_encoded_bytes().to_vec()],
+        rebuilt: Vec::new(),
+    };
+    let mut p_opts = ParseOptions::default();
+    p_opts.pp_record = true;
+    let (_shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
+        assert_eq!(unit.errors(), 0);
+        let inc = unit.inclusions().expect("pp_record");
+        let rec = unit.pp_record().expect("pp_record");
+        let t = std::time::Instant::now();
+        let again = slip_kiln::inclusions::Inclusions::from_record(
+            rec,
+            unit.sm(),
+            unit.interner(),
+            inc.main_file,
+        );
+        let from = t.elapsed();
+        assert_eq!(again.rows.len(), inc.rows.len());
+        let subject = |p: &[u8]| p.to_vec();
+        let subj_id = |f: slip_kiln::kiln::source::FileId| {
+            unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec)
+        };
+        let ro = ReadOnlyFiles::new(Some(&ownership), unit.sm(), &subj_id);
+        let d_opts = Options {
+            rules: &table,
+            read_only: ReadOnly::files(&ro),
+            existing: &[],
+            existing_local: &[],
+            detail: Detail::All,
+            names: true,
+            rule_use: true,
+            reach_net: false,
+            owned_lists: false,
+        };
+        let t = std::time::Instant::now();
+        slip_digest::map::digest_unit(unit, &d_opts, &subject).expect("digest");
+        (from, t.elapsed())
+    })
+    .expect("parse");
+    res.expect("ok parse")
+}
+
+/// WP-180 fix round 3, MF-C1 (review C cost probes G2, G3): building
+/// the inclusions (`Inclusions::from_record`) is O(n log n) in the
+/// directives; it was quadratic (38 s at G2 n = 4000). The bound is
+/// generous for a debug build on a loaded host.
+#[test]
+fn wp180_fr3_from_record_is_not_quadratic_g2_g3() {
+    use std::fmt::Write as _;
+    let bound = std::time::Duration::from_secs(3);
+    // G2: n #define / #undef pairs of one macro, then n skipped #ifdef of
+    // it; at n = 4000 (the review's probe) and at n = 12000, where even a
+    // light quadratic term passes the bound.
+    for n in [4000, 12000] {
+        let mut g = String::new();
+        for _ in 0..n {
+            g += "#define ZZX 1\n#undef ZZX\n";
+        }
+        for i in 0..n {
+            let _ = write!(g, "#ifdef ZZX\nint zz_{i};\n#endif\n");
+        }
+        let root = wp180_fr3_case(
+            &format!("wp180-fr3-g2-{n}"),
+            &[("dep/gen.h", &g), ("main.cpp", "#include \"dep/gen.h\"\nint main() {}\n")],
+        );
+        let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
+        eprintln!("G2 n={n}: from_record {from:?}, digest {digest:?}");
+        assert!(
+            from < bound && digest < bound,
+            "G2 n={n}: from_record {from:?}, digest {digest:?}"
+        );
+    }
+
+    // G3: an X-macro .def included 1000 times, alternately with an
+    // optional macro defined.
+    let incs = 1000;
+    let mut m = String::new();
+    for i in 0..incs {
+        if i % 2 == 0 {
+            let _ = writeln!(m, "#define XOPT(x) int x##{i};");
+        }
+        m += "#include \"dep/x.def\"\n";
+    }
+    m += "int main() {}\n";
+    let root = wp180_fr3_case(
+        "wp180-fr3-g3",
+        &[
+            ("dep/x.def", "#ifdef XOPT\nXOPT(a)\n#endif\n#ifdef XNONE\n#endif\n#undef XOPT\n"),
+            ("main.cpp", &m),
+        ],
+    );
+    let (from, digest) = wp180_fr3_timed(&root, "main.cpp");
+    eprintln!("G3 {incs} inclusions: from_record {from:?}, digest {digest:?}");
+    assert!(from < bound && digest < bound, "G3: from_record {from:?}, digest {digest:?}");
+}
+
+/// Runs `slip_reduce::existing` on a single observer's pre-image `OwnedList`s.
+fn enumerate_pre_lists(
+    lists: &[slip_model::owned_lists::OwnedList],
+    rules: &RuleTable,
+    members_only: bool,
+) -> slip_reduce::existing::Enumerated {
+    let mut sp = slip_reduce::existing::Spaces::new();
+    for (i, list) in lists.iter().enumerate() {
+        let id = slip_model::hash::content_digest(&i.to_le_bytes());
+        sp.add(&id, list).expect("pre-image owned list is valid");
+    }
+    let amend = slip_reduce::existing::Amend { members_only, ..Default::default() };
+    let decided = sp.decide(rules, &amend).expect("decide succeeds");
+    let mut sel = slip_reduce::existing::Selected::new();
+    for list in lists {
+        decided.select(list, &mut sel);
+    }
+    decided.finish(vec![sel])
+}
+
+/// Coverage comparison between hand-written `existing.txt` and generated
+/// enumeration over the pre-image's owned lists (WP-172 item 9), as text.
+fn compare_existing_coverage(
+    lists: &[slip_model::owned_lists::OwnedList],
+    hand_ex: &[slip_model::Digest],
+    hand_loc: &[slip_model::declared::ExistingLocal],
+    gen_ex: &[slip_model::Digest],
+    gen_loc: &[slip_model::declared::ExistingLocal],
+    pre_recs: &[Record],
+    plain_recs: &[Record],
+) -> Vec<String> {
+    coverage_diffs(lists, hand_ex, hand_loc, gen_ex, gen_loc, pre_recs, plain_recs)
+        .into_iter()
+        .map(|d| d.text)
+        .collect()
+}
+
+/// One coverage difference of item 9: its text (`+wide acme::x()`), the key
+/// of the entry, and the space that holds it (the space itself for a
+/// `-whole`, `-space` or `+space` entry; `None` when no record says).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct CoverageDiff {
+    text: String,
+    key: slip_model::Digest,
+    space: Option<slip_model::Digest>,
+}
+
+/// [`compare_existing_coverage`], with each difference's key and space
+/// (WP-172 Stage 2 follow-ups round 2, S1: the per-code checks).
+#[allow(clippy::too_many_lines, reason = "compares wide, local, and whole-space coverage")]
+fn coverage_diffs(
+    lists: &[slip_model::owned_lists::OwnedList],
+    hand_ex: &[slip_model::Digest],
+    hand_loc: &[slip_model::declared::ExistingLocal],
+    gen_ex: &[slip_model::Digest],
+    gen_loc: &[slip_model::declared::ExistingLocal],
+    pre_recs: &[Record],
+    plain_recs: &[Record],
+) -> Vec<CoverageDiff> {
+    use slip_model::Digest;
+    use slip_model::keys::{Name, Parent};
+    use std::collections::{BTreeMap, HashMap, HashSet};
+
+    // Build space map and candidate tables from `lists`.
+    let mut spaces: HashMap<Digest, (Parent, Name)> = HashMap::new();
+    let mut wide_cands: BTreeMap<Digest, (Digest, String)> = BTreeMap::new();
+    let mut local_cands: BTreeMap<Digest, (Digest, String, BTreeSet<Vec<u8>>)> = BTreeMap::new();
+    let mut space_has_cand: HashSet<Digest> = HashSet::new();
+
+    for list in lists {
+        for sp in &list.spaces {
+            let sid = sp.space.id();
+            spaces.entry(sid).or_insert_with(|| (sp.space.parent, sp.space.name.clone()));
+            for e in &sp.wide {
+                wide_cands.entry(e.key).or_insert_with(|| (sid, e.name.clone()));
+                space_has_cand.insert(sid);
+            }
+            for e in &sp.local {
+                let entry = local_cands
+                    .entry(e.key)
+                    .or_insert_with(|| (sid, e.name.clone(), BTreeSet::new()));
+                entry.2.insert(list.file.clone());
+                space_has_cand.insert(sid);
+            }
+        }
+    }
+
+    // Propagate `space_has_cand` up to ancestor spaces.
+    let mut space_subtree_has_cand: HashSet<Digest> = space_has_cand.clone();
+    for &sid in &space_has_cand {
+        let mut cur = sid;
+        while let Some(&(Parent::Unit(p), _)) = spaces.get(&cur) {
+            space_subtree_has_cand.insert(p);
+            cur = p;
+        }
+    }
+
+    // Helper: is space `sid` listed (directly or through a named ancestor)?
+    let space_listed = |sid: Digest, ex: &HashSet<Digest>| -> bool {
+        let mut cur = sid;
+        loop {
+            let Some((parent, name)) = spaces.get(&cur) else { return false };
+            if *name != Name::Anonymous && ex.contains(&cur) {
+                return true;
+            }
+            match *parent {
+                Parent::Unit(p) => cur = p,
+                _ => return false,
+            }
+        }
+    };
+
+    let hand_ex_set: HashSet<Digest> = hand_ex.iter().copied().collect();
+    let hand_loc_set: HashSet<(Digest, Vec<u8>)> =
+        hand_loc.iter().map(|e| (e.key, e.file.clone())).collect();
+    let gen_ex_set: HashSet<Digest> = gen_ex.iter().copied().collect();
+    let gen_loc_set: HashSet<(Digest, Vec<u8>)> =
+        gen_loc.iter().map(|e| (e.key, e.file.clone())).collect();
+
+    let name_of = |k: Digest| -> String {
+        pre_recs
+            .iter()
+            .chain(plain_recs.iter())
+            .find(|r| r.id == k)
+            .map_or_else(|| k.to_string()[..16].to_owned(), |r| r.name.clone())
+    };
+    // The space a record of `k` is keyed under, for an entry no list holds.
+    let space_of = |k: Digest| -> Option<Digest> {
+        pre_recs.iter().chain(plain_recs.iter()).find(|r| r.id == k).and_then(|r| {
+            match r.key.as_ref()?.parent {
+                Parent::Unit(p) => Some(p),
+                _ => None,
+            }
+        })
+    };
+    let diff = |text: String, key: Digest, space: Option<Digest>| CoverageDiff { text, key, space };
+
+    let mut diffs = Vec::new();
+
+    // 1. Pre-image wide candidates.
+    for (&k, (sid, name)) in &wide_cands {
+        let in_hand = space_listed(*sid, &hand_ex_set) || hand_ex_set.contains(&k);
+        let in_gen = space_listed(*sid, &gen_ex_set) || gen_ex_set.contains(&k);
+        if in_gen && !in_hand {
+            diffs.push(diff(format!("+wide {name}"), k, Some(*sid)));
+        } else if in_hand && !in_gen {
+            diffs.push(diff(format!("-wide {name}"), k, Some(*sid)));
+        }
+    }
+
+    // 2. Pre-image local candidates.
+    for (&k, (sid, name, files)) in &local_cands {
+        let in_hand = space_listed(*sid, &hand_ex_set)
+            || files.iter().all(|f| hand_loc_set.contains(&(k, f.clone())));
+        let in_gen = space_listed(*sid, &gen_ex_set)
+            || files.iter().all(|f| gen_loc_set.contains(&(k, f.clone())));
+        if in_gen && !in_hand {
+            diffs.push(diff(format!("+local {name}"), k, Some(*sid)));
+        } else if in_hand && !in_gen {
+            diffs.push(diff(format!("-local {name}"), k, Some(*sid)));
+        }
+    }
+
+    // 3. Hand entries that cover something outside pre-image candidates (or mismatch class/file).
+    for &k in hand_ex {
+        if let Some((sid, _)) = wide_cands.get(&k) {
+            if !space_listed(*sid, &gen_ex_set) && !gen_ex_set.contains(&k) {
+                // Already reported in (1) as `-wide`.
+            }
+        } else if spaces.contains_key(&k) {
+            // Hand lists a space whole: if `gen` did not also list it whole
+            // (e.g. W3 expanded it to members because a moved namespace maps to
+            // it, or it is empty and omitted), report the whole-space diff.
+            if !space_listed(k, &gen_ex_set) {
+                if space_subtree_has_cand.contains(&k) {
+                    diffs.push(diff(format!("-whole {}", name_of(k)), k, Some(k)));
+                } else {
+                    diffs.push(diff(format!("-space {}", name_of(k)), k, Some(k)));
+                }
+            }
+        } else {
+            // Key not a wide candidate and not a space (e.g. `post` key, local key in
+            // `existing`, instantiated friend, or dependency/unopened namespace).
+            if !gen_ex_set.contains(&k) {
+                diffs.push(diff(format!("-extra-key {}", name_of(k)), k, space_of(k)));
+            }
+        }
+    }
+    for gl in hand_loc {
+        let covered_by_gen = gen_loc_set.contains(&(gl.key, gl.file.clone()))
+            || local_cands.get(&gl.key).is_some_and(|(sid, _, files)| {
+                files.contains(&gl.file) && space_listed(*sid, &gen_ex_set)
+            });
+        if !covered_by_gen {
+            let space =
+                local_cands.get(&gl.key).map(|(sid, _, _)| *sid).or_else(|| space_of(gl.key));
+            diffs.push(diff(
+                format!("-extra-local {} @ {}", name_of(gl.key), String::from_utf8_lossy(&gl.file)),
+                gl.key,
+                space,
+            ));
+        }
+    }
+
+    // 4. Empty whole space in `gen` that `hand` did not list.
+    for &k in gen_ex {
+        if spaces.contains_key(&k)
+            && !space_subtree_has_cand.contains(&k)
+            && !space_listed(k, &hand_ex_set)
+        {
+            diffs.push(diff(format!("+space {}", name_of(k)), k, Some(k)));
+        }
+    }
+
+    diffs.sort();
+    diffs.dedup_by(|a, b| a.text == b.text);
+    diffs
+}
+
+/// WP-172 item 9: compares the generated enumeration (default and
+/// `members_only`) against `existing.txt` across every fixture under
+/// `crates/slip_digest/tests/rules/existing/`, verifies each fixture's
+/// `enumerate.txt`, and re-runs every `same` fixture with both generated lists
+/// in place of `existing.txt` against `expect.txt`.
+#[allow(clippy::too_many_lines, reason = "sweeps every rules/existing fixture end-to-end")]
+#[test]
+fn wp172_item9_enumerate_existing_fixtures() {
+    let dirs: Vec<std::path::PathBuf> = common::dirs("rules")
+        .into_iter()
+        .filter(|d| common::rel(d).starts_with("rules/existing/"))
+        .collect();
+    assert!(!dirs.is_empty(), "no rules/existing fixtures found");
+
+    let inspect = std::env::var_os("WP172_INSPECT_ITEM9").is_some();
+    let mut failures = Vec::new();
+
+    for dir in &dirs {
+        let rel = common::rel(dir);
+        let res = (|| -> Result<(), String> {
+            let own = match (readonly_of(dir)?, rebuilt_of(dir)?) {
+                (None, None) => Own::All,
+                (Some(ro), None) => Own::Listed(ro),
+                (ro, Some(rb)) => Own::Rebuilt { readonly: ro.unwrap_or_default(), rebuilt: rb },
+            };
+            let exp = expected(dir, "expect.txt")?;
+            let lines = lines_of(dir)?;
+
+            // Side A: pre-image records, digests, and owned lists under `own`.
+            let (pre_recs, pre_digested, pre_lists) =
+                common::with_side(dir, Side::A, |input| -> Result<_, String> {
+                    let empty = RuleTable::empty();
+                    let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+                    let pre_dig = common::digested(digest_under(
+                        input,
+                        &empty,
+                        ReadOnly::EVERY_FILE,
+                        &[],
+                        &[],
+                    ));
+                    let pre_out = with_own(input, &own, |ro| {
+                        slip_digest::digest(
+                            input,
+                            &Options {
+                                rules: &empty,
+                                read_only: ro,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: Detail::All,
+                                names: false,
+                                rule_use: false,
+                                reach_net: false,
+                                owned_lists: true,
+                            },
+                        )
+                    });
+                    Ok((pre_recs, pre_dig, pre_out.owned_lists))
+                })??;
+
+            // Side B: resolve table & `existing.txt`, enumerate, compare, and re-run if `same`.
+            common::with_side(dir, Side::B, |input| -> Result<(), String> {
+                let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+                let t = table(&lines, &pre_recs, &plain)?;
+                let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
+
+                let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);
+                let gen_mem = enumerate_pre_lists(&pre_lists, &t.table, true);
+
+                // Invariant: default and members-only must cover identical pre-image candidates.
+                let def_vs_mem = compare_existing_coverage(
+                    &pre_lists,
+                    &gen_mem.existing,
+                    &gen_mem.existing_local,
+                    &gen_def.existing,
+                    &gen_def.existing_local,
+                    &pre_recs,
+                    &plain,
+                );
+                // Only empty opened whole spaces can differ between default and members-only.
+                let non_empty_space_diffs: Vec<&String> =
+                    def_vs_mem.iter().filter(|d| !d.starts_with("+space ")).collect();
+                if !non_empty_space_diffs.is_empty() {
+                    return Err(format!(
+                        "default vs members-only disagreed on candidates: {non_empty_space_diffs:?}"
+                    ));
+                }
+
+                let cov = coverage_diffs(
+                    &pre_lists,
+                    &hand_ex,
+                    &hand_loc,
+                    &gen_def.existing,
+                    &gen_def.existing_local,
+                    &pre_recs,
+                    &plain,
+                );
+                let diffs: Vec<String> = cov.iter().map(|d| d.text.clone()).collect();
+
+                if inspect {
+                    if diffs.is_empty() {
+                        eprintln!("ITEM9 SAME: {rel}");
+                    } else {
+                        eprintln!("ITEM9 DIFFERS: {rel} -> {}", diffs.join("; "));
+                    }
+                    return Ok(());
+                }
+
+                let enum_path = dir.join("enumerate.txt");
+                let enum_text = std::fs::read_to_string(&enum_path)
+                    .map_err(|e| format!("missing enumerate.txt ({e}); actual diffs: {diffs:?}"))?;
+                let parsed = parse_enumerate_txt(&enum_text)?;
+                validate_enumerate_expect(&parsed, &diffs)?;
+                // Round 2, S1: each fixture is tied to its one code.
+                match &parsed {
+                    EnumerateExpect::Differs { code, .. } => {
+                        let sp = Item9Spaces::new(&pre_lists, &pre_recs, &t.table);
+                        item9_check_code(&rel, code, &cov, &sp)?;
+                    }
+                    EnumerateExpect::Same => {
+                        if let Some(c) = item9_table_code(&rel) {
+                            return Err(format!(
+                                "enumerate.txt says `same`, but ITEM9_FIXTURE_CODES gives `{c}`"
+                            ));
+                        }
+                    }
+                }
+                if matches!(parsed, EnumerateExpect::Same) {
+                    // Re-run Side B with `gen_def` in place of `existing.txt`, and
+                    // also with `gen_mem` whenever no empty-opened whole space was
+                    // omitted by `--members-only` (W6).
+                    let mut modes: Vec<(
+                        &str,
+                        &[slip_model::Digest],
+                        &[slip_model::declared::ExistingLocal],
+                    )> = vec![(
+                        "default",
+                        gen_def.existing.as_slice(),
+                        gen_def.existing_local.as_slice(),
+                    )];
+                    if def_vs_mem.is_empty() {
+                        modes.push((
+                            "members-only",
+                            gen_mem.existing.as_slice(),
+                            gen_mem.existing_local.as_slice(),
+                        ));
+                    }
+                    for (mode, ex, ex_loc) in modes {
+                        with_own(input, &own, |ro| -> Result<(), String> {
+                            let recs = records(input, &t.table, ro, ex, ex_loc)
+                                .map_err(|e| format!("{mode}: records: {e}"))?;
+                            let kept = kept_keys(&kept_names(dir), &recs)?;
+                            let out = digest_with(input, &t.table, ro, ex, ex_loc, true, &kept);
+                            let post_dig = common::digested(out);
+                            judge(&exp, &pre_digested, &post_dig)
+                                .map_err(|e| format!("{mode}: expect.txt mismatch:\n{e}"))?;
+                            for c in &exp.uses {
+                                let got = rule_use(&post_dig.output, &t, c.line)?;
+                                if got != *c {
+                                    return Err(format!(
+                                        "{mode}: rule {} use mismatch: got {got:?}, want {c:?}",
+                                        c.line
+                                    ));
+                                }
+                            }
+                            Ok(())
+                        })?;
+                    }
+                }
+                Ok(())
+            })?
+        })();
+        if let Err(e) = res {
+            failures.push(format!("{rel}: {e}"));
+        }
+    }
+
+    // Round 2, S1: no entry of ITEM9_FIXTURE_CODES is stale.
+    for (f, c) in ITEM9_FIXTURE_CODES {
+        let dir = dirs.iter().find(|d| common::rel(d) == format!("rules/existing/{f}"));
+        let first = dir
+            .and_then(|d| std::fs::read_to_string(d.join("enumerate.txt")).ok())
+            .and_then(|t| t.lines().next().map(str::to_owned));
+        if first
+            .as_deref()
+            .and_then(|l| l.strip_prefix("differs: "))
+            .and_then(|r| r.split_whitespace().next())
+            != Some(*c)
+        {
+            failures.push(format!("ITEM9_FIXTURE_CODES: {f} is not a `differs: {c}` fixture"));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} of {} rules/existing fixtures failed item 9:\n\n{}",
+        failures.len(),
+        dirs.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// Exact allowed reason codes for `differs: <code> <free text>` in
+/// `rules/existing/*/enumerate.txt` (`docs/wp/WP-172.md`, "Stage 2 merge").
+const ITEM9_ALLOWED_DIFFERS_CODES: &[&str] = &[
+    // Item 9's own:
+    "unlisted",
+    "moved-listed-by-mistake",
+    "local-entry-wrong-file",
+    "file-entry-does-not-cover-external",
+    "key-entry-does-not-cover-local",
+    "whole-namespace-empty",
+    "whole-namespace-receives-moved",
+    // Approved fixture artifacts:
+    "deliberately-wrong",
+    "mock-other-observer",
+    "dummy-entry",
+    "no-namespace-rule",
+    "hand-lists-unmoved-space",
+    "hand-lists-non-candidate",
+    // Package limit (round 2, S1; `spec/verify.md` §2.1 limit 9): a member
+    // of a produced space (a chained source, or a partially flattened
+    // namespace) that stays; the enumeration cannot know it stays.
+    "produced-space-member-stays",
+];
+
+#[derive(Debug, PartialEq, Eq)]
+enum EnumerateExpect {
+    Same,
+    Differs { code: String, diffs: Vec<String> },
+}
+
+fn parse_enumerate_txt(text: &str) -> Result<EnumerateExpect, String> {
+    let non_empty: Vec<&str> =
+        text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    if non_empty.is_empty() {
+        return Err("enumerate.txt is empty".into());
+    }
+    let first = non_empty[0];
+    if first == "same" {
+        if non_empty.len() > 1 {
+            return Err(format!(
+                "enumerate.txt says `same`, but has trailing lines: {:?}",
+                &non_empty[1..]
+            ));
+        }
+        return Ok(EnumerateExpect::Same);
+    }
+    let Some(rest) = first.strip_prefix("differs: ") else {
+        return Err(format!(
+            "enumerate.txt first line must be `same` or `differs: <code> <reason>`, got `{first}`"
+        ));
+    };
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err("enumerate.txt `differs:` is missing a reason code".into());
+    }
+    let code = rest.split_whitespace().next().unwrap_or("");
+    if !ITEM9_ALLOWED_DIFFERS_CODES.contains(&code) {
+        return Err(format!(
+            "enumerate.txt uses disallowed reason code `{code}` (allowed: {})",
+            ITEM9_ALLOWED_DIFFERS_CODES.join(", ")
+        ));
+    }
+    let diffs: Vec<String> = non_empty[1..].iter().map(|s| (*s).to_owned()).collect();
+    if diffs.is_empty() {
+        return Err(format!(
+            "enumerate.txt says `differs: {code}`, but lists no differing entries"
+        ));
+    }
+    Ok(EnumerateExpect::Differs { code: code.to_owned(), diffs })
+}
+
+fn validate_enumerate_expect(expect: &EnumerateExpect, diffs: &[String]) -> Result<(), String> {
+    match expect {
+        EnumerateExpect::Same => {
+            if !diffs.is_empty() {
+                return Err(format!("enumerate.txt says `same`, but coverage differs: {diffs:?}"));
+            }
+            Ok(())
+        }
+        EnumerateExpect::Differs { code, diffs: want_diffs } => {
+            if diffs.is_empty() {
+                return Err(format!(
+                    "enumerate.txt says `differs: {code}`, but coverage is `same`"
+                ));
+            }
+            if want_diffs != diffs {
+                return Err(format!(
+                    "enumerate.txt differs list mismatch:\n  got:  {diffs:?}\n  want: {want_diffs:?}"
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// WP-172 Stage 2 follow-up (review M1): adversarial validation of Item 9's
+/// `enumerate.txt` parser and reason-code allow-list (kills `M-reason`).
+#[test]
+fn wp172_item9_enumerate_txt_validation() {
+    // Valid `same` (with comments & blank lines).
+    assert_eq!(parse_enumerate_txt("# note\n\nsame\n").unwrap(), EnumerateExpect::Same);
+    validate_enumerate_expect(&EnumerateExpect::Same, &[]).unwrap();
+
+    // Every single approved code is accepted.
+    for &code in ITEM9_ALLOWED_DIFFERS_CODES {
+        let txt = format!("differs: {code} free text explanation\n+wide acme::x()\n");
+        let parsed = parse_enumerate_txt(&txt).unwrap_or_else(|e| panic!("code `{code}`: {e}"));
+        assert_eq!(
+            parsed,
+            EnumerateExpect::Differs {
+                code: code.to_owned(),
+                diffs: vec!["+wide acme::x()".to_owned()],
+            }
+        );
+        validate_enumerate_expect(&parsed, &["+wide acme::x()".to_owned()]).unwrap();
+    }
+
+    // Bug class 1 adversarial variants — EVERY ONE must be rejected:
+    // 1. Unknown / unapproved reason codes.
+    let err =
+        parse_enumerate_txt("differs: made-up-reason free text\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("disallowed reason code"), "{err}");
+    let err =
+        parse_enumerate_txt("differs: chained-rule-workaround foo\n+wide acme::z()\n").unwrap_err();
+    assert!(err.contains("disallowed reason code"), "{err}");
+    // Free-text-only line without a leading code (old pre-followup style).
+    let err =
+        parse_enumerate_txt("differs: chained rule moves acme::z() to modern\n+wide acme::z()\n")
+            .unwrap_err();
+    assert!(err.contains("disallowed reason code"), "{err}");
+
+    // 2. Empty or missing reason code.
+    let err = parse_enumerate_txt("differs: \n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("missing a reason code") || err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("differs:\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("differs:unlisted foo\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("   \n# only comments\n").unwrap_err();
+    assert!(err.contains("empty"), "{err}");
+
+    // 3. `same` with trailing junk on same line or extra lines below.
+    let err = parse_enumerate_txt("same extra-junk\n").unwrap_err();
+    assert!(err.contains("first line"), "{err}");
+    let err = parse_enumerate_txt("same\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("trailing lines"), "{err}");
+
+    // 4. `differs` with no entry list.
+    let err = parse_enumerate_txt("differs: unlisted no entries listed\n").unwrap_err();
+    assert!(err.contains("no differing entries"), "{err}");
+
+    // 5. `differs` whose generated coverage actually matches (`same`), and `same` that differs.
+    let exp_diff = parse_enumerate_txt("differs: unlisted x\n+wide acme::x()\n").unwrap();
+    let err = validate_enumerate_expect(&exp_diff, &[]).unwrap_err();
+    assert!(err.contains("coverage is `same`"), "{err}");
+    let err = validate_enumerate_expect(&EnumerateExpect::Same, &["+wide acme::x()".to_owned()])
+        .unwrap_err();
+    assert!(err.contains("coverage differs"), "{err}");
+}
+
+/// Each `differs` fixture of `rules/existing/` and the one reason code it
+/// carries (WP-172 Stage 2 follow-ups round 2, S1). A fixture not in this
+/// table must be `same`; a code other than its entry is refused, whatever
+/// the allow-list says; an entry with no `differs` fixture is stale.
+const ITEM9_FIXTURE_CODES: &[(&str, &str)] = &[
+    ("block-extern-in-existing-template", "deliberately-wrong"),
+    ("chained-existing-left", "produced-space-member-stays"),
+    ("chained-existing-left-kept", "produced-space-member-stays"),
+    ("collision-observer-moved", "mock-other-observer"),
+    ("dep-opened-nested-existing-left", "hand-lists-unmoved-space"),
+    ("file-entry-does-not-cover-external", "file-entry-does-not-cover-external"),
+    ("guard-explicit-specialisation-friend-unlisted", "deliberately-wrong"),
+    ("guard-friend-redeclared-in-moved-opening-unlisted", "deliberately-wrong"),
+    ("guard-moved-template-listed-from-other-observer", "mock-other-observer"),
+    ("hidden-friend-of-existing-template-instances-listed", "hand-lists-non-candidate"),
+    ("key-entry-does-not-cover-local", "key-entry-does-not-cover-local"),
+    ("local-entry-wrong-file", "local-entry-wrong-file"),
+    ("local-redecl-two-files", "deliberately-wrong"),
+    ("moved-listed-by-mistake", "moved-listed-by-mistake"),
+    ("out-of-line-existing-class-lexical-change", "hand-lists-unmoved-space"),
+    ("out-of-line-lexical-existing-class-moves", "no-namespace-rule"),
+    ("probe-abort-dep-opened-no-existing-in-ns", "dummy-entry"),
+    ("probe-abort-enclosing-depends", "dummy-entry"),
+    ("probe-abort-enclosing-holds0-r2", "dummy-entry"),
+    ("probe-abort-existing-local-depends", "dummy-entry"),
+    ("probe-abort-holds0-clean-r2", "produced-space-member-stays"),
+    ("probe-abort-holds0-r2", "dummy-entry"),
+    ("probe-abort-stays-only", "dummy-entry"),
+    ("r2-part-on-staying-namespace", "hand-lists-unmoved-space"),
+    ("rebuilt-existing-left", "produced-space-member-stays"),
+    ("static-one-name-two-observers-moved", "mock-other-observer"),
+    ("unlisted", "unlisted"),
+    ("unnamed-namespace-not-listed-directly", "deliberately-wrong"),
+    ("unnamed-namespace-one-name-two-observers-moved", "mock-other-observer"),
+    ("whole-namespace-dep-opened-dep-only", "whole-namespace-empty"),
+    ("whole-namespace-dep-opened-receives-moved", "whole-namespace-receives-moved"),
+    ("whole-namespace-empty-blocks-r2", "hand-lists-unmoved-space"),
+    ("whole-namespace-receives-moved", "whole-namespace-receives-moved"),
+];
+
+/// The code [`ITEM9_FIXTURE_CODES`] gives the fixture `rel`
+/// (`rules/existing/<name>`), if any.
+fn item9_table_code(rel: &str) -> Option<&'static str> {
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    ITEM9_FIXTURE_CODES.iter().find(|(f, _)| *f == name).map(|(_, c)| *c)
+}
+
+/// What the per-code checks need of the enumeration's spaces: each space's
+/// key (from the lists, and namespace records of the pre-image), `m(n)` and
+/// `matched(n)` as `slip_reduce::existing` computes them, and the produced
+/// keys of the table (`docs/wp/WP-172.md` item 7).
+struct Item9Spaces {
+    keys: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
+    produced: std::collections::HashSet<slip_model::Digest>,
+    table: RuleTable,
+}
+
+impl Item9Spaces {
+    fn new(
+        lists: &[slip_model::owned_lists::OwnedList],
+        pre_recs: &[Record],
+        table: &RuleTable,
+    ) -> Item9Spaces {
+        use slip_model::keys::{Key, KeyKind};
+        let mut keys = std::collections::HashMap::new();
+        for r in pre_recs {
+            if let Some(k) = r.key.as_ref().filter(|k| k.kind == KeyKind::Namespace) {
+                keys.insert(r.id, k.clone());
+            }
+        }
+        for list in lists {
+            for sp in &list.spaces {
+                keys.insert(sp.space.id(), sp.space.clone());
+            }
+        }
+        let produced = table
+            .rules()
+            .iter()
+            .map(|r| {
+                Key { kind: r.kind, parent: r.to_parent, name: r.to_name.clone(), disc: r.disc }
+                    .id()
+            })
+            .collect();
+        Item9Spaces { keys, produced, table: table.clone() }
+    }
+
+    /// `(id of m(n), matched(n))`, or `None` for a space no key is known of.
+    fn mapped(&self, sid: slip_model::Digest) -> Option<(slip_model::Digest, bool)> {
+        use slip_model::keys::{Key, Parent};
+        let key = self.keys.get(&sid)?;
+        let parent = match key.parent {
+            Parent::Unit(p) => Parent::Unit(self.mapped(p)?.0),
+            other => other,
+        };
+        let (k, rule) = self.table.map_traced(Key { parent, ..key.clone() });
+        Some((k.id(), rule.is_some()))
+    }
+
+    /// `moved(n)`: the id of `m(n)` is not `n`'s.
+    fn moved(&self, sid: slip_model::Digest) -> Option<bool> {
+        Some(self.mapped(sid)?.0 != sid)
+    }
+
+    /// Whether `n` is in a produced space's scope: its own key is produced,
+    /// or its parent's is in scope and `n` is not itself a rule's target
+    /// (the reset of `spec/verify.md` §2.3).
+    fn produced_scope(&self, sid: slip_model::Digest) -> Option<bool> {
+        use slip_model::keys::Parent;
+        if self.produced.contains(&sid) {
+            return Some(true);
+        }
+        let (_, matched) = self.mapped(sid)?;
+        if matched {
+            return Some(false);
+        }
+        match self.keys.get(&sid)?.parent {
+            Parent::Unit(p) => self.produced_scope(p),
+            _ => Some(false),
+        }
+    }
+}
+
+/// The per-code semantic check of item 9 (WP-172 Stage 2 follow-ups round
+/// 2, S1): does `code` describe these coverage differences? A code with no
+/// check that can be made from the lists (`deliberately-wrong`) is tied by
+/// [`ITEM9_FIXTURE_CODES`] alone.
+#[allow(clippy::too_many_lines, reason = "one arm per reason code")]
+fn item9_code_semantics(
+    code: &str,
+    diffs: &[CoverageDiff],
+    sp: &Item9Spaces,
+) -> Result<(), String> {
+    use slip_model::keys::KeyKind;
+    let kind = |d: &CoverageDiff| d.text.split_whitespace().next().unwrap_or("").to_owned();
+    let all = |what: &str, ok: &dyn Fn(&CoverageDiff) -> Result<(), String>| {
+        for d in diffs {
+            ok(d).map_err(|e| format!("`{code}` needs {what}; `{}` {e}", d.text))?;
+        }
+        Ok(())
+    };
+    let space = |d: &CoverageDiff| d.space.ok_or_else(|| "has no known space".to_owned());
+    let unmoved = |d: &CoverageDiff| -> Result<(), String> {
+        let n = space(d)?;
+        match sp.moved(n) {
+            Some(false) => Ok(()),
+            Some(true) => Err("is in a space n with m(n) != n".to_owned()),
+            None => Err("is in a space of unknown key".to_owned()),
+        }
+    };
+    let hand_only = |d: &CoverageDiff| -> Result<(), String> {
+        if d.text.starts_with('-') { Ok(()) } else { Err("is not a hand-only entry".to_owned()) }
+    };
+    let extra = |d: &CoverageDiff| -> Result<(), String> {
+        if matches!(kind(d).as_str(), "-extra-key" | "-extra-local") {
+            Ok(())
+        } else {
+            Err("is not an entry outside the candidates".to_owned())
+        }
+    };
+    match code {
+        "unlisted" => all("every entry generated, none by hand", &|d| {
+            if d.text.starts_with('+') { Ok(()) } else { Err("is a hand entry".to_owned()) }
+        }),
+        "hand-lists-unmoved-space" => {
+            all("every entry a hand-only one in a space no rule moves (m(n) = n)", &|d| {
+                hand_only(d)?;
+                unmoved(d)
+            })
+        }
+        "produced-space-member-stays" => all(
+            "every entry a hand-only member of a moved space in a produced space's scope",
+            &|d| {
+                if !matches!(kind(d).as_str(), "-wide" | "-local") {
+                    return Err("is not a hand-only member entry".to_owned());
+                }
+                let n = space(d)?;
+                if sp.moved(n) != Some(true) {
+                    return Err("is in a space n with m(n) = n".to_owned());
+                }
+                if sp.produced_scope(n) != Some(true) {
+                    return Err("is in a space no rule produces (nor one above it)".to_owned());
+                }
+                Ok(())
+            },
+        ),
+        "dummy-entry" => all("every entry a hand-only one in a space no rule moves", &|d| {
+            hand_only(d)?;
+            unmoved(d)
+        }),
+        "mock-other-observer" | "moved-listed-by-mistake" | "hand-lists-non-candidate" => {
+            all("every entry a hand entry outside the pre-image's candidates", &extra)
+        }
+        "no-namespace-rule" => {
+            if sp.table.rules().iter().any(|r| r.kind == KeyKind::Namespace) {
+                return Err(format!("`{code}` needs a table with no namespace rule"));
+            }
+            all("every entry a hand-only one", &hand_only)
+        }
+        "whole-namespace-empty" => all("every entry a namespace with no candidate", &|d| {
+            if !matches!(kind(d).as_str(), "-extra-key" | "-space") {
+                return Err("is not an empty-namespace entry".to_owned());
+            }
+            match sp.keys.get(&d.key) {
+                Some(k) if k.kind == KeyKind::Namespace => Ok(()),
+                _ => Err("is not a namespace".to_owned()),
+            }
+        }),
+        "whole-namespace-receives-moved" => {
+            all("every entry a hand whole namespace whose mapped source space exists (W3)", &|d| {
+                if kind(d) != "-whole" {
+                    return Err("is not a hand whole entry".to_owned());
+                }
+                let receives =
+                    sp.mapped(d.key).is_some_and(|(m, _)| m != d.key && sp.keys.contains_key(&m));
+                if receives { Ok(()) } else { Err("receives no moved space".to_owned()) }
+            })
+        }
+        "local-entry-wrong-file"
+        | "file-entry-does-not-cover-external"
+        | "key-entry-does-not-cover-local" => {
+            let (gen_kind, hand_kind) = match code {
+                "local-entry-wrong-file" => ("+local", "-extra-local"),
+                "file-entry-does-not-cover-external" => ("+wide", "-extra-local"),
+                _ => ("+local", "-extra-key"),
+            };
+            let gens: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == gen_kind).collect();
+            let hands: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == hand_kind).collect();
+            if gens.is_empty() || gens.len() + hands.len() != diffs.len() {
+                return Err(format!("`{code}` needs `{gen_kind}` and `{hand_kind}` entries only"));
+            }
+            for h in hands {
+                if !gens.iter().any(|g| g.key == h.key) {
+                    return Err(format!(
+                        "`{code}` needs `{}` to be the wrong form of a generated entry",
+                        h.text
+                    ));
+                }
+            }
+            Ok(())
+        }
+        "deliberately-wrong" => Ok(()),
+        other => Err(format!("no per-code check for `{other}`")),
+    }
+}
+
+/// Ties a `differs` fixture to its code (round 2, S1): the code must be the
+/// one [`ITEM9_FIXTURE_CODES`] gives the fixture, and it must pass its
+/// per-code check.
+fn item9_check_code(
+    rel: &str,
+    code: &str,
+    diffs: &[CoverageDiff],
+    sp: &Item9Spaces,
+) -> Result<(), String> {
+    match item9_table_code(rel) {
+        Some(want) if want == code => {}
+        Some(want) => {
+            return Err(format!(
+                "enumerate.txt says `differs: {code}`, but the fixture's code is `{want}`"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "enumerate.txt says `differs: {code}`, but the fixture is not in ITEM9_FIXTURE_CODES"
+            ));
+        }
+    }
+    item9_code_semantics(code, diffs, sp)
+}
+
+/// Coverage differences and spaces of one `rules/existing/` fixture, as
+/// [`wp172_item9_enumerate_existing_fixtures`] computes them.
+fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces), String> {
+    let own = match (readonly_of(dir)?, rebuilt_of(dir)?) {
+        (None, None) => Own::All,
+        (Some(ro), None) => Own::Listed(ro),
+        (ro, Some(rb)) => Own::Rebuilt { readonly: ro.unwrap_or_default(), rebuilt: rb },
+    };
+    let lines = lines_of(dir)?;
+    let (pre_recs, pre_lists) = common::with_side(dir, Side::A, |input| -> Result<_, String> {
+        let empty = RuleTable::empty();
+        let pre_recs = records(input, &empty, ReadOnly::EVERY_FILE, &[], &[])?;
+        let pre_out = with_own(input, &own, |ro| {
+            slip_digest::digest(
+                input,
+                &Options {
+                    rules: &empty,
+                    read_only: ro,
+                    existing: &[],
+                    existing_local: &[],
+                    detail: Detail::All,
+                    names: false,
+                    rule_use: false,
+                    reach_net: false,
+                    owned_lists: true,
+                },
+            )
+        });
+        Ok((pre_recs, pre_out.owned_lists))
+    })??;
+    common::with_side(dir, Side::B, |input| -> Result<_, String> {
+        let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[])?;
+        let t = table(&lines, &pre_recs, &plain)?;
+        let (hand_ex, hand_loc) = existing_of(dir, &pre_recs, &plain)?;
+        let gen_def = enumerate_pre_lists(&pre_lists, &t.table, false);
+        let diffs = coverage_diffs(
+            &pre_lists,
+            &hand_ex,
+            &hand_loc,
+            &gen_def.existing,
+            &gen_def.existing_local,
+            &pre_recs,
+            &plain,
+        );
+        Ok((diffs, Item9Spaces::new(&pre_lists, &pre_recs, &t.table)))
+    })?
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (S1): a `differs` fixture is tied to
+/// its code. A wrong code is refused by the table even when it would pass
+/// another code's check, and by the per-code check on its own.
+#[test]
+fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
+    let dir_of = |name: &str| {
+        common::dirs("rules")
+            .into_iter()
+            .find(|d| common::rel(d) == format!("rules/existing/{name}"))
+            .unwrap_or_else(|| panic!("no fixture rules/existing/{name}"))
+    };
+
+    // The table and the allow-list agree, and no fixture is listed twice.
+    let mut seen = BTreeSet::new();
+    for (f, c) in ITEM9_FIXTURE_CODES {
+        assert!(ITEM9_ALLOWED_DIFFERS_CODES.contains(c), "{f}: `{c}` is not allowed");
+        assert!(seen.insert(*f), "{f} is in ITEM9_FIXTURE_CODES twice");
+    }
+    assert!(ITEM9_ALLOWED_DIFFERS_CODES.contains(&"produced-space-member-stays"));
+
+    // P1 (`chained-existing-left`): `acme` is moved (m(acme) = legacy) and
+    // produced by `relocate acme => :: modern`; the staying `acme::y()` is
+    // a produced space's member, not a member of an unmoved space.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("chained-existing-left")).unwrap();
+    assert_eq!(diffs.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["-wide acme::y()"]);
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap();
+    item9_check_code(
+        "rules/existing/chained-existing-left",
+        "produced-space-member-stays",
+        &diffs,
+        &sp,
+    )
+    .unwrap();
+    let err = item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
+    assert!(err.contains("m(n) != n"), "{err}");
+    let err = item9_check_code(
+        "rules/existing/chained-existing-left",
+        "hand-lists-unmoved-space",
+        &diffs,
+        &sp,
+    )
+    .unwrap_err();
+    assert!(err.contains("the fixture's code is `produced-space-member-stays`"), "{err}");
+    for wrong in
+        ["dummy-entry", "unlisted", "mock-other-observer", "whole-namespace-receives-moved"]
+    {
+        item9_code_semantics(wrong, &diffs, &sp).unwrap_err();
+    }
+
+    // `r2-part-on-staying-namespace`: `acme` is produced but no rule moves it:
+    // `produced-space-member-stays` is refused by its own check.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("r2-part-on-staying-namespace")).unwrap();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap();
+    let err = item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    assert!(err.contains("m(n) = n"), "{err}");
+
+    // `probe-abort-stays-only` (`dummy-entry`): `hand-lists-unmoved-space`
+    // passes the per-code check (`other` is unmoved too), so only the table
+    // refuses it.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("probe-abort-stays-only")).unwrap();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap();
+    let err = item9_check_code(
+        "rules/existing/probe-abort-stays-only",
+        "hand-lists-unmoved-space",
+        &diffs,
+        &sp,
+    )
+    .unwrap_err();
+    assert!(err.contains("the fixture's code is `dummy-entry`"), "{err}");
+    item9_check_code("rules/existing/probe-abort-stays-only", "dummy-entry", &diffs, &sp).unwrap();
+
+    // A fixture outside the table cannot carry any code.
+    let err = item9_check_code("rules/existing/no-such-fixture", "deliberately-wrong", &diffs, &sp)
+        .unwrap_err();
+    assert!(err.contains("not in ITEM9_FIXTURE_CODES"), "{err}");
+
+    // `whole-namespace-receives-moved`: W3's own check, and a wrong one.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("whole-namespace-receives-moved")).unwrap();
+    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap();
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
+
+    // `unlisted` (`+wide` in a moved, non-produced space): `unlisted` passes,
+    // while `produced-space-member-stays` and `hand-lists-unmoved-space` fail.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("unlisted")).unwrap();
+    item9_code_semantics("unlisted", &diffs, &sp).unwrap();
+    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
+    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
+
+    // Wrong-form codes are mutually exclusive on their fixtures.
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("local-entry-wrong-file")).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap_err();
+    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap_err();
+
+    let (diffs, sp) =
+        item9_fixture_coverage(&dir_of("file-entry-does-not-cover-external")).unwrap();
+    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
+
+    let (diffs, sp) = item9_fixture_coverage(&dir_of("key-entry-does-not-cover-local")).unwrap();
+    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap();
+    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
+
+    // `no-namespace-rule` and `whole-namespace-empty` reject each other.
+    let (diffs, sp) =
+        item9_fixture_coverage(&dir_of("out-of-line-lexical-existing-class-moves")).unwrap();
+    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
+
+    let (diffs, sp) =
+        item9_fixture_coverage(&dir_of("whole-namespace-dep-opened-dep-only")).unwrap();
+    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap();
+    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap_err();
+    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap_err();
 }

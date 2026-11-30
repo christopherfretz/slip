@@ -852,7 +852,8 @@ impl Out {
 
 fn run_bounded(mut cmd: Command) -> Result<Out, String> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("cannot start {cmd:?}: {e}"))?;
+    let mut child = slip_exec::process::spawn_retry_etxtbsy(&mut cmd)
+        .map_err(|e| format!("cannot start {cmd:?}: {e}"))?;
     let stdout = reader(child.stdout.take().expect("piped"));
     let stderr = reader(child.stderr.take().expect("piped"));
     let status = wait_bounded(&mut child)?;
@@ -2114,28 +2115,45 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Writes an executable shell script and probes once with `--probe` via the
+/// shared [`slip_exec::process::wait_executable`] `ETXTBSY` retry helper to
+/// wait out any sibling thread's forked child that transiently inherited the
+/// write descriptor before `exec`.
+fn write_executable_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let final_path = dir.join(name);
+    {
+        let mut f = std::fs::File::create(&final_path).unwrap();
+        f.write_all(b"#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n").unwrap();
+        f.write_all(body.as_bytes()).unwrap();
+    }
+    std::fs::set_permissions(&final_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let st = slip_exec::process::wait_executable(&final_path)
+        .unwrap_or_else(|e| panic!("{}: {e}", final_path.display()));
+    assert!(st.success(), "{}: {st}", final_path.display());
+    final_path
+}
+
 /// WP-167 (`spec/pitfalls.md` §1, tier T2): `compile` isolates `TMPDIR`
 /// inside the caller's scratch directory and passes `-fno-crash-diagnostics`.
 #[test]
 fn wp167_compile_isolates_tmp_and_disables_crash_diagnostics() {
-    use std::os::unix::fs::PermissionsExt as _;
     let root = work_dir("wp167-tmp");
     let tree = root.join("tree");
     let tmp = root.join("clang-tmp");
     std::fs::create_dir_all(&tree).unwrap();
     std::fs::write(tree.join("main.cpp"), "int f() { return 0; }\n").unwrap();
-    let fake_cc = root.join("fake-clang");
-    std::fs::write(
-        &fake_cc,
-        "#!/bin/sh\n\
-         no_crash=\n\
+    let fake_cc = write_executable_script(
+        &root,
+        "fake-clang",
+        "no_crash=\n\
          for a in \"$@\"; do [ \"$a\" = -fno-crash-diagnostics ] && no_crash=1; done\n\
          [ -n \"$no_crash\" ] || { echo 'missing -fno-crash-diagnostics' >&2; exit 2; }\n\
          : > \"$TMPDIR/main-abcdef.cpp\"\n\
          exit 0\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&fake_cc, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let env = Env { cc: Some(fake_cc), require_all: false };
     let res = compile(&env, &tree, "c++20", &tmp).unwrap();
     assert_eq!(res, Some((true, String::new())));
@@ -2148,7 +2166,6 @@ fn wp167_compile_isolates_tmp_and_disables_crash_diagnostics() {
 /// naming the tree — even when the tree is expected `not_parsed` or `xfail`.
 #[test]
 fn wp171_compiler_crash_fails_the_run() {
-    use std::os::unix::fs::PermissionsExt as _;
     let root = work_dir("wp171-crash");
     let pre = "int f() { return 1; }\n";
     let bad_syntax = "int f() { return 1 }\n";
@@ -2167,19 +2184,15 @@ fn wp171_compiler_crash_fails_the_run() {
         ],
     );
     let make_cc = |name: &str, bad_body: &str| {
-        let p = root.join(name);
-        let script = format!(
-            "#!/bin/sh\n\
-             case \"$PWD\" in\n\
+        let body = format!(
+            "case \"$PWD\" in\n\
                */bad|*/bad-2)\n\
                  {bad_body}\n\
                  ;;\n\
              esac\n\
              exit 0\n"
         );
-        std::fs::write(&p, script).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        p
+        write_executable_script(&root, name, &body)
     };
 
     // Control: clean exit 1 without crash text agrees with `not_parsed`.

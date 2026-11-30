@@ -22,7 +22,7 @@ use slip_model::formats::{JsonFormError, content_id, dump, transform_run_names, 
 use slip_model::hash::{content_digest, tagged_digest};
 use slip_model::json::{self, Value};
 use slip_model::keys::{KeyKind, Name, Parent, Rule};
-use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
+use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile, OverlaySpan};
 use slip_model::result::{
     Category, FailedSpelling, Residue, RunVerdict, Spellings, Stale, State, Tally, TransformResult,
     Why,
@@ -154,11 +154,12 @@ fn payload_at(bytes: &[u8], id: u64) -> usize {
 struct Raw {
     e: Encoder,
     marks: Vec<(String, usize)>,
+    version: Option<u32>,
 }
 
 impl Raw {
     fn new() -> Raw {
-        Raw { e: Encoder::new(), marks: Vec::new() }
+        Raw { e: Encoder::new(), marks: Vec::new(), version: None }
     }
 
     fn mark(&mut self, path: String) {
@@ -209,7 +210,7 @@ impl Raw {
     }
 
     fn file(self, kind: [u8; 4]) -> Vec<u8> {
-        let mut w = Writer::new(kind, version_of(kind));
+        let mut w = Writer::new(kind, self.version.unwrap_or_else(|| version_of(kind)));
         w.section(1, self.e.as_bytes());
         w.finish()
     }
@@ -404,6 +405,8 @@ fn raw_set(x: &EditSet) -> Raw {
 fn raw_overlay(x: &Overlay) -> Raw {
     const S: &str = "sections.overlay";
     let mut r = Raw::new();
+    let v2 = x.has_spans();
+    r.version = Some(if v2 { 2 } else { 1 });
     r.e.digest(&x.edits);
     r.mark(format!("{S}.files"));
     r.e.count(x.files.len());
@@ -411,6 +414,13 @@ fn raw_overlay(x: &Overlay) -> Raw {
         r.mark(format!("{S}.files[{i}]"));
         r.e.bytes(&f.path).uv(f.pre.size).digest(&f.pre.content);
         r.e.uv(f.post.size).digest(&f.post.content);
+        if v2 {
+            r.e.count(f.spans.len());
+            for (j, s) in f.spans.iter().enumerate() {
+                r.mark(format!("{S}.files[{i}].spans[{j}]"));
+                r.e.uv(s.pre_lo).uv(s.pre_hi).uv(s.post_lo).uv(s.post_hi);
+            }
+        }
     }
     r.e.count(x.spellings.len());
     for (i, o) in x.spellings.iter().enumerate() {
@@ -884,16 +894,19 @@ fn overlay() -> Overlay {
                 path: b"/s/a.cc".to_vec(),
                 pre: content(100, 0x51),
                 post: content(98, 0x61),
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/a.h".to_vec(),
                 pre: content(60, 0x52),
                 post: content(60, 0x52),
+                spans: Vec::new(),
             },
             OverlayFile {
                 path: b"/s/\xffb.h".to_vec(),
                 pre: content(40, 0x53),
                 post: content(41, 0x63),
+                spans: Vec::new(),
             },
         ],
         spellings: vec![
@@ -1158,6 +1171,7 @@ fn small_overlay() -> Overlay {
             path: b"/a".to_vec(),
             pre: content(10, 0x22),
             post: content(10, 0x22),
+            spans: Vec::new(),
         }],
         spellings: vec![Obligation { file: 0, lo: 1, hi: 2, key: d(0x33) }],
     }
@@ -2904,6 +2918,112 @@ fn overlay_order_of_checks() {
     let mut x = overlay();
     x.files.clear();
     rejected(&x, "sections.overlay.files");
+}
+
+#[test]
+fn overlay_v2_spans_round_trip_and_invariants() {
+    let mut v2 = overlay();
+    v2.files[0].spans = vec![
+        OverlaySpan { pre_lo: 10, pre_hi: 15, post_lo: 10, post_hi: 13 },
+        OverlaySpan { pre_lo: 50, pre_hi: 98, post_lo: 48, post_hi: 98 },
+    ];
+    v2.files[2].spans = vec![OverlaySpan { pre_lo: 0, pre_hi: 0, post_lo: 0, post_hi: 1 }];
+    v2.validate().unwrap();
+    assert!(v2.has_spans());
+
+    // Round-trip binary, JSON, dump/undump; container header carries version 2.
+    let bytes = v2.to_bytes();
+    assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 2);
+    assert_eq!(Overlay::from_bytes(&bytes).unwrap(), v2);
+    let json_val = v2.to_json();
+    assert_eq!(Overlay::from_json(&json_val).unwrap(), v2);
+    let dumped = dump(&bytes).unwrap();
+    assert_eq!(undump(&json::parse(dumped.as_bytes()).unwrap()).unwrap(), bytes);
+
+    // Version 1 overlay (no spans) stays version 1 in both wire and JSON.
+    let v1 = overlay();
+    assert!(!v1.has_spans());
+    let v1_bytes = v1.to_bytes();
+    assert_eq!(u32::from_le_bytes(v1_bytes[12..16].try_into().unwrap()), 1);
+    assert_eq!(Overlay::from_bytes(&v1_bytes).unwrap(), v1);
+
+    // Version 2 with zero spans is refused (binary + JSON).
+    let mut bad_v2_json = v2.to_json();
+    if let Value::Object(root) = &mut bad_v2_json
+        && let Some((_, Value::Object(secs))) = root.iter_mut().find(|(k, _)| k == "sections")
+        && let Some((_, Value::Object(ov))) = secs.iter_mut().find(|(k, _)| k == "overlay")
+        && let Some((_, Value::Array(files))) = ov.iter_mut().find(|(k, _)| k == "files")
+    {
+        for f in files {
+            if let Value::Object(fields) = f
+                && let Some((_, spans)) = fields.iter_mut().find(|(k, _)| k == "spans")
+            {
+                *spans = Value::Array(Vec::new());
+            }
+        }
+    }
+    let err = Overlay::from_json(&bad_v2_json).unwrap_err();
+    assert_eq!(err.path, "sections.overlay.files");
+    assert_eq!(err.message, "a version 2 container has no span");
+
+    // Version 3 is rejected as unsupported version.
+    let mut bad_v3 = bytes.clone();
+    bad_v3[12..16].copy_from_slice(&3u32.to_le_bytes());
+    let bad_v3 = reseal(bad_v3);
+    assert!(Overlay::from_bytes(&bad_v3).is_err());
+
+    // Span invariants (validate + JSON + binary agree).
+    let broken_v2 = |f: fn(&mut Overlay), path: &str, msg: &str| {
+        let mut x = v2.clone();
+        f(&mut x);
+        let what = rejected(&x, path);
+        assert_eq!(what, msg);
+    };
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 15, pre_hi: 10, post_lo: 10, post_hi: 13 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's pre range is inverted or past pre.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 101, post_lo: 10, post_hi: 13 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's pre range is inverted or past pre.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 15, post_lo: 13, post_hi: 10 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's post range is inverted or past post.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 15, post_lo: 10, post_hi: 99 },
+        "sections.overlay.files[0].spans[0]",
+        "a span's post range is inverted or past post.size",
+    );
+    broken_v2(
+        |x| x.files[0].spans[0] = OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 10 },
+        "sections.overlay.files[0].spans[0]",
+        "a span is empty in both coordinates",
+    );
+    broken_v2(
+        |x| x.files[0].spans[1] = OverlaySpan { pre_lo: 14, pre_hi: 20, post_lo: 15, post_hi: 20 },
+        "sections.overlay.files[0].spans[1]",
+        "spans are not strictly ascending and disjoint in both coordinates",
+    );
+    broken_v2(
+        |x| x.files[0].spans[1] = OverlaySpan { pre_lo: 15, pre_hi: 20, post_lo: 12, post_hi: 20 },
+        "sections.overlay.files[0].spans[1]",
+        "spans are not strictly ascending and disjoint in both coordinates",
+    );
+    broken_v2(
+        |x| {
+            x.files[0].spans = vec![
+                OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 10, post_hi: 12 },
+                OverlaySpan { pre_lo: 10, pre_hi: 10, post_lo: 12, post_hi: 14 },
+            ];
+        },
+        "sections.overlay.files[0].spans[1]",
+        "spans are not strictly ascending and disjoint in both coordinates",
+    );
 }
 
 // spec/edits.md §6: the index of a file by path, and the edits of a file.

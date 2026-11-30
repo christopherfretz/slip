@@ -81,3 +81,46 @@ pub struct OwnershipList {
     /// Strictly ascending by `(key, as_)` (`T < M`).
     pub fixed: Vec<FixedEntry>,
 }
+
+/// Section 44 (`ownership_pending`) of a verify shard (`spec/model.md` §8,
+/// `spec/verify.md` §2.1 rule (2) and §9.3; work package WP-180 fix round 4,
+/// MF-D1): the skipped-group causes of `<order>` the post-image walk dropped
+/// because no rule matched a key of the translation unit (`spec/digest.md`
+/// §3.4), with the opener of the first skipped group. Outside the digests,
+/// which stay those of the empty table; the run reads it and is not verified
+/// while an observer carries one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Pending {
+    /// The causes as the walk prints them (`unsupported
+    /// ownership/skipped-group-reads-owned-macro`), strictly ascending, at
+    /// least one, each at most `MESSAGE_MAX` (4096) bytes.
+    pub causes: Vec<String>,
+    /// The subject path of the first skipped group's opener; empty when the
+    /// record gave it no line.
+    pub file: Vec<u8>,
+    /// 1-based line of the opener; 0 iff `column` is 0.
+    pub line: u64,
+    /// 1-based column of the opener; 0 iff `line` is 0.
+    pub column: u64,
+}
+
+/// One entry of section 47 (`cmdline_skipped`) of a verify shard
+/// (`spec/model.md` §8, `spec/verify.md` §2.1 limit (iii), §9.3, §9.4;
+/// WP-180 limit (iii) follow-up, option (c)): a read-only skipped conditional
+/// group whose condition (or an earlier branch) read a command-line `-D`
+/// definition or `-U` undefine, and which was not already refused by rule (2).
+/// Informational: counted and noted without refusing the run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CmdlineSkipped {
+    /// Subject path of the skipped group's opener; empty when unknown.
+    pub file: Vec<u8>,
+    /// 1-based line of the opener; 0 iff `column` is 0.
+    pub line: u64,
+    /// 1-based column of the opener; 0 iff `line` is 0.
+    pub column: u64,
+    /// Number of occurrences at this site in this observer (>= 1).
+    pub count: u64,
+    /// Distinct command-line macro names read, strictly ascending, each 1 to
+    /// `MESSAGE_MAX` (4096) bytes.
+    pub macros: Vec<String>,
+}

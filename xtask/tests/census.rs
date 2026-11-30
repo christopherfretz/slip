@@ -123,6 +123,8 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 

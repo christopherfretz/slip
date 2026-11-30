@@ -1,0 +1,2 @@
+# WP-209 (q3o): out-of-line member function inside an opening whose target stays via a nested existing namespace.
+use 1 via 1 direct 0

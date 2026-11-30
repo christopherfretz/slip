@@ -163,6 +163,7 @@ fn walk_opts(
             detail: Detail::All,
             names: true,
             rule_use: true,
+            reach_net: false,
             owned_lists,
         },
     )
@@ -182,8 +183,14 @@ fn differences(got: &Output, want: &Output) -> Vec<String> {
     if bytes(got) < bytes(want) {
         out.push(format!("{BYTES}: {:?} (without rules {:?})", bytes(got), bytes(want)));
     }
+    // `ownership_pending` and `cmdline_skipped_groups` are outside the digests
+    // by design: the skipped-group causes a table that matches nothing drops
+    // (WP-180 fix round 4, MF-D1) and the informational command-line skipped
+    // groups (WP-180 limit (iii) option (c)) are carried for the run.
     let strip = |o: &Output| Output {
         counters: o.counters.iter().filter(|c| c.name != BYTES).cloned().collect(),
+        ownership_pending: None,
+        cmdline_skipped_groups: Vec::new(),
         ..o.clone()
     };
     let (got, want) = (&strip(got), &strip(want));
@@ -287,7 +294,12 @@ fn one(dir: &Path, tables: &[(&str, RuleTable)]) -> Result<(), String> {
                 lines.push("empty table (P1): ReadOnly::files differs from NO_FILE".into());
             }
             let with_lists = walk_opts(input, &RuleTable::empty(), ReadOnly::files(&files), true);
-            let stripped = Output { owned_lists: Vec::new(), owned_unkeyed: 0, ..with_lists };
+            let stripped = Output {
+                owned_lists: Vec::new(),
+                owned_unkeyed: 0,
+                owned_causes: Vec::new(),
+                ..with_lists
+            };
             if stripped != base {
                 lines.push(
                     "empty table (WP-172 inert): owned_lists=true changed Output beyond its fields"

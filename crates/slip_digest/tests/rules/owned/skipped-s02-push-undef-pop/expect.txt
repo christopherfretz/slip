@@ -1,0 +1,14 @@
+# WP-180 fix round 3 (review C control s02): owned push_macro / #undef /
+# pop_macro restores dep_cfg.h's definition, so dep.h's #ifdef DEP_WANT_Y
+# is taken as in the dependency's build; y.h's second inclusion is skipped
+# on a read-only chain and CondY is a dependency entity (determinate).
+added acme
+added acme::CondY
+added acme::CondY::v
+added u(acme::CondY *)
+removed legacy
+removed legacy::CondY
+removed legacy::CondY::v
+removed u(legacy::CondY *)
+use 1 via 0 direct 0
+fixed M acme::CondY

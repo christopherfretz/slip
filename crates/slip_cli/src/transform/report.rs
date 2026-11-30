@@ -69,6 +69,10 @@ pub fn result_summary(
                     o.total_conflicts, o.total_unkeyable, o.folded_observers
                 );
             }
+            let pending = r.ownership_pending().count();
+            if pending > 0 {
+                let _ = writeln!(out, "ownership pending: {pending} observer(s)");
+            }
             let _ = out.write_all(r.rebuilt_lines().as_bytes());
         }
         let _ = writeln!(
@@ -91,6 +95,125 @@ pub fn result_summary(
     }
     let _ = writeln!(out, "result {result_id}");
     let _ = writeln!(out, "state {}", result.state.name());
+}
+
+/// Causes why `state` did not permit `--write` or `--patch` (WP-180 re-check e,
+/// N-E2): names the concrete counts/reasons on stderr alongside the state name.
+pub fn not_permitted_causes(
+    state: slip_model::result::State,
+    result: &TransformResult,
+    report: Option<&Report>,
+    allow: slip_verify::conclude::Allow,
+) -> Vec<String> {
+    use slip_model::result::State;
+    let t = &result.tally;
+    let mut causes = Vec::new();
+    match state {
+        State::NotVerified => {
+            if t.mismatch > 0 {
+                causes.push(format!("mismatch {}", t.mismatch));
+            }
+            if t.not_parsed > 0 {
+                causes.push(format!("not_parsed {}", t.not_parsed));
+            }
+            if !result.agreement.is_empty() {
+                causes.push(format!("stale {}", result.agreement.len()));
+            }
+            if !result.spellings.failed.is_empty() {
+                causes.push(format!("spellings failed {}", result.spellings.failed.len()));
+            }
+            if !result.tokens.failed.is_empty() {
+                causes.push(format!("tokens failed {}", result.tokens.failed.len()));
+            }
+            if let Some(r) = report {
+                if let Some(o) = r.ownership() {
+                    if o.total_conflicts > 0 {
+                        causes.push(format!("ownership conflicts {}", o.total_conflicts));
+                    }
+                    if o.total_unkeyable > 0 {
+                        causes.push(format!("ownership unkeyable {}", o.total_unkeyable));
+                    }
+                }
+                let pending = r.ownership_pending().count();
+                if pending > 0 {
+                    causes.push(format!("ownership pending {pending}"));
+                }
+            } else if causes.is_empty() {
+                causes.push("ownership check".to_owned());
+            }
+        }
+        State::Incomplete => {
+            if t.unverifiable > 0 {
+                causes.push(format!("unverifiable {}", t.unverifiable));
+            }
+            if t.never_parsed > 0 {
+                causes.push(format!("never_parsed {}", t.never_parsed));
+            }
+            if t.failed > 0 {
+                causes.push(format!("failed {}", t.failed));
+            }
+            if t.unparsed > 0 && !result.allow_unparsed {
+                causes.push(format!("unparsed {}", t.unparsed));
+            }
+            if t.failed_runs > 0 {
+                causes.push(format!("failed_runs {}", t.failed_runs));
+            }
+            if result.verdict.is_none() && causes.is_empty() {
+                causes.push("verify incomplete".to_owned());
+            }
+        }
+        State::VerifiedWithResidue => {
+            let residue = result.residue.iter().filter(|r| r.category != Category::Mention).count();
+            if residue > 0 && !allow.residue {
+                causes.push(format!("residue {residue}"));
+            }
+            if result.partial && !allow.partial {
+                causes.push("partial selection".to_owned());
+            }
+            if t.error_reports > 0 && !allow.errors {
+                causes.push(format!("error_reports {}", t.error_reports));
+            }
+        }
+        State::Verified => {
+            if result.partial && !allow.partial {
+                causes.push("partial selection".to_owned());
+            }
+            if t.error_reports > 0 && !allow.errors {
+                causes.push(format!("error_reports {}", t.error_reports));
+            }
+        }
+        State::Refused => {
+            causes.push("edit set refused".to_owned());
+        }
+    }
+    causes
+}
+
+/// Formats the stderr refusal line when `apply_result` returns
+/// `Applied::NotPermitted` (WP-180 re-check e, N-E2).
+pub fn not_permitted_message(
+    result_id: Digest,
+    state: slip_model::result::State,
+    asked: &str,
+    result: &TransformResult,
+    report: Option<&Report>,
+    allow: slip_verify::conclude::Allow,
+) -> String {
+    let causes = not_permitted_causes(state, result, report, allow);
+    if causes.is_empty() {
+        format!(
+            "slip: result {result_id}: its state `{}` does not permit `{asked}` with the options \
+             given; nothing was written",
+            state.name()
+        )
+    } else {
+        format!(
+            "slip: result {result_id}: its state `{}` ({}) does not permit `{asked}` with the \
+             options given; nothing was written",
+            state.name(),
+            causes.join(", ")
+        )
+    }
 }
 
 /// What [`details`] prints from.
@@ -125,6 +248,17 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         {
             let _ = out.write_all(r.ownership_lines().as_bytes());
         }
+        // WP-180 fix round 4 (MF-D1): the observers whose walk dropped a
+        // skipped-group finding (section 44), each of which makes the
+        // result not verified.
+        let mut pending = String::new();
+        r.ownership_pending_text(&mut pending);
+        let _ = out.write_all(pending.as_bytes());
+        // WP-180 limit (iii) option (c): informational count and per-site
+        // notes of command-line-hidden read-only skipped groups (section 47).
+        let mut cmdline = String::new();
+        r.cmdline_skipped_text(&mut cmdline);
+        let _ = out.write_all(cmdline.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();

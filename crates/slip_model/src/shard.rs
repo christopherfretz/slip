@@ -132,6 +132,17 @@ pub struct Shard {
     /// status `Ok`, present iff the map job carried the run's files (empty
     /// `lists` is valid).
     pub owned_lists: Option<OwnedLists>,
+    /// Section 44: the skipped-group causes the post-image walk dropped
+    /// because no rule matched a key of the translation unit, with their
+    /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
+    /// only for phase `Verify` and status `Ok`.
+    pub ownership_pending: Option<crate::ownership::Pending>,
+    /// Section 47: read-only skipped conditional groups whose condition (or
+    /// an earlier branch) read a command-line `-D` definition or `-U`
+    /// undefine (`spec/verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180
+    /// limit (iii) option (c)); only for phase `Verify`, status `Ok`, and
+    /// non-empty. Informational (does not refuse).
+    pub cmdline_skipped: Option<Vec<crate::ownership::CmdlineSkipped>>,
 }
 
 /// The `found` section (`spec/model.md` §8.8): each place where the map

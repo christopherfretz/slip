@@ -765,17 +765,24 @@ impl RuleTable {
     /// name, disc)`: a rule applied to an ancestor or inside a
     /// discriminator, before `key` was formed, is not reported here.
     pub fn map_traced(&self, key: Key) -> (Key, Option<usize>) {
-        if self.rules.is_empty() {
-            return (key, None);
-        }
-        let probe = match_bytes(&key.parent, key.kind, &key.name, key.disc.as_ref());
-        match self.matches.binary_search_by(|m| m.as_slice().cmp(&probe)) {
-            Ok(i) => {
+        match self.matching(&key) {
+            Some(i) => {
                 let rule = &self.rules[i];
                 (Key { parent: rule.to_parent, name: rule.to_name.clone(), ..key }, Some(i))
             }
-            Err(_) => (key, None),
+            None => (key, None),
         }
+    }
+
+    /// The index of the rule that matches `key`'s `(parent, kind, name,
+    /// disc)`, if one does: the rule [`RuleTable::map_traced`] applies,
+    /// without applying it.
+    pub fn matching(&self, key: &Key) -> Option<usize> {
+        if self.rules.is_empty() {
+            return None;
+        }
+        let probe = match_bytes(&key.parent, key.kind, &key.name, key.disc.as_ref());
+        self.matches.binary_search_by(|m| m.as_slice().cmp(&probe)).ok()
     }
 
     /// The index of the rule that produces `key`, if one does: `(r.to_parent,

@@ -316,6 +316,21 @@ impl Walk<'_> {
                 // namespace's key in a member's view is no entity's, but
                 // in the owned view it is a level of the chain a namespace
                 // rule's counts climb (WP-111).
+                // `rule_applies(e, None)` adds no `key/cycle` of its own
+                // (the one `follow_patterns` avoids by taking its view):
+                // the same question was asked for `view_cause` above,
+                // before `e` entered `keys_in_progress`, and has returned
+                // (memoised, or not, with its cause in `view_cause`). This
+                // `key_in(e, None)` is reached from inside `existing_res(e)`
+                // only through `probe_u(e)`, which puts `e` in
+                // `keys_in_progress` first, so the call returns `key/cycle`
+                // before this point, or through a key that names `e` (an
+                // instantiating template's, `existing_res`'s S1 branch):
+                // a real cycle of the definitions, already a cause in
+                // `view_cause`, which fails closed. The rest of
+                // `existing_res` reads no key of `e` (`key_namespace`,
+                // `candidate_namespace`, `key_kind_of`, `is_program_wide`
+                // are structural; `listed_res` keys namespaces only).
                 let key = match view {
                     None if self.rule_applies(e, None) => {
                         keyed = before.map(|k| (true, k));
@@ -375,7 +390,19 @@ impl Walk<'_> {
     /// (rule 1: the entity is owned, or `view` says so), else as it is.
     /// Every place that applies the rules to an entity's key calls this.
     pub(crate) fn map_key(&mut self, d: DeclId, view: Option<bool>, key: Key) -> Key {
-        if self.rule_applies(d, view) { self.rules.map(key) } else { key }
+        if self.rule_applies(d, view) {
+            self.map_rule(key)
+        } else {
+            // No test kills this note's removal (WP-180 fix round 4, SF-D4):
+            // every key that reaches it before the decision is, in the
+            // suites, also an entity's own key that `rule_use::unmapped`
+            // notes. That is not a proof (a namespace's dependency-view key
+            // can differ from its own key where an ancestor is mapped), so
+            // it stays: a redundant note costs nothing, a missing one drops
+            // the pending causes.
+            self.note_key(&key);
+            key
+        }
     }
 
     /// The bytes of the mapped key of `d`'s entity, which `canonical_decl`
@@ -485,7 +512,7 @@ impl Walk<'_> {
             }
             Some((TemplLinkKind::PartialSpecialization, _)) => {
                 if let Some((_, pi)) = ast.partial_spec_info(e) {
-                    let (template, params, args) = (pi.template, pi.params, pi.canonical);
+                    let (template, params, args) = (pi.template, pi.params, pi.args);
                     return self.spec_key(template, Some(params), args);
                 }
             }
@@ -542,7 +569,7 @@ impl Walk<'_> {
         if !decomposition && !self.rules.is_empty() && follows_pattern(&key.name) {
             let patterns = self.instantiated_patterns(e);
             if !patterns.is_empty() {
-                return self.follow_patterns(e, &patterns, key, cause);
+                return self.follow_patterns(e, &patterns, key, cause, view);
             }
         }
         Ok((key, cause))
@@ -605,12 +632,23 @@ impl Walk<'_> {
     /// ownership maps it (`mapped_name`), and the check of a rule on the
     /// member is made only for an owned member: a rule matches no
     /// dependency entity (rule 1).
+    ///
+    /// Whether a rule may apply to `e` is asked in `view`, the view
+    /// `e`'s key is being formed in (`compute_key_in`): `Some(false)` in
+    /// the probe `U(e)` (`Walk::probe_u`), where no rule applies to `e`'s
+    /// own key. Asking `e`'s own view there instead would ask whether `e`
+    /// is existing while its probe is computing the answer (`existing_res`
+    /// → `probe_u` → here → `rule_applies(e, None)` → `existing_res(e)`,
+    /// a `key/cycle`): a friend defined in a class template and declared
+    /// again at namespace scope was then never existing
+    /// (`rules/existing/hidden-friend-redeclared-{after,before}`).
     fn follow_patterns(
         &mut self,
         e: DeclId,
         patterns: &[DeclId],
         key: Key,
         cause: Option<Cause>,
+        view: Option<bool>,
     ) -> Result<(Key, Option<Cause>), Option<Cause>> {
         let mut name: Option<Name> = None;
         for &p in patterns {
@@ -625,10 +663,10 @@ impl Walk<'_> {
             return Ok((key, cause));
         };
         let followed = Key { name, ..key.clone() };
-        if !self.rule_applies(e, None) {
+        if !self.rule_applies(e, view) {
             return Ok((followed, cause));
         }
-        match self.rules.map_traced(key.clone()) {
+        match self.map_rule_traced(key.clone()) {
             // A rule on the plain key that gives exactly the followed key
             // (parent, kind, name and discriminator: a rule keeps kind and
             // discriminator, so parent and name) says what the pattern says
@@ -645,7 +683,7 @@ impl Walk<'_> {
             // No rule on the plain key: a rule on the followed key alone is
             // a second step after the pattern's, which no source can carry
             // out apart from the pattern (WP-119 item 2).
-            (_, None) if self.rules.map_traced(followed.clone()).1.is_some() => {
+            (_, None) if self.map_rule_traced(followed.clone()).1.is_some() => {
                 Err(Some(RULE_ON_INSTANTIATED_MEMBER))
             }
             (_, None) => Ok((followed, cause)),
@@ -677,8 +715,7 @@ impl Walk<'_> {
         } else {
             KeyKind::Specialisation
         };
-        let canonical = self.ast.types.canonical_args(args);
-        self.write_args(&mut s, canonical);
+        self.write_args(&mut s, args);
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
         cause = merge(cause, h.cause);
@@ -780,6 +817,114 @@ impl Walk<'_> {
             return None;
         }
         Some(ns)
+    }
+
+    /// The class or class template whose instantiation made declaration
+    /// `d` (`templ::made_by_instantiation`), for `existing_res`'s
+    /// all-instantiated entities (WP-172 S1): from `d`'s lexical context
+    /// (a friend Kiln declares in an instantiated class has the namespace
+    /// as its semantic context), out of each class specialisation to its
+    /// template and out of each class to the class around it, the first
+    /// that is keyed directly under a namespace (`key_namespace`): `S` for
+    /// a friend of `S<int>`, `Outer` for one of `Outer<int>::Inner` or of
+    /// `Outer<int>::Inner<long>`, `C` for one of `C::N<int>`. Its members
+    /// are keyed under its key at any depth, so a rule reaches them only
+    /// through it, and the friend is a member of the namespace it is in
+    /// ([namespace.memdef]/3). `None` (the caller fails closed) when no
+    /// class specialisation is passed on the way, or a context that is no
+    /// class (a function, a namespace) is reached first. Structural: no
+    /// key is computed.
+    pub(crate) fn instantiating_class(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        let mut c = ast.decls.lexical_ctx(d)?;
+        let mut specialisation = false;
+        for _ in 0..CTX_LIMIT {
+            let kind = ast.decls.get(c).kind();
+            if !matches!(
+                kind,
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplate
+            ) {
+                return None;
+            }
+            if kind != DeclKind::ClassTemplate
+                && let Some((_, si)) = ast.spec_info(c)
+            {
+                specialisation = true;
+                c = si.template;
+                continue;
+            }
+            let e = self.entity(c);
+            if self.key_namespace(e).is_some() {
+                return specialisation.then_some(e);
+            }
+            c = ast.decls.get(c).ctx()?;
+        }
+        None
+    }
+
+    /// The namespace view (`true`: mapped, `false`: unmapped) that entity
+    /// `d`'s key-parent chain uses for its enclosing namespaces, with any
+    /// probe-abort cause from deciding that view; `None` if the chain
+    /// reaches `Root`, `Builtin`, `CLinkage`, `Local`, or a cycle without
+    /// passing through a namespace-parented entity (`spec/digest.md` §3.4,
+    /// WP-209).
+    ///
+    /// Climbs the same key-parent links as [`Walk::compute_key_by_value`]
+    /// (specialisation / partial specialisation to its template;
+    /// `Scope::Unit` to the enclosing unit entity) until it reaches an
+    /// entity whose [`Walk::parent_scope`] is `Scope::Namespace(_)`: that
+    /// anchor entity is the one [`Walk::namespace_parent`] queries
+    /// [`Walk::entity_view`] on.
+    pub(crate) fn key_namespace_view(&mut self, d: DeclId) -> Option<(bool, Option<Cause>)> {
+        let ast = self.ast;
+        let mut cur = self.entity(d);
+        for _ in 0..CTX_LIMIT {
+            let r = self.representative(cur);
+            match ast.templ_link(r).get() {
+                Some((TemplLinkKind::Specialization, _))
+                    if let Some((_, si)) = ast.spec_info(r) =>
+                {
+                    let next = self.entity(si.template);
+                    if next == cur {
+                        return None;
+                    }
+                    cur = next;
+                    continue;
+                }
+                Some((TemplLinkKind::PartialSpecialization, _))
+                    if let Some((_, pi)) = ast.partial_spec_info(r) =>
+                {
+                    let next = self.entity(pi.template);
+                    if next == cur {
+                        return None;
+                    }
+                    cur = next;
+                    continue;
+                }
+                Some(_) | None => {}
+            }
+            match self.parent_scope(r) {
+                Scope::Namespace(_) => {
+                    let (view, cause) = self.entity_view_res(cur);
+                    let cause =
+                        cause.or_else(|| self.existing_state.probe_causes.get(&cur).copied());
+                    return Some((view, cause));
+                }
+                Scope::Unit(p) => {
+                    let next = self.entity(p);
+                    if next == cur {
+                        return None;
+                    }
+                    cur = next;
+                }
+                Scope::Builtin | Scope::Local | Scope::CLinkage | Scope::Root | Scope::Bad(_) => {
+                    return None;
+                }
+            }
+        }
+        None
     }
 
     /// What `parent_in` keys entity `e` under, before any key is
@@ -1396,6 +1541,11 @@ impl Walk<'_> {
                             ast.types.proto(q).map(slip_kiln::kiln::ast::types::FuncProto::ret)
                         });
                         self.write_type_opt(s, ret);
+                        for r in ast.redecls_of(p) {
+                            if let Some(wp) = written_func_proto(ast, r) {
+                                s.absorb(self.lost_sugar(wp.ret()));
+                            }
+                        }
                     }
                     None => {
                         s.indeterminate(Cause::Unaccounted("key/function-template"));
@@ -1605,6 +1755,25 @@ impl Walk<'_> {
         };
         let params = ast.types.params(&p).to_vec();
         self.write_types(s, &params);
+        for r in ast.redecls_of(f) {
+            if let Some(wp) = written_func_proto(ast, r) {
+                for &pt in ast.types.params(&wp) {
+                    s.absorb(self.lost_sugar(pt));
+                }
+            }
+            if let Some(fd) = ast.decls.function(r) {
+                for param in ast.lists.iter::<DeclId>(fd.params) {
+                    if let Some(pt) = ast.decls.get(param).ty() {
+                        s.absorb(self.lost_sugar(pt));
+                    }
+                    if let Some(pd) = ast.decls.param(param)
+                        && let Some(orig) = pd.original_ty
+                    {
+                        s.absorb(self.lost_sugar(orig));
+                    }
+                }
+            }
+        }
         let fi = p.info();
         s.bool(fi.variadic());
         let q = fi.this_quals();
@@ -1621,6 +1790,26 @@ impl Walk<'_> {
             s.uv(1);
         }
     }
+}
+
+/// First written `FuncProto` of declaration `d` (desugaring outer sugar
+/// without jumping straight to `TypeContext::canonical`, WP-106).
+fn written_func_proto(
+    ast: &slip_kiln::kiln::ast::Ast,
+    d: DeclId,
+) -> Option<slip_kiln::kiln::ast::types::FuncProto> {
+    let mut cur = ast.decls.get(d).ty()?;
+    for _ in 0..256 {
+        if let Some(w) = ast.types.proto_of(cur.ty()) {
+            return Some(*w);
+        }
+        let next = ast.types.desugar_once(cur);
+        if next.ty() == cur.ty() {
+            break;
+        }
+        cur = next;
+    }
+    None
 }
 
 /// Collisions that the rules make among keys no unit has, or between such
@@ -1798,7 +1987,12 @@ mod tests {
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
-                let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
                 let mut w = Walk::new(&input, &rules);
                 let (mut seen, mut names) = (BTreeSet::new(), BTreeSet::new());
                 for d in p.ast.decls.ids() {

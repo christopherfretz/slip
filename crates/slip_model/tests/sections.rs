@@ -475,6 +475,8 @@ fn map_shard() -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 
@@ -589,6 +591,8 @@ fn verify_shard() -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 
@@ -845,6 +849,8 @@ fn sample_map_shard(digests: Digests) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 

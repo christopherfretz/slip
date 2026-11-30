@@ -584,3 +584,27 @@ fn s7_1_model_agrees_with_build() {
         "{ok} {copies} {cyclic} {buried}"
     );
 }
+
+#[test]
+fn wp188_ovly2_spans_are_piece_ranges_not_minimised_diff() {
+    use slip_model::overlay::OverlaySpan;
+
+    // Replacing `legacy::foo` with `legacy::bar` shares prefix `legacy::`, yet
+    // the OVLY v2 span MUST be the piece's full range [4..15) -> [4..15), never
+    // a minimised diff [12..15) -> [12..15).
+    let pre = b"use(legacy::foo); del_me; tail;\n";
+    let b = built(
+        &[("/s/a.cc", pre)],
+        vec![edit(0, 4, 15, vec![spell(0x21, b"legacy::bar")]), edit(0, 18, 26, vec![])],
+    );
+    assert!(b.overlay.has_spans());
+    assert_eq!(b.blobs[0].1, b"use(legacy::bar); tail;\n");
+    assert_eq!(
+        b.overlay.files[0].spans,
+        vec![
+            OverlaySpan { pre_lo: 4, pre_hi: 15, post_lo: 4, post_hi: 15 },
+            OverlaySpan { pre_lo: 18, pre_hi: 26, post_lo: 18, post_hi: 18 },
+        ]
+    );
+    assert_eq!(b.overlay.spellings, vec![Obligation { file: 0, lo: 4, hi: 15, key: key_id(0x21) }]);
+}

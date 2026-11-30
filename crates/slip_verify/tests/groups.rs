@@ -339,6 +339,8 @@ fn verify_shard(post: &Digests, full: &Comparison) -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
+        cmdline_skipped: None,
     }
 }
 

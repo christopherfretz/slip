@@ -375,6 +375,38 @@ impl Walk<'_> {
         if self.ns_own_view(ns) == view { self.key(ns) } else { self.view_key(ns, view) }
     }
 
+    /// Writes a reference to namespace `ns` in `view` (`true`: mapped,
+    /// `false`: unmapped), absorbing `view_cause` if any (`spec/digest.md`
+    /// §3.4, WP-209): used by stream rows that write an enclosing namespace
+    /// scope (`ColdDeclData::lexical_ctx`) so the namespace is written in
+    /// the same view as the entity's semantic parent chain rather than the
+    /// namespace's own view.
+    pub(crate) fn write_ns_in_view(
+        &mut self,
+        s: &mut Stream,
+        ns: DeclId,
+        view: bool,
+        view_cause: Option<Cause>,
+    ) {
+        if self.probe > 0 || !self.ns_rules() || crate::local::numbering_mode(self) {
+            self.write_ref(s, ns);
+            return;
+        }
+        self.op_refs += 1;
+        s.absorb(view_cause);
+        let ns = self.entity(self.ast.resolve_alias(ns));
+        match self.ns_view_key(ns, view) {
+            KeyRes::Key { id, cause, .. } => {
+                s.uv(REF_UNIT).digest(&id).absorb(cause);
+                crate::units::demand(self, ns);
+            }
+            KeyRes::None(cause) => {
+                s.uv(REF_NONE);
+                s.indeterminate(cause.unwrap_or(Cause::Unaccounted("ref/no-key")));
+            }
+        }
+    }
+
     /// R1: `ns` named to find members, `found` what the lookup found
     /// (`spec/digest.md` §3.4, addenda A1 and 2). With one view key (or
     /// under no namespace rule) the reference is `write_ref`'s. Else each
@@ -1376,7 +1408,7 @@ pub(crate) fn surplus(w: &mut Walk<'_>, written: &[crate::units::Written]) -> Ve
         for _ in 0..ROUTE_LIMIT {
             let Some(ns_cur) = cur else { break };
             if let Ok((key, _)) = w.compute_view_key(ns_cur, true)
-                && let (_, Some(rule_idx)) = w.rules.map_traced(key)
+                && let (_, Some(rule_idx)) = w.map_rule_traced(key)
             {
                 let rule_idx = rule_idx as u64;
                 if !matched.contains(&rule_idx) {

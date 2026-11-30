@@ -5,8 +5,8 @@
 //! (`--store=x`) and directly for `-j` (`-j4`). An option given twice is a
 //! usage error unless it may repeat (`--db`, `--only`, `--root`, `--post`,
 //! `--match`). `--` ends the options. Paths and `--only` values are byte
-//! strings. `--post-image` and `--strict-names` are the options without a
-//! value.
+//! strings. `--post-image`, `--strict-names`, and `--strict-strings` are the
+//! options without a value.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -24,12 +24,13 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip verify --plan <id or file> [--round <n>] [--declared <file>]
                   [--root <dir>]... [--post <dir>]... [--findings <n>] [--locate <n>] [--report <file>]
-                  [--strict-names] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
+                  [--strict-names] [--strict-strings] [--store <dir>] [-j <n>] [--only <substring>]... [--limit <n>]
                   [--memory <size>] [--observer-memory <size>] [--observer-timeout <seconds>]
                   [--estimate-base <size>] [--estimate-per-byte <n>]
                   [--worker-jobs <n>] [--worker-stack <size>]
        slip declare --plan <id or file> --from <file> --out <file>
                   [--owned <path>]... [--readonly <path>]... [--rebuilt <path>]...
+                  [--existing-list <file>] [--members-only] [-j <n>]
                   [--root <dir>]... [--post <dir>]... [--store <dir>] [--only <substring>]... [--limit <n>]
        slip units --plan <id or file> [--post-image] [--root <dir>]... [--post <dir>]...
                   [--store <dir>] [--only <substring>]... [--limit <n>] [--match <substring>]...
@@ -200,6 +201,9 @@ pub struct VerifyArgs {
     /// `--strict-names`: the names notes are findings (`spec/verify.md`
     /// §7.1).
     pub strict_names: bool,
+    /// `--strict-strings`: stringised-argument notes are findings of kind
+    /// `strings_changed` (`spec/verify.md` §7.1, WP-188).
+    pub strict_strings: bool,
     pub run: RunArgs,
 }
 
@@ -217,6 +221,14 @@ pub struct DeclareArgs {
     pub owned: Vec<PathBuf>,
     pub readonly: Vec<PathBuf>,
     pub rebuilt: Vec<PathBuf>,
+    /// `--existing-list <file>` (WP-172): review list written beside the file
+    /// and renamed; requires an `enumerate` line.
+    pub existing_list: Option<PathBuf>,
+    /// `--members-only` (WP-172): do not list namespaces whole when
+    /// enumerating; requires an `enumerate` line.
+    pub members_only: bool,
+    /// `-j <n>` (WP-172): thread cap for reading shards and owned lists.
+    pub jobs: Option<usize>,
     pub image: ImageArgs,
     pub store: PathBuf,
     pub only: Vec<Vec<u8>>,
@@ -477,7 +489,7 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
 // ----- the scanner ------------------------------------------------------------
 
 /// The options of §8 that take no value.
-const FLAGS: &[&str] = &["--post-image", "--strict-names"];
+const FLAGS: &[&str] = &["--post-image", "--strict-names", "--strict-strings", "--members-only"];
 
 /// The options of the commands of a transform that take no value (§8):
 /// `--write` is one here, where `resource --write` takes a directory.
@@ -823,6 +835,7 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--locate",
         "--report",
         "--strict-names",
+        "--strict-strings",
     ];
     let values = options_only(args, &with_run_options(&own), &["--only", "--root", "--post"])?;
     Ok(Invocation::Verify(VerifyArgs {
@@ -834,6 +847,7 @@ fn parse_verify(args: &[OsString]) -> Result<Invocation, UsageError> {
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
         report: values.one("--report").map(PathBuf::from),
         strict_names: values.one("--strict-names").is_some(),
+        strict_strings: values.one("--strict-strings").is_some(),
         run: values.run()?,
     }))
 }
@@ -848,6 +862,9 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--owned",
             "--readonly",
             "--rebuilt",
+            "--existing-list",
+            "--members-only",
+            "-j",
             "--root",
             "--post",
             "--store",
@@ -866,6 +883,9 @@ fn parse_declare(args: &[OsString]) -> Result<Invocation, UsageError> {
         owned,
         readonly,
         rebuilt,
+        existing_list: values.one("--existing-list").map(PathBuf::from),
+        members_only: values.one("--members-only").is_some(),
+        jobs: values.jobs()?,
         image: values.image()?,
         store: values.store(),
         only: values.bytes("--only"),
