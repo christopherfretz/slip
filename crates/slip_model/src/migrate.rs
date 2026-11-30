@@ -1890,7 +1890,10 @@ impl DestinationFact {
                 0 => false,
                 1 => true,
                 _ => {
-                    return Err(malformed(flag_at, "DestinationOpening forbids_tail is not 0 or 1"));
+                    return Err(malformed(
+                        flag_at,
+                        "DestinationOpening forbids_tail is not 0 or 1",
+                    ));
                 }
             };
             let macro_depth = d.uv()?;

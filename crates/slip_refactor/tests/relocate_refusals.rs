@@ -1569,4 +1569,18 @@ fn wc3_a_local_nested_opening_the_basis_does_not_refuse_fails_closed() {
     })
     .unwrap_err();
     assert!(err.contains("nested_opening") && err.contains("a.cpp:1:1"), "{err}");
+    // A refusal of another kind at the opening is not the one: still a broken basis.
+    let err = plan_observer_with(
+        "wc3-fail-closed-other-kind",
+        &multi(),
+        &[("a.cpp", src)],
+        "a.cpp",
+        |part| {
+            for r in &mut part.blocks[0].refusals {
+                r.kind = BlockRefusalKind::IncludeSplit;
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(err.contains("nested_opening") && err.contains("a.cpp:1:1"), "{err}");
 }
