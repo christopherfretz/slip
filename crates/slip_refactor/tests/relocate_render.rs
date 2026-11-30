@@ -1201,6 +1201,369 @@ fn render_wb4_variants() {
 }
 
 // ===================================================================================
+// WP-192 review blockers C1 and C2 (WP-175 code).
+
+/// C1: `LLVM`'s `Alignment.h` shape. `MB` is first declared by `friend struct MB;` in `A`,
+/// then redeclared by the elaborated type specifier in `enc`'s parameter, inside `A`'s
+/// text. That row is no namespace member at its own span: `MB` is written by `A`'s text
+/// and its namespace-scope definition, and `A`, `MB` and `enc` keep one side. A fallback
+/// template at file scope would win if ADL lost `legacy::enc`.
+#[test]
+fn render_c1_friend_then_elaborated_parameter() {
+    let h = "namespace legacy {\nstruct A { friend struct MB; friend constexpr unsigned enc(struct MB a); };\n\
+             struct MB { unsigned v = 4; };\nconstexpr unsigned enc(MB a) { return a.v; }\nstruct Other {};\n}\n";
+    let c = "#include \"h.h\"\ntemplate <class T> constexpr unsigned enc(T) { return 9; }\n\
+             static_assert(enc($(legacy::MB){}) == 4);\n$(legacy::A) ga;\n$(legacy::Other) go;\n";
+    for (tag, policy) in [
+        ("c1_none", ""),
+        ("c1_stay_mb", "stay legacy::MB\n"),
+        ("c1_stay_a", "stay legacy::A\n"),
+        ("c1_stay_enc", "stay legacy::enc(legacy::MB)\n"),
+    ] {
+        let r = run(tag, &[("h.h", h), ("c.cpp", c)], &one("c.cpp"), policy);
+        let s = r.stays("legacy::MB");
+        assert_eq!(s, !policy.is_empty(), "{tag}: {}", r.summary());
+        assert!(r.stays("legacy::A") == s && r.stays("legacy::enc") == s, "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+    }
+}
+
+/// C1's class (a fact assumes a declaration's semantic owner and its lexical place are the
+/// same): a class first declared by a friend declaration, then redeclared by an
+/// elaborated type specifier inside another declaration's text (a friend function's
+/// return type, a template argument, a `typedef`, a member function's parameter, a friend
+/// function template's, a friend specialisation's, a base specifier), and friends in a
+/// local class and in an `extern "C"` block. None fails closed; `MB` keeps `A`'s side.
+#[test]
+fn render_c1_variants() {
+    let tail = "struct Other {};\n}\n";
+    let shapes: [(&str, String, &str); 14] = [
+        (
+            "c1v_ret",
+            "struct A { friend struct MB; friend struct MB *mk(A); };\n\
+             struct MB { int v = 5; };\nMB *mk(A) { static MB m; return &m; }\n"
+                .to_owned(),
+            "int r = mk($(legacy::A){})->v;\n$(legacy::MB) gm;\n",
+        ),
+        (
+            "c1v_targ",
+            "template <class T> struct Box { T *p = nullptr; };\n\
+             struct A { friend struct MB; $(Box|legacy::Box)<struct MB> b; };\nstruct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nbool r = $(legacy::A){}.b.p == nullptr;\n",
+        ),
+        (
+            "c1v_typedef",
+            "struct A { friend struct MB; typedef struct MB MBT; MBT *p = nullptr; };\n\
+             struct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nbool r = $(legacy::A){}.p == nullptr;\n",
+        ),
+        (
+            "c1v_member_param",
+            "struct A { friend struct MB; int f(struct MB *p); };\nstruct MB { int v = 5; };\n\
+             inline int A::f(MB *p) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = $(legacy::A){}.f(&gm);\n",
+        ),
+        (
+            "c1v_fn_template",
+            "struct A { friend struct MB; template <class T> friend int ft(struct MB *, T); };\n\
+             struct MB { int v = 5; };\ntemplate <class T> int ft(MB *p, T) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = ft(&gm, 1);\n",
+        ),
+        (
+            "c1v_friend_spec",
+            "template <class T> int fs(T *) { return 1; }\n\
+             struct A { friend struct MB; friend int $(fs|legacy::fs)<>(struct MB *); };\n\
+             struct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = $(legacy::fs)(&gm);\n",
+        ),
+        (
+            "c1v_base",
+            "template <class T> struct Box { T *p = nullptr; };\nstruct A { friend struct MB; };\n\
+             struct D : $(Box|legacy::Box)<struct MB> {};\nstruct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\n$(legacy::D) gd;\n",
+        ),
+        (
+            "c1v_hidden_def",
+            "struct A { friend struct MB; friend int hd(A, struct MB *p) { return p != nullptr; } };\n\
+             struct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = hd($(legacy::A){}, &gm);\n",
+        ),
+        (
+            "c1v_second_class",
+            "struct A { friend struct MB; };\nstruct Z { friend int zf(Z, struct MB *); };\n\
+             struct MB { int v = 5; };\nint zf(Z, MB *p) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = zf($(legacy::Z){}, &gm);\n",
+        ),
+        (
+            "c1v_ns_fn_param",
+            "struct A { friend struct MB; };\nint nf(struct MB *);\nstruct MB { int v = 5; };\n\
+             int nf(MB *p) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = $(legacy::nf)(&gm);\n",
+        ),
+        (
+            "c1v_value_second_class",
+            "struct A { friend struct MB; };\nstruct Z { friend int zv(Z, struct MB m); };\n\
+             struct MB { int v = 5; };\nint zv(Z, MB m) { return m.v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = zv($(legacy::Z){}, gm);\n",
+        ),
+        (
+            "c1v_value_ret",
+            "struct A { friend struct MB; friend struct MB mv(A); };\nstruct MB { int v = 5; };\n\
+             MB mv(A) { return {}; }\n"
+                .to_owned(),
+            "int r = mv($(legacy::A){}).v;\n$(legacy::MB) gm;\n",
+        ),
+        (
+            "c1v_local_class",
+            "inline int lf() { int lg(); struct L { friend int lg(); friend struct LM; }; return lg(); }\n\
+             int lg() { return 1; }\nstruct A {};\n"
+                .to_owned(),
+            "int r = $(legacy::lf)();\n",
+        ),
+        (
+            "c1v_extern_c",
+            "extern \"C\" { struct CA { friend int slip_c1v_cfa(CA *); }; }\n\
+             extern \"C\" int slip_c1v_cfa(CA *) { return 1; }\nstruct A {};\n"
+                .to_owned(),
+            "$(legacy::CA) gc;\nint r = slip_c1v_cfa(&gc);\n",
+        ),
+    ];
+    for (tag, body, uses) in &shapes {
+        let h = format!("namespace legacy {{\n{body}{tail}");
+        let c = format!("#include \"h.h\"\n$(legacy::A) ga;\n$(legacy::Other) go;\n{uses}");
+        for (sfx, policy) in [("none", ""), ("stay_a", "stay legacy::A\n")] {
+            let tag = format!("{tag}_{sfx}");
+            let r = run(&tag, &[("h.h", &h), ("c.cpp", &c)], &one("c.cpp"), policy);
+            assert_eq!(r.stays("legacy::A"), !policy.is_empty(), "{tag}: {}", r.summary());
+            if body.contains("struct MB") {
+                assert_eq!(r.stays("legacy::MB"), !policy.is_empty(), "{tag}: {}", r.summary());
+            }
+            assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+        }
+    }
+}
+
+/// C2: a hidden friend of a read-only class template (the review's reduction). The
+/// friend in the pattern is an entity of its own (WJ3), tied to `R`; `R` stays (S1), so
+/// the friend does (S7). It is read-only, so it needs no member span: its ownership
+/// entry says so. `fa` moves; an owned use finds the friend by ADL as before.
+#[test]
+fn render_c2_readonly_template_hidden_friend() {
+    let tmpl = "namespace legacy { template<class T> struct R { friend constexpr int get(const R&) { return 0; } }; }\n";
+    let r = run(
+        "c2_base",
+        &[
+            ("dep/e.h", tmpl),
+            ("a.cpp", "#include \"dep/e.h\"\nnamespace legacy { int fa() { return 0; } }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(!r.stays("legacy::fa") && r.stays("legacy::R"), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::get"), [StayReason::S1Dependency], "{}", r.summary());
+    let src = "#include \"dep/e.h\"\ntemplate <class T> constexpr int get(const T &) { return 2; }\n\
+             static_assert(get($(legacy::R)<int>{}) == 0);\n\
+             namespace legacy { int fa() { return get($(R|legacy::R)<int>{}); } }\nint u = $(legacy::fa)();\n";
+    let r = run("c2_adl", &[("dep/e.h", tmpl), ("a.cpp", src)], &one("a.cpp"), "");
+    assert!(!r.stays("legacy::fa"), "{}", r.summary());
+    // A block-scope declaration in a read-only function template: the tie of `bx` to
+    // `bf` (MF-H1) is a link; `bf` stays (S1), so `bx` does.
+    let block = "namespace legacy { template <class T> int bf() { extern int bx; return bx; } }\n";
+    let r = run(
+        "c2_block_scope_readonly",
+        &[
+            ("dep/e.h", block),
+            ("a.cpp", "#include \"dep/e.h\"\nnamespace legacy { int fa() { return 0; } }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(!r.stays("legacy::fa") && r.stays("legacy::bf"), "{}", r.summary());
+    // TU-local: the template in an unnamed namespace, read-only and owned (W3 lists the
+    // friend in `local` already).
+    let local = "namespace legacy { namespace { template<class T> struct UR { friend constexpr int uget(const UR&) { return 1; } }; } }\n";
+    let src = "#include \"dep/e.h\"\ntemplate <class T> constexpr int uget(const T &) { return 2; }\n\
+             static_assert(uget($(legacy::UR|=legacy::UR)<int>{}) == 1);\n\
+             namespace legacy { int fa() { return 0; } }\n";
+    let r = run("c2_local_readonly", &[("dep/e.h", local), ("a.cpp", src)], &one("a.cpp"), "");
+    assert!(!r.stays("legacy::fa"), "{}", r.summary());
+    let hdr = format!("{local}namespace legacy {{ struct Other {{}}; }}\n");
+    // The test's names are program-wide only: the side of `UR` is the literal the use
+    // is written with, which the image check proves.
+    for (tag, policy, ur) in [
+        ("c2_local_owned_none", "", "acme::UR"),
+        ("c2_local_owned_stay", "stay legacy::(anonymous namespace)::UR\n", "legacy::UR"),
+    ] {
+        let main = format!(
+            "#include \"h.h\"\ntemplate <class T> constexpr int uget(const T &) {{ return 2; }}\n\
+             static_assert(uget($(legacy::UR|={ur})<int>{{}}) == 1);\n$(legacy::Other) go;\n"
+        );
+        let r = run(tag, &[("h.h", &hdr), ("c.cpp", &main)], &one("c.cpp"), policy);
+        assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+    }
+}
+
+/// C2's class (a key from a template carries no entity information): hidden friends of a
+/// class template, a partial specialisation, a member class template and a nested class
+/// of a template; a friend function template, a friend class and a friend specialisation
+/// in a class template; and a friend declared in one header and defined in another. Each
+/// read-only (the class stays, `fa` moves) and owned (the class keeps its own side, its
+/// friend with it; a policy `stay` of the friend pins the class). A fallback template at
+/// file scope would win if ADL lost the friend.
+#[test]
+fn render_c2_variants() {
+    // (tag, declarations in `legacy`, the class, uses at file scope, the friend)
+    let shapes: [(&str, &str, &str, &str, &str); 8] = [
+        (
+            "c2v_template",
+            "template <class T> struct TR { friend constexpr int tget(const TR &) { return 1; } };\n",
+            "TR",
+            "template <class T> constexpr int tget(const T &) { return 2; }\n\
+             static_assert(tget($(legacy::TR)<int>{}) == 1);\n",
+            "tget",
+        ),
+        (
+            "c2v_partial",
+            "template <class T> struct P {};\n\
+             template <class T> struct P<T *> { friend constexpr int pget(const P &) { return 5; } };\n",
+            "P",
+            "template <class T> constexpr int pget(const T &) { return 2; }\n\
+             static_assert(pget($(legacy::P)<int *>{}) == 5);\n",
+            "pget",
+        ),
+        (
+            "c2v_member_template",
+            "struct M { template <class T> struct In { friend constexpr int mget(const In &) { return 6; } }; };\n",
+            "M",
+            "template <class T> constexpr int mget(const T &) { return 2; }\n\
+             static_assert(mget($(legacy::M)::In<int>{}) == 6);\n",
+            "mget",
+        ),
+        (
+            "c2v_nested",
+            "template <class T> struct N { struct In { friend constexpr int nget(const In &) { return 7; } }; };\n",
+            "N",
+            "template <class T> constexpr int nget(const T &) { return 2; }\n\
+             static_assert(nget($(legacy::N)<int>::In{}) == 7);\n",
+            "nget",
+        ),
+        (
+            "c2v_friend_fn_template",
+            "template <class T> struct FT {\n  template <class U> friend constexpr int fget(const FT &, U) { return 8; }\n};\n",
+            "FT",
+            "template <class T, class U> constexpr int fget(const T &, U) { return 2; }\n\
+             static_assert(fget($(legacy::FT)<int>{}, 1) == 8);\n",
+            "fget",
+        ),
+        (
+            "c2v_friend_class",
+            "template <class T> struct FC { friend struct FCF; private: int p = 9; };\n\
+             struct FCF { template <class T> static constexpr int get(FC<T> c) { return c.p; } };\n",
+            "FC",
+            "static_assert($(legacy::FCF)::get($(legacy::FC)<int>{}) == 9);\n",
+            "",
+        ),
+        (
+            "c2v_friend_spec",
+            "template <class U> constexpr int fsp(U u) { return u.p; }\n\
+             template <class T> struct FS { friend constexpr int $(fsp|legacy::fsp)<>(FS); private: int p = 10; };\n",
+            "FS",
+            "static_assert($(legacy::fsp)($(legacy::FS)<int>{}) == 10);\n",
+            "",
+        ),
+        (
+            "c2v_declared_then_defined",
+            "template <class T> struct H { friend int hd(const H &); };\n",
+            "H",
+            "",
+            "",
+        ),
+    ];
+    for (tag, decls, class, uses, friend) in shapes {
+        let class_q = format!("legacy::{class}");
+        // Read-only: the dependency's class stays, with every friend it writes.
+        let dep = format!("namespace legacy {{\n{decls}}}\n");
+        let mut files = vec![("dep/e.h".to_owned(), dep)];
+        let a = if tag == "c2v_declared_then_defined" {
+            // The friend declared in the dependency's template, defined in an owned
+            // header: the definition is the friend of `H<int>`, tied to `H` (WJ3).
+            files.push((
+                "d.h".to_owned(),
+                "#include \"dep/e.h\"\nnamespace legacy {\ninline int hd(const H<int> &) { return 3; }\n\
+                 struct Other {};\n}\n"
+                    .to_owned(),
+            ));
+            "#include \"d.h\"\nint r = hd($(legacy::H)<int>{});\n$(legacy::Other) go;\n\
+             namespace legacy { int fa() { return 0; } }\n"
+                .to_owned()
+        } else {
+            format!("#include \"dep/e.h\"\n{uses}namespace legacy {{ int fa() {{ return 0; }} }}\n")
+        };
+        files.push(("a.cpp".to_owned(), a));
+        let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let tag_ro = format!("{tag}_readonly");
+        let r = run(&tag_ro, &refs, &one("a.cpp"), "");
+        assert!(r.stays(&class_q) && !r.stays("legacy::fa"), "{tag_ro}: {}", r.summary());
+        if tag == "c2v_declared_then_defined" {
+            assert!(
+                r.stays("legacy::hd(const legacy::H<int> &)") && !r.stays("legacy::Other"),
+                "{tag_ro}: {}",
+                r.summary()
+            );
+        }
+
+        // Owned: the class and the friends it writes keep one side.
+        let (h, c) = if tag == "c2v_declared_then_defined" {
+            (
+                "namespace legacy {\ntemplate <class T> struct H { friend int hd(const H &); };\n}\n"
+                    .to_owned(),
+                "#include \"d.h\"\nint r = hd($(legacy::H)<int>{});\n".to_owned(),
+            )
+        } else {
+            (
+                format!("namespace legacy {{\n{decls}struct Other {{}};\n}}\n"),
+                format!("#include \"h.h\"\n{uses}$(legacy::Other) go;\n"),
+            )
+        };
+        let mut owned = vec![("h.h", h.as_str()), ("c.cpp", c.as_str())];
+        let d2 = "#include \"h.h\"\nnamespace legacy {\ninline int hd(const H<int> &) { return 3; }\n\
+                  struct Other {};\n}\n";
+        if tag == "c2v_declared_then_defined" {
+            owned.push(("d.h", d2));
+        }
+        let mut policies =
+            vec![("none", String::new()), ("stay_class", format!("stay {class_q}\n"))];
+        if !friend.is_empty() {
+            policies.push(("stay_friend", format!("stay legacy::{friend}\n")));
+        }
+        for (sfx, policy) in policies {
+            let owned_tag = format!("{tag}_owned_{sfx}");
+            let r = run(&owned_tag, &owned, &one("c.cpp"), &policy);
+            assert_eq!(r.stays(&class_q), !policy.is_empty(), "{owned_tag}: {}", r.summary());
+            if tag == "c2v_declared_then_defined" {
+                assert_eq!(
+                    r.stays("legacy::hd(const legacy::H<int> &)"),
+                    !policy.is_empty(),
+                    "{owned_tag}: {}",
+                    r.summary()
+                );
+            }
+            assert!(!r.stays("legacy::Other"), "{owned_tag}: {}", r.summary());
+        }
+    }
+}
+
+// ===================================================================================
 // SF1: the reviewer's D7 and D8 survivors as tests with clang checks.
 
 /// An explicit instantiation of a member written with a declaration by one macro
@@ -5325,6 +5688,38 @@ fn render_fr12_keyless_holder_rows() {
         &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
         stays(&["legacy::tcall"]),
     );
+    // SF-L2 (re-check l, mutant LM7): ordinary lookup (through a using-directive at file
+    // scope, which ties nothing) and ADL (through `mk`'s closure type, in `rf`'s
+    // namespace) both find `rf`: `RefLookup::Both`. The association row ties `mk` to `rf`
+    // (recorded at `rf`'s span), so `mk` stays. The `_dep` variant shows the tie is not
+    // redundant for the pinned callee: a dependency declares `acme::rf(F &)`, so `mk`
+    // moved would make `rf(acme::mk)` ambiguous.
+    let xb = "#pragma once\nnamespace legacy {\ninline auto mk = [] { return 0; };\nstruct K { int v; };\n}\n";
+    let rb = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
+    let cb =
+        "#include \"r.h\"\nusing namespace legacy;\nint caller() { return rf($(legacy::mk)); }\n";
+    let mb = "#include \"r.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let dep = "#pragma once\nnamespace acme {\ntemplate <class F> int rf(F &) { return 7; }\n}\n";
+    let cbd = format!("#include \"dep/acme.h\"\n{cb}");
+    let both = |pn: &str, d: &Done| {
+        let s = d.summary();
+        assert!(tied_at(d, "r.h", "legacy::rf", "legacy::mk"), "{pn}: mk not tied:\n{s}");
+        assert!(stays_either(d, "legacy::mk"), "{pn}: mk moves:\n{s}");
+    };
+    fr11_case(
+        "sfl2_both_closure",
+        &[("x.h", xb), ("r.h", &rb), ("c.cpp", cb), ("m.cpp", mb)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K],
+        both,
+    );
+    fr11_case(
+        "sfl2_both_closure_dep",
+        &[("x.h", xb), ("r.h", &rb), ("dep/acme.h", dep), ("c.cpp", &cbd), ("m.cpp", mb)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K],
+        both,
+    );
 }
 
 /// WK1 and WK2 fail closed when the declaration the tie needs is held by no unit: ADL
@@ -5400,5 +5795,331 @@ fn render_fr12_keyless_unheld_fails_closed() {
             let st = std::process::Command::new(dir.join(exe)).status().expect("run");
             assert!(st.success(), "{exe} exits {st}");
         }
+    }
+}
+
+// ===================================================================================
+// WP-175 follow-ups from re-check l (SF-L1, SF-L2, N-L3).
+
+/// Whether some observer records the unit displayed as `partner` as a member at the span
+/// of `rel`'s keyless unit named `unit` (its `unkeyed` entry): the WJ2 tie of `partner`
+/// to the keyless unit (`spec/migrate.md` §4.4: a keyed partner is recorded at each span
+/// of the keyless unit, whose root pin pins it; the fold joins the observers' rows).
+fn tied_at(r: &Done, rel: &str, unit: &str, partner: &str) -> bool {
+    let path = r.fx.path(rel);
+    let key = key_either(r, partner);
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != path {
+                continue;
+            }
+            let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+            for op in MembersFact::from_bytes(pl).unwrap().openings {
+                for u in op.unkeyed.iter().filter(|u| u.name.starts_with(unit)) {
+                    if op.members.iter().any(|m| (m.lo, m.hi) == (u.lo, u.hi) && m.key == key) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// x.h: the keyless `rf` (as `rf` writes it) and `K`; y.h: `unit` and `int g();`; d.cpp
+/// defines `g`; m.cpp
+/// checks that `use` is 3. Under `none`, `stay legacy::K` and `stay legacy::g`, both
+/// observer orders, each image compiled, linked and run; then `check`.
+fn rl_case(tag: &str, rf: &str, unit: &str, use_: &str, check: impl Fn(&str, &Done)) {
+    let x = format!("#pragma once\nnamespace legacy {{\n{rf}struct K {{ int v; }};\n}}\n");
+    let y = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{unit}int g();\n}}\n");
+    let d = "#include \"y.h\"\nnamespace legacy { int g() { return 0; } }\n";
+    let m = format!(
+        "#include \"y.h\"\nint main() {{ return ({use_}) == 3 && $(legacy::g)() == 0 && \
+         $(legacy::K){{}}.v == 0 ? 0 : 1; }}\n"
+    );
+    fr11_case(
+        tag,
+        &[("x.h", &x), ("y.h", &y), ("d.cpp", d), ("m.cpp", &m)],
+        &["d.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
+        check,
+    );
+}
+
+/// SF-L1 (re-check l, mutant LM1): a closure-owner chain of three and four links, a
+/// lambda in a default argument of a lambda's parameter, nested. The use of the keyless
+/// `rf` is held by the variable owning the outermost lambda: it is tied to `rf` (recorded
+/// at `rf`'s span) and stays, while `g` beside it moves unless pinned. A walk that stops
+/// after two links ties a closure, which records nothing: `f3` moved and its post image
+/// called an `rf` that `acme` does not declare.
+#[test]
+fn render_sfl1_closure_owner_chains() {
+    let f3 = "inline auto f3 = [](int a = [](int b = [](int c = rf(0)) { return c; }()) \
+              { return b; }()) { return a; };\n";
+    let f4 = "inline auto f4 = [](int a = [](int b = [](int c = [](int d = rf(0)) { return d; }()) \
+              { return c; }()) { return b; }()) { return a; };\n";
+    for (n, unit) in [("f3", f3), ("f4", f4)] {
+        let owner = format!("legacy::{n}");
+        rl_case(&format!("sfl1_{n}"), RF, unit, &format!("$({owner})()"), |pn, r| {
+            let s = r.summary();
+            assert!(tied_at(r, "x.h", "legacy::rf", &owner), "{pn}: {owner} not tied:\n{s}");
+            assert!(stays_either(r, &owner), "{pn}: {owner} moves:\n{s}");
+            assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{pn}: g held:\n{s}");
+        });
+    }
+}
+
+/// A keyless `rf` that is `constexpr`, for uses a constant expression evaluates.
+const RFC: &str =
+    "template <class T> requires ([] { return true; }()) constexpr int rf(T) { return 3; }\n";
+
+/// N-L3 (re-check l): a lambda in a requires-expression whose body is at namespace scope:
+/// a concept's (`requires { [] {...}; }`, the nested requirement that calls it, and a
+/// requires-expression nested in a nested requirement) and a function template's
+/// requires-clause. The walk looks past the `RequiresExprBody` to the concept or
+/// template owning the lambda. Before, it stopped at the body, which has no key, and the
+/// extract failed closed. A keyed concept is tied to the keyless `rf` (recorded at
+/// `rf`'s span) and stays, and `g` beside it moves unless pinned (a use attributed to the
+/// opening's text instead would pin `y.h`'s root). The function template is keyless
+/// itself (a lambda in its requires-clause, so its use is not marked): `y.h` stays
+/// whole. The plain form `requires (T t) { rf(t); }` is unchanged.
+#[test]
+fn render_nl3_requires_expression_lambda() {
+    let cases = [
+        (
+            "concept_lambda",
+            RF,
+            "template <class T> concept Cn = requires { [] { return rf(T{}); }; };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+        (
+            "concept_lambda_call",
+            RFC,
+            "template <class T> concept Cn = requires { requires [] { return rf(T{}) == 3; }(); };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+        (
+            "concept_nested",
+            RF,
+            "template <class T> concept Cn = requires { requires requires { [] { return rf(T{}); }; }; };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+        (
+            // SF-F1 (review of the follow-ups, mutants R2, R3): a requires-expression in
+            // a lambda in a requires-expression (the walk past the outer body is longer)
+            "nested_in_lambda",
+            RFC,
+            "template <class T> concept C1 = requires { requires [] { return requires { requires [] \
+             { return rf(T{}) == 3; }(); }; }(); };\n",
+            "($(legacy::C1)<int> ? 3 : 0)",
+            Some("legacy::C1"),
+        ),
+        (
+            // SF-F1 (R2): a lambda in a default argument of a lambda in a
+            // requires-expression: the step is taken again after the owner hop
+            "lambda_default_in_req",
+            RFC,
+            "template <class T> concept C2 = requires { requires [](int a = [] { return rf(T{}); }()) \
+             { return a == 3; }(); };\n",
+            "($(legacy::C2)<int> ? 3 : 0)",
+            Some("legacy::C2"),
+        ),
+        (
+            "fn_requires_clause",
+            RF,
+            "template <class T> requires requires { [] { return rf(T{}); }; } int ft(T) { return 3; }\n",
+            "legacy::ft(0)",
+            None,
+        ),
+        (
+            "concept_plain",
+            RF,
+            "template <class T> concept Cn = requires (T t) { rf(t); };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+    ];
+    for (t, rf, unit, use_, owner) in cases {
+        rl_case(&format!("nl3_{t}"), rf, unit, use_, |pn, r| {
+            let s = r.summary();
+            let Some(owner) = owner else {
+                assert!(all_stay(r, "y.h"), "{t} {pn}: y.h does not stay whole:\n{s}");
+                return;
+            };
+            assert!(tied_at(r, "x.h", "legacy::rf", owner), "{t} {pn}: {owner} not tied:\n{s}");
+            assert!(stays_either(r, owner), "{t} {pn}: {owner} moves:\n{s}");
+            assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{t} {pn}: g held:\n{s}");
+        });
+    }
+    // The same step in `block_scope_ties` (MF-H1): a function declared at block scope in
+    // a lambda in a concept's requires-expression is recorded at the concept's span (its
+    // writer) and the two are on one side under every policy. Before, the writer was
+    // the body, which has no key, and the extract failed closed. SF-F1 (review of the
+    // follow-ups, mutants R3, R4): the lambda in a default argument of a lambda in the
+    // requires-expression (the step after the owner hop), and a requires-expression in
+    // a lambda in a requires-expression (a longer walk).
+    let bss = [
+        ("direct", "[] { int bx(); return bx(); };"),
+        ("dfl", "requires [](int a = [] { int bx(); return 0; }()) { return a == 0; }();"),
+        (
+            "nested",
+            "requires [] { return requires { requires [] { int bx(); return true; }(); }; }();",
+        ),
+    ];
+    for (t, req) in bss {
+        let xb = format!(
+            "#pragma once\nnamespace legacy {{\ntemplate <class T> concept Cb = requires {{ {req} }};\n\
+             struct K {{ int v; }};\n}}\n"
+        );
+        let mb = "#include \"x.h\"\nint main() { return $(legacy::Cb)<int> && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+        fr11_case(
+            &format!("nl3_block_scope_{t}"),
+            &[("x.h", &xb), ("m.cpp", mb)],
+            &["m.cpp"],
+            &[("none", ""), P_K, ("stay_cb", "stay legacy::Cb\n")],
+            |pn, r| {
+                let s = r.summary();
+                assert!(
+                    recorded_with(r, "x.h", "legacy::Cb", "legacy::bx"),
+                    "{t} {pn}: no tie:\n{s}"
+                );
+                let cb = stays_either(r, "legacy::Cb");
+                assert_eq!(cb, stays_either(r, "legacy::bx"), "{t} {pn}: Cb and bx split:\n{s}");
+                // `bx` is declared only (S2): it stays, and holds `Cb` through the tie.
+                assert!(cb, "{t} {pn}: Cb moves:\n{s}");
+            },
+        );
+    }
+}
+
+/// Whether some observer records the unit displayed as `entity` as a member at a span of
+/// `rel` where the unit displayed as `writer` is a member: MF-H1's tie of a block-scope
+/// declaration to the unit whose text writes it (`spec/migrate.md` §2.2, kind 3).
+fn recorded_with(r: &Done, rel: &str, writer: &str, entity: &str) -> bool {
+    let path = r.fx.path(rel);
+    let (wk, ek) = (key_either(r, writer), key_either(r, entity));
+    r.fx.extracted.iter().any(|obs| {
+        obs.blobs.values().any(|(blob, _)| {
+            blob.file == path
+                && blob.row(FACT_KIND_MEMBERS).is_some_and(|pl| {
+                    MembersFact::from_bytes(pl).unwrap().openings.iter().any(|op| {
+                        op.members.iter().any(|w| {
+                            w.key == wk
+                                && op
+                                    .members
+                                    .iter()
+                                    .any(|e| e.key == ek && (e.lo, e.hi) == (w.lo, w.hi))
+                        })
+                    })
+                })
+        })
+    })
+}
+
+/// The owners of a closure in other declaration parts (the follow-ups' variants of
+/// N-L3, each under `none`, `stay legacy::K` and `stay legacy::g`, both orders): a
+/// default template argument, a `noexcept` specifier, a `decltype` in a trailing return
+/// type, a class template's default member initializer, a variable template's
+/// initializer, an `explicit` specifier, and a requires-expression (body at namespace
+/// scope) in a default template argument, a `noexcept` specifier and a variable
+/// template's initializer. Each owner is keyed: it is tied to the keyless `rf` and
+/// stays, and `g` beside it moves unless pinned. Then the shapes whose `y.h` stays
+/// whole: a keyless owner (a deduction guide whose requires-clause holds a lambda,
+/// directly or in a requires-expression, and a class template likewise; WJ1 ties the
+/// guide's primary), and a `static_assert` (its text is the opening's, attributed by
+/// position, N-L2), directly or through a requires-expression.
+#[test]
+fn render_nl3_owner_variants() {
+    let tied = [
+        (
+            "dta",
+            "template <class T, int N = [] { return rf(0); }()> int dta(T) { return N; }\n",
+            "$(legacy::dta)(0)",
+            "legacy::dta",
+        ),
+        (
+            "noexcept",
+            "inline int ne() noexcept([] { return rf(0) == 3; }()) { return 3; }\n",
+            "$(legacy::ne)()",
+            "legacy::ne",
+        ),
+        (
+            "trailing_decltype",
+            "inline auto dt() -> decltype([] { return rf(0); }()) { return 3; }\n",
+            "$(legacy::dt)()",
+            "legacy::dt",
+        ),
+        (
+            "ct_nsdmi",
+            "template <class T> struct Ns { int v = [] { return rf(T{}); }(); };\n",
+            "$(legacy::Ns)<int>{}.v",
+            "legacy::Ns",
+        ),
+        (
+            "var_template",
+            "template <class T> inline int vt = [] { return rf(T{}); }();\n",
+            "$(legacy::vt)<int>",
+            "legacy::vt",
+        ),
+        (
+            "explicit",
+            "struct Ex { explicit([] { return rf(0) == 0; }()) Ex(int) {} int v = 3; };\n",
+            "$(legacy::Ex)(0).v",
+            "legacy::Ex",
+        ),
+        (
+            "dta_reqexpr",
+            "template <class T, bool B = requires { [] { return rf(T{}); }; }> int db(T) { return B ? 3 : 0; }\n",
+            "$(legacy::db)(0)",
+            "legacy::db",
+        ),
+        (
+            "noexcept_reqexpr",
+            "template <class T> int nr(T) noexcept(requires { [] { return rf(T{}); }; }) { return 3; }\n",
+            "$(legacy::nr)(0)",
+            "legacy::nr",
+        ),
+        (
+            "var_reqexpr",
+            "template <class T> inline bool vr = requires { [] { return rf(T{}); }; };\n",
+            "($(legacy::vr)<int> ? 3 : 0)",
+            "legacy::vr",
+        ),
+    ];
+    for (t, unit, use_, owner) in tied {
+        rl_case(&format!("nl3v_{t}"), RFC, unit, use_, |pn, r| {
+            let s = r.summary();
+            assert!(tied_at(r, "x.h", "legacy::rf", owner), "{t} {pn}: {owner} not tied:\n{s}");
+            assert!(stays_either(r, owner), "{t} {pn}: {owner} moves:\n{s}");
+            assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{t} {pn}: g held:\n{s}");
+        });
+    }
+    let whole = [
+        (
+            "dguide_reqexpr",
+            "template <class T> struct Dg { Dg(T) {} int v = 3; };\ntemplate <class T> requires requires { [] { return rf(T{}); }; } Dg(T) -> Dg<T>;\n",
+            "$(legacy::Dg){0}.v",
+        ),
+        (
+            "dguide_clause",
+            "template <class T> struct Dg { Dg(T) {} int v = 3; };\ntemplate <class T> requires ([] { return rf(T{}) == 3; }()) Dg(T) -> Dg<T>;\n",
+            "$(legacy::Dg){0}.v",
+        ),
+        (
+            "ct_reqexpr",
+            "template <class T> requires requires { [] { return rf(T{}); }; } struct Cr { int v = 3; };\n",
+            "legacy::Cr<int>{}.v",
+        ),
+        ("static_assert", "static_assert([] { return rf(0) == 3; }());\n", "3"),
+        ("sa_reqexpr", "static_assert(requires { [] { return rf(0); }; });\n", "3"),
+    ];
+    for (t, unit, use_) in whole {
+        rl_case(&format!("nl3v_{t}"), RFC, unit, use_, |pn, r| {
+            assert!(all_stay(r, "y.h"), "{t} {pn}: y.h does not stay whole:\n{}", r.summary());
+        });
     }
 }
