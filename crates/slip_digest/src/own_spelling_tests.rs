@@ -1131,8 +1131,9 @@ fn friend_head_type_constraint_profile_and_walk_agree() {
                 w.in_key += 1;
                 crate::expr_dep::profile_expr(w, &mut Stream::new(), e);
                 w.in_key -= 1;
-                let mut raised: Vec<ExprId> = RAISED
-                    .with(|r| r.borrow().iter().filter(|(_, n)| *n == 1).map(|(e, _)| *e).collect());
+                let mut raised: Vec<ExprId> = RAISED.with(|r| {
+                    r.borrow().iter().filter(|(_, n)| *n == 1).map(|(e, _)| *e).collect()
+                });
                 DIRECT.with(|d| d.borrow_mut().clear());
                 let saved = w.take_unit();
                 super::expr(w, &mut Stream::new(), e, super::Ctx::Known(false));
