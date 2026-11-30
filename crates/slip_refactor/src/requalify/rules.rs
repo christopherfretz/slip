@@ -209,9 +209,9 @@ fn eval_qualified<L: BasisPartLoader>(
     let text = build_r3_spelling(
         ctx,
         capture,
+        directives,
         aliases,
         qual,
-        ent,
         cinfo,
         &expected_path,
         &unqual_name,
@@ -549,15 +549,16 @@ fn qual_matches_post_image<L: BasisPartLoader>(
             let ctx_post = canonical_visible_names(&cinfo.post_ns);
             if parent_pre.is_empty() {
                 resolved_candidates.push(vec![q0_name.clone()]);
-            } else if ctx_pre.starts_with(&parent_pre) && ctx_post.len() >= parent_pre.len() {
-                // Unqualified lookup in `cinfo` searches `ctx_post` at the same enclosing depth.
-                let mut p = ctx_post[..parent_pre.len()].to_vec();
-                p.push(q0_name.clone());
-                resolved_candidates.push(p);
             } else {
-                // `q0` was found via an inline namespace or enclosing scope not matching depth directly.
-                let _ = q0_id;
-                return Ok(false);
+                let parent_post = apply_rule_to_visible(ctx, &parent_pre, cinfo.moves);
+                if ctx_pre.starts_with(&parent_pre) && ctx_post.starts_with(&parent_post) {
+                    let mut p = parent_post;
+                    p.push(q0_name.clone());
+                    resolved_candidates.push(p);
+                } else {
+                    let _ = q0_id;
+                    return Ok(false);
+                }
             }
         }
     } else {
@@ -621,9 +622,9 @@ fn written_using_directive<L: BasisPartLoader>(
 fn build_r3_spelling<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     capture: &mut dyn CaptureSource,
+    directives: &mut dyn DirectiveSource,
     aliases: &mut dyn AliasSource,
     qual: &NsQualChain,
-    ent: &EntityInfo,
     cinfo: &CtxInfo,
     expected_path: &[Vec<u8>],
     unqual_name: &[u8],
@@ -637,46 +638,51 @@ fn build_r3_spelling<L: BasisPartLoader>(
         && let Some(alias_name) = ctx.ns_entry_name(&ctx.ast().written_refs, q0)
         && let Some(alias_target) = resolve_alias_post_target(ctx, aliases, q0_ent)?
         && expected_path.starts_with(&alias_target)
-        && alias_reachable_from_ctx(ctx, q0_ent, None, &mut super::UntouchedDirectives, cinfo)?
     {
-        let alias_free = match file_path {
-            Some(fp) => capture.capture_status(fp, &alias_name)? == CaptureStatus::Free,
-            None => true,
-        };
-        if alias_free {
-            let mut rel = Vec::with_capacity(1 + expected_path.len() - alias_target.len());
-            rel.push(alias_name);
-            rel.extend_from_slice(&expected_path[alias_target.len()..]);
-            return Ok(format_qualified(false, &rel, unqual_name));
+        let q0_udir = written_using_directive(ctx, ctx.ast().written_refs.using_directive(q0));
+        if alias_reachable_from_ctx(ctx, q0_ent, q0_udir, directives, cinfo)? {
+            let alias_free = match file_path {
+                Some(fp) => capture.capture_status(fp, &alias_name)? == CaptureStatus::Free,
+                None => true,
+            };
+            if alias_free {
+                let mut rel = Vec::with_capacity(1 + expected_path.len() - alias_target.len());
+                rel.push(alias_name);
+                rel.extend_from_slice(&expected_path[alias_target.len()..]);
+                return Ok(format_qualified(false, &rel, unqual_name));
+            }
         }
     }
 
     // 2. Check R3's leading-component drop rule (MF9): drop as many leading
     // components as `W` had dropped ONLY where the remaining first identifier
     // is not captured and names the same namespace post-image.
-    let written_inline = ctx.written_inline_ns(qual);
-    let pre_full = visible_names(&ent.pre_ns, Some(&written_inline));
-    let dropped = if qual.global || qual.components.is_empty() {
-        0
-    } else {
-        pre_full.len().saturating_sub(qual.components.len())
-    };
-    if dropped > 0 && dropped < expected_path.len() {
-        let ctx_post = canonical_visible_names(&cinfo.post_ns);
-        let prefix = &expected_path[..dropped];
-        let rem = &expected_path[dropped..];
-        if ctx_post.starts_with(prefix) {
-            let rem_free = match file_path {
-                Some(fp) => {
-                    matches!(
-                        capture.capture_status(fp, &rem[0])?,
-                        CaptureStatus::Free | CaptureStatus::MergeOnly
-                    )
+    if !qual.global
+        && let Some(&q0) = qual.components.first()
+        && let Some(q0_ent) = ctx.ast().written_refs.get(q0).entity
+        && ctx.ast().decls.get(q0_ent).kind() == DeclKind::Namespace
+        && written_using_directive(ctx, ctx.ast().written_refs.using_directive(q0)).is_none()
+    {
+        let parent_pre = parent_namespace_visible(ctx, q0_ent);
+        if !parent_pre.is_empty() {
+            let parent_post = apply_rule_to_visible(ctx, &parent_pre, cinfo.moves);
+            let dropped_post = parent_post.len();
+            if dropped_post > 0 && dropped_post < expected_path.len() {
+                let ctx_post = canonical_visible_names(&cinfo.post_ns);
+                let prefix = &expected_path[..dropped_post];
+                let rem = &expected_path[dropped_post..];
+                if ctx_post.starts_with(prefix) && prefix == parent_post.as_slice() {
+                    let rem_free = match file_path {
+                        Some(fp) => matches!(
+                            capture.capture_status(fp, &rem[0])?,
+                            CaptureStatus::Free | CaptureStatus::MergeOnly
+                        ),
+                        None => true,
+                    };
+                    if rem_free {
+                        return Ok(format_qualified(false, rem, unqual_name));
+                    }
                 }
-                None => true,
-            };
-            if rem_free {
-                return Ok(format_qualified(false, rem, unqual_name));
             }
         }
     }
@@ -684,6 +690,20 @@ fn build_r3_spelling<L: BasisPartLoader>(
     // 3. Otherwise write in full from the root, keeping a written leading `::`
     // and applying R10 when the root component is shadowed/captured.
     build_from_root_spelling(capture, expected_path, qual.global, unqual_name, file_path)
+}
+
+fn apply_rule_to_visible<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    path: &[Vec<u8>],
+    moves: bool,
+) -> Vec<Vec<u8>> {
+    if moves && path.starts_with(&ctx.rule.from) {
+        let mut out = ctx.rule.to.clone();
+        out.extend_from_slice(&path[ctx.rule.from.len()..]);
+        out
+    } else {
+        path.to_vec()
+    }
 }
 
 /// Builds a full-from-root spelling under R3/R4 + R10.

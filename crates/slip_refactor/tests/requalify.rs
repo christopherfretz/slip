@@ -1,21 +1,59 @@
 //! WP-195 (M4-R1a): requalification rule engine — ordinary lookup (R1–R4, R7,
-//! R8, R12, `keep` votes, dependent interim R9) and end-to-end case driver
-//! verification (`docs/wp/WP-195.md`, `docs/design/09-namespace-migration.md`
-//! §6, §8, §9.1–§9.2, §11.2–§11.3, §17.4).
+//! R8, R12, `keep` votes, dependent interim R9), trusted-base `spelled(K, text)`
+//! verification, clause-by-clause unit tests, adversarial variant probes, and
+//! the 300,000-reference cost-guide benchmark (`docs/wp/WP-195.md`,
+//! `docs/design/09-namespace-migration.md` §6, §8, §9.1–§9.2, §11.2–§11.3,
+//! §17.4).
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::Command;
+use std::time::Instant;
 
-use common::migrate_driver::{CaseResult, cases_for_package, migrate_fixtures_dir, run_case};
+use common::migrate_driver::{
+    CaseResult, TestEmptyCapture, cases_for_package, migrate_fixtures_dir, run_case,
+    run_inline_case,
+};
+use slip_apply::Files as ApplyFiles;
+use slip_digest::query::Keys;
+use slip_digest::spelling::{Obligation, Spelling, check_spellings};
+use slip_digest::{ReadOnly, ReadOnlyFiles};
+use slip_kiln::ParseOptions;
+use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::source::FileId;
+use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
+use slip_kiln::written;
+use slip_model::edits::Piece;
 use slip_model::editset::SetState;
+use slip_model::hash::content_digest;
+use slip_model::keys::RuleTable;
+use slip_model::migrate::{
+    BasisLookup, BasisPartLoader, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, PinsPart,
+    Policy, ResidentsPart, StayEntry, StayReason, StaySetPart, consult_stay_key,
+};
+use slip_model::transform::Ownership;
+use slip_model::{Digest, Phase};
+use slip_reduce::Shards;
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold, observers_to_remap};
+use slip_refactor::relocate::{BlobSink, MigrateClaimBuilder, extract_facts, publish_facts};
+use slip_refactor::requalify::{
+    AliasSource, CaptureSource, CaptureStatus, Decision, DirectiveDecision, DirectiveSource,
+    RequalifyEngine, ResolvedRefInput, UntouchedAliases, UntouchedDirectives, plan_requalify,
+};
 
 /// Cases assigned to `M4-R1a` in `INDEX.md` whose post-image ALSO requires
 /// M4-M1b (WP-194) stayer wraps (`} namespace legacy { ... } namespace acme {`).
-const WAITING_FOR_WRAPS: &[&str] =
-    &["shape-s06-partial-spec", "hazard-07-dep-template-specialisation"];
+const WAITING_FOR_WRAPS: &[&str] = &[
+    "shape-s06-partial-spec",
+    "hazard-07-dep-template-specialisation",
+];
+
+fn rule() -> MigrateRule {
+    MigrateRule::parse("legacy", "acme").unwrap()
+}
 
 fn assert_clang_compiles_post(res: &CaseResult, std: &str) {
     let pairs: Vec<(&str, &[u8])> =
@@ -23,12 +61,19 @@ fn assert_clang_compiles_post(res: &CaseResult, std: &str) {
     let tree = Tree::new(&common::work_root(), &format!("clang-{}", res.case), &pairs)
         .expect("create clang check tree");
     let root = tree.root();
-    let mut tus: Vec<&String> =
-        res.actual_post.keys().filter(|k| k.ends_with(".cpp") && !k.starts_with("dep/")).collect();
+    let mut tus: Vec<&String> = res
+        .actual_post
+        .keys()
+        .filter(|k| k.ends_with(".cpp") && !k.starts_with("dep/"))
+        .collect();
     tus.sort();
     for tu in tus {
         let mut cmd = Command::new("clang++-19");
-        cmd.arg(format!("-std={std}")).arg("-fsyntax-only").arg("-I").arg(root).arg(root.join(tu));
+        cmd.arg(format!("-std={std}"))
+            .arg("-fsyntax-only")
+            .arg("-I")
+            .arg(root)
+            .arg(root.join(tu));
         if res.actual_post.keys().any(|k| k.starts_with("dep/")) {
             cmd.arg("-I").arg(root.join("dep"));
         }
@@ -41,6 +86,179 @@ fn assert_clang_compiles_post(res: &CaseResult, std: &str) {
         );
     }
 }
+
+struct PostMemFiles(BTreeMap<Vec<u8>, Vec<u8>>);
+
+impl ApplyFiles for PostMemFiles {
+    fn read(&self, path: &[u8]) -> std::io::Result<Vec<u8>> {
+        self.0.get(path).cloned().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("missing {}", String::from_utf8_lossy(path)),
+            )
+        })
+    }
+    fn identity(&self, _path: &[u8]) -> std::io::Result<Option<(u64, u64)>> {
+        Ok(None)
+    }
+}
+
+/// Verifies every `Piece::Spelled { key, text }` landing of `res` against the
+/// post-image using the trusted base (`slip_digest::check_spellings`, `spec/verify.md` §10).
+fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &MigrateRule) {
+    let Some(edit_set) = &res.edit_set else { return };
+    if edit_set.state != SetState::Accepted {
+        return;
+    }
+    let has_spelled = edit_set
+        .edits
+        .iter()
+        .any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Spelled { .. })));
+    if !has_spelled {
+        return;
+    }
+
+    // Reconstruct the overlay's spelled landings on a fresh post-image tree.
+    let pairs: Vec<(&str, &[u8])> =
+        res.actual_post.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let post_tree = Tree::new(&common::work_root(), &format!("spelled-{}", res.case), &pairs)
+        .expect("create post tree");
+    let post_root = post_tree.root().to_string_lossy().into_owned();
+
+    // Build pre-image map aligned with `edit_set.files` so `slip_apply::build` computes exact landings.
+    let mut pre_by_abs = BTreeMap::new();
+    let mut orig_root_prefix = String::new();
+    for f in &edit_set.files {
+        let p = std::str::from_utf8(&f.path).unwrap();
+        if let Some(rel) = res.actual_post.keys().find(|rel| p.ends_with(&format!("/{rel}"))) {
+            orig_root_prefix = p[..p.len() - rel.len()].to_owned();
+            break;
+        }
+    }
+    if orig_root_prefix.is_empty() {
+        return;
+    }
+    // Load pre-image bytes for each file in `edit_set.files` from `res.expected_post`? No,
+    // use the actual pre-image from fixture dir if available, else skip landing check.
+    let case_pre_dir = migrate_fixtures_dir().join(&res.case).join("pre");
+    if !case_pre_dir.is_dir() {
+        return;
+    }
+    for f in &edit_set.files {
+        let p = std::str::from_utf8(&f.path).unwrap();
+        let Some(rel) = p.strip_prefix(&orig_root_prefix) else { continue };
+        let pre_bytes = std::fs::read(case_pre_dir.join(rel)).unwrap();
+        pre_by_abs.insert(f.path.clone(), pre_bytes);
+    }
+    let edit_set_id = slip_model::formats::content_id(&edit_set.to_bytes()).unwrap();
+    let built = slip_apply::build(edit_set, edit_set_id, &PostMemFiles(pre_by_abs)).unwrap();
+
+    // Map obligations from original temp root to `post_root`.
+    let mut obligations: Vec<Obligation> = Vec::new();
+    for s in &built.overlay.spellings {
+        let f = &built.overlay.files[usize::try_from(s.file).unwrap()];
+        let p = std::str::from_utf8(&f.path).unwrap();
+        let Some(rel) = p.strip_prefix(&orig_root_prefix) else { continue };
+        let mapped_path = format!("{post_root}/{rel}").into_bytes();
+        obligations.push(Obligation {
+            file: mapped_path,
+            lo: u32::try_from(s.lo).unwrap(),
+            hi: u32::try_from(s.hi).unwrap(),
+            key: s.key,
+        });
+    }
+    if obligations.is_empty() {
+        return;
+    }
+
+    let has_dep = res.actual_post.keys().any(|k| k.starts_with("dep/"));
+    let ownership = Ownership {
+        owned: vec![post_root.as_bytes().to_vec()],
+        readonly: if has_dep { vec![format!("{post_root}/dep").into_bytes()] } else { Vec::new() },
+        rebuilt: Vec::new(),
+    };
+    let mut extra = vec![format!("-I{post_root}")];
+    if has_dep {
+        extra.push(format!("-I{post_root}/dep"));
+    }
+    let extra_refs: Vec<&str> = extra.iter().map(String::as_str).collect();
+    // `slip_digest::check_spellings` maps POST-image keys back to PRE-image
+    // keys (`spec/verify.md` §2.1, §10.2), so its rule is `to -> from`.
+    let verify_rule = MigrateRule { from: rule_val.to.clone(), to: rule_val.from.clone() };
+    let rules = RuleTable::new(vec![verify_rule.to_key_rule()]).unwrap();
+
+    let mut held = vec![false; obligations.len()];
+    let mut tus: Vec<&String> = res
+        .actual_post
+        .keys()
+        .filter(|k| k.ends_with(".cpp") && !k.starts_with("dep/"))
+        .collect();
+    tus.sort();
+    for tu in tus {
+        let obs = post_tree.observer(tu, std, &extra_refs);
+        let rules_c = rules.clone();
+        let own_c = ownership.clone();
+        let obs_list = obligations.clone();
+        let case_name = res.case.clone();
+        let res_vec = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let mut opts = ParseOptions::default();
+                opts.pp_record = true;
+                opts.written = true;
+                let (_, r) = slip_kiln::parse_observer_with(&obs, Phase::Verify, 0, opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    let ro = ReadOnlyFiles::new(Some(&own_c), unit.sm(), &sp);
+                    let input = slip_digest::Input {
+                        ast: unit.ast(),
+                        sm: unit.sm(),
+                        subject_path: &sp,
+                        inclusions: unit.inclusions(),
+                    };
+                    check_spellings(
+                        unit,
+                        &input,
+                        &rules_c,
+                        ReadOnly::files(&ro),
+                        &[],
+                        &[],
+                        &obs_list,
+                    )
+                })
+                .unwrap();
+                r.unwrap()
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        for (i, sp) in res_vec.into_iter().enumerate() {
+            match sp {
+                Spelling::Holds => held[i] = true,
+                Spelling::NotSeen => {}
+                Spelling::Fails { found, found_name } => {
+                    panic!(
+                        "{case_name}: spelled obligation #{i} FAILED in {tu}: \
+                         expected key {}, got {found:?} ({found_name})",
+                        obligations[i].key
+                    );
+                }
+            }
+        }
+    }
+    for (i, &ok) in held.iter().enumerate() {
+        assert!(
+            ok,
+            "{}: spelled obligation #{i} ({}..{} in {}) was NotSeen across all observers",
+            res.case,
+            obligations[i].lo,
+            obligations[i].hi,
+            String::from_utf8_lossy(&obligations[i].file)
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 1. All INDEX.md M4-R1a and M4-M1a cases (with clang++-19 + check_spellings)
 
 #[test]
 fn m4_r1a_all_index_cases() {
@@ -55,9 +273,6 @@ fn m4_r1a_all_index_cases() {
     for case in &cases {
         let res = run_case(&dir.join(case)).unwrap();
         if waiting.contains(case.as_str()) {
-            // Must NOT fail fold, must be Accepted, and every diff line must be
-            // strictly the missing M4-M1b wrap braces (all requalification edits
-            // in `actual_post` must already match `expected_post`!).
             let set = res.edit_set.as_ref().expect("edit_set present");
             if set.state != SetState::Accepted || !res.rendered_refusals.is_empty() {
                 failures.push(format!("{case} [waiting M4-M1b]: {}", res.summary()));
@@ -99,6 +314,7 @@ fn m4_r1a_all_index_cases() {
         } else if res.expected_state == "verified" {
             let std = if case.contains("cxx17") { "c++17" } else { "c++20" };
             assert_clang_compiles_post(&res, std);
+            assert_spelled_obligations_hold(&res, std, &rule());
         }
     }
     assert!(
@@ -135,6 +351,7 @@ fn m4_m1a_all_index_cases_now_pass_end_to_end() {
             failures.push(msg);
         } else if res.expected_state == "verified" {
             assert_clang_compiles_post(&res, "c++20");
+            assert_spelled_obligations_hold(&res, "c++20", &rule());
         }
     }
     assert!(
@@ -143,5 +360,1346 @@ fn m4_m1a_all_index_cases_now_pass_end_to_end() {
         failures.len(),
         cases.len(),
         failures.join("\n\n")
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 2. Direct Engine Unit Tests & Test Doubles for Capture, Directives, Aliases
+
+#[derive(Default)]
+struct MapCapture {
+    /// `(ident -> CaptureStatus)` applied to every file.
+    status: HashMap<Vec<u8>, CaptureStatus>,
+    /// Root identifiers shadowed under R10.
+    shadowed: BTreeSet<Vec<u8>>,
+    /// If `true`, every identifier not explicitly in `status` is `Captured`.
+    default_captured: bool,
+    /// Number of `capture_status` queries made.
+    queries: u64,
+}
+
+impl CaptureSource for MapCapture {
+    fn capture_status(&mut self, _file: &[u8], ident: &[u8]) -> Result<CaptureStatus, String> {
+        self.queries += 1;
+        if let Some(&s) = self.status.get(ident) {
+            return Ok(s);
+        }
+        Ok(if self.default_captured { CaptureStatus::Captured } else { CaptureStatus::Free })
+    }
+    fn root_shadowed(&mut self, _file: &[u8], root_ident: &[u8]) -> Result<bool, String> {
+        Ok(self.shadowed.contains(root_ident))
+    }
+}
+
+struct FixedDirectives(DirectiveDecision);
+impl DirectiveSource for FixedDirectives {
+    fn directive_decision(&mut self, _udir_decl: DeclId) -> Result<DirectiveDecision, String> {
+        Ok(self.0.clone())
+    }
+}
+
+struct FixedAliases(Option<Vec<Vec<u8>>>);
+impl AliasSource for FixedAliases {
+    fn alias_post_target(&mut self, _alias_decl: DeclId) -> Result<Option<Vec<Vec<u8>>>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+#[derive(Default)]
+struct TestStore(BTreeMap<Digest, Vec<u8>>);
+
+impl BlobSink for TestStore {
+    fn has_blob(&self, id: &Digest) -> Result<bool, String> {
+        Ok(self.0.contains_key(id))
+    }
+    fn put_blob(&mut self, id: &Digest, bytes: &[u8]) -> Result<(), String> {
+        self.0.insert(*id, bytes.to_vec());
+        Ok(())
+    }
+}
+impl BlobStore for TestStore {
+    fn get(&self, id: &Digest) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.get(id).cloned())
+    }
+}
+impl BasisPartLoader for TestStore {
+    fn load_part(&self, digest: &Digest) -> Result<Vec<u8>, String> {
+        self.0.get(digest).cloned().ok_or_else(|| format!("missing part {digest}"))
+    }
+}
+struct TestFiles(BTreeMap<Vec<u8>, Vec<u8>>);
+impl FileSource for TestFiles {
+    fn read_file(&self, path: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.get(path).cloned())
+    }
+}
+struct TestShards(Vec<(Digest, Vec<u8>)>);
+impl Shards for TestShards {
+    fn open(&self, i: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.0[i].1.clone()))
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn observer(&self, i: usize) -> Digest {
+        self.0[i].0
+    }
+}
+
+/// Helper: folds `files` with `policy_text`, then runs `plan_requalify` on `tu`
+/// with custom `CaptureSource`, `DirectiveSource`, and `AliasSource`, returning
+/// `(edits, pins, consulted, counters)`!
+#[allow(clippy::too_many_arguments)]
+fn run_engine_on_tu(
+    tag: &str,
+    rule_val: MigrateRule,
+    policy_text: &str,
+    files: &[(&str, &str)],
+    tu: &str,
+    capture: MapCapture,
+    directives: DirectiveDecision,
+    alias_target: Option<Vec<Vec<u8>>>,
+) -> (
+    slip_model::edits::Edits,
+    Option<Vec<slip_model::edits::PinEntry>>,
+    slip_model::migrate::Consulted,
+    Vec<slip_model::Counter>,
+    String,
+) {
+    let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+    let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let has_dep = files.iter().any(|(k, _)| k.starts_with("dep/"));
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: if has_dep { vec![format!("{root_str}/dep").into_bytes()] } else { Vec::new() },
+        rebuilt: Vec::new(),
+    };
+    let mut extra = vec![format!("-I{root_str}")];
+    if has_dep {
+        extra.push(format!("-I{root_str}/dep"));
+    }
+    let extra_refs: Vec<&str> = extra.iter().map(String::as_str).collect();
+    let obs = tree.observer(tu, "c++20", &extra_refs);
+
+    let mut store = TestStore::default();
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r_c = rule_val.clone();
+    let (mut shard0, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r_c, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    shard0.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
+    let mem_files = TestFiles(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let mut fopts = FoldOptions::new(rule_val.clone());
+    fopts.policy = Policy::parse(policy_text).unwrap();
+    let folded = fold(&TestShards(vec![(obs.id, shard0.to_bytes())]), &store, &mem_files, &mut fopts)
+        .unwrap();
+
+    let parts = TestStore(folded.parts_bytes.clone());
+    let req_id = content_digest(tag.as_bytes());
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r_c = rule_val.clone();
+    let basis_root = folded.basis.clone();
+    let mut cap = capture;
+    let mut dirs = FixedDirectives(directives);
+    let mut als = FixedAliases(alias_target);
+    let (_, out) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &sp,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let mut basis = BasisLookup::new(&basis_root, &parts);
+                let sites = Sites::new(unit, &own_c);
+                let fref = |f: FileId| sites.file_ref(f);
+                let mut builder = MigrateClaimBuilder::new();
+                plan_requalify(
+                    unit,
+                    &r_c,
+                    &own_c,
+                    &mut keys,
+                    &mut basis,
+                    &fref,
+                    &sp,
+                    &mut cap,
+                    &mut dirs,
+                    &mut als,
+                    &mut builder,
+                )
+                .unwrap();
+                let (edits, pins, counters) = builder.finish(req_id);
+                (edits, pins, basis.into_consulted(), counters)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let (edits, pins, consulted, counters) = out.unwrap();
+    (edits, pins, consulted, counters, root_str)
+}
+
+fn replaced_spelled_texts(edits: &slip_model::edits::Edits) -> Vec<String> {
+    edits
+        .claims
+        .iter()
+        .filter(|c| c.stance == slip_model::edits::Stance::Replace)
+        .map(|c| {
+            assert_eq!(c.pieces.len(), 1, "R12: replacement must be ONE spelled piece: {:?}", c.pieces);
+            match &c.pieces[0] {
+                Piece::Spelled { text, .. } => String::from_utf8(text.clone()).unwrap(),
+                other => panic!("expected Piece::Spelled, got {other:?}"),
+            }
+        })
+        .collect()
+}
+
+/// Required by WP-195.md: `engine-every-lookup-consulted` (negative stay-set
+/// lookups recorded in shard section 41 `consulted` and trigger remapping).
+#[test]
+fn engine_every_lookup_consulted() {
+    let files = [(
+        "a.cpp",
+        "namespace legacy {\n\
+         inline constexpr int stay_v = 1;\n\
+         inline constexpr int move_v = 2;\n\
+         }\n\
+         constexpr int use() { return legacy::stay_v + legacy::move_v; }\n",
+    )];
+    let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+    let tree = Tree::new(&common::work_root(), "eng-consulted", &pairs).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
+
+    let mut store = TestStore::default();
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r = rule();
+    let (mut shard0, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let obs_facts = facts.unwrap().unwrap();
+    let mut key_stay = None;
+    let mut key_move = None;
+    for (blob, _) in obs_facts.blobs.values() {
+        if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
+            let own = OwnershipFact::from_bytes(pl).unwrap();
+            for e in own.entities {
+                if e.name == "legacy::stay_v" {
+                    key_stay = Some(e.key);
+                } else if e.name == "legacy::move_v" {
+                    key_move = Some(e.key);
+                }
+            }
+        }
+    }
+    let key_stay = key_stay.expect("stay_v key");
+    let key_move = key_move.expect("move_v key");
+    shard0.facts = Some(publish_facts(&obs_facts, &mut store).unwrap());
+
+    let mem_files = TestFiles(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let r0_shards = TestShards(vec![(obs.id, shard0.to_bytes())]);
+    let mut fopts0 = FoldOptions::new(rule());
+    fopts0.policy = Policy::parse("stay legacy::stay_v").unwrap();
+    let basis0 = fold(&r0_shards, &store, &mem_files, &mut fopts0).unwrap();
+
+    // Run `plan_requalify` ALONE (not `plan_blocks`!) so we specifically prove
+    // the requalify engine itself records BOTH positive and negative lookups!
+    let parts0 = TestStore(basis0.parts_bytes.clone());
+    let req_id = content_digest(b"eng-consulted");
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r = rule();
+    let root0 = basis0.basis.clone();
+    let (_, consulted) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &sp,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let mut basis = BasisLookup::new(&root0, &parts0);
+                let sites = Sites::new(unit, &own_c);
+                let fref = |f: FileId| sites.file_ref(f);
+                let mut cap = TestEmptyCapture;
+                let mut dirs = UntouchedDirectives;
+                let mut als = UntouchedAliases;
+                let mut builder = MigrateClaimBuilder::new();
+                plan_requalify(
+                    unit,
+                    &r,
+                    &own_c,
+                    &mut keys,
+                    &mut basis,
+                    &fref,
+                    &sp,
+                    &mut cap,
+                    &mut dirs,
+                    &mut als,
+                    &mut builder,
+                )
+                .unwrap();
+                let (_, _, counters) = builder.finish(req_id);
+                (basis.into_consulted(), counters)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let (consulted, counters) = consulted.unwrap();
+    assert!(
+        consulted.keys.contains(&consult_stay_key(&key_stay)),
+        "positive stay-set lookup for stay_v must be recorded in consulted"
+    );
+    assert!(
+        consulted.keys.contains(&consult_stay_key(&key_move)),
+        "negative stay-set lookup for move_v must be recorded in consulted"
+    );
+    // Verify `m4.r1a.*` counters are populated.
+    let counter = |n: &str| counters.iter().find(|c| c.name == n).map_or(0, |c| c.value);
+    assert!(counter("m4.r1a.references_examined") >= 2);
+    assert!(counter("m4.r1a.keeps_written") >= 1);
+    assert!(counter("m4.r1a.edits_written") >= 1);
+
+    // Pinning `move_v` in round 2 MUST schedule `obs` for remapping!
+    let mut fopts1 = FoldOptions::new(rule());
+    fopts1.policy = Policy::parse("stay legacy::stay_v").unwrap();
+    fopts1.pins = vec![key_move];
+    let basis1 = fold(&r0_shards, &store, &mem_files, &mut fopts1).unwrap();
+    let to_remap = observers_to_remap(
+        &basis0.basis,
+        &TestStore(basis0.parts_bytes),
+        &basis1.basis,
+        &TestStore(basis1.parts_bytes),
+        &[(obs.id, consulted)],
+    )
+    .unwrap();
+    assert_eq!(to_remap, vec![obs.id]);
+}
+
+/// Variant V1 (kills Mutation #1 "capture test applied to a name found in a
+/// class scope" & Mutation #2 "an inherited member call qualified"):
+/// Hostile `CaptureSource` marks EVERY identifier as `Captured`, yet EVERY
+/// `LocalScope` (Block, FunctionParams, ClassOrBase, inherited virtual,
+/// injected-class-name, TemplateParams, Lambda, Enumeration, Designator, Label)
+/// MUST remain untouched!
+#[test]
+fn variant_v1_r2_0_local_scopes_immune_to_hostile_capture() {
+    let files = [
+        (
+            "dep/dep.h",
+            "#pragma once\n\
+             namespace legacy {\n\
+             struct Base {\n\
+               virtual constexpr int virt() const { return 1; }\n\
+               virtual ~Base() = default;\n\
+             };\n\
+             }\n",
+        ),
+        (
+            "a.cpp",
+            "#include \"dep/dep.h\"\n\
+             namespace legacy {\n\
+             enum class Color { Red = 1, Blue = 2 };\n\
+             enum Plain { P1 = 10, P2 = P1 + 1 };\n\
+             struct Pt { int x; int y; };\n\
+             struct Derived : Base {\n\
+               int field = 5;\n\
+               constexpr int virt() const override { return 2; }\n\
+               constexpr int call_inherited() const { return virt() + Base::virt() + field; }\n\
+             };\n\
+             template <class T>\n\
+             constexpr T id(T param) {\n\
+               T local = param;\n\
+               auto lam = [cap = local](T lp) { return cap + lp; };\n\
+               return lam(local);\n\
+             }\n\
+             int use_label_and_designator() {\n\
+               Pt p{.x = 1, .y = 2};\n\
+               int acc = p.x + p.y + static_cast<int>(Color::Red) + static_cast<int>(P2);\n\
+               if (acc > 0) goto done;\n\
+             done:\n\
+               return acc;\n\
+             }\n\
+             }\n",
+        ),
+    ];
+    let hostile = MapCapture { default_captured: true, ..Default::default() };
+    let (edits, pins, _, _, _) = run_engine_on_tu(
+        "v1-hostile-capture",
+        rule(),
+        "",
+        &files,
+        "a.cpp",
+        hostile,
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert!(pins.is_none(), "unexpected refusals: {pins:?}");
+    let reps = replaced_spelled_texts(&edits);
+    // ONLY namespace-scope names (`Base` in `Derived : Base`, `Pt`, `Color`, `P2`)
+    // should be qualified under hostile capture — NEVER `virt`, `field`, `T`,
+    // `param`, `local`, `cap`, `lp`, `lam`, `p`, `x`, `y`, `Red`, `P1`, `done`!
+    for forbidden in [
+        "virt", "field", "param", "local", "cap", "lp", "lam", "done", "Red", "P1", ".x", ".y",
+        "::x", "::y",
+    ] {
+        assert!(
+            !reps.iter().any(|r| r.ends_with(forbidden) || r.contains(&format!("::{forbidden}"))),
+            "R2(0) violated! Local-scope name `{forbidden}` was qualified in {reps:?}"
+        );
+    }
+    assert!(
+        reps.contains(&"::legacy::Base".to_owned()),
+        "expected Base -> ::legacy::Base (R4 + R10 under hostile capture) in {reps:?}"
+    );
+}
+
+/// Variant V2: R5 `MergeOnly` exemption in R2(a) & R3:
+/// - `sub` marked `MergeOnly` does NOT capture namespace component `sub::f()`.
+/// - `sub` marked `Captured` DOES capture `sub::f()`, forcing full path `acme::sub::f`.
+/// - Class `Cls` marked `MergeOnly` IS captured (exemption is for namespaces only!).
+/// - Global class `Y::X` with `Y` `Captured` becomes `::Y::X` (`09` §6.2 R3, MF4).
+/// - Global function `log` with `log` `Captured` becomes `::log` (`09` §6.2 R4).
+/// - R10 `root_shadowed("acme")` adds leading `::` -> `::acme::...`.
+#[test]
+fn variant_v2_capture_merge_only_global_and_r10() {
+    let files = [(
+        "a.cpp",
+        "struct Y { static constexpr int X = 3; };\n\
+         constexpr int log_fn(int v) { return v; }\n\
+         namespace other { constexpr int val = 9; }\n\
+         namespace legacy {\n\
+         struct Cls { static constexpr int k = 4; };\n\
+         namespace sub { constexpr int f() { return 1; } }\n\
+         constexpr int g() {\n\
+           return sub::f() + Cls::k + Y::X + log_fn(1) + other::val;\n\
+         }\n\
+         }\n",
+    )];
+
+    // Case A: `sub` is MergeOnly (namespace merge exempt -> `sub::f` KEPT!),
+    // `Cls` is MergeOnly (class, NOT exempt -> `acme::Cls`!),
+    // `Y`, `log_fn`, `other` are Captured -> `::Y`, `::log_fn`, `::other::val`!
+    let mut cap_a = MapCapture::default();
+    cap_a.status.insert(b"sub".to_vec(), CaptureStatus::MergeOnly);
+    cap_a.status.insert(b"Cls".to_vec(), CaptureStatus::MergeOnly);
+    cap_a.status.insert(b"Y".to_vec(), CaptureStatus::Captured);
+    cap_a.status.insert(b"log_fn".to_vec(), CaptureStatus::Captured);
+    cap_a.status.insert(b"other".to_vec(), CaptureStatus::Captured);
+    let (edits_a, pins_a, _, _, _) = run_engine_on_tu(
+        "v2-merge-only",
+        rule(),
+        "",
+        &files,
+        "a.cpp",
+        cap_a,
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert!(pins_a.is_none());
+    let reps_a = replaced_spelled_texts(&edits_a);
+    assert!(!reps_a.iter().any(|r| r.ends_with("::f")), "MergeOnly namespace `sub::f` must be kept: {reps_a:?}");
+    assert!(reps_a.contains(&"acme::Cls".to_owned()), "non-namespace Cls not exempt: {reps_a:?}");
+    assert!(reps_a.contains(&"::Y".to_owned()), "global class Y::X -> ::Y::X: {reps_a:?}");
+    assert!(reps_a.contains(&"::log_fn".to_owned()), "global log_fn -> ::log_fn: {reps_a:?}");
+    assert!(reps_a.contains(&"::other::val".to_owned()), "captured other::val -> ::other::val: {reps_a:?}");
+
+    // Case B: `sub` is Captured (not MergeOnly) AND `acme` is root-shadowed (R10)!
+    let mut cap_b = MapCapture::default();
+    cap_b.status.insert(b"sub".to_vec(), CaptureStatus::Captured);
+    cap_b.shadowed.insert(b"acme".to_vec());
+    let (edits_b, pins_b, _, _, _) = run_engine_on_tu(
+        "v2-r10-shadowed",
+        rule(),
+        "",
+        &files,
+        "a.cpp",
+        cap_b,
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert!(pins_b.is_none());
+    let reps_b = replaced_spelled_texts(&edits_b);
+    assert!(
+        reps_b.contains(&"::acme::sub::f".to_owned()),
+        "captured sub::f with R10 shadowed acme must become ::acme::sub::f: {reps_b:?}"
+    );
+}
+
+/// Variant V3: R2(c) using-directive decisions (Untouched, Retargeted, Paired,
+/// and directive in a block that moves vs stays) AND R3 alias component
+/// decisions (U3 keeps alias vs retargets alias, including multi-component
+/// alias target inside `namespace legacy` — regression test for dropped-count).
+#[test]
+fn variant_v3_r2c_directives_and_r3_aliases() {
+    // Part A: R2(c) with Untouched vs Paired vs Retargeted directive.
+    let files_dir = [(
+        "a.cpp",
+        "namespace legacy { constexpr int m = 7; }\n\
+         using namespace legacy;\n\
+         constexpr int use_m() { return m; }\n",
+    )];
+    // Untouched directive: `m` moves to `acme`, untouched `using namespace legacy;`
+    // no longer reaches `m` -> R4 qualifies `m` -> `acme::m`.
+    let (e_untouched, _, _, _, _) = run_engine_on_tu(
+        "v3-dir-untouched",
+        rule(),
+        "",
+        &files_dir,
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert_eq!(replaced_spelled_texts(&e_untouched), vec!["acme::m"]);
+
+    // Paired directive (`using namespace acme;` inserted): `m` IS reached -> KEPT!
+    let (e_paired, _, _, _, _) = run_engine_on_tu(
+        "v3-dir-paired",
+        rule(),
+        "",
+        &files_dir,
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Paired(vec![b"acme".to_vec()]),
+        None,
+    );
+    assert!(replaced_spelled_texts(&e_paired).is_empty(), "Paired directive must keep `m`");
+
+    // Retargeted directive (`using namespace acme;`): `m` IS reached -> KEPT!
+    let (e_retargeted, _, _, _, _) = run_engine_on_tu(
+        "v3-dir-retargeted",
+        rule(),
+        "",
+        &files_dir,
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Retargeted(vec![b"acme".to_vec()]),
+        None,
+    );
+    assert!(replaced_spelled_texts(&e_retargeted).is_empty(), "Retargeted directive must keep `m`");
+
+    // Part B: R3 alias component (`namespace L = legacy::sub; L::Mine` inside `namespace legacy`).
+    let files_alias = [(
+        "a.cpp",
+        "namespace legacy {\n\
+         namespace sub { constexpr int Mine = 5; }\n\
+         }\n\
+         namespace L = legacy::sub;\n\
+         namespace legacy {\n\
+         constexpr int use_alias() { return L::Mine; }\n\
+         }\n",
+    )];
+    // Alias stays at `legacy::sub` (mixed/untouched U3): `L::Mine` MUST become
+    // full `acme::sub::Mine` (NEVER relative `sub::Mine`!).
+    let (e_alias_stays, _, _, _, _) = run_engine_on_tu(
+        "v3-alias-stays",
+        rule(),
+        "",
+        &files_alias,
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Untouched,
+        Some(vec![b"legacy".to_vec(), b"sub".to_vec()]),
+    );
+    assert_eq!(
+        replaced_spelled_texts(&e_alias_stays),
+        vec!["acme::sub::Mine"],
+        "untouched multi-component alias must be replaced by full path from root"
+    );
+
+    // Alias retargeted by U3 to `acme::sub`: `L::Mine` KEPT by R2(a)!
+    let (e_alias_moved, _, _, _, _) = run_engine_on_tu(
+        "v3-alias-moved",
+        rule(),
+        "",
+        &files_alias,
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Untouched,
+        Some(vec![b"acme".to_vec(), b"sub".to_vec()]),
+    );
+    assert!(
+        replaced_spelled_texts(&e_alias_moved).is_empty(),
+        "U3-retargeted alias matching home(Mine) must keep L::Mine"
+    );
+}
+
+/// Variant V4: Multi-component `--to` (`--from legacy --to acme::v2`):
+/// relative `sub::f()` inside moved `namespace legacy` stays `sub::f()` under
+/// R2(a), while external `legacy::sub::f()` becomes `acme::v2::sub::f()`,
+/// staying `dep` becomes `legacy::sub::dep`, and moving `f` from staying ctx
+/// becomes `acme::v2::sub::f`.
+#[test]
+fn variant_v4_multi_component_to_path() {
+    let pre_dep = "#pragma once\nnamespace legacy { namespace sub { constexpr int dep = 3; } }\n";
+    let pre_a = "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 namespace sub { constexpr int f() { return 4; } }\n\
+                 constexpr int g() { return sub::f() + sub::dep; }\n\
+                 }\n\
+                 namespace legacy {\n\
+                 constexpr int pinned() { return sub::f(); }\n\
+                 }\n\
+                 static_assert(legacy::g() == 7);\n\
+                 static_assert(legacy::pinned() == 4);\n";
+    let post_a = "#include \"dep/dep.h\"\n\
+                  namespace acme::v2 {\n\
+                  namespace sub { constexpr int f() { return 4; } }\n\
+                  constexpr int g() { return sub::f() + legacy::sub::dep; }\n\
+                  }\n\
+                  namespace legacy {\n\
+                  constexpr int pinned() { return acme::v2::sub::f(); }\n\
+                  }\n\
+                  static_assert(acme::v2::g() == 7);\n\
+                  static_assert(legacy::pinned() == 4);\n";
+    let r = MigrateRule::parse("legacy", "acme::v2").unwrap();
+    let res = run_inline_case(
+        "v4-multi-to",
+        r,
+        "stay legacy::pinned()",
+        &[("dep/dep.h", pre_dep), ("a.cpp", pre_a)],
+        &[("a.cpp", post_a)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    assert_clang_compiles_post(&res, "c++20");
+}
+
+/// Variant V5 (kills Mutation #4 "A read-only reference edited"):
+/// R1 per-inclusion read-only reading of an owned header:
+/// - `shared.h` (owned) included ONLY through `dep/ro.h` (read-only) -> R1
+///   `refuse(not_owned)` pinning `legacy::mine`.
+/// - `shared.h` (owned) included BOTH directly by owned `a.cpp` AND through
+///   `dep/ro.h` -> `refuse(not_owned)` wins in reduce (never silently edited!).
+#[test]
+fn variant_v5_r1_per_inclusion_readonly_refused() {
+    let pre_shared = "constexpr int via_shared() { return legacy::mine; }\n";
+    let pre_ro = "#pragma once\n#include \"shared.h\"\n";
+    let pre_a = "namespace legacy { constexpr int mine = 11; }\n\
+                 #include \"dep/ro.h\"\n\
+                 static_assert(via_shared() == 11);\n";
+    let res = run_inline_case(
+        "v5-per-inc-ro",
+        rule(),
+        "",
+        &[("shared.h", pre_shared), ("dep/ro.h", pre_ro), ("a.cpp", pre_a)],
+        &[],
+        "refused",
+        &["refuse(not_owned) shared.h:1:37 pin legacy::mine"],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+
+    // Dual inclusion (owned direct + via read-only): refusal still wins!
+    let pre_shared_unguarded = "constexpr int ro_or_own_use() { return legacy::mine; }\n";
+    let pre_a_dual = "namespace legacy { constexpr int mine = 11; }\n\
+                      namespace n1 {\n#include \"shared.h\"\n}\n\
+                      namespace n2 {\n#include \"dep/ro.h\"\n}\n\
+                      static_assert(n1::ro_or_own_use() + n2::ro_or_own_use() == 22);\n";
+    let res_dual = run_inline_case(
+        "v5-dual-inc-ro",
+        rule(),
+        "",
+        &[("shared.h", pre_shared_unguarded), ("dep/ro.h", pre_ro), ("a.cpp", pre_a_dual)],
+        &[],
+        "refused",
+        &["refuse(not_owned) shared.h:1:40 pin legacy::mine"],
+        None,
+    )
+    .unwrap();
+    assert!(res_dual.passed, "{}", res_dual.summary());
+}
+
+/// Variant V6: Unscoped enumerator inside its own enum (R2(0) kept) vs
+/// outside its enum in moving code while enum stays (R4 qualifies `legacy::A`),
+/// plus R7 roles (`Base`, `Redecl`, `Elaborated`, `SpecTarget`, `Designator`).
+#[test]
+fn variant_v6_unscoped_enum_and_r7_roles() {
+    let pre_dep = "#pragma once\n\
+                   namespace legacy {\n\
+                   enum StayEnum { SE_A = 1, SE_B = SE_A + 1 };\n\
+                   struct StayBase { static constexpr int b = 2; };\n\
+                   }\n";
+    let pre_a = "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 enum MoveEnum { ME_A = 3, ME_B = ME_A + 1 };\n\
+                 struct S;\n\
+                 struct S { int f; };\n\
+                 template <class T> struct Box { static constexpr int v = 0; };\n\
+                 struct Sub : StayBase {\n\
+                   static constexpr int val() { return SE_A + ME_B; }\n\
+                 };\n\
+                 }\n\
+                 template <> struct legacy::Box<int> { static constexpr int v = 9; };\n\
+                 static_assert(legacy::Sub::val() == 5);\n\
+                 static_assert(legacy::Box<int>::v == 9);\n\
+                 static_assert(legacy::S{.f = 7}.f == 7);\n";
+    let post_a = "#include \"dep/dep.h\"\n\
+                  namespace acme {\n\
+                  enum MoveEnum { ME_A = 3, ME_B = ME_A + 1 };\n\
+                  struct S;\n\
+                  struct S { int f; };\n\
+                  template <class T> struct Box { static constexpr int v = 0; };\n\
+                  struct Sub : legacy::StayBase {\n\
+                    static constexpr int val() { return legacy::SE_A + ME_B; }\n\
+                  };\n\
+                  }\n\
+                  template <> struct acme::Box<int> { static constexpr int v = 9; };\n\
+                  static_assert(acme::Sub::val() == 5);\n\
+                  static_assert(acme::Box<int>::v == 9);\n\
+                  static_assert(acme::S{.f = 7}.f == 7);\n";
+    let res = run_inline_case(
+        "v6-enum-r7",
+        rule(),
+        "",
+        &[("dep/dep.h", pre_dep), ("a.cpp", pre_a)],
+        &[("a.cpp", post_a)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    assert_clang_compiles_post(&res, "c++20");
+}
+
+/// Variant V7: Inline namespace explicitly written in qualified name
+/// (`legacy::v1::Mine` -> `acme::v1::Mine`) vs omitted (`legacy::Mine` -> `acme::Mine`),
+/// and R4 strictly writes from root (never relative `sub::dep`, kills Mutation #3!).
+#[test]
+fn variant_v7_inline_ns_written_vs_omitted_and_r4_never_relative() {
+    let pre_dep = "#pragma once\n\
+                   namespace legacy {\n\
+                   namespace sub { constexpr int dep = 8; }\n\
+                   }\n";
+    let pre_a = "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 inline namespace v1 { constexpr int Mine = 6; }\n\
+                 namespace sub { constexpr int read_dep() { return dep; } }\n\
+                 }\n\
+                 static_assert(legacy::v1::Mine == 6);\n\
+                 static_assert(legacy::Mine == 6);\n\
+                 static_assert(legacy::sub::read_dep() == 8);\n";
+    let post_a = "#include \"dep/dep.h\"\n\
+                  namespace acme {\n\
+                  inline namespace v1 { constexpr int Mine = 6; }\n\
+                  namespace sub { constexpr int read_dep() { return legacy::sub::dep; } }\n\
+                  }\n\
+                  static_assert(acme::v1::Mine == 6);\n\
+                  static_assert(acme::Mine == 6);\n\
+                  static_assert(acme::sub::read_dep() == 8);\n";
+    let res = run_inline_case(
+        "v7-inline-and-r4",
+        rule(),
+        "",
+        &[("dep/dep.h", pre_dep), ("a.cpp", pre_a)],
+        &[("a.cpp", post_a)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    assert_clang_compiles_post(&res, "c++20");
+}
+
+/// Variant V8: Tier-1 macro argument editable (`CALL(legacy::mine)`),
+/// tier-1 stringised argument refused `pasted` (`09` §9.1), and tier-1
+/// paste-operand argument refused `pasted` (`09` §9.1).
+#[test]
+fn variant_v8_tier1_macro_argument_editable_and_stringised_pasted_refused() {
+    // Editable tier-1 argument.
+    let pre_ok = "#define ADD1(x) ((x) + 1)\n\
+                  namespace legacy { constexpr int mine = 4; }\n\
+                  static_assert(ADD1(legacy::mine) == 5);\n";
+    let post_ok = "#define ADD1(x) ((x) + 1)\n\
+                   namespace acme { constexpr int mine = 4; }\n\
+                   static_assert(ADD1(acme::mine) == 5);\n";
+    let res_ok = run_inline_case(
+        "v8-t1-ok",
+        rule(),
+        "",
+        &[("a.cpp", pre_ok)],
+        &[("a.cpp", post_ok)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_ok.passed, "{}", res_ok.summary());
+    assert_clang_compiles_post(&res_ok, "c++20");
+
+    // Stringised tier-1 argument -> refused `pasted` until G-str lands (09 §9.1).
+    let pre_str = "#define STR_AND_VAL(x) (static_cast<int>(sizeof(#x)) + (x))\n\
+                   namespace legacy { constexpr int mine = 4; }\n\
+                   static_assert(STR_AND_VAL(legacy::mine) > 0);\n";
+    let res_str = run_inline_case(
+        "v8-t1-str",
+        rule(),
+        "",
+        &[("a.cpp", pre_str)],
+        &[],
+        "refused",
+        &["refuse(pasted) a.cpp:3:15 pin legacy::mine"],
+        None,
+    )
+    .unwrap();
+    assert!(res_str.passed, "{}", res_str.summary());
+}
+
+/// Variant V9: Tier-2 owned macro body unanimous (`#define GET() legacy::mine`
+/// edited to `#define GET() acme::mine`) vs read-only macro body (tier 2r ->
+/// `refuse(macro_body)` at invocation pinning `legacy::mine`).
+#[test]
+fn variant_v9_tier2_owned_vs_readonly_macro_body() {
+    // Owned macro body unanimous edit.
+    let pre_own = "#define GET_MINE() legacy::mine\n\
+                   namespace legacy { constexpr int mine = 9; }\n\
+                   static_assert(GET_MINE() == 9);\n";
+    let post_own = "#define GET_MINE() acme::mine\n\
+                    namespace acme { constexpr int mine = 9; }\n\
+                    static_assert(GET_MINE() == 9);\n";
+    let res_own = run_inline_case(
+        "v9-t2-owned",
+        rule(),
+        "",
+        &[("a.cpp", pre_own)],
+        &[("a.cpp", post_own)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_own.passed, "{}", res_own.summary());
+    assert_clang_compiles_post(&res_own, "c++20");
+
+    // Read-only macro body (tier 2r) -> `refuse(macro_body)` at invocation!
+    let pre_ro = "#pragma once\n#define RO_GET() legacy::mine\n";
+    let pre_a = "namespace legacy { constexpr int mine = 9; }\n\
+                 #include \"dep/m.h\"\n\
+                 static_assert(RO_GET() == 9);\n";
+    let res_ro = run_inline_case(
+        "v9-t2r-readonly",
+        rule(),
+        "",
+        &[("dep/m.h", pre_ro), ("a.cpp", pre_a)],
+        &[],
+        "refused",
+        &["refuse(macro_body) a.cpp:3:15 pin legacy::mine"],
+        None,
+    )
+    .unwrap();
+    assert!(res_ro.passed, "{}", res_ro.summary());
+}
+
+/// Variant V10 (kills Mutation #6 "A dependent name that needs no edit refused"):
+/// - Both template and all found-set members move -> kept (NOT refused)!
+/// - Empty found set (requires-expression / ADL-only, `s08`) -> kept!
+/// - Qualified dependent name whose found set moves -> `refuse(dependent)`
+///   pinning ONLY the found-set mover (NOT `ctx(p)`!).
+/// - Read-only template calling moving dependent found-set member -> R1 `not_owned`!
+#[test]
+fn variant_v10_dependent_kept_and_qualified_and_readonly() {
+    // Both move + empty found set -> verified, ZERO refusals!
+    let pre_ok = "namespace ext {\n\
+                  struct E { int v; };\n\
+                  constexpr int adl_only(E e) { return e.v; }\n\
+                  }\n\
+                  namespace legacy {\n\
+                  struct Mine { int v; };\n\
+                  constexpr int helper(Mine m) { return m.v + 1; }\n\
+                  template <class T> constexpr int call_both_move(T x) { return helper(x); }\n\
+                  template <class T> concept HasAdl = requires(T t) { adl_only(t); };\n\
+                  }\n\
+                  static_assert(legacy::call_both_move(legacy::Mine{3}) == 4);\n\
+                  static_assert(legacy::HasAdl<ext::E>);\n";
+    let post_ok = "namespace ext {\n\
+                   struct E { int v; };\n\
+                   constexpr int adl_only(E e) { return e.v; }\n\
+                   }\n\
+                   namespace acme {\n\
+                   struct Mine { int v; };\n\
+                   constexpr int helper(Mine m) { return m.v + 1; }\n\
+                   template <class T> constexpr int call_both_move(T x) { return helper(x); }\n\
+                   template <class T> concept HasAdl = requires(T t) { adl_only(t); };\n\
+                   }\n\
+                   static_assert(acme::call_both_move(acme::Mine{3}) == 4);\n\
+                   static_assert(acme::HasAdl<ext::E>);\n";
+    let res_ok = run_inline_case(
+        "v10-dep-kept",
+        rule(),
+        "",
+        &[("a.cpp", pre_ok)],
+        &[("a.cpp", post_ok)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_ok.passed, "{}", res_ok.summary());
+    assert_clang_compiles_post(&res_ok, "c++20");
+
+    // Qualified dependent name `legacy::helper(x)` (overload set, so Clang/Kiln
+    // records an UnresolvedLookupExpr) inside moving `call`:
+    // pin set must contain ONLY the overloads of `legacy::helper` (NOT `legacy::call`)!
+    let pre_qual = "namespace legacy {\n\
+                    struct Mine { int v; };\n\
+                    constexpr int helper(Mine m) { return m.v + 1; }\n\
+                    constexpr int helper(int v) { return v + 2; }\n\
+                    template <class T> constexpr int call(T x) { return legacy::helper(x); }\n\
+                    }\n\
+                    static_assert(legacy::call(legacy::Mine{3}) == 4);\n";
+    let res_qual = run_inline_case(
+        "v10-dep-qual",
+        rule(),
+        "",
+        &[("a.cpp", pre_qual)],
+        &[],
+        "refused",
+        &["refuse(dependent) a.cpp:5:53 pin legacy::helper(legacy::Mine), legacy::helper(int)"],
+        None,
+    )
+    .unwrap();
+    assert!(res_qual.passed, "{}", res_qual.summary());
+
+    // Read-only template calling moving overload set `legacy::helper(x)` ->
+    // R1 `not_owned` (NOT `dependent`)!
+    let pre_ro = "#pragma once\n\
+                  template <class T> constexpr int ro_call(T x) { return legacy::helper(x); }\n";
+    let pre_ro_a = "namespace legacy {\n\
+                    struct Mine { int v; };\n\
+                    constexpr int helper(Mine m) { return m.v + 1; }\n\
+                    constexpr int helper(int v) { return v + 2; }\n\
+                    }\n\
+                    #include \"dep/ro.h\"\n\
+                    static_assert(ro_call(legacy::Mine{3}) == 4);\n";
+    let res_ro = run_inline_case(
+        "v10-dep-ro",
+        rule(),
+        "",
+        &[("dep/ro.h", pre_ro), ("a.cpp", pre_ro_a)],
+        &[],
+        "refused",
+        &["refuse(not_owned) dep/ro.h:2:56 pin legacy::helper(legacy::Mine), legacy::helper(int)"],
+        None,
+    )
+    .unwrap();
+    assert!(res_ro.passed, "{}", res_ro.summary());
+}
+
+/// Variant V11 (kills Mutation #5 "No `keep` written at an examined site" &
+/// Mutation #7 "A claim covering a fragment of a name"):
+/// Asserts that:
+/// 1. Every kept reference of interest writes a `keep` claim covering the WHOLE
+///    written name (`legacy::sub::dep`, NOT just `dep` or `legacy`).
+/// 2. Every `replace` claim is a single `Piece::Spelled` whose byte range `[lo, hi)`
+///    equals the ENTIRE written name (`::legacy::sub::mine`, `legacy::sub::mine`,
+///    `dep`), NEVER a fragment!
+#[test]
+fn variant_v11_keep_votes_and_whole_name_claims_never_fragments() {
+    let pre_dep = "#pragma once\n\
+                   namespace legacy { namespace sub { constexpr int dep = 1; } }\n";
+    let pre_a = "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 namespace sub {\n\
+                 constexpr int mine = 2;\n\
+                 constexpr int f() { return mine + dep; }\n\
+                 }\n\
+                 }\n\
+                 constexpr int ext() {\n\
+                   return legacy::sub::dep + legacy::sub::mine + ::legacy::sub::mine;\n\
+                 }\n";
+    let (edits, pins, _, counters, _) = run_engine_on_tu(
+        "v11-whole-name",
+        rule(),
+        "",
+        &[("dep/dep.h", pre_dep), ("a.cpp", pre_a)],
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert!(pins.is_none());
+
+    // Check EVERY replace claim covers the ENTIRE written name (never a fragment!).
+    let mut replace_pairs: Vec<(&str, String)> = Vec::new();
+    for c in edits.claims.iter().filter(|c| c.stance == slip_model::edits::Stance::Replace) {
+        let orig_slice = &pre_a[c.lo as usize..c.hi as usize];
+        assert_eq!(c.pieces.len(), 1);
+        let Piece::Spelled { text, .. } = &c.pieces[0] else {
+            panic!("expected Piece::Spelled");
+        };
+        replace_pairs.push((orig_slice, String::from_utf8(text.clone()).unwrap()));
+    }
+    assert_eq!(
+        replace_pairs,
+        vec![
+            ("dep", "legacy::sub::dep".to_owned()),
+            ("legacy::sub::mine", "acme::sub::mine".to_owned()),
+            ("::legacy::sub::mine", "::acme::sub::mine".to_owned()),
+        ],
+        "every replace claim must cover the whole written name (never a fragment!)"
+    );
+
+    // Check EVERY kept reference of interest (`mine` in `f()`, `legacy::sub::dep` in `ext()`)
+    // emits a `keep` vote covering its whole written name!
+    let kept_slices: Vec<&str> = edits
+        .claims
+        .iter()
+        .filter(|c| c.stance == slip_model::edits::Stance::Keep)
+        .map(|c| &pre_a[c.lo as usize..c.hi as usize])
+        .collect();
+    assert!(kept_slices.contains(&"mine"), "kept `mine` in f() must write a keep vote: {kept_slices:?}");
+    assert!(
+        kept_slices.contains(&"legacy::sub::dep"),
+        "kept `legacy::sub::dep` in ext() must write a whole-name keep vote: {kept_slices:?}"
+    );
+
+    let counter = |n: &str| counters.iter().find(|c| c.name == n).map_or(0, |c| c.value);
+    assert!(counter("m4.r1a.keeps_written") >= 2);
+    assert_eq!(counter("m4.r1a.edits_written"), 3);
+}
+
+/// Variant V12: R2(d) `Lookup::Builtin` kept even under hostile capture, AND
+/// R12 `crossing` ordering (silent when no edit needed; `refuse(crossing)` in
+/// owned code when edit needed, NOT `macro_body`; R1 `not_owned` beats R12 in
+/// read-only code).
+#[test]
+fn variant_v12_r2d_builtin_and_r12_crossing_after_r1_before_r8() {
+    // 1. R2(d) Builtin (`__builtin_expect`) inside a moving namespace under hostile capture.
+    let files = [(
+        "a.cpp",
+        "namespace legacy {\n\
+         long fast(long x) { return __builtin_expect(x, 1); }\n\
+         }\n",
+    )];
+    let hostile = MapCapture { default_captured: true, ..Default::default() };
+    let (edits, pins, _, _, _) = run_engine_on_tu(
+        "v12-builtin",
+        rule(),
+        "",
+        &files,
+        "a.cpp",
+        hostile,
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert!(pins.is_none(), "unexpected refusal on builtin: {pins:?}");
+    let reps = replaced_spelled_texts(&edits);
+    assert!(
+        reps.is_empty(),
+        "R2(d) violated: builtin was qualified under hostile capture: {reps:?}"
+    );
+
+    // 2. R12 crossing macro: `#define QUAL(x) legacy::x`
+    //    - `QUAL(stay_v)` needs NO edit -> silent (kept, NOT `crossing`)!
+    //    - `QUAL(move_v)` in owned code -> `refuse(crossing)` pin `{legacy::move_v}`!
+    //    - `QUAL(move_v)` in read-only code -> `refuse(not_owned)` pin `{legacy::move_v}` (R1 > R12)!
+    let pre_dep = "#pragma once\nnamespace legacy { constexpr int stay_v = 1; }\n";
+    let pre_a_ok = "#include \"dep/dep.h\"\n\
+                    #define QUAL(x) legacy::x\n\
+                    namespace legacy { constexpr int move_v = 2; }\n\
+                    constexpr int ok() { return QUAL(stay_v); }\n";
+    let post_a_ok = "#include \"dep/dep.h\"\n\
+                     #define QUAL(x) legacy::x\n\
+                     namespace acme { constexpr int move_v = 2; }\n\
+                     constexpr int ok() { return QUAL(stay_v); }\n";
+    let res_ok = run_inline_case(
+        "v12-crossing-silent",
+        rule(),
+        "",
+        &[("dep/dep.h", pre_dep), ("a.cpp", pre_a_ok)],
+        &[("a.cpp", post_a_ok)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_ok.passed, "{}", res_ok.summary());
+    assert_clang_compiles_post(&res_ok, "c++20");
+
+    let pre_a_owned = "#define QUAL(x) legacy::x\n\
+                       namespace legacy { inline constexpr int move_v = 2; }\n\
+                       constexpr int bad() { return QUAL(move_v); }\n";
+    let res_owned = run_inline_case(
+        "v12-crossing-owned",
+        rule(),
+        "",
+        &[("a.cpp", pre_a_owned)],
+        &[],
+        "refused",
+        &["refuse(crossing) a.cpp:3:30 pin legacy::move_v"],
+        None,
+    )
+    .unwrap();
+    assert!(res_owned.passed, "{}", res_owned.summary());
+
+    let pre_ro_use = "#pragma once\n\
+                      #define QUAL(x) legacy::x\n\
+                      constexpr int ro_bad() { return QUAL(move_v); }\n";
+    let pre_a_ro = "namespace legacy { inline constexpr int move_v = 2; }\n\
+                    #include \"dep/use.h\"\n";
+    let res_ro = run_inline_case(
+        "v12-crossing-ro",
+        rule(),
+        "",
+        &[("dep/use.h", pre_ro_use), ("a.cpp", pre_a_ro)],
+        &[],
+        "refused",
+        &["refuse(not_owned) dep/use.h:3:33 pin legacy::move_v"],
+        None,
+    )
+    .unwrap();
+    assert!(res_ro.passed, "{}", res_ro.summary());
+}
+
+// ---------------------------------------------------------------------------
+// 3. Cost Guide Benchmark: 300,000 references in < 1 s (09 §17.4, WP-195.md)
+
+#[test]
+fn cost_guide_300k_references_under_1s() {
+    // Parse one realistic unit with diverse ordinary-lookup references (local,
+    // R2(a) kept, R2(b) both move, R3 qualified mover, R4 target stays, R4
+    // context stays, R7 designator/base), build a 10,000-entry sorted stay set
+    // (proving binary search, never linear scan), and run `RequalifyEngine::
+    // decide_resolved` across 300,000 references!
+    let pre_dep = "#pragma once\n\
+                   namespace legacy {\n\
+                   namespace sub { constexpr int dep = 3; }\n\
+                   struct Base { virtual constexpr int f() const { return 1; } };\n\
+                   }\n";
+    let pre_a = "#include \"dep/dep.h\"\n\
+                 namespace legacy {\n\
+                 namespace sub { constexpr int mine = 4; }\n\
+                 struct Derived : Base {\n\
+                   int x;\n\
+                   constexpr int f() const override { return 2; }\n\
+                   constexpr int g() const { int local = x; return f() + local + sub::dep + sub::mine; }\n\
+                 };\n\
+                 }\n\
+                 constexpr int ext() { return legacy::sub::dep + legacy::sub::mine; }\n";
+    let pairs = [("dep/dep.h", pre_dep.as_bytes()), ("a.cpp", pre_a.as_bytes())];
+    let tree = Tree::new(&common::work_root(), "cost-300k", &pairs).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: vec![format!("{root_str}/dep").into_bytes()],
+        rebuilt: Vec::new(),
+    };
+    let obs = tree.observer(
+        "a.cpp",
+        "c++20",
+        &[&format!("-I{root_str}"), &format!("-I{root_str}/dep")],
+    );
+
+    let mut store = TestStore::default();
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r = rule();
+    let (mut shard0, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    shard0.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
+    let mem_files = TestFiles(
+        [("dep/dep.h", pre_dep), ("a.cpp", pre_a)]
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
+    let folded = fold(
+        &TestShards(vec![(obs.id, shard0.to_bytes())]),
+        &store,
+        &mem_files,
+        &mut FoldOptions::new(rule()),
+    )
+    .unwrap();
+
+    // Pad the stay set with 10,000 synthetic sorted entries to prove binary-search scaling.
+    let mut stay_part =
+        StaySetPart::from_bytes(&folded.parts_bytes[&folded.basis.stay_set]).unwrap();
+    for i in 0u64..10_000 {
+        let k = content_digest(&format!("synthetic-stay-{i}").into_bytes());
+        stay_part.entries.push(StayEntry { key: k, reasons: vec![StayReason::S1Dependency] });
+    }
+    stay_part.entries.sort_by_key(|e| e.key);
+    stay_part.entries.dedup_by_key(|e| e.key);
+    let stay_bytes = stay_part.to_bytes();
+    let stay_digest = content_digest(&stay_bytes);
+    let mut parts_map = folded.parts_bytes.clone();
+    parts_map.insert(stay_digest, stay_bytes);
+    let mut basis_root = folded.basis.clone();
+    basis_root.stay_set = stay_digest;
+    // Ensure residents/pins parts exist.
+    let _ = (ResidentsPart::default(), PinsPart::default());
+    let parts = TestStore(parts_map);
+
+    let obs_c = obs.clone();
+    let own_c = ownership.clone();
+    let r = rule();
+    let elapsed_ms = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            let (_, ms) = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &sp,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let mut basis = BasisLookup::new(&basis_root, &parts);
+                let mut cap = TestEmptyCapture;
+                let mut dirs = UntouchedDirectives;
+                let mut als = UntouchedAliases;
+                let mut engine = RequalifyEngine::new(
+                    unit,
+                    &r,
+                    &own_c,
+                    &mut keys,
+                    &mut basis,
+                    &sp,
+                    &mut cap,
+                    &mut dirs,
+                    &mut als,
+                )
+                .unwrap();
+
+                let refs: Vec<ResolvedRefInput> = written::all_written_refs(unit)
+                    .into_iter()
+                    .filter(|wr| {
+                        !(wr.role == written::Role::Nns
+                            && matches!(
+                                unit.ast().decls.get(wr.referent).kind(),
+                                DeclKind::Namespace | DeclKind::NamespaceAlias
+                            ))
+                    })
+                    .map(|wr| ResolvedRefInput {
+                        id: wr.id,
+                        role: wr.role,
+                        name: wr.name,
+                        first: wr.first,
+                        referent: wr.referent,
+                        found: wr.found,
+                        enclosing: wr.enclosing,
+                        global: wr.global,
+                        how: wr.how,
+                        using_directive: wr.using_directive,
+                        found_in: wr.found_in,
+                        using_shadow: wr.using_shadow,
+                    })
+                    .collect();
+                assert!(!refs.is_empty());
+
+                let t0 = Instant::now();
+                let mut replaced = 0u64;
+                let mut kept = 0u64;
+                for i in 0..300_000usize {
+                    let inp = &refs[i % refs.len()];
+                    match engine.decide_resolved(inp).unwrap() {
+                        Decision::Replace(_) => replaced += 1,
+                        Decision::Keep { .. } => kept += 1,
+                        _ => {}
+                    }
+                }
+                let elapsed = t0.elapsed();
+                assert!(replaced > 0 && kept > 0);
+                elapsed.as_secs_f64() * 1000.0
+            })
+            .unwrap();
+            ms.unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+
+    eprintln!(
+        "cost_guide_300k_references_under_1s: 300,000 references decided in {elapsed_ms:.1} ms \
+         (budget: < 1000 ms, stay_set_len = {})",
+        stay_part.entries.len()
+    );
+    assert!(
+        elapsed_ms < 1000.0,
+        "300,000 references took {elapsed_ms:.1} ms (cost guide budget: < 1000 ms)"
     );
 }
