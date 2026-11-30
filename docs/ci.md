@@ -20,7 +20,7 @@ Triggers: `pull_request` to `main`, `push` to `main` and `wp/**`, and `workflow_
 
 ## Runner environment, `clang-19`, and `libc++`
 
-Hosted `ubuntu-latest` runners have 4 vCPU, 16 GiB RAM, and no make jobserver:
+Hosted `ubuntu-24.04` runners (pinned: `ubuntu-latest` moved to 26.04, which apt.llvm.org does not serve for LLVM 19) have 4 vCPU, 16 GiB RAM, and no make jobserver:
 
 - `SLIP_CI_JOBS=4`: up to 4 test binaries concurrently per shard.
 - `RUST_TEST_THREADS=1`: avoids multiplying libtest threads across concurrent binaries.
@@ -93,7 +93,7 @@ Recorded into [`xtask/ci-shards.toml`](../xtask/ci-shards.toml) via `cargo xtask
 - `test`: 84 binaries, 196.6 s wall time (longest: `xtask::test::fscheck` 95.1 s, `xtask::test::demo` 91.1 s, `xtask::test::invariants` 88.8 s, `slip_exec::test::pool` 24.8 s).
   - Across **3 shards**, the three ~90 s binaries land on separate shards (~110–120 s summed CPU per shard; ~95 s longest binary).
 - `kiln`: 91 binaries, 1,171.8 s wall time (longest: `slip_kiln::test::ranges` 304.3 s [52 tests -> 4 slices of 13 tests, ~76.1 s each], `slip_digest::test::records` 105.9 s, `slip_digest::test::reach` 102.5 s, `slip_digest::test::rule_use` 94.5 s, `slip_digest::lib::slip_digest` 65.6 s, `slip_script::test::subject_calls` 44.7 s [86 tests -> 2 slices of 43 tests, ~22.3 s each], `slip_script::test::isolation` 44.3 s, `slip_script::test::api` 40.3 s).
-  - Across **4 shards**, each shard receives ~250–280 s of summed binary CPU time with one slice of `ranges` (~76 s) and a single-binary ceiling of ~106 s, keeping every shard comfortably under 10 minutes on a 4-core `ubuntu-latest` runner.
+  - Across **4 shards**, each shard receives ~250–280 s of summed binary CPU time with one slice of `ranges` (~76 s) and a single-binary ceiling of ~106 s, keeping every shard comfortably under 10 minutes on a 4-core `ubuntu-24.04` runner.
 
 ### GitHub Actions shard timings
 

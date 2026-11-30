@@ -20,11 +20,15 @@ env:
   SLIP_CI_JOBS: "4"
   RUST_TEST_THREADS: "1"
   SLIP_TEST_RSS_CAP_KB: "4194304"
+  # Some test helpers read CARGO_TARGET_DIR at compile time (env!), as
+  # scripts/env.sh sets it locally; keep the default location so rust-cache
+  # still caches it.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
   quick:
     name: quick
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout (recursive submodules over HTTPS)
@@ -57,7 +61,7 @@ jobs:
 
   test:
     name: test (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -108,7 +112,7 @@ jobs:
 
   kiln:
     name: kiln (${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -159,7 +163,7 @@ jobs:
 
   transform:
     name: transform
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout (recursive submodules over HTTPS)
@@ -205,7 +209,7 @@ jobs:
 
   clang-lint:
     name: clang-lint
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout (recursive submodules over HTTPS)
@@ -251,7 +255,7 @@ jobs:
 
   release:
     name: release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - name: Checkout (recursive submodules over HTTPS)
@@ -284,7 +288,7 @@ jobs:
 
   gate:
     name: gate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: [quick, test, kiln, transform, clang-lint, release]
     if: always()
