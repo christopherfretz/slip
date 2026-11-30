@@ -1233,10 +1233,14 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
     );
     assert_post_compiles_cxx20("var-b6-cxx20", &r_b6.actual_post);
 
-    // Variant B7: a comment containing `[[deprecated]]` in the header is NOT an
-    // attribute, so no `nested_opening`; but a comment is outside `opening_inline`'s
-    // whitelist (WP-193 fix round 7): it refuses `inline_mismatch`, an over-refusal
-    // until Kiln's written-inline bit lands (then it renames cleanly again).
+    // Variant B7: a comment containing `[[deprecated]]` in the header. What it
+    // exercises today: the multi-component check does not read the comment as an
+    // attribute, so the refusal set is exactly `inline_mismatch`, with no
+    // `nested_opening`. A comment is outside `opening_inline`'s whitelist (WP-193
+    // fix round 7), so the block refuses `inline_mismatch`, an over-refusal until
+    // Kiln's written-inline bit lands. The comment-preserving rename and its compile
+    // are not exercised until then (re-check h's note on `var-b7`); with the bit,
+    // this case goes back to asserting them.
     let r_b7 = run_inline_case(
         "var-b7-comment-not-attr",
         multi_rule,

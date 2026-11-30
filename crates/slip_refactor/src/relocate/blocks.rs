@@ -30,6 +30,7 @@ use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::{AnnId, AttrId, DeclId};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, TokKind};
+use slip_kiln::kiln::pp::RecordFlags;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
@@ -394,6 +395,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
     let main = unit.main_file().ok_or("unit has no main file")?;
 
     let sites = Sites::new(unit, ownership);
+    let macros = MacroNames::of(unit);
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
     let ties = friend_ties(unit, keys, &mut ns_cache, &mut file_cache);
@@ -594,7 +596,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // of the whitelisted forms of [namespace.def] (`opening_inline`: a comment,
             // splice, directive, macro, attribute, `extern` or `export` in it) does
             // not tell whether it is written `inline`: refuse rather than guess.
-            if root_inline_unclear(ast, sm, d) {
+            if root_inline_unclear(ast, sm, &macros, d) {
                 mover_refusals.push(Reason::InlineMismatch);
             }
             // SF-C1 (FR3): the root's inline-ness comes from every declaration of it in
@@ -604,8 +606,8 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // (A longer tail at an inline root is `nested_opening` above.)
             if new_tail.len() == 1
                 && !mover_refusals.contains(&Reason::InlineMismatch)
-                && root_declared_inline(ast, sm, d)
-                && !opening_written_inline(ast, sm, d)
+                && root_declared_inline(ast, sm, &macros, d)
+                && !opening_written_inline(ast, sm, &macros, d)
             {
                 mover_refusals.push(Reason::InlineMismatch);
             }
@@ -618,8 +620,8 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // pinning this opening's movers so it stays too.
             if new_tail.len() == 1
                 && !mover_refusals.contains(&Reason::InlineMismatch)
-                && opening_written_inline(ast, sm, d)
-                && root_declared_non_inline(ast, sm, d)
+                && opening_written_inline(ast, sm, &macros, d)
+                && root_declared_non_inline(ast, sm, &macros, d)
             {
                 mover_refusals.push(Reason::InlineMismatch);
             }
@@ -639,7 +641,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 });
             }
             if let Some(Some(dest)) = &destination
-                && inline_mismatch(dest, rule, new_tail.len(), root_declared_inline(ast, sm, d))
+                && inline_mismatch(
+                    dest,
+                    rule,
+                    new_tail.len(),
+                    root_declared_inline(ast, sm, &macros, d),
+                )
                 && !mover_refusals.contains(&Reason::InlineMismatch)
             {
                 mover_refusals.push(Reason::InlineMismatch);
@@ -1026,17 +1033,28 @@ fn nested_opening_decision<L: BasisPartLoader>(
 
 /// Whether some declaration of the namespace `d`'s entity in this unit is written
 /// `inline` (SF-C1, FR3): read-only, kept and dependency declarations included.
-pub(super) fn root_declared_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
-    ast.redecls_of(d).any(|r| opening_written_inline(ast, sm, r))
+pub(super) fn root_declared_inline(
+    ast: &Ast,
+    sm: &SourceManager,
+    macros: &MacroNames<'_>,
+    d: DeclId,
+) -> bool {
+    ast.redecls_of(d).any(|r| opening_written_inline(ast, sm, macros, r))
 }
 
 /// Whether some declaration of the namespace `d`'s entity in this unit other than
 /// `d` is not written `inline` (WD2, FR4): read-only, kept and dependency
 /// declarations included, and the root component of a nested-form opening
 /// (`namespace legacy::x {`).
-pub(super) fn root_declared_non_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
-    ast.redecls_of(d)
-        .any(|r| r != d && !is_synthetic_or_invalid(ast, r) && !opening_written_inline(ast, sm, r))
+pub(super) fn root_declared_non_inline(
+    ast: &Ast,
+    sm: &SourceManager,
+    macros: &MacroNames<'_>,
+    d: DeclId,
+) -> bool {
+    ast.redecls_of(d).any(|r| {
+        r != d && !is_synthetic_or_invalid(ast, r) && !opening_written_inline(ast, sm, macros, r)
+    })
 }
 
 /// How the opening of a namespace declaration is written (`opening_inline`).
@@ -1055,32 +1073,81 @@ pub(super) enum WrittenInline {
 /// the original (`kiln_sema` `check_namespace_inline_mismatch`); Kiln records no
 /// `inline` keyword location or bit of the declaration's own. An `Unclear`
 /// opening reads `false` here; [`root_inline_unclear`] refuses it.
-pub(super) fn opening_written_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
-    opening_inline(ast, sm, d) == WrittenInline::Inline
+pub(super) fn opening_written_inline(
+    ast: &Ast,
+    sm: &SourceManager,
+    macros: &MacroNames<'_>,
+    d: DeclId,
+) -> bool {
+    opening_inline(ast, sm, macros, d) == WrittenInline::Inline
 }
 
 /// Whether some declaration of the namespace `d`'s entity in this unit, `d`
 /// included, has an opening whose inline-ness the text does not tell exactly
 /// (audit A1, WP-193 fix round 6).
-pub(super) fn root_inline_unclear(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+pub(super) fn root_inline_unclear(
+    ast: &Ast,
+    sm: &SourceManager,
+    macros: &MacroNames<'_>,
+    d: DeclId,
+) -> bool {
     ast.redecls_of(d).any(|r| {
-        !is_synthetic_or_invalid(ast, r) && opening_inline(ast, sm, r) == WrittenInline::Unclear
+        !is_synthetic_or_invalid(ast, r)
+            && opening_inline(ast, sm, macros, r) == WrittenInline::Unclear
     })
 }
 
+/// The names of every macro the unit defines, read from Kiln's preprocessing
+/// record ([`slip_kiln::kiln::pp::PpRecord::defs`]): `#define`s in any file,
+/// command-line (`-D`) and predefined ones and builtins, a definition later
+/// undefined included (WP-193 fix round 8, HA1). It is Kiln's data, not a byte
+/// reading. [`opening_inline`] answers `Unclear` when a word of an opening's run
+/// is one of these names, without deciding whether that word is a use of the
+/// macro there. `None` (every word may be a macro) when the unit has no record,
+/// or the record says definitions were made where it did not see them
+/// (`RESTORED`: a PCH or a preprocessor-state record; `IMPORTED`: a module built
+/// from its declaration image), since an opening from there can hold an
+/// expansion of a definition the record never lists.
+pub(super) struct MacroNames<'a>(Option<BTreeSet<&'a [u8]>>);
+
+impl<'a> MacroNames<'a> {
+    pub(super) fn of(unit: &Unit<'a>) -> MacroNames<'a> {
+        let Some(pp) = unit.pp_record() else { return MacroNames(None) };
+        if pp.gaps().contains(RecordFlags::RESTORED) || pp.gaps().contains(RecordFlags::IMPORTED) {
+            return MacroNames(None);
+        }
+        let symbols: &'a Interner = unit.ast().symbols();
+        MacroNames(Some(
+            pp.defs().iter().map(|d| d.def.name().as_str(symbols).as_bytes()).collect(),
+        ))
+    }
+
+    /// Whether `word` may name a macro of the unit.
+    fn may_name(&self, word: &[u8]) -> bool {
+        self.0.as_ref().is_none_or(|names| names.contains(word))
+    }
+}
+
 /// [`opening_written_inline`]'s reading: a whitelist that fails closed by
-/// construction (audit A1; WP-193 fix round 7, GA1). It is a second reader, kept
-/// only until Kiln records a written-inline bit or the keyword's `Loc` on a
-/// namespace declaration (ledger `docs/requests/kiln-workarounds.md` row 1); then
-/// this reads that bit and the whitelist goes.
+/// construction (audit A1; WP-193 fix rounds 7 and 8, GA1 and HA1). It is a
+/// second reader, kept only until Kiln records a written-inline bit or the
+/// keyword's `Loc` on a namespace declaration (ledger
+/// `docs/requests/kiln-workarounds.md` row 37, Kiln WP-3840); then this reads
+/// that bit and the whitelist goes.
 ///
 /// The run is the text from the opening's first token to its name: where both
 /// are spelled, in one file and in order, else where both expand when the name
-/// begins every macro expansion it is in ([`opening_run`]). The answer is `Inline` or `Plain` only when the run meets
-/// all of these, and `Unclear` (the caller refuses) otherwise:
+/// begins every macro expansion it is in ([`opening_run`]). The answer is
+/// `Inline` or `Plain` only when the run meets all of these, and `Unclear` (the
+/// caller refuses) otherwise:
 /// - (bytes) only ASCII letters, digits, `_`, `:` and blanks (space, tab, `\n`,
 ///   `\r`, `\v`, `\f`): no comment, directive, splice, trigraph, digraph,
 ///   string, attribute or other punctuation;
+/// - (macros) no word of the run (`namespace`, `inline` or a written component)
+///   is the name of a macro defined anywhere in the unit, by Kiln's record
+///   ([`MacroNames`]): whether the word is a use of that macro here is not
+///   decided. A macro named like a keyword (`#define inline`, `-Dinline=`)
+///   cannot make an opening read the other way;
 /// - (words) the words other than `namespace` and `inline` are the opening's own
 ///   written name components: the names of its lexical enclosing namespaces,
 ///   innermost last, as in `namespace a::b::N` (no macro, no `extern`, no
@@ -1088,10 +1155,17 @@ pub(super) fn root_inline_unclear(ast: &Ast, sm: &SourceManager, d: DeclId) -> b
 /// - (form) the run is one of [namespace.def]'s forms, `namespace N`,
 ///   `inline namespace N`, `namespace A::B::N` or `namespace A::inline B::N`,
 ///   and the answer is `Inline` exactly when `inline` is written before `N`;
-/// - (record) when `d` is its entity's first declaration, the answer agrees with
-///   the AST's inline flag, which is then `d`'s own: a macro named like a keyword
-///   (`#define inline`) cannot make a first declaration read the other way.
-pub(super) fn opening_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> WrittenInline {
+/// - (record) on every declaration, the answer agrees with the entity's AST
+///   inline flag (`NamespaceData::INLINE`). On the first declaration the flag is
+///   the declaration's own; on a later one, a plain reopening of an inline
+///   namespace (which clang accepts with a warning) is `Unclear` too, and an
+///   inline reopening of a non-inline one is ill-formed.
+pub(super) fn opening_inline(
+    ast: &Ast,
+    sm: &SourceManager,
+    macros: &MacroNames<'_>,
+    d: DeclId,
+) -> WrittenInline {
     let flag = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
     let Some(ext) = ast.decl_extents.get(d) else {
         return if flag { WrittenInline::Inline } else { WrittenInline::Plain };
@@ -1101,15 +1175,21 @@ pub(super) fn opening_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> Writte
     if !run.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b':' || is_blank(c)) {
         return WrittenInline::Unclear;
     }
-    let Some((reading, components)) = opening_form(&run_tokens(run)) else {
+    let toks = run_tokens(run);
+    // (macros) no word of the run (`namespace`, `inline`, a written component) is
+    // the name of a macro defined anywhere in the unit (fix round 8, HA1).
+    if toks.iter().any(|t| matches!(t, RunTok::Word(w) if macros.may_name(w))) {
+        return WrittenInline::Unclear;
+    }
+    let Some((reading, components)) = opening_form(&toks) else {
         return WrittenInline::Unclear;
     };
     // (words)
     if components != lexical_enclosing_names(ast, d, components.len()) {
         return WrittenInline::Unclear;
     }
-    // (record)
-    if ast.first(d) == d && (reading == WrittenInline::Inline) != flag {
+    // (record) on every declaration, not only the first (fix round 8, HA1).
+    if (reading == WrittenInline::Inline) != flag {
         return WrittenInline::Unclear;
     }
     reading
@@ -1676,19 +1756,30 @@ mod tests {
     use slip_kiln::kiln::ast::types::TypeNames;
     use slip_kiln::tree::Tree;
 
-    use super::{WrittenInline, opening_inline};
+    use super::{MacroNames, WrittenInline, opening_inline};
 
     /// The reading of every namespace opening of `src`, in source order (by name).
     fn readings(tag: &str, src: &str, args: &[&str]) -> Vec<(String, WrittenInline)> {
+        readings_with(tag, src, args, true)
+    }
+
+    /// [`readings`], with or without Kiln's preprocessing record.
+    fn readings_with(
+        tag: &str,
+        src: &str,
+        args: &[&str],
+        pp_record: bool,
+    ) -> Vec<(String, WrittenInline)> {
         let exe = std::env::current_exe().unwrap();
         let tree = Tree::new(exe.parent().unwrap(), tag, &[("main.cpp", src.as_bytes())]).unwrap();
         let obs = tree.observer("main.cpp", "c++20", args);
         let mut o = ParseOptions::default();
-        o.pp_record = true;
+        o.pp_record = pp_record;
         o.written = true;
         let (_, r) = tree
             .parse(&obs, &o, |unit| {
                 let ast = unit.ast();
+                let macros = MacroNames::of(unit);
                 let mut out = Vec::new();
                 let mut stack = vec![ast.tu];
                 while let Some(x) = stack.pop() {
@@ -1704,7 +1795,7 @@ mod tests {
                     if ast.decls.get(x).kind() == DeclKind::Namespace {
                         let mut name = String::new();
                         ast.write_decl_name(x, false, &mut name);
-                        out.push((name, opening_inline(ast, unit.sm(), x)));
+                        out.push((name, opening_inline(ast, unit.sm(), &macros, x)));
                     }
                 }
                 out
@@ -1754,15 +1845,17 @@ mod tests {
                 &[],
                 &[("a", Plain), ("p", Unclear)],
             ),
-            // (form) `export`; and `inline` before the first component, from a
-            // keyword macro, on a declaration that is not the first.
+            // (form, macros) `inline` before the first component, from a keyword
+            // macro, on a declaration that is not the first; the first, written
+            // `inline` before the macro is defined, is `Unclear` too (fix round 8:
+            // a macro defined anywhere in the unit).
             (
                 "keyword-macro-form",
                 "inline namespace p {}\n#define inline\nnamespace inline p {}\n",
                 &[],
-                &[("p", Inline), ("p", Unclear)],
+                &[("p", Unclear), ("p", Unclear)],
             ),
-            // (record) the same text as a first declaration written plain.
+            // (macros, record) the same text as a first declaration written plain.
             (
                 "keyword-macro-record",
                 "namespace a {}\n#define inline\nnamespace a::inline p {}\n",
@@ -1779,6 +1872,44 @@ mod tests {
                 &[("a", Plain), ("p", Inline), ("a", Plain), ("p", Unclear)],
             ),
             ("name-begins-macro", "#define N p\nnamespace N {}\n", &[], &[("p", Plain)]),
+            // Fix round 8 (HA1). (macros) a later declaration of an inline namespace
+            // in nested form with `#define inline`: the form, the words and the flag
+            // all say `Inline`; only the macro check refuses it.
+            (
+                "fr8-keyword-macro-later",
+                "namespace a { inline namespace p {} }\n#define inline\nnamespace a::inline p {}\n",
+                &[],
+                &[("a", Plain), ("p", Unclear), ("a", Plain), ("p", Unclear)],
+            ),
+            // (macros) defined, then undefined, after the opening: still `Unclear`.
+            (
+                "fr8-macro-defined-after",
+                "inline namespace p {}\n#define inline\n#undef inline\nnamespace q {}\n",
+                &[],
+                &[("p", Unclear), ("q", Plain)],
+            ),
+            // (macros) a command-line definition (`-D`), here of a component.
+            (
+                "fr8-macro-command-line",
+                "namespace a::inline p {}\n",
+                &["-Da=a"],
+                &[("a", Plain), ("p", Unclear)],
+            ),
+            // (macros) a macro named `namespace`, undefined before the opening.
+            (
+                "fr8-macro-namespace",
+                "#define namespace namespace\n#undef namespace\nnamespace p {}\n",
+                &[],
+                &[("p", Unclear)],
+            ),
+            // (record) a later declaration that reads the other way from the
+            // entity's flag, with no macro: a plain reopening of an inline namespace.
+            (
+                "fr8-record-later",
+                "inline namespace p {}\nnamespace p {}\n",
+                &[],
+                &[("p", Inline), ("p", Unclear)],
+            ),
         ];
         for (tag, src, args, want) in cases {
             let got = readings(&format!("fr7-unit-{tag}"), src, args);
@@ -1786,5 +1917,14 @@ mod tests {
                 want.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect();
             assert_eq!(got, want, "{tag}");
         }
+    }
+
+    /// Fix round 8: with no preprocessing record, every word may name a macro,
+    /// so no opening with a run answers.
+    #[test]
+    fn fr8_no_record_reads_unclear() {
+        use WrittenInline::Unclear;
+        let got = readings_with("fr8-no-record", "namespace p {}\n", &[], false);
+        assert_eq!(got, vec![("p".to_owned(), Unclear)]);
     }
 }

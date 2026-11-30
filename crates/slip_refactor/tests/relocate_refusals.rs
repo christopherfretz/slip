@@ -3845,7 +3845,7 @@ fn audit_a1_an_inline_the_text_does_not_join_to_the_name_refuses() {
 // WP-193 fix round 7: the written-`inline` reader is a whitelist that fails
 // closed by construction (`opening_inline`; re-check g's GA1 and G-C1). Until
 // Kiln records a written-inline bit (ledger `docs/requests/kiln-workarounds.md`
-// row 1), an opening answers `Inline` or `Plain` only when the text from its first
+// row 37), an opening answers `Inline` or `Plain` only when the text from its first
 // token to its name is one of [namespace.def]'s forms in letters, digits, `_`,
 // `:` and blanks, with its own written name components; anything else refuses
 // `inline_mismatch` with the block's movers as pins.
@@ -4037,6 +4037,255 @@ fn fr7_the_whitelisted_forms_read_and_rename() {
         assert_converged(t, &lp, None);
         assert!(post(&lp, "a.cpp").contains("acme {"), "{t}: {}", post(&lp, "a.cpp"));
     }
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 fix round 8: re-check h's HA1, HC1 and HC2 (`docs/wp/WP-193.md` "Fix
+// round 8"). The bug class: a byte reading of the opening trusted where nothing
+// checks it against Kiln's record. `opening_inline` now answers `Unclear` when a
+// word of the run names a macro defined anywhere in the unit (Kiln's
+// `PpRecord::defs()`, command-line definitions included), and checks its reading
+// against the entity's `NamespaceData::INLINE` on every declaration, not only the
+// first.
+
+/// The pre-image compiles under every observer, and the image Slip wrote before
+/// fix round 8 (the opening's name `legacy` renamed in every file not under
+/// `dep/`, here by replacing `open` with `renamed`) is rejected or changes
+/// meaning: clang's first error contains `want`.
+fn old_image_fails(
+    name: &str,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    open: &str,
+    renamed: &str,
+    want: &str,
+) {
+    let pre: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    compile_with(&format!("{name}-pre"), &pre, obs, &[]).unwrap();
+    let old = naive_rename(files, open, renamed);
+    assert_ne!(old, pre, "{name}: `{open}` is not in the owned files");
+    let err = compile_with(&format!("{name}-old"), &old, obs, &[]).unwrap_err();
+    assert!(err.contains(want), "{name}: want `{want}`: {err}");
+}
+
+/// The dependency's first declaration of the inline `a::legacy`.
+const DEP_A_INLINE_LEGACY: &str =
+    "#pragma once\nnamespace a { inline namespace legacy { constexpr int f() { return 1; } } }\n";
+/// `g(long)` in `a`, which an unqualified `g(0)` finds once `a::legacy`'s `g(int)`
+/// is no longer in an inline namespace.
+const USE_A_G_LONG: &str =
+    "namespace a { constexpr int g(long) { return 1; } static_assert(g(0) == 2); }\n";
+const NESTED_PLAIN_BY_MACRO: &str = "#define inline\nnamespace a::inline legacy";
+const G_INT: &str = "{ constexpr int g(int) { return 2; } }";
+const STATIC_ASSERT: &str = "static assertion failed";
+
+#[test]
+fn ha1_a_later_nested_opening_written_plain_by_a_keyword_macro_refuses() {
+    // Re-check h's HA1: `#define inline` (empty) makes the later opening
+    // `namespace a::inline legacy` plain, while its text is a whitelisted form read
+    // `Inline` and the root is inline (its first declaration is the dependency's, or
+    // is kept by `stay`), so neither SF-C1 nor WD2 nor the first-declaration record
+    // check fired: round 1 renamed it to the first, plain, `a::acme`. Now the macro
+    // check refuses it.
+    let ra = rr("a::legacy", "a::acme");
+    let renamed = "namespace a::inline acme";
+    // `h1c`: a global-namespace-like overload `a::g(long)` is chosen after the
+    // rename (a meaning change).
+    let a = format!(
+        "#include \"dep/o.h\"\n{NESTED_PLAIN_BY_MACRO} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
+    );
+    let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
+    old_image_fails("h1c", &files, None, "namespace a::inline legacy", renamed, STATIC_ASSERT);
+    assert_a1_refused("h1c", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    // `h1h`: an unqualified call with no overload no longer finds `g`.
+    let a = format!(
+        "#include \"dep/o.h\"\n{NESTED_PLAIN_BY_MACRO} {G_INT}\n#undef inline\nnamespace a {{ static_assert(g(0) == 2); }}\n"
+    );
+    let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
+    let undeclared = "use of undeclared identifier 'g'";
+    old_image_fails("h1h", &files, None, "namespace a::inline legacy", renamed, undeclared);
+    assert_a1_refused("h1h", &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    // `h1f`: the destination, inline, in a dependency included after the block.
+    let late = "#pragma once\nnamespace a { inline namespace acme {} }\n";
+    let a = format!(
+        "#include \"dep/o.h\"\n{NESTED_PLAIN_BY_MACRO} {{ {G2} }}\n#undef inline\n#include \"dep/late.h\"\n"
+    );
+    let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("dep/late.h", late), ("a.cpp", a.as_str())];
+    let reopened = "non-inline namespace cannot be reopened as inline";
+    old_image_fails("h1f", &files, None, "namespace a::inline legacy", renamed, reopened);
+    assert_a1_refused("h1f", &ra, &files, None, "a.cpp:3:1", "a::g()");
+    // `h1g`: the first declaration owned and kept by `stay a::f()`.
+    let a = format!(
+        "namespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }}\n{NESTED_PLAIN_BY_MACRO} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
+    );
+    let files = [("a.cpp", a.as_str())];
+    let lp = pin_loop("h1g", &ra, "stay a::f()\n", &files, None);
+    let refused = "refuse(inline_mismatch) a.cpp:3:1 pin a::g(int)";
+    assert_refused_then_kept("h1g", &lp, &[refused], &files, None);
+}
+
+#[test]
+fn ha1_variants_where_the_macro_is_and_where_the_first_declaration_is() {
+    // The implementer's variants of HA1 (fix round 8). Before the round each
+    // converged in round 1 to an image clang rejects or whose `static_assert`
+    // fails; each now refuses `inline_mismatch` and keeps the pre-image.
+    let ra = rr("a::legacy", "a::acme");
+    let open = "namespace a::inline legacy";
+    let renamed = "namespace a::inline acme";
+    let kw = "#pragma once\n#define inline\n";
+    // The macro in an owned header and in a read-only dependency header.
+    for (t, kw_path) in [("v-inl-owned-hdr", "kw.h"), ("v-inl-dep-hdr", "dep/kw.h")] {
+        let a = format!(
+            "#include \"dep/o.h\"\n#include \"{kw_path}\"\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
+        );
+        let files = [("dep/o.h", DEP_A_INLINE_LEGACY), (kw_path, kw), ("a.cpp", a.as_str())];
+        old_image_fails(t, &files, None, open, renamed, STATIC_ASSERT);
+        assert_a1_refused(t, &ra, &files, None, "a.cpp:3:1", "a::g(int)");
+    }
+    // The macro on the command line (`-Dinline=`); the dependency guards its own
+    // `inline` with `push_macro`/`pop_macro`.
+    let dep_pp = "#pragma once\n#pragma push_macro(\"inline\")\n#undef inline\nnamespace a { inline namespace legacy { constexpr int f() { return 1; } } }\n#pragma pop_macro(\"inline\")\n";
+    let o: &[(&str, &[&str])] = &[("a.cpp", &["-Dinline="])];
+    let a = format!("#include \"dep/o.h\"\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}");
+    let files = [("dep/o.h", dep_pp), ("a.cpp", a.as_str())];
+    old_image_fails("v-inl-cmdline", &files, Some(o), open, renamed, STATIC_ASSERT);
+    assert_a1_refused("v-inl-cmdline", &ra, &files, Some(o), "a.cpp:2:1", "a::g(int)");
+    // The same with the first declaration owned and kept by `stay`.
+    let a = format!(
+        "#pragma push_macro(\"inline\")\n#undef inline\nnamespace a {{ inline namespace legacy {{ constexpr int f() {{ return 1; }} }} }}\n#pragma pop_macro(\"inline\")\n{open} {G_INT}\n#undef inline\n{USE_A_G_LONG}"
+    );
+    let files = [("a.cpp", a.as_str())];
+    old_image_fails("v-first-stay-cmdline", &files, Some(o), open, renamed, STATIC_ASSERT);
+    let lp = pin_loop("v-first-stay-cmdline", &ra, "stay a::f()\n", &files, Some(o));
+    let refused = "refuse(inline_mismatch) a.cpp:5:1 pin a::g(int)";
+    assert_refused_then_kept("v-first-stay-cmdline", &lp, &[refused], &files, Some(o));
+    // The macro at the innermost component of a three-part opening.
+    let dep3 = "#pragma once\nnamespace a::b { inline namespace legacy { constexpr int f() { return 1; } } }\n";
+    let a = format!(
+        "#include \"dep/o.h\"\n#define inline\nnamespace a::b::inline legacy {G_INT}\n#undef inline\nnamespace a::b {{ constexpr int g(long) {{ return 1; }} static_assert(g(0) == 2); }}\n"
+    );
+    let files = [("dep/o.h", dep3), ("a.cpp", a.as_str())];
+    let (o3, r3) = ("namespace a::b::inline legacy", "namespace a::b::inline acme");
+    old_image_fails("v-pos-inner3", &files, None, o3, r3, STATIC_ASSERT);
+    let rab = rr("a::b::legacy", "a::b::acme");
+    assert_a1_refused("v-pos-inner3", &rab, &files, None, "a.cpp:3:1", "a::b::g(int)");
+    // The macro before a middle component: the root `a::b` is the implicit opening
+    // `namespace a::inline b` of `namespace a::inline b::legacy`.
+    let depm =
+        "#pragma once\nnamespace a { inline namespace b { constexpr int f() { return 1; } } }\n";
+    let a = "#include \"dep/o.h\"\n#define inline\nnamespace a::inline b::legacy { constexpr int g(int) { return 2; } }\n#undef inline\nnamespace a { constexpr int g(long) { return 1; } static_assert(b::legacy::g(0) == 2); }\n";
+    let files = [("dep/o.h", depm), ("a.cpp", a)];
+    let (om, rm) = ("namespace a::inline b::legacy", "namespace a::inline acme::legacy");
+    old_image_fails("v-pos-middle", &files, None, om, rm, "no member named 'legacy'");
+    let rb = rr("a::b", "a::acme");
+    assert_a1_refused("v-pos-middle", &rb, &files, None, "a.cpp:3:1", "a::legacy::g(int)");
+}
+
+#[test]
+fn hc1_h6_a_first_declaration_read_plain_against_an_inline_flag_refuses() {
+    // Re-check h's HC1 (probe `h6`): `#define namespace namespace a::inline` in a
+    // header makes the first declaration `namespace legacy` inline, its text read
+    // `Plain`; a plain `a::acme` is in a dependency. Read `Plain` and trusted, it
+    // renames to `namespace a::inline acme`, which reopens a non-inline namespace as
+    // inline. Fix round 7's record check refused it (only one way: the mutant that
+    // checks only an `Inline` reading against a plain flag let it through); from
+    // round 8 the macro check refuses it first, and the lib test's
+    // `fr8-record-later` row and `fr8_every_declaration_s_reading_is_checked_…`
+    // keep the record check two-way.
+    let dep = "#pragma once\nnamespace a { namespace acme {} }\n";
+    let kw = "#pragma once\n#define namespace namespace a::inline\n";
+    let a = "#include \"dep/o.h\"\n#include \"kw.h\"\nnamespace legacy { constexpr int g() { return 2; } }\n#undef namespace\n";
+    let files = [("dep/o.h", dep), ("kw.h", kw), ("a.cpp", a)];
+    let reopened = "non-inline namespace cannot be reopened as inline";
+    old_image_fails("h6", &files, None, "namespace legacy", "namespace acme", reopened);
+    assert_a1_refused("h6", &rr("a::legacy", "a::acme"), &files, None, "a.cpp:3:1", "a::g()");
+}
+
+#[test]
+fn fr8_every_declaration_s_reading_is_checked_against_the_entity_s_flag() {
+    // Ruling 1(b): a plain reopening of an inline root reads `Unclear` (its reading
+    // disagrees with `NamespaceData::INLINE`), not only on a first declaration. Under
+    // a multi-component `--to`, SF-C1 and WD2 do not apply and `nested_opening`
+    // refused alone; the record check adds `inline_mismatch` at every opening of
+    // the root, with the same pins. It kills the mutants "record check on the first
+    // declaration only" and "record check one way" (re-check h's H1).
+    let r = rr("legacy", "acme::v2");
+    let a = "inline namespace legacy { constexpr int f() { return 1; } }\nnamespace legacy { constexpr int g(int) { return 2; } }\nconstexpr int g(long) { return 1; }\nstatic_assert(g(0) == 2);\n";
+    let files = [("a.cpp", a)];
+    let lp = pin_loop("fr8-1b-plain-reopen", &r, "", &files, None);
+    assert_refused_then_kept(
+        "fr8-1b-plain-reopen",
+        &lp,
+        &[
+            "refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()",
+            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::g(int)",
+            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:2:1 pin legacy::g(int)",
+        ],
+        &files,
+        None,
+    );
+    // The inline opening in a dependency.
+    let dep = "#pragma once\ninline namespace legacy { constexpr int f() { return 1; } }\n";
+    let a = "#include \"dep/o.h\"\nnamespace legacy { constexpr int g(int) { return 2; } }\nconstexpr int g(long) { return 1; }\nstatic_assert(g(0) == 2);\n";
+    let files = [("dep/o.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("fr8-1b-plain-reopen-dep", &r, "", &files, None);
+    assert_refused_then_kept(
+        "fr8-1b-plain-reopen-dep",
+        &lp,
+        &[
+            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::g(int)",
+            "refuse(nested_opening) a.cpp:2:1 pin legacy::g(int)",
+        ],
+        &files,
+        None,
+    );
+}
+
+#[test]
+fn fr8_over_refusals_a_word_of_the_run_named_like_a_macro() {
+    // Openings the macro check refuses although the reading would be right: the
+    // macro is function-like (not expanded before `legacy` or `::`), expands to
+    // itself, is undefined before the opening or defined after it. Accepted until
+    // Kiln's written-inline bit lands; each refuses `inline_mismatch` and staying
+    // its pins keeps the block.
+    let ra = rr("a::legacy", "a::acme");
+    let use_a = "namespace a { static_assert(g(0) == 2); }\n";
+    for (t, before, after) in [
+        ("fr8-over-fnlike-inline", "#define inline(x) x\n", "#undef inline\n"),
+        ("fr8-over-self-inline", "#define inline inline\n", "#undef inline\n"),
+        ("fr8-over-undef-before", "#define inline\n#undef inline\n", ""),
+        ("fr8-over-defined-after", "", "#define inline\n#undef inline\n"),
+        ("fr8-over-self-component", "#define a a\n", "#undef a\n"),
+        ("fr8-over-fnlike-component", "#define a(x) x\n", "#undef a\n"),
+    ] {
+        let a = format!(
+            "#include \"dep/o.h\"\n{before}namespace a::inline legacy {G_INT}\n{after}{use_a}"
+        );
+        let files = [("dep/o.h", DEP_A_INLINE_LEGACY), ("a.cpp", a.as_str())];
+        let line = 2 + before.lines().count();
+        assert_a1_refused(t, &ra, &files, None, &format!("a.cpp:{line}:1"), "a::g(int)");
+    }
+    // A macro named `namespace` (expanding to itself) in a dependency header.
+    let dep = "#pragma once\n#define namespace namespace\n";
+    let a = format!("#include \"dep/kw.h\"\nnamespace legacy {{ {G2} }}\n");
+    let files = [("dep/kw.h", dep), ("a.cpp", a.as_str())];
+    assert_a1_refused("fr8-over-self-namespace", &rule(), &files, None, "a.cpp:2:1", "legacy::g()");
+}
+
+#[test]
+fn hc2_q4_a_wrapped_opening_refuses_crossing() {
+    // Re-check h's HC2 (probe `q4_crossing_wrap_with_use`): an opening whose name is
+    // a macro argument of a variadic wrapper reads `Plain` (the run is spelled
+    // `namespace `) and refuses `crossing` from the tier-1 site, pinning its movers;
+    // the use after the block keeps compiling. It kills re-check h's mutant C1 (the
+    // tier-1 branch always keeps, which leaves the block silently unmigrated).
+    let a = "#define WRAP(...) __VA_ARGS__\nWRAP(namespace legacy { constexpr int g() { return 2; } })\nstatic_assert(legacy::g() == 2);\n";
+    let files = [("a.cpp", a)];
+    let lp = pin_loop("q4-crossing-wrap", &rule(), "", &files, None);
+    let refused = "refuse(crossing) a.cpp:2:1 pin legacy::g()";
+    assert_refused_then_kept("q4-crossing-wrap", &lp, &[refused], &files, None);
 }
 
 // ---------------------------------------------------------------------------
