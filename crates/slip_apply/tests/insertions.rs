@@ -11,6 +11,10 @@
 
 #![forbid(unsafe_code)]
 
+#[allow(dead_code, reason = "a part of the shared helper")]
+#[path = "../../slip_kiln/tests/common/work_root.rs"]
+mod work_root;
+
 use std::collections::BTreeMap;
 use std::io;
 use std::process::Command;
@@ -164,8 +168,8 @@ fn insert_rank_order() {
     assert_eq!(post, "// FIRST\n// SECOND\n// THIRD\nint x;\n");
 
     // Two insertions with different `at` clamped to the same copy boundary `c.lo`
-    // where `at_1 < at_2` has `rank_1 > rank_2`: apply MUST still order by `rank`
-    // rather than raw input order!
+    // where `at_1 < at_2` has `rank_1 > rank_2`: the copy keeps the root's
+    // order, by offset first (FR3, SF-D; `rank` orders one offset only).
     let pre2 = "  int x;\nSLOT\n";
     let slot_lo = pre2.find("SLOT").unwrap() as u64;
     let slot_hi = slot_lo + 4;
@@ -185,7 +189,20 @@ fn insert_rank_order() {
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
     let p2 = post2.find("// RANK_2").unwrap();
     let p10 = post2.find("// RANK_10").unwrap();
-    assert!(p2 < p10, "rank 2 must precede rank 10 in copy: {post2:?}");
+    assert!(p10 < p2, "offset 0 must precede offset 1 in the copy: {post2:?}");
+    let (set3, id3, mem3) = make_set(
+        b"/src/b.cc",
+        pre2.as_bytes(),
+        vec![],
+        vec![
+            ins(0, Side::Before, 10, (2, 5), lit("// RANK_10")),
+            ins(1, Side::Before, 2, (2, 5), lit("// RANK_2")),
+        ],
+    );
+    let root = String::from_utf8(build(&set3, id3, &mem3).unwrap().blobs[0].1.clone()).unwrap();
+    assert_eq!(root, "  // RANK_10\n  // RANK_2\n  int x;\nSLOT\n");
+    // The copy starts after the indentation, which it does not hold.
+    assert_eq!(post2, "  // RANK_10\n  // RANK_2\nint x;\n\n");
 }
 
 /// WP-174 named test: `insert-travels-with-copy` (also kills mutation 4).
@@ -283,16 +300,38 @@ fn insert_at_directive_refused() {
     assert!(matches!(build(&set3, id3, &mem3), Err(ApplyError::Invalid(_))));
 
     // 4. Positive control: `#` inside a comment or raw string literal is NOT a directive.
-    let pre4 = "int a;\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\";\nint b;\n";
-    let after_comment = pre4.find("//").unwrap() as u64;
+    // (FR4: the offset is before the comment and the bound token is the
+    // first one after it: tokens between the two are refused since fix
+    // round 4, `spec/edits.md` §4.2, so the gap no longer holds the raw
+    // string; the second insertion sits after it.)
+    // FR5 (SF-3): the raw-string half again: a third insertion, `after`,
+    // bound to the raw string literal itself, its offset past the two
+    // spaces that follow it. The `#define` inside the literal is no
+    // directive, so the gap is clean and the set builds.
+    let pre4 = "int a;\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\"  ;\nint b;\n";
+    let before_comment = pre4.find("//").unwrap() as u64;
+    let konst = pre4.find("const").unwrap() as u64;
+    let raw_lo = pre4.find("R\"(").unwrap() as u64;
+    let raw_hi = pre4.find(")\"").unwrap() as u64 + 2;
+    let raw_end = pre4.find(";\nint b").unwrap() as u64 + 1;
     let int_b = pre4.find("int b").unwrap() as u64;
+    assert_eq!(&pre4.as_bytes()[raw_hi as usize..raw_hi as usize + 3], b"  ;");
     let (set4, id4, mem4) = make_set(
         b"/src/a.cc",
         pre4.as_bytes(),
         vec![],
-        vec![ins(after_comment, Side::Before, 0, (int_b, int_b + 3), lit("// ok"))],
+        vec![
+            ins(before_comment, Side::Before, 0, (konst, konst + 5), lit("// ok")),
+            ins(raw_hi + 2, Side::After, 0, (raw_lo, raw_hi), lit("/* ok3 */")),
+            ins(raw_end, Side::Before, 0, (int_b, int_b + 3), lit("// ok2")),
+        ],
     );
-    assert!(build(&set4, id4, &mem4).is_ok());
+    let built4 = build(&set4, id4, &mem4).unwrap();
+    let post4 = String::from_utf8(built4.blobs[0].1.clone()).unwrap();
+    assert_eq!(
+        post4,
+        "int a;\n// ok\n// #define NOT_A_DIRECTIVE\nconst char* s = R\"(\n#define ALSO_NOT\n)\"\n/* ok3 */\n  ;\n// ok2\nint b;\n"
+    );
 }
 
 /// WP-174 named test: `insert-indent-own-line`.
@@ -393,8 +432,7 @@ fn insert_patch_form() {
 
     // Apply with `patch -p0` if installed and check exact post-image bytes.
     if Command::new("patch").arg("--version").output().is_ok() {
-        let dir = std::env::var_os("SLIP_TEST_ROOT")
-            .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+        let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("wp174-patch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.h"), pre.as_bytes()).unwrap();
@@ -609,7 +647,7 @@ impl TravelOracle<'_> {
 ///    independent `TravelOracle`, and the own-line invariant.
 #[test]
 #[allow(clippy::too_many_lines)]
-fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
+fn inner_copy_of_unrelated_edit_suppresses_travel() {
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self) -> u64 {
@@ -638,7 +676,7 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
     );
     let built_base = build(&set_base, id_base, &mem_base).unwrap();
     let post_base = String::from_utf8(built_base.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_base, "aa zz cc;\naa \nINS\nzz cc;\nYY;\n");
+    assert_eq!(post_base, "aa zz cc;\naa\nINS\n zz cc;\nYY;\n");
     assert_eq!(built_base.overlay.spellings.len(), 1);
     let ob = built_base.overlay.spellings[0];
     assert_eq!(&post_base[ob.lo as usize..ob.hi as usize], "INS");
@@ -656,7 +694,7 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
     );
     let built_x = build(&set_x, id_x, &mem_x).unwrap();
     let post_x = String::from_utf8(built_x.blobs[0].1.clone()).unwrap();
-    assert_eq!(post_x, "aa zz cc;\naa \nINS\nzz cc;\nINS\nbb;\n");
+    assert_eq!(post_x, "aa zz cc;\naa\nINS\n zz cc;\nINS\nbb;\n");
     let ob_ranges: Vec<(usize, usize, Digest)> =
         built_x.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize, o.key)).collect();
     let text_ranges: Vec<(usize, usize, Digest)> =
@@ -775,7 +813,9 @@ fn zz_inner_copy_of_unrelated_edit_suppresses_travel() {
                     }
                 }
                 Side::After => {
-                    if rng.below(3) == 0 && (thi as usize) < prop_pre.len() {
+                    // FR4: only over white space (a token between the offset
+                    // and the bound token is refused, `spec/edits.md` §4.2).
+                    if rng.below(3) == 0 && prop_pre.as_bytes().get(thi as usize) == Some(&b' ') {
                         thi + 1
                     } else {
                         thi
@@ -952,7 +992,9 @@ fn insert_expansion_after_code_breaks_line() {
     let built2 = build(&set2, id2, &mem2).unwrap();
     let post2 = String::from_utf8(built2.blobs[0].1.clone()).unwrap();
     assert!(!post2.contains("x = g;"), "must break line before `g;`: {post2:?}");
-    assert_eq!(post2, "x = \ng;\nfoo;\n");
+    // The space before `foo` stays before it (FR3: the white space ending the
+    // line before an insertion moves after it, at the root as in a copy).
+    assert_eq!(post2, "x =\ng;\n foo;\n");
 
     // 3. Nested copy chain spliced after code propagates leading_insert_eol.
     let pre3 = "foo;\nx = BAR;\n";
@@ -968,12 +1010,47 @@ fn insert_expansion_after_code_breaks_line() {
     );
     let built3 = build(&set3, id3, &mem3).unwrap();
     let post3 = String::from_utf8(built3.blobs[0].1.clone()).unwrap();
-    assert_eq!(post3, "h\nfoo;\nx = \nh\nfoo;;\n");
+    assert_eq!(post3, "h\nfoo;\nx =\nh\n foo;;\n");
     let ob_ranges: Vec<(usize, usize)> =
         built3.overlay.spellings.iter().map(|o| (o.lo as usize, o.hi as usize)).collect();
     let h_ranges: Vec<(usize, usize)> =
         post3.match_indices('h').map(|(i, s)| (i, i + s.len())).collect();
     assert_eq!(ob_ranges, h_ranges);
+}
+
+/// WP-174 FR7 merge with WP-188: with insertions, each top-level edit and
+/// batch of insertions keeps a span of its own, as the post-image is
+/// written once the line structure is settled. A run's span starts at the
+/// white space it moves after it; runs that meet are one span.
+#[test]
+fn fr7_ovly2_spans_with_insertions() {
+    use slip_model::overlay::OverlaySpan;
+    let span = |pre_lo, pre_hi, post_lo, post_hi| OverlaySpan { pre_lo, pre_hi, post_lo, post_hi };
+    let pre = "x = foo; y = bar;\n";
+    let (set, id, mem) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(13, 16, lit("baz"))],
+        vec![ins(4, Side::Before, 0, (4, 7), lit("g;"))],
+    );
+    let built = build(&set, id, &mem).unwrap();
+    assert_eq!(built.blobs[0].1, b"x =\ng;\n foo; y = baz;\n");
+    assert_eq!(built.overlay.files[0].spans, vec![span(3, 4, 3, 8), span(13, 16, 17, 20)]);
+
+    // Two batches with only a space between them meet: one run, one span.
+    let pre = "f(a, b);\n";
+    let (set, id, mem) = make_set(
+        b"/src/b.cc",
+        pre.as_bytes(),
+        vec![rep(0, 1, lit("h"))],
+        vec![
+            ins(4, Side::After, 0, (3, 4), lit("// A")),
+            ins(5, Side::Before, 0, (5, 6), lit("// B")),
+        ],
+    );
+    let built = build(&set, id, &mem).unwrap();
+    assert_eq!(built.blobs[0].1, b"h(a,\n// A\n// B\n b);\n");
+    assert_eq!(built.overlay.files[0].spans, vec![span(0, 1, 0, 1), span(4, 5, 4, 16)]);
 }
 
 /// WP-174 FR1 (S2 D4): a keyed `Piece::Identifier` in an insertion records an
@@ -1419,7 +1496,7 @@ fn insert_copy_indent_matches_root() {
 /// inner copy to contain the WHOLE bound token (`ie.token.hi <= c2.hi`, B3),
 /// and consults EVERY carried replace (not only the first, B7).
 #[test]
-fn zzb_inner_copy_conjuncts() {
+fn inner_copy_conjuncts() {
     let pre = "aa bb cc;\nXX;\nYY;\n";
     let key = d(0x99);
     let insb =
@@ -1782,8 +1859,10 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
 
     // 4. Double backslash before newline (`\\\\\n` and `\\\\\r\n`): in C++
     //    [lex.phases] translation phase 2, `\` immediately before `\n` ALWAYS
-    //    splices the next line (even after another `\`), so both root and copy
-    //    paths must break the splice so `g;` is not swallowed into the comment.
+    //    splices the next line (even after another `\`), so `foo;` is part of
+    //    the comment. FR4: an insertion bound to it would make it code (the
+    //    line break the insertion needs ends the comment), so the set is
+    //    refused at the root and through the copy (`spec/edits.md` §4.2).
     {
         let pre_bs2 = "// comment \\\\\nfoo;\n";
         let foo_bs2 = pre_bs2.find("foo").unwrap() as u64;
@@ -1793,10 +1872,11 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
             vec![],
             vec![ins(foo_bs2, Side::Before, 0, (foo_bs2, foo_bs2 + 3), lit("g;"))],
         );
-        let root_post =
-            String::from_utf8(build(&root_set, root_id, &root_mem).unwrap().blobs[0].1.clone())
-                .unwrap();
-        assert_eq!(root_post, "// comment \\\\\n\ng;\nfoo;\n");
+        let root = build(&root_set, root_id, &root_mem);
+        assert!(
+            matches!(&root, Err(ApplyError::Invalid(m)) if m.contains("inside a comment")),
+            "{root:?}"
+        );
 
         let (copy_set, copy_id, copy_mem) = make_set(
             b"/src/bs2.cc",
@@ -1808,10 +1888,11 @@ fn adv_line_splice_chains_macros_and_double_backslash() {
             )],
             vec![ins(foo_bs2, Side::Before, 0, (foo_bs2, foo_bs2 + 3), lit("g;"))],
         );
-        let copy_post =
-            String::from_utf8(build(&copy_set, copy_id, &copy_mem).unwrap().blobs[0].1.clone())
-                .unwrap();
-        assert_eq!(copy_post, root_post);
+        let copy = build(&copy_set, copy_id, &copy_mem);
+        assert!(
+            matches!(&copy, Err(ApplyError::Invalid(m)) if m.contains("inside a comment")),
+            "{copy:?}"
+        );
     }
 
     // 5. Replace edit whose output ends with `\\\n` immediately before an
@@ -2251,5 +2332,3291 @@ fn adv_boundaries_byte0_eof_mixed_eol_ws_and_multi_batch() {
         );
         let post = String::from_utf8(build(&set, id, &mem).unwrap().blobs[0].1.clone()).unwrap();
         assert_eq!(post, "  G;\n   \t\n  int x;\n");
+    }
+}
+
+// ===================================================================
+// WP-174 fix round 3: one line structure for the root and every copy.
+//
+// The bug class: an insertion whose line structure differs between the
+// root path and a copy path, so that clang reads the two images
+// differently. Each test builds the root image (insertions only) and the
+// same insertions reached through identity copies cut at the shapes that
+// broke it, asserts the images and their obligations are byte-identical,
+// that every insertion starts a logical line of its own (an independent
+// reader of splices, as clang and Kiln read them), and that clang 19
+// accepts the image, which it does not when an insertion is joined to the
+// line before it.
+// ===================================================================
+
+const CLANG: &str = "clang++-19";
+
+/// A post-image and its obligations `(lo, hi, key)`.
+type Fr3Image = (Vec<u8>, Vec<(u64, u64, Digest)>);
+
+/// The post-image of file `of` and its obligations.
+fn fr3_image(
+    files: &[(&[u8], &[u8])],
+    edits: Vec<Edit>,
+    inss: Vec<InsertEdit>,
+    of: usize,
+) -> Result<Fr3Image, ApplyError> {
+    let (set, id, mem) = make_multi_set(files, edits, inss);
+    let built = build(&set, id, &mem)?;
+    let ofile = built
+        .overlay
+        .files
+        .iter()
+        .position(|f| f.path == files[of].0)
+        .expect("the file has an edit or an insertion");
+    let content = built.overlay.files[ofile].post.content;
+    let post = built.blobs.iter().find(|(c, _)| *c == content).unwrap().1.clone();
+    let spells = built
+        .overlay
+        .spellings
+        .iter()
+        .filter(|o| o.file == ofile as u64)
+        .map(|o| (o.lo, o.hi, o.key))
+        .collect();
+    Ok((post, spells))
+}
+
+/// Identity copies, one per range: `[lo, hi)` replaced by a copy of itself.
+fn fr3_nest(file: u64, ranges: &[(u64, u64)]) -> Vec<Edit> {
+    ranges
+        .iter()
+        .map(|&(lo, hi)| rep_in(file, lo, hi, vec![Piece::Copy(Place { file, lo, hi })]))
+        .collect()
+}
+
+/// A spelled piece keyed by `k`.
+fn fr3_sp(k: u8, text: &str) -> Vec<Piece> {
+    vec![Piece::Spelled { key: d(k), text: text.as_bytes().to_vec() }]
+}
+
+/// Whether a byte at `b.len()` starts a logical line (only white space
+/// since the last line ending no splice takes), for clang (which pairs
+/// `\n\r` after a backslash) and for Kiln (lone `\r`), both with
+/// trigraphs on. Independent of `slip_apply`'s own test.
+fn fr3_at_line_start(b: &[u8]) -> bool {
+    [true, false].iter().all(|&clang| {
+        let (mut i, mut bol) = (0, true);
+        while i < b.len() {
+            let after = if b[i] == b'\\' {
+                Some(i + 1)
+            } else if b[i..].starts_with(b"??/") {
+                Some(i + 3)
+            } else {
+                None
+            };
+            if let Some(a) = after {
+                let mut q = a;
+                while q < b.len() && matches!(b[q], b' ' | b'\t' | 0x0b | 0x0c) {
+                    q += 1;
+                }
+                if q < b.len() && matches!(b[q], b'\n' | b'\r') {
+                    let pair = q + 1 < b.len()
+                        && ((b[q] == b'\r' && b[q + 1] == b'\n')
+                            || (clang && b[q] == b'\n' && b[q + 1] == b'\r'));
+                    i = q + 1 + usize::from(pair);
+                    continue;
+                }
+            }
+            match b[i] {
+                b'\n' | b'\r' => bol = true,
+                b' ' | b'\t' | 0x0b | 0x0c => {}
+                _ => bol = false,
+            }
+            i += 1;
+        }
+        bol
+    })
+}
+
+/// Every occurrence of each text in `post` starts a logical line.
+fn fr3_own_lines(name: &str, post: &[u8], texts: &[&str]) {
+    for t in texts {
+        let t = t.as_bytes();
+        let hits: Vec<usize> = (0..post.len()).filter(|&i| post[i..].starts_with(t)).collect();
+        assert!(
+            !hits.is_empty(),
+            "{name}: {:?} not in {:?}",
+            String::from_utf8_lossy(t),
+            String::from_utf8_lossy(post)
+        );
+        for i in hits {
+            assert!(
+                fr3_at_line_start(&post[..i]),
+                "{name}: {:?} joined to the line before it in {:?}",
+                String::from_utf8_lossy(t),
+                String::from_utf8_lossy(post)
+            );
+        }
+    }
+}
+
+/// The root image of `pre` with `inss`, and the same through each wrapping
+/// of identity copies: byte-identical images, identical obligations, each
+/// at exactly its spelled text, and each insertion's text on a line of its
+/// own. Returns the root image.
+fn fr3_same(name: &str, pre: &[u8], inss: &[InsertEdit], wraps: &[Vec<Edit>]) -> Vec<u8> {
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre)];
+    let (root, root_spells) = fr3_image(files, vec![], inss.to_vec(), 0)
+        .unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+    let mut texts = Vec::new();
+    let mut want_spells = 0;
+    for ie in inss {
+        for p in &ie.pieces {
+            match p {
+                Piece::Literal(b) => texts.push(String::from_utf8(b.clone()).unwrap()),
+                Piece::Spelled { text, .. } => {
+                    texts.push(String::from_utf8(text.clone()).unwrap());
+                    want_spells += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(root_spells.len(), want_spells, "{name}: root obligations");
+    for &(lo, hi, key) in &root_spells {
+        let text = inss
+            .iter()
+            .flat_map(|ie| &ie.pieces)
+            .find_map(|p| match p {
+                Piece::Spelled { key: k, text } if *k == key => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(root[lo as usize..hi as usize], text[..], "{name}: obligation range");
+    }
+    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+    fr3_own_lines(name, &root, &text_refs);
+    for (w, edits) in wraps.iter().enumerate() {
+        let (post, spells) = fr3_image(files, edits.clone(), inss.to_vec(), 0)
+            .unwrap_or_else(|e| panic!("{name}: wrap {w}: {e:?}"));
+        assert_eq!(
+            String::from_utf8_lossy(&post),
+            String::from_utf8_lossy(&root),
+            "{name}: wrap {w} {:?} differs from the root",
+            edits.iter().map(|e| (e.lo, e.hi)).collect::<Vec<_>>()
+        );
+        assert_eq!(spells, root_spells, "{name}: wrap {w}: obligations");
+    }
+    root
+}
+
+/// `clang++-19 -fsyntax-only <args> <main>` over `files` written to a
+/// directory of their own accepts the program. Skipped, saying so, without
+/// clang (unless `SLIP_REQUIRE_ALL=1`).
+fn fr3_clang(name: &str, files: &[(&str, &[u8])], args: &[&str]) {
+    if Command::new(CLANG).arg("--version").output().is_err() {
+        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
+        return;
+    }
+    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("wp174-fr3-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (path, bytes) in files {
+        std::fs::write(dir.join(path), bytes).unwrap();
+    }
+    let out = Command::new(CLANG)
+        .args(["-fsyntax-only", "-Wno-backslash-newline-escape", "-Wno-trigraphs"])
+        .args(args)
+        .arg(files[0].0)
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{name}: {CLANG} {args:?} refuses {:?}:\n{}",
+        String::from_utf8_lossy(files[0].1),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn fr3_find(pre: &str, needle: &str) -> u64 {
+    pre.find(needle).unwrap_or_else(|| panic!("{needle:?} in {pre:?}")) as u64
+}
+
+/// FR3 SF-A (and the depth-3 variant): a copy that starts at the line
+/// ending of a backslash-newline, LF, CRLF and a cut between `\r` and
+/// `\n`, at depth 1, 2 and 3, writes the insertion bound to the next line's
+/// first token as the root does: on a line of its own, never spliced to
+/// the line before.
+#[test]
+fn fr3_copy_from_splice_newline_matches_root() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a = 1; \\{eol}int b = 2;{eol}int c = G + b;{eol}");
+        let tok = fr3_find(&pre, "int b");
+        let hi = fr3_find(&pre, "int c");
+        let inss = vec![ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0x51, "#define G 2"))];
+        let bs = fr3_find(&pre, "\\");
+        // The copy starts at the line ending: its `\r`, and, in CRLF, its `\n`.
+        let starts: Vec<u64> = if eol == "\n" { vec![bs + 1] } else { vec![bs + 1, bs + 2] };
+        for lo in starts {
+            let wraps = vec![
+                fr3_nest(0, &[(lo, hi)]),
+                fr3_nest(0, &[(0, hi), (lo, hi)]),
+                fr3_nest(0, &[(lo, hi), (lo, tok + 3)]),
+                fr3_nest(0, &[(0, hi), (lo, hi), (lo, tok + 3)]),
+            ];
+            let name = format!("splice-copy-from-{lo}-{}", eol.len());
+            let root = fr3_same(&name, pre.as_bytes(), &inss, &wraps);
+            assert_eq!(
+                String::from_utf8(root.clone()).unwrap(),
+                format!(
+                    "int a = 1; \\{eol}{eol}#define G 2{eol}int b = 2;{eol}int c = G + b;{eol}"
+                )
+            );
+            fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 SF-B and the form-feed/vertical-tab variant: a backslash, then
+/// `[ \t\f\v]+`, then a line ending is a splice (clang and Kiln read one),
+/// before a lone insertion and inside a run, LF and CRLF, at the root and
+/// through copies cut after the backslash and at the line ending.
+#[test]
+fn fr3_spaced_splice_is_a_splice() {
+    for ws in [" ", " \t ", "\x0c", "\x0b", "\t\x0c "] {
+        for eol in ["\n", "\r\n"] {
+            let pre = format!("int a = 1; \\{ws}{eol}int b = 2;{eol}int c = G + H + b;{eol}");
+            let tok = fr3_find(&pre, "int b");
+            let hi = fr3_find(&pre, "int c");
+            let bs = fr3_find(&pre, "\\");
+            let nl = bs + 1 + ws.len() as u64;
+            let lone = vec![
+                ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0x52, "#define G 2")),
+                ins(tok, Side::Before, 1, (tok, tok + 3), fr3_sp(0x53, "#define H 3")),
+            ];
+            let wraps = vec![
+                fr3_nest(0, &[(bs + 1, hi)]),
+                fr3_nest(0, &[(nl, hi)]),
+                fr3_nest(0, &[(0, hi), (bs + 1, hi)]),
+            ];
+            let name = format!("spaced-splice-{}-{}", ws.escape_debug(), eol.len());
+            let root = fr3_same(&name, pre.as_bytes(), &lone, &wraps);
+            fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+            // Inside a run: the first insertion of two ends in a spaced splice.
+            let pre2 = format!("int b = 2;{eol}int c = G + H + b;{eol}");
+            let c2 = fr3_find(&pre2, "int c");
+            let run = vec![
+                ins(
+                    c2,
+                    Side::Before,
+                    0,
+                    (c2, c2 + 3),
+                    fr3_sp(0x54, &format!("int s = 1; // t \\{ws}")),
+                ),
+                ins(c2, Side::Before, 1, (c2, c2 + 3), fr3_sp(0x55, "#define G 2")),
+                ins(c2, Side::Before, 2, (c2, c2 + 3), fr3_sp(0x56, "#define H s")),
+            ];
+            let end2 = c2 + 5;
+            let root2 = fr3_same(
+                &format!("{name}-run"),
+                pre2.as_bytes(),
+                &run,
+                &[fr3_nest(0, &[(c2, end2)]), fr3_nest(0, &[(0, end2), (c2, end2)])],
+            );
+            fr3_clang(&format!("{name}-run"), &[("a.cc", &root2)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 SF-C (picked: an extra line ending, not a refusal): when the text of
+/// the last insertion of a run, or of a lone one, ends in `\` (with or
+/// without white space after it), a line ending follows it and a second
+/// one closes the splice, so the bound token's line is not joined to it;
+/// at the start of a line, after code, as an `after` insertion just before
+/// a line ending (where the line ending is otherwise left out), LF and
+/// CRLF, at the root and in copies, all identical.
+#[test]
+fn fr3_splice_after_last_insertion_is_closed() {
+    for eol in ["\n", "\r\n"] {
+        for tail in ["\\", "\\ ", "\\\t\x0c"] {
+            let tag = format!("{}-{}", tail.len(), eol.len());
+            // Lone, at the start of a line.
+            let pre = format!("int b = 2;{eol}int c = b;{eol}int d = c + s;{eol}");
+            let c = fr3_find(&pre, "int c");
+            let lone = vec![ins(
+                c,
+                Side::Before,
+                0,
+                (c, c + 3),
+                fr3_sp(0x61, &format!("int s = 1; // tail {tail}")),
+            )];
+            let hi = fr3_find(&pre, "int d");
+            let root = fr3_same(
+                &format!("last-lone-{tag}"),
+                pre.as_bytes(),
+                &lone,
+                &[fr3_nest(0, &[(c, hi)]), fr3_nest(0, &[(0, hi), (c, hi)])],
+            );
+            fr3_clang(&format!("last-lone-{tag}"), &[("a.cc", &root)], &["-std=c++20"]);
+            // The last of a run, after code.
+            let pre = format!("int b = 2; int c = b;{eol}int d = c + s + t;{eol}");
+            let c = fr3_find(&pre, "int c");
+            let run = vec![
+                ins(c, Side::Before, 0, (c, c + 3), fr3_sp(0x62, "int t = 0;")),
+                ins(
+                    c,
+                    Side::Before,
+                    1,
+                    (c, c + 3),
+                    fr3_sp(0x63, &format!("int s = 1; // tail {tail}")),
+                ),
+            ];
+            let hi = fr3_find(&pre, "int d");
+            let root = fr3_same(
+                &format!("last-run-{tag}"),
+                pre.as_bytes(),
+                &run,
+                &[fr3_nest(0, &[(c, hi)]), fr3_nest(0, &[(0, c + 3)])],
+            );
+            fr3_clang(&format!("last-run-{tag}"), &[("a.cc", &root)], &["-std=c++20"]);
+            // An `after` insertion just before a line ending.
+            let pre = format!("int b = 2;{eol}int c = b;{eol}int d = c + s;{eol}");
+            let semi = fr3_find(&pre, ";");
+            let after = vec![ins(
+                semi + 1,
+                Side::After,
+                0,
+                (semi, semi + 1),
+                fr3_sp(0x64, &format!("int s = 1; // tail {tail}")),
+            )];
+            let root = fr3_same(
+                &format!("last-after-{tag}"),
+                pre.as_bytes(),
+                &after,
+                &[fr3_nest(0, &[(0, semi + 1)]), fr3_nest(0, &[(0, fr3_find(&pre, "int d"))])],
+            );
+            fr3_clang(&format!("last-after-{tag}"), &[("a.cc", &root)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 SF-D: a copy keeps the root's order, `(at, side, rank)`, when two
+/// insertions at different offsets bound to one token clamp to one offset
+/// of the copy (the use after the definition).
+#[test]
+fn fr3_copy_keeps_root_order_across_clamped_offsets() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("  int b = 2;{eol}int c = s62 + b;{eol}");
+        let inss = vec![
+            ins(0, Side::Before, 1, (2, 5), fr3_sp(0x71, "#define G 1")),
+            ins(2, Side::Before, 0, (2, 5), fr3_sp(0x72, "int s62 = G;")),
+        ];
+        let end = fr3_find(&pre, ";") + 1;
+        let root = fr3_same(
+            &format!("order-{}", eol.len()),
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(2, end)]), fr3_nest(0, &[(1, end), (2, 5)]), fr3_nest(0, &[(2, 5)])],
+        );
+        assert_eq!(
+            String::from_utf8(root.clone()).unwrap(),
+            format!("  #define G 1{eol}  int s62 = G;{eol}  int b = 2;{eol}int c = s62 + b;{eol}")
+        );
+        fr3_clang(&format!("order-{}", eol.len()), &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 N-1: an `after` insertion at a copy's end, just before a line
+/// ending, gets no extra blank line in the copy (the line ending after the
+/// copy ends its line, as at the root); also at the end of a file.
+#[test]
+fn fr3_after_at_copy_end_before_line_end_matches_root() {
+    let pre = "  aa;\n  bb;\n";
+    let inss = vec![ins(5, Side::After, 0, (4, 5), fr3_sp(0x81, "G1;"))];
+    let root = fr3_same(
+        "after-at-copy-hi",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(2, 5)]), fr3_nest(0, &[(0, 5), (2, 5)])],
+    );
+    assert_eq!(root, b"  aa;\n  G1;\n  bb;\n");
+    for pre in ["int b = 2;\n", "int b = 2;\r\n", "int b = 2;"] {
+        let inss = vec![ins(10, Side::After, 0, (9, 10), fr3_sp(0x82, "int s5c = b;"))];
+        let root = fr3_same(
+            &format!("eof-{}", pre.len()),
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(0, 10)]), fr3_nest(0, &[(4, 10)])],
+        );
+        fr3_clang(&format!("eof-{}", pre.len()), &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 N-2: white space placement is the root's when a copy that begins
+/// with white space follows code, and when an insertion's offset lies in
+/// the white space before the copy (the `[ \t]*` ending the line before an
+/// insertion moves after it, wherever in that white space the insertion
+/// lands).
+#[test]
+fn fr3_copy_starting_with_space_after_code_matches_root() {
+    let pre = "  bb ) ;\n  cc;\n";
+    let inss = vec![ins(5, Side::Before, 0, (5, 6), fr3_sp(0x91, "Q1z;"))];
+    let root = fr3_same(
+        "space-copy-after-code",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(4, 15), (4, 5)]), fr3_nest(0, &[(4, 8)]), fr3_nest(0, &[(5, 8)])],
+    );
+    assert_eq!(root, b"  bb\n  Q1z;\n ) ;\n  cc;\n");
+    // The offset before the white space, the copy after it.
+    let pre = "int a = 1;  int b = a;\nint c = s + b;\n";
+    let b = fr3_find(pre, "int b");
+    let inss = vec![ins(10, Side::Before, 0, (b, b + 3), fr3_sp(0x92, "int s = 2;"))];
+    let root = fr3_same(
+        "at-before-copy-lo",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(b, b + 10)]), fr3_nest(0, &[(11, b + 10)])],
+    );
+    fr3_clang("at-before-copy-lo", &[("a.cc", &root)], &["-std=c++20"]);
+}
+
+/// FR3 variant: a splice inside a macro argument before the bound token;
+/// the copies start at the splice's line ending.
+#[test]
+fn fr3_splice_in_macro_argument() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!(
+            "#define ID(...) __VA_ARGS__{eol}constexpr int v = ID(1 + \\{eol}2);{eol}static_assert(v == 2, \"\");{eol}"
+        );
+        let two = fr3_find(&pre, "2);");
+        let bs = fr3_find(&pre, "\\");
+        let inss = vec![ins(two, Side::Before, 0, (two, two + 1), fr3_sp(0xa1, "3 -"))];
+        let end = two + 2;
+        let root = fr3_same(
+            &format!("macro-arg-{}", eol.len()),
+            pre.as_bytes(),
+            &inss,
+            &[
+                fr3_nest(0, &[(bs + 1, end)]),
+                fr3_nest(0, &[(bs + 1, end), (bs + 1, two + 1)]),
+                fr3_nest(0, &[(fr3_find(&pre, "ID(1"), end), (bs + 1, two + 1)]),
+            ],
+        );
+        fr3_clang(&format!("macro-arg-{}", eol.len()), &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variant: a splice at the end of a header reached through
+/// `#include`, with an `after` insertion at the header's end; the header's
+/// own post-image and its copy into another file are the same text.
+#[test]
+fn fr3_splice_at_end_of_included_file() {
+    for eol in ["\n", "\r\n"] {
+        let h = format!("int a = 1;{eol}int b = a; \\{eol}");
+        let main = format!("namespace n {{{eol}SLOT{eol}}}{eol}int d = n::c + n::b;{eol}");
+        let semi = fr3_find(&h, "a;") + 1;
+        let end = h.len() as u64;
+        let slot = fr3_find(&main, "SLOT");
+        let inss =
+            vec![ins_in(0, end, Side::After, 0, (semi, semi + 1), fr3_sp(0xb1, "int c = b;"))];
+        let files: &[(&[u8], &[u8])] =
+            &[(b"/src/h.h", h.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+        let edits =
+            vec![rep_in(1, slot, slot + 4, vec![Piece::Copy(Place { file: 0, lo: 0, hi: end })])];
+        let (hpost, hspells) = fr3_image(files, edits.clone(), inss.clone(), 0).unwrap();
+        let (mpost, mspells) = fr3_image(files, edits, inss, 1).unwrap();
+        let hs = String::from_utf8(hpost.clone()).unwrap();
+        assert_eq!(hs, format!("int a = 1;{eol}int b = a; \\{eol}{eol}int c = b;{eol}"));
+        assert_eq!(
+            String::from_utf8(mpost.clone()).unwrap(),
+            format!("namespace n {{{eol}{hs}{eol}}}{eol}int d = n::c + n::b;{eol}")
+        );
+        let shift = slot;
+        assert_eq!(hspells.len(), 1);
+        assert_eq!(mspells, vec![(hspells[0].0 + shift, hspells[0].1 + shift, hspells[0].2)]);
+        fr3_own_lines("include-end", &hpost, &["int c = b;"]);
+        fr3_clang(
+            &format!("include-h-{}", eol.len()),
+            &[
+                ("a.cc", format!("#include \"h.h\"{eol}int d = c + b;{eol}").as_bytes()),
+                ("h.h", &hpost),
+            ],
+            &["-std=c++20"],
+        );
+        fr3_clang(&format!("include-main-{}", eol.len()), &[("main.cc", &mpost)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variant: `??/` then a line ending is a splice when trigraphs are on
+/// (C++14 with `-trigraphs`; Kiln has the option), and only text when they
+/// are off (C++17 and later); apply does not know which, so it closes the
+/// line either way, and both readings put the insertion on a line of its
+/// own. FR4: the splice is in macro arguments, not after a `//` comment: a
+/// line a `//` comment continues by `??/` is comment text under trigraphs,
+/// and an insertion bound to a token there is refused (it would make the
+/// line code).
+#[test]
+fn fr3_trigraph_splice() {
+    for eol in ["\n", "\r\n"] {
+        let pre =
+            format!("#define IGN(...) 0{eol}int b = IGN(1 ??/{eol}) + 2;{eol}int d = b;{eol}");
+        let close = fr3_find(&pre, ") +");
+        let hi = fr3_find(&pre, "int d");
+        let q = fr3_find(&pre, "??/");
+        let inss = vec![ins(close, Side::Before, 0, (close, close + 1), fr3_sp(0xc1, "int s;"))];
+        let name = format!("trigraph-{}", eol.len());
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(q + 3, hi)]), fr3_nest(0, &[(0, hi), (q + 3, hi)])],
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&root),
+            format!(
+                "#define IGN(...) 0{eol}int b = IGN(1 ??/{eol}{eol}int s;{eol}) + 2;{eol}int d = b;{eol}"
+            ),
+            "{name}"
+        );
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++14", "-trigraphs"]);
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+        // The comment form: `int c` is comment text under trigraphs.
+        let pre = format!("int b = 2;{eol}int a = 1; // c ??/{eol}int c = 3;{eol}");
+        let c = fr3_find(&pre, "int c");
+        let inss = vec![ins(c, Side::Before, 0, (c, c + 3), lit("int s;"))];
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        match fr3_image(files, vec![], inss, 0) {
+            Err(ApplyError::Invalid(m)) => assert!(m.contains("inside a comment"), "{m}"),
+            other => panic!("{name}: comment form not refused: {other:?}"),
+        }
+    }
+}
+
+/// FR3 variant: a copy that starts in the middle of one CRLF (at its `\n`)
+/// and ends in the middle of another (before its `\n`), with insertions
+/// before the next line's token and after the last token.
+#[test]
+fn fr3_copy_cut_mid_crlf_at_both_ends() {
+    let pre = "int a = 1; \\\r\nint b = 2;\r\nint c = G + b + t;\r\n";
+    let tok = fr3_find(pre, "int b");
+    let semi = fr3_find(pre, "2;") + 1;
+    let lo = fr3_find(pre, "\\") + 2;
+    let hi = semi + 2;
+    for at_after in [semi + 1, semi + 2] {
+        let inss = vec![
+            ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0xd1, "#define G 2")),
+            ins(at_after, Side::After, 0, (semi, semi + 1), fr3_sp(0xd2, "int t = 0;")),
+        ];
+        let name = format!("mid-crlf-{at_after}");
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[
+                fr3_nest(0, &[(lo, hi)]),
+                fr3_nest(0, &[(0, hi), (lo, hi)]),
+                fr3_nest(0, &[(lo - 1, hi + 1), (lo, hi)]),
+            ],
+        );
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 variants: two runs meeting at one offset (an `after` insertion
+/// ending a copy and a `before` one starting the next), and `before` and
+/// `after` insertions at one offset at the root and in one copy.
+#[test]
+fn fr3_runs_meeting_at_one_offset() {
+    for eol in ["\n", "\r\n"] {
+        for gap in ["", " "] {
+            let pre = format!("int a = 1;{gap}int b = 2;{eol}int c = s1 + s2 + b;{eol}");
+            let m = fr3_find(&pre, "int b");
+            let semi = fr3_find(&pre, ";");
+            let at = semi + 1;
+            let end = fr3_find(&pre, "2;") + 2;
+            let inss = vec![
+                ins(at, Side::After, 0, (semi, semi + 1), fr3_sp(0xe1, "int s1 = a;")),
+                ins(at, Side::Before, 0, (m, m + 3), fr3_sp(0xe2, "int s2 = 3;")),
+            ];
+            let split = vec![rep(
+                0,
+                end,
+                vec![
+                    Piece::Copy(Place { file: 0, lo: 0, hi: at }),
+                    Piece::Copy(Place { file: 0, lo: at, hi: end }),
+                ],
+            )];
+            let name = format!("meet-{}-{}", gap.len(), eol.len());
+            let root = fr3_same(
+                &name,
+                pre.as_bytes(),
+                &inss,
+                &[
+                    split,
+                    fr3_nest(0, &[(0, at), (at, end)]),
+                    fr3_nest(0, &[(0, end)]),
+                    fr3_nest(0, &[(0, end), (semi, m + 3)]),
+                ],
+            );
+            fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// FR3 variant: an insertion whose own bytes hold a splice in the middle
+/// (a directive continued on a second line, and a declaration split by a
+/// CRLF splice) is written as given, at the root and in copies.
+#[test]
+fn fr3_insertion_with_inner_splice() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a = 1; \\{eol}int b = 2;{eol}int c = G + s + b;{eol}");
+        let tok = fr3_find(&pre, "int b");
+        let hi = fr3_find(&pre, "int c");
+        let inss = vec![
+            ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0xf1, "#define G \\\n  2")),
+            ins(tok, Side::Before, 1, (tok, tok + 3), fr3_sp(0xf2, "int s = 1 + \\\r\n 1;")),
+        ];
+        let name = format!("inner-splice-{}", eol.len());
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[fr3_nest(0, &[(tok - eol.len() as u64, hi)]), fr3_nest(0, &[(0, hi), (tok, hi)])],
+        );
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 (SF-B in the directive check, the lone `\r`, and `??/`): a directive
+/// continued by a spaced splice, by `\` and a lone `\r`, or by `??/` (under
+/// trigraphs, which apply cannot rule out), and a directive after a lone
+/// `\r`, are directives for the check: an insertion inside one, or with
+/// one between it and its token, is refused.
+#[test]
+fn fr3_directive_continuations_refused() {
+    let cases: &[(&str, &str, bool)] = &[
+        ("spaced", "#define A 1 \\ \nint b = 2;\n", true),
+        ("spaced-crlf", "#define A 1 \\\t\r\nint b = 2;\r\n", true),
+        ("lone-cr-splice", "#define A 1 \\\rint b = 2;\n", true),
+        ("trigraph", "#define A 1 ??/\nint b = 2;\n", true),
+        ("after-lone-cr", "int a;\r#define A 1\nint b = 2;\n", false),
+    ];
+    for &(name, pre, inside) in cases {
+        let tok = fr3_find(pre, "int b");
+        let at = if inside { tok } else { 6 };
+        let inss = vec![ins(at, Side::Before, 0, (tok, tok + 3), lit("int s;"))];
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        match fr3_image(files, vec![], inss, 0) {
+            Err(ApplyError::Invalid(m)) => assert!(m.contains("directive"), "{name}: {m}"),
+            other => panic!("{name}: not refused: {other:?}"),
+        }
+    }
+    // Controls: the same shapes with nothing continued are accepted.
+    for pre in ["#define A 1\nint b = 2;\n", "#define A 1 ?? /\nint b = 2;\n"] {
+        let tok = fr3_find(pre, "int b");
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        fr3_image(files, vec![], vec![ins(tok, Side::Before, 0, (tok, tok + 3), lit("int s;"))], 0)
+            .unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
+    }
+}
+
+/// FR3 N-3: `Layout::landings` and `Layout::for_each_spelled` refuse a
+/// layout with insertions, as the free `landings` does, and call nothing.
+#[test]
+fn fr3_layout_landings_refuse_insertions() {
+    let pre = "int a;\nint b = foo(x);\n";
+    let foo = fr3_find(pre, "foo");
+    let (set, _, _) = make_set(
+        b"/src/a.cc",
+        pre.as_bytes(),
+        vec![rep(foo, foo + 3, fr3_sp(1, "bar"))],
+        vec![ins(0, Side::Before, 0, (0, 3), lit("g;"))],
+    );
+    let lay = layout(&set).unwrap();
+    assert!(matches!(lay.landings(), Err(LayoutError::Invalid(m)) if m.contains("insertions")));
+    let mut called = false;
+    let r = lay.for_each_spelled(|_| called = true);
+    assert!(matches!(r, Err(LayoutError::Invalid(m)) if m.contains("insertions")));
+    assert!(!called);
+    assert!(matches!(landings(&set), Err(LayoutError::Invalid(m)) if m.contains("insertions")));
+    // Without insertions both answer.
+    let (set, _, _) =
+        make_set(b"/src/a.cc", pre.as_bytes(), vec![rep(foo, foo + 3, fr3_sp(1, "bar"))], vec![]);
+    let lay = layout(&set).unwrap();
+    assert_eq!(lay.landings().unwrap().spelled.len(), 1);
+    let mut n = 0;
+    lay.for_each_spelled(|_| n += 1).unwrap();
+    assert_eq!(n, 1);
+}
+
+/// FR3 (the mutation sweep's C6'): white space that ends spelled text is
+/// the spelled text, not white space that ends the line: it stays where it
+/// is, before the run of insertions that follows it, and its obligation
+/// covers exactly its bytes, at the root and in a copy.
+#[test]
+fn fr3_spelled_white_space_before_a_run_stays() {
+    let pre = "int y = f(v);\n";
+    let v = fr3_find(pre, "v)");
+    let replace = rep(v, v + 1, fr3_sp(0x31, "w  "));
+    let insertion = ins(v + 1, Side::Before, 0, (v + 1, v + 2), lit("/* I */"));
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let want = "int y = f(w  \n/* I */\n);\n";
+    for (w, mut edits) in [vec![], fr3_nest(0, &[(0, v + 2)])].into_iter().enumerate() {
+        edits.push(replace.clone());
+        edits.sort_by_key(|e| (e.lo, std::cmp::Reverse(e.hi)));
+        let (post, spells) = fr3_image(files, edits, vec![insertion.clone()], 0)
+            .unwrap_or_else(|e| panic!("wrap {w}: {e:?}"));
+        assert_eq!(String::from_utf8_lossy(&post), want, "wrap {w}");
+        assert_eq!(spells.len(), 1, "wrap {w}");
+        let (lo, hi, _) = spells[0];
+        assert_eq!(&post[lo as usize..hi as usize], b"w  ", "wrap {w}");
+    }
+}
+
+/// FR3 (the mutation sweep's R1): two runs that meet at one offset are one
+/// run. Two copies meet right after code and right before a line ending;
+/// the first carries an `after` insertion, the second a `before` one. As
+/// at the root, the run ends the line, with no empty line after it.
+#[test]
+fn fr3_runs_meeting_before_a_line_ending_are_one_run() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a = 1;{eol}int b = 2;{eol}");
+        let semi = fr3_find(&pre, ";");
+        let at = semi + 1;
+        let m = fr3_find(&pre, "int b");
+        let end = pre.len() as u64;
+        let inss = vec![
+            ins(at, Side::After, 0, (semi, at), fr3_sp(0x41, "int s1 = a;")),
+            ins(at, Side::Before, 0, (m, m + 3), fr3_sp(0x42, "int s2 = 3;")),
+        ];
+        let split = vec![rep(
+            0,
+            end,
+            vec![
+                Piece::Copy(Place { file: 0, lo: 0, hi: at }),
+                Piece::Copy(Place { file: 0, lo: at, hi: end }),
+            ],
+        )];
+        let name = format!("meet-eol-{}", eol.len());
+        let root = fr3_same(
+            &name,
+            pre.as_bytes(),
+            &inss,
+            &[split, fr3_nest(0, &[(0, at), (at, end)]), fr3_nest(0, &[(0, end), (0, at)])],
+        );
+        let want = format!("int a = 1;{eol}int s1 = a;{eol}int s2 = 3;{eol}int b = 2;{eol}");
+        assert_eq!(String::from_utf8_lossy(&root), want, "{name}");
+        fr3_clang(&name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+}
+
+/// FR3 (the mutation sweep's R2): a run at the very end of an insertion's
+/// own text (a copy inside the insertion carries an `after` insertion to the
+/// copy's end) follows code, and the insertion that holds it ends the line:
+/// the run writes no line ending of its own, so no empty line follows.
+#[test]
+fn fr3_run_at_the_end_of_an_insertion_ends_no_line_of_its_own() {
+    for eol in ["\n", "\r\n"] {
+        let pre = format!("int a;{eol}int b;{eol}");
+        let semi = fr3_find(&pre, ";");
+        let b = fr3_find(&pre, "int b");
+        let inss = vec![
+            ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("int j;")),
+            ins(
+                b,
+                Side::Before,
+                0,
+                (b, b + 3),
+                vec![Piece::Copy(Place { file: 0, lo: 0, hi: semi + 1 })],
+            ),
+        ];
+        let (post, _) = fr3_image(&[(b"/src/a.cc", pre.as_bytes())], vec![], inss, 0)
+            .unwrap_or_else(|e| panic!("eol {}: {e:?}", eol.len()));
+        let want = format!("int a;{eol}int j;{eol}int a;{eol}int j;{eol}int b;{eol}");
+        assert_eq!(String::from_utf8_lossy(&post), want, "eol {}", eol.len());
+    }
+}
+
+// ===================================================================
+// WP-174 fix round 4: runs that meet keep the claims' order (MF-1), a
+// copy clamps an insertion only across spaces and tabs (MF-2), every
+// directive spelling (SF-1), no line start that makes a directive (N-2).
+// ===================================================================
+
+/// `clang++-19 -E <args>` of `src`, or `None` without clang (skipped,
+/// saying so, unless `SLIP_REQUIRE_ALL=1`).
+fn fr4_preprocess(name: &str, src: &[u8], args: &[&str]) -> Option<String> {
+    if Command::new(CLANG).arg("--version").output().is_err() {
+        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        eprintln!("SKIP insertions.rs {name}: no {CLANG}");
+        return None;
+    }
+    let dir = work_root::work_root_or(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("wp174-fr4-{}", std::process::id()))
+        .join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.cc"), src).unwrap();
+    let out = Command::new(CLANG)
+        .args(["-E", "-P", "-Wno-trigraphs"])
+        .args(args)
+        .arg("a.cc")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{name}: {CLANG} -E: {}", String::from_utf8_lossy(&out.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+    Some(String::from_utf8(out.stdout).unwrap())
+}
+
+/// The set is refused, `Invalid` with a message holding `needle`.
+fn fr4_refused(
+    name: &str,
+    files: &[(&[u8], &[u8])],
+    edits: Vec<Edit>,
+    inss: Vec<InsertEdit>,
+    of: usize,
+    needle: &str,
+) {
+    match fr3_image(files, edits, inss, of) {
+        Err(ApplyError::Invalid(m)) => assert!(m.contains(needle), "{name}: {m}"),
+        Ok((post, _)) => panic!("{name}: not refused: {:?}", String::from_utf8_lossy(&post)),
+        Err(e) => panic!("{name}: refused otherwise: {e:?}"),
+    }
+}
+
+const FR4_CLAMP: &str = "not only spaces and tabs outside comments and literals";
+const FR4_TOKEN: &str = "a token lies between the insertion offset and its bound token";
+const FR4_INSIDE: &str = "inside a comment, a literal or a token";
+/// The cause of a run refused right after a leading `>` of a post-image
+/// `>>`, `>=` or `>>=` (fix round 8, rule (A)).
+const FR8_SPLIT: &str = "where a Kiln split is never honoured";
+const FR4_LINE: &str = "would start a line with text that then begins a directive";
+
+/// FR4 MF-1, the review's WA-1: a `before` insertion at 10 and an `after`
+/// insertion at 11 in one gap, each copy edge between them. Every copy
+/// writes the root's order (the `#define` first, as `(at, side, rank)`
+/// orders them), and clang reads `G` as defined.
+#[test]
+fn fr4_crossed_sides_across_a_copy_edge_keep_the_root_order() {
+    let pre = "int x = 1; int y = 2;\n";
+    let inss = vec![
+        ins(10, Side::Before, 0, (11, 14), fr3_sp(0xd1, "#define G 1")),
+        ins(11, Side::After, 0, (9, 10), fr3_sp(0xd2, "int g = G;")),
+    ];
+    let root = fr3_same(
+        "wa1",
+        pre.as_bytes(),
+        &inss,
+        &[
+            fr3_nest(0, &[(0, 10)]),
+            fr3_nest(0, &[(11, 21)]),
+            fr3_nest(0, &[(0, 10), (10, 21)]),
+            fr3_nest(0, &[(0, 11), (11, 21)]),
+            fr3_nest(0, &[(0, 21), (0, 10)]),
+            fr3_nest(0, &[(0, 21), (1, 10), (2, 10)]),
+            fr3_nest(0, &[(0, 21), (11, 21)]),
+            fr3_nest(0, &[(0, 22), (11, 21), (11, 14)]),
+            fr3_nest(0, &[(0, 21), (0, 10), (11, 21)]),
+        ],
+    );
+    assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n");
+    fr3_clang("wa1", &[("a.cc", &root)], &["-std=c++20"]);
+    if let Some(e) = fr4_preprocess("wa1", &root, &["-std=c++20"]) {
+        assert!(e.contains("int g = 1;"), "wa1: {e}");
+    }
+}
+
+/// FR4 MF-1 variants: three and four insertions with mixed sides meeting
+/// across copy edges (one copy, two adjacent copies, nested at depth 2 and
+/// 3), and `before`/`after` pairs at one offset and at adjacent offsets.
+#[test]
+fn fr4_runs_meeting_at_a_copy_edge_variants() {
+    // Four insertions at 10, 11, 11, 12, in two spaces.
+    let pre = "int x = 1;  int y = 2;\n";
+    let inss = vec![
+        ins(10, Side::Before, 0, (12, 15), fr3_sp(0xd3, "#define G 1")),
+        ins(11, Side::After, 0, (9, 10), fr3_sp(0xd4, "int g = G;")),
+        ins(11, Side::Before, 0, (12, 15), fr3_sp(0xd5, "int h = g;")),
+        ins(12, Side::After, 0, (9, 10), fr3_sp(0xd6, "int k = h;")),
+    ];
+    let root = fr3_same(
+        "mixed4",
+        pre.as_bytes(),
+        &inss,
+        &[
+            fr3_nest(0, &[(0, 10)]),
+            fr3_nest(0, &[(12, 22)]),
+            fr3_nest(0, &[(0, 10), (12, 22)]),
+            fr3_nest(0, &[(0, 10), (10, 22)]),
+            fr3_nest(0, &[(0, 11), (11, 22)]),
+            fr3_nest(0, &[(0, 12), (12, 22)]),
+            fr3_nest(0, &[(0, 22), (0, 10)]),
+            fr3_nest(0, &[(0, 23), (1, 10), (2, 10)]),
+            fr3_nest(0, &[(0, 23), (12, 22), (12, 15)]),
+            fr3_nest(0, &[(0, 22), (0, 10), (12, 22)]),
+        ],
+    );
+    assert_eq!(
+        root,
+        b"int x = 1;\n#define G 1\nint g = G;\nint h = g;\nint k = h;\n  int y = 2;\n"
+    );
+    fr3_clang("mixed4", &[("a.cc", &root)], &["-std=c++20"]);
+    // Pairs: one offset (`after` orders first), and adjacent offsets.
+    let pre = "int x = 1; int y = 2;\n";
+    for (name, a_at, b_at) in [("pair-equal", 10, 10), ("pair-adjacent", 10, 11)] {
+        let inss = vec![
+            ins(a_at, Side::After, 0, (9, 10), fr3_sp(0xd7, "#define G 1")),
+            ins(b_at, Side::Before, 0, (11, 14), fr3_sp(0xd8, "int g = G;")),
+        ];
+        let root = fr3_same(
+            name,
+            pre.as_bytes(),
+            &inss,
+            &[
+                fr3_nest(0, &[(0, 10)]),
+                fr3_nest(0, &[(11, 21)]),
+                fr3_nest(0, &[(0, 10), (10, 21)]),
+                fr3_nest(0, &[(0, 10), (11, 21)]),
+                fr3_nest(0, &[(0, 11), (11, 21)]),
+                fr3_nest(0, &[(0, 22), (1, 10), (2, 10)]),
+            ],
+        );
+        assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n", "{name}");
+        fr3_clang(name, &[("a.cc", &root)], &["-std=c++20"]);
+    }
+    // Same side, ranks: three `before` insertions split over two copies.
+    let inss = vec![
+        ins(10, Side::Before, 0, (11, 14), fr3_sp(0xd9, "#define G 1")),
+        ins(10, Side::Before, 1, (11, 14), fr3_sp(0xda, "int g = G;")),
+        ins(11, Side::Before, 0, (11, 14), fr3_sp(0xdb, "int h = g;")),
+    ];
+    let root = fr3_same(
+        "ranks",
+        pre.as_bytes(),
+        &inss,
+        &[
+            fr3_nest(0, &[(11, 21)]),
+            fr3_nest(0, &[(0, 10), (10, 21)]),
+            fr3_nest(0, &[(0, 21), (11, 21)]),
+        ],
+    );
+    assert_eq!(root, b"int x = 1;\n#define G 1\nint g = G;\nint h = g;\n int y = 2;\n");
+}
+
+/// FR4 MF-1 variant: include copies. A header's insertions carried by two
+/// copies of it into another file meet across a space in that file and
+/// keep the header's order. (FR5: insertions of two files meeting at one
+/// place come from two source gaps, so the copies' order places them; the
+/// FR4 refusal is gone, and the shape lands as the rearranged root does.)
+#[test]
+fn fr4_include_copies_keep_order_and_two_files_land_in_copy_order() {
+    let h = "int x = 1; int y = 2;\n";
+    let main = "namespace n {\nA B\n}\nint d = n::g + n::x + n::y;\n";
+    let inss = vec![
+        ins_in(0, 10, Side::Before, 0, (11, 14), fr3_sp(0xe1, "#define G 1")),
+        ins_in(0, 11, Side::After, 0, (9, 10), fr3_sp(0xe2, "int g = G;")),
+    ];
+    let a = fr3_find(main, "A");
+    let files: &[(&[u8], &[u8])] =
+        &[(b"/src/h.h", h.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+    let edits = vec![
+        rep_in(1, a, a + 1, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 10 })]),
+        rep_in(1, a + 2, a + 3, vec![Piece::Copy(Place { file: 0, lo: 11, hi: 21 })]),
+    ];
+    let (hpost, _) = fr3_image(files, edits.clone(), inss.clone(), 0).unwrap();
+    let (mpost, mspells) = fr3_image(files, edits, inss.clone(), 1).unwrap();
+    assert_eq!(hpost, b"int x = 1;\n#define G 1\nint g = G;\n int y = 2;\n");
+    assert_eq!(
+        String::from_utf8_lossy(&mpost),
+        "namespace n {\nint x = 1;\n#define G 1\nint g = G;\n int y = 2;\n}\nint d = n::g + n::x + n::y;\n"
+    );
+    assert_eq!(mspells.len(), 2);
+    fr3_clang("include-two-copies", &[("main.cc", &mpost)], &["-std=c++20"]);
+    // The whole header copied in one piece.
+    let edits = vec![rep_in(1, a, a + 3, vec![Piece::Copy(Place { file: 0, lo: 0, hi: 21 })])];
+    let (mpost, _) = fr3_image(files, edits, inss, 1).unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&mpost),
+        "namespace n {\nint x = 1;\n#define G 1\nint g = G;\n int y = 2;\n}\nint d = n::g + n::x + n::y;\n"
+    );
+    // A header insertion carried to a copy's end meets the main file's own.
+    let main = "SLOT int z;\n";
+    let files: &[(&[u8], &[u8])] =
+        &[(b"/src/h.h", h.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+    let inss = vec![
+        ins_in(0, 11, Side::After, 0, (9, 10), lit("int g = 1;")),
+        ins_in(1, 4, Side::Before, 0, (5, 8), lit("int w = 0;")),
+    ];
+    let two = fr5_oracle(
+        "two-files",
+        files,
+        1,
+        (0, 4),
+        vec![Piece::Copy(Place { file: 0, lo: 0, hi: 10 })],
+        &inss,
+    );
+    assert_eq!(String::from_utf8_lossy(&two), "int x = 1;\nint g = 1;\nint w = 0;\n int z;\n");
+    fr3_clang("two-files", &[("main.cc", &two)], &["-std=c++20"]);
+}
+
+/// `(name, pre, at, side, bound token, copy)` for the clamp cases.
+type ClampCase<'s> = (&'s str, &'s str, u64, Side, (u64, u64), (u64, u64));
+
+/// FR4 MF-2 (the review's WA-2 and WA-3, and the variants): a copy that
+/// clamps an insertion across anything but spaces and tabs (a comment or
+/// part of one, a line ending, a splice), at a copy's start and at its end,
+/// is refused; the root alone is accepted. A token or a literal between an
+/// offset and its bound token (a string, a character, a raw string, a
+/// digraph, `x + y`), or an offset inside a comment or a literal, is
+/// refused at the root (§4.2), and so through a copy.
+#[test]
+fn fr4_clamp_gaps_and_insertion_gaps_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    // (name, pre, at, side, bound token, copy): root accepted, copy refused.
+    let clamp: &[ClampCase] = &[
+        ("line-comment-cut", "int a; // note x\nint b;\n", 16, Side::After, (5, 6), (0, 10)),
+        ("block-comment-cut-end", "int a; /* note */\nint b;\n", 17, Side::After, (5, 6), (0, 10)),
+        (
+            "block-comment-cut-start",
+            "int a; /* note */ int b;\n",
+            6,
+            Side::Before,
+            (18, 21),
+            (12, 24),
+        ),
+        ("whole-block-comment-end", "int a; /* c */ int b;\n", 14, Side::After, (5, 6), (0, 6)),
+        (
+            "whole-block-comment-start",
+            "int a; /* c */ int b;\n",
+            6,
+            Side::Before,
+            (15, 18),
+            (15, 21),
+        ),
+        ("line-comment-end", "int a; // c\nint b;\n", 11, Side::After, (5, 6), (0, 6)),
+        ("line-ending-start", "int a;\nint b;\n", 6, Side::Before, (7, 10), (7, 13)),
+        ("line-ending-end", "int a;\nint b;\n", 7, Side::After, (5, 6), (0, 6)),
+        ("splice-start", "int a; \\\nint b;\n", 6, Side::Before, (9, 12), (9, 15)),
+        ("splice-end", "int a; \\\nint b;\n", 9, Side::After, (5, 6), (0, 6)),
+        ("trailing-ws-line-end", "int a;  \nint b;\n", 7, Side::Before, (9, 12), (9, 15)),
+    ];
+    for &(name, pre, at, side, tok, (lo, hi)) in clamp {
+        let files: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let inss = vec![ins(at, side, 0, tok, lit("int g = 1;"))];
+        let (root, _) = fr3_image(files, vec![], inss.clone(), 0)
+            .unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+        fr3_clang(name, &[("a.cc", &root)], &["-std=c++20"]);
+        fr4_refused(name, files, fr3_nest(0, &[(lo, hi)]), inss.clone(), 0, FR4_CLAMP);
+        fr4_refused(
+            name,
+            files,
+            fr3_nest(0, &[(0, pre.len() as u64 - 1), (lo, hi)]),
+            inss,
+            0,
+            FR4_CLAMP,
+        );
+    }
+    // (name, pre, needle in pre at which the offset is, side, bound token needle, needle)
+    let root: &[(&str, &str, &str, Side, &str, &str)] = &[
+        ("x-plus-y", "int a = x + y;\n", "x +", Side::Before, "y;", FR4_TOKEN),
+        ("string", "auto s = \"a\" ;\n", "\"a\"", Side::Before, ";", FR4_TOKEN),
+        ("char", "auto c = 'a' ;\n", "'a'", Side::Before, ";", FR4_TOKEN),
+        ("raw-string", "auto r = R\"x( )x\" ;\n", "R\"", Side::Before, ";", FR4_TOKEN),
+        ("u8-raw-string", "auto r = u8R\"( )\" ;\n", "u8R", Side::Before, ";", FR4_TOKEN),
+        ("digraph", "int v[] = <% 1 %> ;\n", "<%", Side::Before, "1", FR4_TOKEN),
+        ("after-string", "auto s = \"a\" ;\n", "\" ;", Side::After, "=", FR4_TOKEN),
+        ("in-string", "auto s = \"a b\" ;\n", " b\"", Side::After, "=", FR4_INSIDE),
+        ("in-raw-string", "auto r = R\"( ) \" )\" ;\n", " \" )", Side::After, "=", FR4_INSIDE),
+        ("in-block-comment", "int a; /* c */\n", " c */", Side::After, ";", FR4_INSIDE),
+        ("in-line-comment", "int a; // c\nint b;\n", " c\n", Side::After, ";", FR4_INSIDE),
+        ("in-token", "int abc;\n", "bc;", Side::Before, ";", FR4_INSIDE),
+    ];
+    for &(name, pre, at_n, side, tok_n, needle) in root {
+        let files: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let at = fr3_find(pre, at_n);
+        let t = fr3_find(pre, tok_n);
+        let tok = (t, t + 1);
+        let at = if side == Side::After && at_n.starts_with('"') { at + 1 } else { at };
+        let inss = vec![ins(at, side, 0, tok, lit("int g = 1;"))];
+        fr4_refused(name, files, vec![], inss.clone(), 0, needle);
+        fr4_refused(name, files, fr3_nest(0, &[(t, t + 1)]), inss, 0, needle);
+    }
+    // Controls: only spaces and tabs between, root and copies identical.
+    let pre = "int a;  \t int b;\n";
+    let inss = vec![
+        ins(7, Side::Before, 0, (10, 13), fr3_sp(0xe3, "int g = 1;")),
+        ins(8, Side::After, 0, (5, 6), fr3_sp(0xe4, "int h = 2;")),
+    ];
+    let root = fr3_same(
+        "blank-gap",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(10, 16)]), fr3_nest(0, &[(0, 6)]), fr3_nest(0, &[(0, 6), (10, 16)])],
+    );
+    assert_eq!(root, b"int a;\nint g = 1;\nint h = 2;\n  \t int b;\n");
+}
+
+/// FR4 SF-1 and SF-3: an insertion inside a directive spelled `??=` (read
+/// with trigraphs on), `%:` (also through a splice and after white space),
+/// or `%:%:` (taken as a directive: the wider reading) is refused; so is
+/// one inside a directive that only the trigraphs-off reading sees (a
+/// `// … ??/` comment ends before it with trigraphs off).
+#[test]
+fn fr4_directive_spellings_refused() {
+    let cases: &[(&str, &str)] = &[
+        ("trigraph", "??=define G 1\nint b = G;\n"),
+        ("digraph", "%:define G 1\nint b = G;\n"),
+        ("digraph-spaced", "  %: define G 1\nint b = G;\n"),
+        ("digraph-splice", "%\\\n:define G 1\nint b = G;\n"),
+        ("digraph-pair", "%:%:define G 1\nint b = G;\n"),
+        ("trigraphs-off-only", "int a; // c ??/\n#define G 1\nint b = G;\n"),
+    ];
+    for &(name, pre) in cases {
+        let one = fr3_find(pre, "1\n");
+        let inss = vec![ins(one, Side::Before, 0, (one, one + 1), lit("+ 0"))];
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        fr4_refused(name, files, vec![], inss.clone(), 0, "directive");
+        fr4_refused(name, files, fr3_nest(0, &[(one, one + 1)]), inss, 0, "directive");
+    }
+    // clang reads `??=define` as a directive with trigraphs on, the `??/`
+    // comment form as continued only with them on.
+    if let Some(e) =
+        fr4_preprocess("trigraph", cases[0].1.as_bytes(), &["-std=c++14", "-trigraphs"])
+    {
+        assert!(e.contains("int b = 1;"), "{e}");
+    }
+    if let Some(e) = fr4_preprocess("trigraphs-off", cases[5].1.as_bytes(), &["-std=c++20"]) {
+        assert!(e.contains("int b = 1;"), "{e}");
+    }
+    // Controls: no directive, accepted.
+    for pre in ["int b = 1 % 2;\n", "int b = 1 ?: 2;\n"] {
+        let one = fr3_find(pre, "2");
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        fr3_image(files, vec![], vec![ins(one, Side::Before, 0, (one, one + 1), lit("0 +"))], 0)
+            .unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
+    }
+}
+
+/// FR4 N-2: a run that ends a line where the text after it begins a
+/// directive (`#`, `%:` or `??=` in macro arguments or at file level, an
+/// `import`, `export import`, `module` or `export module` line) would make
+/// that text a directive; the set is refused, at the root and through
+/// copies. An insertion inside an `import` line is inside a directive.
+#[test]
+fn fr4_text_after_a_run_would_begin_a_directive_refused() {
+    let cases: &[(&str, &str, &str, u64)] = &[
+        ("hash-arg", "#define IGN(...) 0\nint v = IGN(a # b);\n", "# b", 1),
+        ("digraph-arg", "#define IGN(...) 0\nint v = IGN(a %: b);\n", "%: b", 2),
+        ("trigraph-arg", "#define IGN(...) 0\nint v = IGN(a ??= b);\n", "??= b", 3),
+        ("hash-file", "int a; # x\n", "# x", 1),
+        ("import", "int a; import x;\n", "import", 6),
+        ("import-header", "int a; import <x>;\n", "import", 6),
+        ("import-partition", "int a; import :p;\n", "import", 6),
+        ("export-import", "int a; export import x;\n", "export", 6),
+        ("module", "int a; module;\n", "module", 6),
+        ("export-module", "int a; export module m;\n", "export", 6),
+    ];
+    for &(name, pre, at_n, len) in cases {
+        let t = fr3_find(pre, at_n);
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        // The token before, one space before `t`.
+        let prev = t - 2;
+        for (side, at, tok) in
+            [(Side::Before, t, (t, t + len)), (Side::After, t - 1, (prev, prev + 1))]
+        {
+            let inss = vec![ins(at, side, 0, tok, lit("int s = 0;"))];
+            let label = format!("{name}-{side:?}");
+            let whole = (0, pre.len() as u64 - 1);
+            fr4_refused(&label, files, vec![], inss.clone(), 0, FR4_LINE);
+            fr4_refused(&label, files, fr3_nest(0, &[tok]), inss.clone(), 0, FR4_LINE);
+            fr4_refused(&label, files, fr3_nest(0, &[whole, tok]), inss, 0, FR4_LINE);
+        }
+    }
+    // Inside an `import` line: refused as inside a directive.
+    let pre = "export module m;\nimport n;\nint z;\n";
+    let n = fr3_find(pre, "n;");
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    fr4_refused(
+        "in-import",
+        files,
+        vec![],
+        vec![ins(n, Side::Before, 0, (n, n + 1), lit("int s;"))],
+        0,
+        "directive",
+    );
+    // Controls: the text after the run begins no directive.
+    for (name, pre, at_n, len, text) in [
+        ("ctl-plus-arg", "#define IGN(...) 0\nint v = IGN(a + b);\n", "+ b", 1, "int s = 0;"),
+        ("ctl-module-plus", "int module = 0; int v = module + 1;\n", "module +", 6, "0 +"),
+        ("ctl-import-semi", "int import = 0; int v = import;\n", "import;", 6, "0 +"),
+        ("ctl-exports", "int exports = 0; int v = exports;\n", "exports;", 7, "0 +"),
+    ] {
+        let t = fr3_find(pre, at_n);
+        let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+        let inss = vec![ins(t, Side::Before, 0, (t, t + len), lit(text))];
+        let (post, _) =
+            fr3_image(files, vec![], inss, 0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        fr3_clang(name, &[("a.cc", &post)], &["-std=c++20"]);
+    }
+}
+
+/// FR4 SF-2: an offset inside the trailing `[ \t]` of a line, the copy edge
+/// after it (or before it, for `after`): root and copies are identical.
+#[test]
+fn fr4_trailing_white_space_matches_root() {
+    let pre = "int a;  \nint b;\n";
+    let inss = vec![ins(7, Side::After, 0, (5, 6), fr3_sp(0xe5, "int g = 1;"))];
+    let root = fr3_same(
+        "trail-after",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(0, 6)]), fr3_nest(0, &[(0, 8)])],
+    );
+    assert_eq!(root, b"int a;\nint g = 1;  \nint b;\n");
+    let inss = vec![ins(7, Side::Before, 0, (9, 12), fr3_sp(0xe6, "int g = 1;"))];
+    let root = fr3_same(
+        "trail-before",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(8, 15)]), fr3_nest(0, &[(0, 15), (8, 15)])],
+    );
+    assert_eq!(root, b"int a;\nint g = 1;  \nint b;\n");
+}
+
+/// FR4 SF-3 (the review's mutant D5): a directive only the trigraphs-off
+/// reading sees (with trigraphs on, `??/` continues the `//` comment over
+/// it); an insertion inside it is refused.
+#[test]
+fn directive_found_only_with_trigraphs_off() {
+    let pre = b"int a; // c ??/\n#define G 1\nint b = G;\n";
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre)];
+    let inss = vec![ins(26, Side::Before, 0, (26, 27), lit("+ 0"))];
+    fr4_refused("trigraphs-off-only", files, vec![], inss, 0, "directive");
+}
+
+// ===================================================================
+// WP-174 fix round 5: runs ordered by claim only within one source gap
+// (MF-1), no run inside a directive, a comment or a literal of the
+// post-image (MF-2), no bound-token edge inside a punctuator (SF-1), the
+// N-2 check's survivors (SF-2), and the controls that pin them.
+// ===================================================================
+
+/// `Piece::Copy` of `[lo, hi)` of `file`.
+fn fr5_cp(file: u64, lo: u64, hi: u64) -> Piece {
+    Piece::Copy(Place { file, lo, hi })
+}
+
+/// `Piece::Literal`.
+fn fr5_lit(s: &str) -> Piece {
+    Piece::Literal(s.as_bytes().to_vec())
+}
+
+/// `s` without white space, for `-E` comparisons.
+fn fr5_tokens(s: &str) -> String {
+    s.split_whitespace().collect()
+}
+
+/// An insertion of the rearranged root: `(at', side, token', pieces,
+/// order within one offset and side)`.
+type Moved = (u64, Side, (u64, u64), Vec<Piece>, (usize, u64, u32));
+
+/// The rearranged-root oracle. Replacing `[lo, hi)` of file `of` with
+/// `pieces` (literals and copies) lands as the root does on the file
+/// rewritten with the pieces' bytes, each copy's carried insertions (bound
+/// token inside the copy) moved with it, their offsets clamped to the
+/// copy's edges, and renumbered per offset and side in the copies' order;
+/// the other insertions of `of` stay where they are. Both images, and
+/// their obligations, are identical. Returns the image.
+fn fr5_oracle(
+    name: &str,
+    files: &[(&[u8], &[u8])],
+    of: usize,
+    (lo, hi): (u64, u64),
+    pieces: Vec<Piece>,
+    inss: &[InsertEdit],
+) -> Vec<u8> {
+    let pre = files[of].1;
+    let mut new = pre[..lo as usize].to_vec();
+    let mut moved: Vec<Moved> = Vec::new();
+    for (k, p) in pieces.iter().enumerate() {
+        let o = new.len() as u64;
+        match p {
+            Piece::Literal(b) => new.extend_from_slice(b),
+            Piece::Copy(c) => {
+                new.extend_from_slice(&files[c.file as usize].1[c.lo as usize..c.hi as usize]);
+                for ie in inss
+                    .iter()
+                    .filter(|ie| ie.file == c.file && c.lo <= ie.token.lo && ie.token.hi <= c.hi)
+                {
+                    let at = ie.at.clamp(c.lo, c.hi) - c.lo + o;
+                    let tok = (ie.token.lo - c.lo + o, ie.token.hi - c.lo + o);
+                    moved.push((at, ie.side, tok, ie.pieces.clone(), (1 + k, ie.at, ie.rank)));
+                }
+            }
+            _ => panic!("{name}: the oracle takes literals and copies"),
+        }
+    }
+    let grow = new.len() as i64 - hi as i64;
+    new.extend_from_slice(&pre[hi as usize..]);
+    let shift = |x: u64| if x <= lo { x } else { (x as i64 + grow) as u64 };
+    for ie in inss.iter().filter(|ie| ie.file == of as u64) {
+        if ie.token.hi <= lo || ie.token.lo >= hi {
+            assert!(ie.at <= lo || ie.at >= hi, "{name}: an offset inside the replaced range");
+            let key = (if ie.at <= lo { 0 } else { usize::MAX }, ie.at, ie.rank);
+            let tok = (shift(ie.token.lo), shift(ie.token.hi));
+            moved.push((shift(ie.at), ie.side, tok, ie.pieces.clone(), key));
+        }
+    }
+    moved.sort_by_key(|m| (m.0, m.1, m.4));
+    let mut root_ins = Vec::new();
+    for (i, m) in moved.iter().enumerate() {
+        let rank = moved[..i].iter().filter(|p| (p.0, p.1) == (m.0, m.1)).count() as u32;
+        root_ins.push(ins(m.0, m.1, rank, m.2, m.3.clone()));
+    }
+    let path = files[of].0;
+    let (root, root_spells) = fr3_image(&[(path, &new)], vec![], root_ins, 0)
+        .unwrap_or_else(|e| panic!("{name}: rearranged root: {e:?}"));
+    let (post, spells) =
+        fr3_image(files, vec![rep_in(of as u64, lo, hi, pieces)], inss.to_vec(), of)
+            .unwrap_or_else(|e| panic!("{name}: copies: {e:?}"));
+    assert_eq!(
+        String::from_utf8_lossy(&post),
+        String::from_utf8_lossy(&root),
+        "{name}: the copies differ from the rearranged root"
+    );
+    assert_eq!(spells, root_spells, "{name}: obligations");
+    post
+}
+
+/// clang accepts `img` and `-E` of it holds `want` (tokens).
+fn fr5_clang_e(name: &str, img: &[u8], args: &[&str], want: &str) {
+    fr3_clang(name, &[("a.cc", img)], args);
+    if let Some(e) = fr4_preprocess(name, img, args) {
+        assert!(fr5_tokens(&e).contains(&fr5_tokens(want)), "{name}: {want:?} not in {e:?}");
+    }
+}
+
+/// FR5 MF-1 (the review's WA-1): an exchange `M -` to `- M` puts the
+/// `after` run of `-` before the `before` run of `M`. The two come from
+/// two source gaps, so the copies' order places them, not the claim's:
+/// `#undef M` then `#define M 1`, and `M` reads as `1`. The same with the
+/// copies adjacent, and for order alone. Each lands as the rearranged root.
+#[test]
+fn fr5_exchange_keeps_the_copies_order() {
+    let pre = "int v = M -;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let inss = vec![
+        ins(8, Side::Before, 0, (8, 9), lit("#define M 1")),
+        ins(11, Side::After, 0, (10, 11), lit("#undef M")),
+    ];
+    let xchg = fr5_oracle(
+        "xchg",
+        f,
+        0,
+        (8, 11),
+        vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    assert_eq!(xchg, b"int v = -\n#undef M\n#define M 1\n M;\n");
+    fr5_clang_e("xchg", &xchg, &["-std=c++20"], "int v = - 1 ;");
+    let adj =
+        fr5_oracle("xchg-adjacent", f, 0, (8, 11), vec![fr5_cp(0, 10, 11), fr5_cp(0, 8, 9)], &inss);
+    assert_eq!(adj, b"int v = -\n#undef M\n#define M 1\nM;\n");
+    fr5_clang_e("xchg-adjacent", &adj, &["-std=c++20"], "int v = - 1 ;");
+    let inss = vec![
+        ins(8, Side::Before, 0, (8, 9), lit("int before_M;")),
+        ins(11, Side::After, 0, (10, 11), lit("int after_minus;")),
+    ];
+    let order = fr5_oracle(
+        "xchg-order",
+        f,
+        0,
+        (8, 11),
+        vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    assert_eq!(order, b"int v = -\nint after_minus;\nint before_M;\n M;\n");
+}
+
+/// FR5 MF-1 (the review's duplicate): `Z` to `G G`, each copy of `G`
+/// carrying `#define G 1 +` before it and `#undef G` after it. The second
+/// copy's `#define` follows the first's `#undef` (copy order, two source
+/// gaps); `y` reads `1 + 1 + 0`.
+#[test]
+fn fr5_duplicate_keeps_the_copies_order() {
+    let pre = "int x = G 0;\nint y = Z 0;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let z = fr3_find(pre, "Z");
+    let inss = vec![
+        ins(8, Side::Before, 0, (8, 9), lit("#define G 1 +")),
+        ins(9, Side::After, 0, (8, 9), lit("#undef G")),
+    ];
+    let dup = fr5_oracle(
+        "dup",
+        f,
+        0,
+        (z, z + 1),
+        vec![fr5_cp(0, 8, 9), fr5_lit(" "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&dup),
+        "int x =\n#define G 1 +\n G\n#undef G\n 0;\nint y =\n#define G 1 +\n G\n#undef G\n\
+         #define G 1 +\n G\n#undef G\n 0;\n"
+    );
+    fr5_clang_e("dup", &dup, &["-std=c++20"], "int x = 1 + 0 ; int y = 1 + 1 + 0 ;");
+}
+
+/// FR5 MF-1 variants, each landing as the rearranged root and read by
+/// clang: three copies rotated; an exchange whose copies carry insertions
+/// on both sides; an exchange copied from a header; an exchange across
+/// lines; a duplicate holding rank 0 and 1 insertions; and copies out of
+/// order with a splice between, in a literal and in the source.
+#[test]
+fn fr5_rearrangement_variants() {
+    let a: &[u8] = b"/src/a.cc";
+    let both = |name: &str, at: u64, n: &str| {
+        vec![
+            ins(at, Side::Before, 0, (at, at + 1), lit(&format!("#define {name} {n} +"))),
+            ins(at + 1, Side::After, 0, (at, at + 1), lit(&format!("#undef {name}"))),
+        ]
+    };
+    // Three copies rotated: `A B C` to `B C A`.
+    let pre = "int v = A B C 0;\n";
+    let inss = [both("A", 8, "1"), both("B", 10, "2"), both("C", 12, "3")].concat();
+    let img = fr5_oracle(
+        "rotate3",
+        &[(a, pre.as_bytes())],
+        0,
+        (8, 13),
+        vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 12, 13), fr5_lit(" "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    fr5_clang_e("rotate3", &img, &["-std=c++20"], "int v = 2 + 3 + 1 + 0 ;");
+    // An exchange whose copies carry insertions on both sides, spaced and
+    // adjacent.
+    let pre = "int v = A B 0;\n";
+    let inss = [both("A", 8, "1"), both("B", 10, "2")].concat();
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let pieces = vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 8, 9)];
+    let img = fr5_oracle("xchg-both", f, 0, (8, 11), pieces, &inss);
+    fr5_clang_e("xchg-both", &img, &["-std=c++20"], "int v = 2 + 1 + 0 ;");
+    // Adjacent, `BA` is one identifier: the run between would cut it (the
+    // rearranged root refuses the same insertions as inside a token).
+    let pieces = vec![fr5_cp(0, 10, 11), fr5_cp(0, 8, 9)];
+    fr4_refused("xchg-both-adjacent", f, vec![rep(8, 11, pieces)], inss.clone(), 0, FR5_CODE);
+    // An exchange copied from a header into its includer.
+    let h = "int v = A B 0;\n";
+    let main = "int w = SLOT 0;\n";
+    let files: &[(&[u8], &[u8])] =
+        &[(b"/src/h.h", h.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+    let inss: Vec<InsertEdit> = [both("A", 8, "1"), both("B", 10, "2")]
+        .concat()
+        .into_iter()
+        .map(|ie| InsertEdit { file: 0, ..ie })
+        .collect();
+    let img = fr5_oracle(
+        "xchg-include",
+        files,
+        1,
+        (8, 12),
+        vec![fr5_cp(0, 10, 11), fr5_lit(" "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    fr5_clang_e("xchg-include", &img, &["-std=c++20"], "int w = 2 + 1 + 0 ;");
+    // An exchange of two ranges on two lines.
+    let pre = "int a = A 0;\nint b = B 0;\n";
+    let b = fr3_find(pre, "B");
+    let inss = [both("A", 8, "1"), both("B", b, "2")].concat();
+    let img = fr5_oracle(
+        "xchg-lines",
+        &[(a, pre.as_bytes())],
+        0,
+        (8, b + 1),
+        vec![fr5_cp(0, b, b + 1), fr5_lit(" 0;\nint b = "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    fr5_clang_e("xchg-lines", &img, &["-std=c++20"], "int a = 2 + 0 ; int b = 1 + 0 ;");
+    // A duplicate of a range holding rank 0 and 1 `before` insertions: the
+    // `#undef` (rank 0) before the `#define` (rank 1) in each copy.
+    let pre = "int x = G 0;\nint y = Z 0;\n";
+    let zed = fr3_find(pre, "Z");
+    let inss = vec![
+        ins(8, Side::Before, 0, (8, 9), lit("#undef G")),
+        ins(8, Side::Before, 1, (8, 9), lit("#define G 1 +")),
+        ins(9, Side::After, 0, (8, 9), lit("#undef G")),
+    ];
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let pieces = vec![fr5_cp(0, 8, 9), fr5_lit(" "), fr5_cp(0, 8, 9)];
+    let img = fr5_oracle("dup-ranks", f, 0, (zed, zed + 1), pieces, &inss);
+    fr5_clang_e("dup-ranks", &img, &["-std=c++20"], "int y = 1 + 1 + 0 ;");
+    let pieces = vec![fr5_cp(0, 8, 9), fr5_cp(0, 8, 9)];
+    fr4_refused("dup-ranks-adjacent", f, vec![rep(zed, zed + 1, pieces)], inss, 0, FR5_CODE);
+    // Copies out of order with a splice between: in a literal, and in the
+    // source.
+    let pre = "int v = A B 0;\n";
+    let inss = [both("A", 8, "1"), both("B", 10, "2")].concat();
+    // The splice joins the first run's line ending to the second run's
+    // `#define`: N-2 refuses, at the rearranged root and through copies.
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let pieces = vec![fr5_cp(0, 10, 11), fr5_lit(" \\\n "), fr5_cp(0, 8, 9)];
+    fr4_refused("xchg-splice-literal", f, vec![rep(8, 11, pieces)], inss, 0, FR4_LINE);
+    let root = "int v = B \\\n A 0;\n";
+    let moved = vec![
+        ins(8, Side::Before, 0, (8, 9), lit("#define B 2 +")),
+        ins(9, Side::After, 0, (8, 9), lit("#undef B")),
+        ins(13, Side::Before, 0, (13, 14), lit("#define A 1 +")),
+        ins(14, Side::After, 0, (13, 14), lit("#undef A")),
+    ];
+    fr4_refused("xchg-splice-literal-root", &[(a, root.as_bytes())], vec![], moved, 0, FR4_LINE);
+    let pre = "int v = A \\\nB 0;\n";
+    let b = fr3_find(pre, "B");
+    let inss = [both("A", 8, "1"), both("B", b, "2")].concat();
+    let img = fr5_oracle(
+        "xchg-splice-source",
+        &[(a, pre.as_bytes())],
+        0,
+        (8, b + 1),
+        vec![fr5_cp(0, b, b + 1), fr5_lit(" "), fr5_cp(0, 8, 9)],
+        &inss,
+    );
+    fr5_clang_e("xchg-splice-source", &img, &["-std=c++20"], "int v = 2 + 1 + 0 ;");
+    // The source's splice copied between the exchanged copies.
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let pieces = vec![fr5_cp(0, b, b + 1), fr5_cp(0, 9, b), fr5_cp(0, 8, 9)];
+    fr4_refused("xchg-splice-copied", f, vec![rep(8, b + 1, pieces)], inss, 0, FR4_LINE);
+}
+
+/// The message of a run landing inside a directive of the post-image.
+const FR5_DIR: &str = "would land inside a preprocessing directive of the post-image";
+/// The message of a run landing inside a comment, a literal or a token.
+const FR5_CODE: &str = "would land inside a comment, a literal or a token of the post-image";
+
+/// FR5 MF-2 (the review's WA-2): a copy carries an insertion into a
+/// directive (its line breaks would end it), a `//` comment or a string
+/// literal of the post-image (its text would not be code): refused. And
+/// the variants: `#if`, `#pragma`, `#error`, a directive continued over a
+/// splice (also `??/`), a `??=` directive, a multi-line `/* */` (after
+/// code and at a line start), raw strings with and without a delimiter,
+/// `u8`, `L` and character literals, the end of a `//` line, a `//`
+/// comment continued by `??/`, and a string only trigraphs make.
+#[test]
+fn fr5_runs_inside_a_directive_comment_or_literal_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    // The review's four shapes.
+    let pre = "int x = 1;\n#define M int y = 2;\nnamespace n { M }\n";
+    let iy = fr3_find(pre, "int y");
+    let end = fr3_find(pre, "2;") + 2;
+    let b4 = vec![ins(0, Side::Before, 0, (0, 3), lit("static_assert(1);"))];
+    let af = vec![ins(10, Side::After, 0, (9, 10), lit("int q = 0;"))];
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    fr3_image(f, vec![], b4.clone(), 0).unwrap();
+    fr3_image(f, vec![], af.clone(), 0).unwrap();
+    let into = vec![rep(iy, end, vec![fr5_cp(0, 0, 10)])];
+    fr4_refused("ctx-dir-before", f, into.clone(), b4.clone(), 0, FR5_DIR);
+    fr4_refused("ctx-dir-after", f, into, af, 0, FR5_DIR);
+    let pre = "int x = 1;\nint y = 2;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let iy = fr3_find(pre, "int y");
+    let edit = rep(iy, iy + 10, vec![fr5_lit("int y = 2; // was: "), fr5_cp(0, 0, 10)]);
+    fr4_refused("ctx-line-comment", f, vec![edit], b4.clone(), 0, FR5_CODE);
+    let pre = "int x = 1;\nconst char* s = \"old\";\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let o = fr3_find(pre, "\"old\"");
+    let edit = rep(o, o + 5, vec![fr5_lit("\""), fr5_cp(0, 0, 10), fr5_lit("\"")]);
+    fr4_refused("ctx-string", f, vec![edit], b4, 0, FR5_CODE);
+    // Variants: `X` carries `#define X x` before it.
+    let x = vec![ins(4, Side::Before, 0, (4, 5), lit("#define X x"))];
+    let cases: &[(&str, &str, &str, &[&str], &str)] = &[
+        // (name, text after `int X = 1;\n`, replaced needle, pieces with
+        // `@` for the copy of `X`, refusal)
+        ("if", "#if 1\n#endif\n", "1\n#endif", &["@"], FR5_DIR),
+        ("pragma", "#pragma P\n", "P\n", &["@"], FR5_DIR),
+        ("error", "#if 0\n#error E\n#endif\n", "E\n", &["@"], FR5_DIR),
+        ("define-splice", "#define M \\\n  1\n", "1\n", &["@"], FR5_DIR),
+        ("define-trigraph-splice", "#define M ??/\n  1\n", "1\n", &["@"], FR5_DIR),
+        ("trigraph-define", "??=define M 1\n", "1\n", &["@"], FR5_DIR),
+        ("digraph-define", "%:define M 1\n", "1\n", &["@"], FR5_DIR),
+        (
+            "block-after-code",
+            "int y = 2;\n",
+            "int y = 2;",
+            &["int y = 2; /* was ", "@", "\n */"],
+            FR5_CODE,
+        ),
+        (
+            "block-line-start",
+            "int y = 2;\n",
+            "int y = 2;",
+            &["int y = 2; /* was\n", "@", " */"],
+            FR5_CODE,
+        ),
+        ("raw", "const char* s = \"o\";\n", "\"o\"", &["R\"(", "@", ")\""], FR5_CODE),
+        ("raw-delim", "const char* s = \"o\";\n", "\"o\"", &["R\"xy(", "@", ")xy\""], FR5_CODE),
+        ("u8", "const char* s = \"o\";\n", "\"o\"", &["u8\"", "@", "\""], FR5_CODE),
+        ("wide", "const wchar_t* s = L\"o\";\n", "L\"o\"", &["L\"", "@", "\""], FR5_CODE),
+        ("char", "char c = 'o';\n", "'o'", &["'", "@", "'"], FR5_CODE),
+        ("line-end", "int y = 2;\n", "int y = 2;", &["int y = 2; // was", "@"], FR5_CODE),
+        (
+            "line-trigraph",
+            "int y = 2;\n",
+            "int y = 2;",
+            &["int y = 2; // was ??/\n", "@"],
+            FR5_CODE,
+        ),
+        ("string-trigraph", "int y = 2;\n", "2", &["\"??/\" ", "@", " \"\""], FR5_CODE),
+        ("join", "int y = 2;\n", "y", &["@", "@"], FR5_CODE),
+    ];
+    for &(name, tail, needle, pieces, why) in cases {
+        let pre = format!("int X = 1;\n{tail}");
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        fr3_image(f, vec![], x.clone(), 0).unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+        let lo = fr3_find(&pre[11..], needle) + 11;
+        let hi = lo + needle.len() as u64 - u64::from(needle.ends_with('\n'));
+        let hi = if needle.contains("\n#endif") { lo + 1 } else { hi };
+        let pieces: Vec<Piece> =
+            pieces.iter().map(|&p| if p == "@" { fr5_cp(0, 4, 5) } else { fr5_lit(p) }).collect();
+        fr4_refused(name, f, vec![rep(lo, hi, pieces)], x.clone(), 0, why);
+    }
+    // Controls: a line break between the `//` comment and the run, and a
+    // run after a whole block comment, are accepted and read by clang.
+    let pre = "int X = 1;\nint y = 2;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let iy = fr3_find(pre, "int y");
+    for (name, head, args) in [
+        ("line-then-break", "int y = 2; // was\nint z = ", &["-std=c++20"][..]),
+        (
+            "line-trigraph-off",
+            "int y = 2; // was ??/ x\nint z = ",
+            &["-std=c++14", "-trigraphs"][..],
+        ),
+        ("block-closed", "int y = 2; /* was */ int z = ", &["-std=c++20"][..]),
+    ] {
+        let edit = rep(iy, iy + 10, vec![fr5_lit(head), fr5_cp(0, 4, 5), fr5_lit(";")]);
+        let (img, _) =
+            fr3_image(f, vec![edit], x.clone(), 0).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        fr5_clang_e(name, &img, args, "int z = x ;");
+    }
+}
+
+/// FR5 MF-2 at the root: a run after a directive's last token, at the end
+/// of its line, would be inside the directive: refused, as through a
+/// copy. A run after a `//` comment's line (the line ending between) and
+/// one after a token followed by a `//` comment are accepted.
+#[test]
+fn fr5_root_run_after_a_directive_line_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    let pre = "#define M 1\nint b = M;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let inss = vec![ins(11, Side::After, 0, (10, 11), lit("int s = 0;"))];
+    fr4_refused("root-dir-after", f, vec![], inss, 0, FR5_DIR);
+    let pre = "int a; // c\nint b;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let inss = vec![
+        ins(6, Side::After, 0, (5, 6), lit("int s = 0;")),
+        ins(12, Side::Before, 0, (12, 15), lit("int t = 0;")),
+    ];
+    let (img, _) = fr3_image(f, vec![], inss, 0).unwrap();
+    assert_eq!(img, b"int a;\nint s = 0;\n // c\nint t = 0;\nint b;\n");
+    fr3_clang("root-comment-lines", &[("a.cc", &img)], &["-std=c++20"]);
+}
+
+/// FR5 SF-1: a bound token's edge inside a punctuator ([lex.operators],
+/// read maximally, through a splice and as trigraphs) cuts the
+/// punctuator: refused at every inner offset, `before` and `after`, at the
+/// root and through an identity copy; so is an edge inside an alternative
+/// token or a UCN. The review's cases by name. A cut right after a leading
+/// `>` (`>>`, `>=`, `>>=`, where Kiln splits one closing a template) passes
+/// the source check, and the run there is refused by the post-image's
+/// (fix round 8: a split is never honoured), with its own cause.
+#[test]
+fn fr5_bound_token_edge_inside_a_punctuator_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    let puncts = [
+        "%:%:", "...", "<=>", "->*", "<<=", ">>=", "::", ".*", "->", "++", "--", "<<", ">>", "<=",
+        ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "##", "<:",
+        ":>", "<%", "%>", "%:", "and", "or", "xor", "not", "bitand", "bitor", "compl", "and_eq",
+        "or_eq", "xor_eq", "not_eq", "<\\\n=", "-\\\n>", "??=??=", "??!??!", "??'=", "??-",
+    ];
+    let mut cuts = 0;
+    for p in puncts {
+        let pre = format!("int v = a {p} b;\n");
+        let s = 10u64;
+        let len = p.len() as u64;
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        for k in 1..len {
+            let split = p.as_bytes()[..k as usize].iter().all(|&c| c == b'>');
+            for (side, tok) in [(Side::After, (s, s + k)), (Side::Before, (s + k, s + len))] {
+                let name = format!("{p:?}-{k}-{side:?}");
+                let inss = vec![ins(s + k, side, 0, tok, lit("int s = 0;"))];
+                for edits in [vec![], fr3_nest(0, &[(0, pre.len() as u64 - 1)])] {
+                    if split {
+                        fr4_refused(&name, f, edits, inss.clone(), 0, FR8_SPLIT);
+                    } else {
+                        fr4_refused(&name, f, edits, inss.clone(), 0, FR4_INSIDE);
+                        cuts += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(cuts > 200, "{cuts}");
+    // The review's cases.
+    let cases: &[(&str, &str, &str, u64, Side, u64)] = &[
+        ("le-after-first", "bool v = 1 <= 2;\n", "<=", 1, Side::After, 1),
+        ("spaceship", "auto v = 1 <=> 2;\n", "<=>", 2, Side::After, 2),
+        (
+            "arrowstar",
+            "struct S { int m; }; int S::*pm = &S::m; S s; S* ps = &s; int v = ps->*pm;\n",
+            "->*",
+            2,
+            Side::After,
+            2,
+        ),
+        ("ellipsis", "void f(int, ...);\n", "...", 1, Side::After, 1),
+        ("digraph-cut", "int v[] = <% 1 %>;\n", "<%", 1, Side::After, 1),
+        (
+            "ucn-inside",
+            "int caf\\u00e9 = 1; int w = caf\\u00e9;\n",
+            "\\u00e9 = 1",
+            1,
+            Side::After,
+            1,
+        ),
+        ("ucn-upper", "int caf\\U000000e9 = 1;\n", "\\U", 1, Side::After, 1),
+    ];
+    for &(name, pre, needle, len, side, rel) in cases {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let t = fr3_find(pre, needle);
+        let inss = vec![ins(t + rel, side, 0, (t, t + len), lit("/*INS*/"))];
+        fr4_refused(name, f, vec![], inss, 0, FR4_INSIDE);
+    }
+    // An offset inside a UCN identifier, bound to the next token.
+    let pre = "int caf\\u00e9 = 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let eq = fr3_find(pre, "=");
+    for n in ["\\u", "u00", "e9"] {
+        let at = fr3_find(pre, n);
+        let inss = vec![ins(at, Side::Before, 0, (eq, eq + 1), lit("/*INS*/"))];
+        fr4_refused(&format!("ucn-at-{n}"), f, vec![], inss, 0, FR4_INSIDE);
+    }
+    // Kiln's split of `>>` closing two templates: accepted by the source
+    // check, refused by the post-image's (fix round 8; FR5 to FR7
+    // accepted it), at the root and through copies.
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let g = fr3_find(pre, ">> x");
+    for (side, at, tok) in [(Side::After, g + 1, (g, g + 1)), (Side::Before, g + 1, (g + 1, g + 2))]
+    {
+        let inss = vec![ins(at, side, 0, tok, lit("#define Q 1"))];
+        for edits in
+            [vec![], fr3_nest(0, &[(0, pre.len() as u64 - 1)]), fr3_nest(0, &[(g - 5, g + 2)])]
+        {
+            fr4_refused(&format!("kiln-split-{side:?}"), f, edits, inss.clone(), 0, FR8_SPLIT);
+        }
+    }
+}
+
+/// FR5 SF-2 (the review's survivors E3, E5, E6): a run after `a` in
+/// `IGN(a /\⏎* c */ # b)` and `IGN(a /* c */ # b)` (also `before` at the
+/// comment) would start a line whose text begins a directive: refused.
+/// Three line-start shapes stay accepted: `before` a directive's `#` at a
+/// line start, and `after ;` with the offset at the next line's start
+/// before `#define` and before `#include`.
+#[test]
+fn fr5_comment_before_a_hash_and_line_start_shapes() {
+    let a: &[u8] = b"/src/a.cc";
+    for (name, pre) in [
+        ("e3-spliced-opener", "#define IGN(...) 0\nint v = IGN(a /\\\n* c */ # b);\n"),
+        ("e6-comment-then-hash", "#define IGN(...) 0\nint v = IGN(a /* c */ # b);\n"),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let x = fr3_find(pre, "a /");
+        let h = fr3_find(pre, "# b");
+        let after = vec![ins(x + 1, Side::After, 0, (x, x + 1), lit("int s = 0;"))];
+        fr4_refused(name, f, vec![], after.clone(), 0, FR4_LINE);
+        fr4_refused(name, f, fr3_nest(0, &[(x, x + 1)]), after, 0, FR4_LINE);
+        let before = vec![ins(x + 2, Side::Before, 0, (h, h + 1), lit("int s = 0;"))];
+        fr4_refused(name, f, vec![], before, 0, FR4_LINE);
+    }
+    let cases: &[(&str, &str, bool)] = &[
+        ("e5-before-hash", "int a;\n#define G 1\nint b = G;\n", false),
+        ("e5-after-before-define", "int a;\n#define G 1\nint b = G;\n", true),
+        ("e5-after-before-include", "int a;\n#include \"h.h\"\nint b = G;\n", true),
+    ];
+    for &(name, pre, after) in cases {
+        let h = fr3_find(pre, "#");
+        let ie = if after {
+            ins(h, Side::After, 0, (5, 6), fr3_sp(0xf1, "int s = 0;"))
+        } else {
+            ins(h, Side::Before, 0, (h, h + 1), fr3_sp(0xf1, "int s = 0;"))
+        };
+        let root = fr3_same(
+            name,
+            pre.as_bytes(),
+            &[ie],
+            &[fr3_nest(0, &[(0, pre.len() as u64 - 1)]), fr3_nest(0, &[(0, 7)])],
+        );
+        assert_eq!(String::from_utf8_lossy(&root), pre.replacen('#', "int s = 0;\n#", 1));
+        fr3_clang(name, &[("a.cc", &root), ("h.h", b"#define G 1\n")], &["-std=c++20"]);
+    }
+}
+
+/// FR5 N-2 (the review's E1): two runs on either side of a splice keep the
+/// splice's line where the source has it (an empty line after it, the
+/// second run's own line), at the root and through copies.
+#[test]
+fn fr5_runs_either_side_of_a_splice_root_bytes() {
+    let pre = "int x = 1;\\\nint y = 2;\n";
+    let inss = vec![
+        ins(10, Side::After, 0, (9, 10), fr3_sp(0xf2, "#define G 1")),
+        ins(12, Side::Before, 0, (12, 15), fr3_sp(0xf3, "int g = G;")),
+    ];
+    let root = fr3_same(
+        "splice-between",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(0, 10)]), fr3_nest(0, &[(12, 22)]), fr3_nest(0, &[(0, 22), (0, 10)])],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&root),
+        "int x = 1;\n#define G 1\n\\\n\nint g = G;\nint y = 2;\n"
+    );
+    fr3_clang("splice-between", &[("a.cc", &root)], &["-std=c++20"]);
+}
+
+/// FR5 MF-2 (found by the differential): two `after` insertions bound to a
+/// literal, one at its end and one two spaces on, and a `before` there:
+/// the runs meet, and the second's bound token still ends at the literal's
+/// end (a run between holds none of the file's text). Accepted, at the
+/// root and through copies; the context check knows where each bound
+/// token is.
+#[test]
+fn fr5_after_insertions_bound_across_a_run_meet() {
+    let pre = "const char* s = \"a\"  ;\n";
+    let (l, h) = (fr3_find(pre, "\""), fr3_find(pre, "  ;"));
+    let semi = h + 2;
+    let inss = vec![
+        ins(h, Side::After, 0, (l, h), fr3_sp(0xf4, "#define P1 1")),
+        ins(semi, Side::After, 0, (l, h), fr3_sp(0xf5, "#define P2 2")),
+        ins(semi, Side::Before, 0, (semi, semi + 1), fr3_sp(0xf6, "#define P3 3")),
+    ];
+    let root = fr3_same(
+        "after-across-a-run",
+        pre.as_bytes(),
+        &inss,
+        &[fr3_nest(0, &[(0, h)]), fr3_nest(0, &[(0, semi + 1)]), fr3_nest(0, &[(l, h)])],
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&root),
+        "const char* s = \"a\"\n#define P1 1\n#define P2 2\n#define P3 3\n  ;\n"
+    );
+    fr3_clang("after-across-a-run", &[("a.cc", &root)], &["-std=c++20"]);
+}
+
+/// FR5 MF-2 (found by the differential, case c02004): an `after` insertion
+/// bound to `;`, its offset past the line comment after it, with that
+/// comment (and the text before it) copied to itself. The context check
+/// knows where the bound token is across the copies (they are measured by
+/// what they write), so the run after the comment is not refused: each
+/// lands as the root does.
+#[test]
+fn fr5_after_anchor_known_across_a_copy() {
+    let pre = "int v = 2; // cm\nint w;\n";
+    let semi = fr3_find(pre, ";");
+    let at = fr3_find(pre, "\n");
+    let inss = vec![ins(at, Side::After, 0, (semi, semi + 1), lit("int s4 = 4;"))];
+    let root = fr3_same(
+        "anchor-across-a-copy",
+        pre.as_bytes(),
+        &inss,
+        &[
+            fr3_nest(0, &[(semi + 1, at)]),
+            fr3_nest(0, &[(0, semi), (semi + 1, at)]),
+            fr3_nest(0, &[(semi + 1, semi + 2), (semi + 2, at)]),
+            // The file's own text between the copy and the run.
+            fr3_nest(0, &[(semi + 1, semi + 2)]),
+        ],
+    );
+    assert_eq!(String::from_utf8_lossy(&root), "int v = 2; // cm\nint s4 = 4;\nint w;\n");
+    fr3_clang("anchor-across-a-copy", &[("a.cc", &root)], &["-std=c++20"]);
+}
+
+/// FR5 SF-1, the far edge: the bound token's end away from the run (its
+/// start for `after`, its end for `before`) inside a punctuator, read
+/// maximally, through a splice and as trigraphs, is refused at every inner
+/// offset, at the root and through an identity copy. Under the
+/// trigraphs-off reading `??=??=` and `??!??!` are single characters, so
+/// only the trigraphs-on reading refuses those. And an identifier that
+/// starts with a UCN, cut inside it.
+#[test]
+fn fr5_bound_token_far_edge_inside_a_punctuator_refused() {
+    let a: &[u8] = b"/src/a.cc";
+    let mut cuts = 0;
+    for p in ["<=>", "->*", "<<=", "...", "%:%:", "<\\\n=", "??=??=", "??!??!"] {
+        let pre = format!("int v = a {p} b;\n");
+        let (s, len) = (10u64, p.len() as u64);
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        for k in 1..len {
+            for (side, at, tok) in
+                [(Side::After, s + len, (s + k, s + len)), (Side::Before, s, (s, s + k))]
+            {
+                let name = format!("far-{p:?}-{k}-{side:?}");
+                let inss = vec![ins(at, side, 0, tok, lit("int s = 0;"))];
+                for edits in [vec![], fr3_nest(0, &[(0, pre.len() as u64 - 1)])] {
+                    fr4_refused(&name, f, edits, inss.clone(), 0, FR4_INSIDE);
+                    cuts += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cuts, 4 * (2 + 2 + 2 + 2 + 3 + 3 + 5 + 5));
+    // An identifier that starts with a UCN, cut after its `\`, both sides.
+    let pre = "int \\u00e9t = 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let t = fr3_find(pre, "\\u");
+    let end = fr3_find(pre, " = ");
+    for (side, at, tok) in [(Side::After, t + 1, (t, t + 1)), (Side::Before, t + 1, (t + 1, end))] {
+        let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
+        fr4_refused(&format!("ucn-start-{side:?}"), f, vec![], inss, 0, FR4_INSIDE);
+    }
+}
+
+/// The post-image context check's refusal of a run inside an element.
+const FR6_POST: &str = "inside a comment, a literal or a token of the post-image";
+
+/// `Piece::Spelled` keyed by `k`.
+fn fr6_sp(k: u8, s: &str) -> Piece {
+    Piece::Spelled { key: d(k), text: s.as_bytes().to_vec() }
+}
+
+/// A punctuator formed by an edit: its name, the source ranges of its
+/// left and right halves (apart), and where the source has the whole
+/// punctuator: its start and the cut.
+type Fr6Shape<'s> = (&'s str, (u64, u64), (u64, u64), (u64, u64));
+
+/// FR6 WA-1 (the re-check's WA-1, and the variants): Kiln splits a `>>`,
+/// `>=` or `>>=` it reads in a source text, so a run is allowed after a
+/// punctuator's leading `>` only when the punctuator's bytes were written
+/// from one contiguous source text: one piece, its bytes in order. When
+/// the edit forms the punctuator (a literal, a copy or spelled text on
+/// either side of the cut, two copies, adjacent in the source or not, a
+/// nested copy), the run would split a token no source has split, and the
+/// set is refused: `>>`, `>=` and `>>=` (cut after either `>`), `before`
+/// and `after` wherever a run can land at the cut. Fix round 8: refused
+/// with the split's own cause, as every run there is.
+#[test]
+fn fr6_greater_formed_by_the_edit_refused() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "bool c = 3 > 2;\nbool d = 4 > 1;\nint e = 5;\nbool f = 6 >= 2;\n\
+               int s = 8 >> 1;\nint t = 9;\nvoid g() { t >>= 1; }\nint v = 8 Q 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let at = |n: &str| fr3_find(pre, n);
+    let (gt1, gt2, eq, ge) = (at("> 2"), at("> 1;"), at("= 5"), at(">= 2"));
+    let (shr, sha, q) = (at(">> 1"), at(">>= 1"), at("Q"));
+    let shapes: &[Fr6Shape] = &[
+        (">>", (gt1, gt1 + 1), (gt2, gt2 + 1), (shr, shr + 1)),
+        (">=", (gt1, gt1 + 1), (eq, eq + 1), (ge, ge + 1)),
+        (">>= at 1", (gt1, gt1 + 1), (ge, ge + 2), (sha, sha + 1)),
+        (">>= at 2", (shr, shr + 2), (eq, eq + 1), (sha, sha + 2)),
+    ];
+    let bytes = |r: (u64, u64)| pre[r.0 as usize..r.1 as usize].to_string();
+    let mut refused = 0;
+    for &(p, l, r, (s_lo, cut)) in shapes {
+        let s_hi = s_lo + p.split(' ').next().unwrap().len() as u64;
+        let (lb, rb) = (bytes(l), bytes(r));
+        assert_eq!(format!("{lb}{rb}"), p.split(' ').next().unwrap(), "{p}");
+        let before = |r: (u64, u64)| ins(r.0, Side::Before, 0, r, lit("/*INS*/"));
+        let after = |l: (u64, u64)| ins(l.1, Side::After, 0, l, lit("/*INS*/"));
+        let cp = |r: (u64, u64)| fr5_cp(0, r.0, r.1);
+        let (la, ra) = ((s_lo, cut), (cut, s_hi));
+        // (name, Q's pieces, other edits, the insertion)
+        let cases: Vec<(&str, Vec<Piece>, Vec<Edit>, InsertEdit)> = vec![
+            ("literal+copy, before", vec![fr5_lit(&lb), cp(r)], vec![], before(r)),
+            ("copy+literal, after", vec![cp(l), fr5_lit(&rb)], vec![], after(l)),
+            ("copy+copy, before", vec![cp(l), cp(r)], vec![], before(r)),
+            ("copy+copy, after", vec![cp(l), cp(r)], vec![], after(l)),
+            ("adjacent copies, before", vec![cp(la), cp(ra)], vec![], before(ra)),
+            ("adjacent copies, after", vec![cp(la), cp(ra)], vec![], after(la)),
+            ("nested copy, before", vec![fr5_lit(&lb), cp(r)], fr3_nest(0, &[r]), before(r)),
+            ("nested copy, after", vec![cp(l), fr5_lit(&rb)], fr3_nest(0, &[l]), after(l)),
+            ("spelled+copy, before", vec![fr6_sp(0xc1, &lb), cp(r)], vec![], before(r)),
+            ("copy+spelled, after", vec![cp(l), fr6_sp(0xc1, &rb)], vec![], after(l)),
+        ];
+        for (name, pieces, mut edits, ie) in cases {
+            // Without the run the set builds, and writes the punctuator.
+            let mut plain = edits.clone();
+            plain.push(rep(q, q + 1, pieces.clone()));
+            let (img, _) = fr3_image(f, plain, vec![], 0).unwrap();
+            let want = format!("int v = 8 {} 1;\n", p.split(' ').next().unwrap());
+            assert!(String::from_utf8_lossy(&img).ends_with(&want), "{p} {name}");
+            edits.push(rep(q, q + 1, pieces));
+            fr4_refused(&format!("{p} {name}"), f, edits, vec![ie], 0, FR8_SPLIT);
+            refused += 1;
+        }
+    }
+    assert_eq!(refused, 40);
+    // The re-check's repro, by its bytes.
+    let pre = "bool c = 3 > 2;\nint v = 8 Q 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let (gt, q) = (fr3_find(pre, ">"), fr3_find(pre, "Q"));
+    let gg = vec![rep(q, q + 1, vec![fr5_lit(">"), fr5_cp(0, gt, gt + 1)])];
+    let b4 = vec![ins(gt, Side::Before, 0, (gt, gt + 1), lit("/*INS*/"))];
+    fr4_refused("recheck-gg", f, gg, b4, 0, FR8_SPLIT);
+    let ge = vec![rep(q, q + 1, vec![fr5_cp(0, gt, gt + 1), fr5_lit("=")])];
+    let af = vec![ins(gt + 1, Side::After, 0, (gt, gt + 1), lit("/*INS*/"))];
+    fr4_refused("recheck-ge", f, ge, af, 0, FR8_SPLIT);
+    // One piece, its bytes apart: a deletion joins `>` and `>` (or `=`)
+    // of the file's own text, with the run at the join, at the root and
+    // through an identity copy of the line.
+    for (name, pre) in [("del-gg", "int v = 8 > X > 1;\n"), ("del-ge", "bool v = 8 > X = 1;\n")] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let g = fr3_find(pre, "> X");
+        let h = fr3_find(pre, "X ") + 2;
+        let del = rep(g + 1, h, vec![]);
+        let (img, _) = fr3_image(f, vec![del.clone()], vec![], 0).unwrap();
+        assert!(String::from_utf8_lossy(&img).contains("8 >"), "{name}");
+        let line = (0, pre.len() as u64 - 1);
+        for side in [Side::Before, Side::After] {
+            let ie = match side {
+                Side::Before => ins(h, side, 0, (h, h + 1), lit("/*INS*/")),
+                Side::After => ins(g + 1, side, 0, (g, g + 1), lit("/*INS*/")),
+            };
+            for wrap in [vec![], fr3_nest(0, &[line])] {
+                let mut edits = wrap;
+                edits.push(del.clone());
+                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
+            }
+        }
+    }
+}
+
+/// FR6 WA-1's controls, refused from fix round 8 (rule (A)): Kiln's split
+/// of a `>>` closing two template argument lists, with a run between the
+/// two `>`, `before` and `after`. FR6 and FR7 accepted it at the root,
+/// through a copy holding the whole `>>`, through identity copies with an
+/// edge at the cut, and through an identity copy in a macro's argument.
+/// Whether the `>` closes a template argument list depends on a parse of
+/// the post-image, which any edit or insertion of the set can change
+/// (the re-check's WA-h1), so each is refused with the split's cause.
+/// Without the run each set builds and clang reads it. A header copied
+/// into its includer (FR7's named over-refusal) is refused the same way,
+/// and so is the header's own run.
+#[test]
+fn fr6_kiln_split_refused_from_one_text() {
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let g = fr3_find(pre, ">> x");
+    let end = pre.len() as u64 - 1;
+    let sides = [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))];
+    let layouts = [
+        vec![],
+        fr3_nest(0, &[(0, end)]),
+        fr3_nest(0, &[(g - 5, g + 2)]),
+        fr3_nest(0, &[(0, end), (g - 5, g + 2)]),
+        fr3_nest(0, &[(g - 5, g + 1)]),
+        fr3_nest(0, &[(g + 1, end)]),
+        fr3_nest(0, &[(g - 5, g + 1), (g + 1, end)]),
+        vec![rep(g - 5, end, vec![fr5_cp(0, g - 5, g + 1), fr5_cp(0, g + 1, end)])],
+        vec![rep(g, g + 2, vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)])],
+    ];
+    for (side, tok) in sides {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        for (k, edits) in layouts.iter().enumerate() {
+            if !edits.is_empty() {
+                let (plain, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
+                assert_eq!(plain, pre.as_bytes(), "split-{side:?}-{k}");
+            }
+            fr4_refused(
+                &format!("split-{side:?}-{k}"),
+                f,
+                edits.clone(),
+                inss.clone(),
+                0,
+                FR8_SPLIT,
+            );
+        }
+    }
+    fr5_clang_e("split-root", pre.as_bytes(), &["-std=c++20"], "A<A<int>> x;");
+    // A copy in a macro's argument.
+    let pre = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let g = fr3_find(pre, ">>)");
+    let arg = fr3_find(pre, "A<A<");
+    for (side, tok) in [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))] {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        for edits in
+            [vec![], fr3_nest(0, &[(arg, g + 2)]), fr3_nest(0, &[(arg - 3, g + 3), (arg, g + 2)])]
+        {
+            let name = format!("split-macro-{side:?}");
+            fr4_refused(&name, f, edits, inss.clone(), 0, FR8_SPLIT);
+        }
+    }
+    // A copy of a header into its includer.
+    let h = "A<A<int>> x;\n";
+    let main = "template <class T> struct A {};\nSLOT\n";
+    let g = fr3_find(h, ">>");
+    let slot = fr3_find(main, "SLOT");
+    let files: &[(&[u8], &[u8])] =
+        &[(b"/src/h.h", h.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+    let hl = h.len() as u64;
+    for (side, tok) in [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))] {
+        let inss = vec![ins_in(0, g + 1, side, 0, tok, lit("/*INS*/"))];
+        let whole = vec![rep_in(1, slot, slot + 4, vec![fr5_cp(0, 0, hl)])];
+        fr4_refused(
+            &format!("split-header-{side:?}"),
+            &files[..1],
+            vec![],
+            inss.clone(),
+            0,
+            FR8_SPLIT,
+        );
+        let (plain, _) = fr3_image(files, whole.clone(), vec![], 1).unwrap();
+        assert!(String::from_utf8_lossy(&plain).ends_with("\nA<A<int>> x;\n\n"));
+        let halves =
+            vec![rep_in(1, slot, slot + 4, vec![fr5_cp(0, 0, g + 1), fr5_cp(0, g + 1, hl)])];
+        for (name, edits) in [("split-include", whole), ("split-include-cut", halves)] {
+            fr4_refused(&format!("{name}-{side:?}"), files, edits, inss.clone(), 1, FR8_SPLIT);
+        }
+    }
+}
+
+/// FR6 SF-1 (the re-check's survivors H2, H4, H6).
+///
+/// - H2: the post-image is lexed under the trigraphs-off reading too. A
+///   run that is inside a character literal, or a `#define`, only when
+///   trigraphs are off (`??'` is `^`, `??/` then a line ending a splice,
+///   when they are on) is refused.
+/// - H6: a tab is white space of a source gap. `int v = t\t\t\tu;` (and
+///   ` \t `) with `before u` and `after t` in one gap is written in the
+///   claims' order through every copy layout, as at the root.
+/// - H4: a copy or edit in an `after` insertion's gap is measured by what
+///   it writes. A comment there shrunk to `/**/` (by a literal or by two
+///   copies), before a `//` comment or at the line's end, with the run at
+///   the line end, is accepted.
+#[test]
+fn fr6_trigraphs_off_reading_tab_gaps_and_measured_edits() {
+    let a: &[u8] = b"/src/a.cc";
+    // H2.
+    let int0 = vec![ins(0, Side::Before, 0, (0, 3), lit("int s = 0;"))];
+    for (name, pre, needle) in [
+        ("h2-char", "int x = 1;\nint v = 1 ??' Q ' ;\n", FR6_POST),
+        ("h2-define", "int x = 1;\nint v = 1; ??/\n#define D Q\n", FR5_DIR),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let q = fr3_find(pre, "Q");
+        let copy = vec![rep(q, q + 1, vec![fr5_cp(0, 0, 10)])];
+        fr4_refused(name, f, copy, int0.clone(), 0, needle);
+    }
+    // H6.
+    for gap in ["\t\t\t", " \t "] {
+        let pre = format!("int v = t{gap}u;\n");
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let inss = vec![
+            ins(9, Side::Before, 0, (12, 13), lit("/*before_u*/")),
+            ins(12, Side::After, 0, (8, 9), lit("/*after_t*/")),
+        ];
+        let want = |g: &str| format!("int v = t\n/*before_u*/\n/*after_t*/\n{g}u;\n");
+        let layouts: Vec<(Vec<Edit>, String)> = vec![
+            (vec![], want(gap)),
+            (
+                vec![rep(8, 13, vec![fr5_cp(0, 8, 10), fr5_lit(" "), fr5_cp(0, 11, 13)])],
+                want(&format!("{} {}", &gap[..1], &gap[2..])),
+            ),
+            (vec![rep(8, 13, vec![fr5_cp(0, 8, 10), fr5_cp(0, 10, 13)])], want(gap)),
+            (fr3_nest(0, &[(8, 10), (10, 13)]), want(gap)),
+        ];
+        for (k, (edits, want)) in layouts.into_iter().enumerate() {
+            let (img, _) = fr3_image(f, edits, inss.clone(), 0).unwrap();
+            assert_eq!(String::from_utf8_lossy(&img), want, "h6 {gap:?} layout {k}");
+            fr3_clang("h6", &[("a.cc", &img)], &["-std=c++20", "-Dt=1", "-Du=+1"]);
+        }
+    }
+    // H4.
+    for (name, pre, semi) in [
+        ("h4-before-line-comment", "int a; /* a long comment here */ // d\nint b;\n", "; /*"),
+        ("h4-at-line-end", "int a = 1 ; /* a long comment here */\nint b;\n", "; /*"),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+        let semi = fr3_find(pre, semi);
+        let (c, ce) = (fr3_find(pre, "/* a"), fr3_find(pre, "here */") + 7);
+        let nl = fr3_find(pre, "\n");
+        let inss = vec![ins(nl, Side::After, 0, (semi, semi + 1), lit("int s = 0;"))];
+        let want = |comment: &str| {
+            format!(
+                "{}{comment}{}\nint s = 0;\nint b;\n",
+                &pre[..c as usize],
+                &pre[ce as usize..nl as usize]
+            )
+        };
+        for (edits, comment) in [
+            (vec![], "/* a long comment here */"),
+            (vec![rep(c, ce, lit("/**/"))], "/**/"),
+            (vec![rep(c, ce, vec![fr5_cp(0, c, c + 2), fr5_cp(0, ce - 2, ce)])], "/**/"),
+            (
+                vec![rep(c, ce, lit("/* a much much much longer comment here */"))],
+                "/* a much much much longer comment here */",
+            ),
+        ] {
+            let (img, _) = fr3_image(f, edits, inss.clone(), 0)
+                .unwrap_or_else(|e| panic!("{name} {comment:?}: {e:?}"));
+            assert_eq!(String::from_utf8_lossy(&img), want(comment), "{name} {comment:?}");
+            fr3_clang(name, &[("a.cc", &img)], &["-std=c++20"]);
+        }
+    }
+}
+
+/// A line-end shape: its name, the source with `\n`, the text at the
+/// offset, the side, the bound token's text and length, and whether it
+/// is accepted.
+type Fr6LineEnd<'s> = (&'s str, &'s str, &'s str, Side, (&'s str, usize), bool);
+
+/// FR6 SF-2 (the bug class: a line-end reading that treats `\r\n`
+/// differently from `\n`). Every shape is built with LF and with CRLF:
+/// `before` and `after`, at a code line's end, at a directive's end (with
+/// and without a `//` comment) and at a line splice (before it, and after
+/// it). Each is accepted with CRLF exactly when it is with LF, and the
+/// images are the same but for the line endings; clang reads each. The
+/// pinned outcomes: an `after` insertion bound to a directive's last
+/// token, at the line's end, is refused (it would be in the directive;
+/// producers bind it at the next line start, `spec/edits.md` §4.2, which
+/// is accepted, with CRLF too: the review's `#include` wrap); a `before`
+/// insertion there is accepted (the re-check's `dle-crlf-before-at-eol`).
+#[test]
+fn fr6_crlf_line_ends_read_as_lf() {
+    let path: &[u8] = b"/src/a.cc";
+    let cases: &[Fr6LineEnd] = &[
+        (
+            "code-eol-before",
+            "int a = 1;\nint b = 2;\n",
+            "\nint b",
+            Side::Before,
+            ("int b", 3),
+            true,
+        ),
+        ("code-eol-after", "int a = 1;\nint b = 2;\n", "\nint b", Side::After, (";\n", 1), true),
+        (
+            "dir-eol-before",
+            "#define M 1\nint y = M;\n",
+            "\nint y",
+            Side::Before,
+            ("int y", 3),
+            true,
+        ),
+        ("dir-eol-after", "#define M 1\nint y = M;\n", "\nint y", Side::After, ("1\n", 1), false),
+        (
+            "dir-comment-before",
+            "#define M 1 // c\nint y = M;\n",
+            "\nint y",
+            Side::Before,
+            ("int y", 3),
+            true,
+        ),
+        (
+            "dir-comment-after",
+            "#define M 1 // c\nint y = M;\n",
+            "\nint y",
+            Side::After,
+            ("1 //", 1),
+            false,
+        ),
+        ("dir-next-bol-after", "#define M 1\nint y = M;\n", "int y", Side::After, ("1\n", 1), true),
+        (
+            "include-next-bol-after",
+            "namespace legacy {\n#include \"h.h\"\n}\n",
+            "}\n",
+            Side::After,
+            ("\"h.h\"", 5),
+            true,
+        ),
+        (
+            "include-eol-after",
+            "namespace legacy {\n#include \"h.h\"\n}\n",
+            "\n}",
+            Side::After,
+            ("\"h.h\"", 5),
+            false,
+        ),
+        (
+            "splice-before-bs",
+            "int a = 1 + \\\n2;\nint b;\n",
+            "\\\n2",
+            Side::Before,
+            ("2;", 1),
+            true,
+        ),
+        (
+            "splice-after-bs",
+            "int a = 1 + \\\n2;\nint b;\n",
+            "\\\n2",
+            Side::After,
+            ("+ \\", 1),
+            true,
+        ),
+        ("splice-before-next", "int a = 1 + \\\n2;\nint b;\n", "2;", Side::Before, ("2;", 1), true),
+        ("splice-after-next", "int a = 1 + \\\n2;\nint b;\n", "2;", Side::After, ("+ \\", 1), true),
+    ];
+    for &(name, lf, at, side, (tok, len), accepted) in cases {
+        let mut images = Vec::new();
+        for eol in ["\n", "\r\n"] {
+            let pre = lf.replace('\n', eol);
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let at = fr3_find(&pre, &at.replace('\n', eol));
+            let t = fr3_find(&pre, &tok.replace('\n', eol));
+            // Mid-expression at a splice: text that is code there.
+            let text = if name.starts_with("splice") { "0 +" } else { "int s = 0;" };
+            let ie = ins(at, side, 0, (t, t + len as u64), lit(text));
+            let got = fr3_image(f, vec![], vec![ie.clone()], 0);
+            let copy = fr3_image(f, fr3_nest(0, &[(0, pre.len() as u64 - 1)]), vec![ie], 0);
+            match (got, copy) {
+                (Ok((img, _)), Ok((c, _))) => {
+                    assert_eq!(c, img, "{name} {eol:?}: the copy differs from the root");
+                    fr3_clang(name, &[("a.cc", &img), ("h.h", b"int h;\n")], &["-std=c++20"]);
+                    images.push(Some(String::from_utf8(img).unwrap().replace("\r\n", "\n")));
+                }
+                (Err(ApplyError::Invalid(_)), Err(ApplyError::Invalid(_))) => images.push(None),
+                (r, c) => panic!("{name} {eol:?}: root {r:?}, copy {c:?}"),
+            }
+        }
+        assert_eq!(images[0], images[1], "{name}: LF and CRLF differ");
+        assert_eq!(images[0].is_some(), accepted, "{name}: {:?}", images[0]);
+    }
+}
+
+/// The two sides a run can take at a split after the `>` at `g`: an
+/// `after` insertion bound to that `>`, a `before` insertion bound to the
+/// next one.
+fn fr7_sides(g: u64) -> [(Side, (u64, u64)); 2] {
+    [(Side::After, (g, g + 1)), (Side::Before, (g + 1, g + 2))]
+}
+
+/// FR7 R1, refused from fix round 8: the bytes of a split `>>` written
+/// from one file at consecutive offsets, from any pieces of identity
+/// copies (copy edges at the split in a macro's argument), landed as the
+/// root does; the requalifying wrap `[l("::"), copy(A<int>)]` of the inner
+/// template-id, whose copy ends at the split, was refused as a copy an
+/// edit makes. Every one is now refused with the split's cause; without
+/// the run the wrap writes `A<::A<int>> x;`.
+#[test]
+fn fr7_split_written_through_identity_copies() {
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let g = fr3_find(pre, ">> x");
+    let inner = fr3_find(pre, "A<int>");
+    for (side, tok) in fr7_sides(g) {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        let wrap = vec![rep(inner, g + 1, vec![fr5_lit("::"), fr5_cp(0, inner, g + 1)])];
+        let (plain, _) = fr3_image(f, wrap.clone(), vec![], 0).unwrap();
+        assert!(String::from_utf8_lossy(&plain).ends_with("A<::A<int>> x;\n"));
+        fr4_refused(&format!("wrap-{side:?}"), f, wrap, inss, 0, FR8_SPLIT);
+    }
+    let pre = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let g = fr3_find(pre, ">>)");
+    let arg = fr3_find(pre, "A<A<");
+    for (side, tok) in fr7_sides(g) {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        for edits in [
+            fr3_nest(0, &[(arg, g + 1)]),
+            fr3_nest(0, &[(g + 1, g + 3)]),
+            vec![rep(arg, g + 2, vec![fr5_cp(0, arg, g + 1), fr5_cp(0, g + 1, g + 2)])],
+        ] {
+            fr4_refused(&format!("fr7-macro-{side:?}"), f, edits, inss.clone(), 0, FR8_SPLIT);
+        }
+    }
+}
+
+/// A `fr7_split_must_be_the_sources` case: (name, source, the run's cut,
+/// the insertion's side, the edits, whether the root builds).
+type Fr7SourceCase = (&'static str, String, u64, Side, Vec<Edit>, bool);
+
+/// FR7 R2 (the re-check's WA-g2 and SF-g1): an edit that cuts a
+/// punctuator, or the token before it, so that the post-image reads a
+/// `>>` the source does not have, is refused, at the root and through a
+/// copy of the line: `operator->>` with `-` deleted, `a<:0:>>1` with
+/// `<:0:` rewritten `[0]`, a copy of a `>>` followed by a literal `=`,
+/// ` 0 ` deleted in `v > 0 >= 1`, and the `=` of a split `>>=` deleted.
+/// Without the edit each set builds when the run is between two tokens of
+/// the source (`->` `>`, `:>` `>`); fix round 8: the roots whose run is at
+/// a source split are refused too. Each refusal has the split's cause.
+#[test]
+fn fr7_split_must_be_the_sources() {
+    let path: &[u8] = b"/src/a.cc";
+    let line_of = |pre: &str, at: u64| {
+        let lo = pre[..at as usize].rfind('\n').map_or(0, |i| i + 1) as u64;
+        let hi = pre[at as usize..].find('\n').map_or(pre.len(), |i| at as usize + i) as u64;
+        fr3_nest(0, &[(lo, hi)])
+    };
+    // (name, source, the run's cut, the insertion's side, the edits,
+    // whether the root builds)
+    let mut cases: Vec<Fr7SourceCase> = Vec::new();
+    let pre = "struct S { int* operator->(); bool operator>>(int); };\n\
+               template <auto F> struct X {};\nX<&S::operator->> x;\n"
+        .to_string();
+    let arrow = fr3_find(&pre, "->>");
+    let del = vec![rep(arrow, arrow + 1, vec![])];
+    cases.push(("arrow-cut", pre.clone(), arrow + 2, Side::Before, del, true));
+    let pre = "int a[1] = {4};\nbool b = a<:0:>>1;\n".to_string();
+    let close = fr3_find(&pre, ":>>");
+    let open = fr3_find(&pre, "<:");
+    let bracket = vec![rep(open, close + 1, lit("[0]"))];
+    cases.push(("digraph-cut", pre.clone(), close + 2, Side::Before, bracket, true));
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\nint v = 8;\nvoid f() { v Q 1; }\n"
+        .to_string();
+    let g = fr3_find(&pre, ">>");
+    let q = fr3_find(&pre, "Q");
+    let joined = vec![rep(q, q + 1, vec![fr5_cp(0, g, g + 2), fr5_lit("=")])];
+    cases.push(("copy-then-eq", pre.clone(), g + 1, Side::Before, joined, false));
+    let pre = "int v = 8;\nvoid f() { v > 0 >= 1; }\n".to_string();
+    let g2 = fr3_find(&pre, ">=");
+    let g1 = fr3_find(&pre, "> 0");
+    let del = vec![rep(g1 + 1, g2, vec![])];
+    cases.push(("del-join", pre.clone(), g2 + 1, Side::After, del, false));
+    let pre = "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\n".to_string();
+    let g = fr3_find(&pre, ">>=");
+    let del = vec![rep(g + 2, g + 3, vec![])];
+    cases.push(("eq-deleted", pre.clone(), g + 1, Side::After, del, false));
+    for (name, pre, cut, side, edits, root_builds) in cases {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let tok = match side {
+            Side::Before => (cut, cut + 1),
+            Side::After => (cut - 1, cut),
+        };
+        let ie = ins(cut, side, 0, tok, lit("/*INS*/"));
+        if root_builds {
+            fr3_image(f, vec![], vec![ie.clone()], 0)
+                .unwrap_or_else(|e| panic!("{name}: root: {e:?}"));
+        } else {
+            fr4_refused(&format!("{name}-root"), f, vec![], vec![ie.clone()], 0, FR8_SPLIT);
+        }
+        fr3_image(f, edits.clone(), vec![], 0).unwrap_or_else(|e| panic!("{name}: edit: {e:?}"));
+        for wrap in [vec![], line_of(&pre, cut)] {
+            let mut all = wrap;
+            all.extend(edits.iter().cloned());
+            fr4_refused(name, f, all, vec![ie.clone()], 0, FR8_SPLIT);
+        }
+    }
+}
+
+/// FR7 R2 (the re-check's WA-g1, the shapes that do not carry the token
+/// before the split): a copy of a split `>>`, `>>=` or `>=` alone, or of
+/// its two halves, placed in an expression (and inside an insertion's own
+/// text), is refused, `before` and `after`; so is an edit that deletes,
+/// replaces or cuts the token before the split (`int`, a `)`), at the root
+/// and through a copy of the line. FR7 accepted the roots, and SF-g2's two
+/// renames around a real split that leave the token before it alone,
+/// alike at the root and through a copy. Fix round 8: every one is
+/// refused with the split's cause; the renames alone build and clang
+/// reads them.
+#[test]
+fn fr7_split_keeps_the_token_before() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\nint v = 8 Q 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">>");
+    let q = fr3_find(pre, "Q");
+    for (side, tok) in fr7_sides(g) {
+        let ie = ins(g + 1, side, 0, tok, lit("/*INS*/"));
+        for pieces in
+            [vec![fr5_cp(0, g, g + 2)], vec![fr5_cp(0, g, g + 1), fr5_cp(0, g + 1, g + 2)]]
+        {
+            let edits = vec![rep(q, q + 1, pieces)];
+            let (img, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
+            assert!(String::from_utf8_lossy(&img).ends_with("int v = 8 >> 1;\n"));
+            fr4_refused(&format!("copy-gg-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
+        }
+        // Inside an insertion's own text. The root (the run at the
+        // source's `>>`) now refuses first with the same cause (fix round
+        // 8), so this case no longer reaches the check on insertion texts:
+        // `fr9_insertion_text_is_checked` tests that check.
+        let iv = fr3_find(pre, "int v");
+        let own = ins(
+            iv,
+            Side::Before,
+            0,
+            (iv, iv + 3),
+            vec![fr5_lit("int w = 8 "), fr5_cp(0, g, g + 2), fr5_lit(" 1;")],
+        );
+        fr4_refused(&format!("in-text-{side:?}"), f, vec![], vec![ie.clone(), own], 0, FR8_SPLIT);
+    }
+    // `>>=` and `>=`, split in the source, copied into an expression.
+    for (pre, punct) in [
+        (
+            "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\nint v = 8;\nvoid f() { v Q 1; }\n",
+            ">>=",
+        ),
+        ("template <class T> int t = 0;\nvoid f() { t<int>=1; }\nbool c = 2 Q 1;\n", ">="),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let g = fr3_find(pre, punct);
+        let q = fr3_find(pre, "Q");
+        let ie = ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/"));
+        fr4_refused(&format!("root-{punct}"), f, vec![], vec![ie.clone()], 0, FR8_SPLIT);
+        let edits = vec![rep(q, q + 1, vec![fr5_cp(0, g, g + punct.len() as u64)])];
+        fr4_refused(&format!("copy-{punct}"), f, edits, vec![ie], 0, FR8_SPLIT);
+    }
+    // The token before the split deleted, replaced or cut.
+    let pre = "template <class T> struct A {};\nint f();\nA<A<int>> x;\nA<A<decltype(f())>> y;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">> x");
+    let int = fr3_find(pre, "int>>");
+    let paren = fr3_find(pre, ">> y");
+    let line = |at: u64| {
+        let lo = pre[..at as usize].rfind('\n').unwrap() as u64 + 1;
+        let hi = at + pre[at as usize..].find('\n').unwrap() as u64;
+        fr3_nest(0, &[(lo, hi)])
+    };
+    let shapes: Vec<(&str, u64, Edit)> = vec![
+        ("int-deleted", g, rep(int, int + 3, vec![])),
+        ("int-replaced", g, rep(int, int + 3, lit("long"))),
+        ("int-cut", g, rep(int + 1, int + 3, lit("nt"))),
+        ("paren-deleted", paren, rep(paren - 1, paren, vec![])),
+    ];
+    for (name, at, edit) in shapes {
+        for (side, tok) in fr7_sides(at) {
+            let ie = ins(at + 1, side, 0, tok, lit("/*INS*/"));
+            fr4_refused(
+                &format!("{name}-root-{side:?}"),
+                f,
+                vec![],
+                vec![ie.clone()],
+                0,
+                FR8_SPLIT,
+            );
+            for wrap in [vec![], line(at)] {
+                let mut edits = wrap;
+                edits.push(edit.clone());
+                fr4_refused(&format!("{name}-{side:?}"), f, edits, vec![ie.clone()], 0, FR8_SPLIT);
+            }
+        }
+    }
+    // SF-g2: renames of the outer template's name and of the declarator.
+    let pre = "template <class T> struct A {};\ntemplate <class T> struct B {};\nA<A<int>> x;\n";
+    let g = fr3_find(pre, ">> x");
+    let outer = fr3_find(pre, "A<A");
+    let x = fr3_find(pre, "x;");
+    let line = (outer, pre.len() as u64 - 1);
+    let renames = vec![rep(outer, outer + 1, lit("B")), rep(x, x + 1, lit("y"))];
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let (plain, _) = fr3_image(f, renames.clone(), vec![], 0).unwrap();
+    assert!(String::from_utf8_lossy(&plain).ends_with("\nB<A<int>> y;\n"));
+    fr5_clang_e("fr7-renames", &plain, &["-std=c++20"], "B<A<int>> y;");
+    for (side, tok) in fr7_sides(g) {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        fr4_refused(&format!("renames-{side:?}"), f, renames.clone(), inss.clone(), 0, FR8_SPLIT);
+        let mut copied = renames.clone();
+        copied.extend(fr3_nest(0, &[line]));
+        fr4_refused(&format!("renames-copied-{side:?}"), f, copied, inss, 0, FR8_SPLIT);
+    }
+}
+
+/// FR7 SF-g3 (the re-check's J3): a split `>>=` whose middle `>` is copied
+/// from another file at the same offset, in one edit with copies of the
+/// rest, writes the source's bytes but not from one file: refused. FR7
+/// accepted the root and the same three copies from the file itself; fix
+/// round 8 refuses all three with the split's cause.
+#[test]
+fn fr7_split_from_two_files_refused() {
+    let a = "template <class T> int t = 0;\ntemplate <class T> struct A {};\n\
+             void f() { t<A<int>>=1; }\n";
+    let g = fr3_find(a, ">>=");
+    let b = format!("{}>\n", " ".repeat(g as usize + 1));
+    let files: &[(&[u8], &[u8])] = &[(b"/src/a.cc", a.as_bytes()), (b"/src/b.h", b.as_bytes())];
+    let inss = vec![ins_in(0, g + 2, Side::Before, 0, (g + 2, g + 3), lit("/*INS*/"))];
+    let three = |mid: u64| {
+        vec![rep_in(
+            0,
+            g,
+            g + 3,
+            vec![fr5_cp(0, g, g + 1), fr5_cp(mid, g + 1, g + 2), fr5_cp(0, g + 2, g + 3)],
+        )]
+    };
+    fr4_refused("root", &files[..1], vec![], inss.clone(), 0, FR8_SPLIT);
+    fr4_refused("same-file", &files[..1], three(0), inss.clone(), 0, FR8_SPLIT);
+    let (plain, _) = fr3_image(files, three(1), vec![], 0).unwrap();
+    assert_eq!(String::from_utf8_lossy(&plain), a);
+    fr4_refused("two-files", files, three(1), inss, 0, FR8_SPLIT);
+}
+
+/// FR7 R1 and R2 (the round's I3 and J1 mutants): the split's second `>`
+/// replaced by a copy of another `>` of the same file, and `int` before
+/// it replaced by the literal `int` or by a copy of another `int`, write
+/// the source's text but not its bytes: refused. FR7 accepted the root
+/// and each replaced by a copy of itself; fix round 8 refuses every one
+/// with the split's cause, and each edit alone writes the source.
+#[test]
+fn fr7_split_bytes_consecutive() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\nbool b = 1 > 0;\nint w = 0;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">>");
+    let gt = fr3_find(pre, "> 0");
+    let int = fr3_find(pre, "int>>");
+    let other = fr3_find(pre, "int w");
+    let ie = ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/"));
+    fr4_refused("root", f, vec![], vec![ie.clone()], 0, FR8_SPLIT);
+    for (name, lo, hi, own, foreign) in [
+        ("second-gt", g + 1, g + 2, vec![fr5_cp(0, g + 1, g + 2)], vec![fr5_cp(0, gt, gt + 1)]),
+        ("int-literal", int, int + 3, vec![fr5_cp(0, int, int + 3)], lit("int")),
+        (
+            "int-other",
+            int,
+            int + 3,
+            vec![fr5_cp(0, int, int + 3)],
+            vec![fr5_cp(0, other, other + 3)],
+        ),
+    ] {
+        let own = vec![rep(lo, hi, own)];
+        fr4_refused(&format!("{name}-own"), f, own, vec![ie.clone()], 0, FR8_SPLIT);
+        let edits = vec![rep(lo, hi, foreign)];
+        let (plain, _) = fr3_image(f, edits.clone(), vec![], 0).unwrap();
+        assert_eq!(String::from_utf8_lossy(&plain), pre, "{name}");
+        fr4_refused(name, f, edits, vec![ie.clone()], 0, FR8_SPLIT);
+    }
+}
+
+/// FR7 SF-g4 (the re-check's splice shapes): a split `>>` spelled across
+/// a splice, `>\⏎>` or `>??/⏎>`. A run at the splice's ends, `after` the
+/// first `>` at its end and `before` the second `>` at its start, was
+/// accepted as the source's split; fix round 8 refuses it, at the root and
+/// through a copy of the line, with the split's cause (the post-image
+/// reads one `>>` through the splice). A run inside the splice, or `after`
+/// the first `>` at the second's start, is refused before the context
+/// check ("a token lies between").
+#[test]
+fn fr7_split_through_a_splice() {
+    let path: &[u8] = b"/src/a.cc";
+    for (pre, gap) in [
+        ("template <class T> struct A {};\nA<A<int>\\\n> x;\n", 2u64),
+        ("template <class T> struct A {};\nA<A<int>??/\n> x;\n", 4),
+    ] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let g = fr3_find(pre, "int>") + 3;
+        let far = g + 1 + gap;
+        let line = fr3_nest(0, &[(fr3_find(pre, "A<A"), pre.len() as u64 - 1)]);
+        let after = (g, g + 1);
+        let before = (far, far + 1);
+        for (at, side, tok) in [(g + 1, Side::After, after), (far, Side::Before, before)] {
+            let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
+            for edits in [vec![], line.clone()] {
+                fr4_refused(&format!("{pre:?} {side:?}"), f, edits, inss.clone(), 0, FR8_SPLIT);
+            }
+        }
+        for (at, side, tok) in [(g + 1, Side::Before, before), (far, Side::After, after)] {
+            let inss = vec![ins(at, side, 0, tok, lit("/*INS*/"))];
+            for edits in [vec![], line.clone()] {
+                fr4_refused(&format!("{pre:?} {side:?}"), f, edits, inss.clone(), 0, FR4_TOKEN);
+            }
+        }
+    }
+}
+
+/// FR7 R3's shapes, refused with R3's cause in FR7 and with the split's
+/// cause from fix round 8, `before` and `after`: an identity copy of
+/// `n>>` carried inside a copy of `c<n>>` an edit makes elsewhere; an
+/// edit of `c<n>>` whose copies of its own file end where it ends but do
+/// not start where they should (one `<` written twice); an edit of `>> `
+/// written by a copy of `>>` alone, which does not reach the edit's end.
+#[test]
+fn fr7_in_place_means_identity_copies() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "template <int> struct B {};\ntemplate <int> constexpr int c = 0;\n\
+               constexpr int n = 4;\nB<c<n>> y;\nint v = 8 + Q 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">> y");
+    let q = fr3_find(pre, "Q");
+    let shapes: Vec<(&str, Vec<Edit>)> = vec![
+        (
+            "identity inside a displaced copy",
+            vec![
+                rep(q, q + 1, vec![fr5_cp(0, g - 3, g + 2)]),
+                rep(g - 1, g + 2, vec![fr5_cp(0, g - 1, g + 2)]),
+            ],
+        ),
+        (
+            "copies not where they start",
+            vec![rep(
+                g - 3,
+                g + 2,
+                vec![fr5_cp(0, g - 3, g - 1), fr5_cp(0, g - 2, g - 1), fr5_cp(0, g - 1, g + 2)],
+            )],
+        ),
+        ("copies short of the end", vec![rep(g, g + 3, vec![fr5_cp(0, g, g + 2)])]),
+    ];
+    for (side, tok) in fr7_sides(g) {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        for (name, edits) in &shapes {
+            fr3_image(f, edits.clone(), vec![], 0).unwrap();
+            let name = format!("{name} {side:?}");
+            fr4_refused(&name, f, edits.clone(), inss.clone(), 0, FR8_SPLIT);
+        }
+    }
+}
+
+/// FR7 R3 (the re-check's WA-g1): a split of the source kept whole with
+/// its token before, written through a copy an edit makes, `before` and
+/// `after`, wherever the copy lands: copies of `n>>`, `<n>>`, `c<n>>` and
+/// a whole `B<c<n>>`, into an expression and into a template argument
+/// list. FR7 accepted the same bytes in place, at the root and through an
+/// identity copy of the line; fix round 8 refuses those too. Every one has
+/// the split's cause, and every edit alone builds.
+#[test]
+fn fr7_split_through_a_copy_refused() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "template <int> struct B {};\ntemplate <int> constexpr int c = 0;\n\
+               constexpr int n = 4;\nB<c<n>> y;\nint v = 8 + Q 1;\nB<c<R y2;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">> y");
+    let line = fr3_find(pre, "B<c<n");
+    let (q, r) = (fr3_find(pre, "Q"), fr3_find(pre, "R"));
+    for (side, tok) in fr7_sides(g) {
+        let inss = vec![ins(g + 1, side, 0, tok, lit("/*INS*/"))];
+        fr4_refused(&format!("root-{side:?}"), f, vec![], inss.clone(), 0, FR8_SPLIT);
+        let id = fr3_nest(0, &[(line, g + 4)]);
+        fr4_refused(&format!("id-line-{side:?}"), f, id, inss.clone(), 0, FR8_SPLIT);
+        for (name, lo) in [("n", g - 1), ("lt-n", g - 2), ("c-n", g - 3), ("whole", line)] {
+            for (ctx, at) in [("expr", q), ("tmpl", r)] {
+                let edits = vec![rep(at, at + 1, vec![fr5_cp(0, lo, g + 2)])];
+                fr3_image(f, edits.clone(), vec![], 0).unwrap();
+                let name = format!("{name}-{ctx}-{side:?}");
+                fr4_refused(&name, f, edits, inss.clone(), 0, FR8_SPLIT);
+            }
+        }
+    }
+}
+
+/// The insertion texts of fix round 8's tests: an operand, which keeps a
+/// wrong image compiling (the re-check's WA-h1), and a comment.
+const FR8_TEXTS: [&str; 2] = ["0", "/*INS*/"];
+
+/// Fix round 8 (the re-check's WA-h1, rule (A)): an insertion bound at a
+/// Kiln `>` split, every byte around it in place, and a change elsewhere
+/// that turns the `<` before the split from a template argument list into
+/// a less-than: FR7 accepted each, and with the operand `0` the image
+/// compiled as `c < n > 0 > 1` where the edits alone read a shift. Each is
+/// refused with the split's cause, `before` and `after`, with the operand
+/// and with a comment, and each set without its run builds:
+///
+/// - h1, h2, h3: the line itself rewritten (`B<c<` to `bool v = a<`, to
+///   `int z = 8 + `, and `B<` to `bool v = a<`, which keeps the list: an
+///   over-refusal);
+/// - h4: the `static_cast<` context replaced by a call `f(m<`;
+/// - h5: another line, the variable template made a variable, and its
+///   control (no edit), refused too;
+/// - h6: the declaration edited in another file (a header), each file's
+///   post-image asked for;
+/// - h7: insertions only, a wrap that shadows `c`.
+#[test]
+fn fr8_context_changed_elsewhere_refused() {
+    let file: &[u8] = b"/src/a.cc";
+    for text in FR8_TEXTS {
+        let pre = "template <int N> constexpr int c = N;\ntemplate <int N> struct B {};\n\
+                   constexpr int n = 4;\nint a = 1;\nB<c<n>> y;\n";
+        let f: &[(&[u8], &[u8])] = &[(file, pre.as_bytes())];
+        let g = fr3_find(pre, ">> y");
+        let b = fr3_find(pre, "B<c<n");
+        let one = || rep(g + 2, g + 4, lit(" 1"));
+        let shapes = [
+            ("h1", vec![rep(b, b + 4, lit("bool v = a<")), one()]),
+            ("h2", vec![rep(b, b + 4, lit("int z = 8 + ")), one()]),
+            ("h3", vec![rep(b, b + 2, lit("bool v = a<")), one()]),
+        ];
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            for (name, edits) in &shapes {
+                fr3_image(f, edits.clone(), vec![], 0).unwrap();
+                let name = format!("{name}-{text}-{side:?}");
+                fr4_refused(&name, f, edits.clone(), inss.clone(), 0, FR8_SPLIT);
+            }
+        }
+        // h4.
+        let pre = "template <int N> struct B { B(int) {} };\nconstexpr int n = 4;\n\
+                   int y = 1, m = 2;\nint f(bool);\nauto k = static_cast<B<n>>(y);\n";
+        let f: &[(&[u8], &[u8])] = &[(file, pre.as_bytes())];
+        let g = fr3_find(pre, ">>(y)");
+        let cast = fr3_find(pre, "static_cast<B<");
+        let edits = vec![rep(cast, cast + 14, lit("f(m<")), rep(g + 4, g + 5, lit("))"))];
+        fr3_image(f, edits.clone(), vec![], 0).unwrap();
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            let name = format!("h4-{text}-{side:?}");
+            fr4_refused(&name, f, edits.clone(), inss, 0, FR8_SPLIT);
+        }
+        // h5 and h7.
+        let pre =
+            "template <int N> constexpr int c = N;\nconstexpr int n = 4;\nbool z = c<n>> 1;\n";
+        let f: &[(&[u8], &[u8])] = &[(file, pre.as_bytes())];
+        let g = fr3_find(pre, ">> 1");
+        let l1 = fr3_find(pre, "constexpr int n");
+        let remote = vec![rep(0, l1 - 1, lit("constexpr int c = 0;"))];
+        fr3_image(f, remote.clone(), vec![], 0).unwrap();
+        let bl = fr3_find(pre, "bool z");
+        let semi = pre.len() as u64 - 2;
+        let wrap = vec![
+            ins(bl, Side::Before, 0, (bl, bl + 4), lit("namespace q { constexpr int c = 0;")),
+            ins(semi + 1, Side::After, 0, (semi, semi + 1), lit("}")),
+        ];
+        fr3_image(f, vec![], wrap.clone(), 0).unwrap();
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            fr4_refused(&format!("h5-ctl-{text}-{side:?}"), f, vec![], inss.clone(), 0, FR8_SPLIT);
+            let name = format!("h5-{text}-{side:?}");
+            fr4_refused(&name, f, remote.clone(), inss.clone(), 0, FR8_SPLIT);
+            let mut all = inss;
+            all.extend(wrap.iter().cloned());
+            fr4_refused(&format!("h7-{text}-{side:?}"), f, vec![], all, 0, FR8_SPLIT);
+        }
+        // h6.
+        let hdr = "template <int N> constexpr int c = N;\n";
+        let main = "#include \"h.h\"\nconstexpr int n = 4;\nbool z = c<n>> 1;\n";
+        let files: &[(&[u8], &[u8])] =
+            &[(b"/src/h.h", hdr.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+        let g = fr3_find(main, ">> 1");
+        let hdr_edit = vec![rep_in(0, 0, hdr.len() as u64 - 1, lit("constexpr int c = 0;"))];
+        fr3_image(&files[..1], hdr_edit.clone(), vec![], 0).unwrap();
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins_in(1, g + 1, side, 0, tok, lit(text))];
+            for of in [0, 1] {
+                let name = format!("h6-{of}-{text}-{side:?}");
+                fr4_refused(&name, files, hdr_edit.clone(), inss.clone(), of, FR8_SPLIT);
+            }
+        }
+    }
+}
+
+/// Fix round 8 (the re-check's WA-h2 and S1, the shapes of its surviving
+/// mutants H2 and H4): made-in-id, `A<A< int>⏎INS⏎> x` where the token
+/// before the split comes from an edit-made copy inside an identity copy
+/// of the line; and a copy of `n>>` from a header into another file at the
+/// same offsets, carrying the header's insertion at the split, each
+/// file's post-image asked for. Refused with the split's cause, `before`
+/// and `after`, with the operand and with a comment.
+#[test]
+fn fr8_made_in_id_and_cross_file_copy_refused() {
+    let pre = "template <class T> struct A {};\nA<A<int>> x;\nQ;\n";
+    let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
+    let g = fr3_find(pre, ">>");
+    let line = fr3_find(pre, "A<A<");
+    let end = fr3_find(pre, " x;") + 3;
+    let int = fr3_find(pre, "int>>");
+    let mut made = fr3_nest(0, &[(line, end)]);
+    made.push(rep(int, int + 3, vec![fr5_lit(" "), fr5_cp(0, int, int + 3)]));
+    let (plain, _) = fr3_image(f, made.clone(), vec![], 0).unwrap();
+    assert!(String::from_utf8_lossy(&plain).contains("\nA<A< int>> x;\n"));
+    let hdr = "template <int N> constexpr int c = N;\ntemplate <int N> struct B {};\n\
+               constexpr int n = 4;\nB<c<n>> y;\n";
+    let h = fr3_find(hdr, ">> y");
+    let lead = "int z = 8 + ";
+    let k = (h - 1) as usize - lead.len();
+    let main = format!("//{}\n{lead}QQQ 1;\n", "x".repeat(k - 3));
+    assert_eq!(fr3_find(&main, "QQQ"), h - 1);
+    let files: &[(&[u8], &[u8])] =
+        &[(b"/src/h.h", hdr.as_bytes()), (b"/src/main.cc", main.as_bytes())];
+    let cross = vec![rep_in(1, h - 1, h + 2, vec![fr5_cp(0, h - 1, h + 2)])];
+    let (plain, _) = fr3_image(files, cross.clone(), vec![], 1).unwrap();
+    assert!(String::from_utf8_lossy(&plain).ends_with("int z = 8 + n>> 1;\n"));
+    for text in FR8_TEXTS {
+        for (side, tok) in fr7_sides(g) {
+            let inss = vec![ins(g + 1, side, 0, tok, lit(text))];
+            let name = format!("made-in-id-{text}-{side:?}");
+            fr4_refused(&name, f, made.clone(), inss, 0, FR8_SPLIT);
+        }
+        for (side, tok) in fr7_sides(h) {
+            let inss = vec![ins_in(0, h + 1, side, 0, tok, lit(text))];
+            for of in [0, 1] {
+                let name = format!("cross-file-{of}-{text}-{side:?}");
+                fr4_refused(&name, files, cross.clone(), inss.clone(), of, FR8_SPLIT);
+            }
+        }
+    }
+}
+
+/// What a fix-round-8 variant must give: accepted, or refused with a cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fr8Want {
+    Accept,
+    Refuse(&'static str),
+}
+
+/// A `fr8_split_variants` case: (name, source, needle, its offset in the
+/// needle to `at`, side, the bound token's offsets from the needle's start,
+/// an edit replacing needle-relative bytes, what it gives).
+type Fr8Variant = (
+    &'static str,
+    &'static str,
+    &'static str,
+    u64,
+    Side,
+    (u64, u64),
+    Option<(u64, u64, &'static str)>,
+    Fr8Want,
+);
+
+/// Fix round 8's variants: insertions bound at a `>` split and around
+/// one, in LF and CRLF, `after` and `before`, with the operand `0` and
+/// with a comment. Every run strictly inside a post-image `>>`, `>=` or
+/// `>>=` right after a leading `>` is refused with the split's cause:
+/// `>>`, `>=`, `>>=` (both cuts), a `>>` after a digraph `:>`, a `>>`
+/// through a trigraph splice `>??/⏎>` and after `int??/⏎`, and a `>>` in a
+/// macro's argument. A run inside the digraph `:>` is refused by the
+/// source check. Accepted, with LF and CRLF images alike: a run touching
+/// a punctuator's edge but not inside it (before the `>>`, `>=` or `>>=`
+/// and after it, bound to the punctuator's half or to the token beyond),
+/// a run between `:>` and `>` (`a<:0:>>1` is `a[0] > 1`: no split, N1),
+/// and a run at a source split that an edit undoes (the second `>`
+/// rewritten ` >`, so the post-image has no `>>` there).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr8_split_variants() {
+    use Fr8Want::{Accept, Refuse};
+    let a: &[u8] = b"/src/a.cc";
+    let gg = "template <class T> struct A {};\nA<A<int>> x;\n";
+    let ge = "template <class T> int t = 0;\nvoid f() { t<int>=1; }\n";
+    let gge1 = "template <class T> constexpr int t = 0;\nbool b = t<int>>=0;\n";
+    let gge2 = "template <class T> int t = 0;\ntemplate <class T> struct A {};\n\
+                void f() { t<A<int>>=1; }\n";
+    let n1 = "int a[1] = {4};\nbool b = a<:0:>>1;\n";
+    let dg = "template <class T> struct A {};\nA<A<int<:2:>>> x;\n";
+    let tg = "template <class T> struct A {};\nA<A<int>??/\n> x;\n";
+    let tg_before = "template <class T> struct A {};\nA<A<int??/\n>> x;\n";
+    let mac = "#define ID(...) __VA_ARGS__\ntemplate <class T> struct A {};\nID(A<A<int>>) x;\n";
+    // (name, source, needle, its offset in the needle to `at`, side, the
+    // bound token's offsets from the needle's start, an edit replacing
+    // needle-relative bytes, what it gives)
+    let split = Refuse(FR8_SPLIT);
+    let cases: Vec<Fr8Variant> = vec![
+        ("gg-after", gg, ">> x", 1, Side::After, (0, 1), None, split),
+        ("gg-before", gg, ">> x", 1, Side::Before, (1, 2), None, split),
+        ("ge-after", ge, ">=1", 1, Side::After, (0, 1), None, split),
+        ("ge-before", ge, ">=1", 1, Side::Before, (1, 2), None, split),
+        ("gge1-after", gge1, ">>=", 1, Side::After, (0, 1), None, split),
+        ("gge1-before", gge1, ">>=", 1, Side::Before, (1, 3), None, split),
+        ("gge2-after", gge2, ">>=", 2, Side::After, (1, 2), None, split),
+        ("gge2-before", gge2, ">>=", 2, Side::Before, (2, 3), None, split),
+        ("digraph-gg-after", dg, ">> x", 1, Side::After, (0, 1), None, split),
+        ("digraph-gg-before", dg, ">> x", 1, Side::Before, (1, 2), None, split),
+        ("digraph-inside-after", n1, ":>>", 1, Side::After, (0, 1), None, Refuse(FR4_INSIDE)),
+        ("digraph-inside-before", n1, ":>>", 1, Side::Before, (1, 2), None, Refuse(FR4_INSIDE)),
+        ("trigraph-after", tg, ">??/", 1, Side::After, (0, 1), None, split),
+        ("trigraph-before", tg, ">??/", 5, Side::Before, (5, 6), None, split),
+        ("trigraph-prev-after", tg_before, ">> x", 1, Side::After, (0, 1), None, split),
+        ("trigraph-prev-before", tg_before, ">> x", 1, Side::Before, (1, 2), None, split),
+        ("macro-after", mac, ">>)", 1, Side::After, (0, 1), None, split),
+        ("macro-before", mac, ">>)", 1, Side::Before, (1, 2), None, split),
+        // Edges.
+        ("gg-edge-lo-before", gg, ">> x", 0, Side::Before, (0, 1), None, Accept),
+        ("gg-edge-lo-after", gg, "int>> x", 3, Side::After, (0, 3), None, Accept),
+        ("gg-edge-hi-after", gg, ">> x", 2, Side::After, (1, 2), None, Accept),
+        ("gg-edge-hi-before", gg, ">> x", 2, Side::Before, (3, 4), None, Accept),
+        ("ge-edge-lo-before", ge, ">=1", 0, Side::Before, (0, 1), None, Accept),
+        ("ge-edge-hi-after", ge, ">=1", 2, Side::After, (1, 2), None, Accept),
+        ("gge1-edge-lo-before", gge1, ">>=", 0, Side::Before, (0, 1), None, Accept),
+        ("gge1-edge-hi-after", gge1, ">>=", 3, Side::After, (1, 3), None, Accept),
+        ("macro-edge-hi-after", mac, ">>)", 2, Side::After, (1, 2), None, Accept),
+        ("n1-after", n1, ":>>", 2, Side::After, (0, 2), None, Accept),
+        ("n1-before", n1, ":>>", 2, Side::Before, (2, 3), None, Accept),
+        ("digraph-gg-edge-before", dg, ">> x", 0, Side::Before, (0, 1), None, Accept),
+        // A split undone by an edit of its second `>`.
+        ("gg-undone-after", gg, ">> x", 1, Side::After, (0, 1), Some((1, 2, " >")), Accept),
+        ("gg-undone-before", gg, ">> x", 1, Side::Before, (1, 2), Some((1, 2, " >")), Accept),
+    ];
+    let mut results = Vec::new();
+    for &(name, lf, needle, rel, side, (t_lo, t_hi), edit, want) in &cases {
+        for text in FR8_TEXTS {
+            let mut images = Vec::new();
+            for eol in ["\n", "\r\n"] {
+                let pre = lf.replace('\n', eol);
+                let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+                let n = fr3_find(&pre, &needle.replace('\n', eol));
+                let ie = ins(n + rel, side, 0, (n + t_lo, n + t_hi), lit(text));
+                let edits: Vec<Edit> =
+                    edit.iter().map(|&(lo, hi, by)| rep(n + lo, n + hi, lit(by))).collect();
+                let label = format!("{name} {eol:?} {text}");
+                let got = match fr3_image(f, edits, vec![ie], 0) {
+                    Ok((img, _)) => {
+                        images.push(String::from_utf8(img).unwrap().replace("\r\n", "\n"));
+                        Accept
+                    }
+                    Err(ApplyError::Invalid(m)) => {
+                        let cause = [FR8_SPLIT, FR4_INSIDE, FR4_TOKEN]
+                            .into_iter()
+                            .find(|c| m.contains(c))
+                            .unwrap_or_else(|| panic!("{label}: {m}"));
+                        Refuse(cause)
+                    }
+                    Err(e) => panic!("{label}: {e:?}"),
+                };
+                println!("RES {label}: {got:?}");
+                results.push((label.clone(), got));
+                assert_eq!(got, want, "{label}");
+            }
+            if want == Accept {
+                assert_eq!(images[0], images[1], "{name} {text}: LF and CRLF differ");
+            }
+        }
+    }
+    assert_eq!(results.len(), cases.len() * 4);
+    // The accepted comment images compile, and the run stays out of the
+    // punctuator.
+    let pre = gg;
+    let f: &[(&[u8], &[u8])] = &[(a, pre.as_bytes())];
+    let g = fr3_find(pre, ">> x");
+    for (name, ie, edits, want) in [
+        ("edge-lo", ins(g, Side::Before, 0, (g, g + 1), lit("/*INS*/")), vec![], "A<A<int>> x;"),
+        (
+            "edge-hi",
+            ins(g + 2, Side::After, 0, (g + 1, g + 2), lit("/*INS*/")),
+            vec![],
+            "A<A<int>> x;",
+        ),
+        (
+            "undone",
+            ins(g + 1, Side::After, 0, (g, g + 1), lit("/*INS*/")),
+            vec![rep(g + 1, g + 2, lit(" >"))],
+            "A<A<int> > x;",
+        ),
+    ] {
+        let (img, _) = fr3_image(f, edits, vec![ie], 0).unwrap();
+        fr5_clang_e(&format!("fr8-{name}"), &img, &["-std=c++20"], want);
+    }
+    let f: &[(&[u8], &[u8])] = &[(a, n1.as_bytes())];
+    let m = fr3_find(n1, ":>>");
+    let ie = ins(m + 2, Side::Before, 0, (m + 2, m + 3), lit("/*INS*/"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap();
+    assert_eq!(String::from_utf8_lossy(&img), "int a[1] = {4};\nbool b = a<:0:>\n/*INS*/\n>1;\n");
+    fr5_clang_e("fr8-n1", &img, &["-std=c++20"], "bool b = a<:0:> >1;");
+}
+
+/// The set is refused, `Invalid`, with one of `needles` in the message.
+fn fr9_refused(
+    name: &str,
+    files: &[(&[u8], &[u8])],
+    edits: Vec<Edit>,
+    inss: Vec<InsertEdit>,
+    needles: &[&str],
+) {
+    match fr3_image(files, edits, inss, 0) {
+        Err(ApplyError::Invalid(m)) => {
+            assert!(needles.iter().any(|n| m.contains(n)), "{name}: {m}");
+        }
+        Ok((post, _)) => panic!("{name}: not refused: {:?}", String::from_utf8_lossy(&post)),
+        Err(e) => panic!("{name}: refused otherwise: {e:?}"),
+    }
+}
+
+/// The causes of a run refused inside a token of the post-image, or of an
+/// insertion refused at the source (§4.2).
+const FR9_CAUSES: [&str; 3] = [FR8_SPLIT, FR6_POST, "(spec/edits.md §4.2)"];
+
+/// Fix round 9, WA-i1 (the re-check's `zz_i_q1_lf_cr_splice` and
+/// `zz_i_q1_lf_cr_others`): clang reads `\` (or `??/` with trigraphs),
+/// `[ \t\f\v]*` and `\n\r` as one line splice, where Kiln and GCC end the
+/// splice at the `\n` and read the `\r` as a line ending. So clang reads
+/// `n>\⏎␍>1` as `n >> 1`, and FR8 accepted `0` inserted between the two
+/// `>`s, an image clang compiled as `n > 0 > 1`. Each shape is refused,
+/// with the operand and with a comment, for `>>`, `<<`, `&&` and `||`,
+/// a spaced splice and `??/` (trigraphs on); the CRLF control stays
+/// refused. A `\⏎␍` between two tokens is accepted, and the image keeps
+/// clang's tokens.
+#[test]
+fn fr9_lf_cr_splice_read_as_clang_reads_it() {
+    let path: &[u8] = b"/src/a.cc";
+    for text in FR8_TEXTS {
+        for mid in ["\\\n\r", "\\ \n\r", "??/\n\r", "\\\r\n"] {
+            let pre = format!(
+                "constexpr int n = 8;\nconstexpr int z = 8 + n>{mid}>1;\n\
+                 static_assert(z == 8, \"shift\");\n"
+            );
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let g = fr3_find(&pre, &format!(">{mid}"));
+            let ml = mid.len() as u64;
+            let g2 = g + 1 + ml;
+            let shapes = [
+                ("after-at-gt", Side::After, g + 1, (g, g + 1)),
+                ("after-at-end", Side::After, g2, (g, g + 1)),
+                ("after-mid", Side::After, g + ml, (g, g + 1)),
+                ("before-at-gt2", Side::Before, g2, (g2, g2 + 1)),
+                ("before-at-gt", Side::Before, g + 1, (g2, g2 + 1)),
+            ];
+            for (shape, side, at, tok) in shapes {
+                let name = format!("gg-{mid:?}-{shape}-{text}");
+                fr9_refused(&name, f, vec![], vec![ins(at, side, 0, tok, lit(text))], &FR9_CAUSES);
+            }
+        }
+        for op in ["<", "&", "|", ">"] {
+            for mid in ["\\\n\r", "\\ \n\r", "??/\n\r"] {
+                let pre =
+                    format!("constexpr int a = 2, b = 3;\nconstexpr int z = a {op}{mid}{op} b;\n");
+                let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+                let g = fr3_find(&pre, &format!("{op}{mid}"));
+                let g2 = g + 1 + mid.len() as u64;
+                let after = ins(g + 1, Side::After, 0, (g, g + 1), lit(text));
+                let before = ins(g2, Side::Before, 0, (g2, g2 + 1), lit(text));
+                for (side, ie) in [("after", after), ("before", before)] {
+                    let name = format!("{op}{op}-{mid:?}-{side}-{text}");
+                    fr9_refused(&name, f, vec![], vec![ie], &FR9_CAUSES);
+                }
+            }
+        }
+    }
+    // A `\⏎␍` between two tokens: clang reads `constexpr int`, and each
+    // insertion lands between them.
+    for mid in ["\\\n\r", "\\ \n\r", "??/\n\r"] {
+        let pre = format!("int a = 1;\nconstexpr {mid}int k = 1;\nstatic_assert(k == 1);\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let c = fr3_find(&pre, "constexpr");
+        let i = fr3_find(&pre, "int k");
+        for text in ["/*INS*/", "inline"] {
+            for ie in [
+                ins(c + 10, Side::After, 0, (c, c + 9), lit(text)),
+                ins(i, Side::Before, 0, (i, i + 3), lit(text)),
+            ] {
+                let (img, _) = fr3_image(f, vec![], vec![ie], 0)
+                    .unwrap_or_else(|e| panic!("between {mid:?} {text}: {e:?}"));
+                let name = format!("fr9-between-{}-{text}", mid.len());
+                fr3_clang(&name, &[("a.cc", &img)], &["-std=c++20", "-trigraphs"]);
+                if let Some(e) = fr4_preprocess(&name, &img, &["-std=c++20", "-trigraphs"]) {
+                    let want = format!("constexpr {} int k = 1;", text.replace("/*INS*/", ""));
+                    assert!(fr5_tokens(&e).contains(&fr5_tokens(&want)), "{name}: {e:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Fix round 9, WA-i1's class beyond punctuators, and the source checks
+/// read the wide splice too: an identifier, a number, a string and a line
+/// comment that clang continues through a `\⏎␍`, and a block comment that
+/// clang closes at `*\⏎␍/`, so that `+ 2` after it is code in the gap of
+/// an insertion. Each is refused; with the narrow reading alone each was
+/// accepted.
+#[test]
+fn fr9_lf_cr_splice_continues_elements() {
+    let path: &[u8] = b"/src/a.cc";
+    for text in FR8_TEXTS {
+        for mid in ["\\\n\r", "??/\n\r"] {
+            let ml = mid.len() as u64;
+            for (fam, pre, needle) in [
+                ("ident", format!("int ab = 1;\nint z = a{mid}b;\n"), "a"),
+                ("num", format!("int z = 1{mid}0;\n"), "1"),
+            ] {
+                let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+                let g = pre.rfind(&format!("{needle}{mid}")).unwrap() as u64;
+                let g2 = g + 1 + ml;
+                for (side, ie) in [
+                    ("after", ins(g + 1, Side::After, 0, (g, g + 1), lit(text))),
+                    ("before", ins(g2, Side::Before, 0, (g2, g2 + 1), lit(text))),
+                ] {
+                    let name = format!("{fam}-{mid:?}-{side}-{text}");
+                    fr9_refused(&name, f, vec![], vec![ie], &FR9_CAUSES);
+                }
+            }
+            let pre = format!("const char *s = \"ab{mid}cd\";\n");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let c = fr3_find(&pre, "cd");
+            let ie = ins(c, Side::Before, 0, (c, c + 2), lit(text));
+            fr9_refused(&format!("str-{mid:?}-{text}"), f, vec![], vec![ie], &FR9_CAUSES);
+            let pre = format!("int a = 1; // c{mid}int b = 2;\nint c = 3;\n");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            let c = fr3_find(&pre, "int b");
+            let ie = ins(c, Side::Before, 0, (c, c + 3), lit(text));
+            fr9_refused(&format!("lcmt-{mid:?}-{text}"), f, vec![], vec![ie], &FR9_CAUSES);
+        }
+        let pre = "int a = 1 /* x *\\\n\r/ + 2 /* */;\n";
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let one = fr3_find(pre, "1 /*");
+        let semi = fr3_find(pre, ";");
+        for (side, ie) in [
+            ("after", ins(semi, Side::After, 0, (one, one + 1), lit(text))),
+            ("before", ins(one + 1, Side::Before, 0, (semi, semi + 1), lit(text))),
+        ] {
+            fr4_refused(&format!("gap-{side}-{text}"), f, vec![], vec![ie], 0, FR4_TOKEN);
+        }
+    }
+}
+
+/// Fix round 9, SF-i1 (the re-check's `zz_i_q3_in_text_level`): the
+/// check on an insertion's own text. I2 sits before the `>` of `w = 2 >1`,
+/// which the root accepts; I1's text is `q = 8 + n>`, a copy of `>1` that
+/// carries I2, and `;`, so I2 lands between the two `>`s of the text's
+/// `>>`. The set is refused with the split's cause; with the check on
+/// insertion texts removed (mutant IQ1) it built `8 + n>⏎0⏎>1;`, which
+/// clang reads `8 + n > 0 > 1`. Each insertion alone builds.
+#[test]
+fn fr9_insertion_text_is_checked() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "constexpr int n = 8;\nconstexpr int w = 2 >1;\nconstexpr int y = 0;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let g = fr3_find(pre, ">1;");
+    let y = fr3_find(pre, "constexpr int y");
+    for text in FR8_TEXTS {
+        let i2 = ins(g, Side::Before, 0, (g, g + 1), lit(text));
+        let i1 = ins(
+            y,
+            Side::Before,
+            0,
+            (y, y + 9),
+            vec![fr5_lit("constexpr int q = 8 + n>"), fr5_cp(0, g, g + 2), fr5_lit(";")],
+        );
+        fr4_refused(&format!("both-{text}"), f, vec![], vec![i1.clone(), i2.clone()], 0, FR8_SPLIT);
+        fr3_image(f, vec![], vec![i2], 0).unwrap_or_else(|e| panic!("I2 alone: {e:?}"));
+        fr3_image(f, vec![], vec![i1], 0).unwrap_or_else(|e| panic!("I1 alone: {e:?}"));
+    }
+}
+
+/// Fix round 9 part b: a directive that clang sees and the narrow reading
+/// does not. In `int a = 1 /* x *\⏎␍/⏎#define X 1⏎/* */;` clang closes the
+/// first comment at `*\⏎␍/`, so `#define X 1` is a directive between `1`
+/// and `;`. The narrow reading (Kiln's) sees one comment there. An
+/// insertion bound after `1` and placed before `;`, or bound to `;` and
+/// placed after `1`, has that directive in its gap (§4.2, decision 4):
+/// refused, for each text. Controls: the CRLF form, where both readings
+/// close the comment, stays refused; a gap of two plain comments stays
+/// accepted, and clang compiles its images.
+///
+/// And text after a run that clang reads as a directive: `int a = 1;\⏎␍`
+/// then `#define X 1`. Clang joins the two lines, so `#define` is not a
+/// directive there; a run after `;` puts it at a line start, behind the
+/// splice, where clang reads one. Refused (`starts_directive` under the
+/// wide reading); the CRLF form, a directive start for both readings,
+/// stays refused.
+#[test]
+fn fr9b_directive_only_clang_sees_refused() {
+    const DIR: &str = "a preprocessing directive lies between the insertion offset";
+    let path: &[u8] = b"/src/a.cc";
+    let gap_cases = |pre: &str, text: &str| {
+        let one = fr3_find(pre, "1 /*");
+        let semi = fr3_find(pre, ";");
+        [
+            ("after-one", ins(semi, Side::After, 0, (one, one + 1), lit(text))),
+            ("before-semi", ins(one + 1, Side::Before, 0, (semi, semi + 1), lit(text))),
+        ]
+    };
+    for text in ["* 3", "/*INS*/", "+ X"] {
+        for eol in ["\n\r", "\r\n"] {
+            let pre = format!("int a = 1 /* x *\\{eol}/\n#define X 1\n/* */;\n");
+            let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+            for (shape, ie) in gap_cases(&pre, text) {
+                fr4_refused(&format!("gap-{eol:?}-{shape}-{text}"), f, vec![], vec![ie], 0, DIR);
+            }
+        }
+        let pre = "int a = 1 /* x */ /* */;\n";
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        for (shape, ie) in gap_cases(pre, text) {
+            let (img, _) = fr3_image(f, vec![], vec![ie], 0)
+                .unwrap_or_else(|e| panic!("control-{shape}-{text}: {e:?}"));
+            if text != "+ X" {
+                fr3_clang(&format!("fr9b-control-{shape}"), &[("a.cc", &img)], &["-std=c++20"]);
+            }
+        }
+    }
+    for eol in ["\n\r", "\r\n"] {
+        let pre = format!("int a = 1;\\{eol}#define X 1\n");
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let semi = fr3_find(&pre, ";");
+        for text in FR8_TEXTS {
+            let ie = ins(semi + 1, Side::After, 0, (semi, semi + 1), lit(text));
+            fr4_refused(&format!("line-{eol:?}-{text}"), f, vec![], vec![ie], 0, FR4_LINE);
+        }
     }
 }
