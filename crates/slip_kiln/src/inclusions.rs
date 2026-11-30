@@ -980,7 +980,7 @@ mod fr4_tests {
             while pp.next().kind != TokKind::Eof {}
             let rec = pp.record().expect("record enabled");
             assert_eq!(rec.scope(), scope);
-            let inc = super::Inclusions::from_record(rec, &sm, Some(fid));
+            let inc = super::Inclusions::from_record(rec, &sm, &interner, Some(fid));
             assert_eq!(inc.incomplete, want_incomplete, "scope={scope:?}");
         }
     }
