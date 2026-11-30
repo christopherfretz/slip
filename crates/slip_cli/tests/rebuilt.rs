@@ -1753,4 +1753,38 @@ fn read_only_cuts_variant_sweep() {
     assert_eq!(ran.kinds[0].0, VerdictKind::Verified, "{}", ran.text);
     assert!(lines_with(&ran.text, "note: read-only includer").is_empty(), "{}", ran.text);
     assert!(!ran.json.contains("\"read_only_cuts\""), "{}", ran.json);
+    drop(t);
+
+    // V7: pure-forwarding owned hook (`opt/dep.h -> s/hook.h -> s/lib.h` where
+    // `s/hook.h` has NO declarations of its own): `entered` MUST name the
+    // boundary file `s/hook.h` directly included by `opt/dep.h`, NOT `s/lib.h`.
+    let hook_fwd = "#pragma once\n#include \"lib.h\"\n";
+    let dep_hook = "#include \"hook.h\"\n";
+    let pre_v7 = [
+        ("s/lib.h", lib_pre),
+        ("s/hook.h", hook_fwd),
+        ("s/main.cpp", main_pre),
+        ("opt/dep.h", dep_hook),
+    ];
+    let t = Tree::new("roc-v7-forwarding-hook", &pre_v7, &post_v1);
+    let ran = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags_opt, "b")],
+    );
+    assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
+    let notes = lines_with(&ran.text, "note: read-only includer");
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    assert!(
+        notes[0].contains(&format!("entered: {}", t.path("s/hook.h").display())),
+        "expected boundary file s/hook.h, got: {}",
+        notes[0]
+    );
+    assert!(
+        !notes[0].contains(&t.path("s/lib.h").display().to_string()),
+        "leaf file s/lib.h should not replace boundary s/hook.h: {}",
+        notes[0]
+    );
 }
