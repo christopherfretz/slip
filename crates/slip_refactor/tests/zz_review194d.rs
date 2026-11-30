@@ -596,3 +596,84 @@ fn zz_d_q7_user_action_cures() {
         vec![("legacy::v1::s()", "s", None), ("legacy::v1::m()", "m", Some("A"))], "", "")];
     run_all(&ps);
 }
+
+/// Own mutants D1, D2, D5: the same shapes without a `first` expectation, so a
+/// silent acceptance reaches clang.
+#[test]
+fn zz_d_mutant_shapes() {
+    let ps = vec![
+        p("q2f2b-nested-body-ident-clang", SM, vec![
+            ("a.h", "#pragma once\n#define INNER visibility(\"default\")\n#define VIS __attribute__((INNER))\nnamespace VIS legacy {\ninline int m() { return 0; }\n#define visibility )\ninline int s() { return 0; }\ninline int m2() { return 0; }\n#undef visibility\n}\n"),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ], nsc(""), ""),
+        p("q2mb-middle-component-clang", "stay legacy::mid::v1::s()\n", vec![
+            ("a.h", "#pragma once\nnamespace legacy::mid::v1 {\ninline int m() { return 0; }\n#define mid zz\ninline int s() { return 0; }\ninline int m2() { return 0; }\n#undef mid\n}\n"),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ], vec![
+            ("legacy::mid::v1::s()", "mid::v1::s", None),
+            ("legacy::mid::v1::m()", "mid::v1::m", None),
+            ("legacy::mid::v1::m2()", "mid::v1::m2", None),
+        ], ""),
+        // An unknown GNU attribute (parentheses only, no brackets) whose argument
+        // becomes a macro: Kiln drops it; only `header_bytes_plain` sees it.
+        p("q2n-gnu-unknown-attribute-parens-only", SM, vec![
+            ("a.h", "#pragma once\nnamespace __attribute__((frob(X))) legacy {\ninline int m() { return 0; }\n#define X )\ninline int s() { return 0; }\ninline int m2() { return 0; }\n#undef X\n}\n"),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ], nsc(""), ""),
+    ];
+    run_all(&ps);
+}
+
+/// Q4/Q7: the first-opening rule's `pin none` path is needed: the opening is a
+/// culprit only in the observer that parses no mover of it (the other observer
+/// sees an inline opening land in `acme` first), and a dependency already
+/// reopens `acme::v1` inline.
+#[test]
+fn zz_d_q4_no_pin_path_needed() {
+    let ps = vec![pv("q4g-culprit-only-in-moverless-observer", V1S, vec![
+        ("a.h", A_H),
+        ("c.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m3() { return 3; }\n} }\n"),
+        ("b.h", "#pragma once\nnamespace legacy { namespace v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n} }\n"),
+        ("dep/d.h", "#pragma once\nnamespace acme { inline namespace v1 { inline int d() { return 4; } } }\n"),
+        ("chk.h", "#include \"a.h\"\n#ifdef A\n#include \"c.h\"\n#endif\n#include \"b.h\"\n#include <d.h>\n#ifndef A\n#include \"c.h\"\n#endif\n"),
+        ("a.cpp", "#include \"a.h\"\n#include \"c.h\"\n#include \"b.h\"\n#include <d.h>\n"),
+        ("b.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n#include \"c.h\"\n"),
+    ], Some(vec![("a.cpp", vec!["-DA"]), ("b.cpp", vec![])]), vec!["chk.h"],
+        vec![("legacy::v1::s()", "s", None), ("legacy::v1::m()", "m", Some("A")), ("legacy::v1::m3()", "m3", None)], "", "")];
+    run_all(&ps);
+}
+
+/// q4g traced: the only refusal is `b.cpp`'s `pin none`; pinning `a.cpp`'s mover
+/// by hand cures it.
+#[test]
+fn zz_d_dbg_q4g() {
+    let files = [
+        ("a.h", A_H),
+        ("c.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m3() { return 3; }\n} }\n"),
+        ("b.h", "#pragma once\nnamespace legacy { namespace v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n} }\n"),
+        ("dep/d.h", "#pragma once\nnamespace acme { inline namespace v1 { inline int d() { return 4; } } }\n"),
+        ("a.cpp", "#include \"a.h\"\n#include \"c.h\"\n#include \"b.h\"\n#include <d.h>\n"),
+        ("b.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n#include \"c.h\"\n"),
+    ];
+    let both: &[(&str, &[&str])] = &[("a.cpp", &["-DA"]), ("b.cpp", &[])];
+    let a_only: &[(&str, &[&str])] = &[("a.cpp", &["-DA"])];
+    dbg("dbg-q4g-a-only", V1S, &files, Some(a_only));
+    dbg("dbg-q4g-both", V1S, &files, Some(both));
+    dbg("dbg-q4g-both-pin-m", "stay legacy::v1::s()\nstay legacy::v1::m()\n", &files, Some(both));
+}
+
+/// q4g with the hand pin, through clang in both views.
+#[test]
+fn zz_d_q4g_pinned_cures() {
+    let ps = vec![pv("q4g-pinned-m", "stay legacy::v1::s()\nstay legacy::v1::m()\n", vec![
+        ("a.h", A_H),
+        ("c.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m3() { return 3; }\n} }\n"),
+        ("b.h", "#pragma once\nnamespace legacy { namespace v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n} }\n"),
+        ("dep/d.h", "#pragma once\nnamespace acme { inline namespace v1 { inline int d() { return 4; } } }\n"),
+        ("chk.h", "#include \"a.h\"\n#ifdef A\n#include \"c.h\"\n#endif\n#include \"b.h\"\n#include <d.h>\n#ifndef A\n#include \"c.h\"\n#endif\n"),
+        ("a.cpp", "#include \"a.h\"\n#include \"c.h\"\n#include \"b.h\"\n#include <d.h>\n"),
+        ("b.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n#include \"c.h\"\n"),
+    ], Some(vec![("a.cpp", vec!["-DA"]), ("b.cpp", vec![])]), vec!["chk.h"],
+        vec![("legacy::v1::s()", "s", None), ("legacy::v1::m()", "m", Some("A")), ("legacy::v1::m3()", "m3", None)], "", "")];
+    run_all(&ps);
+}
