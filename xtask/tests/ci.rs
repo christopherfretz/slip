@@ -2178,7 +2178,8 @@ fn workflow_steps(job: &[String]) -> Vec<String> {
 // WP-213 fix round 2 (WB1): every job but `gate` judges with `xtask` built
 // from the base commit: two sibling checkouts (`pr/`, the commit judged;
 // `judge/`, the base), the judge built in `judge/` with `judge/`'s manifest
-// and target directory before anything runs in `pr/`, every `ci` run by
+// and target directory before any tool from or in `pr/` (fix round 3,
+// SF-C3: no pr/ toolchain and no cache before it), every `ci` run by
 // that binary (never `cargo xtask`, which builds `pr/`'s xtask), and
 // nothing after it in the job (so `$GITHUB_ENV` and `$GITHUB_PATH`
 // written by code under test reach no gate step).
@@ -2237,6 +2238,37 @@ fn wp213_fr2_workflow_judge_is_built_from_the_base() {
         );
         assert!(!b.contains("pr/") && !b.contains("working-directory: pr"), "{id}: {b}");
         assert!(judge < build && pr < build, "{id}: checkouts come first");
+        // Before the judge is built, only the checkouts, the step that reads
+        // the toolchain channels and Kiln's revision (with `sed` and `git`),
+        // and clang's install run: no toolchain from pr/, and no cache
+        // (rust-cache runs `cargo metadata` in its workspaces, and a legacy
+        // `rust-toolchain` file in pr/ can name any binary as the toolchain;
+        // WP-213 fix round 3, SF-C3).
+        for (i, s) in steps[..build].iter().enumerate() {
+            let name = s.lines().next().unwrap_or("").trim_start();
+            let allowed = i == pr
+                || i == judge
+                || name == "- name: Read toolchains and Kiln revision"
+                || name.starts_with("- name: Install clang-19 and libc++ 19 from apt.llvm.org");
+            assert!(allowed, "{id}: step `{name}` runs before the judge is built");
+            if i != pr && i != judge {
+                assert!(!s.contains("uses:"), "{id}: `{name}` uses an action before the judge");
+                for word in ["cargo", "rustc", "rustup", "-> target", "working-directory"] {
+                    assert!(!s.contains(word), "{id}: `{name}` has `{word}` before the judge");
+                }
+            }
+        }
+        // No cache restores over the judge's target directory.
+        for s in &steps {
+            assert!(!s.contains("judge -> "), "{id}: a cache of judge/: {s}");
+        }
+        if id == "gate-files" {
+            // It compiles nothing of pr/: no toolchain from pr/, no cache.
+            for word in ["dtolnay/", "rust-cache", "pr_channel", "-> target"] {
+                assert!(!lines.join("\n").contains(word), "{id}: has `{word}`");
+            }
+            assert_eq!(steps.len(), 5, "{id}: checkouts, read, build the judge, run it");
+        }
         // Nothing runs cargo or the judge in pr/ before the judge is built,
         // and the judge's run is the job's last step.
         for (i, s) in steps.iter().enumerate() {

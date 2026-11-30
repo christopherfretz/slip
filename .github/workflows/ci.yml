@@ -67,19 +67,6 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from pr/rust-toolchain.toml
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
-        with:
-          toolchain: ${{ steps.meta.outputs.pr_channel }}
-          components: rustfmt, clippy
-      - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
-          workspaces: |
-            pr -> target
-            judge -> target
-          save-if: false
       - name: Build the judge in judge/ from the base commit
         working-directory: judge
         env:
@@ -132,6 +119,15 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
+        run: |
+          unset MAKEFLAGS
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
       - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
@@ -143,17 +139,7 @@ jobs:
           shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
           workspaces: |
             pr -> target
-            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the judge in judge/ from the base commit
-        working-directory: judge
-        env:
-          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
-        run: |
-          unset MAKEFLAGS
-          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
-          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
-          test -x "$JUDGE"
       - name: Run lint, fmt, clippy
         working-directory: pr
         run: |
@@ -195,11 +181,6 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from pr/rust-toolchain.toml
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
-        with:
-          toolchain: ${{ steps.meta.outputs.pr_channel }}
-          components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
@@ -221,14 +202,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
           test -f /usr/include/c++/v1/utility
-      - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: test-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
-          workspaces: |
-            pr -> target
-            judge -> target
-          save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
       - name: Build the judge in judge/ from the base commit
         working-directory: judge
         env:
@@ -238,6 +211,18 @@ jobs:
           rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
           cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
           test -x "$JUDGE"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+          save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
       - name: Run test shard ${{ matrix.shard }}/${{ strategy.job-total }}
         working-directory: pr
         env:
@@ -290,11 +275,6 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from pr/rust-toolchain.toml
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
-        with:
-          toolchain: ${{ steps.meta.outputs.pr_channel }}
-          components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
@@ -316,14 +296,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
           test -f /usr/include/c++/v1/utility
-      - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: kiln-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
-          workspaces: |
-            pr -> target
-            judge -> target
-          save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
       - name: Build the judge in judge/ from the base commit
         working-directory: judge
         env:
@@ -333,6 +305,18 @@ jobs:
           rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
           cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
           test -x "$JUDGE"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: kiln-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+          save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
       - name: Run kiln shard ${{ matrix.shard }}/${{ strategy.job-total }}
         working-directory: pr
         env:
@@ -381,11 +365,6 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from pr/rust-toolchain.toml
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
-        with:
-          toolchain: ${{ steps.meta.outputs.pr_channel }}
-          components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
@@ -407,14 +386,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
           test -f /usr/include/c++/v1/utility
-      - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: transform-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
-          workspaces: |
-            pr -> target
-            judge -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the judge in judge/ from the base commit
         working-directory: judge
         env:
@@ -424,6 +395,18 @@ jobs:
           rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
           cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
           test -x "$JUDGE"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: transform-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run transform
         working-directory: pr
         run: |
@@ -461,11 +444,6 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from pr/rust-toolchain.toml
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
-        with:
-          toolchain: ${{ steps.meta.outputs.pr_channel }}
-          components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
           set -euo pipefail
@@ -487,14 +465,6 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev
           clang++-19 --version
           test -f /usr/include/c++/v1/utility
-      - name: Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: clang-lint-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
-          workspaces: |
-            pr -> target
-            judge -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the judge in judge/ from the base commit
         working-directory: judge
         env:
@@ -504,6 +474,18 @@ jobs:
           rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
           cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
           test -x "$JUDGE"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: clang-lint-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run clang-lint
         working-directory: pr
         run: |
@@ -541,6 +523,15 @@ jobs:
             echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
           done
           echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
+        run: |
+          unset MAKEFLAGS
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
       - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
@@ -552,17 +543,7 @@ jobs:
           shared-key: release-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
           workspaces: |
             pr -> target
-            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build the judge in judge/ from the base commit
-        working-directory: judge
-        env:
-          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
-        run: |
-          unset MAKEFLAGS
-          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
-          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
-          test -x "$JUDGE"
       - name: Run release check
         working-directory: pr
         run: |
