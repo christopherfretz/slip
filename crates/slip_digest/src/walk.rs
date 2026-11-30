@@ -339,6 +339,11 @@ pub(crate) struct Walk<'a> {
     /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
     /// gate of [`refuse_k9_tu`], computed once.
     pub addr_space: std::cell::OnceCell<bool>,
+    /// Whether Kiln K6 or K-e1 may have given a deduction or an
+    /// explicit-specifier clang does not (`slip_kiln::written::
+    /// k6_tu_refused`, WP-191 fix round 5), the gate of [`refuse_k6_tu`],
+    /// computed once.
+    pub k6: std::cell::OnceCell<bool>,
     /// Numberings of owners and the numbering mode (`local.rs`).
     pub local: crate::local::LocalState,
     /// The temporaries each variable extends, by its first declaration,
@@ -552,6 +557,7 @@ impl<'a> Walk<'a> {
             alias_due: HashMap::new(),
             spelling_off: 0,
             addr_space: std::cell::OnceCell::new(),
+            k6: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
             emitted_hosts: None,
@@ -1009,6 +1015,10 @@ pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld
 /// "Fix round 5").
 pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
 
+/// The cause of every unit of a translation unit where Kiln K6 or K-e1
+/// may have given a deduction or an explicit-specifier clang does not
+/// (WP-191 fix round 5; `spec/landed/digest-kinds/WP-191.md` §9).
+pub(crate) const K6_TU: Cause = Cause::Unaccounted("TypeView/DeducedTemplateSpecialization.k6-tu");
 /// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
 /// 5, MF-1): when
 /// the type arena holds an address-space type (`ExtQual`,
@@ -1026,6 +1036,32 @@ fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
     }
     for u in written.iter_mut() {
         u.cause = Some(crate::units::merge(u.cause, K9_TU));
+    }
+}
+
+/// Fails the whole translation unit closed for Kiln K6 and K-e1 (WP-191
+/// fix round 5), right after [`refuse_k9_tu`]: when the unit holds a
+/// copy-initialization with class template argument deduction that
+/// could consider a guide Kiln synthesized from a constructor or guide
+/// whose explicit-specifier is value- or type-dependent (K6: Kiln reads
+/// such a guide as `explicit(true)`), or an explicit specialization of a
+/// constructor or conversion function template whose template's
+/// explicit-specifier is (K-e1: Kiln reads it as not explicit), every
+/// unit written, declarations or not, is indeterminate under [`K6_TU`].
+/// The deduced type of such a variable, and an overload or a constant
+/// that reads the specialization's explicitness, may not be clang's, and
+/// may leave no written form that differs. The gate is
+/// `slip_kiln::written::k6_tu_refused`, the predicate `operator_exprs`
+/// refuses the same sites by; a dependent explicit-specifier with no such
+/// site refuses nothing. The first cause stays, so a TU that holds K1
+/// sugar or an address space keeps `K1_TU` or `K9_TU`. The refusal stays
+/// until a Kiln fix for K6 and K-e1 is at the pin.
+fn refuse_k6_tu(w: &Walk<'_>, written: &mut [Written]) {
+    if !w.holds_k6() {
+        return;
+    }
+    for u in written.iter_mut() {
+        u.cause = Some(crate::units::merge(u.cause, K6_TU));
     }
 }
 
@@ -1176,6 +1212,7 @@ fn run_decided<R>(
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
     refuse_k9_tu(&w, &mut written);
+    refuse_k6_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();
     }

@@ -131,6 +131,11 @@ fn lists_with(
     if w.holds_addr_space() {
         causes.push(crate::walk::K9_TU);
     }
+    // WP-191 fix round 5: the same for Kiln K6 and K-e1, where the walk
+    // refuses every unit of the TU (`walk::refuse_k6_tu`).
+    if w.holds_k6() {
+        causes.push(crate::walk::K6_TU);
+    }
 
     w.aborts = aborts_before;
     w.owned_state.cycles = cycles_before;

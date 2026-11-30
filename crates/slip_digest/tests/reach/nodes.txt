@@ -1923,6 +1923,8 @@ read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) main.cpp
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (A) meta.h:34:69 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) main.cpp:6:31 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/Reflectee/Value.0 (B) meta.h:34:69 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/k6-tu-function-template-local (A) main.cpp:28:11 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup indeterminate/_/k6-tu-function-template-local (B) main.cpp:28:11 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/k9-sfinae-overload (A) main.cpp:12:20 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/k9-sfinae-overload (B) main.cpp:12:20 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup indeterminate/_/local-class-reflected (A) meta.h:34:69 UnresolvedLookupExpr
@@ -2297,6 +2299,8 @@ read_elsewhere sema_resolved_lookup rules/views/h-read-only-specialisation-of-ow
 read_elsewhere sema_resolved_lookup rules/views/h-read-only-specialisation-of-owned-template (B) main.cpp:11:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/k1-tu-directive-refused (A) main.cpp:5:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/k1-tu-directive-refused (B) main.cpp:4:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/k6-tu-directive-refused (A) main.cpp:5:18 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/views/k6-tu-directive-refused (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/k9-tu-directive-refused (A) main.cpp:5:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/k9-tu-directive-refused (B) main.cpp:4:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/views/n1-nested-directive-owned-only (A) main.cpp:4:18 UnresolvedLookupExpr

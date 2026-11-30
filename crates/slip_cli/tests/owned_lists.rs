@@ -631,3 +631,73 @@ fn wp106_fr5_k9_tu_owned_lists_are_incomplete() {
     }
     assert_eq!(seen.len(), 2);
 }
+
+/// WP-191 fix round 5 (ruling 1): a translation unit the walk refuses whole
+/// for Kiln K6 (`walk::refuse_k6_tu`) has its owned lists refused too. `z`
+/// is copy-initialized with class template argument deduction through a
+/// constructor template whose explicit-specifier is value-dependent, which
+/// Kiln reads as `explicit(true)` on the guide it synthesizes. The map
+/// shard of `k6.cpp` publishes no list, sets `map.owned.incomplete`, and
+/// names the K6 cause; `plain.cpp`, in the same run and the same owned
+/// directory, keeps its list.
+#[test]
+fn wp191_fr5_k6_tu_owned_lists_are_incomplete() {
+    const K6: &str = "map.owned.cause.unaccounted.typeview.deducedtemplatespecialization_k6_tu";
+    let fx = Fixture::new("k6-tu");
+    fx.write(
+        "src/k6.cpp",
+        "template <class T> struct H {\n\
+           H(T);\n\
+           template <class U> explicit(sizeof(U) == 0) H(U *);\n\
+         };\n\
+         namespace shared { H z = 1; }\n",
+    );
+    fx.write("src/plain.cpp", "namespace shared { void g() {} }\n");
+    let db = fx.db(
+        "cdb.json",
+        &[
+            ("src/k6.cpp", "clang++ -std=c++20 -c src/k6.cpp"),
+            ("src/plain.cpp", "clang++ -std=c++20 -c src/plain.cpp"),
+        ],
+    );
+    let store_path = fx.path("store");
+    let out = fx.slip(&[
+        "parse",
+        "--db",
+        db.to_str().unwrap(),
+        "--store",
+        store_path.to_str().unwrap(),
+        "--owned",
+        fx.path("src").to_str().unwrap(),
+        "-j2",
+    ]);
+    assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    let plan_id = parse_plan_id(&out.stdout);
+    let store = Store::open(&store_path, Access::Shared).unwrap();
+    let plan = read_plan(&store, &plan_id);
+    assert_eq!(plan.observers.len(), 2);
+    let mut seen = BTreeSet::new();
+    for obs in &plan.observers {
+        let main = String::from_utf8_lossy(&obs.main.path).into_owned();
+        let shard = Shard::from_bytes(&read_shard_bytes(&store, &plan_id, obs)).unwrap();
+        assert_eq!(shard.outcome.status, Status::Ok, "{main}");
+        let counter = |name: &str| shard.counters.iter().find(|c| c.name == name).map(|c| c.value);
+        let ol = shard.owned_lists.as_ref().expect("section 43 present");
+        if main.ends_with("k6.cpp") {
+            seen.insert("k6");
+            assert!(ol.lists.is_empty(), "{main}: no list may be published: {ol:?}");
+            assert_eq!(counter("map.owned.incomplete"), Some(1), "{main}");
+            assert_eq!(counter(K6), Some(1), "{main}: {:?}", shard.counters);
+            assert_eq!(counter("map.owned.lists"), Some(0), "{main}");
+        } else {
+            seen.insert("plain");
+            assert_eq!(ol.lists.len(), 1, "{main}");
+            let raw = store.read_blob(&ol.lists[0]).unwrap().expect("list blob exists");
+            let list: OwnedList = decode_owned_list(&raw).unwrap();
+            list.validate().unwrap();
+            assert_eq!(counter("map.owned.incomplete"), None, "{main}");
+            assert_eq!(counter(K6), None, "{main}");
+        }
+    }
+    assert_eq!(seen.len(), 2);
+}
