@@ -2763,7 +2763,7 @@ form the walk makes (`crates/slip_digest/src/names.rs`):
 | a friend function keyed in the class that befriends it (digest-kinds §3.3 `function`) | the class's name, `::friend `, then the function's: `A<int>::friend k(int)`, `C::friend template <class> void g(type-parameter-0-0)` |
 | a partial specialisation | as a specialisation, with its pattern for the arguments; if its head has a type-constraint or a requires-clause, the head first, which is what tells two partial specialisations of one pattern apart: `S<type-parameter-0-0 *>`, `template <class> requires C2<T> S<type-parameter-0-0 *>` |
 | a function template specialisation | the template's qualified name, its template arguments as a specialisation's below, then the parameter types and qualifiers as for a function: `legacy::take<int>(int)`, `legacy::log<legacy::Mine>(legacy::io::out &, const legacy::Mine &)` |
-| a specialisation | the template's name and its canonical arguments as Kiln prints them, with every entity an argument names written by its qualified name (`ns::S<ns::T>`, never `ns::S<T>`: two classes `T` of two namespaces are two specialisations), and except that a null pointer argument whose type is not `std::nullptr_t` is written `(T)nullptr`: `ns::S<int>`, `N<(int *)nullptr>` |
+| a specialisation | the template's name and its canonical arguments as Kiln prints them, with every entity an argument names written by its qualified name (`ns::S<ns::T>`, never `ns::S<T>`: two classes `T` of two namespaces are two specialisations), except that: (1) a null pointer argument whose type is not `std::nullptr_t` is written `(T)nullptr`; (2) a non-type argument that names a function or variable (pointer, reference, pointer to member, or nested inside a class-type NTTP aggregate) names its referent by its full qualified entity name — with parameter types, qualifiers, trailing `requires`-clause, canonical `noexcept` when nothrow, and for a template specialisation its template arguments and (for a function template specialisation) return type (`ei<&f<int>(int)>()`, `ei<&f(int)>()`, `S<&v<int>>`, `S<&C::m(int) const>`); (3) a pointer-to-member with a non-empty base-class conversion path prefixes the path (`&D::(B1::B::m)`); and (4) a pointer to a `TemplateParamObject` prints the object's constant value (`&{...}`) rather than an anonymous address: `ns::S<int>`, `N<(int *)nullptr>`, `ei<&f<int>(int)>()` |
 | an unnamed class or enumeration | its scope and `(anonymous K for n)` when it is named by a declarator, typedef or member (digest §3.3), else `(anonymous K N)`, `N` its ordinal among the unnamed types of its scope, else `(anonymous K)`; `K` the class-key or `enum`: `(anonymous struct for P)`, `ns::(anonymous enum 1)`; its members are named under it |
 | the unnamed object of an anonymous class (an anonymous union's member object) | its scope and `(object of ` the class's name `)`: `S::(object of (anonymous union 0))` |
 | any other entity Kiln prints no name for (an unnamed bit-field) | its scope and `(unnamed N)`, `N` its ordinal (digest §3.3), or `(unnamed)` |
@@ -2794,8 +2794,11 @@ Two units of one image with different keys have different names, except
 the units of one colliding key (digest §10) and the content-keyed kinds
 above: everything a key holds that the parts above would not show (a
 requires-clause, a type-constraint, a null pointer argument's type, an
-explicit object parameter) is printed. `crates/slip_digest/tests/determinism.rs`
-`keys_and_names_are_unique` checks it over every pair test.
+explicit object parameter, a non-type template argument's referent
+signature/template arguments/return type/canonical `noexcept`/diamond
+conversion path, and a `TemplateParamObject` value — WP-212) is printed.
+`crates/slip_digest/tests/determinism.rs` `keys_and_names_are_unique`
+checks it over every pair test.
 
 A requires-clause is printed as Kiln writes the expression of the
 declaration the name is read from; for a member of an implicit

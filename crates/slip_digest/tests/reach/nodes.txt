@@ -1571,6 +1571,18 @@ read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-a
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:4:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:6:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:8:16 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (A) main.cpp:9:40 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (A) main.cpp:9:40 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (B) main.cpp:7:39 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (B) main.cpp:7:39 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp (A) main.cpp:9:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp (B) main.cpp:9:21 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp-memptr-cls (A) main.cpp:11:20 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp-memptr-cls (B) main.cpp:11:20 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-member-fn-cv-cls (A) main.cpp:11:43 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-member-fn-cv-cls (B) main.cpp:9:49 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-nested-nttp (A) main.cpp:9:25 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-nested-nttp (B) main.cpp:9:25 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (A) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/auto-deduced-specialization (B) main.cpp:4:10 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup equal/_/backref-locals-renamed (A) main.cpp:8:58 UnresolvedLookupExpr
@@ -1993,6 +2005,8 @@ read_elsewhere sema_resolved_lookup rules/disc/overload-renamed-relocated-parame
 read_elsewhere sema_resolved_lookup rules/disc/overload-renamed-relocated-parameter (A) main.cpp:4:35 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/disc/overload-renamed-relocated-parameter (B) main.cpp:4:20 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/disc/overload-renamed-relocated-parameter (B) main.cpp:4:37 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/disc/wp212-relocated-nttp-referents (A) main.cpp:15:27 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup rules/disc/wp212-relocated-nttp-referents (B) main.cpp:15:29 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/enclosing/control-unnamed-to-unnamed (A) main.cpp:3:18 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/enclosing/fn-specialisation-template-redeclared (A) main.cpp:12:37 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup rules/enclosing/fn-specialisation-template-redeclared (B) main.cpp:12:37 UnresolvedLookupExpr

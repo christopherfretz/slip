@@ -336,3 +336,162 @@ template int ei_r<&R<int>::g>();
         assert!(disp.contains(want), "display_name missing `{want}` in {disp:#?}");
     }
 }
+
+/// Asserts that two sides (`B` unset vs `B=1`, digested with `reach_net = false`)
+/// produce declared units `removed_name` (only on A) and `added_name` (only on B)
+/// with distinct keys and distinct printed names.
+fn assert_ei_pair_differs(label: &str, src: &str, removed_name: &str, added_name: &str) {
+    let (a, _) = digest_src(src, &[]);
+    let (b, _) = digest_src(src, &["B=1"]);
+    let a_decl: BTreeMap<Digest, &str> = a
+        .iter()
+        .filter(|r| r.class == GroupClass::Declared)
+        .map(|r| (r.key, r.name.as_str()))
+        .collect();
+    let b_decl: BTreeMap<Digest, &str> = b
+        .iter()
+        .filter(|r| r.class == GroupClass::Declared)
+        .map(|r| (r.key, r.name.as_str()))
+        .collect();
+    let ra: Vec<(Digest, &str)> =
+        a_decl.iter().filter(|&(k, _)| !b_decl.contains_key(k)).map(|(&k, &n)| (k, n)).collect();
+    let ab: Vec<(Digest, &str)> =
+        b_decl.iter().filter(|&(k, _)| !a_decl.contains_key(k)).map(|(&k, &n)| (k, n)).collect();
+    let k_rem = ra
+        .iter()
+        .find(|&&(_, n)| n == removed_name)
+        .unwrap_or_else(|| panic!("{label}: missing removed `{removed_name}` in {ra:#?}"))
+        .0;
+    let k_add = ab
+        .iter()
+        .find(|&&(_, n)| n == added_name)
+        .unwrap_or_else(|| panic!("{label}: missing added `{added_name}` in {ab:#?}"))
+        .0;
+    assert_ne!(k_rem, k_add, "{label}: keys must differ");
+    assert_ne!(removed_name, added_name, "{label}: printed names must differ");
+}
+
+/// Moved from `tests/differ/` (WP-212 ruling, Option 2; `reach_net = false`):
+/// Kiln resolves the explicit-instantiation NTTP `UnresolvedLookupExpr` directly
+/// into `SpecInfo::args` without writing a referent node or `written_refs` entry
+/// at the lookup's location, so `reach_gate_all_pairs` flags that expression as
+/// unaccounted until the Kiln gap is fixed. Each shape also has a clean
+/// class-template-specialisation `tests/differ/_/wp212-*` fixture.
+#[test]
+fn explicit_instantiation_overload_pairs_differ_with_reach_net_off() {
+    // 1. W1: function pointer f<int> in A vs non-template f(int) in B.
+    assert_ei_pair_differs(
+        "wp212-w1",
+        r#"
+template <class U> void f(U) {}
+#ifdef B
+void f(int) {}
+#endif
+template <void (*p)(int)> int ei() { return 0; }
+template int ei<f>();
+"#,
+        "ei<&(void f<int>(int))>()",
+        "ei<&f(int)>()",
+    );
+
+    // 2. Function reference NTTP: f<int> in A vs non-template f(int) in B.
+    assert_ei_pair_differs(
+        "wp212-fn-ref",
+        r#"
+template <class U> void f(U) {}
+#ifdef B
+void f(int) {}
+#endif
+template <void (&p)(int)> int ei() { return 0; }
+template int ei<f>();
+"#,
+        "ei<(void f<int>(int))>()",
+        "ei<f(int)>()",
+    );
+
+    // 3. extern "C" function vs function template specialisation as NTTP.
+    assert_ei_pair_differs(
+        "wp212-extern-c-vs-tmpl",
+        r#"
+template <class U> void f(U) {}
+#ifdef B
+extern "C" void f(int) {}
+#endif
+template <void (*p)(int)> int ei() { return 0; }
+template int ei<f>();
+"#,
+        "ei<&(void f<int>(int))>()",
+        "ei<&f(int)>()",
+    );
+
+    // 4. Pointer to overloaded member function: C::m<int> in A vs C::m(int) in B.
+    assert_ei_pair_differs(
+        "wp212-member-fn-ptr",
+        r#"
+struct C {
+    template <class U> void m(U) {}
+#ifdef B
+    void m(int) {}
+#endif
+};
+template <void (C::*p)(int)> int ei() { return 0; }
+template int ei<&C::m>();
+"#,
+        "ei<&(void C::m<int>(int))>()",
+        "ei<&C::m(int)>()",
+    );
+
+    // 5. Pointer to member function cv-overload: C::m() vs C::m() const.
+    assert_ei_pair_differs(
+        "wp212-member-fn-cv",
+        r#"
+struct C {
+    void m() {}
+    void m() const {}
+};
+template <auto p> int ei() { return 0; }
+#ifdef B
+template int ei<static_cast<void (C::*)() const>(&C::m)>();
+#else
+template int ei<static_cast<void (C::*)()>(&C::m)>();
+#endif
+"#,
+        "ei<&C::m()>()",
+        "ei<&C::m() const>()",
+    );
+
+    // 6. auto NTTP with return-type-overloaded function templates.
+    assert_ei_pair_differs(
+        "wp212-auto-ret-overload",
+        r#"
+template <class U> void f(U) {}
+template <class U> int f(U) { return 0; }
+template <auto p> int ei() { return 0; }
+#ifdef B
+template int ei<static_cast<int (*)(int)>(&f<int>)>();
+#else
+template int ei<static_cast<void (*)(int)>(&f<int>)>();
+#endif
+"#,
+        "ei<&(void f<int>(int))>()",
+        "ei<&(int f<int>(int))>()",
+    );
+
+    // 7. Class-type NTTP holding a member function pointer: C::m<int> vs C::m(int).
+    assert_ei_pair_differs(
+        "wp212-class-nttp-memptr",
+        r#"
+struct C {
+    template <class U> void m(U) {}
+#ifdef B
+    void m(int) {}
+#endif
+};
+struct Box { void (C::*mp)(int); };
+template <Box b> int ei() { return 0; }
+template int ei<Box{&C::m}>();
+"#,
+        "ei<Box{&(void C::m<int>(int))}>()",
+        "ei<Box{&C::m(int)}>()",
+    );
+}

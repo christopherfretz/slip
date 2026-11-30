@@ -1,4 +1,0 @@
-changed C
-added C::m(int)
-removed ei<&(void C::m<int>(int))>()
-added ei<&C::m(int)>()
