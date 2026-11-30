@@ -1,1 +1,1 @@
-indeterminate S::S<T>()
+indeterminate V::V<Ts...>()
