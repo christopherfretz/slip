@@ -318,6 +318,41 @@ pub(crate) fn header_copyable(
             .is_some_and(|(nf, nlo, nhi)| nf == open_file && open_offset <= nlo && nhi <= blo)
 }
 
+/// The note of a `macro_body` refusal of an opening written by an owned macro
+/// whose header is not exact (ruling 4): the header as the macro spells it, from
+/// its first token to its brace, whitespace collapsed; `None` when the two are
+/// not spelled in one file.
+pub(crate) fn macro_header_note(sm: &SourceManager, ext: &DeclExtent) -> Option<Vec<u8>> {
+    let mut s_first = ext.full.lo;
+    let mut s_brace = ext.body.lo;
+    for _ in 0..CHAIN_STEPS {
+        if !s_first.is_macro() {
+            break;
+        }
+        s_first = sm.immediate_spelling_loc(s_first);
+    }
+    for _ in 0..CHAIN_STEPS {
+        if !s_brace.is_macro() {
+            break;
+        }
+        s_brace = sm.immediate_spelling_loc(s_brace);
+    }
+    let (f1, lo) = sm.offset_of(s_first)?;
+    let (f2, blo) = sm.offset_of(s_brace)?;
+    if f1 != f2 || lo > blo {
+        return None;
+    }
+    let slice = sm.text(f1).get(lo as usize..=blo as usize)?;
+    let spelled = slice.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(
+        format!(
+            "the header the owned macro writes, `{spelled}`, is not exactly \
+             `[inline] namespace name {{` (WP-194 fix round 1, ruling 4)"
+        )
+        .into_bytes(),
+    )
+}
+
 /// `true` iff `text[open_offset..body_lo)` (a namespace header in its file)
 /// holds a preprocessing directive: a `#` that is the first token of its line
 /// (ruling 5). Comments and line splices are read as the lexer reads them.

@@ -165,6 +165,8 @@ pub struct CaseResult {
     pub file_diffs: Vec<FileDiff>,
     pub rendered_refusals: BTreeSet<String>,
     pub expected_refusals: BTreeSet<String>,
+    /// The notes of every round-1 claim, over every observer (a refusal's detail).
+    pub claim_notes: BTreeSet<String>,
     pub elapsed: Duration,
 }
 
@@ -226,6 +228,7 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
                 file_diffs: Vec::new(),
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: BTreeSet::new(),
+                claim_notes: BTreeSet::new(),
                 elapsed: t0.elapsed(),
             });
         }
@@ -515,7 +518,8 @@ fn run_pipeline(
                     file_diffs: Vec::new(),
                     rendered_refusals: BTreeSet::new(),
                     expected_refusals: expected_refusals.clone(),
-                    elapsed: t0.elapsed(),
+                    claim_notes: BTreeSet::new(),
+                elapsed: t0.elapsed(),
                 });
             }
             None => return Err(format!("observer {tu_rel} produced no unit")),
@@ -573,6 +577,7 @@ fn run_pipeline(
                 file_diffs: Vec::new(),
                 rendered_refusals: BTreeSet::new(),
                 expected_refusals: expected_refusals.clone(),
+                claim_notes: BTreeSet::new(),
                 elapsed: t0.elapsed(),
             });
         }
@@ -602,6 +607,7 @@ fn run_pipeline(
 
     // Round 1: parse each observer, write facts + plan claims under the basis.
     let mut r1_shards: Vec<(Digest, Vec<u8>, String)> = Vec::with_capacity(observers.len());
+    let mut claim_notes: BTreeSet<String> = BTreeSet::new();
     for (obs, tu_rel) in &observers {
         let obs_c = obs.clone();
         let rule_c = cfg.rule.clone();
@@ -661,6 +667,9 @@ fn run_pipeline(
         let (obs_facts, plan) = r1_res.ok_or_else(|| format!("observer {tu_rel} no unit"))??;
         shard.facts = Some(publish_facts(&obs_facts, &mut blob_store)?);
         shard.consulted = Some(plan.consulted);
+        for c in &plan.edits.claims {
+            claim_notes.extend(c.notes.iter().map(|n| String::from_utf8_lossy(n).into_owned()));
+        }
         shard.edits = Some(plan.edits);
         shard.pins = plan.pins;
         for c in plan.counters {
@@ -775,6 +784,7 @@ fn run_pipeline(
         file_diffs,
         rendered_refusals,
         expected_refusals: expected_refusals.clone(),
+        claim_notes,
         elapsed: t0.elapsed(),
     })
 }

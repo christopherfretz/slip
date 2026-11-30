@@ -488,7 +488,15 @@ OwnedMacroSite    := def_file:    path       owned file defining the macro
                      def_lo:      uv
                      def_hi:      uv         def_lo < def_hi
                      open_offset: uv         opening byte offset in the blob's file
+                     header_exact: u8        0 or 1 (any other value is malformed)
 ```
+
+`header_exact` (WP-194 fix round 1, ruling 4) is `1` iff, in this TU, the
+macro-written root header is exactly `[inline] namespace name {` (or its
+nested form) as tokens of one expansion of an owned macro, or its brace is a
+file byte and its name a copyable range (a file token, or an owned
+object-like macro whose replacement is exactly the name), so a wrap can
+reproduce it (`09` §5.1, header copy).
 
 At least one of `inline_entries` or `owned_macro_sites` must be non-empty.
 The fold merges all kind-40 rows across observers into root basis extension
@@ -503,10 +511,16 @@ NsInlineBasisEntry := flags:    u8            bit 0 = from_is_inline, bit 1 = fr
 RenamingMacroDef   := def_file: path
                       def_lo:   uv
                       def_hi:   uv            def_lo < def_hi
+                      movers:   list<digest>  strictly ascending (may be empty)
 ```
 
 A `RenamingMacroDef` is emitted iff at least one observed expansion of that
-owned macro definition has disposition `AllMovers` or `Mixed`. Map observers
+owned macro definition has disposition `AllMovers` or `Mixed` and its root
+carries no root-level refusal. `movers` (WP-194 fix round 1, ruling 3) is the
+union, over every observer, of the subtree movers of each such renaming
+expansion's root: the pins of a refusal in an expansion of stayers that no
+wrap can serve (`09` §5.3, "a refusal pins something"); once they are pinned
+no expansion renames the macro. Map observers
 query it via `BasisLookup::root_extension(40)` (recording
 `consult_root_ext_key(40)` in shard section 41 for both positive and negative
 lookups).
@@ -681,8 +695,14 @@ child.close_offset <= parent.body_hi`):
   openings (`runs` is empty).
 - **M2 (`AllStayers`)**: at least one total stayer, zero total movers, no
   skipped group in this opening or any nested opening, and not enclosed by a
-  `Mixed` opening (`runs` is empty); and every opening of a root kept whole
-  under "Empty pin sets" below.
+  `Mixed` opening (`runs` is empty, except below); and every opening of a root
+  kept whole under "Empty pin sets" below. *WP-194 fix round 1, ruling 2:*
+  an `AllStayers` opening whose root is written by an owned macro carries its
+  maximal direct-stayer runs, built as a `Mixed` block's are (from every
+  observer's members and the file's bytes), because a renaming expansion of
+  that macro elsewhere makes the map wrap it whole (`09` §9.3 row 1); the map
+  takes those runs and never rebuilds them from one unit's parse. A reader
+  rejects runs only on an `AllMovers` block.
 - **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
   and `has_skipped_group == true` (`09` §5.2), or when a nested opening holding
   stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
@@ -783,6 +803,15 @@ included inside another namespace) is not a block of the migration and has no
   fix round 5; for example a block whose views disagree and that holds no
   mover, or a flagged root whose movers are pinned). So every refusal pins at
   least one key.
+- **Inexact owned macro** (WP-194 fix round 1, ruling 4). An owned macro one
+  of whose root sites has `header_exact == 0` in some reading (kind 40)
+  cannot be respelled by a wrap. When an expansion of it would need one (a
+  `Mixed` root, or an `AllStayers` root while another expansion renames the
+  macro), every expansion that would rename it (not `AllStayers`, no root
+  refusal) refuses `macro_body` at `(open_offset, close_offset)` of its root,
+  pinning the root's subtree movers, and no block of its subtree has runs; a
+  root with no mover is kept whole as under "Empty pin sets". Once the pins
+  hold, no expansion renames the macro and nothing is wrapped.
 
 Pre-image file bytes are read **only** for files containing at least one `Mixed`
 block, and are mandatory for every such file (missing file bytes fail closed
@@ -1164,19 +1193,29 @@ Two public entry points and one header-copy helper serve both M4-M1b and
 pub const WRAP_CLOSE_RANK: u32 = 0;   // trailing half (Side::After, closing old / reopening outer)
 pub const WRAP_REOPEN_RANK: u32 = 1;  // leading half (Side::Before, closing outer / reopening old)
 
+/// One component of a namespace name, with the key of the namespace it names
+/// (`None` when the caller has none: the migration passes unkeyed names).
+pub struct NameComponent { pub text: Vec<u8>, pub key: Option<KeyId> }
+
+pub enum EmptyBlocks {
+    Keep,     // M3: always write both halves
+    RootOnly, // `09` §5.1 M4: omit a half at the root's own, file-written opening
+    Avoid,    // `08` §4.9 rule 1: no empty block at any level of the chain
+}
+
 pub fn build_header_copy_pieces(
     unit: &Unit<'_>,
     opening: &ChainOpening,
-    name_override: Option<&[Vec<u8>]>,
+    name_override: Option<&[NameComponent]>,
 ) -> Result<Vec<Piece>, String>;
 
 pub fn plan_wrap(
     unit: &Unit<'_>,
     chain: &[ChainOpening],
     target: &WrapTarget,
-    outer_name: &[Vec<u8>],
-    reopen_name: &[Vec<u8>],
-    allow_m4_omissions: bool,
+    outer_name: &[NameComponent],
+    reopen_name: &[NameComponent],
+    empty_blocks: EmptyBlocks,
     cond_map: &FileCondMap,
 ) -> Result<WrapPlan, String>;
 
@@ -1184,12 +1223,17 @@ pub fn plan_wrap_member(
     unit: &Unit<'_>,
     member: DeclId,
     root_opening: DeclId,
-    outer_name: &[Vec<u8>],
-    reopen_name: &[Vec<u8>],
+    ownership: &Ownership,
+    subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    outer_name: &[NameComponent],
+    reopen_name: &[NameComponent],
     subjects: Vec<Digest>,
-    allow_m4_omissions: bool,
+    empty_blocks: EmptyBlocks,
 ) -> Result<WrapPlan, String>;
 ```
+
+A name piece (`Piece::Identifier`) carries its component's key; `"::"`
+between components is a `Piece::Text`.
 
 Contract:
 1. **Header copy (`build_header_copy_pieces`):** Copies the opening's own
@@ -1197,8 +1241,21 @@ Contract:
    only the root opening's name span with `Piece::Identifier` / `"::"` for
    `name_override`), preserving `inline`, C++17 `[[...]]`, GNU `__attribute__`,
    macro attributes, and C++20 nested form (`namespace a::b {` is one brace).
-   When `opening.owned_macro` has macro-expanded braces (`BEGIN_NS`), synthesises
-   the header from Kiln's AST row (`09` §9.3 row 1).
+   A header is copied only when its brace is a file byte and its name has a
+   copyable range (a file token, or an owned object-like macro whose
+   replacement is exactly the name, `#define NS legacy`): the copy is then the
+   source's bytes. When the opening is written by an owned macro (`BEGIN_NS`)
+   whose header is exactly `[inline] namespace name {` (or its nested form),
+   the header is respelled from those tokens, `inline` kept (`09` §9.3 row 1).
+   Any other macro-written header refuses `macro_body` (the detail names the
+   token that is not the header's), and a copied header holding a
+   directive (`#` at the start of a line, `%:`, `_Pragma`, `__pragma`) refuses
+   `directive` (WP-194 fix round 1, rulings 4 and 5).
+   **Who writes an opening** is one predicate (`OpeningWriter`, ruling 1),
+   shared by `plan_blocks` and `plan_wraps`: `File` when every token of the
+   header is a file token; `OwnedMacro` when every macro token's whole
+   expansion chain (each macro's definition and each invocation, to the
+   file) is in owned files; `OtherMacro` otherwise.
 2. **Closing/reopening halves (`plan_wrap`):** Emits one `}` per opening in
    `chain` (nested form is one entry = one `}`), followed by each opening's
    header copy in outermost-to-innermost order, separated by spaces. Leading
@@ -1209,18 +1266,26 @@ Contract:
    directives (`spec/edits.md` §4.2). Two-half wraps are grouped in one
    `insert_groups` entry (`[GroupMember::Insert(lead), GroupMember::Insert(trail)]`)
    so apply/reduce never lands half a wrap.
-3. **M4 omissions (`09` §5.1 M4):** Permitted ONLY when `allow_m4_omissions` is
-   true, `chain.len() == 1` (root opening only — NEVER below the root),
-   `!root.owned_macro`, and the bytes between `{` and `lead_at` (or `trail_at`
+3. **M4 omissions (`09` §5.1 M4):** Under `EmptyBlocks::RootOnly`, permitted
+   ONLY when `chain.len() == 1` (root opening only — NEVER below the root), the
+   root's writer is `File`, and the bytes between `{` and `lead_at` (or `trail_at`
    and `}`) consist solely of ASCII whitespace and C++ comments in the exact
    same conditional group (`cond_map.cond_group`). When leading half is
    omitted, `plan_blocks` keeps the root opening's name (`legacy`) via
-   `m4_leading_omitted_for_root`.
+   `m4_leading_omitted_for_root`. Under `EmptyBlocks::Avoid` (`08` §4.9
+   rule 1) a run first (last) in an opening at any level moves its half before
+   that opening's header (after its closing brace), closing and reopening one
+   level fewer, and the half is omitted at the root; a level a macro writes
+   keeps its half.
 4. **Single-member entry (`plan_wrap_member`):** Walks lexical contexts from
    `member` up to `root_opening`, refuses `Reason::LinkageBlock` if enclosed by
-   a braced `LinkageSpec`/`Export` (`08` §4.9 rule 4), refuses `Reason::Crossing`
-   / `Reason::MacroBody` if `member`'s extent is not a clean tier-0 file range,
-   and delegates to `plan_wrap`.
+   a braced `LinkageSpec`/`Export` (`08` §4.9 rule 4), refuses `Reason::NotOwned`
+   when an opening of the chain is in a file `ownership` does not own (by
+   `subject_path`), refuses `Reason::MacroBody` when an opening's writer is
+   `OtherMacro` or an owned macro's header is inexact, `Reason::Directive`
+   when a copied header holds a directive, `Reason::Crossing` /
+   `Reason::MacroBody` if `member`'s extent is not a clean tier-0 file range,
+   and delegates to `plan_wrap`. `08` §4.9 maps its reason names to these.
 
 ### 10.2 `plan_wraps` and §5.3 refusals
 
@@ -1228,24 +1293,30 @@ Contract:
 `plan_blocks` (read-only macro / crossing / W2-refused) or carries a block-level
 refusal. For each `Mixed` opening (and each `AllStayers` opening under a
 renaming owned macro per `09` §9.3 row 1, `p05b`), `plan_wraps` reads runs from
-`decision.runs` (or maximal direct-stayer runs for `AllStayers` under a renaming
-owned macro), skips any run lying in a skipped conditional group of this
+`decision.runs` (for `AllStayers` under an owned macro too: §4.4, the fold's
+runs, never this unit's parse), skips any run lying in a skipped conditional group of this
 observer (`09` §5.2), and enforces every §5.3 refusal with its exact reason,
 anchor, and pin set:
 
 | Reason (`spec/edits.md` §4.2) | Condition | Anchor | Pin set |
 |---|---|---|---|
-| `macro_body` (1) | Chain braces in non-owned macro, or partial-macro stayer member inside one macro body | Outermost macro invocation | Block/root movers (empty for `AllStayers` owned-macro) |
+| `macro_body` (1) | An opening of the chain written by a macro (`OtherMacro`), an owned macro whose header is not exactly `[inline] namespace name {` (detail: the extra token), or partial-macro stayer member inside one macro body | Outermost macro invocation | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
 | `crossing` (3) | Stayer declaration starts inside macro and ends outside it (or vice versa) | Outermost macro invocation / start token | Block/root movers |
-| `directive` (10) | `#include` directive has no terminating line ending | `#` token | Block/root movers |
+| `directive` (10) | `#include` directive has no terminating line ending, or a directive (`#` at a line start, `%:`, `_Pragma`, `__pragma`) in a copied header `[open_offset, body_lo)` | `#` token / opening header start | Block/root movers |
 | `include_split` (24) | `#include` at member level holding both stayers and movers, or cross-observer/cross-inclusion split | `#` token of `#include` | Basis refusal pins (movers in that `#include`) |
 | `unkeyed_unit` (26) | Unkeyed member unit inside block | Opening / member first token | Basis refusal pins |
 | `mixed_expansion` (32) | One macro invocation expands both a stayer and a mover | Invocation name token | Basis refusal pins (movers in that expansion) |
 | `mixed_declaration` (33) | Multi-declarator declaration (`int s = 1, m = 2;`) holding both stayer and mover | First token of declaration | Basis refusal pins (only movers in that declaration) |
-| `conditional_split` (34) | Leading and trailing insertion offsets lie in different conditional groups (or strictly inside a conditional directive) | First token of run | Block/root movers (or `pin none` for `AllStayers` owned-macro) |
-| `inline_reopening` (35) | Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers | Opening header start (`opening_anchor`) | Opening subtree movers |
+| `conditional_split` (34) | Leading and trailing insertion offsets lie in different conditional groups (or strictly inside a conditional directive) | First token of run | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
+| `inline_reopening` (35) | Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers; or (WP-194 fix round 1, ruling 6) a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword (owned, read-only or dependency files, at any depth) while one of its openings moves | Opening header start (`opening_anchor`) | Movers of each moving opening of that namespace |
+| `not_owned` (5) | `plan_wrap_member` (`08` §4.9): an opening of the chain is not in an owned file | Opening header start | Member subjects |
 | `inline_mismatch` (36) | Owned opening under `rule.from` whose `inline` flag disagrees with an opening at the same relative path under `rule.to` (`NsWrapMetaBasis`) and whose subtree has movers | Opening header start (`opening_anchor`) | Opening subtree movers |
 | `linkage_block` (37) | Braced linkage specification (`extern "C" { ... }`) holding both stayer and mover | `extern` token | Basis refusal pins (only movers in that linkage block) |
+
+**Invariant (WP-194 fix round 1, ruling 3).** `plan_wraps` never emits a
+refusal with an empty pin set (`pin none`): with no mover to pin, the root is
+kept whole (M2) and nothing is written. Only `nested_opening` (§9) is exempt.
+The check is an error in the planner, not a skipped claim.
 
 ### 10.3 Counters (`m4.m1b.*`)
 
@@ -1288,6 +1359,16 @@ anchor, and pin set:
   adversarial variant probes (M3/M4, header copies, `#include`s, macro members,
   conditionals, cross-observer inline refusals, multi-declarators, linkage
   blocks, atomic `insert_groups` + `Cause::WithGroup`, and `consult_root_ext_key(40)`).
+- `crates/slip_refactor/tests/relocate_wraps_fr1.rs` — WP-194 fix round 1:
+  the variants of the four bug classes (one fact at two sites, a fact from
+  one unit's parse, a refusal that does not cure, bytes not the source's),
+  each checked by clang (`clang++-19 -fsyntax-only`) in every `-D` view
+  before and after, and each run through its cure loop to convergence; the
+  exact owned-macro full wrap (`p04c`), the respelled `inline` header, the
+  shared-offset write order (`p08`, `p08b`), and `08` §4.9 rules 1, 2 and 4.
+- `crates/slip_refactor/tests/relocate_cost.rs` — `#[ignore]`, by hand in
+  release mode: the map cost (round 0, fold, round 1) and peak RSS of the
+  migration on LLVM `lib/Support` (the cost guide's 10% budget).
 
 ## Open questions
 

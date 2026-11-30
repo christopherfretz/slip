@@ -990,6 +990,12 @@ fn f4_inexact_owned_macro_header_refuses() {
     let r = run("fr1-f4-exact", v.policy, v.files, v.views);
     assert_eq!(r.edit_set.as_ref().map(|e| e.state), Some(SetState::Refused));
     assert!(!post(&r, "a.h").contains("} namespace legacy {"));
+    // The refusal's detail names the header the macro writes.
+    assert!(
+        r.claim_notes.iter().any(|n| n.contains("is not exactly `[inline] namespace name {`")),
+        "{:?}",
+        r.claim_notes
+    );
 }
 
 /// `zz_f5` exactly: the directive is not repeated.

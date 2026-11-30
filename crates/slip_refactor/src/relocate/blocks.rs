@@ -43,7 +43,9 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
-use super::opening::{OpeningWriter, opening_writer};
+use super::opening::{
+    OpeningWriter, header_copyable, macro_header_note, opening_writer, owned_macro_header,
+};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
     unit_key,
@@ -245,6 +247,16 @@ impl MigrateClaimBuilder {
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set);
         Ok(())
+    }
+
+    /// Adds `note` to the last claim pushed (a refusal's detail), keeping the
+    /// notes sorted and distinct.
+    pub fn note_last_claim(&mut self, note: Vec<u8>) {
+        if let Some(c) = self.claims.last_mut()
+            && let Err(i) = c.notes.binary_search(&note)
+        {
+            c.notes.insert(i, note);
+        }
     }
 
     /// Records an insertion claim (and its pin set if `stance == Refuse`),
@@ -556,6 +568,16 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         anc_macro.clone(),
                         files,
                     )?;
+                    // The detail of an owned macro's inexact header (ruling 4).
+                    if reason == Reason::MacroBody
+                        && opening_writer(sm, ast.decls.get(d).loc(), ext, &mut file_cache)
+                            .is_owned_macro()
+                        && owned_macro_header(sm, ast, ext, Some(d)).is_none()
+                        && !header_copyable(sm, ext, open_file, open_offset)
+                        && let Some(note) = macro_header_note(sm, ext)
+                    {
+                        builder.note_last_claim(note);
+                    }
                     refused += 1;
                 }
                 continue;

@@ -681,13 +681,30 @@ namespace acme { A a; } namespace legacy { struct dep_t; } namespace acme { B b;
    guards are decided: maximal runs of neighbouring members reopened
    under the same name share one closing and one opening. A run at the
    start or the end of the definition does not leave an empty block
-   behind: the definition's own opening or closing is moved instead.
+   behind: the definition's own opening or closing is moved instead. This
+   holds at **every level** of the chain rule 2 closes, not only the
+   outermost (WP-194 fix round 1, ruling 7): a run first in a nested
+   definition closes and reopens only the levels above it, its leading half
+   placed before the nested opening, and one last in it likewise after the
+   nested closing; at the start (end) of every level no leading (trailing)
+   half is written. A level whose opening a macro writes cannot be moved
+   and gets its half. (`09`'s migration keeps its own M4, root level only,
+   and calls the routine in that mode.)
 2. What is closed and opened is the whole chain of enclosing namespace
    definitions up to the one the edit's name replaces, each reopened
-   after the run with its name **as the same reduce decides it** (a
-   rename of the block under another guard is composed, not
-   conflicted). Attributes and `inline` of a closed definition are
-   repeated on its reopening.
+   after the run with its name **as the caller decides it**, each name
+   component carrying its key (`identifier` pieces). Attributes and
+   `inline` of a closed definition are repeated on its reopening.
+   *Amended by WP-194 fix round 1 (ruling 7):* revision 1 said "as the
+   same reduce decides it (a rename of the block under another guard is
+   composed, not conflicted)". The routine runs in map on a parsed unit,
+   and its one caller, the migration, has one site deciding the root's
+   name (the block claims, `plan_blocks`), whose decision (rename, or keep
+   under M4) the wraps take; so the names are given. Lowering the reopen
+   in reduce, composed with a rename under another guard, is the
+   follow-up package recorded in `docs/wp/WP-194.md` ("Fix round 1",
+   follow-ups); until it lands, a script's `reopen` under a guard the
+   rename does not share is not offered.
 3. **The member's bytes are not touched and not moved.** So a
    directive inside the member is irrelevant, comments stay where they
    were, and the order of declarations in the file is the order it
@@ -695,10 +712,25 @@ namespace acme { A a; } namespace legacy { struct dep_t; } namespace acme { B b;
    never spans one (the braces written on one side of an `#if` would
    not be seen on the other), and a member that an `#if` cuts through
    is refused (`directive`).
-4. Preconditions: the definition's braces and name are tier 0 in an
-   owned file (`macro_body` otherwise: `_LIBCPP_BEGIN_NAMESPACE_STD`); the
-   member is not in a linkage specification inside the namespace
-   (`category`).
+4. Preconditions: the definition's braces and name are tier 0, or
+   written by a macro whose whole expansion chain is in owned files and
+   whose header is exactly `[inline] namespace name {` (WP-194 fix round 1,
+   ruling 7), in an owned file (`macro_body` otherwise:
+   `_LIBCPP_BEGIN_NAMESPACE_STD`); the member is not in a linkage
+   specification inside the namespace (`category`). Every opening of the
+   chain is in an owned file.
+
+   The refusals, by the wire's reason (`spec/edits.md` §4.2): one
+   vocabulary, the wire's, with this mapping from the names above.
+
+   | This section | Wire reason | When |
+   |---|---|---|
+   | `macro_body` | `macro_body` | an opening's braces, name or header written by a macro outside the owned files, or by an owned one whose header is not exactly `[inline] namespace name {` |
+   | `directive` (rule 3) | `conditional_split` | the run's two halves would be in different conditional groups, or a member is cut by an `#if` |
+   | `directive` (rule 3) | `directive` | a copied header holds a directive or `_Pragma`; an `#include` member's line has no line ending |
+   | `category` | `linkage_block` | the member is in a linkage specification or `export` block inside the namespace |
+   | (precondition: owned) | `not_owned` | an opening of the chain is in a file that is not owned |
+   | (rule 3: the member's bytes) | `crossing` | the member's extent is not a file range |
 5. It replaces revision 1's `remove(member)` plus
    `insert(after(block), …)`, which moved the member to after the
    block (declaration order changed, which can change meaning), was
