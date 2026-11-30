@@ -444,6 +444,11 @@ const PAIR_CEILINGS: &[(&str, usize)] = &[
     // call operator owned by that failed specialisation, never walked by
     // any unit; 6 of 79 983).
     ("Unaccounted(\"ref/failed-substitution\")", 1),
+    // WP-106 fix rounds 1–2 + adversarial sweep: `indeterminate/_/typeof-unqual-*`
+    // (written `__typeof_unqual__` in casts, functional casts, template args,
+    // traits, bit-ints, `_Atomic`/address-space pairs, and adversarial variants;
+    // 366 of 90 379).
+    ("Unaccounted(\"TypeView/TypeOf.unqual\")", 5),
 ];
 
 /// The same for `OWN`.

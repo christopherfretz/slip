@@ -1,0 +1,4 @@
+added S1<A, C>
+added template <class...> void S1<A, C>::f(Ps<type-parameter-0-0>...)
+removed S1<A, K>
+removed template <class...> void S1<A, K>::f(Ps<type-parameter-0-0>...)

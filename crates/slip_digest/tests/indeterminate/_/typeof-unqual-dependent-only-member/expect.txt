@@ -1,0 +1,8 @@
+indeterminate <order>
+indeterminate Q
+indeterminate Q::n
+indeterminate Q::n::<operands>
+indeterminate Q::n::<value>
+indeterminate Q::r
+indeterminate v
+indeterminate x

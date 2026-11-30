@@ -1,0 +1,2 @@
+added template <class> C<long> auto f(type-parameter-0-0)
+removed template <class> C<int> auto f(type-parameter-0-0)

@@ -449,6 +449,14 @@ pub(crate) fn profile(w: &mut Walk<'_>, s: &mut Stream, p: ProfileId) {
             w.spelling_off += 1;
             profile_expr(w, s, e);
             w.spelling_off -= 1;
+            // Kiln WP-3736 (K2): until Kiln keeps a dependent `typeof_unqual`
+            // distinct in profiles and retains `DependentBitInt`'s written
+            // width, scan `first_expr` once per `ProfileId` (memoised and
+            // independent of unit walk order) and poison if any lost sugar is
+            // present.
+            if let Some(cause) = w.lost_sugar_expr(e) {
+                s.indeterminate(cause);
+            }
             if unit && w.left_out != left_out {
                 s.indeterminate(Cause::Unaccounted("spelling/profile"));
             }
