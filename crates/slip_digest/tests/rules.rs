@@ -6490,3 +6490,85 @@ fn wp180_wp3728_and_wp3729_narrowing_probes() {
     );
     assert_eq!(cause(&out, ok), wa1, "non-RO file on RO chain without #include must still refuse");
 }
+
+/// Review of PR #61 (zz probes): WP-3728 `has_skipped_inc` spellings and
+/// placements beyond neon's. Each RO `dep.h` group is skipped because owned
+/// `main.cpp` defines `OWN_M`; each holds an inclusion directive in some
+/// spelling, so each must refuse (`skipped-group-reads-owned-macro`).
+#[test]
+fn zz_reviewpin_wp3728_spellings() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let main = "#define OWN_M 1\n#define HDR \"extra.h\"\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n";
+    let cases: &[(&str, &str)] = &[
+        ("digraph", "#ifndef OWN_M\n%:include \"extra.h\"\n#endif\n"),
+        ("digraph-sp", "#ifndef OWN_M\n  %:  include \"extra.h\"\n#endif\n"),
+        ("spaces", "#ifndef OWN_M\n  #   include \"extra.h\"\n#endif\n"),
+        ("comment", "#ifndef OWN_M\n#/**/include \"extra.h\"\n#endif\n"),
+        ("splice-name", "#ifndef OWN_M\n#inc\\\nlude \"extra.h\"\n#endif\n"),
+        ("splice-hash", "#ifndef OWN_M\n#\\\ninclude \"extra.h\"\n#endif\n"),
+        ("macro-operand", "#ifndef OWN_M\n#include HDR\n#endif\n"),
+        ("include-next", "#ifndef OWN_M\n#include_next \"extra.h\"\n#endif\n"),
+        ("angle", "#ifndef OWN_M\n#include <extra.h>\n#endif\n"),
+        ("malformed", "#ifndef OWN_M\n#include\n#endif\n"),
+        ("elif-skipped", "#ifdef OWN_M\nint a();\n#elif 1\n#include \"extra.h\"\n#endif\n"),
+        ("elif-chain-else", "#if defined(OWN_M)\nint a();\n#elif 0\n#else\n#include \"extra.h\"\n#endif\n"),
+        ("nested-2", "#ifndef OWN_M\n#if 1\n#ifdef X\n#include \"extra.h\"\n#endif\n#endif\n#endif\n"),
+        ("nested-else", "#ifndef OWN_M\n#if 0\n#else\n#include \"extra.h\"\n#endif\n#endif\n"),
+        ("after-nested", "#ifndef OWN_M\n#if 0\n#endif\n#include \"extra.h\"\n#endif\n"),
+        ("second-group", "#ifndef OWN_M\nint a();\n#endif\n#ifndef OWN_M\n#include \"extra.h\"\n#endif\n"),
+        ("embed-limit", "#ifndef OWN_M\nconst char c[] = {\n#embed \"extra.h\"\n};\n#endif\n"),
+        ("import", "#ifndef OWN_M\n#import \"extra.h\"\n#endif\n"),
+        ("digraph-import", "#ifndef OWN_M\n%:import \"extra.h\"\n#endif\n"),
+        ("ifdef-in-ifndef-else", "#ifdef OWN_M\n#else\n#if __has_include(\"extra.h\")\n#include \"extra.h\"\n#endif\n#endif\n"),
+    ];
+    let mut bad = Vec::new();
+    for (label, body) in cases {
+        let dep = format!("{body}namespace dep_ns {{ int ok(); }}\n");
+        let (out, ok) = wp180_snippet_digest(
+            &[("extra.h", "\n"), ("dep.h", &dep), ("main.cpp", main)],
+            &["dep.h"],
+        );
+        if cause(&out, ok) != wa1 {
+            bad.push(format!("{label}: {:?}", cause(&out, ok)));
+        }
+    }
+    assert!(bad.is_empty(), "not refused: {bad:#?}");
+}
+
+/// Review of PR #61 (zz probes): rule (1), a tainted file's skipped group
+/// with a nested or spelled-differently inclusion still refuses (W1).
+#[test]
+fn zz_reviewpin_wp3728_tainted_spellings() {
+    use slip_digest::FixedAs;
+    let w1 = Some(Cause::Unsupported("ownership/skipped-group-in-tainted-file"));
+    let mut bad = Vec::new();
+    for (label, els) in [
+        ("plain", "#include \"extra.h\"\n"),
+        ("digraph", "%:include \"extra.h\"\n"),
+        ("nested", "#if 1\n#include \"extra.h\"\n#endif\n"),
+        ("nested-0", "#if 0\n#include \"extra.h\"\n#endif\n"),
+    ] {
+        let own = format!(
+            "#ifndef OWN_G\n#define OWN_G\nnamespace acme {{ struct Classic {{ int v; }}; }}\n#else\n{els}#endif\n"
+        );
+        let (out, ok) = wp180_snippet_digest(
+            &[
+                ("extra.h", "\n"),
+                ("own.h", &own),
+                ("dep.h", "#include \"own.h\"\n"),
+                (
+                    "main.cpp",
+                    "#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Classic* p) { return p->v; }\n",
+                ),
+            ],
+            &["dep.h"],
+        );
+        let fixed = out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Classic");
+        let c = out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+        if !fixed || c != w1 {
+            bad.push(format!("{label}: fixed={fixed} cause={c:?}"));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
