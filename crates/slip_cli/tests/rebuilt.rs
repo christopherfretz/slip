@@ -2381,7 +2381,9 @@ fn read_only_cuts_caps_and_order_independence() {
     );
     let notes_fwd = lines_with(&ran_fwd.text, "note: read-only includer");
     let big_note = notes_fwd.iter().find(|l| l.contains("opt/big.h")).expect("big.h note");
-    assert!(big_note.contains("+16 more)"), "expected exact +16 more on big.h: {big_note}");
+    // m2 omitted 4 of its 20 files, so the fold gives a bound (`spec/verify.md` §9.4 "Folded
+    // counts"): max(16, 16 + 4) - 4.
+    assert!(big_note.contains("at least 16 more)"), "expected a bound on big.h: {big_note}");
     assert!(!big_note.contains("+12+ more"), "must not print +12+ more: {big_note}");
     assert_eq!(
         notes_fwd.last().copied(),
@@ -2389,4 +2391,192 @@ fn read_only_cuts_caps_and_order_independence() {
         "text must report cuts_more=1 via N more line:\n{}",
         ran_fwd.text
     );
+}
+
+/// `opt/big.h` (read-only) includes, for observer `mK` (`-DSET_mK`), the owned
+/// headers `s/hNN.h` of its range; each observer calls what it includes.
+/// Returns the run's notes for `big.h` and the report JSON.
+fn plus_n_run(name: &str, sets: &[(&str, std::ops::Range<usize>)]) -> (Vec<String>, String) {
+    use std::fmt::Write as _;
+    let top = sets.iter().map(|(_, r)| r.end).max().unwrap_or(0);
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut posts: Vec<(String, String)> = Vec::new();
+    for i in 0..top {
+        files.push((
+            format!("s/h{i:02}.h"),
+            format!("#pragma once\nnamespace old {{ int f{i:02}(); }}\n"),
+        ));
+        posts.push((
+            format!("s/h{i:02}.h"),
+            format!("#pragma once\nnamespace fresh {{ int f{i:02}(); }}\n"),
+        ));
+    }
+    let mut big = String::new();
+    for (k, (m, r)) in sets.iter().enumerate() {
+        let _ = writeln!(big, "#{}if defined(SET_{m})", if k == 0 { "" } else { "el" });
+        for i in r.clone() {
+            let _ = writeln!(big, "#include \"h{i:02}.h\"");
+        }
+    }
+    big.push_str("#endif\n");
+    files.push(("opt/big.h".into(), big));
+    let calls = |r: std::ops::Range<usize>, ns: &str| -> String {
+        r.map(|i| format!(" + {ns}::f{i:02}()")).collect()
+    };
+    for (m, r) in sets {
+        let body =
+            |ns| format!("#include \"big.h\"\nint use() {{ return 0{}; }}\n", calls(r.clone(), ns));
+        files.push((format!("s/{m}.cpp"), body("old")));
+        posts.push((format!("s/{m}.cpp"), body("fresh")));
+    }
+    let pre: Vec<(&str, &str)> = files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let post: Vec<(&str, &str)> = posts.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let flags: Vec<Vec<String>> = sets
+        .iter()
+        .map(|(m, _)| {
+            vec!["-I{base}/s".to_owned(), "-I{base}/opt".to_owned(), format!("-DSET_{m}")]
+        })
+        .collect();
+    let flag_refs: Vec<Vec<&str>> =
+        flags.iter().map(|f| f.iter().map(String::as_str).collect()).collect();
+    let mains: Vec<String> = sets.iter().map(|(m, _)| format!("s/{m}.cpp")).collect();
+    let observers: Vec<(&str, &[&str], &str)> =
+        mains.iter().zip(&flag_refs).map(|(m, f)| (m.as_str(), f.as_slice(), "b")).collect();
+    let t = Tree::new(name, &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&[], &[]), &Form::SubjectRoot, &observers);
+    for (kind, reason) in &ran.kinds {
+        assert_eq!(*kind, VerdictKind::Mismatch, "{reason}\n{}", ran.text);
+    }
+    let big_path = t.path("opt/big.h").display().to_string();
+    let notes: Vec<String> = lines_with(&ran.text, "note: read-only includer")
+        .into_iter()
+        .filter(|l| l.contains(&format!("includer {big_path} ")))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(notes.len(), 1, "{}", ran.text);
+    (notes, ran.json)
+}
+
+/// PR #69 re-check b SF1 (`zzb_plus_n_more_exact_across_observers`): the
+/// `+N more` of a cutter's `entered` list folded across observers whose
+/// lists were capped is a lower bound, `at least max(u, 16 + m) - 4` (`u`
+/// the union of the kept lists, `m` the greatest `entered_more`); exact
+/// `+N more` only when no observer dropped a file (`spec/verify.md` §9.4,
+/// "Folded counts"). The true counts are in each case's comment.
+#[test]
+fn read_only_cuts_plus_n_more_is_a_bound_across_capped_observers() {
+    // The reviewer's case: m1 enters h00..h16 (keeps 16, omits h16), m2 enters h16..h19, which
+    // lists the file m1 omitted. 20 distinct files, 16 not shown; `+17 more` was wrong.
+    let (n, j) = plus_n_run("roc-plusn-2", &[("m1", 0..17), ("m2", 16..20)]);
+    assert!(n[0].contains("h03.h, at least 16 more)"), "{}", n[0]);
+    assert!(j.contains(r#""entered_more":1,"#), "{j}");
+
+    // Three observers, one capped: union h00..h21 (22), true 22: at least 18.
+    let (n, _) = plus_n_run("roc-plusn-3", &[("m1", 0..17), ("m2", 16..20), ("m3", 18..22)]);
+    assert!(n[0].contains("h03.h, at least 18 more)"), "{}", n[0]);
+
+    // One observer, no cap: exact.
+    let (n, j) = plus_n_run("roc-plusn-1", &[("m1", 0..10)]);
+    assert!(n[0].contains("h03.h, +6 more)"), "{}", n[0]);
+    assert!(j.contains(r#""entered_more":0,"#), "{j}");
+
+    // One observer, capped: 17 files; the bound 16 + 1 - 4 = 13 is reached.
+    let (n, _) = plus_n_run("roc-plusn-1c", &[("m1", 0..17)]);
+    assert!(n[0].contains("h03.h, at least 13 more)"), "{}", n[0]);
+
+    // Two observers, neither capped, lists overlapping: union 15, exact.
+    let (n, _) = plus_n_run("roc-plusn-2u", &[("m1", 0..10), ("m2", 5..15)]);
+    assert!(n[0].contains("h03.h, +11 more)"), "{}", n[0]);
+    assert!(!n[0].contains("at least"), "{}", n[0]);
+
+    // All observers capped: m1 keeps h00..h15 (omits 1), m2 keeps h03..h18 (omits 4). Union
+    // 19, max(19, 16 + 4) - 4 = 16; true 23 files, 19 not shown.
+    let (n, j) = plus_n_run("roc-plusn-all", &[("m1", 0..17), ("m2", 3..23)]);
+    assert!(n[0].contains("h03.h, at least 16 more)"), "{}", n[0]);
+    assert!(j.contains(r#""entered_more":4,"#), "{j}");
+}
+
+/// PR #69 re-check b SF2 (kills B3, the taint-cutter closure made a no-op;
+/// `zzb_propagated_taint_two_cutters`): `s/lib.h` (owned) is included by
+/// `main.cpp`, then guard-skipped inside `opt/outer.h -> opt2/inner.h`;
+/// `s/lib.h` includes `s/sub.h`, tainted by propagation. Both read-only
+/// links name both files.
+#[test]
+fn read_only_cuts_propagated_taint_names_every_cutter() {
+    let lib = "#pragma once\n#include \"sub.h\"\nnamespace old { int f(); }\n";
+    let libq = "#pragma once\n#include \"sub.h\"\nnamespace fresh { int f(); }\n";
+    let sub = "#pragma once\nnamespace old { int g(); }\n";
+    let subq = "#pragma once\nnamespace fresh { int g(); }\n";
+    let m = |ns: &str| {
+        format!(
+            "#include \"lib.h\"\n#include \"outer.h\"\nint use() {{ return {ns}::f() + {ns}::g(); }}\n"
+        )
+    };
+    let (mp, mq) = (m("old"), m("fresh"));
+    let pre = [
+        ("s/lib.h", lib),
+        ("s/sub.h", sub),
+        ("s/main.cpp", mp.as_str()),
+        ("opt/outer.h", "#include \"inner.h\"\n"),
+        ("opt2/inner.h", "#include \"lib.h\"\n"),
+    ];
+    let post = [("s/lib.h", libq), ("s/sub.h", subq), ("s/main.cpp", mq.as_str())];
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/opt", "-I{base}/opt2"];
+    let t = Tree::new("roc-proptaint", &pre, &post);
+    let a = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags, "b")],
+    );
+    let n = lines_with(&a.text, "note: read-only includer");
+    assert_eq!(n.len(), 2, "{}", a.text);
+    let tainted = format!(
+        "WP-180 tainted: {}, {})",
+        t.path("s/lib.h").display(),
+        t.path("s/sub.h").display()
+    );
+    for r in ["opt/outer.h", "opt2/inner.h"] {
+        let at = format!("includer {} ", t.path(r).display());
+        let l = n.iter().find(|l| l.contains(&at)).unwrap_or_else(|| panic!("{r}: {n:#?}"));
+        assert!(l.contains(&tainted), "{l}");
+    }
+}
+
+/// PR #69 re-check b SF2 (kills B7, the cut-site memo keyed per file instead
+/// of per `(file, include_loc)`; `zzb_unguarded_twice_two_cutters`): an
+/// unguarded owned header entered twice, through two different read-only
+/// files: both name it as entered.
+#[test]
+fn read_only_cuts_unguarded_header_through_two_cutters() {
+    let x = "namespace old { int f(); }\n";
+    let xq = "namespace fresh { int f(); }\n";
+    let m = |ns: &str| {
+        format!("#include \"a.h\"\n#include \"b.h\"\nint use() {{ return {ns}::f(); }}\n")
+    };
+    let (mp, mq) = (m("old"), m("fresh"));
+    let pre = [
+        ("s/x.h", x),
+        ("s/main.cpp", mp.as_str()),
+        ("opt/a.h", "#include \"x.h\"\n"),
+        ("opt2/b.h", "#include \"x.h\"\n"),
+    ];
+    let post = [("s/x.h", xq), ("s/main.cpp", mq.as_str())];
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/opt", "-I{base}/opt2"];
+    let t = Tree::new("roc-twice", &pre, &post);
+    let a = run(
+        &t,
+        old_to_fresh(),
+        t.files(&[], &[]),
+        &Form::SubjectRoot,
+        &[("s/main.cpp", flags, "b")],
+    );
+    let n = lines_with(&a.text, "note: read-only includer");
+    assert_eq!(n.len(), 2, "{}", a.text);
+    let entered = format!("entered: {})", t.path("s/x.h").display());
+    for r in ["opt/a.h", "opt2/b.h"] {
+        let at = format!("includer {} ", t.path(r).display());
+        assert!(n.iter().any(|l| l.contains(&at) && l.contains(&entered)), "{r}: {n:#?}");
+    }
 }

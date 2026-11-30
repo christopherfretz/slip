@@ -961,7 +961,7 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
-    render_container(Shard::KIND, Shard::VERSION, sections, extras)
+    render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
 /// The shard and the unknown ignorable sections of a JSON rendering.

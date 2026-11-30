@@ -3190,28 +3190,44 @@ impl Report {
     /// read-only cutter that made owned or rebuilt headers read-only in at
     /// least one `mismatch` or stale observer, regardless of whether the
     /// cutter lies under `cmd.directory`, at most [`HINT_MAX`], then
-    /// `note: read-only includer: <n> more (see the report)` (counting both
-    /// cutters beyond [`HINT_MAX`] and `cuts_more` omitted at a shard's
-    /// 16-cutter cap). Also printed by `slip check` / `slip rename` among
-    /// their detail lines.
+    /// `note: read-only includer: <n> more (see the report)`. Every count
+    /// folded across shards is exact only when no shard it folds dropped
+    /// items at a cap; otherwise it is printed as a bound (§9.4, "Folded
+    /// counts"). Also printed by `slip check` / `slip rename` among their
+    /// detail lines.
     pub fn read_only_cuts_text(&self, out: &mut String) {
         type ShownCuts<'a> = Vec<(&'a Vec<u8>, &'a ReadOnlyCutFold, Vec<(&'a u64, &'a Vec<u8>)>)>;
         if self.read_only_cuts.is_empty() {
             return;
         }
         let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+        let affected = |p: &u64| self.read_only_cuts_mismatch.contains(p) || stale.contains(p);
         let shown: ShownCuts<'_> = self
             .read_only_cuts
             .iter()
             .map(|(file, c)| {
-                let bad = c
-                    .observers
-                    .iter()
-                    .filter(|(p, _)| self.read_only_cuts_mismatch.contains(p) || stale.contains(p))
-                    .collect::<Vec<_>>();
+                let bad = c.observers.iter().filter(|(p, _)| affected(p)).collect::<Vec<_>>();
                 (file, c, bad)
             })
             .filter(|(_, _, bad)| !bad.is_empty())
+            .collect();
+        // The affected observers that dropped cutters at the 16-cutter cap,
+        // each with its count and the last cutter it kept: it kept the first
+        // 16 in path order (§9.3), so every cutter it dropped sorts after
+        // that one.
+        let dropping: Vec<(u64, u64, &Vec<u8>)> = self
+            .read_only_cuts_more
+            .iter()
+            .filter(|(p, _)| affected(p))
+            .filter_map(|(&p, &m)| {
+                let last = self
+                    .read_only_cuts
+                    .iter()
+                    .rev()
+                    .find(|(_, c)| c.observers.contains_key(&p))
+                    .map(|(f, _)| f)?;
+                Some((p, m, last))
+            })
             .collect();
         let is_explicit_readonly = |file: &[u8]| {
             self.files.as_ref().is_some_and(|o| {
@@ -3235,12 +3251,22 @@ impl Report {
             } else {
                 format!("; {}", details.join("; "))
             };
+            // An affected observer that did not list this cutter, but may
+            // have dropped it at its cap, may be one more.
+            let at_least = if dropping
+                .iter()
+                .any(|&(p, _, last)| !c.observers.contains_key(&p) && *file > last)
+            {
+                "at least "
+            } else {
+                ""
+            };
             if is_explicit_readonly(file) {
                 let _ = writeln!(
                     out,
-                    "note: read-only includer {} made owned or rebuilt header(s) read-only in {} \
-                     observer(s) (first {}{detail_suffix}); this cut may explain the mismatch \
-                     (read-only by your --readonly choice)",
+                    "note: read-only includer {} made owned or rebuilt header(s) read-only in \
+                     {at_least}{} observer(s) (first {}{detail_suffix}); this cut may explain the \
+                     mismatch (read-only by your --readonly choice)",
                     path(file),
                     bad.len(),
                     path(main),
@@ -3248,12 +3274,12 @@ impl Report {
             } else {
                 let _ = writeln!(
                     out,
-                    "note: read-only includer {} made owned or rebuilt header(s) read-only in {} \
-                     observer(s) (first {}{detail_suffix}); this cut may explain the mismatch — \
-                     pass --rebuilt {} (or its directory) if compiled from source in every binary \
-                     that holds its names, or add it (or its directory) to --owned if Slip may \
-                     edit it and rename its entities (in either case, only if no binary outside \
-                     this run was compiled against it or that directory)",
+                    "note: read-only includer {} made owned or rebuilt header(s) read-only in \
+                     {at_least}{} observer(s) (first {}{detail_suffix}); this cut may explain the \
+                     mismatch — pass --rebuilt {} (or its directory) if compiled from source in \
+                     every binary that holds its names, or add it (or its directory) to --owned \
+                     if Slip may edit it and rename its entities (in either case, only if no \
+                     binary outside this run was compiled against it or that directory)",
                     path(file),
                     bad.len(),
                     path(main),
@@ -3261,17 +3287,30 @@ impl Report {
                 );
             }
         }
-        let affected_cuts_more: u64 = self
-            .read_only_cuts_more
+        // Cutters not named: the shown ones past HINT_MAX, plus those the
+        // dropping observers left out. Observer `p`'s dropped cutters sort
+        // after `last`, so at most the shown cutters sorting after `last` are
+        // among them: at least `m` minus those are unnamed. At most the sum
+        // of every `m` are.
+        let past = (shown.len().saturating_sub(HINT_MAX)) as u64;
+        let lower = dropping
             .iter()
-            .filter(|(p, _)| self.read_only_cuts_mismatch.contains(p) || stale.contains(p))
-            .map(|(_, &m)| m)
+            .map(|&(_, m, last)| {
+                m.saturating_sub(shown.iter().filter(|(f, _, _)| *f > last).count() as u64)
+            })
             .max()
             .unwrap_or(0);
-        let omitted =
-            (shown.len().saturating_sub(HINT_MAX) as u64).saturating_add(affected_cuts_more);
-        if omitted > 0 {
-            let _ = writeln!(out, "note: read-only includer: {omitted} more (see the report)");
+        let upper = dropping.iter().fold(0u64, |a, &(_, m, _)| a.saturating_add(m));
+        let (lower, upper) = (past.saturating_add(lower), past.saturating_add(upper));
+        if upper > 0 {
+            let count = if lower == upper {
+                format!("{upper}")
+            } else if lower > 0 {
+                format!("at least {lower}")
+            } else {
+                format!("up to {upper}")
+            };
+            let _ = writeln!(out, "note: read-only includer: {count} more (see the report)");
         }
     }
 
@@ -3689,14 +3728,26 @@ fn ownership_json(o: &OwnershipFoldResult, counters: &BTreeMap<String, u64>) -> 
     obj(fields)
 }
 
-/// Formats up to 4 paths from a read-only cut's `entered` or `tainted` set,
-/// appending the count of omitted files (`+N more`) when more exist.
+/// Formats up to 4 paths from a read-only cut's folded `entered` or
+/// `tainted` set, then the files not shown (§9.4, "Folded counts"). `more`
+/// is the greatest count any one shard omitted past its 16: when it is 0,
+/// every file is in `files` and `+N more` is exact; otherwise the union of
+/// the kept lists cannot say how many distinct files there are, and
+/// `at least N more` gives a lower bound (the union, or the 16 kept plus
+/// `more` of the shard that omitted most, whichever is larger).
 fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64) -> String {
-    const MAX_SHOWN: usize = 4;
-    let mut parts: Vec<String> = files.iter().take(MAX_SHOWN).map(|f| path(f)).collect();
-    let hidden = (files.len().saturating_sub(MAX_SHOWN) as u64).saturating_add(more);
-    if hidden > 0 {
-        parts.push(format!("+{hidden} more"));
+    const MAX_SHOWN: u64 = 4;
+    let max_shown = MAX_SHOWN as usize;
+    let mut parts: Vec<String> = files.iter().take(max_shown).map(|f| path(f)).collect();
+    let listed = files.len() as u64;
+    if more == 0 {
+        if listed > MAX_SHOWN {
+            parts.push(format!("+{} more", listed - MAX_SHOWN));
+        }
+    } else {
+        let kept = slip_model::ownership::ReadOnlyCut::FILES_MAX as u64;
+        let total = listed.max(kept.saturating_add(more));
+        parts.push(format!("at least {} more", total.saturating_sub(MAX_SHOWN)));
     }
     parts.join(", ")
 }

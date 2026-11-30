@@ -1759,7 +1759,13 @@ form as it has one binary form (§1 rule 1):
 - `"#<id>"` is accepted only for an *unknown* ignorable id of 64 or above
   written in canonical decimal (no leading zero); any other key starting with
   `#` (including `#<id>` for a known ignorable section such as `64` on `SHRD`)
-  is an unknown member. Its value must be `{ "hex": "…" }`.
+  is an unknown member. Its value must be `{ "hex": "…" }`. So the JSON
+  dump an older Slip writes of a newer file is not always readable back by
+  the newer one: an older Slip that does not know `SHRD` section 64 dumps it
+  as `"#64"`, which a reader that knows section 64 refuses. The binary file
+  is unaffected (both read it), and a dump is remade from the binary file by
+  the reader that is to read it. Known and unknown ignorable sections are
+  merged in ascending id order in both forms.
 - `uv`: an integer number below 2^53, or a string of decimal digits without a
   leading zero whose value is at least 2^53 and fits 64 bits. A number at or
   above 2^53, a string below 2^53, a float (`1.0`) and a negative number are

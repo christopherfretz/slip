@@ -173,7 +173,7 @@ pub(super) fn render(x: &TransformRun, extras: &[Extra<'_>]) -> Value {
             Value::Array(steps),
         ],
     );
-    render_container(TransformRun::KIND, TransformRun::VERSION, vec![("run", run)], extras)
+    render_container(TransformRun::KIND, TransformRun::VERSION, &NAMES, vec![("run", run)], extras)
 }
 
 /// The record and the unknown ignorable sections of a JSON rendering.

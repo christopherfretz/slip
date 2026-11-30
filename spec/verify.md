@@ -4239,10 +4239,13 @@ beneath that cutter), that cutter reports the boundary under `entered` rather
 than falsely under `tainted`. Unlike WP-118's `rebuilt_use.hints` (section
 33), section 64 is not restricted to files under the observer's command
 `directory` or uncovered by `--readonly`: it fires for any read-only cutter
-outside or inside the build directory, keeping up to 16 cutters per shard
-plus an exact `cuts_more` count of omitted cutters, and up to 16 `entered` /
-16 `tainted` paths per cutter plus exact `entered_more` / `tainted_more`
-counts. Because section 64 is ignorable (`>= FIRST_IGNORABLE`), older readers
+outside or inside the build directory. Each shard keeps the first 16
+cutters in path order and only the count of the rest (`cuts_more`): a
+cutter sorting after the 16th is named nowhere, not in the report either,
+which holds only that count. Per cutter it keeps the first 16 `entered` and
+the first 16 `tainted` paths in path order, and the counts of the rest
+(`entered_more`, `tainted_more`). Each count is exact for its own shard;
+folded across shards it is not (§9.4, "Folded counts"). Because section 64 is ignorable (`>= FIRST_IGNORABLE`), older readers
 skip it without refusing the shard. The run folds section 64 from every
 accepted `ok` shard (rejecting it when the run has no rules) order-independently
 (taking the union of `entered` / `tainted` paths and the per-cutter / per-run
@@ -4354,12 +4357,47 @@ rebuilt <entry> relied on by <n> observer(s)
 unused rebuilt <entry>
 rebuilt file <file> still declares <n> entit(y|ies) under the name rule <index> says was left (not regenerated)    at most 100
 hint: <file> is read-only, is under the build directory <directory>, and makes code of the run read-only in <n> observer(s) (first <main file>); if the build writes it again from source, pass --rebuilt <file> (only if no binary outside this run was compiled against it)     at most 20
-note: read-only includer <file> made owned or rebuilt header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch — pass --rebuilt <file> (or its directory) if compiled from source in every binary that holds its names, or add it (or its directory) to --owned if Slip may edit it and rename its entities (in either case, only if no binary outside this run was compiled against it or that directory)     at most 20, then `note: read-only includer: <n> more (see the report)` (counts cutters past 20 plus `cuts_more` omitted at a shard's 16-cutter cap; mismatch or stale observers only; fires inside or outside `directory`)
-note: read-only includer <file> made owned or rebuilt header(s) read-only in <n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch (read-only by your --readonly choice)     when `<file>` is covered by an explicit `--readonly` entry (never advises `--rebuilt` or `--owned`)
+note: read-only includer <file> made owned or rebuilt header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch — pass --rebuilt <file> (or its directory) if compiled from source in every binary that holds its names, or add it (or its directory) to --owned if Slip may edit it and rename its entities (in either case, only if no binary outside this run was compiled against it or that directory)     at most 20, then `note: read-only includer: [at least |up to ]<n> more (see the report)` (mismatch or stale observers only; fires inside or outside `directory`; the counts are "Folded counts" below)
+note: read-only includer <file> made owned or rebuilt header(s) read-only in [at least ]<n> observer(s) (first <main file>[; entered: <paths>][; WP-180 tainted: <paths>]); this cut may explain the mismatch (read-only by your --readonly choice)     when `<file>` is covered by an explicit `--readonly` entry (never advises `--rebuilt` or `--owned`)
 pattern differences accepted <n keys> in <n> observers, sites <n>, unwitnessed <n>   only when pairs > 0 (WP-189)
 note: pattern_accepted: <name> @ <file> (<n> observer(s), <n> site(s))               at most 100, then `note: pattern_accepted: <n> more (see the report)` (all in JSON)
   unwitnessed pattern: <name> #<index> @ <file>                                      at most 100, then `  unwitnessed pattern: <n> more (see the report)`
 ```
+
+**Folded counts** (section 64). A shard keeps the first 16 of each list in
+path order (§9.3) and counts the rest. A count folded across shards whose
+inputs are capped cannot be exact: a file one shard dropped may be listed by
+another, or several shards may have dropped different files. So each folded
+count is exact only when no shard it folds dropped anything; otherwise it is
+written as a bound, never as an exact-looking number:
+
+- `<paths>` of `entered` (and, the same way, of `tainted`) shows the first 4
+  of the union of the listed paths. Let `u` be the union's size and `m` the
+  greatest `entered_more` of the shards that listed the cutter. When `m` is 0,
+  `+<u − 4> more` follows (exact; nothing when `u <= 4`). When `m > 0`,
+  `at least <n> more` follows, `n = max(u, 16 + m) − 4`: the shard that
+  omitted `m` files entered `16 + m` distinct ones.
+- `in <n> observer(s)` counts the `mismatch` or stale observers whose shard
+  listed the cutter. It reads `in at least <n> observer(s)` when some other
+  `mismatch` or stale observer dropped cutters (`cuts_more > 0`) and the
+  cutter sorts after the last one that observer kept, so it may be one it
+  dropped. `first` is the least plan position among those that listed it.
+- The last line counts the cutters not named: the `s` shown cutters past
+  the 20 printed, plus the cutters the `mismatch` or stale observers with
+  `cuts_more > 0` dropped and no such observer listed. Observer `i` dropped
+  `m_i` cutters, all sorting after the last it kept, so at least
+  `l = max_i(m_i − c_i)` of them are unnamed, where `c_i` counts the shown
+  cutters sorting after it, and at most `h = Σ m_i`. The line is
+  `<s + h> more` when `l = h` (exact), `at least <s + l> more` when they
+  differ and `s + l > 0`, and `up to <s + h> more` otherwise; nothing when
+  `s + h` is 0.
+- In JSON, `entered` and `tainted` are the unions of the listed paths
+  (they may hold more than 16), `entered_more`, `tainted_more` and
+  `cuts_more` are the greatest count any one shard omitted (`cuts_more`
+  over every shard, not only `mismatch` or stale ones), and `observers` and
+  `affected_observers` count the observers whose shard listed the cutter.
+  Each is exact as so defined; when any `*_more` is above 0, the true
+  number of files or cutters is unknown, and is at least the bound above.
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`
 has it; the fold is over every `ok` verify shard that has the

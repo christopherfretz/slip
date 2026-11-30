@@ -319,8 +319,8 @@ fn read_only_cuts_text_and_json_folding() {
     add(&mut r, 0, &with_cuts(run.unverifiable(0xa0, "post-image: x"), cut(), 0));
     assert!(lines(&r, "note: read-only includer").is_empty(), "{}", r.to_text());
 
-    // WA2: cap at 20 text lines + `cuts_more` from 16-cutter shard cap + exact `+N more` on files
-    // (never `+12+ more`).
+    // WA2: cap at 20 text lines + `cuts_more` from 16-cutter shard cap; a capped `entered` list
+    // gives a bound on files (§9.4 "Folded counts"), never `+12+ more`.
     let mut cap_run = self::run();
     cap_run.plan_observers = 2;
     let mut r = cap_run.report();
@@ -348,11 +348,16 @@ fn read_only_cuts_text_and_json_folding() {
     add(&mut r, 1, &with_cuts(cap_run.mismatch(0x11), batch2, 0));
     let notes = lines(&r, "note: read-only includer");
     assert_eq!(notes.len(), 21, "{notes:?}");
-    // 16 recorded + 4 omitted = 20 total; 4 shown -> exact "+16 more" (not "+12+ more").
-    assert!(notes[0].contains("+16 more)"), "{}", notes[0]);
+    // 16 listed, the shard omitted 4: at least 20 files, 4 shown -> "at least 16 more" (PR #69
+    // re-check b SF1: the omitted files may be listed by another shard, so never exact).
+    assert!(notes[0].contains("at least 16 more)"), "{}", notes[0]);
     assert!(!notes[0].contains("+12+ more"), "{}", notes[0]);
-    // 21 distinct cutters (1 past 20) + 2 omitted at shard cap (`cuts_more=2`) = 3 more.
-    assert_eq!(notes[20], "note: read-only includer: 3 more (see the report)");
+    // c16..c20 sort after c15, the last cutter observer 0 kept: it may have dropped them.
+    assert!(notes[0].contains(" in 1 observer(s)"), "{}", notes[0]);
+    assert!(notes[16].contains(" in at least 1 observer(s)"), "{}", notes[16]);
+    // 21 cutters shown (1 past 20); observer 0's 2 dropped cutters sort after c15, and the 5
+    // shown cutters c16..c20 do too, so they may all be shown: at least 1 more, not 3.
+    assert_eq!(notes[20], "note: read-only includer: at least 1 more (see the report)");
     let j = json(&r);
     assert!(j.contains(r#""entered_more":4"#), "{j}");
     assert!(j.contains(r#""cuts_more":2}"#), "{j}");
@@ -420,8 +425,13 @@ fn read_only_cuts_order_independent_more_counts() {
     assert!(j_fwd.contains(r#""tainted_more":3"#), "{j_fwd}");
     assert!(j_fwd.contains(r#""cuts_more":2}"#), "{j_fwd}");
     let notes = lines(&fwd, "note: read-only includer");
-    assert!(notes[0].contains("+16 more"), "{}", notes[0]);
-    assert!(notes[0].contains("+15 more"), "{}", notes[0]);
+    // Capped lists: bounds (max(16, 16 + 4) - 4 and max(16, 16 + 3) - 4).
+    assert!(
+        notes[0].contains("entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, at least 16 more;"),
+        "{}",
+        notes[0]
+    );
+    assert!(notes[0].contains("at least 15 more)"), "{}", notes[0]);
     assert_eq!(notes[16], "note: read-only includer: 2 more (see the report)");
 
     // Verified observer with cuts_more=5 + mismatch observer with cuts_more=1:
@@ -522,4 +532,153 @@ fn read_only_cuts_explicit_readonly_suppresses_rebuilt_advice() {
         assert!(!notes[idx].contains("--rebuilt"), "{}", notes[idx]);
         assert!(!notes[idx].contains("--owned"), "{}", notes[idx]);
     }
+}
+
+/// A shard's `n` cutters `/v/cNN.h` from `from`, each entering `/s/e00.h`.
+fn cutters(from: usize, n: usize) -> Vec<slip_model::ownership::ReadOnlyCut> {
+    (from..from + n)
+        .map(|i| slip_model::ownership::ReadOnlyCut {
+            file: format!("/v/c{i:02}.h").into_bytes(),
+            entered: vec![b"/s/e00.h".to_vec()],
+            ..slip_model::ownership::ReadOnlyCut::default()
+        })
+        .collect()
+}
+
+/// PR #69 re-check b SF2 (kills B15, `tainted_more` folded by sum) and SF1
+/// on the `tainted` side: two observers with different non-zero
+/// `tainted_more` and different kept lists. JSON holds the maximum (5, not
+/// 8); the text is a bound, `max(u, 16 + 5) - 4` with `u` the union of the
+/// kept lists, in either arrival order.
+#[test]
+fn read_only_cuts_tainted_more_is_the_maximum_and_a_bound() {
+    use slip_model::ownership::ReadOnlyCut;
+
+    let mut base = run();
+    base.plan_observers = 2;
+    let tainted = |from: usize| -> Vec<Vec<u8>> {
+        (from..from + 16).map(|j| format!("/s/t{j:02}.h").into_bytes()).collect()
+    };
+    let cut = |from: usize, more: u64| {
+        vec![ReadOnlyCut {
+            file: b"/v/c00.h".to_vec(),
+            tainted: tainted(from),
+            tainted_more: more,
+            ..ReadOnlyCut::default()
+        }]
+    };
+    // Observer 0 kept t00..t15 and dropped 3; observer 1 kept t02..t17 and dropped 5.
+    // Union 18, so at least max(18, 21) - 4 = 17 more.
+    let s0 = with_cuts(base.mismatch(0x40), cut(0, 3), 0);
+    let s1 = with_cuts(base.mismatch(0x41), cut(2, 5), 0);
+    for order in [[(0, &s0), (1, &s1)], [(1, &s1), (0, &s0)]] {
+        let mut r = base.report();
+        for (p, s) in order {
+            add(&mut r, p, s);
+        }
+        let j = json(&r);
+        assert!(j.contains(r#""tainted_more":5,"#), "{j}");
+        let notes = lines(&r, "note: read-only includer");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains(
+                "WP-180 tainted: /s/t00.h, /s/t01.h, /s/t02.h, /s/t03.h, at least 17 more)"
+            ),
+            "{}",
+            notes[0]
+        );
+    }
+
+    // The union decides when it is the larger: kept lists t00..t15 and t10..t25 (1 dropped
+    // each), union 26, so at least 22 more (16 + 1 - 4 = 13 would undercount the union).
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x42), cut(0, 1), 0));
+    add(&mut r, 1, &with_cuts(base.mismatch(0x43), cut(10, 1), 0));
+    let notes = lines(&r, "note: read-only includer");
+    assert!(notes[0].contains(", at least 22 more)"), "{}", notes[0]);
+    assert!(json(&r).contains(r#""tainted_more":1,"#), "{}", json(&r));
+
+    // No shard capped: the union is the whole set and `+N more` is exact, however the kept
+    // lists overlap (t00..t09 and t05..t14: 15 files, 11 more).
+    let small = |from: usize| {
+        vec![ReadOnlyCut {
+            file: b"/v/c00.h".to_vec(),
+            tainted: (from..from + 10).map(|j| format!("/s/t{j:02}.h").into_bytes()).collect(),
+            ..ReadOnlyCut::default()
+        }]
+    };
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x44), small(0), 0));
+    add(&mut r, 1, &with_cuts(base.mismatch(0x45), small(5), 0));
+    let notes = lines(&r, "note: read-only includer");
+    assert!(notes[0].contains("/s/t03.h, +11 more)"), "{}", notes[0]);
+    assert!(!notes[0].contains("at least"), "{}", notes[0]);
+}
+
+/// PR #69 fix round 2, the bug class on the cutter counts: an observer that
+/// dropped cutters at its 16-cutter cap dropped those sorting after the last
+/// it kept, and another observer may list them. The `<n> more` line and the
+/// `in <n> observer(s)` count are exact only when that cannot happen.
+#[test]
+fn read_only_cuts_cutter_counts_are_bounds_when_a_shard_dropped_cutters() {
+    let mut base = run();
+    base.plan_observers = 3;
+    let last =
+        |r: &Report| lines(r, "note: read-only includer").last().cloned().unwrap_or_default();
+
+    // Observer 0 kept c00..c15 and dropped 1; observer 1 lists c16, which may be the one
+    // dropped: no cutter may be unnamed, or one may be. And c16 may be observer 0's too.
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x50), cutters(0, 16), 1));
+    add(&mut r, 1, &with_cuts(base.mismatch(0x51), cutters(16, 1), 0));
+    assert_eq!(last(&r), "note: read-only includer: up to 1 more (see the report)");
+    let notes = lines(&r, "note: read-only includer");
+    assert!(notes[0].contains(" in 1 observer(s)"), "{}", notes[0]);
+    assert!(
+        notes[16].contains("/v/c16.h made") && notes[16].contains(" in at least 1 observer(s)"),
+        "{}",
+        notes[16]
+    );
+
+    // The same c16 listed only by a verified observer: it is not shown, so the dropped
+    // cutter is unnamed either way: exactly 1 more.
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x52), cutters(0, 16), 1));
+    add(&mut r, 1, &with_cuts(base.verified(0x53), cutters(16, 1), 0));
+    assert_eq!(last(&r), "note: read-only includer: 1 more (see the report)");
+
+    // Two observers dropped cutters (2 and 3) after the same 16: at least 3 are unnamed (they
+    // may be the same ones), at most 5.
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x54), cutters(0, 16), 2));
+    add(&mut r, 1, &with_cuts(base.mismatch(0x55), cutters(0, 16), 3));
+    assert_eq!(last(&r), "note: read-only includer: at least 3 more (see the report)");
+    assert!(
+        lines(&r, "note: read-only includer")[0].contains(" in 2 observer(s)"),
+        "{}",
+        r.to_text()
+    );
+
+    // A dropping observer whose kept cutters sort after a cutter another observer lists:
+    // that cutter cannot be one it dropped, so its count stays exact.
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x56), cutters(10, 16), 1));
+    add(&mut r, 1, &with_cuts(base.mismatch(0x57), cutters(0, 1), 0));
+    let notes = lines(&r, "note: read-only includer");
+    assert!(
+        notes[0].contains("/v/c00.h made") && notes[0].contains(" in 1 observer(s)"),
+        "{}",
+        notes[0]
+    );
+    assert_eq!(last(&r), "note: read-only includer: 1 more (see the report)");
+
+    // Three observers: 0 dropped 1 after c15, 1 lists c16 and c17, 2 dropped 2 after c15.
+    // Shown 18; observer 2's two dropped may be c16 and c17, observer 0's may be c16: at least
+    // 0, at most 3 unnamed.
+    let mut r = base.report();
+    add(&mut r, 0, &with_cuts(base.mismatch(0x58), cutters(0, 16), 1));
+    add(&mut r, 1, &with_cuts(base.mismatch(0x59), cutters(16, 2), 0));
+    add(&mut r, 2, &with_cuts(base.mismatch(0x5a), cutters(0, 16), 2));
+    assert_eq!(last(&r), "note: read-only includer: up to 3 more (see the report)");
+    assert!(json(&r).contains(r#""cuts_more":2}"#), "{}", json(&r));
 }
