@@ -1,0 +1,2 @@
+# WP-214: as owned/wp214-mem-init-stayer-requalified, the base list requalified but the mem-initializer left `B<T>(1)`: in acme it names the dependency's acme::B<T>, which is no base (an error only when instantiated, so nothing instantiates it here): the pattern constructor differs.
+relocate legacy => :: acme

@@ -1,0 +1,4 @@
+exact derived
+changed S::S<T>()
+derived-changed S<int>::S()::<definition>
+derived-removed S<int>::a::<default_argument 0>

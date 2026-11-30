@@ -32,3 +32,4 @@ indeterminate template <class> MS<int>::MS(type-parameter-0-0)
 indeterminate template <class> bool old::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)
 indeterminate vc
 indeterminate vc::<operands>
+indeterminate MS<int>::MS<old::X>(old::X)::<operands>

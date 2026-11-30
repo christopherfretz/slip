@@ -24,6 +24,11 @@
 # is refused whole for Kiln K9 (WP-106 fix round 5, MF-1), so no pair can differ
 # in these rows; their pairs are kept as indeterminate/_/k9-row-*. Restore them
 # when a Kiln fix for K9 is at the pin.
+# FriendForm/specs, FriendDeclSpecBits/0: function-friend decl-specifiers
+# follow from the target declaration (Kiln WP-3732); no valid pair changes
+# the form's copy alone.
+# TemplateTables/spec_written_args: unsupported for WP-156 / written-spelling
+# packages (Kiln WP-3766); not read here.
 AddrSpace/0
 ArgView/Null
 ArgView/TemplateExpansion.num_expansions
@@ -72,9 +77,11 @@ ExprNode/DeclRefExpr.b
 ExprNode/OffsetOfExpr.aux
 FnSpec/0-immediate-escalating
 FpOptions/rounding_math
+FriendDeclSpecBits/0
 FriendForm/heads
 FriendForm/kind
 FriendForm/name
+FriendForm/specs
 FuncInfo/0-no-proto
 Nns/Type.prefix
 NonOdrUse/Discarded
@@ -99,6 +106,7 @@ TemplateName/Splice.expr
 TemplateName/Splice.profile
 TemplateTables/explicit_inst_qualifiers
 TemplateTables/pack_index_written
+TemplateTables/spec_written_args
 Thunk/method
 Thunk/ret
 Thunk/this

@@ -1712,10 +1712,10 @@ fn wp144_dep_opened_listed_namespace_stays_and_existing_use() {
     assert_eq!(o.existing_use, slip_model::ExistingUse { existing: vec![0], local: Vec::new() });
 }
 
-/// WP-144 SF1: a probe abort on a using-directive (`using namespace n1::...::n205;`
-/// with `existing_local` non-empty and `existing` empty so Pass 1 does not warm
-/// `n1..n205`, making `probe_u(d)` abort at `DEPTH_LIMIT` while `d`'s real key
-/// forms cleanly):
+/// WP-144 SF1: a probe abort on a using-directive (`using namespace n1::...::n199;`,
+/// where `n1..n199` and `n199::sym` fit within `DEPTH_LIMIT = 200` while the
+/// content-keyed directive enters `key` + `decl_stream` + `n199` = 201 > `DEPTH_LIMIT`,
+/// making `probe_u(d)` abort deterministically at `DEPTH_LIMIT`):
 /// - (A) When `acme`'s classification (`stays`) depends on the directive, the
 ///   directive, `acme`, and clean `acme::g()` are indeterminate (not `other`).
 /// - (B) When `acme` is cleanly decided (`existing_local` `acme::s()` and clean
@@ -1733,7 +1733,7 @@ fn wp144_probe_abort_on_using_directive() {
 
     let mut deep_ns = String::new();
     let mut target = String::new();
-    for i in 1..=205 {
+    for i in 1..=199 {
         writeln!(deep_ns, "namespace n{i} {{").unwrap();
         if i > 1 {
             target.push_str("::");
@@ -1741,7 +1741,7 @@ fn wp144_probe_abort_on_using_directive() {
         write!(target, "n{i}").unwrap();
     }
     writeln!(deep_ns, "int sym(int); int sym(double);").unwrap();
-    for _ in 1..=205 {
+    for _ in 1..=199 {
         deep_ns.push_str("}\n");
     }
 
@@ -2269,12 +2269,16 @@ fn wp144_probe_abort_deep_namespace_listed() {
     );
 
     // (4) Listed `acme` enclosing 201 unnamed -> `target`: `p_listed` clears `direct_cause`,
-    // so `acme`, `target`, and `g` are NOT indeterminate.
-    let src_4 = format!("namespace acme {{\n{}\n}}\n", make_deep("int g() { return 1; }"));
+    // so `acme` and its shallow members (`acme::ok()`) are NOT indeterminate (only the
+    // entities nested past `DEPTH_LIMIT` carry `walk/depth` on their own keys, WP-208).
+    let src_4 = format!(
+        "namespace acme {{\nint ok() {{ return 1; }}\n{}\n}}\n",
+        make_deep("int g() { return 1; }")
+    );
     let indet_4 = run_deep(None, src_4, table_one, "acme");
     assert!(
-        indet_4.is_empty(),
-        "4 (listed ancestor clears direct_cause): expected NO indeterminate units, got: {indet_4:?}"
+        !indet_4.contains("acme") && !indet_4.contains("acme::ok()"),
+        "4 (listed ancestor clears direct_cause): expected acme and acme::ok() clean, got: {indet_4:?}"
     );
 }
 
@@ -2346,13 +2350,13 @@ const ENTRIES: &[&str] = &[
     "f1-rename-x: made fresh::k rule 0 main.cpp:1:45",
 ];
 
-/// WP-146 ruling 2, F1: a made entity whose post-image key cannot be
-/// formed. `tests/own_lists/deep-no-post` (outside `tests/rules/`: the
-/// runner's key agreement refuses a key the walk formed only through its
-/// memo) nests `fresh::X` 205 namespaces deep. The walk keys each level
-/// as it reaches it, so `X`'s own key is formed; its key in the dependency
-/// view climbs every level at once, past the depth limit (200): the entry
-/// is in `made` with `post` `None`, not dropped.
+/// WP-146 ruling 2, F1 & WP-208: on `tests/own_lists/deep-no-post` (205
+/// namespaces deep, past `DEPTH_LIMIT = 200`), height-checked memos ensure
+/// owned `X` deterministically fails closed with `Cause::Unaccounted("walk/depth")`
+/// instead of receiving a memo-warmed determinate key with `post: None`.
+/// (The defensive `Made { post: None }` emission when `post_key`'s `apart`
+/// hits `DEPTH_LIMIT` on an already keyed entity is pinned directly by
+/// `own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
 #[test]
 fn wp146_made_without_post() {
     let dir = common::manifest().join("tests/own_lists/deep-no-post");
@@ -2362,24 +2366,30 @@ fn wp146_made_without_post() {
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
-    let made = common::with_side(&dir, Side::B, |input| {
+    let out = common::with_side(&dir, Side::B, |input| {
         let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
-        digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[]).made
+        digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[])
     })
     .unwrap();
-    let got: Vec<(String, bool)> = made
+    let x_causes: Vec<Cause> = out
+        .causes
         .iter()
-        .map(|m| (m.name.rsplit("::").next().unwrap_or("").to_owned(), m.post.is_some()))
+        .filter(|(k, _)| {
+            out.names.iter().any(|(nk, n)| nk == k && n.rsplit("::").next() == Some("X"))
+        })
+        .map(|(_, c)| *c)
         .collect();
-    assert_eq!(got, [("X".to_owned(), false)], "{made:?}");
+    assert_eq!(x_causes, [Cause::Unaccounted("walk/depth")], "{:?}", out.causes);
 }
 
-/// WP-150 stage 3, item 9: a dependency entity whose as-if-owned (or chain)
-/// key cannot be formed is never silently dropped — it is emitted as
-/// `FixedAs::Unkeyable` so Stage 3 reports it and fails closed.
-/// Uses the same 205-deep namespace fixture `tests/own_lists/deep-no-post`,
-/// walked with every file read-only (`ReadOnly::EVERY_FILE`).
+/// WP-150 stage 3, item 9 & WP-208: on `tests/own_lists/deep-no-post` (205
+/// namespaces deep, past `DEPTH_LIMIT = 200`), height-checked memos ensure
+/// `X` deterministically fails closed with `Cause::Unaccounted("walk/depth")`
+/// instead of receiving a memo-warmed determinate key. (The `FixedAs::Unkeyable`
+/// fallback emission when `as_if_owned` / `chain_produced` fails on an already
+/// keyed entity is pinned by
+/// `own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
 #[test]
 fn wp150_fixed_unkeyable() {
     let dir = common::manifest().join("tests/own_lists/deep-no-post");
@@ -2389,17 +2399,21 @@ fn wp150_fixed_unkeyable() {
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
-    let fixed = common::with_side(&dir, Side::B, |input| {
+    let out = common::with_side(&dir, Side::B, |input| {
         let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
-        digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[]).fixed
+        digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[])
     })
     .unwrap();
-    let got: Vec<(String, slip_digest::FixedAs)> = fixed
+    let x_causes: Vec<Cause> = out
+        .causes
         .iter()
-        .map(|f| (f.name.rsplit("::").next().unwrap_or("").to_owned(), f.as_))
+        .filter(|(k, _)| {
+            out.names.iter().any(|(nk, n)| nk == k && n.rsplit("::").next() == Some("X"))
+        })
+        .map(|(_, c)| *c)
         .collect();
-    assert_eq!(got, [("X".to_owned(), slip_digest::FixedAs::Unkeyable)], "{fixed:?}");
+    assert_eq!(x_causes, [Cause::Unaccounted("walk/depth")], "{:?}", out.causes);
 }
 
 /// One row of [`wp146_joins`]: the keys stage 3's join reads, by shape.
@@ -3479,9 +3493,10 @@ fn wp180_fr2_n9_tainted_no_decl_instance_not_excluded() {
             // defines `X_DONE`. Instance 2 (from read-only `dep.h`) is skipped
             // by `X_DONE` (`skipped_by_own_macro` -> taints `x.h`).
             // Instance 0 MUST trigger W1 (`skipped-group-in-tainted-file`).
+            ("extra.h", "\n"),
             (
                 "x.h",
-                "#if FLAG && !defined(X_DONE)\n#define X_DONE 1\nnamespace acme { struct S { int v; }; }\n#endif\n",
+                "#if FLAG && !defined(X_DONE)\n#define X_DONE 1\n#include \"extra.h\"\nnamespace acme { struct S { int v; }; }\n#endif\n",
             ),
             ("dep.h", "#include \"x.h\"\n"),
             (
@@ -3737,6 +3752,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         file,
                         import_at,
                         read_def_files,
+                        has_skipped_inc: true,
                     });
                     let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                     let opts = Options {
@@ -3938,6 +3954,9 @@ fn wp180_fr2_m1_q14_and_e1_e2_probes() {
     assert!(out.made.iter().any(|m| m.name == "acme::a_f1()"), "q11: {:?}", out.made);
 
     // q14 (N1): classic `#ifndef G / #define G / ... / #else / #endif` non-MI form.
+    // With Kiln WP-3728 narrowing, an empty `#else` (no inclusion directive) is
+    // determinate while `acme::Classic` stays `fixed M`; an `#else` holding an
+    // `#include` still triggers W1 (`skipped-group-in-tainted-file`).
     let (out, ok) = wp180_snippet_digest(
         &[
             (
@@ -3953,7 +3972,25 @@ fn wp180_fr2_m1_q14_and_e1_e2_probes() {
         &["dep.h"],
     );
     assert!(out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Classic"), "q14");
-    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "q14");
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), None, "q14 narrowed");
+
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("extra.h", "\n"),
+            (
+                "own.h",
+                "#ifndef OWN_G\n#define OWN_G\nnamespace acme { struct Classic { int v; }; }\n#else\n#include \"extra.h\"\n#endif\n",
+            ),
+            ("dep.h", "#include \"own.h\"\n"),
+            (
+                "main.cpp",
+                "#include \"own.h\"\n#include \"dep.h\"\nint u(acme::Classic* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert!(out.fixed.iter().any(|f| f.as_ == FixedAs::M && f.name == "acme::Classic"), "q14 inc");
+    assert_eq!(out.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c), w1, "q14 inc");
 
     // E1 (-include) & E2 (#include_next in skipped group) on real disk.
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wp180-e1-e2");
@@ -4355,7 +4392,8 @@ fn wp180_sweep_axis3_templates() {
     let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
 
-    // V3a: owned macro suppresses a template specialization in RO dep.h.
+    // V3a: owned macro suppresses a skipped group in RO dep.h: without an
+    // `#include` (Kiln WP-3728) it is determinate; with an `#include` it refuses.
     let (out, ok) = wp180_snippet_digest(
         &[
             (
@@ -4369,7 +4407,28 @@ fn wp180_sweep_axis3_templates() {
         ],
         &["dep.h"],
     );
-    assert_eq!(cause(&out, ok), wa1, "V3a template spec: {:?}", out.causes);
+    assert_eq!(
+        cause(&out, ok),
+        None,
+        "V3a template spec without #include (WP-3728): {:?}",
+        out.causes
+    );
+
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("extra.h", "\n"),
+            (
+                "dep.h",
+                "namespace dep_ns {\ntemplate <class T> struct Box { T v; };\n#ifndef OWN_NO_SPEC\n#include \"extra.h\"\ntemplate <> struct Box<int> { int v; int tag; };\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_NO_SPEC 1\n#include \"dep.h\"\nnamespace acme { struct Own { int v; }; }\nint u(dep_ns::Box<int>* a, dep_ns::Box<acme::Own>* b) { return a->v + b->v.v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V3a template spec with #include: {:?}", out.causes);
     assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 3, 1)));
 
     // V3b (control): RO macro controls template specialization in RO dep.h,
@@ -4420,7 +4479,8 @@ fn wp180_sweep_axis4_unnamed_and_inline_scopes() {
     let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
     let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
 
-    // V4a: anonymous namespace in RO header with owned-macro skipped group.
+    // V4a: anonymous namespace in RO header with owned-macro skipped group
+    // (without `#include`: determinate under WP-3728; with `#include`: WA1).
     let (out, ok) = wp180_snippet_digest(
         &[
             ("dep.h", "namespace {\n#ifndef OWN_ANON\nint hidden() { return 1; }\n#endif\n}\n"),
@@ -4431,7 +4491,23 @@ fn wp180_sweep_axis4_unnamed_and_inline_scopes() {
         ],
         &["dep.h"],
     );
-    assert_eq!(cause(&out, ok), wa1, "V4a anon ns: {:?}", out.causes);
+    assert_eq!(cause(&out, ok), None, "V4a anon ns without #include (WP-3728): {:?}", out.causes);
+
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("extra.h", "\n"),
+            (
+                "dep.h",
+                "namespace {\n#ifndef OWN_ANON\n#include \"extra.h\"\nint hidden() { return 1; }\n#endif\n}\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_ANON 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "V4a anon ns with #include: {:?}", out.causes);
     assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)));
 
     // V4b: inline namespace in RO header with owned-macro `#ifdef ... #else`.
@@ -4480,6 +4556,7 @@ fn wp180_sweep_axis4_unnamed_and_inline_scopes() {
 /// - V5d: W1 + nested `#include "z.h"` inside taken branch beside skipped `#else` in
 ///   tainted `x.h` -> `z.h` is `fixed M` AND W1 triggers at `#else`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "sweep test covering V5a-V5d nesting cases")]
 fn wp180_sweep_axis5_nesting() {
     use slip_digest::FixedAs;
 
@@ -4504,10 +4581,14 @@ fn wp180_sweep_axis5_nesting() {
     assert_eq!(cause(&out, ok), None, "V5a dead inner control: {:?}", out.causes);
     assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
 
-    // V5b.1: outer active owned macro + inner skipped owned macro -> WA1 at inner line 2.
+    // V5b.1: outer active owned macro + inner skipped owned macro (with `#include`) -> WA1 at inner line 2.
     let (out, ok) = wp180_snippet_digest(
         &[
-            ("dep.h", "#ifdef OWN_OUTER\n#ifndef OWN_INNER\nint skipped();\n#endif\n#endif\n"),
+            ("extra.h", "\n"),
+            (
+                "dep.h",
+                "#ifdef OWN_OUTER\n#ifndef OWN_INNER\n#include \"extra.h\"\nint skipped();\n#endif\n#endif\n",
+            ),
             (
                 "main.cpp",
                 "#define OWN_OUTER 1\n#define OWN_INNER 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
@@ -4518,13 +4599,14 @@ fn wp180_sweep_axis5_nesting() {
     assert_eq!(cause(&out, ok), wa1, "V5b.1 inner owned: {:?}", out.causes);
     assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 2, 1)));
 
-    // V5b.2: outer active owned macro with taken inner `#if 1` and outer skipped `#else` -> WA1 at `#else`.
+    // V5b.2: outer active owned macro with taken inner `#if 1` and outer skipped `#else` (with `#include`) -> WA1 at `#else`.
     let (out, ok) = wp180_snippet_digest(
         &[
+            ("extra.h", "\n"),
             ("dep_sub.h", "int sub_ok();\n"),
             (
                 "dep.h",
-                "#ifdef OWN_OUTER\n#if 1\n#include \"dep_sub.h\"\n#endif\n#else\nint never();\n#endif\n",
+                "#ifdef OWN_OUTER\n#if 1\n#include \"dep_sub.h\"\n#endif\n#else\n#include \"extra.h\"\nint never();\n#endif\n",
             ),
             (
                 "main.cpp",
@@ -4639,13 +4721,17 @@ fn wp180_sweep_axis6_both_orders_and_mf2() {
     assert_eq!(cause(&out, ok), wa1, "V6a after #define: {:?}", out.causes);
     assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
 
-    // V6b: #if taken / #else skipped vs #if skipped / #else taken.
+    // V6b: #if taken / #else skipped vs #if skipped / #else taken (with `#include`).
     for (val, want_line) in [(1, 3u64), (0, 1u64)] {
         let main_cpp = format!(
             "#define OWN_M {val}\n#include \"dep.h\"\nnamespace acme {{ struct Ok {{ int v; }}; }}\nint u(acme::Ok* p) {{ return p->v; }}\n"
         );
         let (out, ok) = wp180_snippet_digest(
-            &[("dep.h", "#if OWN_M\nint a();\n#else\nint b();\n#endif\n"), ("main.cpp", &main_cpp)],
+            &[
+                ("extra.h", "\n"),
+                ("dep.h", "#if OWN_M\n#include \"extra.h\"\n#else\n#include \"extra.h\"\n#endif\n"),
+                ("main.cpp", &main_cpp),
+            ],
             &["dep.h"],
         );
         assert_eq!(cause(&out, ok), wa1, "V6b OWN_M={val}: {:?}", out.causes);
@@ -4734,6 +4820,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                     file: Some(other_file),
                     import_at: p.sm.loc(x_file, 0),
                     read_def_files: Vec::new(),
+                    has_skipped_inc: true,
                 });
                 let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                 let opts = Options {
@@ -4990,7 +5077,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     assert_eq!(out.cmdline_skipped_groups.len(), 1);
     assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["A_CMD", "B_CMD"]);
 
-    let dep_own_cmd = "#if !defined(OWN_M) && !defined(CMD_M)\nint skipped();\n#endif\n\
+    let dep_own_cmd = "#if !defined(OWN_M) && !defined(CMD_M)\n#include \"../own/own.h\"\nint skipped();\n#endif\n\
                        namespace dep_ns { void k(); }\n";
     let main_own = format!("#define OWN_M 1\n{main}");
     let root = wp180_fr3_case(
@@ -5007,7 +5094,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
 
     // 6. Two separate groups in one read-only header: group 1 hits owned (refused),
     // group 2 hits `-D` (still counted & noted!).
-    let dep_both = "#ifdef OWN_M\n#else\nint g1();\n#endif\n\
+    let dep_both = "#ifdef OWN_M\n#else\n#include \"../own/own.h\"\nint g1();\n#endif\n\
                     #ifndef CMD_M\nint g2();\n#endif\n\
                     namespace dep_ns { void k(); }\n";
     let root = wp180_fr3_case(
@@ -5019,7 +5106,7 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
     assert_eq!(out.cmdline_skipped_groups.len(), 1);
     assert_eq!(
         (out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].macros.as_slice()),
-        (5, &["CMD_M".to_owned()][..])
+        (6, &["CMD_M".to_owned()][..])
     );
 
     // 7. Read-only `#undef` of `-D` and read-only `#define` overriding `-U`: NOT cmdline.
@@ -7277,4 +7364,90 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
             item9_code_semantics("produced-space-member-stays", &[syn_whole], &emp_sp).unwrap_err();
         assert!(err.contains("no pre-image candidates"), "{err}");
     }
+}
+
+/// Kiln WP-3728 (`skipped_inclusions`) & WP-3729 (`PpRecordScope::Full`)
+/// variant probes for WP-180 narrowing:
+/// 1. Nested skipped `#include` inside an inner `#if 0` propagates `has_skipped_inc`
+///    up `enclosing` to the outer owned-macro `#ifndef OWN_M` -> refused (WA1).
+/// 2. Skipped `#import` and `#embed` inside an owned-macro `#ifndef OWN_M` -> refused (WA1).
+/// 3. Read-only header with macro/decl-only skipped group (no inclusion) -> determinate.
+/// 4. Non-read-only file on a read-only chain with decl-only skipped group (no inclusion)
+///    -> STILL refused (owned decls can hide directly in the skipped group).
+/// 5. `PpRecordScope::Structure` (not `Full`) fails closed as incomplete inclusions.
+#[test]
+fn wp180_wp3728_and_wp3729_narrowing_probes() {
+    let wa1 = Some(Cause::Unsupported("ownership/skipped-group-reads-owned-macro"));
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+
+    // 1. Nested skipped `#include` inside inner `#if 0` inside outer `#ifndef OWN_M`:
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            ("extra.h", "\n"),
+            (
+                "dep.h",
+                "#ifndef OWN_M\n#if 0\n#include \"extra.h\"\n#endif\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "nested skipped #include must propagate to outer cond");
+    assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
+
+    // 2. Skipped `#import` and `#embed` in read-only dep.h:
+    for (label, dir) in
+        [("skipped-import", "#import \"extra.h\""), ("skipped-embed", "#embed \"extra.h\"")]
+    {
+        let dep = format!("#ifndef OWN_M\n{dir}\n#endif\nnamespace dep_ns {{ int ok(); }}\n");
+        let (out, ok) = wp180_snippet_digest(
+            &[
+                ("extra.h", "\n"),
+                ("dep.h", &dep),
+                (
+                    "main.cpp",
+                    "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+                ),
+            ],
+            &["dep.h"],
+        );
+        assert_eq!(cause(&out, ok), wa1, "{label} must refuse");
+    }
+
+    // 3. Read-only header with macro/decl-only skipped group (no inclusion) -> determinate:
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "dep.h",
+                "#ifndef OWN_M\n#define DEP_OPT 1\nnamespace dep_ns { int extra(); }\n#endif\nnamespace dep_ns { int ok(); }\n",
+            ),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), None, "RO decl/macro-only skipped group must be determinate");
+    assert!(out.made.iter().any(|m| m.name == "acme::Ok"));
+
+    // 4. Non-read-only file on RO chain with decl-only skipped group -> STILL refused:
+    let (out, ok) = wp180_snippet_digest(
+        &[
+            (
+                "own.h",
+                "#ifndef OWN_M\nnamespace acme { struct Hidden { int v; }; }\n#endif\nnamespace own_ns { int ok(); }\n",
+            ),
+            ("dep.h", "#include \"own.h\"\n"),
+            (
+                "main.cpp",
+                "#define OWN_M 1\n#include \"dep.h\"\nnamespace acme { struct Ok { int v; }; }\nint u(acme::Ok* p) { return p->v; }\n",
+            ),
+        ],
+        &["dep.h"],
+    );
+    assert_eq!(cause(&out, ok), wa1, "non-RO file on RO chain without #include must still refuse");
 }

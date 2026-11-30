@@ -1,0 +1,2 @@
+# clang 19: A initialises Y (the member typedef Z, declared after the constructor: complete-class context), B initialises X.
+changed S::S<T>()

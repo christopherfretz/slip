@@ -525,6 +525,20 @@ fn basis_of(scratch: &Scratch, n: usize, meter: &Meter) -> Result<(Digest, Vec<D
     Ok((hasher.finalize(), unparsed))
 }
 
+/// Guard G1 (`spec/edits.md` §4.2, `docs/design/10-insertion-lexical-obligations.md`
+/// §3; WP-174 I0): the observers of the plan, selected or not, that have a
+/// command-line argument or a main file by which clang may know a header
+/// unit. The driver decides them from the plan (reduce does not read the
+/// plan); reduce refuses with them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderUnits {
+    /// How many observers of the plan G1 names; at least 1.
+    pub observers: u64,
+    /// The least [`slip_model::editset::FIRST_MAX`] of them by plan index,
+    /// in plan order.
+    pub first: Vec<Digest>,
+}
+
 /// Reduces the shards of round `round` of plan `plan` for the transform
 /// `request` (its id `request_id`) to one edit set (§5, §6).
 ///
@@ -543,6 +557,27 @@ pub fn reduce(
     shards: &dyn Shards,
     options: &Options,
 ) -> Result<Reduced, ReduceError> {
+    reduce_guarded(request, request_id, plan, round, shards, options, None)
+}
+
+/// As [`reduce`], under guard G1 when `header_units` is given (`spec/edits.md`
+/// §4.2; WP-174 I0): a set that would be accepted with at least one
+/// insertion edit is refused instead, with one `header_units` refusal of the
+/// set that counts `header_units`' observers. Any other set is the set
+/// [`reduce`] makes.
+///
+/// # Errors
+///
+/// As [`reduce`].
+pub fn reduce_guarded(
+    request: &Transform,
+    request_id: Digest,
+    plan: Digest,
+    round: u64,
+    shards: &dyn Shards,
+    options: &Options,
+    header_units: Option<&HeaderUnits>,
+) -> Result<Reduced, ReduceError> {
     if options.fan_in < 2 {
         return Err(ReduceError::Options(format!("fan_in is {}, not at least 2", options.fan_in)));
     }
@@ -552,7 +587,18 @@ pub fn reduce(
     let scratch = Scratch::new(&options.scratch);
     let meter = Meter::default();
     let mut cleanup = Cleanup::new(&scratch, options.fan_in);
-    let r = run(request, request_id, plan, round, shards, options, &scratch, &mut cleanup, &meter);
+    let r = run(
+        request,
+        request_id,
+        plan,
+        round,
+        shards,
+        options,
+        header_units,
+        &scratch,
+        &mut cleanup,
+        &meter,
+    );
     drop(cleanup);
     r
 }
@@ -565,6 +611,7 @@ fn run(
     round: u64,
     shards: &dyn Shards,
     options: &Options,
+    header_units: Option<&HeaderUnits>,
     scratch: &Scratch,
     cleanup: &mut Cleanup<'_>,
     meter: &Meter,
@@ -736,6 +783,7 @@ fn run(
         subject_refusals: selection.refusals,
         no_observer: stats.ok == stats.failed_runs,
         rule_conflict,
+        header_units,
         unparsed,
         counters,
         observer: &observer,

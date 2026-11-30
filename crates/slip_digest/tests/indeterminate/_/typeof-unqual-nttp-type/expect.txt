@@ -1,2 +1,0 @@
-indeterminate U
-indeterminate template <class, type-parameter-0-0 *> void g(type-parameter-0-0)

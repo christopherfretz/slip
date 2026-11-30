@@ -834,6 +834,10 @@ fn fe_options(
     let mut fe = FrontEndOptions::default();
     fe.response_files = false;
     fe.pp_record = options.pp_record;
+    // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
+    // events, and condition reads, which `PpRecordScope::Structure` omits
+    // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
+    fe.pp_record_scope = kiln_pp::PpRecordScope::Full;
     fe.written_refs = options.written || options.written_refs;
     fe.decl_extents = options.written;
     fe.record_lookups = options.lookups;
@@ -1259,7 +1263,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &106u32.to_le_bytes(), "expected current image format 106");
+        assert_eq!(&img.bytes[..4], &113u32.to_le_bytes(), "expected current image format 113");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1268,13 +1272,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Current format (106) imports cleanly.
+        // Current format (113) imports cleanly.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Old pin's format (102) is refused as unsupported, never read.
-        img.bytes[..4].copy_from_slice(&102u32.to_le_bytes());
+        // Old pin's format (106) is refused as unsupported, never read.
+        img.bytes[..4].copy_from_slice(&106u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

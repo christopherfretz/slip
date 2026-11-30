@@ -11,14 +11,10 @@ indeterminate NestAlias
 indeterminate NestAlias::m
 indeterminate U
 indeterminate Wrap
-indeterminate Wrap<const _Atomic(int)>
-indeterminate Wrap<const _Atomic(int)>::<definition>
-indeterminate Wrap<const _Atomic(int)>::Wrap()
-indeterminate Wrap<const _Atomic(int)>::Wrap()::<exception_spec>
-indeterminate Wrap<const __attribute__((address_space(1))) int>
-indeterminate Wrap<const __attribute__((address_space(1))) int>::<definition>
-indeterminate Wrap<const __attribute__((address_space(1))) int>::Wrap()
-indeterminate Wrap<const __attribute__((address_space(1))) int>::Wrap()::<exception_spec>
+indeterminate Wrap<const int>
+indeterminate Wrap<const int>::<definition>
+indeterminate Wrap<const int>::Wrap()
+indeterminate Wrap<const int>::Wrap()::<exception_spec>
 indeterminate deep_clean()
 indeterminate deep_requires_nondep()
 indeterminate nest_as_arr
