@@ -4419,7 +4419,10 @@ so no cap decides whether its files are in the note:
   `tainted_more` and `cuts_more` are the greatest count any one shard
   omitted, over the same shards (`cuts_more` over every shard), `observers`
   counts the observers whose shard listed the cutter, and
-  `affected_observers` only the `mismatch` or stale ones among them. Each is
+  `affected_observers` only the `mismatch` or stale ones among them. `first`
+  is the main file of the first `mismatch` or stale observer, in plan order,
+  whose shard listed the cutter; when there is none, the first observer of
+  any state whose shard listed it. Each is
   exact as so defined, over the shards that listed the cutter; when any
   `*_more` (or `cuts_more`) is above 0, the true number of files or cutters
   is unknown, and is at least the bound above. The JSON does not mark an
