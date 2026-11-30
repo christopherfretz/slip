@@ -27,12 +27,17 @@
 //!   later would reach that entity's computation, which reaches it, a
 //!   cycle, which is an abort; and a clean hit comes before the
 //!   in-progress check, so it answers the same anywhere.
-//! - One that met an abort keeps what it logged, sorted and without
-//!   repeats, for the computation around it; that is its filter.
+//! - One that met an abort makes what it logged into a [`Node`]: the
+//!   entities it checked itself, sorted and without repeats, and the
+//!   nodes of the aborted computations inside it. Its filter is that node
+//!   in each set, and the node is logged for the computation around it.
 //!
 //! A nested abort hit logs its entry's filter ([`Walk::pure_hit`]): the
 //! computation around depends on every check the entry's computation
-//! made.
+//! made. So a filter is a DAG that shares the filters inside it. Copied
+//! instead (this round's first version), an entry deep in a DAG of types
+//! held every entity under it, and memory grew with the square of the
+//! depth.
 //!
 //! A set put aside (the keys in `content_hash`, both sets in probe
 //! writing) is replaced by another instance with its own log, which
@@ -43,25 +48,35 @@
 //! a deep DAG about a hundred keys are in progress where an entry that
 //! checked tens of others is asked for again, and a 256-bit filter
 //! collides almost always, so almost every hit would walk cold, and the
-//! cost the abort memos remove would come back. An exact set misses only
-//! where the cold walk differs.
+//! cost the abort memos remove would come back. The exact check misses
+//! only where the cold walk differs. It costs a look-up for each entity
+//! of each node the filter reaches, and nothing in a set that is empty.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use slip_kiln::kiln::ast::DeclId;
 
 use crate::walk::{FastSet, Walk};
 
-/// The tags of the four sets in a [`Filter`]'s entries.
-const KEYS: u64 = 0;
-const CONTENT: u64 = 1;
-const LISTED: u64 = 2;
-const EXISTING: u64 = 3;
-
-/// One in-progress set and the entities it has answered "absent" for
-/// since the oldest memoised computation open over it started.
+/// One in-progress set, the entities it has answered "absent" for since
+/// the oldest memoised computation open over it started, and the nodes
+/// ([`Node`]) of the aborted computations that ended or were served in
+/// that time.
 #[derive(Default, Debug)]
 pub(crate) struct InProgress {
     set: FastSet<DeclId>,
     log: Vec<DeclId>,
+    kids: Vec<Rc<Node>>,
+}
+
+thread_local! {
+    /// The checks made on this thread ([`InProgress::none_of`]): a node
+    /// whose `seen` is the current one was visited in this check. One
+    /// count for every set (a set put aside is another instance, and a
+    /// node may be checked against more than one); nodes never leave the
+    /// thread.
+    static CHECKS: Cell<u64> = const { Cell::new(0) };
 }
 
 impl InProgress {
@@ -100,26 +115,90 @@ impl InProgress {
     /// Forgets the log (no computation is open over the set).
     pub(crate) fn clear_log(&mut self) {
         self.log.clear();
+        self.kids.clear();
+    }
+
+    /// The computation that logged from `(at, kids_at)` ends. Clean: what
+    /// it logged is dropped. Otherwise it becomes one node (or none, or
+    /// the single node it holds), logged in its place.
+    fn end(&mut self, (at, kids_at): (usize, usize), clean: bool) -> Option<Rc<Node>> {
+        debug_assert!(
+            self.log.len() >= at && self.kids.len() >= kids_at,
+            "a log shorter than its mark"
+        );
+        let at = at.min(self.log.len());
+        let kids_at = kids_at.min(self.kids.len());
+        if clean {
+            self.log.truncate(at);
+            self.kids.truncate(kids_at);
+            return None;
+        }
+        let mut own = self.log.split_off(at);
+        own.sort_unstable_by_key(|d| d.index());
+        own.dedup();
+        let mut kids = self.kids.split_off(kids_at);
+        kids.sort_unstable_by_key(|k| Rc::as_ptr(k) as usize);
+        kids.dedup_by(|a, b| Rc::ptr_eq(a, b));
+        let node = match (own.is_empty(), kids.len()) {
+            (true, 0) => return None,
+            (true, 1) => kids.pop()?,
+            _ => Rc::new(Node {
+                own: own.into_boxed_slice(),
+                kids: kids.into_boxed_slice(),
+                seen: Cell::new(0),
+            }),
+        };
+        self.kids.push(Rc::clone(&node));
+        Some(node)
+    }
+
+    /// Whether no entity `n` reaches is in the set.
+    fn none_of(&self, n: &Rc<Node>) -> bool {
+        if self.set.is_empty() {
+            return true;
+        }
+        // Each node once: a DAG's paths may be many more than its nodes.
+        let check = CHECKS.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        });
+        n.seen.set(check);
+        let mut todo: Vec<&Node> = vec![n];
+        while let Some(n) = todo.pop() {
+            if n.own.iter().any(|d| self.set.contains(d)) {
+                return false;
+            }
+            for k in &n.kids {
+                if k.seen.get() != check {
+                    k.seen.set(check);
+                    todo.push(k);
+                }
+            }
+        }
+        true
     }
 }
 
-/// The entities a pure abort's computation checked in each in-progress
-/// set: `tag << 32 | index`, sorted, without repeats; `None` when empty.
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
-pub(crate) struct Filter(Option<Box<[u64]>>);
-
-impl Filter {
-    fn entries(&self) -> impl Iterator<Item = (u64, DeclId)> + '_ {
-        self.0.iter().flat_map(|f| f.iter()).map(|&x| {
-            let index = u32::try_from(x & u64::from(u32::MAX)).unwrap_or(u32::MAX);
-            (x >> 32, DeclId::new(index))
-        })
-    }
+/// One aborted computation's part of a filter in one set: the entities it
+/// checked itself, and the nodes of the aborted computations inside it,
+/// computed or served. The filter holds every entity a node reaches.
+#[derive(Debug)]
+pub(crate) struct Node {
+    own: Box<[DeclId]>,
+    kids: Box<[Rc<Node>]>,
+    /// The last check that visited it.
+    seen: Cell<u64>,
 }
 
-/// Where a computation's logging began in each of the four sets.
+/// The entities a pure abort's computation checked, in each of the four
+/// sets (keys, content, listed, existing): a node, or none.
+#[derive(Clone, Default, Debug)]
+pub(crate) struct Filter([Option<Rc<Node>>; 4]);
+
+/// Where a computation's logging began in each of the four sets: its log
+/// and its nodes.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Mark([usize; 4]);
+pub(crate) struct Mark([(usize, usize); 4]);
 
 impl Walk<'_> {
     fn pure_sets(&self) -> [&InProgress; 4] {
@@ -147,51 +226,31 @@ impl Walk<'_> {
         debug_assert!(self.owned_state_idle(), "a memoised computation inside `owned`");
         debug_assert!(!crate::local::numbering_mode(self), "a memoised computation numbering");
         self.pure_open += 1;
-        let [k, c, l, e] = self.pure_sets().map(|s| s.log.len());
-        Mark([k, c, l, e])
+        Mark(self.pure_sets().map(|s| (s.log.len(), s.kids.len())))
     }
 
     /// The computation started at `m` ends; `clean` if it met no abort.
     /// Its filter: empty if clean (what it logged is dropped), otherwise
-    /// what it logged, which stays logged for the computation around it.
+    /// a node of what it logged in each set, which is logged for the
+    /// computation around it.
     pub(crate) fn pure_end(&mut self, m: Mark, clean: bool) -> Filter {
         self.pure_open -= 1;
-        let mut out = Vec::new();
-        for ((tag, s), at) in (0u64..).zip(self.pure_sets_mut()).zip(m.0) {
-            debug_assert!(s.log.len() >= at, "a log shorter than its mark");
-            let at = at.min(s.log.len());
-            if clean {
-                s.log.truncate(at);
-                continue;
-            }
-            let mut seg = s.log.split_off(at);
-            seg.sort_unstable_by_key(|d| d.index());
-            seg.dedup();
-            out.extend(seg.iter().map(|d| tag << 32 | u64::from(d.index())));
-            s.log.extend(seg);
+        let mut out: [Option<Rc<Node>>; 4] = Default::default();
+        for ((s, at), o) in self.pure_sets_mut().into_iter().zip(m.0).zip(&mut out) {
+            *o = s.end(at, clean);
         }
         if self.pure_open == 0 {
             for s in self.pure_sets_mut() {
                 s.clear_log();
             }
         }
-        Filter((!out.is_empty()).then(|| out.into_boxed_slice()))
+        Filter(out)
     }
 
     /// An abort entry with filter `f` may be served here: none of the
     /// entities its computation checked is in progress.
     pub(crate) fn pure_serves(&self, f: &Filter) -> bool {
-        let sets = self.pure_sets();
-        f.entries().all(|(tag, d)| {
-            let s = match tag {
-                KEYS => sets[0],
-                CONTENT => sets[1],
-                LISTED => sets[2],
-                EXISTING => sets[3],
-                _ => return false,
-            };
-            !s.set.contains(&d)
-        })
+        self.pure_sets().iter().zip(&f.0).all(|(s, n)| n.as_ref().is_none_or(|n| s.none_of(n)))
     }
 
     /// An abort entry with filter `f` is served: the computations open
@@ -200,10 +259,9 @@ impl Walk<'_> {
         if self.pure_open == 0 {
             return;
         }
-        let mut sets = self.pure_sets_mut();
-        for (tag, d) in f.entries() {
-            if let Some(s) = usize::try_from(tag).ok().and_then(|t| sets.get_mut(t)) {
-                s.log.push(d);
+        for (s, n) in self.pure_sets_mut().into_iter().zip(&f.0) {
+            if let Some(n) = n {
+                s.kids.push(Rc::clone(n));
             }
         }
     }
