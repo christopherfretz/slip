@@ -1760,15 +1760,18 @@ mod tests {
 
     /// The reading of every namespace opening of `src`, in source order (by name).
     fn readings(tag: &str, src: &str, args: &[&str]) -> Vec<(String, WrittenInline)> {
-        readings_with(tag, src, args, true)
+        readings_with(tag, src, args, true, false)
     }
 
-    /// [`readings`], with or without Kiln's preprocessing record.
+    /// [`readings`], with or without Kiln's preprocessing record, and with the
+    /// unit's macro names or (`no_names`) an empty set of them, as if Kiln's record
+    /// had missed every definition: the other conditions then decide alone.
     fn readings_with(
         tag: &str,
         src: &str,
         args: &[&str],
         pp_record: bool,
+        no_names: bool,
     ) -> Vec<(String, WrittenInline)> {
         let exe = std::env::current_exe().unwrap();
         let tree = Tree::new(exe.parent().unwrap(), tag, &[("main.cpp", src.as_bytes())]).unwrap();
@@ -1779,7 +1782,11 @@ mod tests {
         let (_, r) = tree
             .parse(&obs, &o, |unit| {
                 let ast = unit.ast();
-                let macros = MacroNames::of(unit);
+                let macros = if no_names {
+                    MacroNames(Some(std::collections::BTreeSet::new()))
+                } else {
+                    MacroNames::of(unit)
+                };
                 let mut out = Vec::new();
                 let mut stack = vec![ast.tu];
                 while let Some(x) = stack.pop() {
@@ -1924,7 +1931,55 @@ mod tests {
     #[test]
     fn fr8_no_record_reads_unclear() {
         use WrittenInline::Unclear;
-        let got = readings_with("fr8-no-record", "namespace p {}\n", &[], false);
+        let got = readings_with("fr8-no-record", "namespace p {}\n", &[], false, false);
         assert_eq!(got, vec![("p".to_owned(), Unclear)]);
+    }
+
+    /// Fix round 8: with the macro check, a macro in the run is `Unclear` before
+    /// the words, form and run conditions are read. Those stay as defense in depth
+    /// behind it (a definition Kiln's record missed): with no macro names known,
+    /// each still answers `Unclear` alone on its row.
+    #[test]
+    fn fr8_each_condition_alone_without_the_macro_check() {
+        use WrittenInline::{Inline, Plain, Unclear};
+        let cases: &[Case<'_>] = &[
+            // (words) a macro spelling a component.
+            (
+                "component-macro",
+                "#define A a\nnamespace A::p {}\n",
+                &[],
+                &[("a", Plain), ("p", Unclear)],
+            ),
+            // (form) `inline` before the first component, from a keyword macro.
+            (
+                "keyword-macro-form",
+                "inline namespace p {}\n#define inline\nnamespace inline p {}\n",
+                &[],
+                &[("p", Inline), ("p", Unclear)],
+            ),
+            // (the run) a name later in a macro body: the `inline` before `IP` is
+            // the inner `q`'s, and `p`'s opening is written plain. Read from where
+            // `IP` expands, `p` would be `namespace q::inline`, `Inline`, and agree
+            // with its flag.
+            (
+                "name-later-in-macro-body",
+                "namespace q { inline namespace q { inline namespace p {} } }\n#define IP q::p\nnamespace q::inline IP {}\n",
+                &[],
+                &[
+                    ("q", Plain),
+                    ("q", Inline),
+                    ("p", Inline),
+                    ("q", Plain),
+                    ("q", Inline),
+                    ("p", Unclear),
+                ],
+            ),
+        ];
+        for (tag, src, args, want) in cases {
+            let got = readings_with(&format!("fr8-alone-{tag}"), src, args, true, true);
+            let want: Vec<(String, WrittenInline)> =
+                want.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect();
+            assert_eq!(got, want, "{tag}");
+        }
     }
 }
