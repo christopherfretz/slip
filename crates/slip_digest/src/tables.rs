@@ -4857,7 +4857,7 @@ pub(crate) mod oper_lookups {
 
     pub(crate) const ROWS: &[(&str, Decision)] = &[
         ("by_expr", Decision::In),
-        ("by_stmt", Decision::Unsupported),
+        ("by_stmt", Decision::In),
         ("sets", Decision::Out),
         ("cands", Decision::Out),
         ("index", Decision::Out),

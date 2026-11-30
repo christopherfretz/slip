@@ -2648,6 +2648,15 @@ retires interims closed at the pin while keeping `scheme = 3`:
      (`O<int>::S<long>`) whose enclosing-member friend class template carries
      a matching `requires`-clause or type-constraint spuriously fails head
      comparison (4 valid-C++20 `equal/_/wp126-*` pairs marked `# pending`).
+  4. *Kiln WP-3706 (`OperLookups::by_stmt` on dependent `CXXForRangeStmt`):*
+     Slip reads `OperLookups::by_stmt` into `CXXForRangeStmt`'s digest stream
+     as `ref*sorted?` (closing the wrong-equal on definition-context operator
+     changes: `differ/OperLookups/by_stmt`). When instantiated with an iterator
+     whose namespace provides an ADL template `operator!=` alongside a
+     definition-context `operator!=`, Kiln currently selects the
+     definition-context overload (matching GCC 14) whereas clang 19 selects the
+     ADL template (conservative in Slip: safe false-differ direction; reported
+     to `kiln-helper`).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

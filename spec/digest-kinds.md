@@ -5575,7 +5575,7 @@ and `DeclRefExtra` `found_decl`, which is `out`.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above; payload after `opt` is an `(S)` candidate under `Relax`, `digest.md` §8.1) |
-| `by_stmt` | entity | unsupported | - | definition-context operator set of a dependent range-for statement (`CXXForRangeStmt`, `RangeNe`/`RangeInc`/`RangeDeref`, Kiln WP-3706): read by the range-for follow-up after WP-191 FR4 |
+| `by_stmt` | entity | in | ref*sorted? | by statement (`CXXForRangeStmt`): the `decl` of each definition-context operator candidate (`!=`, `==`, `++`, `*`, Kiln WP-3706), absent when non-dependent |
 | `sets` | bookkeeping | out | - | interning: equal sets are stored once |
 | `cands` | bookkeeping | out | - | interning |
 | `index` | bookkeeping | out | - | interning; not stored (`snap(skip)`) |

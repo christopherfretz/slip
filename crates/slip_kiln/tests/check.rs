@@ -234,9 +234,14 @@ fn s6_unknown_flag_refused() {
         ),
         // Tables, checks and dumps Kiln added for a tooling client
         // (fix round 1 of WP-163; `-fkiln-static-init-facts`, WP-173 /
-        // Kiln WP-3650): refused at the old pin, accepted now.
+        // Kiln WP-3650; `-fkiln-clause-extents`, `-fkiln-dump-stmt-extents`,
+        // `-fkiln-pp-record=structure`, Kiln pin fba458ceb / WP-3702, WP-3703,
+        // WP-3729): refused at the old pin, accepted now.
         (&["clang++", "-fkiln-written-ref-keys", "a.cpp"][..], "-fkiln-written-ref-keys"),
         (&["clang++", "-fkiln-static-init-facts", "a.cpp"][..], "-fkiln-static-init-facts"),
+        (&["clang++", "-fkiln-clause-extents", "a.cpp"][..], "-fkiln-clause-extents"),
+        (&["clang++", "-fkiln-dump-stmt-extents", "a.cpp"][..], "-fkiln-dump-stmt-extents"),
+        (&["clang++", "-fkiln-pp-record=structure", "a.cpp"][..], "-fkiln-pp-record=structure"),
         (&["clang++", "-fkiln-fn-names", "a.cpp"][..], "-fkiln-fn-names"),
         (&["clang++", "-fkiln-builtin-literals", "a.cpp"][..], "-fkiln-builtin-literals"),
         (&["clang++", "-fkiln-verify-subst-failed", "a.cpp"][..], "-fkiln-verify-subst-failed"),
@@ -450,4 +455,28 @@ fn s6_2_unmodelled_flag_in_relative_rsp_is_refused() {
     let shard = parse_observer(&obs, Phase::Map, 0).expect("parse_observer");
     assert_eq!(shard.outcome.status, Status::Rejected, "{:?}", shard.outcome);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PR #61 FR1 (SF-4, kills X6 and sibling refusal rows): `-fkiln-clause-extents`,
+// `-fkiln-dump-stmt-extents`, and `-fkiln-pp-record=structure` are refused by
+// both `KilnCheck` and `parse_observer`, while `-fkiln-pp-record=full` is accepted.
+#[test]
+fn s6_2_kiln_fba458ceb_unmodelled_flags_refused_by_check_and_parse() {
+    for flag in ["-fkiln-clause-extents", "-fkiln-dump-stmt-extents", "-fkiln-pp-record=structure"]
+    {
+        let argv = ["clang++", flag, "a.cpp"];
+        assert_eq!(
+            KilnCheck.check(&command(&argv), b"/work/main"),
+            Err(Rejection::UnsupportedFlag(flag.into())),
+            "{argv:?}"
+        );
+        let shard = parse_in_fixture(&argv);
+        assert_eq!(shard.outcome.status, Status::Rejected, "{argv:?}: {:?}", shard.outcome);
+        assert!(
+            shard.outcome.message.contains(flag),
+            "{argv:?}: expected flag in message, got {:?}",
+            shard.outcome.message
+        );
+    }
+    assert_eq!(check(&["clang++", "-fkiln-pp-record=full", "a.cpp"]), Ok(Language::Cxx));
 }

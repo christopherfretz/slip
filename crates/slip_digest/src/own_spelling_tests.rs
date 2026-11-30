@@ -1285,3 +1285,52 @@ fn wp211_q4_72_cell_matrix() {
         ]
     );
 }
+
+/// PR #61 FR1 (N-4): `DependentCoawaitExpr` takes `P::Full` in `expr_profile`,
+/// so `own_spelling::node` must not emit a duplicate `Fact::Oper` for it when
+/// a non-member `operator co_await` is in scope (direct non-reach kill for the
+/// `matches!(k, UnaryOperator | BinaryOperator | CompoundAssignOperator | CXXFoldExpr)`
+/// guard).
+#[test]
+fn dependent_coawait_oper_lookups_not_duplicated_in_own_spelling() {
+    let src = "\
+        namespace std {\n\
+        template <class = void> struct coroutine_handle { static coroutine_handle from_address(void *); void *address() const; };\n\
+        template <class R, class...> struct coroutine_traits { struct promise_type {\n\
+          struct Await { bool await_ready() noexcept; void await_suspend(coroutine_handle<>) noexcept; void await_resume() noexcept; };\n\
+          R get_return_object(); Await initial_suspend() noexcept; Await final_suspend() noexcept; void return_void(); void unhandled_exception();\n\
+        }; };\n\
+        }\n\
+        struct Task {};\n\
+        struct Aw { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; void await_resume() noexcept; };\n\
+        struct Tag {};\n\
+        Aw operator co_await(Tag);\n\
+        template <class T> Task g(T t) { co_await t; }\n";
+    crate::decl_func::tests::with_walk(src, |w| {
+        let mut saw_coawait_with_oper = 0usize;
+        for i in 1..=w.ast.exprs.len() {
+            let Some(e) = u32::try_from(i).ok().and_then(ExprId::try_new) else { continue };
+            let k = w.ast.exprs.get(e).kind();
+            if k == slip_kiln::kiln::ast::expr::ExprKind::DependentCoawaitExpr
+                && w.ast.templates.oper_lookups.of(e).is_some()
+            {
+                saw_coawait_with_oper += 1;
+            }
+            RAISED.with(|r| r.borrow_mut().clear());
+            w.in_key += 1;
+            crate::expr_dep::profile_expr(w, &mut Stream::new(), e);
+            w.in_key -= 1;
+            let mut raised: Vec<ExprId> = RAISED
+                .with(|r| r.borrow().iter().filter(|(_, n)| *n == 1).map(|(e, _)| *e).collect());
+            DIRECT.with(|d| d.borrow_mut().clear());
+            let saved = w.take_unit();
+            super::expr(w, &mut Stream::new(), e, super::Ctx::Known(false));
+            w.unit = saved;
+            let mut read: Vec<ExprId> = DIRECT.with(|d| d.borrow().clone());
+            raised.sort_unstable();
+            read.sort_unstable();
+            assert_eq!(raised, read, "{e:?} ({k:?}): profile and own_spelling disagreed");
+        }
+        assert!(saw_coawait_with_oper > 0, "expected DependentCoawaitExpr with oper_lookups entry");
+    });
+}

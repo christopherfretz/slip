@@ -27,8 +27,6 @@
 # FriendForm/specs, FriendDeclSpecBits/0: function-friend decl-specifiers
 # follow from the target declaration (Kiln WP-3732); no valid pair changes
 # the form's copy alone.
-# OperLookups/by_stmt: unsupported for range-for follow-up after WP-191 FR4
-# (Kiln WP-3706).
 # TemplateTables/spec_written_args: unsupported for WP-156 / written-spelling
 # packages (Kiln WP-3766); not read here.
 AddrSpace/0
@@ -90,7 +88,6 @@ NonOdrUse/Discarded
 OffsetofNode/Field
 OffsetofNode/Index
 OffsetofNode/Index.position
-OperLookups/by_stmt
 ParamData/flags-static-array
 PtrBase/Absolute
 PtrBase/LabelDiff
