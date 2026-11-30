@@ -1,0 +1,3 @@
+differs: produced-space-member-stays acme::(anonymous namespace) is moved and in acme's produced scope, so enumerate lists none of its members; hand-written existing.txt lists staying acme::(anonymous namespace)::helper() in main.cpp
+-extra-local acme::(anonymous namespace)::helper() @ main.cpp
+-local acme::(anonymous namespace)::helper()

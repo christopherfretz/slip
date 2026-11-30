@@ -1,6 +1,0 @@
-indeterminate <order>
-indeterminate UQ
-indeterminate X
-indeterminate X<_Atomic(int)>
-indeterminate X<_Atomic(int)>::a
-indeterminate m

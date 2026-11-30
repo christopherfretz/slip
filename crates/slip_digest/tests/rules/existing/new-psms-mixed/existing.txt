@@ -1,0 +1,3 @@
+acme::y()
+acme::s() @ main.cpp
+acme::(anonymous namespace)::h() @ main.cpp
