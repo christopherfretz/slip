@@ -2179,8 +2179,10 @@ fn wp172_followup_silent_amendments_f3_f4_f5() {
     let acme = key(KeyKind::Namespace, Parent::Root, ident("acme"), None);
     let newlib = key(KeyKind::Namespace, Parent::Unit(acme.id()), ident("newlib"), None);
     let inner = key(KeyKind::Namespace, Parent::Unit(newlib.id()), ident("inner"), None);
+    let deep = key(KeyKind::Namespace, Parent::Unit(inner.id()), ident("deep"), None);
     let q = key(KeyKind::Function, Parent::Unit(newlib.id()), ident("q"), Some(Digest([1; 32])));
     let z = key(KeyKind::Function, Parent::Unit(inner.id()), ident("z"), Some(Digest([2; 32])));
+    let d = key(KeyKind::Function, Parent::Unit(deep.id()), ident("d"), Some(Digest([7; 32])));
     let cls = key(KeyKind::Class, Parent::Unit(newlib.id()), ident("C"), None);
     let method = key(KeyKind::Function, Parent::Unit(cls.id()), ident("m"), Some(Digest([3; 32])));
     let nested_cls = key(KeyKind::Class, Parent::Unit(cls.id()), ident("Inner"), None);
@@ -2195,8 +2197,10 @@ fn wp172_followup_silent_amendments_f3_f4_f5() {
         rec(&acme, "acme"),
         rec(&newlib, "acme::newlib"),
         rec(&inner, "acme::newlib::inner"),
+        rec(&deep, "acme::newlib::inner::deep"),
         rec(&q, "acme::newlib::q()"),
         rec(&z, "acme::newlib::inner::z()"),
+        rec(&d, "acme::newlib::inner::deep::d()"),
         rec(&cls, "acme::newlib::C"),
         rec(&method, "acme::newlib::C::m()"),
         rec(&nested_cls, "acme::newlib::C::Inner"),
@@ -2224,14 +2228,26 @@ fn wp172_followup_silent_amendments_f3_f4_f5() {
     assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
     assert!(e.detail.contains("acme::newlib"), "{e}");
 
-    // F4: `unlisted` of nested namespace under hand-written whole `existing` (or same ns).
     let e = err(
-        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner",
+        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner::deep::d()",
         &recs,
         &[],
     );
     assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
     assert!(e.detail.contains("acme::newlib"), "{e}");
+
+    // F4: `unlisted` of nested namespace under hand-written whole `existing` (depths 1, 2, or same ns).
+    for ns_name in ["acme::newlib::inner", "acme::newlib::inner::deep"] {
+        let e = err(
+            &format!(
+                "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted {ns_name}"
+            ),
+            &recs,
+            &[],
+        );
+        assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+        assert!(e.detail.contains("acme::newlib"), "{e}");
+    }
 
     let e = err(
         "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib",
@@ -2258,13 +2274,17 @@ fn wp172_followup_silent_amendments_f3_f4_f5() {
     assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
     assert!(e.detail.contains("members"), "{e}");
 
-    let e = err(
-        "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nmembers acme::newlib::inner",
-        &recs,
-        &[],
-    );
-    assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
-    assert!(e.detail.contains("members"), "{e}");
+    for ns_name in ["acme::newlib::inner", "acme::newlib::inner::deep"] {
+        let e = err(
+            &format!(
+                "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nmembers {ns_name}"
+            ),
+            &recs,
+            &[],
+        );
+        assert_eq!((e.line, e.kind), (4, ErrorKind::Refused));
+        assert!(e.detail.contains("members"), "{e}");
+    }
 
     // F5: class member, nested class member, enum enumerator, global-scope, extern "C".
     for (name, want) in [

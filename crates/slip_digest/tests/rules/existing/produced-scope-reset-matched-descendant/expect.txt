@@ -1,0 +1,7 @@
+# WP-172 Stage 2 follow-ups round 3 (SF1c): `acme` is produced (`acme => modern`),
+# while `acme::sub` is a matched descendant (`legacy2 => acme::sub`), resetting
+# the produced scope so `acme::sub::y()` and born-new `acme::sub::deep` are
+# enumerated normally (both stay under `acme`, giving rule 2 `direct 2`).
+use 1 via 1 direct 0
+use 2 via 1 direct 2
+use 3 via 1 direct 0

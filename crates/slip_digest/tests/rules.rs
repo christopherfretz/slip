@@ -5651,7 +5651,13 @@ fn wp172_item9_enumerate_existing_fixtures() {
                 // Round 2, S1: each fixture is tied to its one code.
                 match &parsed {
                     EnumerateExpect::Differs { code, .. } => {
-                        let sp = Item9Spaces::new(&pre_lists, &pre_recs, &t.table);
+                        let sp = Item9Spaces::new(
+                            &pre_lists,
+                            &pre_recs,
+                            &plain,
+                            &t.table,
+                            hand_ex.is_empty() && hand_loc.is_empty(),
+                        );
                         item9_check_code(&rel, code, &cov, &sp)?;
                     }
                     EnumerateExpect::Same => {
@@ -5792,12 +5798,16 @@ fn parse_enumerate_txt(text: &str) -> Result<EnumerateExpect, String> {
     if rest.is_empty() {
         return Err("enumerate.txt `differs:` is missing a reason code".into());
     }
-    let code = rest.split_whitespace().next().unwrap_or("");
+    let mut parts = rest.split_whitespace();
+    let code = parts.next().unwrap_or("");
     if !ITEM9_ALLOWED_DIFFERS_CODES.contains(&code) {
         return Err(format!(
             "enumerate.txt uses disallowed reason code `{code}` (allowed: {})",
             ITEM9_ALLOWED_DIFFERS_CODES.join(", ")
         ));
+    }
+    if parts.next().is_none() {
+        return Err(format!("enumerate.txt `differs: {code}` is missing a reason description"));
     }
     let diffs: Vec<String> = non_empty[1..].iter().map(|s| (*s).to_owned()).collect();
     if diffs.is_empty() {
@@ -5878,6 +5888,10 @@ fn wp172_item9_enumerate_txt_validation() {
     let err = parse_enumerate_txt("   \n# only comments\n").unwrap_err();
     assert!(err.contains("empty"), "{err}");
 
+    // 2b. Reason code without free-text description.
+    let err = parse_enumerate_txt("differs: unlisted\n+wide acme::x()\n").unwrap_err();
+    assert!(err.contains("missing a reason description"), "{err}");
+
     // 3. `same` with trailing junk on same line or extra lines below.
     let err = parse_enumerate_txt("same extra-junk\n").unwrap_err();
     assert!(err.contains("first line"), "{err}");
@@ -5944,13 +5958,23 @@ fn item9_table_code(rel: &str) -> Option<&'static str> {
     ITEM9_FIXTURE_CODES.iter().find(|(f, _)| *f == name).map(|(_, c)| *c)
 }
 
-/// What the per-code checks need of the enumeration's spaces: each space's
-/// key (from the lists, and namespace records of the pre-image), `m(n)` and
-/// `matched(n)` as `slip_reduce::existing` computes them, and the produced
-/// keys of the table (`docs/wp/WP-172.md` item 7).
+/// What the per-code checks need of the enumeration's spaces and pre/post
+/// records: each space's key (from the lists and pre-image records), all known
+/// pre/post keys for mapping through `table`, pre/post unit presence and moved
+/// targets, pre-image candidates, `m(n)` and `matched(n)` as
+/// `slip_reduce::existing` computes them, and the produced keys of the table
+/// (`docs/wp/WP-172.md` item 7; WP-172 Stage 2 follow-ups round 3, SF1).
 struct Item9Spaces {
-    keys: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
+    pre_spaces: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
+    all_keys: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
+    pre_keys: std::collections::HashSet<slip_model::Digest>,
+    post_keys: std::collections::HashSet<slip_model::Digest>,
+    post_moved_from: std::collections::HashSet<slip_model::Digest>,
+    pre_candidates: std::collections::HashMap<slip_model::Digest, slip_model::Digest>,
+    space_candidates: std::collections::HashMap<slip_model::Digest, Vec<slip_model::Digest>>,
+    pre_list_files: std::collections::HashSet<Vec<u8>>,
     produced: std::collections::HashSet<slip_model::Digest>,
+    hand_empty: bool,
     table: RuleTable,
 }
 
@@ -5958,18 +5982,48 @@ impl Item9Spaces {
     fn new(
         lists: &[slip_model::owned_lists::OwnedList],
         pre_recs: &[Record],
+        plain_recs: &[Record],
         table: &RuleTable,
+        hand_empty: bool,
     ) -> Item9Spaces {
         use slip_model::keys::{Key, KeyKind};
-        let mut keys = std::collections::HashMap::new();
+        let mut pre_spaces = std::collections::HashMap::new();
+        let mut all_keys = std::collections::HashMap::new();
+        let mut pre_keys = std::collections::HashSet::new();
+        let mut post_keys = std::collections::HashSet::new();
+        let mut pre_candidates = std::collections::HashMap::new();
+        let mut space_candidates: std::collections::HashMap<
+            slip_model::Digest,
+            Vec<slip_model::Digest>,
+        > = std::collections::HashMap::new();
+        let mut pre_list_files = std::collections::HashSet::new();
+
         for r in pre_recs {
-            if let Some(k) = r.key.as_ref().filter(|k| k.kind == KeyKind::Namespace) {
-                keys.insert(r.id, k.clone());
+            pre_keys.insert(r.id);
+            if let Some(k) = r.key.as_ref() {
+                all_keys.insert(r.id, k.clone());
+                if k.kind == KeyKind::Namespace {
+                    pre_spaces.insert(r.id, k.clone());
+                }
+            }
+        }
+        for r in plain_recs {
+            post_keys.insert(r.id);
+            if let Some(k) = r.key.as_ref() {
+                all_keys.entry(r.id).or_insert_with(|| k.clone());
             }
         }
         for list in lists {
+            pre_list_files.insert(list.file.clone());
             for sp in &list.spaces {
-                keys.insert(sp.space.id(), sp.space.clone());
+                let sid = sp.space.id();
+                pre_spaces.insert(sid, sp.space.clone());
+                all_keys.insert(sid, sp.space.clone());
+                for e in sp.wide.iter().chain(sp.local.iter()) {
+                    if pre_candidates.insert(e.key, sid).is_none() {
+                        space_candidates.entry(sid).or_default().push(e.key);
+                    }
+                }
             }
         }
         let produced = table
@@ -5980,19 +6034,50 @@ impl Item9Spaces {
                     .id()
             })
             .collect();
-        Item9Spaces { keys, produced, table: table.clone() }
+        let mut sp = Item9Spaces {
+            pre_spaces,
+            all_keys,
+            pre_keys,
+            post_keys,
+            post_moved_from: std::collections::HashSet::new(),
+            pre_candidates,
+            space_candidates,
+            pre_list_files,
+            produced,
+            hand_empty,
+            table: table.clone(),
+        };
+        let mut moved_from = std::collections::HashSet::new();
+        for r in plain_recs {
+            if let Some((mapped_id, _)) = sp.map_key(r.id)
+                && mapped_id != r.id
+            {
+                moved_from.insert(mapped_id);
+            }
+        }
+        sp.post_moved_from = moved_from;
+        sp
     }
 
-    /// `(id of m(n), matched(n))`, or `None` for a space no key is known of.
-    fn mapped(&self, sid: slip_model::Digest) -> Option<(slip_model::Digest, bool)> {
+    /// Maps any known key (pre or post) through `table`, returning
+    /// `(id of m(k), matched(k))`.
+    fn map_key(&self, id: slip_model::Digest) -> Option<(slip_model::Digest, bool)> {
         use slip_model::keys::{Key, Parent};
-        let key = self.keys.get(&sid)?;
+        let key = self.all_keys.get(&id)?;
         let parent = match key.parent {
-            Parent::Unit(p) => Parent::Unit(self.mapped(p)?.0),
+            Parent::Unit(p) => Parent::Unit(self.map_key(p)?.0),
             other => other,
         };
         let (k, rule) = self.table.map_traced(Key { parent, ..key.clone() });
         Some((k.id(), rule.is_some()))
+    }
+
+    /// `(id of m(n), matched(n))`, or `None` for a space no pre-image key is known of.
+    fn mapped(&self, sid: slip_model::Digest) -> Option<(slip_model::Digest, bool)> {
+        if !self.pre_spaces.contains_key(&sid) {
+            return None;
+        }
+        self.map_key(sid)
     }
 
     /// `moved(n)`: the id of `m(n)` is not `n`'s.
@@ -6012,24 +6097,36 @@ impl Item9Spaces {
         if matched {
             return Some(false);
         }
-        match self.keys.get(&sid)?.parent {
+        match self.pre_spaces.get(&sid)?.parent {
             Parent::Unit(p) => self.produced_scope(p),
             _ => Some(false),
         }
     }
+
+    /// Whether pre-image entity `key` actually stays at its unmapped key in
+    /// the post-image (present in post-image `plain_recs` and not mapped from
+    /// a distinct moved post-image entity; SF1(b)).
+    fn member_stays(&self, key: slip_model::Digest) -> bool {
+        self.post_keys.contains(&key) && !self.post_moved_from.contains(&key)
+    }
 }
 
-/// The per-code semantic check of item 9 (WP-172 Stage 2 follow-ups round
-/// 2, S1): does `code` describe these coverage differences? A code with no
-/// check that can be made from the lists (`deliberately-wrong`) is tied by
-/// [`ITEM9_FIXTURE_CODES`] alone.
-#[allow(clippy::too_many_lines, reason = "one arm per reason code")]
+/// The per-code semantic check of item 9 (WP-172 Stage 2 follow-ups rounds 2
+/// and 3, S1 / SF1): does `code` describe these coverage differences? Every
+/// code has a strict, mutually exclusive structural check so each code rejects
+/// every other code's fixtures (enforced by
+/// [`wp172_item9_code_matrix_is_strictly_diagonal`]).
+#[allow(clippy::too_many_lines, reason = "one mutually exclusive arm per reason code")]
 fn item9_code_semantics(
     code: &str,
     diffs: &[CoverageDiff],
     sp: &Item9Spaces,
 ) -> Result<(), String> {
-    use slip_model::keys::KeyKind;
+    use slip_model::keys::{KeyKind, Name};
+    if diffs.is_empty() {
+        return Err(format!("`{code}` needs at least one coverage difference"));
+    }
+    let has_ns_rule = sp.table.rules().iter().any(|r| r.kind == KeyKind::Namespace);
     let kind = |d: &CoverageDiff| d.text.split_whitespace().next().unwrap_or("").to_owned();
     let all = |what: &str, ok: &dyn Fn(&CoverageDiff) -> Result<(), String>| {
         for d in diffs {
@@ -6038,10 +6135,10 @@ fn item9_code_semantics(
         Ok(())
     };
     let space = |d: &CoverageDiff| d.space.ok_or_else(|| "has no known space".to_owned());
-    let unmoved = |d: &CoverageDiff| -> Result<(), String> {
+    let unmoved = |d: &CoverageDiff| -> Result<slip_model::Digest, String> {
         let n = space(d)?;
         match sp.moved(n) {
-            Some(false) => Ok(()),
+            Some(false) => Ok(n),
             Some(true) => Err("is in a space n with m(n) != n".to_owned()),
             None => Err("is in a space of unknown key".to_owned()),
         }
@@ -6056,18 +6153,57 @@ fn item9_code_semantics(
             Err("is not an entry outside the candidates".to_owned())
         }
     };
+    let post_mapped_src =
+        |d: &CoverageDiff| -> Result<(slip_model::Digest, slip_model::Digest), String> {
+            if sp.pre_keys.contains(&d.key) {
+                return Err("exists in the pre-image (not a `post` key)".to_owned());
+            }
+            if !sp.post_keys.contains(&d.key) {
+                return Err("does not exist in the post-image".to_owned());
+            }
+            let Some((pre_id, _)) = sp.map_key(d.key) else {
+                return Err("cannot be mapped through the rule table".to_owned());
+            };
+            if pre_id == d.key {
+                return Err("does not map to a distinct pre-image key".to_owned());
+            }
+            let Some(&src_sp) = sp.pre_candidates.get(&pre_id) else {
+                return Err("does not map to a pre-image owned candidate".to_owned());
+            };
+            Ok((pre_id, src_sp))
+        };
     match code {
-        "unlisted" => all("every entry generated, none by hand", &|d| {
-            if d.text.starts_with('+') { Ok(()) } else { Err("is a hand entry".to_owned()) }
-        }),
-        "hand-lists-unmoved-space" => {
-            all("every entry a hand-only one in a space no rule moves (m(n) = n)", &|d| {
-                hand_only(d)?;
-                unmoved(d)
+        "unlisted" => {
+            if !sp.hand_empty {
+                return Err(format!(
+                    "`{code}` needs no hand `existing.txt` entries (partial omission is `deliberately-wrong`)"
+                ));
+            }
+            all("every entry generated, none by hand", &|d| {
+                if d.text.starts_with('+') { Ok(()) } else { Err("is a hand entry".to_owned()) }
             })
         }
+        "hand-lists-unmoved-space" => {
+            if !has_ns_rule {
+                return Err(format!("`{code}` needs at least one namespace rule"));
+            }
+            all(
+                "every entry a hand-only one in an unmoved rule-source space (m(n) = n, in produced scope)",
+                &|d| {
+                    hand_only(d)?;
+                    let n = unmoved(d)?;
+                    if sp.produced_scope(n) != Some(true) {
+                        return Err(
+                            "is in an unrelated unmoved space (not in any produced scope; `dummy-entry`)"
+                                .to_owned(),
+                        );
+                    }
+                    Ok(())
+                },
+            )
+        }
         "produced-space-member-stays" => all(
-            "every entry a hand-only member of a moved space in a produced space's scope",
+            "every entry a staying hand-only member of a moved space in a produced space's scope",
             &|d| {
                 if !matches!(kind(d).as_str(), "-wide" | "-local") {
                     return Err("is not a hand-only member entry".to_owned());
@@ -6079,38 +6215,136 @@ fn item9_code_semantics(
                 if sp.produced_scope(n) != Some(true) {
                     return Err("is in a space no rule produces (nor one above it)".to_owned());
                 }
+                if !sp.member_stays(d.key) {
+                    return Err("does not stay at its pre-image key in the post-image".to_owned());
+                }
                 Ok(())
             },
         ),
-        "dummy-entry" => all("every entry a hand-only one in a space no rule moves", &|d| {
-            hand_only(d)?;
-            unmoved(d)
-        }),
-        "mock-other-observer" | "moved-listed-by-mistake" | "hand-lists-non-candidate" => {
-            all("every entry a hand entry outside the pre-image's candidates", &extra)
+        "dummy-entry" => {
+            if !has_ns_rule {
+                return Err(format!("`{code}` needs at least one namespace rule"));
+            }
+            all(
+                "every entry a hand-only one in an unrelated unmoved space (m(n) = n, outside produced scope)",
+                &|d| {
+                    hand_only(d)?;
+                    let n = unmoved(d)?;
+                    if sp.produced_scope(n) != Some(false) {
+                        return Err(
+                            "is in a rule-source space (`hand-lists-unmoved-space`)".to_owned()
+                        );
+                    }
+                    Ok(())
+                },
+            )
+        }
+        "hand-lists-non-candidate" => {
+            if !has_ns_rule {
+                return Err(format!("`{code}` needs at least one namespace rule"));
+            }
+            all(
+                "every entry a hand extra entry for a pre-image non-namespace non-candidate",
+                &|d| {
+                    extra(d)?;
+                    if !sp.pre_keys.contains(&d.key) {
+                        return Err("does not exist in the pre-image".to_owned());
+                    }
+                    if sp.pre_spaces.contains_key(&d.key) {
+                        return Err("is a namespace (`whole-namespace-empty`)".to_owned());
+                    }
+                    if sp.pre_candidates.contains_key(&d.key) {
+                        return Err("is a pre-image owned candidate".to_owned());
+                    }
+                    Ok(())
+                },
+            )
+        }
+        "moved-listed-by-mistake" => {
+            let mut listed_pre = std::collections::HashSet::new();
+            let mut checked = Vec::with_capacity(diffs.len());
+            for d in diffs {
+                if kind(d) != "-extra-key" {
+                    return Err(format!(
+                        "`{code}` needs `-extra-key` entries only; `{}` is not `-extra-key`",
+                        d.text
+                    ));
+                }
+                let (pre_id, src_sp) =
+                    post_mapped_src(d).map_err(|e| format!("`{code}`: `{}` {e}", d.text))?;
+                listed_pre.insert(pre_id);
+                checked.push((d, src_sp));
+            }
+            for (d, src_sp) in checked {
+                let has_sibling = sp
+                    .space_candidates
+                    .get(&src_sp)
+                    .is_some_and(|cs| cs.iter().any(|c| !listed_pre.contains(c)));
+                if has_sibling {
+                    return Err(format!(
+                        "`{code}` needs the whole moved space blocked; `{}` leaves uncolliding sibling candidates (`mock-other-observer`)",
+                        d.text
+                    ));
+                }
+            }
+            Ok(())
+        }
+        "mock-other-observer" => {
+            let mut listed_pre = std::collections::HashSet::new();
+            let mut checked = Vec::with_capacity(diffs.len());
+            for d in diffs {
+                extra(d).map_err(|e| format!("`{code}`: `{}` {e}", d.text))?;
+                let (pre_id, src_sp) =
+                    post_mapped_src(d).map_err(|e| format!("`{code}`: `{}` {e}", d.text))?;
+                listed_pre.insert(pre_id);
+                checked.push((d, src_sp));
+            }
+            for (d, src_sp) in checked {
+                let other_file = kind(d) == "-extra-local"
+                    && d.text
+                        .rsplit_once(" @ ")
+                        .is_some_and(|(_, f)| !sp.pre_list_files.contains(f.as_bytes()));
+                let has_sibling = sp
+                    .space_candidates
+                    .get(&src_sp)
+                    .is_some_and(|cs| cs.iter().any(|c| !listed_pre.contains(c)));
+                if !other_file && !has_sibling {
+                    return Err(format!(
+                        "`{code}` needs another observer's file or an uncolliding moved sibling; `{}` blocks its entire source space (`moved-listed-by-mistake`)",
+                        d.text
+                    ));
+                }
+            }
+            Ok(())
         }
         "no-namespace-rule" => {
-            if sp.table.rules().iter().any(|r| r.kind == KeyKind::Namespace) {
+            if has_ns_rule {
                 return Err(format!("`{code}` needs a table with no namespace rule"));
             }
             all("every entry a hand-only one", &hand_only)
         }
-        "whole-namespace-empty" => all("every entry a namespace with no candidate", &|d| {
-            if !matches!(kind(d).as_str(), "-extra-key" | "-space") {
-                return Err("is not an empty-namespace entry".to_owned());
+        "whole-namespace-empty" => {
+            if !has_ns_rule {
+                return Err(format!("`{code}` needs at least one namespace rule"));
             }
-            match sp.keys.get(&d.key) {
-                Some(k) if k.kind == KeyKind::Namespace => Ok(()),
-                _ => Err("is not a namespace".to_owned()),
-            }
-        }),
+            all("every entry a namespace with no candidate", &|d| {
+                if !matches!(kind(d).as_str(), "-extra-key" | "-space") {
+                    return Err("is not an empty-namespace entry".to_owned());
+                }
+                match sp.pre_spaces.get(&d.key) {
+                    Some(k) if k.kind == KeyKind::Namespace => Ok(()),
+                    _ => Err("is not a namespace".to_owned()),
+                }
+            })
+        }
         "whole-namespace-receives-moved" => {
             all("every entry a hand whole namespace whose mapped source space exists (W3)", &|d| {
                 if kind(d) != "-whole" {
                     return Err("is not a hand whole entry".to_owned());
                 }
-                let receives =
-                    sp.mapped(d.key).is_some_and(|(m, _)| m != d.key && sp.keys.contains_key(&m));
+                let receives = sp
+                    .mapped(d.key)
+                    .is_some_and(|(m, _)| m != d.key && sp.pre_spaces.contains_key(&m));
                 if receives { Ok(()) } else { Err("receives no moved space".to_owned()) }
             })
         }
@@ -6124,10 +6358,10 @@ fn item9_code_semantics(
             };
             let gens: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == gen_kind).collect();
             let hands: Vec<&CoverageDiff> = diffs.iter().filter(|d| kind(d) == hand_kind).collect();
-            if gens.is_empty() || gens.len() + hands.len() != diffs.len() {
+            if gens.is_empty() || hands.is_empty() || gens.len() + hands.len() != diffs.len() {
                 return Err(format!("`{code}` needs `{gen_kind}` and `{hand_kind}` entries only"));
             }
-            for h in hands {
+            for h in &hands {
                 if !gens.iter().any(|g| g.key == h.key) {
                     return Err(format!(
                         "`{code}` needs `{}` to be the wrong form of a generated entry",
@@ -6135,9 +6369,43 @@ fn item9_code_semantics(
                     ));
                 }
             }
+            for g in &gens {
+                if !hands.iter().any(|h| h.key == g.key) {
+                    return Err(format!(
+                        "`{code}` needs `{}` to have a matching wrong-form hand entry",
+                        g.text
+                    ));
+                }
+            }
             Ok(())
         }
-        "deliberately-wrong" => Ok(()),
+        "deliberately-wrong" => {
+            if sp.hand_empty {
+                return Err(format!(
+                    "`{code}` needs a non-empty hand `existing.txt` (empty hand list is `unlisted`)"
+                ));
+            }
+            let mut has_gen = false;
+            for d in diffs {
+                let k = kind(d);
+                if matches!(k.as_str(), "+wide" | "+local") {
+                    has_gen = true;
+                } else if k == "-whole"
+                    && sp.pre_spaces.get(&d.key).is_some_and(|key| key.name == Name::Anonymous)
+                {
+                    // Hand listed an unnamed namespace directly instead of its local member.
+                } else {
+                    return Err(format!(
+                        "`{code}` needs omitted generated candidate(s) (and/or direct unnamed `-whole`) from a non-empty hand list; `{}` does not match",
+                        d.text
+                    ));
+                }
+            }
+            if !has_gen {
+                return Err(format!("`{code}` needs at least one omitted generated candidate"));
+            }
+            Ok(())
+        }
         other => Err(format!("no per-code check for `{other}`")),
     }
 }
@@ -6211,13 +6479,68 @@ fn item9_fixture_coverage(dir: &Path) -> Result<(Vec<CoverageDiff>, Item9Spaces)
             &pre_recs,
             &plain,
         );
-        Ok((diffs, Item9Spaces::new(&pre_lists, &pre_recs, &t.table)))
+        let sp = Item9Spaces::new(
+            &pre_lists,
+            &pre_recs,
+            &plain,
+            &t.table,
+            hand_ex.is_empty() && hand_loc.is_empty(),
+        );
+        Ok((diffs, sp))
     })?
 }
 
-/// WP-172 Stage 2 follow-ups round 2 (S1): a `differs` fixture is tied to
-/// its code. A wrong code is refused by the table even when it would pass
-/// another code's check, and by the per-code check on its own.
+/// WP-172 Stage 2 follow-ups round 3 (SF1): permanent code-matrix test.
+/// Every `differs` fixture in [`ITEM9_FIXTURE_CODES`] must pass ONLY its own
+/// code's semantic check and be rejected by EVERY other code in
+/// [`ITEM9_ALLOWED_DIFFERS_CODES`] (strictly diagonal 33 x 14 matrix), and
+/// every allowed code must be exercised by at least one fixture.
+#[test]
+fn wp172_item9_code_matrix_is_strictly_diagonal() {
+    let dirs = common::dirs("rules");
+    let mut covered_codes = BTreeSet::new();
+    let mut violations = Vec::new();
+
+    for (f, want) in ITEM9_FIXTURE_CODES {
+        covered_codes.insert(*want);
+        let d = dirs
+            .iter()
+            .find(|d| common::rel(d) == format!("rules/existing/{f}"))
+            .unwrap_or_else(|| panic!("no fixture rules/existing/{f}"));
+        let (diffs, sp) = item9_fixture_coverage(d).unwrap();
+        if let Err(e) = item9_code_semantics(want, &diffs, &sp) {
+            violations.push(format!("{f} [{want}]: own check failed: {e}"));
+        }
+        let also_pass: Vec<&str> = ITEM9_ALLOWED_DIFFERS_CODES
+            .iter()
+            .copied()
+            .filter(|c| *c != *want)
+            .filter(|c| item9_code_semantics(c, &diffs, &sp).is_ok())
+            .collect();
+        if !also_pass.is_empty() {
+            violations.push(format!("{f} [{want}]: also passed wrong code(s) {also_pass:?}"));
+        }
+    }
+
+    for &code in ITEM9_ALLOWED_DIFFERS_CODES {
+        if !covered_codes.contains(code) {
+            violations.push(format!("allowed code `{code}` has no fixture in ITEM9_FIXTURE_CODES"));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "item-9 code matrix is not strictly diagonal ({} violation(s)):\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// WP-172 Stage 2 follow-ups rounds 2 & 3 (S1 / SF1): a `differs` fixture is
+/// tied to its code, and every semantic check rejects wrong shapes on its own
+/// (killing M-R2-1, M-R2-2, SF1(a), SF1(b), Q2a, Q2b, Q2c, and empty-diff
+/// vacuous truth).
+#[allow(clippy::too_many_lines, reason = "exercises every item-9 semantic boundary")]
 #[test]
 fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     let dir_of = |name: &str| {
@@ -6235,33 +6558,134 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     }
     assert!(ITEM9_ALLOWED_DIFFERS_CODES.contains(&"produced-space-member-stays"));
 
+    // Vacuous-truth guard: every code rejects an empty diff slice.
+    let (psms_diffs, psms_sp) = item9_fixture_coverage(&dir_of("chained-existing-left")).unwrap();
+    for &code in ITEM9_ALLOWED_DIFFERS_CODES {
+        let err = item9_code_semantics(code, &[], &psms_sp).unwrap_err();
+        assert!(err.contains("at least one coverage difference"), "{code}: {err}");
+    }
+
     // P1 (`chained-existing-left`): `acme` is moved (m(acme) = legacy) and
     // produced by `relocate acme => :: modern`; the staying `acme::y()` is
     // a produced space's member, not a member of an unmoved space.
-    let (diffs, sp) = item9_fixture_coverage(&dir_of("chained-existing-left")).unwrap();
-    assert_eq!(diffs.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["-wide acme::y()"]);
-    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap();
+    assert_eq!(psms_diffs.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(), ["-wide acme::y()"]);
+    item9_code_semantics("produced-space-member-stays", &psms_diffs, &psms_sp).unwrap();
     item9_check_code(
         "rules/existing/chained-existing-left",
         "produced-space-member-stays",
-        &diffs,
-        &sp,
+        &psms_diffs,
+        &psms_sp,
     )
     .unwrap();
-    let err = item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
+    let err = item9_code_semantics("hand-lists-unmoved-space", &psms_diffs, &psms_sp).unwrap_err();
     assert!(err.contains("m(n) != n"), "{err}");
     let err = item9_check_code(
         "rules/existing/chained-existing-left",
         "hand-lists-unmoved-space",
-        &diffs,
-        &sp,
+        &psms_diffs,
+        &psms_sp,
     )
     .unwrap_err();
     assert!(err.contains("the fixture's code is `produced-space-member-stays`"), "{err}");
-    for wrong in
-        ["dummy-entry", "unlisted", "mock-other-observer", "whole-namespace-receives-moved"]
+
+    // SF1(b) — `produced-space-member-stays` MUST reject a member that MOVED
+    // (`acme::z()` moved to `modern::z()` in `chained-existing-left`, so it
+    // does NOT stay at its pre-image key).
+    let acme_sid = psms_diffs[0].space.unwrap();
+    let y_key = psms_diffs[0].key;
+    let z_key = *psms_sp
+        .space_candidates
+        .get(&acme_sid)
+        .unwrap()
+        .iter()
+        .find(|&&k| k != y_key)
+        .expect("chained-existing-left has moving candidate acme::z()");
+    assert!(!psms_sp.member_stays(z_key), "acme::z() moved and must not count as staying");
+    let moved_z_diff =
+        CoverageDiff { text: "-wide acme::z()".to_owned(), key: z_key, space: Some(acme_sid) };
+    let err =
+        item9_code_semantics("produced-space-member-stays", &[moved_z_diff], &psms_sp).unwrap_err();
+    assert!(err.contains("does not stay"), "{err}");
+
+    // SF1(c) — kill Q2b: `produced-space-member-stays` MUST reject any diff
+    // kind other than `-wide` / `-local`, even when the key stays in a moved
+    // space inside a produced space's scope.
+    for bad_text in [
+        "+wide acme::y()",
+        "+local acme::y()",
+        "-extra-key acme::y()",
+        "-extra-local acme::y() @ main.cpp",
+        "-whole acme",
+        "-space acme",
+    ] {
+        let bad_key = if bad_text.ends_with(" acme") { acme_sid } else { y_key };
+        let bad = CoverageDiff { text: bad_text.to_owned(), key: bad_key, space: Some(acme_sid) };
+        let err =
+            item9_code_semantics("produced-space-member-stays", &[bad], &psms_sp).unwrap_err();
+        assert!(err.contains("hand-only member entry"), "{bad_text}: {err}");
+    }
+
+    // SF1(c) — kill Q2a: on a real fixture with a matched descendant beneath a
+    // produced space (`produced-scope-reset-matched-descendant`: `acme` is
+    // produced, `acme::sub` is matched by `legacy2 => acme::sub`, and
+    // `acme::sub::deep` is beneath `acme::sub`), `Item9Spaces::produced_scope`
+    // MUST reset to `false` at `acme::sub` (and stay `false` at `deep`), so
+    // `produced-space-member-stays` MUST reject staying members of both spaces.
     {
-        item9_code_semantics(wrong, &diffs, &sp).unwrap_err();
+        let (reset_diffs, reset_sp) =
+            item9_fixture_coverage(&dir_of("produced-scope-reset-matched-descendant")).unwrap();
+        assert!(reset_diffs.is_empty(), "reset fixture must be `same`: {reset_diffs:?}");
+        let find_space = |name: &str| {
+            *reset_sp
+                .pre_spaces
+                .iter()
+                .find(|(_, k)| matches!(&k.name, slip_model::keys::Name::Identifier(b) if b == name.as_bytes()))
+                .unwrap_or_else(|| panic!("missing space `{name}`"))
+                .0
+        };
+        let acme_id = find_space("acme");
+        let sub_id = find_space("sub");
+        let deep_id = find_space("deep");
+        assert_eq!(reset_sp.produced_scope(acme_id), Some(true));
+        assert_eq!(reset_sp.moved(sub_id), Some(true));
+        assert_eq!(reset_sp.produced_scope(sub_id), Some(false));
+        assert_eq!(reset_sp.moved(deep_id), Some(true));
+        assert_eq!(reset_sp.produced_scope(deep_id), Some(false));
+        for (sid, label) in [(sub_id, "acme::sub::y()"), (deep_id, "acme::sub::deep::d()")] {
+            let member_key = reset_sp.space_candidates[&sid][0];
+            assert!(reset_sp.member_stays(member_key), "{label} stays in post-image");
+            let syn =
+                CoverageDiff { text: format!("-wide {label}"), key: member_key, space: Some(sid) };
+            let err =
+                item9_code_semantics("produced-space-member-stays", &[syn], &reset_sp).unwrap_err();
+            assert!(err.contains("no rule produces"), "{label}: {err}");
+        }
+    }
+
+    // Same Q2a reset check on expanding-move fixture
+    // `out-of-line-existing-class-lexical-change` (`relocate outer => outer::inner`).
+    {
+        let (_, exp_sp) =
+            item9_fixture_coverage(&dir_of("out-of-line-existing-class-lexical-change")).unwrap();
+        let inner_id = *exp_sp
+            .pre_spaces
+            .iter()
+            .find(
+                |(_, k)| matches!(&k.name, slip_model::keys::Name::Identifier(b) if b == b"inner"),
+            )
+            .unwrap()
+            .0;
+        assert_eq!(exp_sp.moved(inner_id), Some(true));
+        assert_eq!(exp_sp.produced_scope(inner_id), Some(false));
+        let inner_member = exp_sp.space_candidates[&inner_id][0];
+        assert!(exp_sp.member_stays(inner_member));
+        let syn = CoverageDiff {
+            text: "-wide outer::inner::h()".to_owned(),
+            key: inner_member,
+            space: Some(inner_id),
+        };
+        let err = item9_code_semantics("produced-space-member-stays", &[syn], &exp_sp).unwrap_err();
+        assert!(err.contains("no rule produces"), "{err}");
     }
 
     // `r2-part-on-staying-namespace`: `acme` is produced but no rule moves it:
@@ -6271,63 +6695,44 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     let err = item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
     assert!(err.contains("m(n) = n"), "{err}");
 
-    // `probe-abort-stays-only` (`dummy-entry`): `hand-lists-unmoved-space`
-    // passes the per-code check (`other` is unmoved too), so only the table
-    // refuses it.
-    let (diffs, sp) = item9_fixture_coverage(&dir_of("probe-abort-stays-only")).unwrap();
-    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap();
-    let err = item9_check_code(
+    // Table-tie guard (kills M-R2-1): even when a `(diffs, sp)` satisfies a
+    // code's semantic check, `item9_check_code` refuses both a fixture outside
+    // `ITEM9_FIXTURE_CODES` and a fixture mapped to a different code in the table.
+    let (dummy_diffs, dummy_sp) =
+        item9_fixture_coverage(&dir_of("probe-abort-stays-only")).unwrap();
+    item9_code_semantics("dummy-entry", &dummy_diffs, &dummy_sp).unwrap();
+    item9_check_code(
         "rules/existing/probe-abort-stays-only",
-        "hand-lists-unmoved-space",
-        &diffs,
-        &sp,
+        "dummy-entry",
+        &dummy_diffs,
+        &dummy_sp,
+    )
+    .unwrap();
+    let err =
+        item9_code_semantics("hand-lists-unmoved-space", &dummy_diffs, &dummy_sp).unwrap_err();
+    assert!(err.contains("dummy-entry"), "{err}");
+    let err = item9_check_code(
+        "rules/existing/chained-existing-left",
+        "dummy-entry",
+        &dummy_diffs,
+        &dummy_sp,
     )
     .unwrap_err();
-    assert!(err.contains("the fixture's code is `dummy-entry`"), "{err}");
-    item9_check_code("rules/existing/probe-abort-stays-only", "dummy-entry", &diffs, &sp).unwrap();
-
-    // A fixture outside the table cannot carry any code.
-    let err = item9_check_code("rules/existing/no-such-fixture", "deliberately-wrong", &diffs, &sp)
-        .unwrap_err();
+    assert!(err.contains("the fixture's code is `produced-space-member-stays`"), "{err}");
+    let err =
+        item9_check_code("rules/existing/no-such-fixture", "dummy-entry", &dummy_diffs, &dummy_sp)
+            .unwrap_err();
     assert!(err.contains("not in ITEM9_FIXTURE_CODES"), "{err}");
 
-    // `whole-namespace-receives-moved`: W3's own check, and a wrong one.
-    let (diffs, sp) = item9_fixture_coverage(&dir_of("whole-namespace-receives-moved")).unwrap();
-    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap();
-    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
-    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
-
-    // `unlisted` (`+wide` in a moved, non-produced space): `unlisted` passes,
-    // while `produced-space-member-stays` and `hand-lists-unmoved-space` fail.
-    let (diffs, sp) = item9_fixture_coverage(&dir_of("unlisted")).unwrap();
-    item9_code_semantics("unlisted", &diffs, &sp).unwrap();
-    item9_code_semantics("produced-space-member-stays", &diffs, &sp).unwrap_err();
-    item9_code_semantics("hand-lists-unmoved-space", &diffs, &sp).unwrap_err();
-
-    // Wrong-form codes are mutually exclusive on their fixtures.
-    let (diffs, sp) = item9_fixture_coverage(&dir_of("local-entry-wrong-file")).unwrap();
-    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap();
-    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap_err();
-    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap_err();
-
-    let (diffs, sp) =
-        item9_fixture_coverage(&dir_of("file-entry-does-not-cover-external")).unwrap();
-    item9_code_semantics("file-entry-does-not-cover-external", &diffs, &sp).unwrap();
-    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
-
-    let (diffs, sp) = item9_fixture_coverage(&dir_of("key-entry-does-not-cover-local")).unwrap();
-    item9_code_semantics("key-entry-does-not-cover-local", &diffs, &sp).unwrap();
-    item9_code_semantics("local-entry-wrong-file", &diffs, &sp).unwrap_err();
-
-    // `no-namespace-rule` and `whole-namespace-empty` reject each other.
-    let (diffs, sp) =
-        item9_fixture_coverage(&dir_of("out-of-line-lexical-existing-class-moves")).unwrap();
-    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap();
-    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap_err();
-
-    let (diffs, sp) =
-        item9_fixture_coverage(&dir_of("whole-namespace-dep-opened-dep-only")).unwrap();
-    item9_code_semantics("whole-namespace-empty", &diffs, &sp).unwrap();
-    item9_code_semantics("no-namespace-rule", &diffs, &sp).unwrap_err();
-    item9_code_semantics("whole-namespace-receives-moved", &diffs, &sp).unwrap_err();
+    // SF1(a): wrong-form codes MUST require a hand entry (`!hands.is_empty()`),
+    // rejecting `unlisted` and partial-omission fixtures.
+    let (unlisted_diffs, unlisted_sp) = item9_fixture_coverage(&dir_of("unlisted")).unwrap();
+    item9_code_semantics("unlisted", &unlisted_diffs, &unlisted_sp).unwrap();
+    for wrong_form in [
+        "file-entry-does-not-cover-external",
+        "local-entry-wrong-file",
+        "key-entry-does-not-cover-local",
+    ] {
+        item9_code_semantics(wrong_form, &unlisted_diffs, &unlisted_sp).unwrap_err();
+    }
 }
