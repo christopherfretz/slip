@@ -454,3 +454,64 @@ fn zz_e_dbg_e6() {
     dbg("dbg-e6-m-pinned-b", "stay legacy::v1::s()\nstay legacy::v1::m()\n", &files, Some(b_only));
     dbg("dbg-e6-nothing-b", "stay legacy::v1::s()\n", &files, Some(b_only));
 }
+
+#[test]
+fn zz_e_q1_class_c_more() {
+    let ps = vec![
+        // E10: the culprit opening's only mover is declared in a file included
+        // inside it (b.h's v1 body includes inner.h), only under -DA.
+        pv("e10-mover-in-file-included-in-culprit", V1S, vec![
+            ("a.h", A_H), ("c.h", C_H), ("dep/d.h", D_H),
+            ("inner.h", "#ifdef A\ninline int m() { return 2; }\n#endif\n"),
+            ("b.h", "#pragma once\nnamespace legacy { namespace v1 {\n#include \"inner.h\"\n} }\n"),
+            ("chk.h", "#include \"a.h\"\n#ifdef A\n#include \"c.h\"\n#endif\n#include \"b.h\"\n#include <d.h>\n#ifndef A\n#include \"c.h\"\n#endif\n"),
+            ("a.cpp", ORD_A), ("b.cpp", ORD_B),
+        ], Some(vec![("a.cpp", vec!["-DA"]), ("b.cpp", vec![])]), vec!["chk.h"],
+            vec![("legacy::v1::s()", "s", None), ("legacy::v1::m()", "m", Some("A")), ("legacy::v1::m3()", "m3", None)],
+            "", ""),
+        // E11: the culprit is a nested-form opening (`namespace legacy::v1 {`),
+        // its root sharing its offset.
+        pv("e11-nested-form-culprit", V1S, vec![
+            ("a.h", A_H), ("c.h", C_H), ("dep/d.h", D_H),
+            ("b.h", "#pragma once\nnamespace legacy::v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n}\n"),
+            ("chk.h", "#include \"a.h\"\n#ifdef A\n#include \"c.h\"\n#endif\n#include \"b.h\"\n#include <d.h>\n#ifndef A\n#include \"c.h\"\n#endif\n"),
+            ("a.cpp", ORD_A), ("b.cpp", ORD_B),
+        ], Some(vec![("a.cpp", vec!["-DA"]), ("b.cpp", vec![])]), vec!["chk.h"],
+            vec![("legacy::v1::s()", "s", None), ("legacy::v1::m()", "m", Some("A")), ("legacy::v1::m3()", "m3", None)],
+            "", "refuse(inline_reopening) b.h:2:1 pin legacy::v1::m()"),
+        // E12: the culprit's root mover (x) is only in the other observer, and the
+        // culprit observer parses another mover (y) of the root: round 1 pins y.
+        pv("e12-root-movers-split-across-observers", V1S, vec![
+            ("a.h", A_H), ("c.h", C_H), ("dep/d.h", D_H),
+            ("b.h", "#pragma once\nnamespace legacy {\n#ifdef A\ninline int x() { return 7; }\n#else\ninline int y() { return 8; }\n#endif\nnamespace v1 {\n#ifdef A\ninline int m() { return 2; }\n#endif\n}\n}\n"),
+            ("chk.h", "#include \"a.h\"\n#ifdef A\n#include \"c.h\"\n#endif\n#include \"b.h\"\n#include <d.h>\n#ifndef A\n#include \"c.h\"\n#endif\n"),
+            ("a.cpp", ORD_A), ("b.cpp", ORD_B),
+        ], Some(vec![("a.cpp", vec!["-DA"]), ("b.cpp", vec![])]), vec!["chk.h"],
+            vec![("legacy::v1::s()", "v1::s", None), ("legacy::x()", "x", Some("A")), ("legacy::v1::m()", "v1::m", Some("A")), ("legacy::v1::m3()", "v1::m3", None)],
+            "", ""),
+    ];
+    explore(&ps);
+}
+
+/// FU: `opening_body_bounds` peeks the bytes for `{`/`}`; a digraph body.
+#[test]
+fn zz_e_fu_digraph_body() {
+    let ps = vec![
+        pv("e13-digraph-braces-mixed", "stay legacy::s()\n", vec![
+            ("a.h", "#pragma once\nnamespace legacy <%\ninline int m() { return 0; }\ninline int s() { return 0; }\ninline int m2() { return 0; }\n%>\n"),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ], None, vec!["a.h"],
+            vec![("legacy::s()", "s", None), ("legacy::m()", "m", None), ("legacy::m2()", "m2", None)], "", ""),
+        pv("e13b-digraph-braces-stayer-first", "stay legacy::s()\n", vec![
+            ("a.h", "#pragma once\nnamespace legacy <%\ninline int s() { return 0; }\ninline int m() { return 0; }\n%>\n"),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ], None, vec!["a.h"],
+            vec![("legacy::s()", "s", None), ("legacy::m()", "m", None)], "", ""),
+        pv("e13c-digraph-nested-stayer-last", "stay legacy::v1::s()\n", vec![
+            ("a.h", "#pragma once\nnamespace legacy <% namespace v1 <%\ninline int m() { return 0; }\ninline int s() { return 0; }\n%> %>\n"),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ], None, vec!["a.h"],
+            vec![("legacy::v1::s()", "v1::s", None), ("legacy::v1::m()", "v1::m", None)], "", ""),
+    ];
+    explore(&ps);
+}
