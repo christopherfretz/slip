@@ -93,6 +93,7 @@ fn argv(args: &[&str]) -> Vec<Vec<u8>> {
 /// Every form of G1's arguments refuses (each alone with an ordinary
 /// command), and the near misses do not.
 #[test]
+#[allow(clippy::too_many_lines, reason = "a table of every G1 form and near miss")]
 fn g1_arguments_table() {
     const MAIN: &str = "/src/a.cpp";
     let refused: &[&[&str]] = &[

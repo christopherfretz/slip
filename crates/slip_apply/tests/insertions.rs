@@ -6930,12 +6930,19 @@ fn fr13_many_angles_in_a_directive_cost_linear_time() {
 /// the second (`closer1_block`) opening a block comment, then `// */`,
 /// `int ins_t;` and `int z;`.
 fn i0_m133_src(n: usize, closer1_block: bool) -> String {
-    let mut s: String = (0..n).map(|j| format!("#include <R\"d{j}(>\n")).collect();
+    let mut s = String::new();
+    for j in 0..n {
+        s.push_str("#include <R\"d");
+        s.push_str(&j.to_string());
+        s.push_str("(>\n");
+    }
     for j in 0..n {
         if j == 1 && closer1_block {
-            s += "/* )d1\"\n";
+            s.push_str("/* )d1\"\n");
         } else {
-            s += &format!("// )d{j}\"\n");
+            s.push_str("// )d");
+            s.push_str(&j.to_string());
+            s.push_str("\"\n");
         }
     }
     s + "// */\nint ins_t;\nint z;\n"
