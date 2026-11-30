@@ -5506,3 +5506,175 @@ fn render_sfl1_closure_owner_chains() {
         });
     }
 }
+
+/// A keyless `rf` that is `constexpr`, for uses a constant expression evaluates.
+const RFC: &str =
+    "template <class T> requires ([] { return true; }()) constexpr int rf(T) { return 3; }\n";
+
+/// N-L3 (re-check l): a lambda in a requires-expression whose body is at namespace scope:
+/// a concept's (`requires { [] {...}; }`, the nested requirement that calls it, and a
+/// requires-expression nested in a nested requirement) and a function template's
+/// requires-clause. The walk looks past the `RequiresExprBody` to the concept or
+/// template owning the lambda. Before, it stopped at the body, which has no key, and the
+/// extract failed closed. A keyed concept is tied to the keyless `rf` (recorded at
+/// `rf`'s span) and stays, and `g` beside it moves unless pinned (a use attributed to the
+/// opening's text instead would pin `y.h`'s root). The function template is keyless
+/// itself (a lambda in its requires-clause, so its use is not marked): `y.h` stays
+/// whole. The plain form
+/// `requires (T t) { rf(t); }` is unchanged.
+#[test]
+fn render_nl3_requires_expression_lambda() {
+    let cases = [
+        (
+            "concept_lambda",
+            RF,
+            "template <class T> concept Cn = requires { [] { return rf(T{}); }; };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+        (
+            "concept_lambda_call",
+            RFC,
+            "template <class T> concept Cn = requires { requires [] { return rf(T{}) == 3; }(); };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+        (
+            "concept_nested",
+            RF,
+            "template <class T> concept Cn = requires { requires requires { [] { return rf(T{}); }; }; };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+        (
+            "fn_requires_clause",
+            RF,
+            "template <class T> requires requires { [] { return rf(T{}); }; } int ft(T) { return 3; }\n",
+            "legacy::ft(0)",
+            None,
+        ),
+        (
+            "concept_plain",
+            RF,
+            "template <class T> concept Cn = requires (T t) { rf(t); };\n",
+            "($(legacy::Cn)<int> ? 3 : 0)",
+            Some("legacy::Cn"),
+        ),
+    ];
+    for (t, rf, unit, use_, owner) in cases {
+        rl_case(&format!("nl3_{t}"), rf, unit, use_, |pn, r| {
+            let s = r.summary();
+            let Some(owner) = owner else {
+                assert!(all_stay(r, "y.h"), "{t} {pn}: y.h does not stay whole:\n{s}");
+                return;
+            };
+            assert!(tied_at(r, "x.h", "legacy::rf", owner), "{t} {pn}: {owner} not tied:\n{s}");
+            assert!(stays_either(r, owner), "{t} {pn}: {owner} moves:\n{s}");
+            assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{t} {pn}: g held:\n{s}");
+        });
+    }
+}
+
+/// The owners of a closure in other declaration parts (the follow-ups' variants of
+/// N-L3, each under `none`, `stay legacy::K` and `stay legacy::g`, both orders): a
+/// default template argument, a `noexcept` specifier, a `decltype` in a trailing return
+/// type, a class template's default member initializer, a variable template's
+/// initializer, an `explicit` specifier, and a requires-expression (body at namespace
+/// scope) in a default template argument, a `noexcept` specifier and a variable
+/// template's initializer. Each owner is keyed: it is tied to the keyless `rf` and
+/// stays, and `g` beside it moves unless pinned. Then the shapes whose `y.h` stays
+/// whole: a keyless owner (a deduction guide whose requires-clause holds a lambda,
+/// directly or in a requires-expression, and a class template likewise; WJ1 ties the
+/// guide's primary), and a `static_assert` (its text is the opening's, attributed by
+/// position, N-L2), directly or through a requires-expression.
+#[test]
+fn render_nl3_owner_variants() {
+    let tied = [
+        (
+            "dta",
+            "template <class T, int N = [] { return rf(0); }()> int dta(T) { return N; }\n",
+            "$(legacy::dta)(0)",
+            "legacy::dta",
+        ),
+        (
+            "noexcept",
+            "inline int ne() noexcept([] { return rf(0) == 3; }()) { return 3; }\n",
+            "$(legacy::ne)()",
+            "legacy::ne",
+        ),
+        (
+            "trailing_decltype",
+            "inline auto dt() -> decltype([] { return rf(0); }()) { return 3; }\n",
+            "$(legacy::dt)()",
+            "legacy::dt",
+        ),
+        (
+            "ct_nsdmi",
+            "template <class T> struct Ns { int v = [] { return rf(T{}); }(); };\n",
+            "$(legacy::Ns)<int>{}.v",
+            "legacy::Ns",
+        ),
+        (
+            "var_template",
+            "template <class T> inline int vt = [] { return rf(T{}); }();\n",
+            "$(legacy::vt)<int>",
+            "legacy::vt",
+        ),
+        (
+            "explicit",
+            "struct Ex { explicit([] { return rf(0) == 0; }()) Ex(int) {} int v = 3; };\n",
+            "$(legacy::Ex)(0).v",
+            "legacy::Ex",
+        ),
+        (
+            "dta_reqexpr",
+            "template <class T, bool B = requires { [] { return rf(T{}); }; }> int db(T) { return B ? 3 : 0; }\n",
+            "$(legacy::db)(0)",
+            "legacy::db",
+        ),
+        (
+            "noexcept_reqexpr",
+            "template <class T> int nr(T) noexcept(requires { [] { return rf(T{}); }; }) { return 3; }\n",
+            "$(legacy::nr)(0)",
+            "legacy::nr",
+        ),
+        (
+            "var_reqexpr",
+            "template <class T> inline bool vr = requires { [] { return rf(T{}); }; };\n",
+            "($(legacy::vr)<int> ? 3 : 0)",
+            "legacy::vr",
+        ),
+    ];
+    for (t, unit, use_, owner) in tied {
+        rl_case(&format!("nl3v_{t}"), RFC, unit, use_, |pn, r| {
+            let s = r.summary();
+            assert!(tied_at(r, "x.h", "legacy::rf", owner), "{t} {pn}: {owner} not tied:\n{s}");
+            assert!(stays_either(r, owner), "{t} {pn}: {owner} moves:\n{s}");
+            assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{t} {pn}: g held:\n{s}");
+        });
+    }
+    let whole = [
+        (
+            "dguide_reqexpr",
+            "template <class T> struct Dg { Dg(T) {} int v = 3; };\ntemplate <class T> requires requires { [] { return rf(T{}); }; } Dg(T) -> Dg<T>;\n",
+            "$(legacy::Dg){0}.v",
+        ),
+        (
+            "dguide_clause",
+            "template <class T> struct Dg { Dg(T) {} int v = 3; };\ntemplate <class T> requires ([] { return rf(T{}) == 3; }()) Dg(T) -> Dg<T>;\n",
+            "$(legacy::Dg){0}.v",
+        ),
+        (
+            "ct_reqexpr",
+            "template <class T> requires requires { [] { return rf(T{}); }; } struct Cr { int v = 3; };\n",
+            "legacy::Cr<int>{}.v",
+        ),
+        ("static_assert", "static_assert([] { return rf(0) == 3; }());\n", "3"),
+        ("sa_reqexpr", "static_assert(requires { [] { return rf(0); }; });\n", "3"),
+    ];
+    for (t, unit, use_) in whole {
+        rl_case(&format!("nl3v_{t}"), RFC, unit, use_, |pn, r| {
+            assert!(all_stay(r, "y.h"), "{t} {pn}: y.h does not stay whole:\n{}", r.summary());
+        });
+    }
+}
