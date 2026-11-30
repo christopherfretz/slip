@@ -2283,6 +2283,41 @@ fn sf_d1_an_alias_holder_in_another_header_converges() {
     image_compiles("sf-d1-alias-other-header", &lp, None);
 }
 
+#[test]
+fn sf_d1_a_block_holding_only_a_using_declaration_or_an_alias_pins_it() {
+    // The map's movers are the fold's: a using-declaration, a namespace alias and a
+    // C-linkage function are units with keys, so an SF-C1 opening holding only one
+    // refuses with it as the pin (not a `keep` the fold's plan does not know), and
+    // a second opening's refusal pins its own.
+    let dep = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } }\ninline namespace legacy {}\n";
+    for (t, u, pin) in [
+        ("using", "using ::dep_ns::g;\n", "legacy::g"),
+        ("alias", "namespace L0 = ::dep_ns;\n", "legacy::L0"),
+        ("extern-c", "extern \"C\" { inline int cf0() { return 0; } }\n", "legacy::cf0()"),
+    ] {
+        let name = format!("sf-d1-only-{t}");
+        let a = format!("#include \"dep/d.h\"\nnamespace legacy {{\n{u}}}\n");
+        let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        let refused = format!("refuse(inline_mismatch) a.cpp:2:1 pin {pin}");
+        assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
+        let name = format!("sf-d1-only-{t}-and-inline");
+        let a = format!(
+            "#include \"dep/d.h\"\nnamespace legacy {{\n{u}}}\ninline namespace legacy {{\ninline int k() {{ return 1; }}\n}}\n"
+        );
+        let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        let first = format!("refuse(inline_mismatch) a.cpp:2:1 pin {pin}");
+        assert_refused_then_kept(
+            &name,
+            &lp,
+            &[first.as_str(), "refuse(inline_mismatch) a.cpp:5:1 pin legacy::k()"],
+            &files,
+            None,
+        );
+    }
+}
+
 // SF-D2: the mutants re-check d found alive (D1, D2, D3, D5, D6).
 
 #[test]
