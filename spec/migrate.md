@@ -433,7 +433,18 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   component of a qualified reference's qualifier, outermost to innermost
   (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
   the tied user's spelling naming nothing. This tie only keeps the alias's
-  unit with its user; the alias's target is decided by reach, below); the
+  unit with its user; the alias's target is decided by reach, below), with,
+  from each such component, every alias under `from` on its alias-of-alias
+  chain (`namespace L2 = L;` and `L2::rf`: `L2` and `L`; WP-192 WA4), and
+  every re-declaration of each of these aliases (`namespace L = in;`
+  written twice, in one file or in two: both; WP-192 fix round 2, WB2). Kiln
+  links no namespace-alias re-declarations (`kiln/spec/ast.md` §4.2), so
+  Slip groups them by declaring scope (through linkage and `export`
+  blocks), name and target, as a valid program requires; at block scope it
+  groups by the enclosing function, which can only add ties (a ledgered
+  workaround, `docs/requests/kiln-workarounds.md`). An alias written only as
+  a using-directive's nominated name is not tied here: the directive is,
+  below. The
   using-declaration (or
   using-enum) through which the name was found; the using-directive ordinary
   lookup took. A reference that no declaration holds
@@ -451,7 +462,8 @@ A keyless unit has no key, so a list of the keys reached through a namespace
 alias or a using-directive cannot show it, and a rule that counts the keys
 reached would see only the keyed units. So the facts carry flags, set by
 **reach** (not by WK2's tie, which covers only aliases under `from` written
-in a use's qualifier; the fields are WP-192's):
+in a use's qualifier, their alias-of-alias chains and their
+re-declarations; the fields are WP-192's):
 
 - the `aliases` fact (kind 24) **must** carry `reached_unkeyed` per alias:
   set when any unit reached through the alias has no unit key, a use held
@@ -459,7 +471,11 @@ in a use's qualifier; the fields are WP-192's):
   **every alias on the chain** (WA4): a use through `L2`, where
   `namespace L2 = L;`, reaches through `L2` and through `L`, and a
   directive whose nominated name is written through an alias credits its
-  reached units, keyed or not, to that alias's chain. This holds for every
+  reached units, keyed or not, to that alias's chain. Reach credited to an
+  alias is credited to **every re-declaration** of it (WB2: a use resolves to
+  one declaration, the latest, and Kiln links none to another; grouped as
+  for WK2 above), so `namespace GL = legacy::in;` written twice gives two
+  rows with the same `reached`. This holds for every
   alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
   at file scope);
 - the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
@@ -653,6 +669,19 @@ the associated set is computed from the expression's **operand types** per use
 callee or associated set touches `from`; a K6 `Unknown` entry sets
 `assoc_unknown = 1`.
 
+A use in a template is recorded per specialisation (WB1, WP-192 fix round 2):
+each specialisation's row carries the associated set of that
+specialisation's own expression, found by matching Kiln's
+per-specialisation row and the walked operator expression on the
+specialisation, never on the token alone. The walked set **must** equal
+Kiln's set for the row; when no matched expression's set does, the row is
+`assoc_unknown` (a debug build asserts). So two instantiations whose
+operands differ give two rows, and two with the same set give one. One token
+that is several expressions of one specialisation (a pack expansion) is
+walked once; the rows of its other expressions are `assoc_unknown`. A
+per-specialisation row for which Kiln recorded no set (a named ADL call or
+an operator) is `assoc_unknown`, never a known empty set (N-B2).
+
 ```
 AdlUsesFact := uses: list<AdlUseEntry>  non-empty; strictly ascending
 AdlUseEntry := callee:           digest
@@ -781,15 +810,25 @@ Reach is credited transitively to every alias along an alias-of-alias or
 qualified-alias chain, and to any alias through which a `using namespace`
 directive's nominated name is written (WA4). `reached_unkeyed` is set when any
 unit reached through the alias (or its chain) has no unit key (§2.2; WA3).
+Every re-declaration of an alias is credited with the same reach (§2.2; WB2),
+and is its own row. `context` is the namespace path of the scope declaring
+the alias (through linkage and `export` blocks; empty for the global
+namespace), absent (`0`) at block scope; with `name`, it is the alias's
+identity, by which U3 **must** join the rows of its re-declarations across
+files and observers (an alias's re-declarations may be written in different
+files). A block-scope row is joined with nothing.
 
 ```
 AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
 AliasEntry  := name: bytes, lo: uv, hi: uv (lo < hi), target: list<bytes>,
-               reached: list<digest>, reached_unkeyed: bool
+               reached: list<digest>, reached_unkeyed: bool,
+               context: opt<list<bytes>>   each component non-empty
 ```
 
-*Version rule (WP-192 fix round 1).* `reached_unkeyed` is added inside
-unreleased `FACT_BLOB_FORMAT` 1 without bumping the format number.
+*Version rule (WP-192 fix rounds 1 and 2).* `reached_unkeyed` (round 1) and
+`context` (round 2) are added inside unreleased `FACT_BLOB_FORMAT` 1 without
+bumping the format number; a row written before round 2 fails to decode
+(truncated).
 
 #### Kind 25 — `uncovered` (`FACT_KIND_UNCOVERED`)
 
@@ -800,7 +839,10 @@ records macro arguments dropped at **any nesting depth**, including inside an
 outer macro expansion (e.g. `LLVM_DEBUG(...)` under `NDEBUG`) and inner dropped
 arguments pre-expanded inside a surviving outer argument (WA5). `unexpanded_macro`
 spans the full `#define` directive (`hash..end`) so macro body identifiers are
-collected.
+collected. A stringised argument (`#X`) whose string survives the expansion
+is not an unsubstituted argument: its spelling becomes a string literal, which
+kind 26 records when it spells `from` (`STR(legacy::dbgs())`; `09` §9.4;
+N-B3). One whose string is itself dropped (`DROP(#X)`) is.
 
 ```
 UncoveredFact  := entered_only_via_readonly: bool
@@ -836,7 +878,10 @@ ReadOnlyRefEntry := key: digest, name: str (non-empty), line: uv (>= 1), col: uv
 #### Kind 28 — `generated` (`FACT_KIND_GENERATED`)
 
 Per rebuilt (`--rebuilt`) file, raw classification input for report section 6
-(`generated`, `09` §10, §11.1).
+(`generated`, `09` §10, §11.1). `referenced_keys` holds the keys under `from`
+referenced from the file, including those a dependent reference resolves to only
+in a specialisation (one key per instantiation's referent: WP-192 fix round 2,
+WB1 class), as kind 27 does for a read-only file.
 
 ```
 GeneratedFact := opens_root: bool, included_in_root: bool,
