@@ -219,6 +219,7 @@ fn keys_and_names_are_unique() {
 /// macro expansion, and matches cold `query::Keys` queries (`walk/depth`
 /// never depends on memo warmth).
 #[test]
+#[allow(clippy::too_many_lines, reason = "three include orders and a cold query, compared")]
 fn deep_nesting_is_order_and_warmth_independent() {
     use slip_digest::{Cause, Detail, Input, Options, ReadOnly};
     use slip_model::keys::RuleTable;

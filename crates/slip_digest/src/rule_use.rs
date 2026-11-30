@@ -804,17 +804,17 @@ mod tests {
     #[test]
     fn the_least_rank_wins_in_any_order() {
         let finish = |c: Option<Counting>| finish(c).0;
-        let (e, f) = (DeclId::new(1), DeclId::new(2));
+        let (e, other) = (DeclId::new(1), DeclId::new(2));
         let writes = [
             (e, 3, Some(Trace::Via(0))),
             (e, 1, Some(Trace::Via(1))),
-            (f, 0, Some(Trace::Direct(2))),
+            (other, 0, Some(Trace::Direct(2))),
         ];
         for order in [[0, 1, 2], [1, 0, 2], [2, 1, 0], [1, 2, 0]] {
             let mut c = Counting::default();
             for i in order {
-                let (x, r, t) = writes[i].clone();
-                c.record(x, r, t);
+                let (entity, rank, trace) = writes[i].clone();
+                c.record(entity, rank, trace);
             }
             assert_eq!(
                 finish(Some(c)),
@@ -841,7 +841,7 @@ mod tests {
                 c.record(e, 0, None);
             }
             c.record(e, 7, Some(Trace::Via(0)));
-            c.record(f, 0, Some(Trace::Via(0)));
+            c.record(other, 0, Some(Trace::Via(0)));
             if !forget_first {
                 c.record(e, 0, None);
             }

@@ -2139,7 +2139,7 @@ mod tests {
 
     // WP-208 fix round 2, SF-A (kills X2: a constant abort-memo hit that
     // leaves out the names digest, `local_names`): a constant holding a
-    // `__func__` string and a pointer to a type past the depth limit is a
+    // `std::source_location` and a pointer to a type past the depth limit is a
     // pure depth abort with a names digest. A pointer to it asked again at
     // the same depth hits the abort memo, and must feed what the first
     // query fed.
@@ -2147,11 +2147,11 @@ mod tests {
     fn a_constant_abort_hit_feeds_its_names() {
         let mut src = String::new();
         for i in 1..=205 {
-            src.push_str(&format!("struct D{i} {{\n"));
+            let _ = writeln!(src, "struct D{i} {{");
         }
         src.push_str(&"};\n".repeat(205));
         let path: Vec<String> = (1..=205).map(|i| format!("D{i}")).collect();
-        src.push_str(&format!("using DT = {};\n", path.join("::")));
+        let _ = writeln!(src, "using DT = {};", path.join("::"));
         // A pointer to a constant of the store (`PtrBase::Const`): the
         // array `__kiln_reflect_constant_array` makes, of a class holding a
         // `std::source_location` (whose `__impl` object is name-derived,
@@ -2185,7 +2185,7 @@ mod tests {
                     for k in 0..count {
                         with_walk(&src, "c++26", |w| {
                             let v = w.ast.consts.ids().nth(k).expect("the constant");
-                            let mut ask = |w: &mut Walk<'_>| {
+                            let ask = |w: &mut Walk<'_>| {
                                 let outer = w.names_start();
                                 let aborts = w.aborts;
                                 let s = written(w, v);

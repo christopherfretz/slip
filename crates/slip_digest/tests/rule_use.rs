@@ -51,6 +51,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use common::Side;
@@ -451,7 +452,7 @@ fn a_deep_stop_counts_the_same_in_every_order() {
     .expect("a valid rule");
     let mut classes = String::new();
     for i in 1..=205 {
-        classes.push_str(&format!("struct D{i} {{\n"));
+        let _ = writeln!(classes, "struct D{i} {{");
     }
     classes.push_str(&"};\n".repeat(205));
     let path: Vec<String> = (1..=205).map(|i| format!("D{i}")).collect();
