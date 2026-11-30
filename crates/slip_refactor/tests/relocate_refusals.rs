@@ -20,12 +20,14 @@ use slip_kiln::sites::Sites;
 use slip_kiln::tree::Tree;
 use slip_model::edits::{PinSite, Place, Reason};
 use slip_model::hash::content_digest;
-use slip_model::migrate::{BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy};
+use slip_model::migrate::{
+    BlockDisposition, BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy,
+};
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Phase};
 use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
-use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
+use slip_refactor::relocate::{BlobSink, MigratePlan, extract_facts, plan_unit, publish_facts};
 
 fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
@@ -529,7 +531,20 @@ fn plan_patched(
     src: &str,
     patch: impl FnOnce(&mut FileBasisPart),
 ) -> Result<(), String> {
-    let tree = Tree::new(&common::work_root(), tag, &[("a.cpp", src.as_bytes())]).unwrap();
+    plan_observer(tag, &[("a.cpp", src)], "a.cpp", patch).map(|_| ())
+}
+
+/// Folds `files` (every `.cpp` an observer) under `rule()`, lets `patch` change
+/// `a.cpp`'s basis part (when it has one), and plans the observer `which` alone
+/// under that basis.
+fn plan_observer(
+    tag: &str,
+    files: &[(&str, &str)],
+    which: &str,
+    patch: impl FnOnce(&mut FileBasisPart),
+) -> Result<MigratePlan, String> {
+    let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
+    let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
     let abs_a = format!("{root_str}/a.cpp").into_bytes();
     let ownership = Ownership {
@@ -537,7 +552,6 @@ fn plan_patched(
         readonly: Vec::new(),
         rebuilt: Vec::new(),
     };
-    let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
     let parse = |phase_round: u64| {
         let mut opts = ParseOptions::default();
         opts.pp_record = true;
@@ -545,37 +559,53 @@ fn plan_patched(
         (opts, phase_round)
     };
 
-    let (obs_c, own_c) = (obs.clone(), ownership.clone());
-    let (mut map_shard, facts) = std::thread::Builder::new()
-        .stack_size(slip_digest::STACK_SIZE)
-        .spawn(move || {
-            let (opts, round) = parse(0);
-            slip_kiln::parse_observer_with(&obs_c, Phase::Map, round, opts, |unit| {
-                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
-                extract_facts(unit, &rule(), &own_c, &sp)
-            })
-        })
-        .unwrap()
-        .join()
-        .unwrap()
-        .unwrap();
-    let facts = facts.unwrap().unwrap();
     let mut store = TestStore(BTreeMap::new());
-    map_shard.facts = Some(publish_facts(&facts, &mut store).unwrap());
-    let shards = TestShards(vec![(obs.id, map_shard.to_bytes())]);
-    let files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
+    let mut shards = Vec::new();
+    let mut planned = None;
+    for &(name, _) in files.iter().filter(|(n, _)| n.ends_with(".cpp")) {
+        let obs = tree.observer(name, "c++20", &[&format!("-I{root_str}")]);
+        let (obs_c, own_c) = (obs.clone(), ownership.clone());
+        let (mut map_shard, facts) = std::thread::Builder::new()
+            .stack_size(slip_digest::STACK_SIZE)
+            .spawn(move || {
+                let (opts, round) = parse(0);
+                slip_kiln::parse_observer_with(&obs_c, Phase::Map, round, opts, |unit| {
+                    let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                    extract_facts(unit, &rule(), &own_c, &sp)
+                })
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+            .unwrap();
+        let facts = facts.unwrap().unwrap();
+        map_shard.facts = Some(publish_facts(&facts, &mut store).unwrap());
+        shards.push((obs.id, map_shard.to_bytes()));
+        if name == which {
+            planned = Some(obs);
+        }
+    }
+    let obs = planned.expect("`which` is an observer");
+    let shards = TestShards(shards);
+    let files = TestFiles(
+        files
+            .iter()
+            .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
+            .collect(),
+    );
     let mut opts = FoldOptions::new(rule());
     opts.policy = Policy::parse("").unwrap();
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
 
     let mut basis = out.basis.clone();
     let mut parts = out.parts_bytes.clone();
-    let slot = basis.files.iter_mut().find(|r| r.file == abs_a).expect("a.cpp has a basis part");
-    let mut part = FileBasisPart::from_bytes(&parts[&slot.part]).unwrap();
-    patch(&mut part);
-    let bytes = part.to_bytes();
-    slot.part = content_digest(&bytes);
-    parts.insert(slot.part, bytes);
+    if let Some(slot) = basis.files.iter_mut().find(|r| r.file == abs_a) {
+        let mut part = FileBasisPart::from_bytes(&parts[&slot.part]).unwrap();
+        patch(&mut part);
+        let bytes = part.to_bytes();
+        slot.part = content_digest(&bytes);
+        parts.insert(slot.part, bytes);
+    }
 
     let req_id = content_digest(tag.as_bytes());
     let (_, plan) = std::thread::Builder::new()
@@ -593,7 +623,7 @@ fn plan_patched(
         .join()
         .unwrap()
         .unwrap();
-    plan.unwrap().map(|_| ())
+    plan.expect("the observer parsed a unit")
 }
 
 #[test]
@@ -614,6 +644,79 @@ fn sf_b3_block_refusals_with_only_empty_pin_sets_are_an_error() {
     })
     .unwrap_err();
     assert!(err.contains("empty pin set") && err.contains("a.cpp:1:1"), "{err}");
+}
+
+#[test]
+fn sf_b3_nested_opening_refusals_with_only_empty_pin_sets_are_an_error() {
+    // The same at a nested opening of a renamed root (`namespace sub` at a.cpp:2:1).
+    let src = "namespace legacy {\nnamespace sub {\ninline int f() { return 1; }\n}\n}\n";
+    plan_patched("sf-b3-nested-baseline", src, |_| {}).unwrap();
+    let err = plan_patched("sf-b3-nested-empty-pins", src, |part| {
+        let b = part
+            .blocks
+            .iter_mut()
+            .find(|b| b.open_offset == 19)
+            .expect("the nested opening has a block decision");
+        b.refusals = vec![BlockRefusal {
+            lo: b.open_offset,
+            hi: b.close_offset,
+            kind: BlockRefusalKind::IncludeSplit,
+            pins: Vec::new(),
+        }];
+    })
+    .unwrap_err();
+    assert!(err.contains("empty pin set") && err.contains("a.cpp:2:1"), "{err}");
+}
+
+#[test]
+fn sf_b2_refusal_of_a_block_that_needs_no_rename_fails_closed() {
+    // A block every unit of which stays (`AllStayers`) is kept; a basis refusal in it
+    // is not one this package plans, so the run fails closed rather than vote `keep`
+    // over it.
+    let src = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let err = plan_patched("sf-b2-all-stayers", src, |part| {
+        let b = &mut part.blocks[0];
+        let pins = vec![content_digest(b"legacy::f()")];
+        b.disposition = BlockDisposition::AllStayers;
+        b.refusals = vec![BlockRefusal {
+            lo: b.open_offset,
+            hi: b.close_offset,
+            kind: BlockRefusalKind::IncludeSplit,
+            pins,
+        }];
+    })
+    .unwrap_err();
+    assert!(
+        err.contains("unplanned_refusal") && err.contains("refuse(include_split)"),
+        "{err}"
+    );
+    assert!(err.contains("a.cpp:1:1"), "{err}");
+}
+
+#[test]
+fn sf_b1_every_observer_of_a_refused_opening_writes_the_basis_pin_set() {
+    // The three views of `x.h` (SF-B1). The observer that reads `x.h`'s opening as
+    // a root (a.cpp) has only `legacy::f` as a local mover, but its claim at the
+    // opening carries the basis pin set (both views' `f`), the same set the
+    // observer that reads it nested (c.cpp) writes: a site's pin set does not depend
+    // on which observers plan it.
+    let x = "#pragma once\nnamespace legacy {\ninline int f() { return 1; }\n}\n";
+    let a = "#include \"x.h\"\nint ua() { return legacy::f(); }\n";
+    let b = "namespace other {\n#include \"x.h\"\n}\nint ub() { return other::legacy::f(); }\n";
+    let c = "namespace legacy {\n#include \"x.h\"\n}\nint uc() { return legacy::legacy::f(); }\n";
+    let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b), ("c.cpp", c)];
+    let split = |which: &str| -> Vec<usize> {
+        let plan = plan_observer(&format!("sf-b1-observer-{which}"), &files, which, |_| {})
+            .unwrap();
+        plan.pins
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e.reasons.contains(&Reason::IncludeSplit))
+            .map(|e| e.pins.len())
+            .collect()
+    };
+    assert_eq!(split("a.cpp"), [2]);
+    assert_eq!(split("c.cpp"), [2]);
 }
 
 #[test]
@@ -655,6 +758,14 @@ fn n_b1_an_inline_root_s_pins_name_what_stay_names() {
     );
     assert_converged("n-b1", &lp, None);
     assert_eq!(lp.rounds, 2);
+
+    // The edit set's subjects display by the same name (what `slip migrate` prints
+    // when no ownership fact names the key).
+    let res = run_inline_case("n-b1-subjects", multi(), "", &[("a.cpp", a)], &[], "refused", &[], None)
+        .unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    let shown: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
+    assert!(shown.contains("legacy::f()") && !shown.contains("f()"), "{shown:?}");
 }
 
 #[test]
