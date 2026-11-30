@@ -1359,20 +1359,58 @@ fn render_c1_variants() {
 /// entry says so. `fa` moves; an owned use finds the friend by ADL as before.
 #[test]
 fn render_c2_readonly_template_hidden_friend() {
-    let e = "namespace legacy { template<class T> struct R { friend constexpr int get(const R&) { return 0; } }; }\n";
+    let tmpl = "namespace legacy { template<class T> struct R { friend constexpr int get(const R&) { return 0; } }; }\n";
     let r = run(
         "c2_base",
-        &[("dep/e.h", e), ("a.cpp", "#include \"dep/e.h\"\nnamespace legacy { int fa() { return 0; } }\n")],
+        &[
+            ("dep/e.h", tmpl),
+            ("a.cpp", "#include \"dep/e.h\"\nnamespace legacy { int fa() { return 0; } }\n"),
+        ],
         &one("a.cpp"),
         "",
     );
     assert!(!r.stays("legacy::fa") && r.stays("legacy::R"), "{}", r.summary());
     assert_eq!(r.reasons("legacy::get"), [StayReason::S1Dependency], "{}", r.summary());
-    let a = "#include \"dep/e.h\"\ntemplate <class T> constexpr int get(const T &) { return 2; }\n\
+    let src = "#include \"dep/e.h\"\ntemplate <class T> constexpr int get(const T &) { return 2; }\n\
              static_assert(get($(legacy::R)<int>{}) == 0);\n\
              namespace legacy { int fa() { return get($(R|legacy::R)<int>{}); } }\nint u = $(legacy::fa)();\n";
-    let r = run("c2_adl", &[("dep/e.h", e), ("a.cpp", a)], &one("a.cpp"), "");
+    let r = run("c2_adl", &[("dep/e.h", tmpl), ("a.cpp", src)], &one("a.cpp"), "");
     assert!(!r.stays("legacy::fa"), "{}", r.summary());
+    // A block-scope declaration in a read-only function template: the tie of `bx` to
+    // `bf` (MF-H1) is a link; `bf` stays (S1), so `bx` does.
+    let block = "namespace legacy { template <class T> int bf() { extern int bx; return bx; } }\n";
+    let r = run(
+        "c2_block_scope_readonly",
+        &[
+            ("dep/e.h", block),
+            ("a.cpp", "#include \"dep/e.h\"\nnamespace legacy { int fa() { return 0; } }\n"),
+        ],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(!r.stays("legacy::fa") && r.stays("legacy::bf"), "{}", r.summary());
+    // TU-local: the template in an unnamed namespace, read-only and owned (W3 lists the
+    // friend in `local` already).
+    let local = "namespace legacy { namespace { template<class T> struct UR { friend constexpr int uget(const UR&) { return 1; } }; } }\n";
+    let src = "#include \"dep/e.h\"\ntemplate <class T> constexpr int uget(const T &) { return 2; }\n\
+             static_assert(uget($(legacy::UR|=legacy::UR)<int>{}) == 1);\n\
+             namespace legacy { int fa() { return 0; } }\n";
+    let r = run("c2_local_readonly", &[("dep/e.h", local), ("a.cpp", src)], &one("a.cpp"), "");
+    assert!(!r.stays("legacy::fa"), "{}", r.summary());
+    let hdr = format!("{local}namespace legacy {{ struct Other {{}}; }}\n");
+    // The test's names are program-wide only: the side of `UR` is the literal the use
+    // is written with, which the image check proves.
+    for (tag, policy, ur) in [
+        ("c2_local_owned_none", "", "acme::UR"),
+        ("c2_local_owned_stay", "stay legacy::(anonymous namespace)::UR\n", "legacy::UR"),
+    ] {
+        let main = format!(
+            "#include \"h.h\"\ntemplate <class T> constexpr int uget(const T &) {{ return 2; }}\n\
+             static_assert(uget($(legacy::UR|={ur})<int>{{}}) == 1);\n$(legacy::Other) go;\n"
+        );
+        let r = run(tag, &[("h.h", &hdr), ("c.cpp", &main)], &one("c.cpp"), policy);
+        assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+    }
 }
 
 /// C2's class (a key from a template carries no entity information): hidden friends of a
@@ -1477,7 +1515,11 @@ fn render_c2_variants() {
         let r = run(&tag_ro, &refs, &one("a.cpp"), "");
         assert!(r.stays(&class_q) && !r.stays("legacy::fa"), "{tag_ro}: {}", r.summary());
         if tag == "c2v_declared_then_defined" {
-            assert!(r.stays("legacy::hd(const legacy::H<int> &)") && !r.stays("legacy::Other"), "{tag_ro}: {}", r.summary());
+            assert!(
+                r.stays("legacy::hd(const legacy::H<int> &)") && !r.stays("legacy::Other"),
+                "{tag_ro}: {}",
+                r.summary()
+            );
         }
 
         // Owned: the class and the friends it writes keep one side.
@@ -1499,18 +1541,24 @@ fn render_c2_variants() {
         if tag == "c2v_declared_then_defined" {
             owned.push(("d.h", d2));
         }
-        let mut policies = vec![("none", String::new()), ("stay_class", format!("stay {class_q}\n"))];
+        let mut policies =
+            vec![("none", String::new()), ("stay_class", format!("stay {class_q}\n"))];
         if !friend.is_empty() {
             policies.push(("stay_friend", format!("stay legacy::{friend}\n")));
         }
         for (sfx, policy) in policies {
-            let tag_o = format!("{tag}_owned_{sfx}");
-            let r = run(&tag_o, &owned, &one("c.cpp"), &policy);
-            assert_eq!(r.stays(&class_q), !policy.is_empty(), "{tag_o}: {}", r.summary());
+            let owned_tag = format!("{tag}_owned_{sfx}");
+            let r = run(&owned_tag, &owned, &one("c.cpp"), &policy);
+            assert_eq!(r.stays(&class_q), !policy.is_empty(), "{owned_tag}: {}", r.summary());
             if tag == "c2v_declared_then_defined" {
-                assert_eq!(r.stays("legacy::hd(const legacy::H<int> &)"), !policy.is_empty(), "{tag_o}: {}", r.summary());
+                assert_eq!(
+                    r.stays("legacy::hd(const legacy::H<int> &)"),
+                    !policy.is_empty(),
+                    "{owned_tag}: {}",
+                    r.summary()
+                );
             }
-            assert!(!r.stays("legacy::Other"), "{tag_o}: {}", r.summary());
+            assert!(!r.stays("legacy::Other"), "{owned_tag}: {}", r.summary());
         }
     }
 }

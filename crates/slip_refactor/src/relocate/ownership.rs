@@ -22,7 +22,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
-use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact, local_unit_key};
+use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
 use slip_model::transform::is_file_path;
 
 use super::{
@@ -394,7 +394,7 @@ pub(super) fn collect(
     result
 }
 
-/// WP-192 review C2: every unit key a tie link names (`FriendTies::endpoints`) gets an
+/// WP-192 review C2: every unit key a friend tie names (`FriendTies::endpoints`) gets an
 /// ownership entry when no list of the digest gave it one, so the fold knows its side.
 /// The one known case: a friend first declared in a class template's pattern (or in a
 /// class nested in one) is an entity of its own (WJ3), a pattern member the digest lists
@@ -403,8 +403,7 @@ pub(super) fn collect(
 /// dependency's class template, which stays with its class like the rest of its text)
 /// from an owned one, and its WA3 guard fails the plan closed. The entry is a
 /// dependency iff the entity is not owned (`Keys::owned`), as for any other entity, and
-/// is filed under the file of its declaration (a TU-local one in `local`, keyed as
-/// `unit_key` keys it).
+/// is filed under the file of its declaration.
 pub(super) fn add_link_endpoints(
     unit: &Unit<'_>,
     rule: &MigrateRule,
@@ -419,25 +418,23 @@ pub(super) fn add_link_endpoints(
     }
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut present: HashSet<Digest> = HashSet::new();
-    for (file, fact) in rows.iter() {
-        present.extend(fact.entities.iter().map(|e| e.key));
-        present.extend(fact.local.iter().map(|e| local_unit_key(&e.key, file)));
-    }
-    let mut added: BTreeMap<Vec<u8>, PerFileOwnership> = BTreeMap::new();
+    let present: HashSet<Digest> =
+        rows.values().flat_map(|fact| fact.entities.iter().map(|e| e.key)).collect();
+    let mut added: BTreeMap<Vec<u8>, Vec<OwnershipEntry>> = BTreeMap::new();
     for (&tie_key, &e) in &ties.endpoints {
-        if present.contains(&tie_key) || !ns_cache.under_from(ast, e) {
+        // A TU-local unit is in `local` already (W3 lists every one under `--from`, a
+        // pattern's friend included); were one missing, WA3 would fail the fold closed.
+        if present.contains(&tie_key) || is_internal_linkage(ast, e) || !ns_cache.under_from(ast, e)
+        {
             continue;
         }
         let Ok(key) = keys.key(e) else { continue };
         let (id, kind) = (key.id(), key.kind);
-        let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(e).loc()) else { continue };
-        let local = is_internal_linkage(ast, e);
         // The entry must name the key the link carries.
-        let entry_key = if local { local_unit_key(&id, &file) } else { id };
-        if entry_key != tie_key {
+        if id != tie_key {
             continue;
         }
+        let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(e).loc()) else { continue };
         let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
         let ns = if ns.is_empty() { rule.from.clone() } else { ns };
         let mut name = slip_digest::display_name(ast, e);
@@ -454,22 +451,14 @@ pub(super) fn add_link_endpoints(
             name,
             namespace_path: ns,
         };
-        let bucket = added.entry(file).or_default();
-        if local {
-            bucket.local.insert(id, entry);
-        } else {
-            bucket.entities.insert(id, entry);
-        }
+        added.entry(file).or_default().push(entry);
     }
-    for (file, acc) in added {
-        let fact = rows.entry(file).or_insert_with(|| OwnershipFact {
-            entities: Vec::new(),
-            local: Vec::new(),
-        });
-        fact.entities.extend(acc.entities.into_values());
+    for (file, entries) in added {
+        let fact = rows
+            .entry(file)
+            .or_insert_with(|| OwnershipFact { entities: Vec::new(), local: Vec::new() });
+        fact.entities.extend(entries);
         fact.entities.sort_by_key(|e| e.key);
-        fact.local.extend(acc.local.into_values());
-        fact.local.sort_by_key(|e| e.key);
     }
 }
 

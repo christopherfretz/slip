@@ -475,8 +475,9 @@ pub(super) struct FriendTies {
     pub unkeyed_at: Vec<keyless::TextUse>,
     /// FR11: each keyless unit's `(name, cause)`.
     pub keyless_label: HashMap<DeclId, (String, String)>,
-    /// WP-192 review C2: each unit key a link in `links` names -> its unit entity, so
-    /// every key a link carries has an ownership entry (`ownership::add_link_endpoints`).
+    /// WP-192 review C2: each unit key a friend tie's link names -> its unit entity, so
+    /// every such key has an ownership entry (`ownership::add_link_endpoints`). A
+    /// block-scope tie's ends are entities the digest lists already.
     pub endpoints: BTreeMap<Digest, DeclId>,
 }
 
@@ -740,8 +741,6 @@ pub(super) fn block_scope_ties(
         };
         out.by_class.entry(wk).or_default().insert(tk);
         out.links.insert((tk, wk, file));
-        out.endpoints.entry(tk).or_insert(target);
-        out.endpoints.entry(wk).or_insert(writer);
     }
     Ok(())
 }
