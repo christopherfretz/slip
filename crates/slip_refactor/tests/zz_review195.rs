@@ -464,6 +464,40 @@ const PROBES: &[Probe] = &[
         ],
         observers: Some(&[("a.cpp", &[]), ("b.cpp", &[])]),
     },
+    // P19: conversion-function and destructor names that contain a type
+    // reference to a mover (keep vote over the whole member name).
+    Probe {
+        name: "p19-conversion-name",
+        from: "legacy",
+        to: "acme",
+        policy: "stay legacy::H\nstay legacy::g()",
+        files: &[(
+            "a.cpp",
+            "namespace legacy { struct Mine { int v = 3; }; }\n\
+             namespace legacy { struct H { constexpr operator Mine() const { return {}; } }; }\n\
+             namespace legacy { constexpr int g() { return H{}.operator Mine().v; } }\n\
+             static_assert(legacy::g() == 3);\n",
+        )],
+        observers: None,
+    },
+    // P20: macro body naming a local variable in one expansion and a
+    // namespace-scope mover in another.
+    Probe {
+        name: "p20-tier2-local-vs-mover",
+        from: "legacy",
+        to: "acme",
+        policy: "stay legacy::s()",
+        files: &[(
+            "a.cpp",
+            "#define GETX x\n\
+             namespace legacy { constexpr int x = 1; }\n\
+             namespace legacy { constexpr int s() { return GETX; } }\n\
+             constexpr int f() { int x = 2; return GETX; }\n\
+             static_assert(legacy::s() == 1);\n\
+             static_assert(f() == 2);\n",
+        )],
+        observers: None,
+    },
 ];
 
 #[test]
