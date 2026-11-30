@@ -1992,7 +1992,12 @@ fn wp213_fr2b_check_logged_tests() {
     let abc = names(&["a", "b", "c"]);
     let ok = |want: &[String], log: &str| test_runner::check_logged_tests(want, Some(log));
     assert!(ok(&abc, "ok a\nignored c\nok b\n").is_ok());
-    assert!(ok(&abc, "failed b\nok c\nok a").is_ok());
+    // Read after an exit status of 0 only: a failed test there is a
+    // process ended with 0 after it (fix round 3).
+    assert_eq!(
+        ok(&abc, "failed b\nok c\nok a").unwrap_err(),
+        "--logfile line 1: `b` failed, and the binary exited 0"
+    );
     assert!(ok(&[], "").is_ok());
     assert!(ok(&names(&["m::t one"]), "ok m::t one\n").is_ok());
     // `#[ignore = "reason"]`: the reason, spaces and all, comes first.

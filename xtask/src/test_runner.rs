@@ -2982,7 +2982,9 @@ fn run_counted(
 /// "reason"]`, whose reason may hold spaces: the name is the longest
 /// expected one the line ends with) for each, and nothing else. (A failed
 /// test's line can carry a message over several lines; a binary with a
-/// failed test fails by its exit status, and its record is not read.) The record is
+/// failed test fails by its exit status, and its record is not read. It is
+/// read only after the binary exited 0, so a `failed` line there means the
+/// process ended with 0 after a test failed, and is refused.) The record is
 /// written by libtest, not by what the tests print, so a `test result:` line
 /// a test or its child prints does not count, and a runner that does not
 /// run the binary, or a test that ends the process early, leaves tests out.
@@ -3013,6 +3015,11 @@ pub fn check_logged_tests(expected: &[String], log: Option<&str>) -> Result<(), 
         let Some(name) = name.filter(|n| !n.is_empty()) else {
             return Err(format!("--logfile line {lineno}: cannot read `{line}`"));
         };
+        if line.starts_with("failed") {
+            return Err(format!(
+                "--logfile line {lineno}: `{name}` failed, and the binary exited 0"
+            ));
+        }
         if !seen.insert(name) {
             return Err(format!("--logfile line {lineno}: `{name}` recorded twice"));
         }

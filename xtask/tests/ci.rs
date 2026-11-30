@@ -2705,6 +2705,22 @@ fn wp213_fr2b_a_forged_result_line_is_not_counted() {
     let (ok, out) = run_real(&g, vec!["test"], &|_| {});
     assert!(!ok, "a forged `test result:` line passed a binary that stopped early:\n{out}");
     assert!(out.contains("ran the wrong number of tests: expected 2 test(s)"), "{out}");
+
+    // Re-check c's probe `forged_result_line` (fix round 3, WC1; adopted):
+    // the test writes the line to the process's own standard output and
+    // ends it with 0 while the other test fails.
+    let h = Fixture::empty("fr3-forged-stdout");
+    tiny_crate(
+        &h,
+        "#[test]\nfn a_forges() {\n    use std::io::Write;\n    let mut o = std::io::stdout();\n    \
+         o.write_all(b\"\\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\\n\").unwrap();\n    \
+         o.flush().unwrap();\n    std::process::exit(0);\n}\n\n#[test]\nfn b_fails() {\n    panic!(\"red\");\n}\n",
+        None,
+    );
+    let (ok, out) = run_real(&h, vec!["test"], &|_| {});
+    assert!(!ok, "a forged `test result:` line passed a red binary:\n{out}");
+    // `b_fails` may be recorded (failed) before `a_forges` ends the process.
+    assert!(out.contains("ran the wrong number of tests: "), "{out}");
 }
 
 // Fix round 2 (b): a test runs a nested `cargo test` (as xtask's own tests
