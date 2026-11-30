@@ -1759,16 +1759,14 @@ impl Walk<'_> {
         }
     }
 
-    /// The buffer of file location `loc`, if it is a file.
+    /// The buffer of file location `loc`, if it is a file
+    /// ([`is_file_buffer`]).
     pub(crate) fn buffer_of(&self, loc: Loc) -> Option<FileId> {
         if self.sm.is_written_in_scratch_space(loc) {
             return None;
         }
         let (file, _) = self.sm.offset_of(loc)?;
-        if self.sm.file_name(file).starts_with('<') {
-            return None;
-        }
-        Some(file)
+        is_file_buffer(self.sm, file).then_some(file)
     }
 
     /// Whether `file` is read-only by its own path (its class is
@@ -1845,6 +1843,17 @@ impl Walk<'_> {
 /// depth limit is far below it).
 const INCLUDE_CHAIN_LIMIT: usize = 4096;
 
+/// Whether buffer `file` is a file of the unit and not one Kiln made in
+/// memory for the compile (WP-216, audit row 38): an in-memory buffer
+/// (`SourceManager::is_virtual`) with a name Kiln gives those
+/// (`<built-in>`, `<command line>`, `<stdin>`: `image_locs::is_predefined`;
+/// and `<scratch space>`) is not. A file on disk is a file whatever its
+/// name (`<o>.h`); an in-memory buffer with a file's name (a snippet's
+/// file, a module's source) is one too.
+pub(crate) fn is_file_buffer(sm: &SourceManager, file: FileId) -> bool {
+    !(sm.is_virtual(file) && sm.file_name(file).starts_with('<'))
+}
+
 #[cfg(test)]
 mod tests {
     use slip_kiln::kiln::source::{FileId, SourceManager};
@@ -1861,6 +1870,33 @@ mod tests {
         let sm = SourceManager::new();
         let ids = names.iter().map(|n| sm.add_virtual(n, String::new()).unwrap()).collect();
         (sm, ids)
+    }
+
+    /// WP-216 (audit row 38): whether a buffer is a file is Kiln's record
+    /// of its origin (`SourceManager::is_virtual`) with the names Kiln
+    /// gives its in-memory buffers, not the name alone: a file on disk
+    /// named `<o>.h` is a file, an in-memory buffer named like a file (a
+    /// snippet's) is one, and `<built-in>`, `<command line>`, `<stdin>`
+    /// and `<scratch space>` made in memory are not.
+    #[test]
+    fn wp216_a_file_is_kilns_origin_not_its_name() {
+        let root = std::env::var_os("SLIP_TEST_ROOT")
+            .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
+            .join(format!("wp216-buffer-of-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("<o>.h"), "int x;\n").unwrap();
+        let (sm, virt) =
+            buffers(&["<built-in>", "<command line>", "<stdin>", "<scratch space>", "a.h"]);
+        sm.set_work_dir(slip_kiln::kiln::source::WorkDir::at(&root).unwrap());
+        let disk = sm.load_file(std::path::Path::new("<o>.h")).unwrap();
+        assert!(!sm.is_virtual(disk));
+        assert!(sm.file_name(disk).starts_with('<'), "{}", sm.file_name(disk));
+        assert!(super::is_file_buffer(&sm, disk), "a file on disk named `<o>.h`");
+        assert!(super::is_file_buffer(&sm, virt[4]), "a snippet's in-memory file");
+        for &f in &virt[..4] {
+            assert!(!super::is_file_buffer(&sm, f), "{}", sm.file_name(f));
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// `spec/verify.md` §2.1, §5.1: the job's files, against an ownership

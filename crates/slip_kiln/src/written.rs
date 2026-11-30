@@ -133,6 +133,54 @@ pub struct WrittenRef {
     /// (`using a::f;`) **or** a using-enum-declaration: an enumerator
     /// named after `using enum E;` is `via_using`.
     pub via_using: bool,
+    /// What leads the written name before `first`, as Kiln records it
+    /// (Kiln `spec/ast.md` §18.11.2).
+    pub lead: Lead,
+    /// The `~` of a destructor name `~T` (whose `name` is `T`'s): Kiln's
+    /// `WrittenRefs::tilde` of the entry, when recorded.
+    pub tilde: Option<Loc>,
+}
+
+/// What leads a written name before its first component
+/// ([`WrittenRef::first`]): Kiln's record of the chain's head
+/// (`WrittenRefs::global_colon` and `WrittenRefs::specifier_lo`, Kiln
+/// `spec/ast.md` §18.11.2). Slip reads no byte to find these tokens
+/// (`docs/wp/WP-216.md` task 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lead {
+    /// Nothing: the written name starts at `first` (an unqualified name,
+    /// or one whose every qualifier component is an entry).
+    First,
+    /// A leading `::`: where Kiln recorded it (`global_colon` of the
+    /// chain's head entry), `None` when it recorded no location.
+    Global(Option<Loc>),
+    /// A `decltype(...)::` or splice specifier, which has no entry: its
+    /// first token as Kiln recorded it (`specifier_lo` of the chain's head
+    /// entry: the `decltype`, the `[:`, or the `template` of
+    /// `template [: r :]<...>::`), `None` when it recorded none.
+    Specifier(Option<Loc>),
+    /// A qualifier entry recorded after the entry it qualifies (never
+    /// seen; Kiln `spec/ast.md` §18.2 says each precedes): where the name
+    /// starts is not known.
+    Unknown,
+}
+
+impl WrittenRef {
+    /// The first token of the whole written name (`spec/api.md` §6.6 rule
+    /// 2: the first token of its qualifier, a leading `::` included), as
+    /// Kiln records it: the leading `::`, the first token of an unlinked
+    /// `decltype(...)::` or splice specifier, else `first`; for an
+    /// unqualified destructor name (`destructor`: the referent is a
+    /// destructor), its `~`. `None` when Kiln recorded no such token
+    /// (never a start that might be too late).
+    pub fn written_start(&self, destructor: bool) -> Option<Loc> {
+        match self.lead {
+            Lead::Global(at) | Lead::Specifier(at) => at,
+            Lead::Unknown => None,
+            Lead::First if destructor && self.first == self.name.lo => self.tilde,
+            Lead::First => Some(self.first),
+        }
+    }
 }
 
 /// A written name without a referent: a dependent name of a template
@@ -506,9 +554,20 @@ fn refs_of(table: &WrittenRefs, shadow: impl Fn(DeclId) -> bool) -> Vec<WrittenR
         if !seen.insert((e.role, span_key(e.range), referent)) {
             continue;
         }
-        let (first, global) = first_of(table, id.index(), e);
+        let (first, lead) = first_of(table, id, e);
+        let global = matches!(lead, Lead::Global(_));
         let via_using = e.found.is_some_and(&shadow);
-        out.push(WrittenRef { role: e.role, name: e.range, first, referent, global, via_using });
+        let tilde = table.tilde(id);
+        out.push(WrittenRef {
+            role: e.role,
+            name: e.range,
+            first,
+            referent,
+            global,
+            via_using,
+            lead,
+            tilde,
+        });
     }
     out
 }
@@ -535,7 +594,8 @@ fn all_written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<DetailedRef> {
         if !seen.insert((e.role, span_key(e.range), referent)) {
             continue;
         }
-        let (first, global) = first_of(table, id.index(), e);
+        let (first, lead) = first_of(table, id, e);
+        let global = matches!(lead, Lead::Global(_));
         let using_shadow = using_shadow_of(ast, e.found);
         let using_directive = table.using_directive(id);
         let found_in = found_scope_of(ast, table, id, e, referent);
@@ -1144,28 +1204,30 @@ pub fn origin(unit: &Unit<'_>, referent: DeclId) -> DeclId {
 /// what it was made from, so a chain is as long as templates are nested).
 const ORIGIN_LIMIT: u32 = 256;
 
-/// The start of the whole written name of entry `e` (index `at`) and
-/// whether it starts with `::`: the qualifier chain walked to its end.
-/// Each qualifier precedes the entry it qualifies (Kiln `spec/ast.md`
-/// §18.2), so the walk ends.
-fn first_of(table: &WrittenRefs, at: usize, e: &Entry) -> (Loc, bool) {
-    let (mut first, mut link, mut at) = (e.range.lo, e.qualifier.link(), at);
+/// The start of the first component of the whole written name of entry
+/// `e` (id `id`) and what leads it ([`Lead`]): the qualifier chain walked
+/// to its end, and Kiln's record of the head's leading token. Each
+/// qualifier precedes the entry it qualifies (Kiln `spec/ast.md` §18.2),
+/// so the walk ends.
+fn first_of(table: &WrittenRefs, id: WrittenRefId, e: &Entry) -> (Loc, Lead) {
+    let (mut first, mut link, mut at) = (e.range.lo, e.qualifier.link(), id);
     loop {
         match link {
+            QualLink::None => return (first, Lead::First),
             // A `decltype(...)::` or splice specifier has no entry (Kiln
             // WP-2828 links it as `Specifier`; at `4a83f6e3c` the link was
             // `None`): it ends the chain, as `WrittenRef::first` says.
-            QualLink::None | QualLink::Specifier => return (first, false),
-            QualLink::Global => return (first, true),
-            QualLink::Entry(q) if q.index() < at => {
+            QualLink::Specifier => return (first, Lead::Specifier(table.specifier_lo(at))),
+            QualLink::Global => return (first, Lead::Global(table.global_colon(at))),
+            QualLink::Entry(q) if q.index() < at.index() => {
                 let qe = table.get(q);
                 first = qe.range.lo;
                 link = qe.qualifier.link();
-                at = q.index();
+                at = q;
             }
             QualLink::Entry(_) => {
                 debug_assert!(false, "a qualifier entry after the entry it qualifies");
-                return (first, false);
+                return (first, Lead::Unknown);
             }
         }
     }

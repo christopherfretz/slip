@@ -243,6 +243,10 @@ pub struct Inclusions {
     /// The conditionals and the macro events of every name they read, in
     /// preprocessing order (WP-180 fix round 3).
     pub stream: PpStream,
+    /// The lines of every recorded conditional directive, by file
+    /// (`PpRecord::conds`, `Conditional::directive`): what
+    /// `crate::ranges` refuses a range on (WP-216).
+    pub cond_lines: crate::ranges::CondLines,
 }
 
 /// Where a recorded `#define` was written (`Inclusions::from_record`).
@@ -303,6 +307,7 @@ impl Inclusions {
             rows,
             incomplete,
             stream,
+            cond_lines: crate::ranges::CondLines::of_record(record, sm),
         }
     }
 }
