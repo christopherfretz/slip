@@ -695,7 +695,14 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
   `block-scope` (fix round 3, WC2). A class member, a local class, an ordinary
   or `static` local variable, a block-scope using-declaration, a scoped
   enumerator, a member of another namespace, or a specialisation declares no
-  name there and is not recorded.
+  name there and is not recorded. Fix round 6 (WF2): two kinds of declaration
+  enter names that are not their own. Each enumerator a namespace-scope
+  `using enum` brings ([enum.udecl]/2) is recorded in the scope of the
+  `using enum` (its `what` is `enumerator a `using enum` brings`), and each
+  member of a namespace-scope anonymous union, at any depth of nested
+  anonymous structs and unions ([class.union.anon]/1), in the scope the union
+  is declared in (`member of an anonymous union`). A `using enum` or an
+  anonymous union in a class or a block enters nothing there.
 
 - `ambiguous` (fix round 4, WD1): a declaration, of any kind (a namespace, a
   class, a function, a variable, a typedef, an alias, an enumerator, a
@@ -733,7 +740,23 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
     site (a use from inside a user namespace holding the directive). No
     exemption applies: the row is recorded even when the translation unit
     declares `rule.to[..depth]` first. Its `what` ends `, which a
-    using-directive reaches` when only this case applies.
+    using-directive reaches` when only this case applies; or
+  - (fix round 6, WF1) a function or function template named
+    `rule.to[depth-1]`, anywhere: a member of any namespace, a friend (a hidden
+    friend, a friend declared only, a friend function template; in a class or a
+    class template, instantiated or not), or a block-scope function declaration.
+    Argument-dependent lookup may find it from a call such as `acme(s)` or
+    `acme<int>(s)` whose unqualified name ordinary lookup then finds to be the
+    new namespace, which turns argument-dependent lookup off
+    ([basic.lookup.argdep]/3: clang then rejects the call, "unexpected namespace
+    name"). The conservative form: no use site is consulted, and no exemption
+    applies. A member function is not found so and is not recorded. Its `what`
+    ends `, which argument-dependent lookup may find` when only this case
+    applies, and names the declaration's scope (`a class` when that scope is no
+    namespace).
+  The names that fix round 6 records (WF2, under `not_namespace`) are judged by
+  every case above as any other declaration: a `using enum` in a namespace a
+  directive nominates, or in a prefix scope, or an anonymous union so placed.
 
   The directive itself is read by the extractor, not looked up in the basis:
   its effect reaches the map as the fold's `to_ambiguous` refusal in the block
@@ -816,7 +839,10 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
   round 8, SF-H3). A bare `stay x` or `moves x` never names it, even when
   no other entity is called `x` (fix round 9, SF-I3).
   The same holds for a member of an **inline** root namespace, which clang
-  prints unqualified (`f()` for `legacy::f`). The qualified name is
+  prints unqualified (`f()` for `legacy::f`, `Z<int type-parameter-0-0::*>` for
+  a partial specialisation of `legacy::Z`: a `::` inside template arguments or
+  parameters is no qualifier, nor is an operator's symbol a bracket; WP-193 fix
+  round 6, N-F1). The qualified name is
   `slip_model::migrate::policy_name(display, namespace_path)`, and the map
   displays subjects, and so pins, by it (WP-193 fix round 2, N-B1), so a
   rendered pin always names its entity as a `stay` entry. This holds for
@@ -836,6 +862,14 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
 - Any `stay` (including `stay <path>::*`) or `moves` entry that matches no
   entity in any observer fails the fold with `PolicyNamesNothing`:
   `policy: <directive> <target> names no entity` (`09` §3.1).
+- A `stay` or `moves` entry other than `<path>::*` whose matches lie in more
+  than one `namespace_path` fails the fold with `PolicyAmbiguous`: `policy:
+  <directive> <target> is ambiguous: it names entities in `<ns>`, `<ns>``
+  (WP-193 fix round 6, N-F1). A display can leave out an inline namespace
+  between named ones (`legacy::sub::Z` and `legacy::v1::sub::Z`, `v1` and
+  the root inline, both print `sub::Z`); naming them all would keep an entity
+  the user did not name. Such a pin set does not cure (it fails closed);
+  `stay <path>::*` names one namespace's entities.
 
 ### 4.3 Stay set fixed point (S1, S2, S3, S6, S7 + pluggable rules)
 
