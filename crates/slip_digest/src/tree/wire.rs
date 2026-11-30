@@ -44,8 +44,12 @@ use super::merkle::{
 };
 use super::sl2::Sl2;
 
-/// Wire format version for serialised spines.
-pub const SPINE_WIRE_VERSION: u8 = 1;
+/// Version of the tree encoding: the spine wire format and what a node's
+/// shallow stream and flags hold (`TAG_SHALLOW` carries it too). A spine of
+/// another version is refused with [`TreeError::Version`]. 2: own-spelling
+/// facts in the node that read them (fix round 3 part b) and
+/// [`NodeFlags::PARTIAL`] (fix round 4).
+pub const SPINE_WIRE_VERSION: u8 = 2;
 
 const BODY_PRUNED: u8 = 0;
 const BODY_FULL_TREE: u8 = 1;
@@ -111,7 +115,7 @@ pub(crate) fn decode_limited(bytes: &[u8], lim: Limits) -> Result<Spine, TreeErr
     let mut dec = Decoder::new(bytes);
     let version = dec.u8().map_err(|_| TreeError::Malformed("missing version"))?;
     if version != SPINE_WIRE_VERSION {
-        return Err(TreeError::Malformed("unsupported spine version"));
+        return Err(TreeError::Version(version));
     }
 
     // Places: strictly ascending.
@@ -308,9 +312,8 @@ fn decode_u32(dec: &mut Decoder<'_>, what: &'static str) -> Result<u32, TreeErro
 fn decode_node_head(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<DecodedHead, TreeError> {
     let shallow = dec.digest().map_err(|_| TreeError::Malformed("node shallow"))?;
     let raw_flags = dec.u8().map_err(|_| TreeError::Malformed("node flags"))?;
-    if raw_flags & !NodeFlags::KNOWN_MASK != 0 {
-        return Err(TreeError::Malformed("unknown node flags"));
-    }
+    // Every bit of the byte is known from version 2 (`NodeFlags::KNOWN_MASK`
+    // is `0xFF`); a new flag needs a new byte and a new version.
     let flags = NodeFlags(raw_flags);
     let has_extent = dec.bool().map_err(|_| TreeError::Malformed("extent opt"))?;
     let extent = if has_extent {

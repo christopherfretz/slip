@@ -51,8 +51,8 @@ use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
 use super::extents::{
-    ExtentCtx, LocalPlace, is_expr_written, is_lvalue_to_rvalue_scalar, is_stmt_written,
-    pattern_origin, value_category_tag,
+    DeclExtentSrc, ExtentCtx, LocalPlace, is_expr_written, is_lvalue_to_rvalue_scalar,
+    is_stmt_written, pattern_origin, value_category_tag,
 };
 use super::merkle::{
     EntityTree, ExprHoleInfo, NodeFlags, RelExtent, TAG_SHALLOW, TreeNode, finalize_tree_node,
@@ -114,6 +114,9 @@ pub struct TreeContext<'a> {
     tokens: Tokens<'a>,
     expr_extents: ExprExtents<'a>,
     locals_numbered: bool,
+    /// The whole-TU cause every tree of this TU takes before its own
+    /// ([`tu_cause`]), computed once.
+    tu_cause: std::cell::OnceCell<Option<Cause>>,
 }
 
 impl std::fmt::Debug for TreeContext<'_> {
@@ -127,7 +130,18 @@ impl<'a> TreeContext<'a> {
     pub fn new(input: &Input<'a>, tokens: Tokens<'a>, rules: &'a RuleTable) -> TreeContext<'a> {
         let expr_extents =
             ExprExtents::new(input.ast, input.sm, tokens.interner(), tokens.lex_options());
-        TreeContext { walk: Walk::new(input, rules), tokens, expr_extents, locals_numbered: false }
+        TreeContext {
+            walk: Walk::new(input, rules),
+            tokens,
+            expr_extents,
+            locals_numbered: false,
+            tu_cause: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// [`tu_cause`] of this TU, once.
+    fn tu_cause(&self) -> Option<Cause> {
+        *self.tu_cause.get_or_init(|| tu_cause(&self.walk))
     }
 
     fn ensure_locals_numbered(&mut self) {
@@ -216,6 +230,7 @@ impl<'a> TreeContext<'a> {
         place_map: Option<&dyn Fn(u32) -> u32>,
     ) -> EntityTree {
         self.ensure_locals_numbered();
+        let tu = self.tu_cause();
         let e = self.walk.entity(entity);
         let read = crate::local::stream_source(&mut self.walk, e);
         let (base_file, base_offset) = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, read);
@@ -238,7 +253,7 @@ impl<'a> TreeContext<'a> {
         let mut root = builder.build_decl_tree(read, e, true, false);
         #[cfg(debug_assertions)]
         builder.check_fact_placement();
-        let cause = builder.cause.or_else(|| no_decl_extents(self.walk.ast));
+        let cause = tu.or(builder.cause).or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
         }
@@ -266,6 +281,7 @@ impl<'a> TreeContext<'a> {
             return None;
         }
         let def = crate::demand::defining_declaration(&self.walk, e)?;
+        let tu = self.tu_cause();
         let (base_file, base_offset) = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, def);
 
         let saved_unit = self.walk.take_unit();
@@ -287,7 +303,7 @@ impl<'a> TreeContext<'a> {
         let mut root = builder.build_definition_root(e, def);
         #[cfg(debug_assertions)]
         builder.check_fact_placement();
-        let cause = builder.cause.or_else(|| no_decl_extents(self.walk.ast));
+        let cause = tu.or(builder.cause).or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
         }
@@ -303,6 +319,25 @@ impl<'a> TreeContext<'a> {
             cause,
         })
     }
+}
+
+/// The cause every entity and definition tree of the TU takes, before any
+/// other (WP-185 fix round 4, WA-d1 and N-d1): the flat walk's whole-TU
+/// refusals, [`crate::walk::K1_TU`] and then [`crate::walk::K9_TU`], by the
+/// predicates `walk::refuse_k1_tu` and `walk::refuse_k9_tu` read; then
+/// [`Cause::Error`] in an error TU: the AST holds a declaration Kiln found
+/// invalid without a substitution-failure mark (`digest.invalid.unmarked`, a
+/// real error, `spec/digest.md` §10) or an erroneous expression
+/// ([`crate::units::holds_error_expr`]). Kiln's recovery may change what
+/// other declarations of the TU mean, so no tree of it is trusted. Two entities that share a key in an
+/// erroneous TU (`struct S { int x; int x; };`) have one flat unit, which
+/// is `error`, and a tree each; the tree of the valid one would otherwise be
+/// determinate.
+fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
+    crate::walk::k1_tu(w).or_else(|| crate::walk::k9_tu(w)).or_else(|| {
+        (crate::units::unmarked_invalid(w.ast) > 0 || crate::units::holds_error_expr(w.ast))
+            .then_some(Cause::Error)
+    })
 }
 
 /// SF-C (WP-185 FR2): a tree is defined only over an AST that records Kiln's
@@ -395,6 +430,9 @@ struct TreeBuilder<'a, 'b, 'c> {
     /// Debug builds only: each finished node's final extent.
     #[cfg_attr(not(debug_assertions), allow(dead_code))]
     node_extents: Vec<(Owner, Option<RelExtent>)>,
+    /// Whether the declaration being expanded leaves out a part of its
+    /// source it holds elsewhere or not at all ([`NodeFlags::PARTIAL`]).
+    omitted: bool,
 }
 
 /// The node a [`TreeBuilder::finish_shallow`] finishes: the owner the
@@ -502,6 +540,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             root_extent: None,
             fact_checks: Vec::new(),
             node_extents: Vec::new(),
+            omitted: false,
         }
     }
 
@@ -662,6 +701,28 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         );
     }
 
+    /// The extent and flags of declaration `d`'s node (WP-185 fix round 4,
+    /// `spec/digest.md` §15.5 rules (a) and (b)): no extent where Kiln's
+    /// table has none for `d` or its pattern (the fallback may leave out
+    /// what the node holds, such as a member template's return type in a
+    /// class template specialisation, so the node is never a hole), and
+    /// [`NodeFlags::PARTIAL`] where the extent is the pattern's (an
+    /// instantiation may not hold all of it).
+    fn held_decl_extent(
+        &self,
+        d: DeclId,
+        use_own: bool,
+        children_bounds: Option<(u32, u32)>,
+        flags: NodeFlags,
+    ) -> (Option<RelExtent>, NodeFlags) {
+        let (extent, src) = self.ext.decl_extent_src(d, use_own, children_bounds);
+        match src {
+            DeclExtentSrc::Own => (extent, flags),
+            DeclExtentSrc::Pattern => (extent, NodeFlags(flags.0 | NodeFlags::PARTIAL)),
+            DeclExtentSrc::Fallback => (None, flags),
+        }
+    }
+
     fn make_placeholder(what: &'static str) -> TreeNode {
         let mut s = Stream::new();
         s.uv(DOMAIN_SYNTH_PLACEHOLDER).bytes(what.as_bytes());
@@ -743,7 +804,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let start = results.len() - child_count;
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let children_bounds = children_bounds_of(&children);
-                    let extent = self.ext.decl_extent(d, use_own, children_bounds);
+                    let (extent, flags) = self.held_decl_extent(d, use_own, children_bounds, flags);
                     self.note_extent(Owner::Decl(d, use_own), extent);
                     results.push(finalize_tree_node(shallow, flags, extent, None, children));
                 }
@@ -820,15 +881,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let start = results.len() - child_count;
                     let children: Vec<TreeNode> = results.drain(start..).collect();
                     let children_bounds = children_bounds_of(&children);
-                    let extent = self.ext.decl_extent(def, false, children_bounds);
-                    self.note_extent(Owner::DefRoot(def), extent);
-                    results.push(finalize_tree_node(
-                        shallow,
+                    let (extent, flags) = self.held_decl_extent(
+                        def,
+                        false,
+                        children_bounds,
                         NodeFlags(NodeFlags::WRITTEN),
-                        extent,
-                        None,
-                        children,
-                    ));
+                    );
+                    self.note_extent(Owner::DefRoot(def), extent);
+                    results.push(finalize_tree_node(shallow, flags, extent, None, children));
                 }
             }
         }
@@ -972,15 +1032,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     let start = results.len() - child_count;
                     let kids: Vec<TreeNode> = results.drain(start..).collect();
                     let bounds = children_bounds_of(&kids);
-                    let extent = self.ext.decl_extent(def, false, bounds);
+                    let (extent, flags) =
+                        self.held_decl_extent(def, false, bounds, NodeFlags(NodeFlags::WRITTEN));
                     self.note_extent(Owner::DefRoot(def), extent);
-                    results.push(finalize_tree_node(
-                        shallow,
-                        NodeFlags(NodeFlags::WRITTEN),
-                        extent,
-                        None,
-                        kids,
-                    ));
+                    results.push(finalize_tree_node(shallow, flags, extent, None, kids));
                 }
                 other => {
                     results.push(self.run_tasks(other));
@@ -1297,6 +1352,10 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             n.ty()
         };
         let definition_class = crate::demand::definition_class(self.w, e);
+        // A definition-class declaration's definition (body, initialiser,
+        // constructor initialisers, contracts, enumerators) is in its
+        // `definition` tree, not here (`NodeFlags::PARTIAL`).
+        let saved_omitted = std::mem::replace(&mut self.omitted, definition_class);
         let moved = (function || ast.decls.var(d).is_some())
             && definition_class
             && crate::demand::pattern_holds_placeholder(self.w, e);
@@ -1386,6 +1445,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
         let shallow = self.finish_shallow(Owner::Decl(d, use_own), s);
         let child_count = children.len();
+        let omitted = std::mem::replace(&mut self.omitted, saved_omitted);
+        let flags = if omitted { NodeFlags(flags.0 | NodeFlags::PARTIAL) } else { flags };
         tasks.push(BuildTask::FinishDecl {
             d,
             shallow,
@@ -1677,6 +1738,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     });
                 }
                 let write_init = !crate::decl_class::instantiated_field(self.w, d);
+                if init.is_some() && !write_init {
+                    self.omitted = true;
+                }
                 let init = init.filter(|_| write_init);
                 s.opt(init.is_some());
                 if let Some(x) = init {
@@ -3066,11 +3130,12 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 } else {
                     s.uv(REF_NONE).indeterminate(Cause::Unaccounted("ExprNode/DeclRefExpr.a"));
                 }
-                let targs = ast.exprs.decl_ref_extra(e).and_then(|x| {
-                    let &DeclRefExtra { qualifier: _, template_args, found_decl: _ } = x;
-                    template_args
+                let (qualifier, targs) = ast.exprs.decl_ref_extra(e).map_or((None, None), |x| {
+                    let &DeclRefExtra { qualifier, template_args, found_decl: _ } = x;
+                    (qualifier, template_args)
                 });
                 self.write_decl_ref_extra(&mut s, DeclId::try_new(a), targs);
+                self.decl_ref_extra_lost_sugar(&mut s, DeclId::try_new(a), qualifier, targs);
                 crate::own_spelling::name_parts(self.w, &mut s, e);
                 self.write_local_value_if_by_value(&mut s, e);
             }
@@ -4218,6 +4283,29 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         }
     }
 
+    /// The lost-sugar scan of a `DeclRefExtra`'s qualifier and arguments,
+    /// as the flat walk's `expr_core::decl_ref` and `expr::cold` read it
+    /// (WP-106; WP-185 fix round 4, SF-d2).
+    fn decl_ref_extra_lost_sugar(
+        &mut self,
+        s: &mut Stream,
+        named: Option<DeclId>,
+        qualifier: Option<NnsId>,
+        template_args: Option<ArgListId>,
+    ) {
+        for c in crate::expr_core::decl_ref_extra_lost_sugar_causes(
+            self.w,
+            named,
+            qualifier,
+            template_args,
+        )
+        .into_iter()
+        .flatten()
+        {
+            s.indeterminate(c);
+        }
+    }
+
     fn write_local_value_if_by_value(&mut self, s: &mut Stream, e: ExprId) {
         if self.w.by_value == 0 {
             return;
@@ -4262,8 +4350,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 ast.redecls_of(first)
                     .any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_virtual()))
             });
+            // As the flat walk's `expr::cold` (`member_extra-record`): Kiln
+            // keeps a `member_extra` row only on a `MemberExpr`.
+            if tail != ColdTail::Member {
+                s.indeterminate(Cause::Unaccounted("ColdExprData/member_extra-record"));
+            }
             s.bool(qualifier.is_some() && is_virt);
             self.write_decl_ref_extra(s, member, template_args);
+            self.decl_ref_extra_lost_sugar(s, member, qualifier, template_args);
             crate::own_spelling::name_parts(self.w, s, e);
         } else {
             s.bool(false);
@@ -4279,6 +4373,9 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         if let Some(&OverloadedMember { qualifier, template_args, naming_class }) =
             maps.member_overload.get(e)
         {
+            if tail != ColdTail::Member {
+                s.indeterminate(Cause::Unaccounted("ColdExprData/member_overload"));
+            }
             s.opt(true);
             s.opt(qualifier.is_some());
             if let Some(q) = qualifier {
@@ -4349,7 +4446,12 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         let (unresolved, cast) = match tail {
             ColdTail::UnresolvedConstruct => (written, None),
             ColdTail::ExplicitCast => (None, written),
-            ColdTail::Member | ColdTail::Other => (None, None),
+            ColdTail::Member | ColdTail::Other => {
+                if written.is_some() {
+                    s.indeterminate(Cause::Unaccounted("ColdExprData/cast_written-cast"));
+                }
+                (None, None)
+            }
         };
         self.w.write_type_opt(s, unresolved);
         self.w.write_type_opt(s, cast);

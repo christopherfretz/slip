@@ -10,7 +10,11 @@ use super::sl2::Sl2;
 use crate::Cause;
 
 /// Tagged digest domains (all ASCII without NUL).
-pub(crate) const TAG_SHALLOW: &str = "slip.tree.shallow.v1";
+/// The shallow-digest domain, versioned with [`super::SPINE_WIRE_VERSION`]
+/// (WP-185 fix round 4, N-d4): any change to what a node's shallow stream
+/// holds bumps both, so roots from another build are never equal and its
+/// spines are refused by name ([`TreeError::Version`]).
+pub(crate) const TAG_SHALLOW: &str = "slip.tree.shallow.v2";
 pub(crate) const TAG_NODE: &str = "slip.tree.node.v1";
 pub(crate) const TAG_LIST: &str = "slip.tree.list.v1";
 pub(crate) const TAG_MERKLE_T: &str = "slip.tree.merkle.v1";
@@ -122,8 +126,19 @@ impl NodeFlags {
     /// Entity tree is indeterminate (`EntityTree::cause.is_some()`): set on
     /// the root node so `check` refuses even a manually constructed spine.
     pub const INDETERMINATE: u8 = 1 << 6;
+    /// The node's extent spells source the node does not hold (WP-185 fix
+    /// round 4, `spec/digest.md` §15.5 rule (b)): an instantiated
+    /// declaration whose extent is its pattern's (an uninstantiated body,
+    /// initialiser or member), a definition-class declaration whose
+    /// definition is in its `definition` tree, an instantiated field's
+    /// default member initialiser. `locate` stops at such a node only for a
+    /// range equal to its extent.
+    pub const PARTIAL: u8 = 1 << 7;
 
-    pub const KNOWN_MASK: u8 = 0x7F;
+    /// The flag bits a node may carry: all eight from version 2
+    /// ([`super::SPINE_WIRE_VERSION`]). A new flag needs a new byte and a
+    /// new version.
+    pub const KNOWN_MASK: u8 = 0xFF;
 
     pub const fn has(self, bit: u8) -> bool {
         self.0 & bit != 0
@@ -156,6 +171,10 @@ impl NodeFlags {
     pub const fn indeterminate(self) -> bool {
         self.has(Self::INDETERMINATE)
     }
+
+    pub const fn partial(self) -> bool {
+        self.has(Self::PARTIAL)
+    }
 }
 
 /// Path from the entity's root to a node (child indices at each level).
@@ -186,6 +205,10 @@ pub enum TreeError {
     AuthRootMismatch,
     /// Serialised spine bytes are malformed or non-canonical.
     Malformed(&'static str),
+    /// The spine was written by a build whose tree encoding version (the
+    /// value, the spine's first byte) is not [`super::SPINE_WIRE_VERSION`]:
+    /// its shallow digests and flags are another encoding's (N-d4).
+    Version(u8),
     /// Entity tree is indeterminate or exceeded structural bounds.
     Indeterminate(Cause),
     /// `spine` cannot emit a spine that [`Spine::decode`] accepts: both the
@@ -203,6 +226,11 @@ impl std::fmt::Display for TreeError {
             TreeError::TreeRootMismatch => f.write_str("spine tree-digest root mismatch"),
             TreeError::AuthRootMismatch => f.write_str("spine authentication root mismatch"),
             TreeError::Malformed(why) => write!(f, "malformed spine: {why}"),
+            TreeError::Version(v) => write!(
+                f,
+                "spine written by tree encoding version {v}; this build reads version {}",
+                super::SPINE_WIRE_VERSION
+            ),
             TreeError::Indeterminate(c) => write!(f, "indeterminate entity tree: {c}"),
             TreeError::SpineLimit(why) => write!(f, "no decodable spine: {why}"),
         }
@@ -237,7 +265,7 @@ pub enum MerkleT {
 /// overflow the stack on deep honest trees. `Debug` prints this node's own
 /// fields and the number of children, not the subtree.
 pub struct TreeNode {
-    /// Hash of this node's shallow properties (`H("slip.tree.shallow.v1", ...)`).
+    /// Hash of this node's shallow properties (`H("slip.tree.shallow.v2", ...)`).
     pub shallow: Digest,
     pub flags: NodeFlags,
     /// Extent relative to the entity's first byte, if this node has a file extent.
@@ -1073,9 +1101,8 @@ pub(crate) fn recompute_tree_node(root: &TreeNode) -> Result<CheckedSummary, Tre
         }
         let frame = stack.pop().expect("stack non-empty");
         let n = frame.node;
-        if n.flags.0 & !NodeFlags::KNOWN_MASK != 0 {
-            return Err(TreeError::Malformed("unknown node flag bits"));
-        }
+        // Every bit of the flags byte is known from version 2
+        // (`NodeFlags::KNOWN_MASK`); there is no unknown bit to refuse.
         if n.flags.is_expr() != n.expr_info.is_some() {
             return Err(TreeError::Malformed("expr_info presence disagrees with IS_EXPR"));
         }
@@ -1211,9 +1238,7 @@ pub(crate) fn recompute_spine_node_checked(
     while let Some(task) = tasks.pop() {
         match task {
             Task::EnterNode(n) => {
-                if n.flags.0 & !NodeFlags::KNOWN_MASK != 0 {
-                    return Err(TreeError::Malformed("unknown node flag bits"));
-                }
+                // Every flag bit is known (`NodeFlags::KNOWN_MASK`).
                 if n.flags.is_expr() != n.expr_info.is_some() {
                     return Err(TreeError::Malformed("expr_info presence disagrees with IS_EXPR"));
                 }

@@ -8,6 +8,11 @@
 //!   `equal` fixture, for every written non-synthetic AST node with a non-empty
 //!   extent, `locate_in_tree(tree, ext.range())` MUST never return a node with
 //!   a larger extent than `ext`.
+//! - `determinacy_flat_indeterminate_tree_indeterminate` (WP-185 FR4, SF-d1):
+//!   across every `differ`, `equal` and `indeterminate` fixture, every key
+//!   whose flat (non-`Derived`) unit is indeterminate has an indeterminate
+//!   entity tree, and in a TU the flat walk refuses whole (`K1_TU`, `K9_TU`,
+//!   an `error` unit) every entity and definition tree is indeterminate.
 
 #![allow(clippy::unwrap_used, reason = "corpus regression assertions")]
 
@@ -92,6 +97,142 @@ fn all_corpus_dirs() -> Vec<PathBuf> {
     let mut d = common::dirs("differ");
     d.extend(common::dirs("equal"));
     d
+}
+
+/// Known exceptions to `determinacy_flat_indeterminate_tree_indeterminate`:
+/// `(fixture directory suffix, entity name, reason)`. Each entry is a
+/// flat-indeterminate unit whose tree is allowed to stay determinate, with
+/// the reason that is sound. Empty: the tree mirrors every flat refusal.
+const DETERMINACY_EXCEPTIONS: &[(&str, &str, &str)] = &[];
+
+/// SF-d1 (WP-185 FR4): the tree builder twins every flat-walk refusal.
+/// Across EVERY `differ`, `equal` and `indeterminate` fixture:
+///
+/// 1. every key whose flat non-`Derived` unit is indeterminate (flag bit 0)
+///    has an indeterminate entity tree (a named `cause`), unless it is listed
+///    in [`DETERMINACY_EXCEPTIONS`];
+/// 2. in a TU whose flat output holds a `k1-tu`, `k9-tu` or `error` cause,
+///    every entity tree and every definition tree is indeterminate (N-d1,
+///    WA-d1: the flat walk refuses the TU, so no tree of it may be trusted).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn determinacy_flat_indeterminate_tree_indeterminate() {
+    on_walk_stack(|| {
+        let mut dirs = common::dirs("differ");
+        dirs.extend(common::dirs("equal"));
+        dirs.extend(common::dirs("indeterminate"));
+        let mut misses: Vec<String> = Vec::new();
+        let mut excepted = 0usize;
+        let mut trees = 0usize;
+        let mut flat_indet = 0usize;
+        let mut gated_sides = 0usize;
+        for dir in &dirs {
+            let shown = dir.display().to_string();
+            for side in [common::Side::A, common::Side::B] {
+                let r = with_side_parsed(dir, side, |p| {
+                    let path =
+                        |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
+                    let rules = RuleTable::empty();
+                    let options = Options {
+                        rules: &rules,
+                        read_only: slip_digest::ReadOnly::NO_FILE,
+                        existing: &[],
+                        existing_local: &[],
+                        detail: Detail::All,
+                        names: true,
+                        rule_use: false,
+                        reach_net: false,
+                        owned_lists: false,
+                    };
+                    let output = slip_digest::digest(&input, &options);
+                    let units = common::index(&output);
+                    let tu_gate: Option<String> = output
+                        .causes
+                        .iter()
+                        .map(|(_, c)| c.to_string())
+                        .find(|c| c == "error" || c.ends_with("k1-tu") || c.ends_with("k9-tu"));
+                    let mut ctx = TreeContext::new(&input, p.unit().tokens(), &rules);
+                    let mut out = (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some());
+                    for ent in ctx.entities() {
+                        let Some(k) = ctx.entity_key(ent) else { continue };
+                        let tree = ctx.entity_tree(ent);
+                        out.1 += 1;
+                        let us: Vec<&common::UnitInfo> = units
+                            .get(&k)
+                            .into_iter()
+                            .flatten()
+                            .filter(|u| u.class != GroupClass::Derived)
+                            .collect();
+                        let name = us.first().map(|u| u.name.clone()).unwrap_or_default();
+                        if us.iter().any(|u| u.flags & 1 != 0) {
+                            out.2 += 1;
+                            if tree.cause.is_none() {
+                                let c = us
+                                    .iter()
+                                    .find_map(|u| u.cause.map(|c| c.to_string()))
+                                    .unwrap_or_default();
+                                let known = DETERMINACY_EXCEPTIONS
+                                    .iter()
+                                    .any(|(d, n, _)| shown.ends_with(d) && *n == name);
+                                if known {
+                                    out.3 += 1;
+                                } else {
+                                    out.0.push(format!(
+                                        "{shown}:{side:?}: `{name}` flat `{c}`, tree determinate"
+                                    ));
+                                }
+                            }
+                        }
+                        if let Some(g) = &tu_gate {
+                            if tree.cause.is_none() {
+                                out.0.push(format!(
+                                    "{shown}:{side:?}: `{name}` entity tree determinate in a TU \
+                                     the flat walk refuses ({g})"
+                                ));
+                            }
+                            if let Some(dt) = ctx.definition_tree(ent)
+                                && dt.cause.is_none()
+                            {
+                                out.0.push(format!(
+                                    "{shown}:{side:?}: `{name}` definition tree determinate in \
+                                     a TU the flat walk refuses ({g})"
+                                ));
+                            }
+                        }
+                    }
+                    out
+                });
+                // A side that does not parse cleanly (modules, unexpected
+                // errors) is not digested by the corpus suites either.
+                if let Ok((m, n, f, e, gated)) = r {
+                    misses.extend(m);
+                    trees += n;
+                    flat_indet += f;
+                    excepted += e;
+                    gated_sides += usize::from(gated);
+                }
+            }
+        }
+        assert!(trees > 40_000, "expected the full corpus (got {trees} entity trees)");
+        assert!(flat_indet > 500, "expected many flat-indeterminate keys (got {flat_indet})");
+        assert!(gated_sides > 50, "expected many TU-refused sides (got {gated_sides})");
+        assert!(
+            DETERMINACY_EXCEPTIONS.is_empty() || excepted > 0,
+            "no listed exception occurs any more: prune DETERMINACY_EXCEPTIONS"
+        );
+        assert!(
+            misses.is_empty(),
+            "{} determinacy misses ({flat_indet} flat-indeterminate keys, {trees} trees):\n{}",
+            misses.len(),
+            misses.join("\n")
+        );
+    });
 }
 
 type SideEntry = (Digest, Option<String>, String, Vec<(GroupClass, Digest)>);

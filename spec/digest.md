@@ -3005,7 +3005,11 @@ nothing is computed for an entity nobody asks about (`TreeContext`).
 
 ### 15.1 Tree digest `t(n)`
 
-Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v1", stream(n))`
+Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v2", stream(n))`
+(the domain names the tree encoding's version, `SPINE_WIRE_VERSION`, §15.6:
+2 from WP-185 fix round 4, after FR3 moved the own-spelling facts into the
+declarations' nodes and fix round 4 added `PARTIAL`; a spine of another
+version is refused by name)
 carrying only the semantic properties attributed to `n` (never source
 locations, §1 rule 2), and an ordered list of child nodes `c_0, ..., c_{k-1}`
 (AST walk order). Nodes are identified strictly **by position** (path of child
@@ -3132,7 +3136,13 @@ as separate units or via `definition_tree`).
 Every node `n` carries:
 - `flags: u8` (bit 0 `WRITTEN`, bit 1 `IS_LIST`, bit 2 `TRANSPARENT_PAREN`,
   bit 3 `L2R_SCALAR`, bit 4 `IS_EXPR`, bit 5 `SYNTHETIC_LIST`, bit 6
-  `INDETERMINATE`; bit 7 must be 0);
+  `INDETERMINATE`, bit 7 `PARTIAL`; every bit is known from version 2).
+  `PARTIAL` (WP-185 fix round 4): the node's extent spans source the tree
+  does not hold below it — a declaration whose extent is its pattern's (an
+  instantiated member whose body is not in this tree), a definition-class
+  declaration (its definition is another tree), an instantiated field whose
+  initialiser is not written. `locate` never returns a `PARTIAL` node for a
+  range narrower than its extent (§15.5 rule b);
 - `extent: opt<(offset: uv, len: uv, macro_expanded: bool)>` relative to the
   entity's first byte (`base_offset` in `base_file`). For a macro-expanded
   written node whose spelling lies in a macro body, `extent` is the written
@@ -3148,7 +3158,10 @@ Every node `n` carries:
   `Unaccounted("tree/no-decl-extents")` (§15.6), so `t` and `a` never depend
   on the parse option. (Without the table the base falls back to the name
   and the extents before it are lost; Kiln records no table-independent
-  declaration start for every declaration.)
+  declaration start for every declaration.) A declaration with no entry in
+  the table, its own or its pattern's, has **no** extent in the tree (the
+  name-based fallback is not a written extent), so it is never a hole
+  (§15.5 rule a).
 - `expr_info: opt<(ty: digest, value_category: u8)>` present iff
   `flags.IS_EXPR == 1` (`0 = LValue`, `1 = XValue`, `2 = PrValue`).
 
@@ -3250,9 +3263,30 @@ Given a relative `ByteRange { offset, len }`:
      `<`/`<=>` comparisons, Kiln K1/K8, or `template for` expansion
      statements). When descent stops at a non-list node `n`, `locate` returns
      `TreeError::Unaligned` if `n`'s own `extent` is missing or does not cover
-     `range`, or if a non-empty sub-range strictly narrower than `n.extent`
-     overlaps any child (e.g. `VarDecl` ranges when `decl_extents` is off):
-     `locate` never widens a hole to a parent that would swallow unedited code.
+     `range`, or under rules (a)–(d) below: `locate` never widens a hole to a
+     node that would swallow unedited code.
+   - **Fail closed (WP-185 fix round 4, WA-d2, WA-d3).** A hole must not be
+     larger than the edit where the tree cannot show that the rest of the
+     hole is unedited. Where descent stops at a node `n` (after Rule B, so a
+     range equal to `n`'s extent is unaffected):
+     - **(a)** a node whose extent would be a fallback (no `decl_extents`
+       entry for the declaration or its pattern) has no extent, so it is
+       never a hole;
+     - **(b)** a range that falls in a part the tree does not hold — `n` is
+       `PARTIAL` (§15.3) and `range` is strictly narrower than `n`'s extent,
+       or empty — is `Unaligned` (an edit to the body of `A<3>::g`, whose
+       tree has no body);
+     - **(c)** the root is a hole only when `range` equals the root's
+       extent;
+     - **(d)** at a stop node that has children and is not a list, a range
+       strictly narrower than the node's extent (or empty) is `Unaligned`:
+       written types, keywords and operators have no node of their own, so
+       a hole over the enclosing node would hide its other children. This
+       rule subsumes the earlier one (a narrower sub-range overlapping a
+       child). It is to be **removed when D17 / Kiln KR13 make written types
+       nodes**; until then edits that touch only a written type, a keyword or
+       an operator are refused (the cost is measured in WP-185's fix round 4
+       section).
 2. **Global tie rules.**
    - **Rule A (implicit nodes):** an implicit node (`flags.WRITTEN == 0`) is
      never returned as a hole. Descent passes transparently through implicit
@@ -3296,6 +3330,17 @@ Given a relative `ByteRange { offset, len }`:
 `spine(tree, places)` builds a minimal self-authenticating `Spine` covering
 every `place` in `places` (the edit sites and every copy source inside a site):
 
+- **The TU's refusals (WP-185 fix round 4, WA-d1, N-d1):** before any
+  other cause, every `entity_tree` and `definition_tree` of a TU takes, in
+  order: `K1_TU` when the walk holds an unqualified `typeof`, `K9_TU` when it
+  holds an address space (the predicates by which the flat walk refuses the
+  whole TU, shared, not copied), then `Cause::Error` in an error TU (a
+  declaration Kiln found invalid without a substitution-failure mark, or an
+  erroneous expression: `ExprDeps::ERROR` or `RecoveryExpr`). Kiln's
+  recovery may change what other declarations mean, and two entities that
+  share a key (`struct S { int x; int x; }`) have one flat unit but a tree
+  each. Every key whose flat unit is indeterminate has an indeterminate
+  tree (`determinacy_flat_indeterminate_tree_indeterminate`).
 - **Indeterminate trees refused:** if `tree.cause.is_some()`, `locate_in_tree`,
   `holed`, `holed_at_places`, `spine`, and `copy_source_from_tree` all return
   `Err(TreeError::Indeterminate(cause))`. The root node also carries
@@ -3354,17 +3399,23 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   `node_digest` (`t(n)` for a single node, or `H("slip.tree.run.v1", enc_64(M_run))`
   for a list run), `extent`, and `expr_info`.
 
-**Canonical binary wire format (`SPINE_WIRE_VERSION = 1`):**
+**Canonical binary wire format (`SPINE_WIRE_VERSION = 2`):**
+
+The version is the tree encoding's: the wire format and the shallow
+streams (§15.1). `Spine::decode` refuses another version with
+`TreeError::Version(found)`, before reading anything else, so a spine from
+an older or newer build is refused by name, not merely unequal. Version 1
+predates FR3's own-spelling move and fix round 4's `PARTIAL` (bit 7 unused).
 
 ```text
-Spine       := version: u8 (= 1)
+Spine       := version: u8 (= 2)
                places:  list<(offset: uv, len: uv)>       // strictly ascending
                types:   list<digest>                      // strictly ascending (deduplicated)
                kind:    u8                                // 0 = Pruned, 1 = FullTree
                body:    SpineNode (kind = 0) | TreeNode (kind = 1)
 
 NodeHead    := shallow:   digest
-               flags:     u8                              // bit 7 must be 0
+               flags:     u8                              // bits 0–7 (bit 7 PARTIAL)
                extent:    opt<(offset: uv, len: uv, macro_expanded: bool)>
                expr_info: if flags.IS_EXPR { (ty_idx: uv, valcat: u8) }
                children:  uv                              // child_count

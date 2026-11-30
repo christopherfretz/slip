@@ -1041,12 +1041,24 @@ pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
 /// where the sugar is. It goes, with MF2 and the K1 arms of the scan,
 /// when the pin has Kiln WP-3735 (`5cc1184e4`).
 fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_unqual_typeof() {
-        return;
-    }
+    let Some(c) = k1_tu(w) else { return };
     for u in written.iter_mut() {
-        u.cause = Some(crate::units::merge(u.cause, K1_TU));
+        u.cause = Some(crate::units::merge(u.cause, c));
     }
+}
+
+/// The predicate of [`refuse_k1_tu`]: [`K1_TU`] when the TU holds the K1
+/// sugar ([`Walk::holds_unqual_typeof`]). The entity and definition trees
+/// take it too, before any other cause (WP-185 fix round 4, WA-d1).
+pub(crate) fn k1_tu(w: &Walk<'_>) -> Option<Cause> {
+    w.holds_unqual_typeof().then_some(K1_TU)
+}
+
+/// The predicate of [`refuse_k9_tu`]: [`K9_TU`] when the type arena holds
+/// an address-space type ([`Walk::holds_addr_space`]). The trees take it
+/// after [`k1_tu`] (WP-185 fix round 4, WA-d1).
+pub(crate) fn k9_tu(w: &Walk<'_>) -> Option<Cause> {
+    w.holds_addr_space().then_some(K9_TU)
 }
 
 /// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
@@ -1062,11 +1074,9 @@ fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
 /// too keeps `K1_TU` (the first cause stays). This refusal does not go
 /// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
 fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_addr_space() {
-        return;
-    }
+    let Some(c) = k9_tu(w) else { return };
     for u in written.iter_mut() {
-        u.cause = Some(crate::units::merge(u.cause, K9_TU));
+        u.cause = Some(crate::units::merge(u.cause, c));
     }
 }
 

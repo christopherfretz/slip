@@ -691,13 +691,7 @@ impl ExtentCtx<'_> {
     /// template specialisation). Debug-build placement check only.
     #[cfg(debug_assertions)]
     pub(crate) fn decl_extent_from_table(&self, d: DeclId, use_own: bool) -> bool {
-        let origin = pattern_origin(self.ast, d);
-        [origin, d].into_iter().any(|cand| {
-            self.ast.decl_extent(cand).is_some_and(|de| {
-                let span = if use_own && de.own.lo.is_valid() { de.own } else { de.full };
-                self.span_to_rel(span).is_some()
-            })
-        })
+        self.decl_extent_src(d, use_own, None).1 != DeclExtentSrc::Fallback
     }
 
     /// Relative extent of declaration `d` (`own` for a local declarator inside
@@ -708,16 +702,39 @@ impl ExtentCtx<'_> {
         use_own: bool,
         children_bounds: Option<(u32, u32)>,
     ) -> Option<RelExtent> {
+        self.decl_extent_src(d, use_own, children_bounds).0
+    }
+
+    /// [`Self::decl_extent`] and where it comes from (WP-185 fix round 4,
+    /// `spec/digest.md` §15.5 rules (a) and (b)).
+    pub(crate) fn decl_extent_src(
+        &self,
+        d: DeclId,
+        use_own: bool,
+        children_bounds: Option<(u32, u32)>,
+    ) -> (Option<RelExtent>, DeclExtentSrc) {
         // Use the declaration-extent table when recorded.
         let origin = pattern_origin(self.ast, d);
         for cand in [origin, d] {
             if let Some(de) = self.ast.decl_extent(cand) {
                 let span = if use_own && de.own.lo.is_valid() { de.own } else { de.full };
                 if let Some(rel) = self.span_to_rel(span) {
-                    return Some(rel);
+                    let src = if cand == d { DeclExtentSrc::Own } else { DeclExtentSrc::Pattern };
+                    return (Some(rel), src);
                 }
             }
         }
+        (self.decl_extent_fallback(origin, use_own, children_bounds), DeclExtentSrc::Fallback)
+    }
+
+    /// The fallback of [`Self::decl_extent_src`] for `origin`, a
+    /// declaration with no entry in Kiln's table.
+    fn decl_extent_fallback(
+        &self,
+        origin: DeclId,
+        use_own: bool,
+        children_bounds: Option<(u32, u32)>,
+    ) -> Option<RelExtent> {
         // Fallback without `-fkiln-decl-extents`: `begin_loc` (or `loc`) to
         // closing brace / `declarator_end` / children end / trailing `;`.
         let cand = origin;
@@ -1019,6 +1036,20 @@ fn file_offset(sm: &SourceManager, loc: Loc) -> Option<(FileId, u32)> {
         return None;
     }
     sm.offset_of(floc)
+}
+
+/// Where a declaration's extent comes from ([`ExtentCtx::decl_extent_src`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeclExtentSrc {
+    /// Kiln's table entry of the declaration itself.
+    Own,
+    /// Kiln's table entry of its pattern origin ([`pattern_origin`]): the
+    /// pattern's source, which the instantiated node may not hold all of (an
+    /// uninstantiated body, initialiser or member).
+    Pattern,
+    /// No table entry: from the first token to the declarator's end and the
+    /// children, which may leave out what the node holds (a return type).
+    Fallback,
 }
 
 /// Follows `instantiated_from` / `spec_info.from` to the pattern declaration

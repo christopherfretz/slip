@@ -12,6 +12,12 @@
 //! 5. On a spine, a spine that stops above the node `locate` must reach (any
 //!    pruned subtree whose authenticated bounding box could cover `range` or
 //!    straddle a list-run boundary) is rejected with [`TreeError::SpineTooShallow`].
+//! 6. Never a hole wider than the edit (`spec/digest.md` §15.5 rules (a)-(d),
+//!    WP-185 fix round 4): a node without its own extent is never a hole
+//!    (a fallback declaration extent is dropped, rule (a)); a range strictly
+//!    narrower than the extent of the node descent stops at is
+//!    [`TreeError::Unaligned`] at a `PARTIAL` node (b), at the root (c) and at
+//!    a non-list node with children (d).
 
 use std::collections::HashMap;
 
@@ -99,6 +105,32 @@ fn stop_at_equal_written(flags: NodeFlags, extent: Option<RelExtent>, range: Byt
         && extent.is_some_and(|ext| ext.range() == range)
 }
 
+/// Whether `locate`, stopped at a non-list written node with own extent
+/// `ext` that no child covers `range` in, refuses with
+/// [`TreeError::Unaligned`] because the node would be a hole wider than the
+/// edit (`spec/digest.md` §15.5 rules (b)-(d), WP-185 fix round 4). A range
+/// strictly narrower than `ext` (an insertion point is) is refused:
+/// - (b) at a [`NodeFlags::PARTIAL`] node, whose extent spells source the
+///   node does not hold (an uninstantiated body);
+/// - (c) at the root: the root is a hole only for its whole extent;
+/// - (d) at a node with children: the range lies in the node's own part,
+///   a written type, keyword or punctuation the tree has no node for, and a
+///   hole over the node would hide its children. Rule (d) goes when written
+///   types are nodes (`08` D17, Kiln KR13).
+///
+/// So only a childless node is a hole for a range narrower than its extent
+/// (a name inside a `DeclRefExpr`, a literal).
+fn narrower_stop_unaligned(
+    is_root: bool,
+    flags: NodeFlags,
+    has_children: bool,
+    ext: RelExtent,
+    range: ByteRange,
+) -> bool {
+    let narrower = range.is_empty() || ext.range() != range;
+    narrower && (flags.partial() || is_root || has_children)
+}
+
 /// Finds the hole for `range` in an [`EntityTree`].
 pub fn locate_in_tree(tree: &EntityTree, range: ByteRange) -> Result<Hole, TreeError> {
     if let Some(c) = tree.cause {
@@ -160,18 +192,11 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
             return Err(TreeError::Unaligned);
         }
 
-        // WA6: if a non-empty sub-range of `cur` overlaps any child (for
-        // example `int e` in a range-for when `decl_extents` is disabled so
-        // the `VarDecl` extent starts at `e`), return `Unaligned` rather than
-        // enlarging the hole to the entire parent node.
-        if !range.is_empty() && ext.range() != range {
-            for child in &cur.children {
-                if let Some((lo, hi)) = child.bounds.or_else(|| child.extent.map(RelExtent::bounds))
-                    && touches_interval(lo, hi, range)
-                {
-                    return Err(TreeError::Unaligned);
-                }
-            }
+        // §15.5 rules (b)-(d) (WP-185 fix round 4; they subsume WA6's
+        // straddling-child guard): never widen the hole past the edit.
+        if narrower_stop_unaligned(path.is_empty(), cur.flags, !cur.children.is_empty(), ext, range)
+        {
+            return Err(TreeError::Unaligned);
         }
 
         return Ok(Hole::Node { path: NodePath(path) });
@@ -450,66 +475,13 @@ fn locate_in_spine_node(
             return Err(TreeError::Unaligned);
         }
 
-        // WA6: mirror the non-list straddling-child guard from `locate_in_tree_node`.
-        if !range.is_empty()
-            && ext.range() != range
-            && let Some(merkle) = cur.children.as_deref()
-        {
-            check_no_child_touches_in_merkle(merkle, range, idx)?;
+        // §15.5 rules (b)-(d), as `locate_in_tree_node`.
+        if narrower_stop_unaligned(path.is_empty(), cur.flags, cur.child_count > 0, ext, range) {
+            return Err(TreeError::Unaligned);
         }
 
         return Ok(Hole::Node { path: NodePath(path) });
     }
-}
-
-/// Rejects if any child in `merkle` overlaps `range` (or a pruned multi-leaf
-/// subtree could overlap `range` or has `any_unknown`). Skips, exactly, every
-/// Merkle subtree with no pruned `any_unknown` whose bounds do not touch
-/// `range` (SF-B).
-fn check_no_child_touches_in_merkle(
-    merkle: &SpineMerkle,
-    range: ByteRange,
-    idx: &SpineIndex,
-) -> Result<(), TreeError> {
-    let relevant = |m: &SpineMerkle| {
-        let info = idx.merkle_info(m);
-        info.pruned_unknown || info.bounds.is_some_and(|(lo, hi)| touches_interval(lo, hi, range))
-    };
-    let mut stack = vec![merkle];
-    while let Some(m) = stack.pop() {
-        match m {
-            SpineMerkle::Pruned { count, bounds, any_unknown, .. } => {
-                if *any_unknown {
-                    return Err(TreeError::SpineTooShallow);
-                }
-                if let Some((lo, hi)) = *bounds
-                    && touches_interval(lo, hi, range)
-                {
-                    if *count == 1 {
-                        return Err(TreeError::Unaligned);
-                    }
-                    return Err(TreeError::SpineTooShallow);
-                }
-            }
-            SpineMerkle::Leaf(node) => {
-                if let Some((lo, hi)) =
-                    idx.bounds_of(node).or_else(|| node.extent.map(RelExtent::bounds))
-                    && touches_interval(lo, hi, range)
-                {
-                    return Err(TreeError::Unaligned);
-                }
-            }
-            SpineMerkle::Branch { left, right } => {
-                if relevant(right) {
-                    stack.push(right);
-                }
-                if relevant(left) {
-                    stack.push(left);
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Computes the subtree bounding box of an expanded [`SpineNode`] iteratively

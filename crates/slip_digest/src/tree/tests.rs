@@ -359,7 +359,8 @@ fn list_run_end_read_from_a_pruned_block_is_refused() {
 fn full_tree_bytes(heads: &[(u32, u32)]) -> Vec<u8> {
     // Each `(seed, child_count)` is one 35-byte head, in pre-order.
     let mut e = slip_model::wire::Encoder::new();
-    e.u8(1).count(0).count(0).u8(1);
+    // Version, no places, no types, `FullTree`.
+    e.u8(super::SPINE_WIRE_VERSION).count(0).count(0).u8(1);
     for &(seed, k) in heads {
         e.digest(&Digest([seed as u8; 32])).u8(0).bool(false).uv(u64::from(k));
     }

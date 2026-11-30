@@ -10,9 +10,10 @@ use std::path::PathBuf;
 
 use slip_digest::tree::{
     ByteRange, EntityTree, ExprHoleInfo, Hole, MAX_DECODE_DEPTH, MerkleT, NodeFlags, RelExtent,
-    Sl2, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext, TreeError, TreeNode,
-    ValueCategoryTag, check, copy_source_from_spine, copy_source_from_tree, expr_hole_digest,
-    hole_digest, holed, holed_at_places, holed_from_spine, locate_in_spine, locate_in_tree, spine,
+    SPINE_WIRE_VERSION, Sl2, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext, TreeError,
+    TreeNode, ValueCategoryTag, check, copy_source_from_spine, copy_source_from_tree,
+    expr_hole_digest, hole_digest, holed, holed_at_places, holed_from_spine, locate_in_spine,
+    locate_in_tree, spine,
 };
 use slip_digest::{Cause, Input};
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
@@ -2338,7 +2339,7 @@ fn wa6_rewritten_operator_k1_k8_never_enlarges_hole() {
 fn deep_pruned_chain_bytes(levels: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(1); // version
+    e.u8(SPINE_WIRE_VERSION); // version
     e.count(0); // places
     e.count(0); // types
     e.u8(0); // pruned
@@ -2357,7 +2358,7 @@ fn deep_pruned_chain_bytes(levels: usize) -> Vec<u8> {
 fn deep_full_tree_chain_bytes(levels: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(1); // version
+    e.u8(SPINE_WIRE_VERSION); // version
     e.count(0); // places
     e.count(0); // types
     e.u8(1); // full tree
@@ -2803,7 +2804,11 @@ fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() 
     on_walk_stack(|| {
         let mut rng = Sf5Rng(0x9e37_79b9_7f4a_7c15);
         let (mut compared, mut mismatches, mut errs_differ) = (0usize, 0usize, 0usize);
-        for _ in 0..30 {
+        let mut located = 0usize;
+        // 60 entities: §15.5 rules (b)–(d) (fix round 4) refuse more of the
+        // random sites (an empty range at a node with children), so fewer
+        // picks build a spine whose subsets are compared.
+        for _ in 0..60 {
             let stmt_count = 1 + rng.below(30);
             let body: String = (0..stmt_count).map(|_| sf5_gen_stmt(&mut rng, 2) + "\n").collect();
             let src = format!(
@@ -2827,6 +2832,7 @@ fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() 
                     .and_then(|s| Spine::decode(&s.encode()))
                     .and_then(|s| holed_from_spine(&s, tree.t_root, tree.a_root, &pick));
                 compared += 1;
+                located += usize::from(direct.is_ok());
                 match (&direct, &via) {
                     (Ok(lhs), Ok(rhs)) if lhs != rhs => mismatches += 1,
                     (Ok(_), Err(_)) | (Err(_), Ok(_)) => errs_differ += 1,
@@ -2852,7 +2858,8 @@ fn sf5_zero_length_boundary_insertions_and_random_property_zero_disagreements() 
                 }
             }
         }
-        assert!(compared > 2_000);
+        assert!(compared > 2_000, "compared {compared}");
+        assert!(located > 200, "only {located} picks located");
         assert_eq!(mismatches, 0, "mismatches must be 0");
         assert_eq!(errs_differ, 0, "ok/err disagreements must be 0");
     });
@@ -3128,7 +3135,7 @@ fn vm_hwm_kb() -> u64 {
 fn child_count_bomb(k: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(1).count(0).count(0).u8(1);
+    e.u8(SPINE_WIRE_VERSION).count(0).count(0).u8(1);
     for _ in 0..k {
         e.digest(&Digest([1; 32])).u8(0).bool(false).uv(slip_digest::tree::MAX_DECODE_ITEMS as u64);
     }
@@ -3158,7 +3165,7 @@ fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
     // version, places count, then `rest` bytes.
     let with_places = |n: usize, rest: usize| {
         let mut e = Encoder::new();
-        e.u8(1).count(n);
+        e.u8(SPINE_WIRE_VERSION).count(n);
         for i in 0..rest {
             e.u8(u8::try_from(i % 100).unwrap());
         }
@@ -3173,7 +3180,7 @@ fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
     }
     let with_types = |n: usize, rest: usize| {
         let mut e = Encoder::new();
-        e.u8(1).count(0).count(n);
+        e.u8(SPINE_WIRE_VERSION).count(0).count(n);
         for i in 0..rest {
             e.u8(u8::try_from(i % 100).unwrap());
         }
@@ -3195,7 +3202,7 @@ fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
 fn pruned_chain_ending(levels: usize, pruned_end: bool) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(1).count(0).count(0).u8(0);
+    e.u8(SPINE_WIRE_VERSION).count(0).count(0).u8(0);
     for i in 0..levels {
         e.digest(&Digest([1; 32])).u8(0).bool(false);
         if i + 1 < levels {
@@ -3244,7 +3251,11 @@ fn fr2_o3_sf_d_indeterminate_refused_without_places_and_in_locate() {
     assert_eq!(holed_at_places(&t, &[x]), Err(why));
     let manual = Spine { places: vec![], body: SpineBody::FullTree(t.root.clone()) };
     assert!(matches!(locate_in_spine(&manual, x), Err(TreeError::Indeterminate(_))));
-    let root = t.root.extent.unwrap().range();
+    // Without the table the root's extent is the fallback, which the tree
+    // does not hold (§15.5 rule a); its bounds still span the function.
+    assert_eq!(t.root.extent, None);
+    let (lo, hi) = t.root.bounds.unwrap();
+    let root = ByteRange::new(lo, hi - lo);
     assert!(matches!(locate_in_spine(&manual, root), Err(TreeError::Indeterminate(_))));
     // The template constructor's cause (not the table) too.
     let src = "template <class T> struct S { int m; S() : m(1) {} };\n";
@@ -3330,7 +3341,7 @@ fn fr2_sf_c_trees_without_decl_extents_are_refused() {
 fn deep_honest_full_tree_bytes(levels: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(1).count(0).count(0).u8(1);
+    e.u8(SPINE_WIRE_VERSION).count(0).count(0).u8(1);
     let width = u32::try_from(levels).unwrap() * 2 + 2;
     for i in 0..levels {
         let off = u32::try_from(i).unwrap();
@@ -3827,5 +3838,761 @@ fn fr3b_own_type_facts_land_in_the_declarations_node() {
             "only the node that read the fact differs:\n{}",
             wrong.join("\n")
         );
+    });
+}
+
+// ===========================================================================
+// Fix round 4 (re-check d): the TU refusals in trees (WA-d1, N-d1), `locate`
+// fails closed (WA-d2, WA-d3, §15.5 rules a–d) and the encoding version
+// (N-d4).
+
+/// Every entity tree and definition tree of `src`, by identifier, with Kiln's
+/// declaration extents; `errors` allows a TU with error diagnostics.
+fn all_trees(src: &str, errors: bool) -> Vec<(String, EntityTree, Option<EntityTree>)> {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors > 0, errors, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
+        with_ctx(p, |c| {
+            let ents: Vec<DeclId> = c.entities();
+            ents.into_iter()
+                .map(|e| {
+                    let name = match p.ast.names.view(p.ast.decls.get(e).name()) {
+                        DeclNameView::Identifier(sym) => p.ast.symbols().as_str(sym).to_owned(),
+                        _ => String::from("?"),
+                    };
+                    (name, c.entity_tree(e), c.definition_tree(e))
+                })
+                .collect()
+        })
+    })
+    .expect("snippet parses")
+}
+
+/// The `nth` entity tree named `name` in `src` (no errors), or `None`.
+fn nth_tree(src: &str, name: &str, nth: usize) -> Option<EntityTree> {
+    all_trees(src, false).into_iter().filter(|(n, ..)| n == name).nth(nth).map(|(_, t, _)| t)
+}
+
+/// Asserts every tree of `src`, entity and definition, carries a cause whose
+/// name ends with `suffix`; returns how many trees were checked.
+fn assert_all_trees_refused(src: &str, errors: bool, suffix: &str) -> usize {
+    let mut n = 0;
+    for (name, t, d) in all_trees(src, errors) {
+        for (what, tree) in [("entity", Some(t)), ("definition", d)] {
+            let Some(tree) = tree else { continue };
+            n += 1;
+            let c = tree.cause.map(|c| c.to_string()).unwrap_or_default();
+            assert!(
+                c.ends_with(suffix),
+                "{what} tree of `{name}` has cause `{c}`, expected `…{suffix}` in:\n{src}"
+            );
+            assert!(matches!(
+                locate_in_tree(&tree, ByteRange::new(0, 1)),
+                Err(TreeError::Indeterminate(_))
+            ));
+        }
+    }
+    n
+}
+
+/// WA-d1: the flat walk refuses a whole TU that holds an unqualified typeof
+/// (`K1_TU`) or an address space (`K9_TU`); so does every tree of it, entity
+/// and definition, by the same predicate, before any other cause. Shapes of
+/// re-check d's `zz_d4`: the address space reaches `g1` by deduction, reaches a
+/// body only through `sizeof(g1)`, or reaches nothing the entity names.
+#[test]
+fn fr4_wa_d1_k1_and_k9_tu_refuse_every_tree() {
+    on_walk_stack(|| {
+        let as1 = "#define AS1 __attribute__((address_space(1)))\nAS1 int g;\n";
+        for body in [
+            "auto g1 = g;\n",
+            "AS1 int g1 = g;\n",
+            "auto g1 = g;\nint use() { return sizeof(g1); }\n",
+            "int use() { int x = 1; return x; }\n",
+        ] {
+            let src = format!("{as1}{body}");
+            assert!(assert_all_trees_refused(&src, false, "k9-tu") >= 2, "{src}");
+        }
+        // A definition tree in a K1 TU (the variable template's definition).
+        let k1 = "template <class X> constexpr int v = 0;\nconstexpr int k = v<_Atomic int>;\n\
+                  auto g() -> decltype(v<__typeof_unqual__(_Atomic int)>);\n";
+        assert!(assert_all_trees_refused(k1, false, "k1-tu") >= 4);
+        let defs = all_trees(k1, false).into_iter().filter(|(_, _, d)| d.is_some()).count();
+        assert!(defs > 0, "expected a definition tree in the K1 TU");
+    });
+}
+
+/// N-d1: in an error TU (an unmarked invalid declaration, or an erroneous
+/// expression) no tree is trusted: two entities that share a key
+/// (`struct S { int x; int x; }`) have one flat `error` unit, and Kiln's
+/// recovery may change what the rest of the TU means.
+#[test]
+fn fr4_n_d1_error_tu_refuses_every_tree() {
+    on_walk_stack(|| {
+        let invalid = "struct S { int x; int x; };\nint h() { return 1; }\n";
+        assert!(assert_all_trees_refused(invalid, true, "error") >= 3);
+        let expr = "int a;\nint v = a + undeclared;\nint h() { return a; }\n";
+        assert!(assert_all_trees_refused(expr, true, "error") >= 3);
+        // The same entities in a clean TU are determinate.
+        for (name, t, _) in all_trees("struct S { int x; };\nint h() { return 1; }\n", false) {
+            assert!(t.cause.is_none(), "`{name}`: {:?}", t.cause);
+        }
+    });
+}
+
+/// How `locate_in_tree(a, r)` treats an edit `r` of side A whose B differs
+/// outside `r`.
+#[derive(Debug, PartialEq, Eq)]
+enum EditVerdict {
+    /// `locate` refused the range.
+    Refused(TreeError),
+    /// The holed digests differ: the change outside the hole stays visible.
+    Differ,
+    /// The trees were already equal and stay so.
+    NoChange,
+    /// The hole hides a change outside the edit (the bug class).
+    WrongEqual,
+}
+
+fn edit_verdict(a: &EntityTree, b: &EntityTree, r: ByteRange) -> EditVerdict {
+    match locate_in_tree(a, r) {
+        Err(e) => EditVerdict::Refused(e),
+        Ok(h) => {
+            let ha = holed(a, std::slice::from_ref(&h));
+            let hb = holed(b, std::slice::from_ref(&h));
+            match (ha.is_ok() && ha == hb, a.t_root == b.t_root) {
+                (false, _) => EditVerdict::Differ,
+                (true, true) => EditVerdict::NoChange,
+                (true, false) => EditVerdict::WrongEqual,
+            }
+        }
+    }
+}
+
+const FR4_PRE: &str = "int g(int);\nint g2(int);\n";
+const FR4_D7A: &str = "int f(int);\ntemplate<int> struct B { using type = int; };\n\
+    template<int N> struct A { template<class U> auto g3(U u) -> typename B<N>::type { return f(u); } };\n\
+    A<3> a3;\n";
+const FR4_D7B: &str = "int f(int);\ntemplate<int> struct B { using type = int; };\n\
+    template<> struct B<3> { using type = long; };\n\
+    template<int N> struct A { template<class U> auto g3(U u) -> typename B<N>::type { return f(u); } };\n\
+    A<3> a3;\n";
+
+/// One class (ii) case: (name, entity, nth entity of that name, side A, side
+/// B, the edit (`text|context`: the edit is `text`, found where `text` is
+/// followed by `context`), whether `locate` must refuse it).
+type LocateCase =
+    (&'static str, &'static str, usize, &'static str, &'static str, &'static str, bool);
+
+/// Bug class (ii), locate choosing a hole larger than the edit (WA-d2, WA-d3,
+/// §15.5 rules a–d): side B differs from A outside the edited range, so a hole
+/// over the edit must never make the two holed digests equal. Re-check d's
+/// `zz_d6` (written types have no node: rule d) and `zz_d7` (the specialisation's
+/// tree holds no body: rule b), and the variants of fix round 4: `noexcept`
+/// operands, attribute arguments, `alignas`, requires-clauses, template-argument
+/// lists, base-specifiers, lambda captures and designated initialisers.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr4_locate_never_hides_a_change_outside_the_edit() {
+    let cases: &[LocateCase] = &[
+        (
+            "d6-trailing-return",
+            "h",
+            0,
+            "auto h() -> int { return g(1); }\n",
+            "auto h() -> int { return g(2); }\n",
+            "int| {",
+            true,
+        ),
+        (
+            "d6-leading-return",
+            "h",
+            0,
+            "int h() { return g(1); }\n",
+            "int h() { return g(2); }\n",
+            "int| h",
+            true,
+        ),
+        (
+            "d6-local-var-type",
+            "h",
+            0,
+            "void h() { int x = g(1); (void)x; }\n",
+            "void h() { int x = g(2); (void)x; }\n",
+            "int| x",
+            true,
+        ),
+        (
+            "d6-param-type-default",
+            "h",
+            0,
+            "void h(int x = g(1));\n",
+            "void h(int x = g(2));\n",
+            "int| x",
+            true,
+        ),
+        ("d6-var-type-init", "v", 0, "int v = g(1);\n", "int v = g(2);\n", "int| v", true),
+        (
+            "d6-cast-type",
+            "h",
+            0,
+            "long h() { return static_cast<long>(g(1)); }\n",
+            "long h() { return static_cast<long>(g(2)); }\n",
+            "long|>",
+            true,
+        ),
+        ("d7-body-call", "g3", 1, FR4_D7A, FR4_D7B, "f(u)", true),
+        ("d7-body", "g3", 1, FR4_D7A, FR4_D7B, "{ return f(u); }", true),
+        ("d7-declarator", "g3", 1, FR4_D7A, FR4_D7B, "g3(U u)", true),
+        ("d7-body-call-pattern", "g3", 0, FR4_D7A, FR4_D7B, "f(u)", false),
+        ("root-leaf", "v", 0, "int v;\n", "long v;\n", "v|;", true),
+        (
+            "noexcept-operand",
+            "h",
+            0,
+            "void h(int x = g(1)) noexcept(sizeof(int) > 2);\n",
+            "void h(int x = g(2)) noexcept(sizeof(int) > 2);\n",
+            "sizeof(int) > 2",
+            false,
+        ),
+        (
+            "noexcept-operand-type",
+            "h",
+            0,
+            "void h(int x = g(1)) noexcept(sizeof(int) > 2);\n",
+            "void h(int x = g(2)) noexcept(sizeof(int) > 2);\n",
+            "int|)",
+            false,
+        ),
+        (
+            "noexcept-literal",
+            "h",
+            0,
+            "void h(int x = g(1)) noexcept(sizeof(int) > 2);\n",
+            "void h(int x = g(2)) noexcept(sizeof(int) > 2);\n",
+            "2|)",
+            false,
+        ),
+        (
+            "noexcept-keyword",
+            "h",
+            0,
+            "void h(int x = g(1)) noexcept(sizeof(int) > 2);\n",
+            "void h(int x = g(2)) noexcept(sizeof(int) > 2);\n",
+            "noexcept",
+            false,
+        ),
+        (
+            "noexcept-nested",
+            "h",
+            0,
+            "void h(int x = 0) noexcept(noexcept(g(1)));\n",
+            "void h(int x = 1) noexcept(noexcept(g(1)));\n",
+            "g(1)",
+            false,
+        ),
+        (
+            "attr-arg",
+            "h",
+            0,
+            "[[deprecated(\"x\")]] void h(int x = g(1));\n",
+            "[[deprecated(\"x\")]] void h(int x = g(2));\n",
+            "\"x\"",
+            false,
+        ),
+        (
+            "attr-whole",
+            "h",
+            0,
+            "[[deprecated(\"x\")]] void h(int x = g(1));\n",
+            "[[deprecated(\"x\")]] void h(int x = g(2));\n",
+            "deprecated(\"x\")",
+            false,
+        ),
+        (
+            "gnu-aligned-arg",
+            "v",
+            0,
+            "[[gnu::aligned(8)]] int v = g(1);\n",
+            "[[gnu::aligned(8)]] int v = g(2);\n",
+            "8",
+            false,
+        ),
+        (
+            "alignas-var",
+            "v",
+            0,
+            "alignas(8) int v = g(1);\n",
+            "alignas(8) int v = g(2);\n",
+            "8",
+            false,
+        ),
+        (
+            "alignas-whole",
+            "v",
+            0,
+            "alignas(8) int v = g(1);\n",
+            "alignas(8) int v = g(2);\n",
+            "alignas(8)",
+            false,
+        ),
+        (
+            "alignas-local",
+            "h",
+            0,
+            "void h() { alignas(8) int x = g(1); (void)x; }\n",
+            "void h() { alignas(8) int x = g(2); (void)x; }\n",
+            "8",
+            false,
+        ),
+        (
+            "requires-leading-type",
+            "h",
+            0,
+            "template<class T> requires (sizeof(T) > 1) void h(T t, int x = g(1));\n",
+            "template<class T> requires (sizeof(T) > 1) void h(T t, int x = g(2));\n",
+            "T|) > 1",
+            false,
+        ),
+        (
+            "requires-leading-expr",
+            "h",
+            0,
+            "template<class T> requires (sizeof(T) > 1) void h(T t, int x = g(1));\n",
+            "template<class T> requires (sizeof(T) > 1) void h(T t, int x = g(2));\n",
+            "sizeof(T) > 1",
+            false,
+        ),
+        (
+            "requires-keyword",
+            "h",
+            0,
+            "template<class T> requires (sizeof(T) > 1) void h(T t, int x = g(1));\n",
+            "template<class T> requires (sizeof(T) > 1) void h(T t, int x = g(2));\n",
+            "requires",
+            false,
+        ),
+        (
+            "requires-trailing",
+            "h",
+            0,
+            "template<class T> void h(T t, int x = g(1)) requires (sizeof(T) > 1);\n",
+            "template<class T> void h(T t, int x = g(2)) requires (sizeof(T) > 1);\n",
+            "sizeof(T) > 1",
+            false,
+        ),
+        (
+            "requires-trailing-keyword",
+            "h",
+            0,
+            "template<class T> void h(T t, int x = g(1)) requires (sizeof(T) > 1);\n",
+            "template<class T> void h(T t, int x = g(2)) requires (sizeof(T) > 1);\n",
+            "requires",
+            false,
+        ),
+        (
+            "targ-call",
+            "h",
+            0,
+            "template<int N> int v(int);\nint h() { return v<1>(g(1)); }\n",
+            "template<int N> int v(int);\nint h() { return v<1>(g(2)); }\n",
+            "1|>",
+            false,
+        ),
+        (
+            "targ-list",
+            "h",
+            0,
+            "template<int N> int v(int);\nint h() { return v<1>(g(1)); }\n",
+            "template<int N> int v(int);\nint h() { return v<1>(g(2)); }\n",
+            "<1>",
+            false,
+        ),
+        (
+            "targ-var-type",
+            "s",
+            0,
+            "template<class T> struct S { S(int); };\nS<int> s = g(1);\n",
+            "template<class T> struct S { S(int); };\nS<int> s = g(2);\n",
+            "int|>",
+            false,
+        ),
+        (
+            "targ-local-type",
+            "h",
+            0,
+            "template<class T> struct S { S(int); };\nvoid h() { S<int> s = g(1); (void)s; }\n",
+            "template<class T> struct S { S(int); };\nvoid h() { S<int> s = g(2); (void)s; }\n",
+            "int|>",
+            false,
+        ),
+        (
+            "base-spec",
+            "D",
+            0,
+            "struct B {};\nstruct D : B { int m = g(1); };\n",
+            "struct B {};\nstruct D : B { int m = g(2); };\n",
+            "B| {",
+            false,
+        ),
+        (
+            "base-spec-local",
+            "h",
+            0,
+            "struct B {};\nvoid h() { struct D : B { int m = g(1); }; }\n",
+            "struct B {};\nvoid h() { struct D : B { int m = g(2); }; }\n",
+            "B| {",
+            false,
+        ),
+        (
+            "base-access-local",
+            "h",
+            0,
+            "struct B {};\nvoid h() { struct D : public B { int m = g(1); }; }\n",
+            "struct B {};\nvoid h() { struct D : public B { int m = g(2); }; }\n",
+            "public",
+            false,
+        ),
+        (
+            "lambda-capture",
+            "h",
+            0,
+            "void h() { int y = 0; auto l = [y](int a) { return a + y + g(1); }; (void)l; }\n",
+            "void h() { int y = 0; auto l = [y](int a) { return a + y + g(2); }; (void)l; }\n",
+            "y|]",
+            false,
+        ),
+        (
+            "lambda-capture-list",
+            "h",
+            0,
+            "void h() { int y = 0; auto l = [y](int a) { return a + y + g(1); }; (void)l; }\n",
+            "void h() { int y = 0; auto l = [y](int a) { return a + y + g(2); }; (void)l; }\n",
+            "[y]",
+            false,
+        ),
+        (
+            "lambda-init-capture",
+            "h",
+            0,
+            "void h() { auto l = [z = 1](int a) { return a + z + g(1); }; (void)l; }\n",
+            "void h() { auto l = [z = 1](int a) { return a + z + g(2); }; (void)l; }\n",
+            "z = 1",
+            false,
+        ),
+        (
+            "lambda-param-type",
+            "h",
+            0,
+            "void h() { auto l = [](int a) { return a + g(1); }; (void)l; }\n",
+            "void h() { auto l = [](int a) { return a + g(2); }; (void)l; }\n",
+            "int a",
+            false,
+        ),
+        (
+            "lambda-mutable",
+            "h",
+            0,
+            "void h() { auto l = [](int a) mutable { return a + g(1); }; (void)l; }\n",
+            "void h() { auto l = [](int a) mutable { return a + g(2); }; (void)l; }\n",
+            "mutable",
+            false,
+        ),
+        (
+            "designator-name",
+            "h",
+            0,
+            "struct P { int a; int b; };\nP h() { return P{.a = 1, .b = g(1)}; }\n",
+            "struct P { int a; int b; };\nP h() { return P{.a = 1, .b = g(2)}; }\n",
+            "a| =",
+            false,
+        ),
+        (
+            "designator-whole",
+            "h",
+            0,
+            "struct P { int a; int b; };\nP h() { return P{.a = 1, .b = g(1)}; }\n",
+            "struct P { int a; int b; };\nP h() { return P{.a = 1, .b = g(2)}; }\n",
+            ".a = 1",
+            false,
+        ),
+        (
+            "designator-value",
+            "h",
+            0,
+            "struct P { int a; int b; };\nP h() { return P{.a = 1, .b = g(1)}; }\n",
+            "struct P { int a; int b; };\nP h() { return P{.a = 1, .b = g(2)}; }\n",
+            "1|,",
+            false,
+        ),
+        (
+            "designator-change-inside",
+            "h",
+            0,
+            "struct P { int a; int b; };\nP h() { return P{.a = g(1), .b = 2}; }\n",
+            "struct P { int a; int b; };\nP h() { return P{.a = g(1), .b = 3}; }\n",
+            ".a",
+            false,
+        ),
+        (
+            "def-class-root-body",
+            "v",
+            1,
+            "template<class T> int v = sizeof(T) + g(1);\nint u = v<int>;\n",
+            "template<class T> int v = sizeof(T) + g2(1);\nint u = v<int>;\n",
+            "sizeof(T)",
+            false,
+        ),
+        (
+            "explicit-spec-body",
+            "f2",
+            1,
+            "template<class T> int f2(T) { return 1; }\ntemplate<> int f2<int>(int) { return g(1) + 1; }\n",
+            "template<class T> int f2(T) { return 1; }\ntemplate<> int f2<int>(int) { return g(1) + 2; }\n",
+            "g(1)",
+            false,
+        ),
+        (
+            "new-type",
+            "h",
+            0,
+            "void h() { delete new int(g(1)); }\n",
+            "void h() { delete new int(g(2)); }\n",
+            "int|(",
+            false,
+        ),
+        (
+            "sizeof-type",
+            "h",
+            0,
+            "int h() { return sizeof(int) + g(1); }\n",
+            "int h() { return sizeof(int) + g(2); }\n",
+            "int|)",
+            false,
+        ),
+        (
+            "binop-op",
+            "h",
+            0,
+            "int h() { return g2(1) + g(1); }\n",
+            "int h() { return g2(1) + g(2); }\n",
+            "+",
+            false,
+        ),
+        (
+            "member-name",
+            "h",
+            0,
+            "struct Q { int m; };\nint h(Q q) { return q.m + g(1); }\n",
+            "struct Q { int m; };\nint h(Q q) { return q.m + g(2); }\n",
+            "m| +",
+            false,
+        ),
+        (
+            "qualified-name",
+            "h",
+            0,
+            "namespace N { int k; }\nint h() { return N::k + g(1); }\n",
+            "namespace N { int k; }\nint h() { return N::k + g(2); }\n",
+            "N|::",
+            false,
+        ),
+        (
+            "return-keyword",
+            "h",
+            0,
+            "int h() { return g(1); }\n",
+            "int h() { return g(2); }\n",
+            "return",
+            false,
+        ),
+        (
+            "if-keyword",
+            "h",
+            0,
+            "void h(int c) { if (c) g(1); }\n",
+            "void h(int c) { if (c) g(2); }\n",
+            "if",
+            false,
+        ),
+        (
+            "var-name-local",
+            "h",
+            0,
+            "void h() { int x = g(1); (void)x; }\n",
+            "void h() { int x = g(2); (void)x; }\n",
+            "x| =",
+            false,
+        ),
+        (
+            "param-name",
+            "h",
+            0,
+            "void h(int x, int y = g(1));\n",
+            "void h(int x, int y = g(2));\n",
+            "x|,",
+            false,
+        ),
+    ];
+    on_walk_stack(|| {
+        let mut wrong = Vec::new();
+        let mut checked = 0;
+        for &(case, name, nth, a_body, b_body, edit, must_refuse) in cases {
+            let a_src = format!("{FR4_PRE}{a_body}");
+            let b_src = format!("{FR4_PRE}{b_body}");
+            let a = nth_tree(&a_src, name, nth).unwrap_or_else(|| panic!("{case}: no `{name}`"));
+            let b = nth_tree(&b_src, name, nth).unwrap_or_else(|| panic!("{case}: no `{name}`"));
+            if a.cause.is_some() || b.cause.is_some() {
+                assert!(!must_refuse, "{case}: indeterminate ({:?}, {:?})", a.cause, b.cause);
+                continue;
+            }
+            let (text, search) = match edit.split_once('|') {
+                Some((x, y)) => (x, format!("{x}{y}")),
+                None => (edit, edit.to_owned()),
+            };
+            let base = a.base_offset as usize;
+            let abs = a_src[base..]
+                .find(search.as_str())
+                .unwrap_or_else(|| panic!("{case}: edit `{edit}` not in the entity"));
+            let r = ByteRange::new(abs as u32, text.len() as u32);
+            let v = edit_verdict(&a, &b, r);
+            checked += 1;
+            if v == EditVerdict::WrongEqual {
+                wrong.push(format!("{case}: edit `{text}` {r:?} hides the change"));
+            }
+            if must_refuse {
+                assert_eq!(v, EditVerdict::Refused(TreeError::Unaligned), "{case}: `{text}`");
+            }
+        }
+        assert!(checked > 40, "expected most cases determinate ({checked})");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    });
+}
+
+/// Bug class (ii) at node boundaries: for every node of the tree of side A,
+/// every range one byte off its extent (and the empty ranges at its ends) that
+/// leaves the changed call outside: no hole may hide the change, and the exact
+/// extents still locate (the refusals are not everything).
+#[test]
+fn fr4_locate_off_by_one_at_node_boundaries_never_hides_a_change() {
+    let sweeps: &[(&str, &str, &str, &str)] = &[
+        ("binop", "h", "int h() { return g2(1) + g(5); }\n", "int h() { return g2(1) + g(6); }\n"),
+        (
+            "stmts",
+            "h",
+            "int h() { int a = g2(1); return a + g(5); }\n",
+            "int h() { int a = g2(1); return a + g(6); }\n",
+        ),
+        ("params", "h", "void h(int x, int y = g(5));\n", "void h(int x, int y = g(6));\n"),
+        (
+            "call-args",
+            "h",
+            "int k(int, int);\nint h() { return k(g2(1), g(5)); }\n",
+            "int k(int, int);\nint h() { return k(g2(1), g(6)); }\n",
+        ),
+        ("var", "v", "int v = g2(1) + g(5);\n", "int v = g2(1) + g(6);\n"),
+    ];
+    on_walk_stack(|| {
+        for &(case, name, a_body, b_body) in sweeps {
+            let a_src = format!("{FR4_PRE}{a_body}");
+            let b_src = format!("{FR4_PRE}{b_body}");
+            let a = nth_tree(&a_src, name, 0).unwrap();
+            let b = nth_tree(&b_src, name, 0).unwrap();
+            assert!(a.cause.is_none() && b.cause.is_none(), "{case}");
+            assert_ne!(a.t_root, b.t_root, "{case}");
+            let changed = (a_src.find("g(5)").unwrap() - a.base_offset as usize) as u32;
+            let (mut tried, mut wrong, mut located) = (0, Vec::new(), 0);
+            let mut stack: Vec<&TreeNode> = vec![&a.root];
+            while let Some(n) = stack.pop() {
+                stack.extend(n.children.iter());
+                let Some(x) = n.extent.filter(|x| x.len > 0) else { continue };
+                let (lo, hi) = (x.offset, x.end());
+                let mut ranges =
+                    vec![(lo, hi), (lo + 1, hi), (lo, hi - 1), (lo, lo), (hi, hi), (lo, hi + 1)];
+                if lo > 0 {
+                    ranges.extend([(lo - 1, hi), (lo - 1, lo - 1)]);
+                }
+                for (l, h) in ranges {
+                    // Only ranges that leave `g(5)` outside.
+                    if h < l || (l <= changed + 3 && changed < h.max(l + 1)) {
+                        continue;
+                    }
+                    tried += 1;
+                    match edit_verdict(&a, &b, ByteRange::new(l, h - l)) {
+                        EditVerdict::WrongEqual => wrong.push(format!("[{l},{h})")),
+                        EditVerdict::Differ => located += 1,
+                        _ => {}
+                    }
+                }
+            }
+            assert!(tried > 20, "{case}: {tried} ranges");
+            assert!(located > 5, "{case}: only {located} of {tried} ranges located");
+            assert!(wrong.is_empty(), "{case}: holes hide the change: {wrong:?}");
+        }
+    });
+}
+
+/// §15.5 rules b and c: a node whose tree omits a part of its source (an
+/// instantiated member's absent body, a definition-class declaration whose
+/// definition is not in this tree) is `PARTIAL`; a range strictly inside it is
+/// `Unaligned`, its exact extent still locates; the root is a hole only for
+/// a range equal to its extent.
+#[test]
+fn fr4_partial_and_root_holes_only_for_their_exact_extent() {
+    on_walk_stack(|| {
+        let src = format!("{FR4_PRE}{FR4_D7A}");
+        let spec = nth_tree(&src, "g3", 1).unwrap();
+        assert!(spec.cause.is_none());
+        assert!(spec.root.flags.partial(), "the specialisation's tree holds no body");
+        let root = spec.root.extent.unwrap().range();
+        assert_eq!(
+            locate_in_tree(&spec, root),
+            Ok(Hole::Node { path: slip_digest::tree::NodePath(vec![]) })
+        );
+        let inner = ByteRange::new(root.offset + 1, root.len - 2);
+        assert_eq!(locate_in_tree(&spec, inner), Err(TreeError::Unaligned));
+        assert_eq!(
+            locate_in_tree(&spec, ByteRange::new(root.offset + 1, 0)),
+            Err(TreeError::Unaligned)
+        );
+        // The pattern's tree holds its body: not partial.
+        let pattern = nth_tree(&src, "g3", 0).unwrap();
+        assert!(!pattern.root.flags.partial());
+
+        // A leaf root (`int v;`): only its exact extent is the root.
+        let leaf = nth_tree("int v;\n", "v", 0).unwrap();
+        let ext = leaf.root.extent.unwrap().range();
+        assert_eq!(
+            locate_in_tree(&leaf, ext),
+            Ok(Hole::Node { path: slip_digest::tree::NodePath(vec![]) })
+        );
+        let name = rel_range_of("int v;\n", &leaf, "v;");
+        assert_eq!(
+            locate_in_tree(&leaf, ByteRange::new(name.offset, 1)),
+            Err(TreeError::Unaligned)
+        );
+    });
+}
+
+/// N-d4: the tree encoding carries a version. A spine of another version is
+/// refused by name, not merely found unequal; the shallow domain names the
+/// same version.
+#[test]
+fn fr4_n_d4_spine_of_another_version_refused_by_name() {
+    on_walk_stack(|| {
+        let src = "int g(int);\nint h() { return g(1) + 2; }\n";
+        let tree = tree_of_fn(src, "h");
+        let place = rel_range_of(src, &tree, "2");
+        let sp = spine(&tree, &[place]).unwrap();
+        let mut bytes = sp.encode();
+        assert_eq!(bytes[0], SPINE_WIRE_VERSION);
+        assert_eq!(Spine::decode(&bytes).unwrap(), sp);
+        for v in [0u8, 1, SPINE_WIRE_VERSION + 1, 0xFF] {
+            bytes[0] = v;
+            let e = Spine::decode(&bytes).unwrap_err();
+            assert_eq!(e, TreeError::Version(v));
+            assert!(e.to_string().contains(&format!("version {v}")), "{e}");
+        }
     });
 }

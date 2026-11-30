@@ -252,17 +252,29 @@ pub(crate) fn decl_ref_extra_lost_sugar(
     template_args: Option<ArgListId>,
     out: &mut Vec<Item>,
 ) {
-    if let Some(q) = qualifier
-        && let Some(c) = w.lost_sugar_nns(q)
+    for c in
+        decl_ref_extra_lost_sugar_causes(w, named, qualifier, template_args).into_iter().flatten()
     {
         out.push(Item::Cause(c));
     }
-    if let Some(l) = template_args
-        && !named.is_some_and(|d| names_template(w, d))
-        && let Some(c) = w.lost_sugar_args(l)
-    {
-        out.push(Item::Cause(c));
-    }
+}
+
+/// The causes [`decl_ref_extra_lost_sugar`] pushes, in order: the
+/// qualifier's lost sugar, then that of `template_args` when `named` is not
+/// a template (whose arguments `decl_ref_extra` writes). The tree's
+/// `DeclRefExpr` and `member_extra` rows read the same (WP-185 fix round 4,
+/// SF-d2).
+pub(crate) fn decl_ref_extra_lost_sugar_causes(
+    w: &Walk<'_>,
+    named: Option<DeclId>,
+    qualifier: Option<slip_kiln::kiln::ast::NnsId>,
+    template_args: Option<ArgListId>,
+) -> [Option<Cause>; 2] {
+    let q = qualifier.and_then(|q| w.lost_sugar_nns(q));
+    let a = template_args
+        .filter(|_| !named.is_some_and(|d| names_template(w, d)))
+        .and_then(|l| w.lost_sugar_args(l));
+    [q, a]
 }
 
 /// Whether `d` (through a using-shadow, from its entity) is a template:
