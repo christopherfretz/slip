@@ -305,20 +305,3 @@ impl<L: BasisPartLoader> std::fmt::Debug for RequalifyEngine<'_, '_, '_, '_, L> 
         f.debug_struct("RequalifyEngine").field("rule", self.ctx.rule).finish_non_exhaustive()
     }
 }
-
-/// Test-only empty capture double (`WP-195.md` deliverable 8): compiled ONLY
-/// under `#[cfg(test)]` so no product path can ever reach the engine with it.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TestEmptyCapture;
-
-#[cfg(test)]
-impl CaptureSource for TestEmptyCapture {
-    fn capture_status(&mut self, _file: &[u8], _ident: &[u8]) -> Result<CaptureStatus, String> {
-        Ok(CaptureStatus::Free)
-    }
-
-    fn root_shadowed(&mut self, _file: &[u8], _root_ident: &[u8]) -> Result<bool, String> {
-        Ok(false)
-    }
-}

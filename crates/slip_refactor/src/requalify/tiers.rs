@@ -80,6 +80,10 @@ pub(crate) fn existing_range_bytes(
 
 /// Classifies the whole written name `[whole_lo, whole_hi)` across all of its
 /// tokens (`qual` components, leading `::`, and `name`) per R8 and R12.
+#[allow(
+    clippy::too_many_lines,
+    reason = "single-pass R8/R12 multi-token tier & ownership classifier"
+)]
 pub(crate) fn classify_whole_name<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     qual: &NsQualChain,
@@ -279,17 +283,15 @@ fn classify_loc<L: BasisPartLoader>(
     if !ctx.is_real_file(file) {
         return RawLocTier::NotAFile;
     }
-    if !loc.is_macro() {
-        if steps == 0 {
-            RawLocTier::T0(file)
-        } else {
-            RawLocTier::T1 { file, pasted_or_stringized }
-        }
-    } else {
+    if loc.is_macro() {
         let Some(info) = sm.expansion_info(loc) else {
             return RawLocTier::Crossing;
         };
         RawLocTier::T2 { def_file: file, exp_base: info.base }
+    } else if steps == 0 {
+        RawLocTier::T0(file)
+    } else {
+        RawLocTier::T1 { file, pasted_or_stringized }
     }
 }
 

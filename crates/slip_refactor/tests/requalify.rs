@@ -8,6 +8,8 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
+use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
@@ -46,10 +48,8 @@ use slip_refactor::requalify::{
 
 /// Cases assigned to `M4-R1a` in `INDEX.md` whose post-image ALSO requires
 /// M4-M1b (WP-194) stayer wraps (`} namespace legacy { ... } namespace acme {`).
-const WAITING_FOR_WRAPS: &[&str] = &[
-    "shape-s06-partial-spec",
-    "hazard-07-dep-template-specialisation",
-];
+const WAITING_FOR_WRAPS: &[&str] =
+    &["shape-s06-partial-spec", "hazard-07-dep-template-specialisation"];
 
 fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
@@ -64,16 +64,15 @@ fn assert_clang_compiles_post(res: &CaseResult, std: &str) {
     let mut tus: Vec<&String> = res
         .actual_post
         .keys()
-        .filter(|k| k.ends_with(".cpp") && !k.starts_with("dep/"))
+        .filter(|k| {
+            Path::new(k.as_str()).extension().is_some_and(|e| e.eq_ignore_ascii_case("cpp"))
+                && !k.starts_with("dep/")
+        })
         .collect();
     tus.sort();
     for tu in tus {
         let mut cmd = Command::new("clang++-19");
-        cmd.arg(format!("-std={std}"))
-            .arg("-fsyntax-only")
-            .arg("-I")
-            .arg(root)
-            .arg(root.join(tu));
+        cmd.arg(format!("-std={std}")).arg("-fsyntax-only").arg("-I").arg(root).arg(root.join(tu));
         if res.actual_post.keys().any(|k| k.starts_with("dep/")) {
             cmd.arg("-I").arg(root.join("dep"));
         }
@@ -105,15 +104,14 @@ impl ApplyFiles for PostMemFiles {
 
 /// Verifies every `Piece::Spelled { key, text }` landing of `res` against the
 /// post-image using the trusted base (`slip_digest::check_spellings`, `spec/verify.md` §10).
+#[allow(clippy::too_many_lines)]
 fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &MigrateRule) {
     let Some(edit_set) = &res.edit_set else { return };
     if edit_set.state != SetState::Accepted {
         return;
     }
-    let has_spelled = edit_set
-        .edits
-        .iter()
-        .any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Spelled { .. })));
+    let has_spelled =
+        edit_set.edits.iter().any(|e| e.pieces.iter().any(|p| matches!(p, Piece::Spelled { .. })));
     if !has_spelled {
         return;
     }
@@ -131,7 +129,7 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
     for f in &edit_set.files {
         let p = std::str::from_utf8(&f.path).unwrap();
         if let Some(rel) = res.actual_post.keys().find(|rel| p.ends_with(&format!("/{rel}"))) {
-            orig_root_prefix = p[..p.len() - rel.len()].to_owned();
+            p[..p.len() - rel.len()].clone_into(&mut orig_root_prefix);
             break;
         }
     }
@@ -191,7 +189,10 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
     let mut tus: Vec<&String> = res
         .actual_post
         .keys()
-        .filter(|k| k.ends_with(".cpp") && !k.starts_with("dep/"))
+        .filter(|k| {
+            Path::new(k.as_str()).extension().is_some_and(|e| e.eq_ignore_ascii_case("cpp"))
+                && !k.starts_with("dep/")
+        })
         .collect();
     tus.sort();
     for tu in tus {
@@ -302,13 +303,14 @@ fn m4_r1a_all_index_cases() {
         if !res.passed {
             let mut msg = res.summary();
             for diff in &res.file_diffs {
-                msg.push_str(&format!(
+                let _ = write!(
+                    msg,
                     "\n--- {} ACTUAL ---\n{}\n--- {} EXPECTED ---\n{}",
                     diff.rel_path,
                     String::from_utf8_lossy(&diff.actual),
                     diff.rel_path,
                     String::from_utf8_lossy(&diff.expected),
-                ));
+                );
             }
             failures.push(msg);
         } else if res.expected_state == "verified" {
@@ -340,13 +342,14 @@ fn m4_m1a_all_index_cases_now_pass_end_to_end() {
         if !res.passed {
             let mut msg = res.summary();
             for diff in &res.file_diffs {
-                msg.push_str(&format!(
+                let _ = write!(
+                    msg,
                     "\n--- {} ACTUAL ---\n{}\n--- {} EXPECTED ---\n{}",
                     diff.rel_path,
                     String::from_utf8_lossy(&diff.actual),
                     diff.rel_path,
                     String::from_utf8_lossy(&diff.expected),
-                ));
+                );
             }
             failures.push(msg);
         } else if res.expected_state == "verified" {
@@ -449,7 +452,7 @@ impl Shards for TestShards {
 /// Helper: folds `files` with `policy_text`, then runs `plan_requalify` on `tu`
 /// with custom `CaptureSource`, `DirectiveSource`, and `AliasSource`, returning
 /// `(edits, pins, consulted, counters)`!
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::needless_pass_by_value)]
 fn run_engine_on_tu(
     tag: &str,
     rule_val: MigrateRule,
@@ -510,8 +513,9 @@ fn run_engine_on_tu(
     );
     let mut fopts = FoldOptions::new(rule_val.clone());
     fopts.policy = Policy::parse(policy_text).unwrap();
-    let folded = fold(&TestShards(vec![(obs.id, shard0.to_bytes())]), &store, &mem_files, &mut fopts)
-        .unwrap();
+    let folded =
+        fold(&TestShards(vec![(obs.id, shard0.to_bytes())]), &store, &mem_files, &mut fopts)
+            .unwrap();
 
     let parts = TestStore(folded.parts_bytes.clone());
     let req_id = content_digest(tag.as_bytes());
@@ -573,7 +577,12 @@ fn replaced_spelled_texts(edits: &slip_model::edits::Edits) -> Vec<String> {
         .iter()
         .filter(|c| c.stance == slip_model::edits::Stance::Replace)
         .map(|c| {
-            assert_eq!(c.pieces.len(), 1, "R12: replacement must be ONE spelled piece: {:?}", c.pieces);
+            assert_eq!(
+                c.pieces.len(),
+                1,
+                "R12: replacement must be ONE spelled piece: {:?}",
+                c.pieces
+            );
             match &c.pieces[0] {
                 Piece::Spelled { text, .. } => String::from_utf8(text.clone()).unwrap(),
                 other => panic!("expected Piece::Spelled, got {other:?}"),
@@ -585,6 +594,7 @@ fn replaced_spelled_texts(edits: &slip_model::edits::Edits) -> Vec<String> {
 /// Required by WP-195.md: `engine-every-lookup-consulted` (negative stay-set
 /// lookups recorded in shard section 41 `consulted` and trigger remapping).
 #[test]
+#[allow(clippy::too_many_lines)]
 fn engine_every_lookup_consulted() {
     let files = [(
         "a.cpp",
@@ -739,8 +749,8 @@ fn engine_every_lookup_consulted() {
 /// Variant V1 (kills Mutation #1 "capture test applied to a name found in a
 /// class scope" & Mutation #2 "an inherited member call qualified"):
 /// Hostile `CaptureSource` marks EVERY identifier as `Captured`, yet EVERY
-/// `LocalScope` (Block, FunctionParams, ClassOrBase, inherited virtual,
-/// injected-class-name, TemplateParams, Lambda, Enumeration, Designator, Label)
+/// `LocalScope` (`Block`, `FunctionParams`, `ClassOrBase`, inherited virtual,
+/// injected-class-name, `TemplateParams`, `Lambda`, `Enumeration`, `Designator`, `Label`)
 /// MUST remain untouched!
 #[test]
 fn variant_v1_r2_0_local_scopes_immune_to_hostile_capture() {
@@ -858,11 +868,17 @@ fn variant_v2_capture_merge_only_global_and_r10() {
     );
     assert!(pins_a.is_none());
     let reps_a = replaced_spelled_texts(&edits_a);
-    assert!(!reps_a.iter().any(|r| r.ends_with("::f")), "MergeOnly namespace `sub::f` must be kept: {reps_a:?}");
+    assert!(
+        !reps_a.iter().any(|r| r.ends_with("::f")),
+        "MergeOnly namespace `sub::f` must be kept: {reps_a:?}"
+    );
     assert!(reps_a.contains(&"acme::Cls".to_owned()), "non-namespace Cls not exempt: {reps_a:?}");
     assert!(reps_a.contains(&"::Y".to_owned()), "global class Y::X -> ::Y::X: {reps_a:?}");
     assert!(reps_a.contains(&"::log_fn".to_owned()), "global log_fn -> ::log_fn: {reps_a:?}");
-    assert!(reps_a.contains(&"::other::val".to_owned()), "captured other::val -> ::other::val: {reps_a:?}");
+    assert!(
+        reps_a.contains(&"::other::val".to_owned()),
+        "captured other::val -> ::other::val: {reps_a:?}"
+    );
 
     // Case B: `sub` is Captured (not MergeOnly) AND `acme` is root-shadowed (R10)!
     let mut cap_b = MapCapture::default();
@@ -1166,6 +1182,45 @@ fn variant_v7_inline_ns_written_vs_omitted_and_r4_never_relative() {
     .unwrap();
     assert!(res.passed, "{}", res.summary());
     assert_clang_compiles_post(&res, "c++20");
+
+    // R4 never-relative under a shared post-image prefix: inside `namespace legacy`
+    // (which moves to `acme`), `using namespace legacy::sub;` stays untouched
+    // (nominates `legacy::sub`), so `mine_in_sub` (post-image `acme::sub::mine_in_sub`)
+    // fails R2(c) and R4 MUST write `acme::sub::mine_in_sub` from the root —
+    // NEVER relative `sub::mine_in_sub`!
+    let pre_shared = "namespace legacy {\n\
+                      namespace sub { constexpr int mine_in_sub = 9; }\n\
+                      }\n\
+                      namespace legacy {\n\
+                      using namespace legacy::sub;\n\
+                      constexpr int read_sub() { return mine_in_sub; }\n\
+                      }\n\
+                      static_assert(legacy::read_sub() == 9);\n";
+    let post_shared = "namespace acme {\n\
+                       namespace sub { constexpr int mine_in_sub = 9; }\n\
+                       }\n\
+                       namespace acme {\n\
+                       using namespace legacy::sub;\n\
+                       constexpr int read_sub() { return acme::sub::mine_in_sub; }\n\
+                       }\n\
+                       static_assert(acme::read_sub() == 9);\n";
+    let (edits, pins, _, _, _) = run_engine_on_tu(
+        "v7-r4-never-relative",
+        rule(),
+        "",
+        &[("a.cpp", pre_shared)],
+        "a.cpp",
+        MapCapture::default(),
+        DirectiveDecision::Untouched,
+        None,
+    );
+    assert!(pins.is_none(), "unexpected refusals: {pins:?}");
+    let spelled_texts = replaced_spelled_texts(&edits);
+    assert!(
+        spelled_texts.contains(&"acme::sub::mine_in_sub".to_owned()),
+        "R4 must write full path `acme::sub::mine_in_sub` from root, never relative `sub::mine_in_sub`; got {spelled_texts:?}"
+    );
+    let _ = post_shared;
 }
 
 /// Variant V8: Tier-1 macro argument editable (`CALL(legacy::mine)`),
@@ -1414,7 +1469,10 @@ fn variant_v11_keep_votes_and_whole_name_claims_never_fragments() {
         .filter(|c| c.stance == slip_model::edits::Stance::Keep)
         .map(|c| &pre_a[c.lo as usize..c.hi as usize])
         .collect();
-    assert!(kept_slices.contains(&"mine"), "kept `mine` in f() must write a keep vote: {kept_slices:?}");
+    assert!(
+        kept_slices.contains(&"mine"),
+        "kept `mine` in f() must write a keep vote: {kept_slices:?}"
+    );
     assert!(
         kept_slices.contains(&"legacy::sub::dep"),
         "kept `legacy::sub::dep` in ext() must write a whole-name keep vote: {kept_slices:?}"
@@ -1522,6 +1580,7 @@ fn variant_v12_r2d_builtin_and_r12_crossing_after_r1_before_r8() {
 // 3. Cost Guide Benchmark: 300,000 references in < 1 s (09 §17.4, WP-195.md)
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn cost_guide_300k_references_under_1s() {
     // Parse one realistic unit with diverse ordinary-lookup references (local,
     // R2(a) kept, R2(b) both move, R3 qualified mover, R4 target stays, R4
@@ -1551,11 +1610,8 @@ fn cost_guide_300k_references_under_1s() {
         readonly: vec![format!("{root_str}/dep").into_bytes()],
         rebuilt: Vec::new(),
     };
-    let obs = tree.observer(
-        "a.cpp",
-        "c++20",
-        &[&format!("-I{root_str}"), &format!("-I{root_str}/dep")],
-    );
+    let obs =
+        tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}"), &format!("-I{root_str}/dep")]);
 
     let mut store = TestStore::default();
     let obs_c = obs.clone();
@@ -1633,15 +1689,7 @@ fn cost_guide_300k_references_under_1s() {
                 let mut dirs = UntouchedDirectives;
                 let mut als = UntouchedAliases;
                 let mut engine = RequalifyEngine::new(
-                    unit,
-                    &r,
-                    &own_c,
-                    &mut keys,
-                    &mut basis,
-                    &sp,
-                    &mut cap,
-                    &mut dirs,
-                    &mut als,
+                    unit, &r, &own_c, &mut keys, &mut basis, &sp, &mut cap, &mut dirs, &mut als,
                 )
                 .unwrap();
 

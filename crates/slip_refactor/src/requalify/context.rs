@@ -504,11 +504,12 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         for _ in 0..256 {
             let Some(x) = cur else { break };
             let node = ast.decls.get(x);
-            if node.kind() == DeclKind::Namespace && !is_synthetic_or_invalid(ast, x) {
-                if self.ns_cache.path_with_anon(ast, x) == self.rule.from {
-                    root = Some(x);
-                    break;
-                }
+            if node.kind() == DeclKind::Namespace
+                && !is_synthetic_or_invalid(ast, x)
+                && self.ns_cache.path_with_anon(ast, x) == self.rule.from
+            {
+                root = Some(x);
+                break;
             }
             cur = node.ctx();
         }
@@ -555,7 +556,6 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
 
         for _ in 0..256 {
             match link {
-                QualLink::None | QualLink::Specifier => break,
                 QualLink::Global => {
                     global = true;
                     global_colon = table.lead(prev_id).map(|l| l.colon).filter(|l| l.is_valid());
@@ -576,7 +576,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                     prev_id = q;
                     link = qe.qualifier.link();
                 }
-                QualLink::Entry(_) => break,
+                QualLink::None | QualLink::Specifier | QualLink::Entry(_) => break,
             }
         }
         components.reverse();

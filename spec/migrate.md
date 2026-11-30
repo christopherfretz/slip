@@ -1110,6 +1110,128 @@ here per `spec/model.md` §8):
 | `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
 | `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals, unrecorded `include_split`, `nested_opening`, and read-only/crossing block-name refusals) |
 
+## 10. Requalification rule engine: ordinary lookup and dependent interim (M4-R1a, WP-195)
+
+`crates/slip_refactor/src/requalify/` provides one caller-agnostic Rust rule
+engine (`09-namespace-migration.md` §17.1 row 6, shared with future `08`
+`spell`/`requalify`) that decides, for one written reference, its Kiln `Unit`,
+and a `BasisLookup`, whether to keep the name, replace the whole written name
+with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
+§11.3 pin set.
+
+### 10.1 Engine interface
+
+- `RequalifyEngine::new(unit, rule, ownership, keys, basis, subject_path, capture, directives, aliases)`
+  constructs the memoised per-unit engine over one Kiln parse (`ParseOptions::
+  written = true`, `pp_record = true`).
+- `decide_resolved(&mut self, &ResolvedRefInput) -> Result<Decision, String>`
+  and `decide_dependent(&mut self, &DependentRefInput<'_>) -> Result<Decision, String>`
+  evaluate one written reference into `Decision::{NotApplicable, Skip, Keep {
+  vote, macro_keeps }, Replace(Replacement), Refuse(Refusal)}`.
+- External basis-backed policies are injected through narrow traits with no
+  knowledge of the caller:
+  - `CaptureSource` (`capture_status(file, ident) -> CaptureStatus::{Free,
+    MergeOnly, Captured}`, `root_shadowed(file, root_ident) -> bool`) for R5 /
+    R10 (wired to WP-196's fold capture set by M4-C1; no product path may pass
+    an empty-capture double).
+  - `DirectiveSource` (`directive_decision(udir_decl) -> DirectiveDecision::{
+    Untouched, Retargeted, Paired}`) for U1 / R2(c).
+  - `AliasSource` (`alias_post_target(alias_decl) -> Option<Vec<Vec<u8>>>`) for
+    U3 / R3.
+- Every stay-set lookup goes through `BasisLookup::is_stay` (binary search over
+  the sorted stay set, never a linear scan), recording both positive and
+  negative lookups into shard section 41 (`consulted`).
+- `plan_requalify` drives the engine over all written references and dependent
+  names of a unit, emitting claims and pin sets into `MigrateClaimBuilder`
+  alongside `plan_blocks` in `plan_unit`.
+
+### 10.2 Implemented rules (`09-namespace-migration.md` §6.2, §8, §9.1–§9.2, §11.2–§11.3)
+
+- **NNS splitting**: Pure namespace / namespace-alias `Role::Nns` entries are
+  qualifier components of the reference they qualify (never edited
+  independently); non-namespace `Role::Nns` entries (classes, enums, templates,
+  typedefs, e.g. `legacy::C` in `legacy::C::f()` or `Traits` in
+  `Traits<Mine>::v`) are evaluated as written references in their own right.
+- **R1 (`09` §6.2 R1, tested before R12)**: Any reference whose whole-name
+  location is read-only (file class `ReadOnly` or per-inclusion read-only
+  reading of an owned header) is never edited. Local-scope / `Member` /
+  `Injected` / `Builtin` and stayer referents are skipped; a moving referent
+  emits `refuse(not_owned)` anchored per `09` §11.2 with pin set `{E}`.
+- **R2(0) (`09` §6.2 R2(0))**: A name found in a local scope
+  (`FoundScope::Local(_)` — block, parameters, class or base, template
+  parameters, lambda, enumeration, designator, label) is kept immediately with
+  **no capture test and no side test**.
+- **R2(d) (`09` §6.2 R2(d))**: `Lookup::Member`, `Lookup::Injected`, and
+  `Lookup::Builtin` are kept without qualification.
+- **First-identifier capture test (`09` §6.2 R2, R5)**: For non-local ordinary
+  lookups, the first written identifier is checked against `CaptureSource`:
+  - `MergeOnly` exempts a namespace qualifier component (`sub::x`), never a
+    non-namespace entity (`Cls::k`, unqualified `f`).
+  - A leading `::` bypasses first-identifier capture.
+- **R2(a) (`09` §6.2 R2(a))**: A qualified name is kept iff its first
+  identifier is not captured and every namespace / namespace-alias component of
+  its qualifier resolves post-image to `home(E)`'s path (honouring written
+  inline namespaces, U1 directives on the first component, and U3 aliases).
+- **R2(b) (`09` §6.2 R2(b))**: An unqualified name found in an enclosing
+  namespace (ignoring compiler-synthesised implicit `UsingDirective`s for
+  unnamed/inline namespaces) is kept iff its first identifier is not captured
+  and either `E` is outside `rule.from` or `E` and `ctx(p)` end on the same
+  side (`ent.moves == cinfo.moves`).
+- **R2(c) (`09` §6.2 R2(c))**: An unqualified name found through a written
+  using-directive `U` is kept iff its first identifier is not captured and
+  `home(E)` is nominated post-image by `U` (or U1's retargeted/paired
+  directive) from a scope that still applies.
+- **R3 (`09` §6.2 R3, MF9)**: A qualified name that fails R2(a) is respelled
+  from `home(E)`'s path (keeping written inline namespaces and any written
+  leading `::`). A U3-valid leading alias component is kept when free; a
+  relative leading-component drop is preserved only when the remaining first
+  identifier is not captured and names the same post-image namespace; otherwise
+  written from the root with R10 leading `::` when the root identifier is
+  shadowed/captured. Global-scope entities (`::Y::X`) carry leading `::`.
+- **R4 (`09` §6.2 R4)**: An unqualified name that fails R2 is always written
+  from the root using named, non-inline namespaces only (unnamed namespaces
+  omitted; inline namespaces omitted on unqualified inputs; never relative),
+  with R10 leading `::` when the root identifier is shadowed/captured (or
+  `::name` for global-namespace entities).
+- **R7 (`09` §6.2 R7)**: `Role::Redecl`, `Role::Elaborated`, `Role::SpecTarget`,
+  `Role::Base`, and `Role::Designator` flow through the same R1–R4/R12 rules.
+  (`Role::Operator`, `Role::UdSuffix`, `Role::UsingDirective`,
+  `Role::UsingDecl`, `Role::NamespaceAlias` return `NotApplicable` for M4-R2 /
+  M4-R4.)
+- **R8 & R12 (`09` §6.2 R8, R12, §9.1–§9.2)**: Every edit covers the whole
+  written name (`[whole_lo, name.hi)`, including leading `::` and all namespace
+  qualifier tokens) as one `Piece::Spelled { key, text }` where `key` is the
+  referent's pre-image `KeyId` (`Keys::key_id(written::origin(unit, referent))`,
+  verified by `slip_digest::spelling::check_spellings`). A multi-token name
+  whose tokens cross tiers or macro boundaries is `refuse(crossing)` only when
+  it needs an edit (silent when R2 keeps it; tested after R1 and before R8).
+  Tier 0, tier 1 (excluding stringised / paste-operand parameters, which refuse
+  `pasted` per `09` §9.1), and owned tier 2 macro-body references are editable;
+  read-only tier 2 (`macro_body`), tier 3 (`pasted`), and tier X (`crossing`,
+  `not_a_file`, `directive`, `rebuilt`, `file_recoded`) refuse with §11.3 pins.
+- **R9 interim (`09` §6.2 R9, `Reason::Dependent = 40`)**: A dependent name
+  with no definition-context found set, an empty found set, or whose found set
+  all passes R2 is kept (no refusal). Otherwise, in a read-only file it emits
+  `refuse(not_owned)` (R1, pinning the moving members of the found set); in an
+  owned file it emits `refuse(dependent)` (`Reason::Dependent = 40`) pinning
+  the moving members of the found set plus `ctx(p)`'s unit if `ctx(p)` moves
+  (or the moving members of the found set alone when qualified).
+- **`keep` votes (`09` §3.4)**: Every kept reference whose referent, enclosing
+  context, or first identifier is of interest writes a `keep` claim covering
+  the whole written name; kept qualified references whose qualifier components
+  lie in an owned macro body also emit tier-2 `keep` votes on those components
+  so conflicting macro-body edits contest cleanly.
+
+### 10.3 Counters (`m4.r1a.*`)
+
+| Counter | Definition |
+|---|---|
+| `m4.r1a.references_examined` | Resolved written references examined by `plan_requalify` (excluding `NotApplicable` roles/NNS namespace components/ADL-only rows) |
+| `m4.r1a.keeps_written` | `keep` vote claims written by `plan_requalify` (primary whole-name votes plus tier-2 macro-body qualifier keep votes) |
+| `m4.r1a.edits_written` | `replace` claims (`Piece::Spelled`) written by `plan_requalify` |
+| `m4.r1a.refusals_written` | `refuse` claims written by `plan_requalify` (`not_owned`, `crossing`, `macro_body`, `pasted`, `dependent`, etc.) |
+| `m4.r1a.dependents_examined` | Dependent written names examined by `plan_requalify` |
+
 ## Tests
 
 - `crates/slip_model/tests/migrate.rs` — reader guards and round trips for
@@ -1135,6 +1257,12 @@ here per `spec/model.md` §8):
   read-only macro body votes/refusals, crossing refusals, two-observer identical
   claims, consulted negative-lookup remapping, and the in-process migration case
   driver (`tests/common/migrate_driver.rs`).
+- `crates/slip_refactor/tests/requalify.rs` — M4-R1a requalification rule
+  engine tests: all 30 `M4-R1a` + 7 `M4-M1a` `INDEX.md` cases (including
+  `clang++-19` post-image compile checks and `slip_digest::spelling::
+  check_spellings` trusted-base verification), `engine_every_lookup_consulted`,
+  adversarial variant probes `V1`–`V12`, and the 300,000-reference cost-guide
+  benchmark.
 
 ## Open questions
 

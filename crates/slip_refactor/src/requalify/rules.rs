@@ -218,7 +218,7 @@ fn eval_qualified<L: BasisPartLoader>(
         file_path,
     )?;
 
-    finish_edit(ctx, qual, input.name, ent, cinfo, text, true, of_interest)
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true, of_interest))
 }
 
 /// Unqualified names: R2(b), R2(c), using-shadow, and R4.
@@ -273,7 +273,7 @@ fn eval_unqualified<L: BasisPartLoader>(
     let full_path = canonical_visible_names(&ent.home_ns);
     let text = build_from_root_spelling(capture, &full_path, false, &unqual_name, file_path)?;
 
-    finish_edit(ctx, qual, input.name, ent, cinfo, text, false, of_interest)
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, of_interest))
 }
 
 /// Evaluates R1, R2, and the R9 interim (`refuse(dependent)`) on one dependent
@@ -494,6 +494,7 @@ fn qual_matches_post_image<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     expected_path: &[Vec<u8>],
 ) -> Result<bool, String> {
+    type QualComp = (WrittenRefId, Option<DeclId>, Option<DeclId>, Option<Vec<u8>>);
     if qual.components.is_empty() {
         // Global `::name`: if found through a written using-directive in global scope,
         // delegate to R2(c); otherwise matches iff `expected_path` is empty.
@@ -504,7 +505,7 @@ fn qual_matches_post_image<L: BasisPartLoader>(
     }
 
     // Gather component metadata before mutable calls on `ctx`.
-    let comps: Vec<(WrittenRefId, Option<DeclId>, Option<DeclId>, Option<Vec<u8>>)> = {
+    let comps: Vec<QualComp> = {
         let table = &ctx.ast().written_refs;
         qual.components
             .iter()
@@ -758,7 +759,7 @@ fn finish_edit<L: BasisPartLoader>(
     text: Vec<u8>,
     is_qualified: bool,
     of_interest: bool,
-) -> Result<Decision, String> {
+) -> Decision {
     let whole_span = whole_name_span(ctx, qual, name);
     match classify_whole_name(ctx, qual, name) {
         WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
@@ -770,7 +771,7 @@ fn finish_edit<L: BasisPartLoader>(
                 } else {
                     macro_body_qualifier_keeps(ctx, qual)
                 };
-                return Ok(Decision::Keep { vote, macro_keeps });
+                return Decision::Keep { vote, macro_keeps };
             }
             let Some(spelled_key) = ent.origin_key else {
                 // Entity has no digest key: cannot emit a valid `spelled(K, text)`
@@ -778,7 +779,7 @@ fn finish_edit<L: BasisPartLoader>(
                 let (rfile, rlo, rhi, rtier, rmacro) = refusal_anchor(ctx, whole_span, tier);
                 let pins = ordinary_pin_set(ent, cinfo, is_qualified);
                 let subjects = edit_subjects(ent, cinfo, &pins);
-                return Ok(Decision::Refuse(Refusal {
+                return Decision::Refuse(Refusal {
                     file: rfile,
                     lo: rlo,
                     hi: rhi,
@@ -787,11 +788,11 @@ fn finish_edit<L: BasisPartLoader>(
                     pins,
                     tier: rtier,
                     macro_site: rmacro,
-                }));
+                });
             };
             let pins = ordinary_pin_set(ent, cinfo, is_qualified);
             let subjects = edit_subjects(ent, cinfo, &pins);
-            Ok(Decision::Replace(Replacement {
+            Decision::Replace(Replacement {
                 file,
                 lo,
                 hi,
@@ -799,13 +800,13 @@ fn finish_edit<L: BasisPartLoader>(
                 subjects,
                 tier,
                 macro_site,
-            }))
+            })
         }
         WholeNamePlacement::Uneditable { reason, tier } => {
             let (file, lo, hi, anc_tier, macro_site) = refusal_anchor(ctx, whole_span, tier);
             let pins = ordinary_pin_set(ent, cinfo, is_qualified);
             let subjects = edit_subjects(ent, cinfo, &pins);
-            Ok(Decision::Refuse(Refusal {
+            Decision::Refuse(Refusal {
                 file,
                 lo,
                 hi,
@@ -814,7 +815,7 @@ fn finish_edit<L: BasisPartLoader>(
                 pins,
                 tier: anc_tier,
                 macro_site,
-            }))
+            })
         }
     }
 }
@@ -896,13 +897,12 @@ fn directive_scope_applies<L: BasisPartLoader>(
         return Ok(true);
     };
     match ast.decls.get(parent).kind() {
-        DeclKind::TranslationUnit => Ok(true),
         DeclKind::Namespace => {
             let udir_post = parent_namespace_post_path(ctx, udir)?;
             let ctx_post = canonical_visible_names(&cinfo.post_ns);
             Ok(ctx_post.starts_with(&udir_post))
         }
-        // Function / block scope: moves or stays with `ctx(p)`.
+        // TranslationUnit / function / block scope: applies globally or moves/stays with `ctx(p)`.
         _ => Ok(true),
     }
 }
@@ -961,13 +961,12 @@ fn alias_reachable_from_ctx<L: BasisPartLoader>(
         return Ok(true);
     };
     match ast.decls.get(parent).kind() {
-        DeclKind::TranslationUnit => Ok(true),
         DeclKind::Namespace => {
             let alias_post = parent_namespace_post_path(ctx, alias_decl)?;
             let ctx_post = canonical_visible_names(&cinfo.post_ns);
             Ok(ctx_post.starts_with(&alias_post))
         }
-        // Block-scope alias moves/stays with its function.
+        // TranslationUnit / block-scope alias: visible globally or moves/stays with its function.
         _ => Ok(true),
     }
 }
