@@ -3300,6 +3300,16 @@ fn wf1_variants_templates_friends_parents_and_observers() {
         &[("dep/o.h", &dep), ("a.cpp", &a1)],
         "a.cpp",
     );
+    // Controls: member functions, static or not, and member function templates of a
+    // class or a class template are found by no argument-dependent lookup (LLVM's
+    // `simple_ilist::sort` under `llvm => sort`), so the rename stands.
+    let dep = "#pragma once\nstruct C1 { void acme(); };\nstruct C2 { static int acme(int); };\nstruct C3 { template <class T> void acme(T); };\ntemplate <class T> struct C4 { template <class U> void acme(U); void acme(); };\n";
+    assert_wf_renamed(
+        "wf1-v-member-control",
+        &rule(),
+        &[("dep/o.h", dep), ("a.cpp", &a1)],
+        "a.cpp",
+    );
     // Plain and inline parents: `outer::legacy` to `outer::acme`, the call inside
     // `outer` (the new `outer::acme` is what ordinary lookup finds there).
     let r = rr("outer::legacy", "outer::acme");

@@ -750,10 +750,11 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
     new namespace, which turns argument-dependent lookup off
     ([basic.lookup.argdep]/3: clang then rejects the call, "unexpected namespace
     name"). The conservative form: no use site is consulted, and no exemption
-    applies. A member function is not found so and is not recorded. Its `what`
-    ends `, which argument-dependent lookup may find` when only this case
-    applies, and names the declaration's scope (`a class` when that scope is no
-    namespace).
+    applies. A member function or member function template, static or not, is
+    not found so and is not recorded (LLVM's `simple_ilist::sort` under
+    `llvm => sort`); a friend's scope is its innermost enclosing namespace. Its
+    `what` ends `, which argument-dependent lookup may find` when only this case
+    applies, and names the declaration's namespace.
   The names that fix round 6 records (WF2, under `not_namespace`) are judged by
   every case above as any other declaration: a `using enum` in a namespace a
   directive nominates, or in a prefix scope, or an anonymous union so placed.

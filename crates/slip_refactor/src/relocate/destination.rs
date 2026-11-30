@@ -515,8 +515,10 @@ struct Named {
     /// The declaration (for a namespace, the one whose first declaration's
     /// inline-ness kind 32 records).
     decl: DeclId,
-    /// A function or function template that argument-dependent lookup may find
-    /// wherever it is declared (fix round 6, WF1).
+    /// A function or function template, which argument-dependent lookup may find
+    /// wherever it is declared when its scope is a namespace: a friend's is its
+    /// innermost enclosing namespace, a member function template's a class, which
+    /// enters nothing (fix round 6, WF1).
     adl: bool,
 }
 
@@ -615,51 +617,52 @@ fn classify(
     rule: &MigrateRule,
     exposure: &Exposure,
     named: &Named,
-    scope: Option<&Scope>,
+    scope: &Scope,
     k: usize,
 ) -> Option<(DestinationKind, String)> {
     let parent = &rule.to[..k - 1];
-    if let Some(scope) = scope {
-        if named.kind == DeclKind::Namespace && scope.canonical == parent {
-            let first = ast.first(named.decl);
-            let inline = ast.decls.namespace(first).is_some_and(NamespaceData::is_inline);
-            let kind =
-                if inline { DestinationKind::InlineNamespace } else { DestinationKind::Namespace };
-            return Some((kind, "namespace".to_owned()));
-        }
-        if scope.visible == parent || scope.found_in(parent) {
-            // A member of the parent as qualified lookup there sees it. For a
-            // namespace, one reached through an inline or unnamed namespace:
-            // `namespace acme {` in the parent would extend this namespace
-            // ([namespace.def.general]/2 searches the inline namespace set).
-            let what = if named.kind == DeclKind::Namespace {
-                "namespace reached through an inline or unnamed namespace".to_owned()
-            } else {
-                named.what.clone()
-            };
-            return Some((DestinationKind::NotNamespace, what));
-        }
+    if named.kind == DeclKind::Namespace && scope.canonical == parent {
+        let first = ast.first(named.decl);
+        let inline = ast.decls.namespace(first).is_some_and(NamespaceData::is_inline);
+        let kind =
+            if inline { DestinationKind::InlineNamespace } else { DestinationKind::Namespace };
+        return Some((kind, "namespace".to_owned()));
     }
-    let at = |scope: Option<&Scope>| match scope {
-        Some(s) if s.canonical.is_empty() => "the global namespace".to_owned(),
-        Some(s) => format!("`{}`", MigrateRule::format_path(&s.canonical)),
-        None => "a class".to_owned(),
+    if scope.visible == parent || scope.found_in(parent) {
+        // A member of the parent as qualified lookup there sees it. For a
+        // namespace, one reached through an inline or unnamed namespace:
+        // `namespace acme {` in the parent would extend this namespace
+        // ([namespace.def.general]/2 searches the inline namespace set).
+        let what = if named.kind == DeclKind::Namespace {
+            "namespace reached through an inline or unnamed namespace".to_owned()
+        } else {
+            named.what.clone()
+        };
+        return Some((DestinationKind::NotNamespace, what));
+    }
+    let at = if scope.canonical.is_empty() {
+        "the global namespace".to_owned()
+    } else {
+        format!("`{}`", MigrateRule::format_path(&scope.canonical))
     };
     let what =
         if named.kind == DeclKind::Namespace { "namespace".to_owned() } else { named.what.clone() };
     // WD1 (FR4): found together with, or hidden by, the new `to[..k]`.
     // WE1 and WE2 (FR5): or brought by a using-directive, wherever it is.
-    let how = match scope {
-        Some(s) if exposure.ambiguous(rule, k, &s.visible) => "",
-        Some(s) if exposure.reached_by_directive(s) => ", which a using-directive reaches",
+    let how = if exposure.ambiguous(rule, k, &scope.visible) {
+        ""
+    } else if exposure.reached_by_directive(scope) {
+        ", which a using-directive reaches"
+    } else if named.adl {
         // WF1 (FR6): a function named `to[k-1]`, wherever it is declared, that
         // argument-dependent lookup may find from a call whose ordinary lookup
         // finds the new namespace instead, which turns argument-dependent lookup
         // off ([basic.lookup.argdep]/3). The conservative form: any such function.
-        _ if named.adl => ", which argument-dependent lookup may find",
-        _ => return None,
+        ", which argument-dependent lookup may find"
+    } else {
+        return None;
     };
-    Some((DestinationKind::Ambiguous, format!("{what} in {}{how}", at(scope))))
+    Some((DestinationKind::Ambiguous, format!("{what} in {at}{how}")))
 }
 
 /// The interned symbol of each component of `--to`; a component that no
@@ -700,10 +703,10 @@ pub(super) fn collect(
             if depths.is_empty() {
                 continue;
             }
-            let scope = scope_of(ast, named.start);
-            if scope.is_none() && !named.adl {
-                continue;
-            }
+            // A name whose scope is no namespace enters none: a member function
+            // template, which argument-dependent lookup never finds, included. A friend
+            // has its innermost enclosing namespace as its scope.
+            let Some(scope) = scope_of(ast, named.start) else { continue };
             let loc = named.loc;
             if !loc.is_valid() {
                 continue;
@@ -712,8 +715,7 @@ pub(super) fn collect(
             let Some((file, off)) = sm.offset_of(exp) else { continue };
             let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
             for k in depths {
-                let Some((kind, what)) = classify(ast, rule, &exposure, &named, scope.as_ref(), k)
-                else {
+                let Some((kind, what)) = classify(ast, rule, &exposure, &named, &scope, k) else {
                     continue;
                 };
                 let entry = DestinationDecl { depth: k as u64, kind, offset: u64::from(off), what };
