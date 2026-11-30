@@ -2938,6 +2938,18 @@ fn we_order_a_destination_declared_after_the_first_renamed_opening_exempts_nothi
     let lp = pin_loop("we-order-declared-before", &r, "", &files, None);
     assert_converged("we-order-declared-before", &lp, None);
     assert!(post(&lp, "h.h").contains("namespace acme {\nconstexpr int g()"));
+    // Two openings around the late declaration: the exemption is judged at the
+    // first one, not the last (the use between them already reads the new name).
+    let h2 = "#pragma once\ninline namespace outer {\nnamespace legacy {\nconstexpr int k2() { return 5; }\n}\n}\n";
+    let a = "#include \"dep/acme.h\"\n#include \"h.h\"\nconstexpr int u() { return acme::g(); }\nstatic_assert(u() == 1);\n#include \"dep/o2.h\"\n#include \"h2.h\"\n";
+    let files = [("dep/acme.h", dep), ("h.h", h), ("dep/o2.h", o2), ("h2.h", h2), ("a.cpp", a)];
+    rename_changes_meaning("we-order-two-openings", &files, None, "namespace acme {");
+    let lp = pin_loop("we-order-two-openings", &r, "", &files, None);
+    let refused = [
+        "refuse(to_ambiguous) h.h:3:1 pin legacy::g()",
+        "refuse(to_ambiguous) h2.h:3:1 pin legacy::k2()",
+    ];
+    assert_refused_then_kept("we-order-two-openings", &lp, &refused, &files, None);
 }
 
 #[test]
