@@ -551,6 +551,20 @@ pub const CMDLINE_SKIPPED_COUNTER: &str = "verify.ownership.cmdline_skipped_grou
 struct ReadOnlyCutFold {
     /// Plan position -> main file of observers whose shard reported this cutter.
     observers: BTreeMap<u64, Vec<u8>>,
+    /// The cutter's files folded over every shard that listed it: the
+    /// JSON's lists (§9.4).
+    all: CutFiles,
+    /// The cutter's files folded only over the shards of `mismatch` or
+    /// stale observers that listed it: the text note's lists (§9.4, PR #69
+    /// fix round 4). Whether an observer is `mismatch` or stale is final
+    /// when its shard is added, so this fold is order-independent too.
+    affected: CutFiles,
+}
+
+/// One cutter's `entered` and `tainted` files, folded over some shards
+/// (a [`ReadOnlyCutFold`] scope).
+#[derive(Clone, Debug, Default)]
+struct CutFiles {
     /// Non-read-only boundary files entered directly through this cutter.
     entered: BTreeSet<Vec<u8>>,
     /// Greatest per-observer count of `entered` files omitted past `FILES_MAX`
@@ -561,6 +575,16 @@ struct ReadOnlyCutFold {
     /// Greatest per-observer count of `tainted` files omitted past `FILES_MAX`
     /// (order-independent across shards).
     tainted_more: u64,
+}
+
+impl CutFiles {
+    /// Folds one shard's entry for the cutter.
+    fn add(&mut self, c: &slip_model::ownership::ReadOnlyCut) {
+        self.entered.extend(c.entered.iter().cloned());
+        self.entered_more = self.entered_more.max(c.entered_more);
+        self.tainted.extend(c.tainted.iter().cloned());
+        self.tainted_more = self.tainted_more.max(c.tainted_more);
+    }
 }
 
 /// The overlay of a run of the overlay form (§9.5 `Report::overlay`).
@@ -1542,11 +1566,16 @@ impl Report {
         // the last check: it refuses before it changes anything, and its
         // refusal makes the shard no shard of this run (§10.4).
         let accepted = judged.verdict.is_some();
-        if let (Some(s), true) = (ours, accepted)
-            && let Err(e) = self.read_sections(index, observer, main, s, judged.state)
-        {
-            judged = Judged::failed(None);
-            refused = Some(e);
+        // `Some(stale)` when the sections were read.
+        let mut read = None;
+        if let (Some(s), true) = (ours, accepted) {
+            match self.read_sections(index, observer, main, s, judged.state) {
+                Ok(stale) => read = Some(stale),
+                Err(e) => {
+                    judged = Judged::failed(None);
+                    refused = Some(e);
+                }
+            }
         }
         // The notes of a shard that was compared (§4.4): read whatever the
         // option; under `--strict-names` / `--strict-strings`, each is a finding.
@@ -1560,6 +1589,13 @@ impl Report {
             && self.read_only_cuts.values().any(|c| c.observers.contains_key(&index))
         {
             self.read_only_cuts_mismatch.insert(index);
+        }
+        // Section 64's text lists (§9.4): only the shards of `mismatch` or
+        // stale observers, now that the state is final.
+        if let (Some(stale), Some(cuts)) = (read, ours.and_then(|s| s.read_only_cuts.as_ref()))
+            && (stale || state == State::Mismatch)
+        {
+            self.fold_read_only_cuts_affected(cuts);
         }
         self.any_bad |= matches!(state, State::Mismatch | State::NotParsed);
         self.all_good &= matches!(state, State::Verified | State::Unchanged);
@@ -1743,7 +1779,8 @@ impl Report {
     /// reason if the fold refuses the section (the shard is then not this
     /// run's, and nothing of it is read). An unverifiable shard's post-image
     /// may not be the run's (§9.3, §10.6): its sections are checked (by
-    /// `ours` and the overlay's fold), not folded.
+    /// `ours` and the overlay's fold), not folded. `Ok(true)` when the
+    /// observer is stale (it recorded a stale pair).
     fn read_sections(
         &mut self,
         index: u64,
@@ -1751,7 +1788,8 @@ impl Report {
         main: &[u8],
         s: &Shard,
         state: State,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
+        let mut stale = false;
         let position = usize::try_from(index).unwrap_or(usize::MAX);
         let fold = matches!(state, State::Verified | State::Mismatch);
         if let (Some(o), Some(section)) = (&mut self.overlay, &s.spellings)
@@ -1801,6 +1839,7 @@ impl Report {
                         kept_via: x.kept_via,
                     };
                     let at = StaleAt { stale: pair, main: main.to_vec() };
+                    stale = true;
                     if self.stale.insert((x.rule, index), at).is_none() {
                         self.stale_count += 1;
                     }
@@ -1867,7 +1906,7 @@ impl Report {
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
             self.fold_relaxed_patterns(index, relaxed);
         }
-        Ok(())
+        Ok(stale)
     }
 
     fn fold_relaxed_patterns(&mut self, index: u64, relaxed: &[slip_model::relaxed::Accepted]) {
@@ -2608,10 +2647,10 @@ impl Report {
                     .map_or(&[][..], |(_, m)| m.as_slice());
                 obj(vec![
                     ("file", bytes(file)),
-                    ("entered", Value::Array(c.entered.iter().map(|f| bytes(f)).collect())),
-                    ("entered_more", uv(c.entered_more)),
-                    ("tainted", Value::Array(c.tainted.iter().map(|f| bytes(f)).collect())),
-                    ("tainted_more", uv(c.tainted_more)),
+                    ("entered", Value::Array(c.all.entered.iter().map(|f| bytes(f)).collect())),
+                    ("entered_more", uv(c.all.entered_more)),
+                    ("tainted", Value::Array(c.all.tainted.iter().map(|f| bytes(f)).collect())),
+                    ("tainted_more", uv(c.all.tainted_more)),
                     ("observers", uv(c.observers.len() as u64)),
                     ("affected_observers", uv(affected.len() as u64)),
                     ("first", bytes(first)),
@@ -3177,13 +3216,20 @@ impl Report {
         for c in &section.cuts {
             let slot = self.read_only_cuts.entry(c.file.clone()).or_default();
             slot.observers.insert(index, main.to_vec());
-            slot.entered.extend(c.entered.iter().cloned());
-            slot.entered_more = slot.entered_more.max(c.entered_more);
-            slot.tainted.extend(c.tainted.iter().cloned());
-            slot.tainted_more = slot.tainted_more.max(c.tainted_more);
+            slot.all.add(c);
         }
         if section.cuts_more > 0 {
             self.read_only_cuts_more.insert(index, section.cuts_more);
+        }
+    }
+
+    /// Folds one `mismatch` or stale observer's section 64 into each
+    /// cutter's `affected` files, the text note's lists (§9.4; PR #69 fix
+    /// round 4). Called after [`Report::fold_read_only_cuts`] for the same
+    /// shard, so every cutter has its slot.
+    fn fold_read_only_cuts_affected(&mut self, section: &slip_model::ownership::ReadOnlyCuts) {
+        for c in &section.cuts {
+            self.read_only_cuts.entry(c.file.clone()).or_default().affected.add(c);
         }
     }
 
@@ -3244,16 +3290,19 @@ impl Report {
                 dropping.iter().any(|&(p, _, last)| !c.observers.contains_key(&p) && *file > last);
             let at_least = if unknown { "at least " } else { "" };
             let mut details = Vec::new();
-            if !c.entered.is_empty() || unknown {
+            // The lists fold only the shards of `mismatch` or stale
+            // observers (`affected`), the scope the note names (§9.4).
+            let a = &c.affected;
+            if !a.entered.is_empty() || unknown {
                 details.push(format!(
                     "entered: {}",
-                    format_cut_files(&c.entered, c.entered_more, unknown)
+                    format_cut_files(&a.entered, a.entered_more, unknown)
                 ));
             }
-            if !c.tainted.is_empty() || unknown {
+            if !a.tainted.is_empty() || unknown {
                 details.push(format!(
                     "WP-180 tainted: {}",
-                    format_cut_files(&c.tainted, c.tainted_more, unknown)
+                    format_cut_files(&a.tainted, a.tainted_more, unknown)
                 ));
             }
             let detail_suffix = if details.is_empty() {

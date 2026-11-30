@@ -5,20 +5,25 @@
 //! the text prints must equal the truth where printed exact, and bound it
 //! where printed `at least`, `up to` or `maybe more`; every list must be
 //! complete for every `mismatch` or stale observer that holds the cutter,
-//! including one that dropped it at its 16-cutter cap. From PR #69 re-check
-//! c (WP-215, fix round 3): its probes, landed, and the variants of SF1's
-//! class (a list printed exact while the cutter's observer count is open).
+//! including one that dropped it at its 16-cutter cap, and hold nothing
+//! from any other observer (a `verified` one is outside the note's scope,
+//! whether it listed the cutter or dropped it). From PR #69 re-check c
+//! (WP-215, fix round 3): its probes, landed, and the variants of SF1's
+//! class (a list printed exact while the cutter's observer count is open);
+//! and re-check d (fix round 4): SF2, the lists' scope changing with a
+//! `verified` observer's cap, its probes and variants, and stale observers.
 
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use common::{Run, rule};
+use common::{Run, rule, used};
 use slip_model::Shard;
 use slip_model::json;
 use slip_model::keys::KeyKind;
 use slip_model::ownership::{ReadOnlyCut, ReadOnlyCuts};
 use slip_model::transform::Ownership;
+use slip_model::verdict::VerdictKind;
 use slip_verify::run::Report;
 
 fn run() -> Run {
@@ -119,16 +124,35 @@ fn parse_list(s: &str) -> (Vec<String>, Count) {
     (shown, more)
 }
 
+/// An observer's state, as its shard makes it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Obs {
+    /// `verified`, no stale pair: outside the note's scope.
+    V,
+    /// `mismatch`.
+    M,
+    /// `verified` with a stale pair (a direct use of the rule): stale.
+    S,
+}
+use Obs::{M, S, V};
+
 struct World {
     truths: Vec<Truth>,
-    /// Per observer: `mismatch` (true) or `verified`.
-    bad: Vec<bool>,
+    /// Per observer, its state.
+    kind: Vec<Obs>,
+}
+
+impl World {
+    /// Whether observer `i` is `mismatch` or stale: in the note's scope.
+    fn bad(&self, i: usize) -> bool {
+        self.kind[i] != V
+    }
 }
 
 fn draw(rng: &mut Rng) -> World {
     let n_obs = 1 + rng.below(4) as usize;
     let mut truths = Vec::new();
-    let mut bad = Vec::new();
+    let mut kind = Vec::new();
     for _ in 0..n_obs {
         let mut t = Truth::new();
         // Small universes so lists overlap and the caps (16) are hit often.
@@ -145,9 +169,13 @@ fn draw(rng: &mut Rng) -> World {
             t.insert(c, (e, tn));
         }
         truths.push(t);
-        bad.push(rng.below(4) != 0);
+        kind.push(match rng.below(6) {
+            0 => V,
+            1 | 2 => S,
+            _ => M,
+        });
     }
-    World { truths, bad }
+    World { truths, kind }
 }
 
 fn report_of(w: &World, order: &[usize]) -> Report {
@@ -156,7 +184,11 @@ fn report_of(w: &World, order: &[usize]) -> Report {
     let mut r = base.report();
     for &i in order {
         let tag = 0x60 + u8::try_from(i).unwrap();
-        let mut s = if w.bad[i] { base.mismatch(tag) } else { base.verified(tag) };
+        let mut s = match w.kind[i] {
+            V => base.verified(tag),
+            M => base.mismatch(tag),
+            S => base.ok(tag, base.verdict(VerdictKind::Verified), &[], &[used(0, 0, 1)]),
+        };
         s.read_only_cuts = shard_section(&w.truths[i]);
         s.validate().expect("a valid shard");
         add(&mut r, i as u64, &s);
@@ -164,17 +196,18 @@ fn report_of(w: &World, order: &[usize]) -> Report {
     r
 }
 
-/// Checks every number of the text against the truth. With `scope_all`, a
-/// cutter's lists are checked against every `mismatch` observer whose truth
-/// holds the cutter (including one that dropped it at its cap), not only
-/// the observers whose shard listed it, and a list left out must be empty
-/// in that truth (completeness).
+/// Checks every number of the text against the truth. A cutter's lists are
+/// checked against the `mismatch` or stale observers whose shard listed it,
+/// and with `scope_all` against every `mismatch` or stale observer whose
+/// truth holds the cutter (including one that dropped it at its cap); a
+/// list left out must then be empty in that truth (completeness). Neither
+/// scope holds a `verified` observer (§9.4).
 fn check_world(w: &World, scope_all: bool) {
     let r = report_of(w, &(0..w.truths.len()).collect::<Vec<_>>());
     let text = r.to_text();
     let notes: Vec<&str> =
         text.lines().filter(|l| l.starts_with("note: read-only includer")).collect();
-    let ctx = || format!("{text}\nbad {:?}\n", w.bad);
+    let ctx = || format!("{text}\nkind {:?}\n", w.kind);
     // Per observer, the cutters its shard listed.
     let kept: Vec<BTreeSet<Vec<u8>>> = w
         .truths
@@ -198,7 +231,7 @@ fn check_world(w: &World, scope_all: bool) {
             };
             // Truth: cutters some affected observer truly has, not named.
             let all: BTreeSet<&Vec<u8>> = (0..w.truths.len())
-                .filter(|&i| w.bad[i])
+                .filter(|&i| w.bad(i))
                 .flat_map(|i| w.truths[i].keys())
                 .collect();
             let unnamed = all.iter().filter(|c| !named.contains(**c)).count() as u64;
@@ -217,7 +250,7 @@ fn check_world(w: &World, scope_all: bool) {
         };
         let fb = file.as_bytes();
         let true_obs = (0..w.truths.len())
-            .filter(|&i| w.bad[i] && w.truths[i].contains_key(fb))
+            .filter(|&i| w.bad(i) && w.truths[i].contains_key(fb))
             .count() as u64;
         check(&obs, true_obs, &format!("observers of {file}"), &ctx);
         let inner = rest.split_once(')').unwrap().0;
@@ -257,8 +290,8 @@ fn check_world(w: &World, scope_all: bool) {
 }
 
 /// The true files of list `which` (0 `entered`, 1 `tainted`) of cutter `fb`:
-/// over the observers whose shard listed it, and with `scope_all` also over
-/// every `mismatch` observer that holds it.
+/// over the `mismatch` or stale observers whose shard listed it, and with
+/// `scope_all` over every `mismatch` or stale observer that holds it.
 fn list_truth<'w>(
     w: &'w World,
     fb: &[u8],
@@ -267,7 +300,7 @@ fn list_truth<'w>(
     listed: &dyn Fn(usize, &[u8]) -> bool,
 ) -> BTreeSet<&'w [u8]> {
     (0..w.truths.len())
-        .filter(|&i| listed(i, fb) || (scope_all && w.bad[i]))
+        .filter(|&i| w.bad(i) && (scope_all || listed(i, fb)))
         .filter_map(|i| w.truths[i].get(fb))
         .flat_map(|(e, t)| if which == 0 { e.iter() } else { t.iter() })
         .map(Vec::as_slice)
@@ -275,7 +308,7 @@ fn list_truth<'w>(
 }
 
 /// Every printed count against random truths, the lists scoped to the
-/// observers whose shard listed the cutter (§9.4's JSON scope).
+/// `mismatch` or stale observers whose shard listed the cutter.
 #[test]
 fn read_only_cuts_random_truth_counts_are_exact_or_bounds() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
@@ -284,11 +317,12 @@ fn read_only_cuts_random_truth_counts_are_exact_or_bounds() {
     }
 }
 
-/// The same, each list checked complete against every `mismatch` observer
-/// holding the cutter, including one that dropped it at its 16-cutter cap
-/// (re-check c SF1's class).
+/// The same, each list checked complete against every `mismatch` or stale
+/// observer holding the cutter, including one that dropped it at its
+/// 16-cutter cap (re-check c SF1's class), and holding nothing of a
+/// `verified` one (re-check d SF2's class). Stale observers are drawn too.
 #[test]
-fn read_only_cuts_random_truth_lists_scope_all() {
+fn read_only_cuts_random_truth_lists_scope_affected() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     for _ in 0..4000 {
         check_world(&draw(&mut rng), true);
@@ -300,31 +334,35 @@ fn read_only_cuts_random_truth_lists_scope_all() {
 fn read_only_cuts_random_truth_order_independent() {
     let mut rng = Rng(0x1234_5678_9abc_def1);
     for _ in 0..600 {
-        let w = draw(&mut rng);
-        let n = w.truths.len();
-        let mut perms = vec![vec![]];
-        for _ in 0..n {
-            perms = perms
-                .into_iter()
-                .flat_map(|p: Vec<usize>| {
-                    (0..n)
-                        .filter(|x| !p.contains(x))
-                        .map(|x| {
-                            let mut q = p.clone();
-                            q.push(x);
-                            q
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-        }
-        let r0 = report_of(&w, &perms[0]);
-        let (t0, j0) = (r0.to_text(), json_of(&r0));
-        for o in &perms[1..] {
-            let r = report_of(&w, o);
-            assert_eq!(r.to_text(), t0, "order {o:?}");
-            assert_eq!(json_of(&r), j0, "order {o:?}");
-        }
+        every_order(&draw(&mut rng));
+    }
+}
+
+/// Asserts that every order of `w`'s shards gives the same text and JSON.
+fn every_order(w: &World) {
+    let n = w.truths.len();
+    let mut perms = vec![vec![]];
+    for _ in 0..n {
+        perms = perms
+            .into_iter()
+            .flat_map(|p: Vec<usize>| {
+                (0..n)
+                    .filter(|x| !p.contains(x))
+                    .map(|x| {
+                        let mut q = p.clone();
+                        q.push(x);
+                        q
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    let r0 = report_of(w, &perms[0]);
+    let (t0, j0) = (r0.to_text(), json_of(&r0));
+    for o in &perms[1..] {
+        let r = report_of(w, o);
+        assert_eq!(r.to_text(), t0, "order {o:?}");
+        assert_eq!(json_of(&r), j0, "order {o:?}");
     }
 }
 
@@ -363,7 +401,7 @@ fn read_only_cuts_lists_are_bounds_while_the_observer_count_is_open() {
     let mut t0 = plain(0, 17);
     t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e05.h".to_vec());
     let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..5), BTreeSet::new()))].into();
-    let w = World { truths: vec![t0, t1], bad: vec![true, true] };
+    let w = World { truths: vec![t0, t1], kind: vec![M, M] };
     assert_eq!(
         c16(&w),
         "at least 1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, at least \
@@ -381,7 +419,7 @@ fn read_only_cuts_open_observer_count_variants() {
     let mut t0 = plain(0, 16);
     t0.insert(b"/v/c16.h".to_vec(), (BTreeSet::new(), files("t", 0..1)));
     let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..1), BTreeSet::new()))].into();
-    let w = World { truths: vec![t0.clone(), t1.clone()], bad: vec![true, true] };
+    let w = World { truths: vec![t0.clone(), t1.clone()], kind: vec![M, M] };
     assert_eq!(
         c16(&w),
         "at least 1: first /m/61.cc; entered: /s/e00.h, maybe more; WP-180 tainted: maybe more"
@@ -393,7 +431,7 @@ fn read_only_cuts_open_observer_count_variants() {
     let mut t2 = plain(0, 18);
     t2.get_mut(b"/v/c16.h".as_slice()).unwrap().0.extend(files("e", 20..25));
     let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..6), BTreeSet::new()))].into();
-    let w = World { truths: vec![t0.clone(), t1, t2], bad: vec![true, true, true] };
+    let w = World { truths: vec![t0.clone(), t1, t2], kind: vec![M, M, M] };
     assert_eq!(
         c16(&w),
         "at least 1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, at least \
@@ -401,10 +439,13 @@ fn read_only_cuts_open_observer_count_variants() {
     );
     check_world(&w, true);
 
-    // The dropper is verified, not affected: it is outside the note's scope,
-    // so the count and the lists stay exact.
+    // The dropper is verified, not affected: it is outside the note's scope
+    // (§9.4: the counts and the lists cover only `mismatch` or stale
+    // observers, and since fix round 4 the lists fold only their shards),
+    // so the count and the lists stay exact, and its `t00` is rightly not
+    // in a `tainted` list.
     let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..5), BTreeSet::new()))].into();
-    let w = World { truths: vec![t0.clone(), t1.clone()], bad: vec![false, true] };
+    let w = World { truths: vec![t0.clone(), t1.clone()], kind: vec![V, M] };
     assert_eq!(
         c16(&w),
         "1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +1 more"
@@ -413,7 +454,7 @@ fn read_only_cuts_open_observer_count_variants() {
 
     // Cutter cap at exactly 16: observer 0 dropped nothing, so it cannot hold
     // c16 unseen; the count and the lists are exact.
-    let w = World { truths: vec![plain(0, 16), t1.clone()], bad: vec![true, true] };
+    let w = World { truths: vec![plain(0, 16), t1.clone()], kind: vec![M, M] };
     assert_eq!(
         c16(&w),
         "1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +1 more"
@@ -424,7 +465,7 @@ fn read_only_cuts_open_observer_count_variants() {
     // `entered_more` 0) and of 17 (16 kept, 1 omitted): bounds 12 and 13.
     for (n, more) in [(16, 12), (17, 13)] {
         let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..n), BTreeSet::new()))].into();
-        let w = World { truths: vec![plain(0, 17), t1], bad: vec![true, true] };
+        let w = World { truths: vec![plain(0, 17), t1], kind: vec![M, M] };
         assert_eq!(
             c16(&w),
             format!(
@@ -439,11 +480,176 @@ fn read_only_cuts_open_observer_count_variants() {
     // when nothing was omitted, a bound when one file was.
     for (n, tail) in [(16, "+12 more"), (17, "at least 13 more")] {
         let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..n), BTreeSet::new()))].into();
-        let w = World { truths: vec![plain(0, 16), t1], bad: vec![true, true] };
+        let w = World { truths: vec![plain(0, 16), t1], kind: vec![M, M] };
         assert_eq!(
             c16(&w),
             format!("1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, {tail}")
         );
         check_world(&w, true);
     }
+}
+
+/// The `/v/c16.h` note as [`c16`] gives it, after checking it against its
+/// truth (both scopes) and every order of the shards.
+fn c16_checked(w: &World) -> String {
+    check_world(w, false);
+    check_world(w, true);
+    every_order(w);
+    c16(w)
+}
+
+/// The JSON object of cutter `/v/c16.h` (`agreement.read_only_cuts.cuts`).
+fn c16_json(w: &World) -> String {
+    let j = json_of(&report_of(w, &(0..w.truths.len()).collect::<Vec<_>>()));
+    let at = j.find(r#"{"file":"/v/c16.h""#).expect("c16 in the JSON");
+    let end = at + j[at..].find('}').unwrap();
+    j[at..=end].to_owned()
+}
+
+/// Re-check d SF2 (a), `zzd_verified_dropper_list_exact`: a `verified`
+/// observer drops c16 at its cap (it entered e05 through it); the
+/// `mismatch` observer lists c16 with e00..e04. The verified observer is
+/// outside the note's scope, so `+1 more` is exact over that scope.
+#[test]
+fn read_only_cuts_verified_dropper_list_exact() {
+    let mut t0 = plain(0, 17);
+    t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e05.h".to_vec());
+    let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..5), BTreeSet::new()))].into();
+    let w = World { truths: vec![t0, t1], kind: vec![V, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +1 more"
+    );
+}
+
+/// Re-check d SF2 (b), `zzd_verified_lister_files_shown`: a `verified`
+/// observer lists c16 with e10..e14 and the `mismatch` one with e00. The
+/// note's list folds only the `mismatch` or stale shards, so it shows e00
+/// alone; whether a verified observer's files are in the note no longer
+/// depends on its cap. The JSON keeps the union over every lister.
+#[test]
+fn read_only_cuts_verified_lister_files_not_shown() {
+    let t0: Truth = [(b"/v/c16.h".to_vec(), (files("e", 10..15), BTreeSet::new()))].into();
+    let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..1), BTreeSet::new()))].into();
+    let w = World { truths: vec![t0, t1], kind: vec![V, M] };
+    assert_eq!(c16_checked(&w), "1: first /m/61.cc; entered: /s/e00.h");
+    assert_eq!(
+        c16_json(&w),
+        r#"{"file":"/v/c16.h","entered":["/s/e00.h","/s/e10.h","/s/e11.h","/s/e12.h","/s/e13.h","/s/e14.h"],"entered_more":0,"tainted":[],"tainted_more":0,"observers":2,"affected_observers":1,"first":"/m/61.cc"}"#
+    );
+}
+
+/// Re-check d's stale probe, `zzd_stale_dropper_opens_count`: a stale
+/// observer (verified verdict, a stale pair) that dropped c16 opens the
+/// count and the lists as a `mismatch` one does.
+#[test]
+fn read_only_cuts_stale_dropper_opens_count() {
+    let mut t0 = plain(0, 17);
+    t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e05.h".to_vec());
+    let t1: Truth = [(b"/v/c16.h".to_vec(), (files("e", 0..5), BTreeSet::new()))].into();
+    let w = World { truths: vec![t0, t1], kind: vec![S, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "at least 1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, at least \
+         1 more; WP-180 tainted: maybe more"
+    );
+}
+
+/// Re-check d's stale probe, `zzd_random_truth_theirs_scope_with_stale`:
+/// random worlds with many stale observers, every count and list checked
+/// under both scopes (the landed checker draws stale observers too; this
+/// seed and mix draw more of them).
+#[test]
+fn read_only_cuts_random_truth_with_stale() {
+    let mut rng = Rng(0x0bad_cafe_f00d_1234);
+    for _ in 0..2000 {
+        let mut w = draw(&mut rng);
+        for k in &mut w.kind {
+            if *k == M && rng.below(2) == 0 {
+                *k = S;
+            }
+        }
+        check_world(&w, false);
+        check_world(&w, true);
+    }
+}
+
+/// Variants of SF2's class (fix round 4: which observers a folded list
+/// covers must not change with a cap), each pinned, checked against its
+/// truth under both scopes and in every shard order.
+#[test]
+fn read_only_cuts_list_scope_variants() {
+    let c16e = |r: std::ops::Range<usize>| -> Truth {
+        [(b"/v/c16.h".to_vec(), (files("e", r), BTreeSet::new()))].into()
+    };
+    // A verified lister holding only tainted files: no tainted list.
+    let t0: Truth = [(b"/v/c16.h".to_vec(), (BTreeSet::new(), files("t", 0..3)))].into();
+    let w = World { truths: vec![t0, c16e(0..1)], kind: vec![V, M] };
+    assert_eq!(c16_checked(&w), "1: first /m/61.cc; entered: /s/e00.h");
+
+    // A verified observer holding c16 with e05 and t05, at a cutter cap of
+    // exactly 16 (it lists c16) and of 17 (it drops c16): the note is the
+    // same either way, since its files are outside the scope.
+    for n in [16, 17] {
+        let mut t0 = plain(17 - n, n);
+        let c = t0.get_mut(b"/v/c16.h".as_slice()).unwrap();
+        c.0.insert(b"/s/e05.h".to_vec());
+        c.1.insert(b"/s/t05.h".to_vec());
+        let w = World { truths: vec![t0, c16e(0..5)], kind: vec![V, M] };
+        assert_eq!(
+            c16_checked(&w),
+            "1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +1 more",
+            "verified, cap {n}"
+        );
+    }
+
+    // A stale observer the same way: at 16 it lists c16 (two observers,
+    // exact, its e05 shown in the count); at 17 it drops c16 (open).
+    let mut t0 = plain(1, 16);
+    t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e05.h".to_vec());
+    let w = World { truths: vec![t0, c16e(0..5)], kind: vec![S, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "2: first /m/60.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +2 more"
+    );
+    let mut t0 = plain(0, 17);
+    t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e05.h".to_vec());
+    let w = World { truths: vec![t0, c16e(0..5)], kind: vec![S, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "at least 1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, at least \
+         1 more; WP-180 tainted: maybe more"
+    );
+
+    // A stale dropper next to a verified one: only the stale one opens the
+    // count; the verified one's e06 is in no list.
+    let mut t0 = plain(0, 17);
+    t0.get_mut(b"/v/c16.h".as_slice()).unwrap().0.insert(b"/s/e06.h".to_vec());
+    let w = World { truths: vec![t0, plain(0, 17), c16e(0..5)], kind: vec![V, S, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "at least 1: first /m/62.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, at least \
+         1 more; WP-180 tainted: maybe more"
+    );
+    // The same, the verified one alone a dropper: exact.
+    let w = World { truths: vec![plain(0, 17), plain(1, 16), c16e(0..5)], kind: vec![V, S, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "2: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +1 more"
+    );
+
+    // A stale lister and a verified lister next to a mismatch one: the
+    // stale one's files are listed, the verified one's are not.
+    let w = World { truths: vec![c16e(10..15), c16e(20..21), c16e(0..1)], kind: vec![S, V, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "2: first /m/60.cc; entered: /s/e00.h, /s/e10.h, /s/e11.h, /s/e12.h, +2 more"
+    );
+    // A verified lister that omitted files past its 16: its `entered_more`
+    // is not the list's either (the list stays exact).
+    let w = World { truths: vec![c16e(0..20), c16e(0..5)], kind: vec![V, M] };
+    assert_eq!(
+        c16_checked(&w),
+        "1: first /m/61.cc; entered: /s/e00.h, /s/e01.h, /s/e02.h, /s/e03.h, +1 more"
+    );
 }
