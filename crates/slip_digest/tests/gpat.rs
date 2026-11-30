@@ -1,7 +1,8 @@
 //! End-to-end real-C++ tests for WP-189 — G-pat: definition-context found sets,
 //! the operator join (`PatternNode::Oper`), `sel`, the shapes of the retired
 //! interims (Option 2, Option A; Kiln pin fba458ceb), conditions 1 & 2 (`scoped`, `hider`), S6 exclusions, cross-observer witness
-//! fold, and `pattern_unwitnessed` residue (`spec/digest.md` §8.1;
+//! fold, `pattern_unwitnessed` residue, and a pattern `co_await` / `co_yield` with no set
+//! (indeterminate; PR #61 fix round 2, WC1) (`spec/digest.md` §8.1;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §3, §6.2; `docs/wp/WP-189.md`).
 
 #![allow(
@@ -2155,6 +2156,195 @@ fn opt2_retired_negative_pairs_stay_strict() {
         res_c2.findings()
     );
     assert!(res_c2.accepted().is_empty());
+}
+
+// ===========================================================================
+// PR #61 fix round 2: WC1 (`co_await` / `co_yield` with no definition-context
+// set) and N-C2 (an enumeration operand beside a pointer, pair tests)
+// ===========================================================================
+
+/// The coroutine scaffolding of the WC1 pairs (PR #61 re-check c). A
+/// read-only header declares `::operator co_await(const Aw&)`. `Task<T>`'s
+/// promise (dependent in a coroutine template) and `NTask`'s (not dependent,
+/// with member templates) turn every operand into an `Aw`, so `operator
+/// co_await`'s argument is an `Aw` whatever the written operand
+/// ([expr.await]/3.2-3.3).
+const WC1_CORO: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle {
+  static coroutine_handle from_address(void *) noexcept; void *address() const noexcept;
+  template <class Q> coroutine_handle(coroutine_handle<Q>) noexcept; coroutine_handle() noexcept;
+};
+template <> struct coroutine_handle<void> {
+  static coroutine_handle from_address(void *) noexcept; void *address() const noexcept;
+  coroutine_handle() noexcept; template <class Q> coroutine_handle(coroutine_handle<Q>) noexcept;
+};
+}
+struct Never { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; void await_resume() noexcept; };
+struct Aw { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+struct Aw2 { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+struct Aw3 { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+Aw2 operator co_await(const Aw&);
+template <class T> struct Task { struct promise_type {
+  Task get_return_object(); Never initial_suspend() noexcept; Never final_suspend() noexcept;
+  void return_void(); void unhandled_exception();
+  Aw await_transform(int*); Aw await_transform(Aw); Aw yield_value(int);
+}; };
+struct NTask { struct promise_type {
+  NTask get_return_object(); Never initial_suspend() noexcept; Never final_suspend() noexcept;
+  void return_void(); void unhandled_exception();
+  template <class U> Aw await_transform(U*); template <class U> Aw yield_value(U);
+}; };
+";
+
+/// The cause of a pattern's `co_await` / `co_yield` without a set
+/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 1).
+const COAWAIT_NO_SET: slip_digest::Cause = slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
+
+/// A pair whose two sides differ only in where `lib::operator
+/// co_await(Aw&&)` is declared: after the coroutine template `body` (pre)
+/// or before it (post). No rule.
+fn wc1_order_pair(body: &str, arg: &str) -> PairResult {
+    let pre = format!(
+        "#include \"dep.h\"\nnamespace lib {{\n{body}\nAw3 operator co_await(Aw&&);\n}}\nvoid use() {{ int x = 0; (void)x; lib::aw({arg}); }}\n"
+    );
+    let post = format!(
+        "#include \"dep.h\"\nnamespace lib {{\nAw3 operator co_await(Aw&&);\n{body}\n}}\nvoid use() {{ int x = 0; (void)x; lib::aw({arg}); }}\n"
+    );
+    run_pair(&PairSpec {
+        pre_files: &[("dep.h", WC1_CORO), ("main.cpp", &pre)],
+        post_files: &[("dep.h", WC1_CORO), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    })
+}
+
+/// PR #61 re-check c, WC1 (`docs/requests/kiln-workarounds.md` row 1).
+/// Kiln WP-3717 records no `operator co_await` set for a pattern's
+/// `co_await e` or `co_yield e` whose operand cannot overload, but the
+/// operator's argument is `promise.await_transform(e)` or
+/// `promise.yield_value(e)`, here an `Aw`. clang++-19 compiles each pre to
+/// a program selecting `::operator co_await(const Aw&)` and each post to one
+/// selecting `lib::operator co_await(Aw&&)` (`docs/requests/repros/coawait-poi.cpp`
+/// is the standalone Kiln repro). Without the set, the pattern's digest is
+/// the same on both sides and Kiln's instantiation looks the operator up
+/// again at the point of instantiation, so both sides were "equal". Slip
+/// makes such a pattern indeterminate (`kiln/coawait-no-oper-set`): each of
+/// the five shapes has an `Indeterminate` finding on the pattern, never no
+/// finding. The controls, whose operand is `T`, keep their set and stay
+/// `Changed`.
+#[test]
+fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
+    let shapes: [(&str, &str, &str); 5] = [
+        (
+            "await-ptr-dependent-promise",
+            "template <class T> Task<T> aw(T* p) { int r = co_await p; (void)r; }",
+            "&x",
+        ),
+        (
+            "yield-int-dependent-promise",
+            "template <class T> Task<T> aw(T) { int r = co_yield 0; (void)r; }",
+            "0",
+        ),
+        (
+            "await-ptr-template-await-transform",
+            "template <class T> NTask aw(T* p) { int r = co_await p; (void)r; }",
+            "&x",
+        ),
+        (
+            "yield-ptr-operand",
+            "template <class T> NTask aw(T* t) { int r = co_yield t; (void)r; }",
+            "&x",
+        ),
+        (
+            "yield-int-ptr-parameter",
+            "template <class T> Task<T> aw(T* t) { int r = co_yield 0; (void)t; (void)r; }",
+            "&x",
+        ),
+    ];
+    for (tag, body, arg) in shapes {
+        let res = wc1_order_pair(body, arg);
+        let keys = keys_named(&res, "lib::aw(");
+        assert!(!keys.is_empty(), "{tag}: no pattern key");
+        assert!(
+            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
+                && f.key.is_some_and(|k| keys.contains(&k))),
+            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator co_await` set), \
+             never equal: {:?}",
+            res.findings()
+        );
+        for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
+            assert!(
+                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == COAWAIT_NO_SET),
+                "{tag}: {side}'s pattern MUST name `kiln/coawait-no-oper-set`: {:?}",
+                out.causes
+            );
+        }
+    }
+    let controls: [(&str, &str, &str); 2] = [
+        (
+            "await-t-dependent-promise",
+            "template <class T> Task<T> aw(T a) { int r = co_await a; (void)r; }",
+            "Aw{}",
+        ),
+        ("yield-t-template-yield-value", "template <class T> NTask aw(T t) { int r = co_yield t; (void)r; }", "0"),
+    ];
+    for (tag, body, arg) in controls {
+        let res = wc1_order_pair(body, arg);
+        assert!(
+            changed_named(&res, "lib::aw("),
+            "{tag}: an operand `T` keeps its set: the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: a pattern with a set MUST NOT be refused: {:?}",
+            res.findings()
+        );
+    }
+}
+
+/// PR #61 re-check c, N-C2: a pointer beside an enumeration operand, as a
+/// pair. `acme::operator+(int*, E)` is in the destination only, so moving
+/// `legacy` to `acme` changes which `+` the instantiation selects. `pe`'s
+/// enumeration is not dependent (`T* + E`): Kiln's gate keeps its set
+/// because the operand is an enumeration (mutant R1 drops enumerations from
+/// the gate). `pe2`'s is a dependent `typename T::En` (mutant R2 treats a
+/// dependent name as unable to overload). Either mutant makes the pattern
+/// equal; both patterns MUST stay `Changed`.
+#[test]
+fn n_c2_pointer_and_enumeration_operand_pairs_stay_changed() {
+    let dep = r"
+        enum E { E0 };
+        namespace acme { constexpr int operator+(int*, E) { return 7; } }
+    ";
+    let pre = r#"
+        #include "dep.h"
+        namespace legacy {
+            template <class T> long pe(T* p, E e) { return (long)(p + e); }
+            template <class T> long pe2(int* p, typename T::En e) { return (long)(p + e); }
+        }
+        struct H { using En = E; };
+        long use() { int x = 0; return legacy::pe(&x, E0) + legacy::pe2<H>(&x, E0); }
+    "#;
+    let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep), ("main.cpp", pre)],
+        post_files: &[("dep.h", dep), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    for n in ["pe(", "pe2("] {
+        assert!(
+            changed_named(&res, n),
+            "`{n}`: the operator's set gains `acme::operator+(int*, E)`; the pattern MUST be \
+             Changed: {:?}",
+            res.findings()
+        );
+    }
+    assert!(res.accepted().is_empty(), "{:?}", accepted_names(&res));
 }
 
 // ===========================================================================

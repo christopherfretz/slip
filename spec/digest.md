@@ -803,7 +803,9 @@ the digest's tests (§13 item 9).
 `kiln/template-head-spec-rows` (above);
 `operands/unclaimed-name`; `kiln/friend-form-not-carried` (a friend
 read from a module image); `kiln/bit-int-width` (a pattern's
-`_BitInt(e)`, whose width Kiln keeps as a profile); `operands/splice`;
+`_BitInt(e)`, whose width Kiln keeps as a profile);
+`kiln/coawait-no-oper-set` (a pattern's `co_await` or `co_yield` with
+no `operator co_await` set, §8.1); `operands/splice`;
 `operands/dependent-body`; `operands/limit`; `operands/unwalked-local`
 (a site-9 entry naming a local the unit's numbering never met, which
 is not self-contained). A local no numbering met is declared in an
@@ -1925,6 +1927,20 @@ no `RelaxedUnit` is emitted.
   `constraint_spine`) were retired at that pin (`docs/wp/WP-189.md`, "Retired
   at pin fba458ceb"): a candidate with no `PatternNode::Oper` is refused
   (`not_admitted`).
+  - **Except `co_await` and `co_yield` (PR #61 fix round 2, WC1).** Kiln's
+    gate asks whether the written operand can overload, but the argument
+    of `operator co_await` is `promise.await_transform(e)` or
+    `promise.yield_value(e)` (`[expr.await]/3.2-3.3`), which can be a
+    class whatever `e` is: Kiln at `fba458ceb` drops a set that decides
+    the instantiation, and its instantiation then looks the operator up
+    at the point of instantiation. So a pattern's `DependentCoawaitExpr`,
+    and a pattern's `CoyieldExpr` (Kiln's form holding the operand alone),
+    with no `oper_lookups` entry is **indeterminate**,
+    `kiln/coawait-no-oper-set`, never equal in the strict digest. This is
+    a workaround while Kiln is frozen (`docs/requests/kiln-workarounds.md`
+    row 1): once Kiln records the set for every pattern `co_await` and
+    `co_yield`, it is removed and such pairs differ (`Changed`) through
+    their sets.
 - **`sel`, `rows`, `scoped`, and `hider`.**
   - For each `SpecRef` row of a joined pattern site's `(slot, entry)` pairs
     (`slot = 0` for `PatternNode::Expr` and `PatternNode::Oper(_, 0)`, `slot = 1`

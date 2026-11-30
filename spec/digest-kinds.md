@@ -3509,6 +3509,10 @@ The implicit variables and the `cond` and `inc` expressions hold the
 | `body` | child | in | child |  |
 | `colon` | location | out | - |  |
 
+Between `loop_var` and `body` the walk writes the statement's
+`OperLookups::by_stmt` (`kiln_ast::oper_lookup::OperLookups`): `opt`,
+then, when present, the `ref*sorted` of every candidate.
+
 ### `kiln_ast::stmt::ExpansionForm`
 
 `kind=enum; pin=extra`
@@ -4102,10 +4106,10 @@ Rules the rows refer to:
 | `CoawaitExpr.aux-implicit` | flag | in | bit | bit 0 |
 | `CoawaitExpr.aux-suspend` | flag | in | enum SuspendKind | bits 1-2 |
 | `CoawaitExpr.a` | child | in | child* | elements two to five of the list (`CoawaitParts`): the first, the operand as written, is a node of `common`; the sixth, the placeholder for the awaiter, is reached from the calls |
-| `DependentCoawaitExpr.a` | child | in | child |  |
+| `DependentCoawaitExpr.a` | child | in | child | with no `oper_lookups` entry the expression is indeterminate, `kiln/coawait-no-oper-set` (`digest.md` §8.1, WC1) |
 | `CoyieldExpr.aux-implicit` | flag | in | bit | bit 0 |
 | `CoyieldExpr.aux-suspend` | flag | in | enum SuspendKind | bits 1-2 |
-| `CoyieldExpr.a` | child | in | child* | as `CoawaitExpr.a`; in a template pattern the operand alone |
+| `CoyieldExpr.a` | child | in | child* | as `CoawaitExpr.a`; in a template pattern the operand alone, and then with no `oper_lookups` entry the expression is indeterminate, `kiln/coawait-no-oper-set` (`digest.md` §8.1, WC1) |
 | `ConstantExpr.aux-elided` | flag | in | bit | bit 0 |
 | `ConstantExpr.aux-value-hidden` | flag | in | bit | bit 1 |
 | `ConstantExpr.a` | child | in | child |  |
@@ -5575,7 +5579,7 @@ and `DeclRefExtra` `found_decl`, which is `out`.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `by_expr` | entity | in | ref*sorted? | by expression: the `decl` of each candidate of its set (rule above; payload after `opt` is an `(S)` candidate under `Relax`, `digest.md` §8.1) |
-| `by_stmt` | entity | in | ref*sorted? | by statement (`CXXForRangeStmt`): the `decl` of each definition-context operator candidate (`!=`, `==`, `++`, `*`, Kiln WP-3706), absent when non-dependent |
+| `by_stmt` | entity | in | ref*sorted? | by statement (`CXXForRangeStmt`): the `decl` of each definition-context operator candidate (`!=`, `==`, `++`, `*`, Kiln WP-3706), every candidate, absent when non-dependent. Written in the statement's stream, in `RangeForData` after `loop_var` and before `body` (see there). Not a Relax `(S)` candidate, unlike `by_expr` (`digest.md` §8.1): a candidate joins a pattern node, and Kiln's written-reference table has none for a statement (`PatternNode` is `Expr`, `Type`, `Decl` or `Oper` of an expression), nor a written operator token for the implicit `!=`, `++` and `*`; it would only be refused (`not_admitted`), so it stays strict and a changed set is `Changed` |
 | `sets` | bookkeeping | out | - | interning: equal sets are stored once |
 | `cands` | bookkeeping | out | - | interning |
 | `index` | bookkeeping | out | - | interning; not stored (`snap(skip)`) |
