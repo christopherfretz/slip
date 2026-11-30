@@ -515,3 +515,15 @@ fn zz_e_fu_digraph_body() {
     ];
     explore(&ps);
 }
+
+/// Q3: v8 without a first-round expectation (to run on pre-round-4 code).
+#[test]
+fn zz_e_q3_v8() {
+    let ps = vec![pv("q3-v8", "stay legacy::s()\n", vec![
+        ("a.h", "#pragma once\nnamespace legacy {\ninline int s() { return 1; }\n}\n"),
+        ("b.h", "#pragma once\nnamespace legacy {\ninline int x() { return 0; }\nnamespace v1 {\n}\n}\n"),
+        ("dep/d.h", D_H),
+        ("a.cpp", "#include \"a.h\"\n#include \"b.h\"\n#include <d.h>\n"),
+    ], None, vec!["a.h", "b.h", "d.h"], vec![("legacy::s()", "s", None), ("legacy::x()", "x", None)], "", "")];
+    explore(&ps);
+}
