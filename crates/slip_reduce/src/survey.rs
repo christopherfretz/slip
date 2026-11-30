@@ -1466,7 +1466,7 @@ impl SurveyReport {
         for m in &self.macro_audit.owned {
             let _ = writeln!(
                 s,
-                "  {}: {} (expansions {}, vote {})",
+                "  {}: {} (expansions {}, estimated_vote {})",
                 m.file,
                 m.name,
                 m.expansions,
@@ -1591,6 +1591,16 @@ impl SurveyReport {
                 writeln!(s, "  detail {}: {} keys in {} observers", t.name, t.keys, t.observers);
         }
         let _ = writeln!(s, "{}", self.census.summary_line());
+        let _ = writeln!(
+            s,
+            "m4.s0.fact_bytes: total={} max={}",
+            self.census.total_survey_fact_bytes, self.census.max_observer_fact_bytes
+        );
+        let _ = writeln!(
+            s,
+            "m4.s0.directive_table_passes: max={}",
+            self.census.max_directive_table_passes
+        );
 
         // 12. estimate
         let _ = writeln!(s, "## 12. estimate");
@@ -1660,19 +1670,33 @@ impl SurveyReport {
                 "s4_adl".to_owned(),
                 match &self.stay_set.s4_list {
                     None => Value::Str("pending M4-R2".to_owned()),
-                    Some(l) => str_arr(l),
+                    Some(l) => ju64(l.len() as u64),
                 },
             ),
             (
                 "s5_collision".to_owned(),
                 match &self.stay_set.s5_list {
                     None => Value::Str("pending WP-196".to_owned()),
-                    Some(l) => str_arr(l),
+                    Some(l) => ju64(l.len() as u64),
                 },
             ),
             ("s6_pin".to_owned(), ju64(self.stay_set.s6_count)),
             ("s7_primary".to_owned(), ju64(self.stay_set.s7_count)),
             ("s2_list".to_owned(), str_arr(&self.stay_set.s2_list)),
+            (
+                "s4_list".to_owned(),
+                match &self.stay_set.s4_list {
+                    None => Value::Str("pending M4-R2".to_owned()),
+                    Some(l) => str_arr(l),
+                },
+            ),
+            (
+                "s5_list".to_owned(),
+                match &self.stay_set.s5_list {
+                    None => Value::Str("pending WP-196".to_owned()),
+                    Some(l) => str_arr(l),
+                },
+            ),
             ("s7_list".to_owned(), str_arr(&self.stay_set.s7_list)),
         ]);
 
@@ -1701,7 +1725,7 @@ impl SurveyReport {
                                 ("file".to_owned(), Value::Str(m.file.clone())),
                                 ("name".to_owned(), Value::Str(m.name.clone())),
                                 ("expansions".to_owned(), ju64(m.expansions)),
-                                ("vote".to_owned(), Value::Str(m.vote.name().to_owned())),
+                                ("estimated_vote".to_owned(), Value::Str(m.vote.name().to_owned())),
                             ])
                         })
                         .collect(),

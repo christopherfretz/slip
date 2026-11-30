@@ -18,7 +18,9 @@ use slip_kiln::kiln::ast::expr::{ExprKind, PredefinedKind};
 use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::{LexOptions, Lexer, Punct, Std, TokKind};
-use slip_kiln::kiln::pp::{CondIx, CondOutcome, DefIx, DefSource, ExpIx, IncOutcome, Origin};
+use slip_kiln::kiln::pp::{
+    CondIx, CondOutcome, DefIx, DefSource, ExpIx, IncOutcome, Origin, PpRecord,
+};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::written::DetailedRef;
 use slip_model::Digest;
@@ -29,8 +31,9 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
+use super::keyless::{Holder, unit_holding};
 use super::survey_names::loc_line_col;
-use super::{FileCache, NsCache, namespace_scope_unit, unit_key};
+use super::{FileCache, NsCache, unit_key};
 
 pub(super) struct PpSurveyOutput {
     pub macro_names: BTreeMap<Vec<u8>, MacroNamesFact>,
@@ -98,6 +101,7 @@ fn collect_macro_names(
     // Map: ExpIx -> (referent_keys, context_unit, qualified, has_body_origin)
     let mut by_exp: HashMap<ExpIx, ExpAcc> = HashMap::new();
     let mut defs_with_refs: HashSet<DefIx> = HashSet::new();
+    let mut params_cache: Option<HashMap<DeclId, DeclId>> = None;
 
     for r in all_refs {
         if !r.name.lo.is_macro() && !r.first.is_macro() {
@@ -113,19 +117,26 @@ fn collect_macro_names(
             _ => None,
         };
         let Some((exp, has_body)) = exp_and_body else { continue };
-        let ref_unit = namespace_scope_unit(ast, keys, r.referent);
-        let under_from = ns_cache.under_from(ast, ref_unit)
-            || (ast.decls.get(r.referent).kind() == DeclKind::Namespace
-                && ns_cache.under_from(ast, r.referent));
+        let is_ns = ast.decls.get(r.referent).kind() == DeclKind::Namespace;
+        let ref_unit_opt = if is_ns {
+            None
+        } else {
+            match unit_holding(ast, keys, &mut params_cache, r.referent) {
+                Holder::Unit(u) => Some(u),
+                Holder::Text | Holder::Outside => None,
+            }
+        };
+        let under_from = ref_unit_opt.is_some_and(|u| ns_cache.under_from(ast, u))
+            || (is_ns && ns_cache.under_from(ast, r.referent));
         if !under_from {
             continue;
         }
         let def_ix = pp.exp(exp).def;
         defs_with_refs.insert(def_ix);
         let qualified = r.first != r.name.lo || r.global;
-        let ctx_unit = r.enclosing.and_then(|enc| {
-            let u = namespace_scope_unit(ast, keys, enc);
-            if ns_cache.under_from(ast, u) { unit_key(ast, sm, keys, file_cache, u) } else { None }
+        let ctx_unit = r.enclosing.and_then(|enc| match unit_holding(ast, keys, &mut params_cache, enc) {
+            Holder::Unit(u) if ns_cache.under_from(ast, u) => unit_key(ast, sm, keys, file_cache, u),
+            _ => None,
         });
         let acc = by_exp.entry(exp).or_insert_with(|| ExpAcc {
             referents: BTreeSet::new(),
@@ -135,7 +146,7 @@ fn collect_macro_names(
         });
         acc.qualified |= qualified;
         acc.has_body_origin |= has_body;
-        if ast.decls.get(r.referent).kind() != DeclKind::Namespace
+        if let Some(ref_unit) = ref_unit_opt
             && let Some(k) = unit_key(ast, sm, keys, file_cache, ref_unit)
         {
             acc.referents.insert(k);
@@ -346,42 +357,9 @@ fn collect_uncovered(
         push_range(file, fid, lo, hi, UncoveredCause::SkippedGroup);
     }
 
-    // Cause 2: Unsubstituted macro arguments (e.g. `assert(x)` under `NDEBUG`, `LLVM_DEBUG(x)`).
-    // Compute unused parameter indices lazily only for macros actually expanded in owned files.
-    let mut unused_params: HashMap<DefIx, Vec<usize>> = HashMap::new();
-    for (idx, exp) in pp.exps().iter().enumerate() {
-        if !matches!(file_cache.loc_class(sm, exp.name), Some((_, FileClass::Owned))) {
-            continue;
-        }
-        let unused = unused_params.entry(exp.def).or_insert_with(|| {
-            let def = &pp.defs()[exp.def.index()];
-            if !def.def.is_function_like() {
-                return Vec::new();
-            }
-            let n_params = def.def.params().len();
-            let mut u = Vec::new();
-            for p in 0..n_params {
-                if pp.param_uses(exp.def, p).is_empty() {
-                    u.push(p);
-                }
-            }
-            u
-        });
-        if unused.is_empty() {
-            continue;
-        }
-        let exp_ix = ExpIx::from_index(idx);
-        let args: Vec<_> = pp.args(exp_ix).collect();
-        for &p in unused.iter() {
-            if let Some(arg) = args.get(p)
-                && !arg.toks.is_empty()
-                && let Some((file, fid, lo, hi)) =
-                    span_with_fid_in_owned_file(sm, arg.span, file_cache)
-            {
-                push_range(file, fid, lo, hi, UncoveredCause::UnsubstitutedArg);
-            }
-        }
-    }
+    // Cause 2: Unsubstituted macro arguments at ANY nesting depth (WA5: e.g. `assert(x)`
+    // under `NDEBUG`, `LLVM_DEBUG(x)` -> `DEBUG_WITH_TYPE(DEBUG_TYPE, x)` -> `do {} while (0)`).
+    collect_unsubstituted_args(unit, pp, file_cache, &mut push_range);
 
     // Cause 3: Unexpanded macro definitions in owned files.
     // Pre-index expanded `DefIx`es in one O(E) pass instead of scanning `pp.exps()` per def.
@@ -446,15 +424,212 @@ fn collect_uncovered(
         }
     }
 
+    // SF3 (`spec/migrate.md` §2.3 Kind 25): emit `UncoveredFact` for EVERY owned file
+    // read by this observer — even when `ranges` is empty and `entered_only_via_readonly`
+    // is false — so the fold's per-file intersection drops ranges parsed by any observer.
     let mut out = BTreeMap::new();
     for (file, entered_ro) in owned_files {
         let ranges: Vec<UncoveredRange> =
             ranges_by_file.remove(&file).map(|m| m.into_values().collect()).unwrap_or_default();
-        if entered_ro || !ranges.is_empty() {
-            out.insert(file, UncoveredFact { entered_only_via_readonly: entered_ro, ranges });
-        }
+        out.insert(file, UncoveredFact { entered_only_via_readonly: entered_ro, ranges });
     }
     out
+}
+
+/// WA5: detects macro arguments dropped at ANY nesting depth (including
+/// `LLVM_DEBUG(x)` -> `DEBUG_WITH_TYPE("t", x)` -> `do {} while (false)`).
+///
+/// For every macro expansion invoked at an owned site, tracks which `(exp, arg, use_tok)`
+/// substitutions are consumed as arguments of inner macro expansions. Any substitution
+/// NOT consumed by an inner macro reaches the final expansion stream, marking all
+/// underlying file tokens reachable through `Origin::Arg` chains as covered. An owned
+/// argument range whose tokens are never covered is reported as `UnsubstitutedArg`.
+#[allow(clippy::too_many_lines, reason = "transitive multi-depth macro argument survival analysis")]
+fn collect_unsubstituted_args(
+    unit: &Unit<'_>,
+    pp: &PpRecord,
+    file_cache: &mut FileCache<'_>,
+    push_range: &mut impl FnMut(Vec<u8>, FileId, u64, u64, UncoveredCause),
+) {
+    let sm = unit.sm();
+    // Collect expansions invoked at owned file sites (including nested expansions of
+    // read-only macros invoked from owned code).
+    let mut owned_exps: Vec<ExpIx> = Vec::new();
+    for (idx, exp) in pp.exps().iter().enumerate() {
+        if matches!(file_cache.loc_class(sm, exp.name), Some((_, FileClass::Owned))) {
+            owned_exps.push(ExpIx::from_index(idx));
+        }
+    }
+    if owned_exps.is_empty() {
+        return;
+    }
+
+    // Lazily cache `param_uses(def, p)` body-token indices per `(DefIx, param_idx)`.
+    let mut param_uses_cache: HashMap<(DefIx, usize), Vec<u32>> = HashMap::new();
+    fn get_use_toks<'a>(
+        pp: &PpRecord,
+        cache: &'a mut HashMap<(DefIx, usize), Vec<u32>>,
+        def_ix: DefIx,
+        p: usize,
+    ) -> &'a [u32] {
+        cache
+            .entry((def_ix, p))
+            .or_insert_with(|| pp.param_uses(def_ix, p).into_iter().map(|u| u.tok).collect())
+            .as_slice()
+    }
+
+    // 1. Mark every `(exp, arg, use_tok)` substitution that was consumed as an argument of
+    //    an inner function-like macro expansion (following `Origin::Arg` transitively, plus
+    //    `Origin::Made` body ranges for `#`/`##` tokens passed into an inner macro).
+    let mut consumed_uses: HashSet<(ExpIx, u32, u32)> = HashSet::new();
+    for &child_exp in &owned_exps {
+        for arg in pp.args(child_exp) {
+            for &tok_loc in arg.toks {
+                if !tok_loc.is_macro() {
+                    continue;
+                }
+                let mut cur = tok_loc;
+                for _ in 0..64 {
+                    match pp.origin(sm, cur) {
+                        Origin::Arg { exp, arg: p, use_tok, from, .. } => {
+                            consumed_uses.insert((exp, p, use_tok));
+                            if from.is_macro() {
+                                cur = from;
+                            } else {
+                                break;
+                            }
+                        }
+                        Origin::Made { exp: Some(exp), body: Some((blo, bhi)), .. } => {
+                            let def_ix = pp.exp(exp).def;
+                            let n_params = pp.defs()[def_ix.index()].def.params().len();
+                            for p in 0..n_params {
+                                for &utok in get_use_toks(pp, &mut param_uses_cache, def_ix, p) {
+                                    if utok >= blo && utok <= bhi {
+                                        consumed_uses.insert((exp, p as u32, utok));
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                        _ => break,
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Every argument with at least one unconsumed substitution use reaches the final
+    //    expansion stream; mark all underlying owned file tokens of its `arg.toks` covered.
+    let mut covered_file_locs: HashSet<Loc> = HashSet::new();
+    let mut direct_surviving: HashSet<(ExpIx, usize)> = HashSet::new();
+    for &exp_ix in &owned_exps {
+        let def_ix = pp.exp(exp_ix).def;
+        if !pp.defs()[def_ix.index()].def.is_function_like() {
+            continue;
+        }
+        for (p, arg) in pp.args(exp_ix).enumerate() {
+            if arg.toks.is_empty() {
+                continue;
+            }
+            let use_toks = get_use_toks(pp, &mut param_uses_cache, def_ix, p);
+            let survives_here =
+                use_toks.iter().any(|&utok| !consumed_uses.contains(&(exp_ix, p as u32, utok)));
+            if survives_here {
+                direct_surviving.insert((exp_ix, p));
+                for &tok_loc in arg.toks {
+                    if let Some(floc) = trace_to_file_loc(pp, sm, tok_loc) {
+                        covered_file_locs.insert(floc);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Collect candidate uncovered spans from non-surviving arguments whose underlying
+    //    owned file tokens were never covered by any surviving substitution.
+    let mut candidates: BTreeMap<Vec<u8>, Vec<(FileId, u64, u64)>> = BTreeMap::new();
+    for &exp_ix in &owned_exps {
+        let def_ix = pp.exp(exp_ix).def;
+        if !pp.defs()[def_ix.index()].def.is_function_like() {
+            continue;
+        }
+        for (p, arg) in pp.args(exp_ix).enumerate() {
+            if arg.toks.is_empty() || direct_surviving.contains(&(exp_ix, p)) {
+                continue;
+            }
+            // Direct owned-file argument span (e.g. `LLVM_DEBUG(legacy::dbgs())`,
+            // `RO_ASSERT(legacy::dbgs())`, `PASS(ID(legacy::dbgs()))`, `KEEP(DROP(x))`).
+            if !arg.span.lo.is_macro() && !arg.span.hi.is_macro() {
+                let any_covered = arg.toks.iter().any(|&t| covered_file_locs.contains(&t));
+                if !any_covered
+                    && let Some((file, fid, lo, hi)) =
+                        span_with_fid_in_owned_file(sm, arg.span, file_cache)
+                {
+                    candidates.entry(file).or_default().push((fid, lo, hi));
+                }
+                continue;
+            }
+            // Nested macro argument (e.g. `DROP_SECOND(a, b)` inside variadic
+            // `PASS(1, legacy::dbgs())`): trace each arg token back to its file loc.
+            let mut by_file: HashMap<FileId, (u64, u64)> = HashMap::new();
+            let mut any_covered = false;
+            for &tok_loc in arg.toks {
+                let Some(floc) = trace_to_file_loc(pp, sm, tok_loc) else { continue };
+                if covered_file_locs.contains(&floc) {
+                    any_covered = true;
+                    continue;
+                }
+                let Some((fid, lo)) = sm.offset_of(floc) else { continue };
+                if file_cache.class(fid) != FileClass::Owned {
+                    continue;
+                }
+                let end_loc = unit.token_end(floc).unwrap_or(floc);
+                let hi = sm.offset_of(end_loc).map_or(lo.saturating_add(1), |(_, o)| o.max(lo + 1));
+                by_file
+                    .entry(fid)
+                    .and_modify(|(cur_lo, cur_hi)| {
+                        *cur_lo = (*cur_lo).min(u64::from(lo));
+                        *cur_hi = (*cur_hi).max(u64::from(hi));
+                    })
+                    .or_insert((u64::from(lo), u64::from(hi)));
+            }
+            if !any_covered {
+                for (fid, (lo, hi)) in by_file {
+                    if let Some(file) = file_cache.path(fid).map(<[u8]>::to_vec) {
+                        candidates.entry(file).or_default().push((fid, lo, hi));
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Emit maximal uncovered argument spans per file (absorbing nested sub-spans
+    //    such as `legacy::dbgs()` inside `ID(legacy::dbgs())` when the outer arg is dropped).
+    for (file, mut spans) in candidates {
+        spans.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| b.2.cmp(&a.2)));
+        let mut kept: Vec<(FileId, u64, u64)> = Vec::new();
+        for s in spans {
+            if kept.last().is_some_and(|k| k.1 <= s.1 && s.2 <= k.2) {
+                continue;
+            }
+            kept.push(s);
+        }
+        for (fid, lo, hi) in kept {
+            push_range(file.clone(), fid, lo, hi, UncoveredCause::UnsubstitutedArg);
+        }
+    }
+}
+
+/// Follows `Origin::Arg { from, .. }` transitively to the underlying `Origin::File` location.
+fn trace_to_file_loc(pp: &PpRecord, sm: &SourceManager, mut loc: Loc) -> Option<Loc> {
+    for _ in 0..64 {
+        match pp.origin(sm, loc) {
+            Origin::File(floc) => return Some(floc),
+            Origin::Arg { from, .. } => loc = from,
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Properly-nested interval index for O(log N + depth) innermost-opening lookup.

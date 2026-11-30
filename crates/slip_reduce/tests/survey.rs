@@ -813,11 +813,26 @@ fn full_12_section_report_text_and_json() {
     assert!(text.contains("pending M4-R2"), "{text}");
     assert!(text.contains("pending M4-R1b"), "{text}");
     assert!(text.contains("pending WP-196"), "{text}");
+    // SF4: text report §11 carries m4.s0.* totals matching JSON.
+    assert!(text.contains("m4.s0.fact_bytes: total=512 max=512"), "{text}");
+    assert!(text.contains("m4.s0.directive_table_passes: max=1"), "{text}");
+    // SF5: macro vote is explicitly labeled estimated.
+    assert!(text.contains("estimated_vote agree"), "{text}");
 
     // Verify JSON format parses cleanly and carries all 12 sections.
     let json_text = report.render_json().unwrap();
     let val = json::parse(json_text.as_bytes()).unwrap();
     assert_eq!(val.get("format").and_then(|v| v.as_str()), Some(SURVEY_JSON_FORMAT));
+    // SF4: JSON stay_set carries s4_list and s5_list matching text.
+    let stay_json = val.get("stay_set").unwrap();
+    assert_eq!(stay_json.get("s4_list").and_then(|v| v.as_str()), Some("pending M4-R2"));
+    assert_eq!(stay_json.get("s5_list").and_then(|v| v.as_str()), Some("pending WP-196"));
+    // SF5: JSON macro_audit.owned uses estimated_vote.
+    let owned_macros_json = val.get("macro_audit").unwrap().get("owned").unwrap().as_array().unwrap();
+    assert_eq!(
+        owned_macros_json[0].get("estimated_vote").and_then(|v| v.as_str()),
+        Some("agree")
+    );
     for key in [
         "closure",
         "stay_set",
