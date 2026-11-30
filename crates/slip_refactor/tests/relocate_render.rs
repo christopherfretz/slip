@@ -5165,6 +5165,7 @@ fn alias_stays(r: &Done, rel: &str) -> bool {
 /// alias in another header beside a mover `P` (whose block then splits around it), and
 /// the control: the alias in the keyless unit's own pinned opening.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_fr12_keyless_alias_qualifier() {
     let x = format!("#pragma once\nnamespace legacy {{\n{RF}}}\n");
     let y = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ninline int mv() { return 0; }\n}\n";
@@ -5331,6 +5332,7 @@ fn render_fr12_keyless_holder_rows() {
 /// no function), and a namespace alias declared in a `static_assert`'s lambda (owned by
 /// the namespace's own text). Both pre images compile, link and run.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and the like")]
 fn render_fr12_keyless_unheld_fails_closed() {
     let x = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ntemplate <class T> int sp(T t) { return rf(t); }\n}\n";
     let r = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
