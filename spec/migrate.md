@@ -559,20 +559,35 @@ DestinationFact    := decls:    list<DestinationDecl>     strictly ascending by 
                       openings: list<DestinationOpening>  strictly ascending by `offset`
                       (not both empty)
 DestinationDecl    := depth:  uv     1..=to.len(): the prefix rule.to[..depth] the declaration names
-                      kind:   uv     1 = namespace, 2 = inline_namespace, 3 = not_namespace
+                      kind:   uv     1 = namespace, 2 = inline_namespace, 3 = not_namespace,
+                                     4 = ambiguous (fix round 4)
                       offset: uv     byte offset of the declaration's name (expansion location) in `file`
                       what:   str    non-empty, for a person: `namespace`, `class`, `typedef`, ...
 DestinationOpening := offset:       uv  the opening's `open_offset` (the block's, §5)
+                      close:        uv  the opening's `close_offset` (fix round 4), >= offset + 2
                       forbids_tail: u8  0 or 1
                       macro_depth:  uv  0 = none, else 1..=to.len()
                       (forbids_tail == 1 or macro_depth > 0)
 ```
 
+- `close` (fix round 4, WD4): the fold keys an opening by it (§4.6), not by
+  `offset`. An opening whose text reads differently in two observers (`INL
+  namespace legacy {` with `INL` defined as `inline` in one) starts at a
+  different `offset` in each (the declaration starts at `inline` in one, at
+  `namespace` in the other), but its close brace is one token of the file that
+  no macro before `namespace` moves: every reading shares it. The bound
+  `close >= offset + 2` (the name and `{` lie between) makes a fix-round-3
+  reader, which reads `close`'s first byte as `forbids_tail`, see a byte `>= 2`
+  and reject the row as malformed rather than misread it: an older reader
+  fails closed.
 - `openings` (fix round 3): one entry per owned opening of `rule.from`
   (`path_with_anon == rule.from`) at which this translation unit sees either
   - `forbids_tail`: the tail `--to` writes there has more than one component
-    and the opening cannot take one (it is `inline`, or carries a written
-    attribute; the WB3 rule of §9, now the fold's, §4.6 WC3); or
+    and the opening cannot take one (it is `inline`, carries a written
+    attribute, or (fix round 4, WD3) has any token between `namespace` (or
+    `inline`) and its `{` other than the components of its name and `::`, or
+    any macro expansion there; the WB3 rule of §9, now the fold's, §4.6 WC3);
+    or
   - `macro_depth`: the least 1-based component of `rule.to`, among those the
     renamed opening spells (past a shared parent prefix of a multi-component
     `--from`), that is the name of an object-like macro (`#define` or `-D`)
@@ -604,6 +619,29 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
   or `static` local variable, a block-scope using-declaration, a scoped
   enumerator, a member of another namespace, or a specialisation declares no
   name there and is not recorded.
+
+- `ambiguous` (fix round 4, WD1): a declaration, of any kind (a namespace, a
+  class, a function, a variable, a typedef, an alias, an enumerator, a
+  concept, a using-declaration), named `rule.to[depth-1]` where the new
+  namespace `rule.to[..depth]` would also be found once the rename declares
+  it, or which it would hide. Recorded only when this translation unit does
+  not already declare `rule.to[..depth]` (then the rename declares no new
+  name), and when the declaration is
+  - a member of `rule.to[..m]` for some `m < depth`, as qualified lookup there
+    sees it (inline and unnamed namespaces transparent): through an inline
+    parent the new name is found there together with it (`inline namespace
+    outer { namespace acme` beside a global `acme`, where `acme::g()` becomes
+    ambiguous), and from inside `rule.to[..depth-1]` the new name hides it
+    (conservative: this refuses a global `acme` under a non-inline `outer` too,
+    a case where a use of `acme::g()` inside `outer` would change meaning); or
+  - anywhere a using-directive brings the new name: a directive (at file
+    scope, or in a dependency, before or after the opening) nominating
+    `rule.to[..depth-1]`, a namespace that holds it through inline namespaces
+    only, or one that nominates such a namespace in turn.
+
+  `what` names the declaration as for `not_namespace`. A scoped enumerator, a
+  member of an unrelated namespace and a block-scope name that stays in its
+  block are not recorded.
 
 The fold (§4.6) reads every observer's rows; the map reads the folded root
 extension 32 (§5.1).
@@ -946,6 +984,18 @@ exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
   for a macro (`spec/edits.md` §9.5): the renamed opening would open the
   macro's expansion (`acme_v2`, or nothing). A block every unit of which stays
   is not rewritten and does not refuse.
+- **WD1, `to_ambiguous` (fix round 4):** when some observer records an
+  `ambiguous` row, every opening of `rule.from` whose disposition is not
+  `all_stayers` gets the block refusal `to_ambiguous` (`BlockRefusalKind` 5,
+  `Reason::ToAmbiguous = 28`) at `(open_offset, close_offset)`, pinning the
+  movers of its subtree across every observer; every block of its root is
+  marked refused. With no mover anywhere the empty-pin rule of §4.4 keeps the
+  root whole. The fold output's `notes` name the least row by `(depth, file,
+  offset, what)`: `to_ambiguous: a new `<prefix>` would be found together
+  with, or hide, `<component>` (<what>) at <file>@<offset>: every opening of
+  `<from>` that would be renamed refuses`. Unlike `to_not_namespace` it is a
+  refusal, not an input error: staying the root's movers cures it (nothing is
+  renamed, so nothing new is declared).
 - **WC3, `nested_opening` (fix round 3):** an opening that some observer
   records `forbids_tail` at, and whose disposition is not `all_stayers`, gets
   the block refusal `nested_opening` (`BlockRefusalKind` 4) at
@@ -954,7 +1004,17 @@ exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
   refused (no wrap). With no mover anywhere, the empty-pin rule of §4.4 keeps
   the root whole. Until fix round 3 each observer refused it with its local
   movers, so an observer with none voted `keep` at a site no `replace` was at,
-  and the other observer's rename went through.
+  and the other observer's rename went through. From fix round 4 (WD4) the
+  fold keys kind 32's openings by `close` (§2.2), so readings that start at
+  different offsets are one opening: each of their blocks is refused with its
+  movers, and a reading with no mover no longer leaves a `pin none` that a stay
+  would cure.
+- **The empty-pin invariant (fix round 4, WD4):** a `contested` or
+  `nested_opening` refusal rendered `pin none` is allowed only when no stay
+  set cures it. The tests check it over every case of
+  `tests/transform/migrate` and of `relocate_refusals`: each such refusal is
+  listed with the reason no stay cures it, and the run that stays every unit
+  under `rule.from` must still refuse.
 - Otherwise, for each depth some observer declares as a namespace, the fold
   records whether some observer sees it inline and whether some observer sees it
   non-inline, as root extension row **32** (`BASIS_EXT_DESTINATION`), written
@@ -1059,6 +1119,7 @@ BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
 BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
 BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
+                  | to_ambiguous = 5
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
@@ -1285,8 +1346,18 @@ lookup into shard section 41 (`consulted`):
 - **Multi-component `--to` openings (`Reason::NestedOpening = 25`, WB3, WC3)**:
   when the replaced tail has more than one component (`--to acme::v2`),
   `inline` openings and openings carrying written attributes (`[[...]]`, empty
-  `[[]]`, GNU `__attribute__`, or macro-expanded attributes in the opening
-  header; excluding out-of-header `#pragma` attributes) cannot be renamed.
+  `[[]]`, GNU `__attribute__`; excluding out-of-header `#pragma` attributes)
+  cannot be renamed. Until fix round 4 the text said macro-expanded attributes
+  were seen too; they were only when sema kept the attribute, and one it
+  drops (`[[]]`, an unknown or ignored attribute, or one a macro expands to in
+  one observer only) was missed (WD3). From fix round 4 any macro expansion,
+  `_Pragma`, or any other token between `namespace` (or `inline`) and the
+  opening's `{` that is not a component of its name or `::` forbids the tail,
+  without reading the expansion: conservative. A comment is not a token and
+  does not. Measured on 60 macro-spelled openings of 20 LLVM 19.1.7 and libc++
+  headers (`LLVM_LIBRARY_VISIBILITY`, `_LIBCPP_BEGIN_NAMESPACE_STD`, ...):
+  the fix-round-3 rule refuses 40, this one refuses the same 40, so 0 extra
+  refusals.
   From fix round 3 the fold refuses them (`nested_opening`, §4.6, from kind
   32's `openings`) with the block's movers across every observer, and the
   map writes that refusal by the basis rule above; an opening this observer
@@ -1318,8 +1389,36 @@ lookup into shard section 41 (`consulted`):
       not written `inline` (SF-C1), the opening is refused `inline_mismatch`:
       renaming it would move its members out of an inline namespace. The map
       does not render the opening inline instead.
+    - The inverse (fix round 4, WD2): when the tail has one component, the
+      opening is written `inline`, and some other declaration of the root in
+      this translation unit is not (an owned reopening, or one in a
+      dependency), the opening is refused `inline_mismatch` with its movers as
+      the pins. That other declaration stays (SF-C1 refuses it, or it is
+      read-only), and renaming the opening that supplies the root's
+      inline-ness would leave it the first declaration, non-inline: its
+      members leave the inline namespace, or a later `inline` reopening stops
+      compiling. Both routes reach a fixed point that compiles: with a `stay`
+      of the other opening's member, this opening's movers are pinned; with
+      none (deviation 4), both openings are refused and both stay.
   Every refusal that applies is written at the anchor (a site refused for two
   reasons carries both in its pin entry, §8.1).
+  - **`to_ambiguous` (fix round 4, WD1)** is the fold's (§4.6), from kind 32's
+    `ambiguous` rows (§2.2), beside the mirror case of `not_namespace` (a
+    destination reached only through an inline namespace): the map writes it
+    by the basis rule above, as `nested_opening`.
+- **Pins name what `stay` resolves (fix round 4, SF-D1):** every rendered pin
+  parses back as a `stay` entry the policy resolver accepts. The movers the
+  map pins (`collect_block_movers`) are the units the ownership extract
+  records under their `policy_name`: an owned namespace-scope unit that no
+  digest names (a namespace alias, a using-declaration, a C-linkage function)
+  is recorded too, so `stay legacy::L` names the alias `L`. Only owned units
+  are recorded (a read-only one would add an S1 stay). A using-directive, a
+  `static_assert`, an access specifier and an empty declaration are not
+  units, and `using enum` has no unit key: none is ever pinned.
+- **No CLI caller before WP-194 (N-D2):** `plan_unit` must not get a CLI
+  caller until WP-194's wraps land. Today a `Mixed` block is renamed whole
+  (the rename half of M3), which moves a closure holder WP-175 ties to a
+  stayer (`d6-closure-holder`: the image does not compile).
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
   dropping a refusal would move what it protects (a user's `stay` among them).
   So the map fails closed, with the error
