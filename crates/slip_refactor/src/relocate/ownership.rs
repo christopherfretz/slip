@@ -48,7 +48,7 @@ struct EntityMeta {
 }
 
 fn in_owned_from_opening(
-    ast: &slip_kiln::kiln::ast::Ast,
+    ast: &Ast,
     sm: &slip_kiln::kiln::source::SourceManager,
     d: DeclId,
     ns_cache: &mut NsCache<'_>,

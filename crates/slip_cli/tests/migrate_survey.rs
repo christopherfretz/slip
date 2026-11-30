@@ -70,7 +70,7 @@ fn cli_survey_end_to_end_artifacts_counters_json_and_policy_reuse() {
     .unwrap();
     fs::write(
         dep.join("ro.h"),
-        "#include \"src/api.h\"\ninline int ro_user() { return legacy::move_me(); }\n",
+        "#pragma once\ninline int ro_user() { return legacy::move_me(); }\n",
     )
     .unwrap();
     fs::write(
