@@ -1722,3 +1722,1394 @@ fn wp172_item10_incomplete_owned_lists_fail_closed() {
         assert!(!store.join("existing").exists(), "{tag}: existing/ must not be created");
     }
 }
+
+/// WP-172 Stage 2 follow-up (review S2 + Bug class 2 end-to-end variants):
+/// - Case H1 (`relocate legacy => :: acme`, `relocate acme => :: modern`, `enumerate`):
+///   `acme` is a produced space, so `existing` is empty (0 entries) and `verify` -> `verified`.
+/// - 3-level chained move (`A -> B -> C -> D`) with nested sub-namespaces, wide
+///   AND `static`/unnamed-namespace local members, `#include` header with macro
+///   expansion, and `v > 1` multi-observer (`-DMODE_A` / `-DMODE_B`) -> `verified`.
+/// - Produced child space inside moved parent (`X -> P`, `P::gone -> Q`) with
+///   sibling `P::keep` still listed whole + sibling entity-only rule without
+///   over-excluding `P` -> `verified`.
+#[allow(clippy::too_many_lines, reason = "end-to-end chained-rule verification across 3 scenarios")]
+#[test]
+fn wp172_followup_h1_chained_rules_and_variants() {
+    // 1. Exact reviewer Case H1.
+    {
+        let fx = Fixture::new("h1");
+        fx.write(
+            "pre/a.cpp",
+            "namespace legacy { int z() { return 1; } int g() { return z(); } }\n\
+             namespace acme { int z() { return 2; } int y() { return z(); } }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "namespace acme { int z() { return 1; } int g() { return z(); } }\n\
+             namespace modern { int z() { return 2; } int y() { return z(); } }\n",
+        );
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "H1 parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\n",
+        );
+        let decl = fx.path("out.decl");
+        let rev = fx.path("review.txt");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "H1 declare");
+        let decoded = Declared::from_bytes(&std::fs::read(&decl).unwrap()).unwrap();
+        assert!(decoded.existing().is_empty(), "H1 must list no acme entries: {decoded:?}");
+        assert!(decoded.existing_local().is_empty());
+
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v, 0, "H1 must verify");
+        assert!(String::from_utf8_lossy(&v.stdout).contains("verdict verified"));
+    }
+
+    // 2. 3-level chain (A -> B -> C -> D) + nested sub-namespaces + wide & local
+    // (`static` & unnamed-namespace) + `#include` + macro expansion + `v > 1`.
+    {
+        let fx = Fixture::new("chain3-v2");
+        fx.write(
+            "pre/h.h",
+            "#define DECL_FN(NAME, VAL) int NAME() { return VAL; }\n\
+             namespace A { DECL_FN(fa, 1) namespace sub { static int sa() { return 10; } } }\n\
+             namespace B { DECL_FN(fb, 2) namespace sub { namespace { int lb() { return 20; } } } }\n\
+             namespace C { DECL_FN(fc, 3) static int sc() { return 30; } }\n\
+             namespace D {\n\
+               DECL_FN(fd, 4)\n\
+               namespace stay { int ds() { return 40; } }\n\
+             #ifdef MODE_A\n\
+               int only_a() { return 41; }\n\
+             #else\n\
+               int only_b() { return 42; }\n\
+             #endif\n\
+             }\n",
+        );
+        fx.write(
+            "pre/a.cpp",
+            "#include \"h.h\"\n\
+             int ua() { return A::fa() + A::sub::sa() + B::fb() + B::sub::lb() + C::fc() + C::sc() + D::fd() + D::stay::ds() + D::only_a(); }\n",
+        );
+        fx.write(
+            "pre/b.cpp",
+            "#include \"h.h\"\n\
+             int ub() { return A::fa() + B::fb() + C::fc() + D::fd() + D::stay::ds() + D::only_b(); }\n",
+        );
+        fx.write(
+            "post/h.h",
+            "#define DECL_FN(NAME, VAL) int NAME() { return VAL; }\n\
+             namespace B { DECL_FN(fa, 1) namespace sub { static int sa() { return 10; } } }\n\
+             namespace C { DECL_FN(fb, 2) namespace sub { namespace { int lb() { return 20; } } } }\n\
+             namespace D {\n\
+               DECL_FN(fc, 3) static int sc() { return 30; }\n\
+               DECL_FN(fd, 4)\n\
+               namespace stay { int ds() { return 40; } }\n\
+             #ifdef MODE_A\n\
+               int only_a() { return 41; }\n\
+             #else\n\
+               int only_b() { return 42; }\n\
+             #endif\n\
+             }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "#include \"h.h\"\n\
+             int ua() { return B::fa() + B::sub::sa() + C::fb() + C::sub::lb() + D::fc() + D::sc() + D::fd() + D::stay::ds() + D::only_a(); }\n",
+        );
+        fx.write(
+            "post/b.cpp",
+            "#include \"h.h\"\n\
+             int ub() { return B::fa() + C::fb() + D::fc() + D::fd() + D::stay::ds() + D::only_b(); }\n",
+        );
+        let db = fx.db(
+            "cdb.json",
+            &[
+                ("pre/a.cpp", "clang++ -std=c++20 -DMODE_A -c pre/a.cpp"),
+                ("pre/b.cpp", "clang++ -std=c++20 -DMODE_B -c pre/b.cpp"),
+            ],
+        );
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p =
+            fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre), "-j2"]);
+        assert_code(&p, 0, "chain3 parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate A => :: B\nrelocate B => :: C\nrelocate C => :: D\nenumerate\n",
+        );
+        let decl = fx.path("out.decl");
+        let rev = fx.path("review.txt");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "chain3 declare");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(!rev_txt.contains("B::"), "produced B must not be listed:\n{rev_txt}");
+        assert!(!rev_txt.contains("C::"), "produced C must not be listed:\n{rev_txt}");
+        assert!(rev_txt.contains("whole ") && rev_txt.contains("D::stay"), "{rev_txt}");
+        assert!(rev_txt.contains("D::fd()"), "{rev_txt}");
+        assert!(rev_txt.contains("D::only_a()"), "{rev_txt}");
+        assert!(rev_txt.contains("D::only_b()"), "{rev_txt}");
+
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+            "-j2",
+        ]);
+        assert_code(&v, 0, "chain3 verify");
+        assert!(String::from_utf8_lossy(&v.stdout).contains("verdict verified"));
+    }
+
+    // 3. Produced child space inside moved parent + sibling entity-only rule
+    // (sibling namespace MUST STILL be listed, and entity-only rule must NOT
+    // over-exclude its enclosing namespace).
+    {
+        let fx = Fixture::new("child-and-entity-rule");
+        fx.write(
+            "pre/a.cpp",
+            "namespace X { int from_x() { return 1; } }\n\
+             namespace P {\n\
+               int stay_p() { return 2; }\n\
+               int only_one() { return 3; }\n\
+               namespace keep { int k() { return 4; } }\n\
+               namespace gone { int g() { return 5; } namespace deep { static int gd() { return 6; } } }\n\
+             }\n\
+             int u() { return X::from_x() + P::stay_p() + P::only_one() + P::keep::k() + P::gone::g() + P::gone::deep::gd(); }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "int top_one() { return 3; }\n\
+             namespace P {\n\
+               int from_x() { return 1; }\n\
+               int stay_p() { return 2; }\n\
+               namespace keep { int k() { return 4; } }\n\
+             }\n\
+             namespace Q { int g() { return 5; } namespace deep { static int gd() { return 6; } } }\n\
+             int u() { return P::from_x() + P::stay_p() + top_one() + P::keep::k() + Q::g() + Q::deep::gd(); }\n",
+        );
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "child-and-entity parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate X => :: P\nrelocate P::gone => :: Q\nrelocate P::only_one() => :: top_one\nenumerate\n",
+        );
+        let decl = fx.path("out.decl");
+        let rev = fx.path("review.txt");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "child-and-entity declare");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(rev_txt.contains("P::stay_p()"), "P must still be listed:\n{rev_txt}");
+        assert!(rev_txt.contains("whole ") && rev_txt.contains("P::keep"), "{rev_txt}");
+        assert!(
+            !rev_txt.contains("P::gone"),
+            "produced child P::gone must not be listed:\n{rev_txt}"
+        );
+        assert!(!rev_txt.contains("only_one"), "produced entity must not be listed:\n{rev_txt}");
+
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v, 0, "child-and-entity verify");
+        assert!(String::from_utf8_lossy(&v.stdout).contains("verdict verified"));
+    }
+}
+
+/// WP-172 Stage 2 follow-up (review S2 I1–I3): flattening (`relocate llvm::cl => :: llvm`)
+/// and expanding (`relocate outer => outer :: inner`).
+/// - I1 (correct flatten): `llvm::cl` is NOT listed (neither whole nor members);
+///   only `llvm::x()` and `llvm::use()` are listed; `verify` -> `verified`.
+/// - I2 (forgot flatten) & I3 (partial flatten): `verify` -> `not verified`.
+/// - Expanding (`outer -> outer::inner`): `outer` is not listed, while `outer::inner::keep()`
+///   IS listed; `verify` -> `verified`.
+#[allow(clippy::too_many_lines, reason = "tests I1, I2, I3 and expanding end-to-end")]
+#[test]
+fn wp172_followup_i1_i2_i3_flattening_and_expanding() {
+    let pre_src = "namespace llvm { int x() { return 1; } namespace cl { int y() { return 2; } namespace detail { int w() { return 4; } } } int use() { return x() + cl::y() + cl::detail::w(); } }\n";
+    let post_i1 = "namespace llvm { int x() { return 1; } int y() { return 2; } namespace detail { int w() { return 4; } } int use() { return x() + y() + detail::w(); } }\n";
+    let post_i2 = pre_src;
+    let post_i3 = "namespace llvm { int x() { return 1; } int y() { return 2; } namespace cl { namespace detail { int w() { return 4; } } } int use() { return x() + y() + cl::detail::w(); } }\n";
+
+    for (tag, post_src, want_code) in [("I1", post_i1, 0), ("I2", post_i2, 1), ("I3", post_i3, 1)] {
+        let fx = Fixture::new(tag);
+        fx.write("pre/a.cpp", pre_src);
+        fx.write("post/a.cpp", post_src);
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, &format!("{tag} parse"));
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write("decl.txt", "relocate llvm::cl => :: llvm\nenumerate\n");
+        let decl = fx.path("out.decl");
+        let rev = fx.path("review.txt");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, &format!("{tag} declare"));
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(
+            !rev_txt.contains("llvm::cl"),
+            "{tag}: source namespace llvm::cl must NOT be listed in review:\n{rev_txt}"
+        );
+        assert!(rev_txt.contains("llvm::x()"), "{tag}: {rev_txt}");
+        assert!(rev_txt.contains("llvm::use()"), "{tag}: {rev_txt}");
+        assert!(
+            String::from_utf8_lossy(&d.stdout).contains("enumerated 0 2 0"),
+            "{tag}: unexpected declare stdout:\n{}",
+            String::from_utf8_lossy(&d.stdout)
+        );
+
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v, want_code, &format!("{tag} verify"));
+    }
+
+    // Expanding into child (`relocate outer => outer :: inner` with `kept outer`
+    // since `outer` remains as the enclosing namespace in post): `outer::moved()`
+    // is NOT listed, while `outer::inner::keep()` and `whole outer::inner::deep` ARE!
+    {
+        let fx = Fixture::new("expanding-child");
+        fx.write(
+            "pre/a.cpp",
+            "namespace outer {\n\
+               int moved() { return 1; }\n\
+               namespace inner { int keep() { return 2; } namespace deep { int d() { return 3; } } }\n\
+             }\n\
+             int u() { return outer::moved() + outer::inner::keep() + outer::inner::deep::d(); }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "namespace outer {\n\
+               namespace inner {\n\
+                 int moved() { return 1; }\n\
+                 int keep() { return 2; }\n\
+                 namespace deep { int d() { return 3; } }\n\
+               }\n\
+             }\n\
+             int u() { return outer::inner::moved() + outer::inner::keep() + outer::inner::deep::d(); }\n",
+        );
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "expanding-child parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write("decl.txt", "relocate outer => outer :: inner\nenumerate\n");
+        let decl = fx.path("out.decl");
+        let rev = fx.path("review.txt");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "expanding-child declare");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(!rev_txt.contains("outer::moved()"), "{rev_txt}");
+        assert!(rev_txt.contains("outer::inner::keep()"), "{rev_txt}");
+        assert!(rev_txt.contains("whole ") && rev_txt.contains("outer::inner::deep"), "{rev_txt}");
+
+        // The observer itself has 0 findings (`observer verified 1`, proving
+        // `outer::inner` and `outer::inner::deep` were enumerated while `outer`
+        // was not); the run-level stale-rule check still flags `outer` because
+        // `outer` remains as the enclosing namespace in post.
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        let v_out = String::from_utf8_lossy(&v.stdout);
+        assert!(v_out.contains("observer verified 1"), "{v_out}");
+        assert!(v_out.contains("findings 0 total"), "{v_out}");
+    }
+
+    // Expanding into another root (`relocate src => dst :: sub`) and multi-level
+    // flattening (`relocate top::mid::leaf => :: top`).
+    {
+        let fx = Fixture::new("expand-other-and-flat2");
+        fx.write(
+            "pre/a.cpp",
+            "namespace src { int ms() { return 1; } }\n\
+             namespace dst { namespace sub { int ks() { return 2; } namespace deep { int kd() { return 3; } } } }\n\
+             namespace top { int kt() { return 4; } namespace mid { namespace stay { int st() { return 5; } } namespace leaf { int ml() { return 6; } namespace inner { int mi() { return 7; } } } } }\n\
+             int u() { return src::ms() + dst::sub::ks() + dst::sub::deep::kd() + top::kt() + top::mid::stay::st() + top::mid::leaf::ml() + top::mid::leaf::inner::mi(); }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "namespace dst { namespace sub { int ms() { return 1; } int ks() { return 2; } namespace deep { int kd() { return 3; } } } }\n\
+             namespace top { int kt() { return 4; } int ml() { return 6; } namespace inner { int mi() { return 7; } } namespace mid { namespace stay { int st() { return 5; } } } }\n\
+             int u() { return dst::sub::ms() + dst::sub::ks() + dst::sub::deep::kd() + top::kt() + top::mid::stay::st() + top::ml() + top::inner::mi(); }\n",
+        );
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "expand-other-and-flat2 parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate src => dst :: sub\nrelocate top::mid::leaf => :: top\nenumerate\n",
+        );
+        let decl = fx.path("out.decl");
+        let rev = fx.path("review.txt");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "expand-other-and-flat2 declare");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(!rev_txt.contains("src::"), "{rev_txt}");
+        assert!(!rev_txt.contains("top::mid::leaf"), "{rev_txt}");
+        assert!(rev_txt.contains("dst::sub::ks()"), "{rev_txt}");
+        assert!(rev_txt.contains("whole ") && rev_txt.contains("dst::sub::deep"), "{rev_txt}");
+        assert!(rev_txt.contains("top::kt()"), "{rev_txt}");
+        assert!(rev_txt.contains("whole ") && rev_txt.contains("top::mid::stay"), "{rev_txt}");
+
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v, 0, "expand-other-and-flat2 verify");
+        assert!(String::from_utf8_lossy(&v.stdout).contains("verdict verified"));
+    }
+}
+
+/// WP-172 Stage 2 follow-up (review S1): end-to-end refusal of silent
+/// amendments F3, F3-deep, F4, and F5 (class member, nested class member,
+/// enum enumerator, global-scope, `extern "C"`), writing nothing on refusal,
+/// while valid `unlisted` of a namespace & direct entity still succeeds.
+#[allow(clippy::too_many_lines, reason = "tests F3, F4, F5 refusals and valid unlisted end-to-end")]
+#[test]
+fn wp172_followup_f3_f4_f5_silent_amendments_end_to_end() {
+    let fx = Fixture::new("f3f4f5");
+    fx.write(
+        "pre/a.cpp",
+        "int top() { return 0; }\n\
+         extern \"C\" int c_fn() { return 0; }\n\
+         namespace legacy { int g() { return 1; } }\n\
+         namespace acme {\n\
+           namespace newlib {\n\
+             int q() { return 2; }\n\
+             struct C { int m() { return 3; } struct Inner { int n() { return 4; } }; };\n\
+             enum E { V = 1 };\n\
+             namespace inner { int z() { return 5; } }\n\
+           }\n\
+         }\n",
+    );
+    fx.write(
+        "post/a.cpp",
+        "int top() { return 0; }\n\
+         extern \"C\" int c_fn() { return 0; }\n\
+         namespace acme {\n\
+           int g() { return 1; }\n\
+           namespace newlib {\n\
+             int q() { return 2; }\n\
+             struct C { int m() { return 3; } struct Inner { int n() { return 4; } }; };\n\
+             enum E { V = 1 };\n\
+             namespace inner { int z() { return 5; } }\n\
+           }\n\
+         }\n",
+    );
+    let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+    let store = fx.path("store");
+    let pre = fx.path("pre");
+    let post = fx.path("post");
+
+    let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+    assert_code(&p, 0, "f3f4f5 parse");
+    let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+    let bad_cases = [
+        (
+            "f3",
+            "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::q()\n",
+            "acme::newlib",
+        ),
+        (
+            "f3_deep",
+            "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner::z()\n",
+            "acme::newlib",
+        ),
+        (
+            "f4",
+            "relocate legacy => :: acme\nenumerate\nexisting acme::newlib\nunlisted acme::newlib::inner\n",
+            "acme::newlib",
+        ),
+        (
+            "f5_method",
+            "relocate legacy => :: acme\nenumerate\nunlisted acme::newlib::C::m()\n",
+            "not a direct member of a namespace",
+        ),
+        (
+            "f5_nested_method",
+            "relocate legacy => :: acme\nenumerate\nunlisted acme::newlib::C::Inner::n()\n",
+            "not a direct member of a namespace",
+        ),
+        (
+            "f5_enumerator",
+            "relocate legacy => :: acme\nenumerate\nunlisted acme::newlib::V\n",
+            "not a direct member of a namespace",
+        ),
+        ("f5_global", "relocate legacy => :: acme\nenumerate\nunlisted top()\n", "global scope"),
+        (
+            "f5_extern_c",
+            "relocate legacy => :: acme\nenumerate\nunlisted c_fn()\n",
+            "C language linkage",
+        ),
+    ];
+
+    for (tag, decl_txt, want_err) in bad_cases {
+        let text = fx.write(&format!("decl_{tag}.txt"), decl_txt);
+        let decl = fx.path(&format!("{tag}.decl"));
+        let rev = fx.path(&format!("{tag}.rev"));
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 1, &format!("{tag} must be refused"));
+        let stderr = String::from_utf8_lossy(&d.stderr);
+        assert!(
+            stderr.contains("refused") && stderr.contains(want_err),
+            "{tag}: unexpected stderr:\n{stderr}"
+        );
+        assert!(!decl.exists(), "{tag}: DECL must not be written");
+        assert!(!rev.exists(), "{tag}: review must not be written");
+        assert!(!store.join("existing").exists(), "{tag}: existing/ must not be created");
+    }
+
+    // Valid `unlisted` of a namespace & direct entity (without conflicting
+    // hand-written whole `existing`) succeeds and records both in review.txt.
+    let ok_text = fx.write(
+        "decl_ok.txt",
+        "relocate legacy => :: acme\nenumerate\nunlisted acme::newlib::inner\nunlisted acme::newlib::q()\n",
+    );
+    let ok_decl = fx.path("ok.decl");
+    let ok_rev = fx.path("ok.rev");
+    let d_ok = fx.slip(&[
+        "declare",
+        "--plan",
+        &plan_id.to_string(),
+        "--from",
+        s(&ok_text),
+        "--out",
+        s(&ok_decl),
+        "--existing-list",
+        s(&ok_rev),
+        "--owned",
+        s(&pre),
+        "--root",
+        s(&pre),
+        "--post",
+        s(&post),
+        "--store",
+        s(&store),
+    ]);
+    assert_code(&d_ok, 0, "valid unlisted must succeed");
+    let rev_txt = std::fs::read_to_string(&ok_rev).unwrap();
+    assert!(rev_txt.contains("unlisted ") && rev_txt.contains("acme::newlib::inner"), "{rev_txt}");
+    assert!(rev_txt.contains("unlisted ") && rev_txt.contains("acme::newlib::q()"), "{rev_txt}");
+    assert!(rev_txt.contains("entity ") && rev_txt.contains("acme::newlib::C"), "{rev_txt}");
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (S2 & S3): end-to-end CLI verification
+/// of `members` overriding `Produced` (reported on stdout and `--existing-list`),
+/// wrong variants failing closed, partial flattening `FL2p`, nested and inline
+/// namespaces beneath a produced space, F4 refusal, and reset at a matched
+/// descendant (R3c).
+#[allow(clippy::too_many_lines, reason = "end-to-end sweep of round-2 S2 and S3 variants")]
+#[test]
+fn wp172_round2_s2_members_overrides_produced_and_s3_reset_end_to_end() {
+    let members_stdout = |out: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(out)
+            .lines()
+            .filter(|l| l.starts_with("members "))
+            .map(str::to_owned)
+            .collect()
+    };
+
+    // 1. P1 chained rules + `members acme` + `unlisted acme::z()` + `kept`:
+    //    wide (`y`) and local (`s`) stay in `acme`; `z`, `acme::sub::w`, and
+    //    inline `acme::v1::v` move to `modern`; `legacy::g` moves to `acme`.
+    //    `members acme` overrides `Produced` for `acme` alone (descendants
+    //    `acme::sub` and `acme::v1` stay `Produced`).
+    {
+        let fx = Fixture::new("r2-p1-members");
+        let pre_src = "\
+namespace legacy { int g() { return 1; } }
+namespace acme {
+  int y() { return 2; }
+  int z() { return 3; }
+  static int s() { return 4; }
+  namespace sub { int w() { return 5; } }
+  inline namespace v1 { int v() { return 6; } }
+}
+namespace modern { int m() { return 7; } }
+int u() { return legacy::g() + acme::y() + acme::z() + acme::s() + acme::sub::w() + acme::v1::v() + modern::m(); }
+";
+        let post_ok = "\
+namespace acme {
+  int g() { return 1; }
+  int y() { return 2; }
+  static int s() { return 4; }
+}
+namespace modern {
+  int m() { return 7; }
+  int z() { return 3; }
+  namespace sub { int w() { return 5; } }
+  inline namespace v1 { int v() { return 6; } }
+}
+int u() { return acme::g() + acme::y() + modern::z() + acme::s() + modern::sub::w() + modern::v1::v() + modern::m(); }
+";
+        // Wrong variant: forgot to move `acme::z()` to `modern::z()`.
+        let post_forgot = "\
+namespace acme {
+  int g() { return 1; }
+  int y() { return 2; }
+  int z() { return 3; }
+  static int s() { return 4; }
+}
+namespace modern {
+  int m() { return 7; }
+  namespace sub { int w() { return 5; } }
+  inline namespace v1 { int v() { return 6; } }
+}
+int u() { return acme::g() + acme::y() + acme::z() + acme::s() + modern::sub::w() + modern::v1::v() + modern::m(); }
+";
+        fx.write("pre/a.cpp", pre_src);
+        fx.write("post/a.cpp", post_ok);
+        fx.write("post_forgot/a.cpp", post_forgot);
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        let post_f = fx.path("post_forgot");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "r2-p1 parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let decl_txt = "\
+relocate legacy => :: acme
+relocate acme => :: modern
+enumerate
+members acme
+unlisted acme::z()
+kept acme::y()
+kept acme::s()
+";
+        let text = fx.write("decl.txt", decl_txt);
+        let decl = fx.path("ok.decl");
+        let rev = fx.path("ok.rev");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+            "-j1",
+        ]);
+        assert_code(&d, 0, "r2-p1 declare");
+        let stdout_s = String::from_utf8_lossy(&d.stdout);
+        assert!(stdout_s.contains("enumerated 0 2 1"), "stdout:\n{stdout_s}");
+        let mlines = members_stdout(&d.stdout);
+        assert_eq!(mlines.len(), 1, "expected 1 members line on stdout:\n{stdout_s}");
+        assert!(mlines[0].ends_with(" acme 2"), "stdout members line: {mlines:?}");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(rev_txt.contains(&mlines[0]), "review must carry same members line:\n{rev_txt}");
+        assert!(rev_txt.contains("entity ") && rev_txt.contains("acme::y()"), "{rev_txt}");
+        assert!(rev_txt.contains("local ") && rev_txt.contains("acme::s()"), "{rev_txt}");
+        assert!(rev_txt.contains("unlisted ") && rev_txt.contains("acme::z()"), "{rev_txt}");
+        assert!(!rev_txt.contains("acme::sub"), "descendant sub must stay Produced:\n{rev_txt}");
+        assert!(!rev_txt.contains("acme::v1"), "descendant v1 must stay Produced:\n{rev_txt}");
+
+        // Determinism across `-j4` and `--members-only`.
+        let decl_j4 = fx.path("ok_j4.decl");
+        let rev_j4 = fx.path("ok_j4.rev");
+        let d_j4 = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl_j4),
+            "--existing-list",
+            s(&rev_j4),
+            "--members-only",
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+            "-j4",
+        ]);
+        assert_code(&d_j4, 0, "r2-p1 declare j4");
+        assert_eq!(std::fs::read(&decl).unwrap(), std::fs::read(&decl_j4).unwrap());
+        assert_eq!(rev_txt, std::fs::read_to_string(&rev_j4).unwrap());
+        assert_eq!(mlines, members_stdout(&d_j4.stdout));
+
+        // Verify correct migration -> verified!
+        let v_ok = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_ok, 0, "r2-p1 verify ok");
+        assert!(String::from_utf8_lossy(&v_ok.stdout).contains("verdict verified"));
+
+        // Verify wrong migration (forgot to move `z`) -> not verified!
+        let v_bad = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--round",
+            "1",
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post_f),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_bad, 1, "r2-p1 verify forgot z");
+        assert!(String::from_utf8_lossy(&v_bad.stdout).contains("verdict not verified"));
+
+        // `unlisted acme::z()` alone (without `members acme`) must NOT override
+        // `Produced`: `acme::y()` and `acme::s()` stay unlisted, no `members`
+        // line on stdout/review, and verify fails closed.
+        let text_no_m = fx.write(
+            "decl_no_members.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nunlisted acme::z()\n",
+        );
+        let decl_no_m = fx.path("no_m.decl");
+        let rev_no_m = fx.path("no_m.rev");
+        let d_no_m = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text_no_m),
+            "--out",
+            s(&decl_no_m),
+            "--existing-list",
+            s(&rev_no_m),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d_no_m, 0, "r2-p1 no members declare");
+        assert!(members_stdout(&d_no_m.stdout).is_empty());
+        let rev_no_m_txt = std::fs::read_to_string(&rev_no_m).unwrap();
+        assert!(!rev_no_m_txt.contains("members "), "{rev_no_m_txt}");
+        assert!(!rev_no_m_txt.contains("acme::y()"), "{rev_no_m_txt}");
+        let v_no_m = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--round",
+            "2",
+            "--declared",
+            s(&decl_no_m),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_no_m, 1, "r2-p1 no members verify");
+
+        // `members` on non-produced target `modern` emits NO override line;
+        // `members` on produced unmoved first source `legacy` emits `legacy 0`.
+        let text_ml = fx.write(
+            "decl_ml.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nmembers modern\nmembers legacy\n",
+        );
+        let decl_ml = fx.path("ml.decl");
+        let rev_ml = fx.path("ml.rev");
+        let d_ml = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text_ml),
+            "--out",
+            s(&decl_ml),
+            "--existing-list",
+            s(&rev_ml),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d_ml, 0, "r2-p1 members legacy+modern");
+        let mlines_ml = members_stdout(&d_ml.stdout);
+        assert_eq!(mlines_ml.len(), 1, "{mlines_ml:?}");
+        assert!(mlines_ml[0].ends_with(" legacy 0"), "{mlines_ml:?}");
+        let rev_ml_txt = std::fs::read_to_string(&rev_ml).unwrap();
+        assert!(rev_ml_txt.contains(&mlines_ml[0]), "{rev_ml_txt}");
+        assert!(!rev_ml_txt.contains("members ") || rev_ml_txt.matches("members ").count() == 1);
+
+        // F4 refusal on a produced space (`existing acme::sub` + `members acme::sub`):
+        // refused with nothing written.
+        let text_conflict = fx.write(
+            "decl_f4.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nexisting acme::sub\nmembers acme::sub\n",
+        );
+        let decl_conflict = fx.path("f4.decl");
+        let rev_conflict = fx.path("f4.rev");
+        let out_conflict = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text_conflict),
+            "--out",
+            s(&decl_conflict),
+            "--existing-list",
+            s(&rev_conflict),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&out_conflict, 1, "r2-p1 f4 refused");
+        assert!(!decl_conflict.exists() && !rev_conflict.exists());
+    }
+
+    // 2. Partial flatten FL2p (`relocate llvm::cl => :: llvm`) + `members llvm::cl`
+    //    + `unlisted llvm::cl::y()` + `kept llvm::cl::z()`.
+    {
+        let fx = Fixture::new("r2-fl2p-members");
+        let pre_src = "\
+namespace llvm {
+  int x() { return 1; }
+  namespace cl {
+    int y() { return 2; }
+    int z() { return 3; }
+    namespace detail { int d() { return 4; } }
+  }
+  int use() { return x() + cl::y() + cl::z() + cl::detail::d(); }
+}
+";
+        let post_ok = "\
+namespace llvm {
+  int x() { return 1; }
+  int y() { return 2; }
+  namespace cl { int z() { return 3; } }
+  namespace detail { int d() { return 4; } }
+  int use() { return x() + y() + cl::z() + detail::d(); }
+}
+";
+        let post_bad = "\
+namespace llvm {
+  int x() { return 1; }
+  namespace cl {
+    int y() { return 2; }
+    int z() { return 3; }
+  }
+  namespace detail { int d() { return 4; } }
+  int use() { return x() + cl::y() + cl::z() + detail::d(); }
+}
+";
+        fx.write("pre/a.cpp", pre_src);
+        fx.write("post/a.cpp", post_ok);
+        fx.write("post_bad/a.cpp", post_bad);
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        let post_b = fx.path("post_bad");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "fl2p parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate llvm::cl => :: llvm\nenumerate\nmembers llvm::cl\nunlisted llvm::cl::y()\nkept llvm::cl::z()\n",
+        );
+        let decl = fx.path("fl2p.decl");
+        let rev = fx.path("fl2p.rev");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "fl2p declare");
+        let mlines = members_stdout(&d.stdout);
+        assert_eq!(mlines.len(), 1, "{mlines:?}");
+        assert!(mlines[0].ends_with(" llvm::cl 1"), "{mlines:?}");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(rev_txt.contains(&mlines[0]), "{rev_txt}");
+        assert!(rev_txt.contains("llvm::cl::z()"), "{rev_txt}");
+        assert!(rev_txt.contains("unlisted ") && rev_txt.contains("llvm::cl::y()"), "{rev_txt}");
+        assert!(!rev_txt.contains("llvm::cl::detail"), "detail must stay Produced:\n{rev_txt}");
+
+        let v_ok = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_ok, 0, "fl2p verify ok");
+        assert!(String::from_utf8_lossy(&v_ok.stdout).contains("verdict verified"));
+
+        let v_bad = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--round",
+            "1",
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post_b),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_bad, 1, "fl2p verify bad");
+        assert!(String::from_utf8_lossy(&v_bad.stdout).contains("verdict not verified"));
+    }
+
+    // 3. `members` on nested (`acme::sub`) and inline (`acme::v1`) spaces
+    //    beneath a produced space `acme`: only those two spaces are listed.
+    {
+        let fx = Fixture::new("r2-nested-inline");
+        let pre_src = "\
+namespace legacy { int g() { return 1; } }
+namespace acme {
+  int z() { return 2; }
+  namespace sub { int keep() { return 3; } int gone() { return 4; } }
+  inline namespace v1 { int vkeep() { return 5; } }
+}
+int u() { return legacy::g() + acme::z() + acme::sub::keep() + acme::sub::gone() + acme::v1::vkeep(); }
+";
+        let post_ok = "\
+namespace acme {
+  int g() { return 1; }
+  namespace sub { int keep() { return 3; } }
+  inline namespace v1 { int vkeep() { return 5; } }
+}
+namespace modern {
+  int z() { return 2; }
+  namespace sub { int gone() { return 4; } }
+}
+int u() { return acme::g() + modern::z() + acme::sub::keep() + modern::sub::gone() + acme::v1::vkeep(); }
+";
+        fx.write("pre/a.cpp", pre_src);
+        fx.write("post/a.cpp", post_ok);
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "nested-inline parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nmembers acme::v1\nmembers acme::sub\nunlisted acme::sub::gone()\nkept acme::sub::keep()\nkept acme::v1::vkeep()\n",
+        );
+        let decl = fx.path("ni.decl");
+        let rev = fx.path("ni.rev");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "nested-inline declare");
+        let mlines = members_stdout(&d.stdout);
+        assert_eq!(mlines.len(), 2, "{mlines:?}");
+        assert!(mlines[0].ends_with(" acme::sub 1"), "{mlines:?}");
+        assert!(mlines[1].ends_with(" acme::v1 1"), "{mlines:?}");
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(!rev_txt.contains("acme::z()"), "parent acme stays Produced:\n{rev_txt}");
+
+        let v_ok = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_ok, 0, "nested-inline verify");
+        assert!(String::from_utf8_lossy(&v_ok.stdout).contains("verdict verified"));
+    }
+
+    // 4. S3 reset at a matched descendant (R3c): `relocate legacy => :: acme`,
+    //    `relocate acme => :: modern`, `relocate legacy2 => acme :: sub`.
+    //    `acme` is Produced, while `acme::sub` is a rule's target (resets
+    //    `scope_produced`): `acme::sub::y()` and `whole acme::sub::deep` are
+    //    listed automatically, `members acme::sub` produces NO override line,
+    //    and verify passes (while modifying `acme::sub::y()` fails).
+    {
+        let fx = Fixture::new("r2-r3c-reset");
+        let pre_src = "\
+namespace legacy { int g() { return 1; } }
+namespace legacy2 { int h() { return 2; } }
+namespace acme {
+  int z() { return 3; }
+  namespace sub {
+    int y() { return 4; }
+    namespace deep { int d() { return 5; } }
+  }
+}
+int u() { return legacy::g() + legacy2::h() + acme::z() + acme::sub::y() + acme::sub::deep::d(); }
+";
+        let post_ok = "\
+namespace acme {
+  int g() { return 1; }
+  namespace sub {
+    int h() { return 2; }
+    int y() { return 4; }
+    namespace deep { int d() { return 5; } }
+  }
+}
+namespace modern { int z() { return 3; } }
+int u() { return acme::g() + acme::sub::h() + modern::z() + acme::sub::y() + acme::sub::deep::d(); }
+";
+        let post_bad = "\
+namespace acme {
+  int g() { return 1; }
+  namespace sub {
+    int h() { return 2; }
+    int y() { return 99; }
+    namespace deep { int d() { return 5; } }
+  }
+}
+namespace modern { int z() { return 3; } }
+int u() { return acme::g() + acme::sub::h() + modern::z() + acme::sub::y() + acme::sub::deep::d(); }
+";
+        fx.write("pre/a.cpp", pre_src);
+        fx.write("post/a.cpp", post_ok);
+        fx.write("post_bad/a.cpp", post_bad);
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+        let post_b = fx.path("post_bad");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "r3c parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nrelocate legacy2 => acme :: sub\nenumerate\nmembers acme::sub\nkept acme::sub::y()\nkept acme::sub::deep::d()\n",
+        );
+        let decl = fx.path("r3c.decl");
+        let rev = fx.path("r3c.rev");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--existing-list",
+            s(&rev),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "r3c declare");
+        // `acme::sub` is reset (not Produced), so `members acme::sub` emits NO override line!
+        assert!(
+            members_stdout(&d.stdout).is_empty(),
+            "stdout:\n{}",
+            String::from_utf8_lossy(&d.stdout)
+        );
+        let rev_txt = std::fs::read_to_string(&rev).unwrap();
+        assert!(!rev_txt.contains("members "), "{rev_txt}");
+        assert!(!rev_txt.contains("acme::z()"), "{rev_txt}");
+        assert!(rev_txt.contains("acme::sub::y()"), "{rev_txt}");
+        assert!(rev_txt.contains("whole ") && rev_txt.contains("acme::sub::deep"), "{rev_txt}");
+
+        let v_ok = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_ok, 0, "r3c verify ok");
+        assert!(String::from_utf8_lossy(&v_ok.stdout).contains("verdict verified"));
+
+        let v_bad = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--round",
+            "1",
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post_b),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v_bad, 1, "r3c verify bad");
+        assert!(String::from_utf8_lossy(&v_bad.stdout).contains("verdict not verified"));
+    }
+
+    // 5. Collision guard: P1 + `members acme` WITHOUT `unlisted acme::z()` when
+    //    `legacy::z()` moves into `acme::z()` MUST NOT verify (fails closed).
+    {
+        let fx = Fixture::new("r2-p1-collision");
+        fx.write(
+            "pre/a.cpp",
+            "namespace legacy { int z() { return 1; } }\n\
+             namespace acme { int z() { return 2; } }\n\
+             int u() { return legacy::z() + acme::z(); }\n",
+        );
+        fx.write(
+            "post/a.cpp",
+            "namespace acme { int z() { return 1; } }\n\
+             namespace modern { int z() { return 2; } }\n\
+             int u() { return acme::z() + modern::z(); }\n",
+        );
+        let db = fx.db("cdb.json", &[("pre/a.cpp", "clang++ -std=c++20 -c pre/a.cpp")]);
+        let store = fx.path("store");
+        let pre = fx.path("pre");
+        let post = fx.path("post");
+
+        let p = fx.slip(&["parse", "--db", s(&db), "--store", s(&store), "--owned", s(&pre)]);
+        assert_code(&p, 0, "collision parse");
+        let plan_id = parse_hex_line(&p.stdout, "plan ");
+
+        let text = fx.write(
+            "decl.txt",
+            "relocate legacy => :: acme\nrelocate acme => :: modern\nenumerate\nmembers acme\n",
+        );
+        let decl = fx.path("col.decl");
+        let d = fx.slip(&[
+            "declare",
+            "--plan",
+            &plan_id.to_string(),
+            "--from",
+            s(&text),
+            "--out",
+            s(&decl),
+            "--owned",
+            s(&pre),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&d, 0, "collision declare");
+        let v = fx.slip(&[
+            "verify",
+            "--plan",
+            &plan_id.to_string(),
+            "--declared",
+            s(&decl),
+            "--root",
+            s(&pre),
+            "--post",
+            s(&post),
+            "--store",
+            s(&store),
+        ]);
+        assert_code(&v, 1, "collision verify must fail closed");
+        assert!(String::from_utf8_lossy(&v.stdout).contains("verdict not verified"));
+    }
+}

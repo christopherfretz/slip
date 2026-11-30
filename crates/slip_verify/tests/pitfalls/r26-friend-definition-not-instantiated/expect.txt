@@ -6,22 +6,15 @@
 # binds X::mf(int) (clang++-19: the pre-image exits 0, the wrong edit 1).
 #
 # pre: B<X> (the definition) is instantiated before A<X> (the
-# redeclaration). Kiln does not instantiate the friend's definition
-# (kiln_sema/src/templ/class.rs:2318, member_redecl_instance, returns the
-# later redeclaration, whose pattern has no body), so the wrong edit, the
-# call left, VERIFIES today. That `bad` tree is held out of this row: an
-# xfail never excuses a bad tree that verifies (spec/pitfalls.md §1), so
-# it would fail the suite. Its line, once Kiln instantiates the
-# definition, is
-#   bad: mismatch derived_changed fr(X, D *)::<definition>
-# and the same pair is pinned as equal, the limit, by the digest rules pair
-# rules/wp158/friend-two-classes-rev; add bad/ (pre with mf(long) renamed
-# and nothing else) when that pair starts to differ.
+# redeclaration). Since WP-191 (Kiln WP-3686), Kiln instantiates the friend's
+# definition in this order too, so the wrong edit (`bad/`) is caught on the
+# friend's definition unit just like `bad-2/`.
 # The good trees edit the call's name, a dependent name: the friend's
 # pattern (B's friend declaration) differs until WP-154 maps it, and
 # nothing else does.
 good: verified
 xfail good: WP-154: the friend's pattern in B spells the edited dependent name .mg, so B::friend fr(X, D *) differs until a holder is compared with its edited dependent names mapped
+bad: mismatch derived_changed fr(X, D *)::<definition>
 # pre-2: A<X> first: Kiln instantiates the definition and the wrong edit
 # is caught on the friend's definition unit.
 good-2: verified

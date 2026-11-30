@@ -1,0 +1,2 @@
+# pending
+# needs: kiln (kiln_sema/src/decl.rs:5561 vs :5620: Kiln chains a qualified non-dependent non-template friend function inside a class template directly to N::g while leaving the unqualified spelling unchained as a separate pattern entity S::friend N::g(int), which Slip's WP-032/WP-103/WP-110 entity model keeps as its own unit)

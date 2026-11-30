@@ -1,2 +1,0 @@
-# pending
-# needs: slip (WP-126 follow-up: a friend function template requalified inside a class template; the friend's units differ, the unqualified form with no row and the qualified with one)

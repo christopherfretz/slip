@@ -148,6 +148,7 @@ fn sample_shard() -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 
@@ -181,6 +182,7 @@ fn failed_shard() -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 
@@ -495,6 +497,7 @@ fn small_shard() -> Shard {
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 

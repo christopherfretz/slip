@@ -104,6 +104,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "value",
         Ledger("a deduced declaration's type as written (Kiln WP-3640); T4 for its concept-ids"),
     ),
+    (
+        "ColdDeclData.decl_qualifier",
+        "value",
+        Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
+    ),
     // The fields of declarations' and expressions' payloads and side
     // records (Kiln's schema descriptors).
     ("kiln_ast::decl::BaseSpec", "ty", Read("bases_of")),
@@ -111,6 +116,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "kiln_ast::decl::ColdDeclData",
         "conversion_spec_target",
         Computed("a conversion's target, substituted"),
+    ),
+    (
+        "kiln_ast::decl::ColdDeclData",
+        "decl_qualifier",
+        Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
     ),
     (
         "kiln_ast::decl::ColdDeclData",
@@ -143,6 +153,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     ("kiln_ast::templates::TemplateInfo", "params", Read("head")),
     ("kiln_ast::templates::TemplateParmInfo", "params", Read("head")),
     ("kiln_ast::templates::TemplateTables", "args_as_written", Read("signature")),
+    (
+        "kiln_ast::templates::TemplateTables",
+        "explicit_inst_qualifiers",
+        Ledger("explicit instantiation qualifiers in source order (Kiln WP-3721); WP-126"),
+    ),
     ("kiln_ast::templates::TemplateTables", "expr_nns", Read("holders")),
     ("kiln_ast::templates::TemplateTables", "expr_targs", Read("holders")),
     ("kiln_ast::templates::TemplateTables", "partial_map", Computed("an index of partials")),

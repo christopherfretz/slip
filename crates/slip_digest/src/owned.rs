@@ -29,8 +29,10 @@
 //! on it; the set is accounting only (`rule_use.rs`, R6.4), so the
 //! decisions read two states as before.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
+use slip_kiln::inclusions::InclusionOutcome;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
@@ -118,6 +120,16 @@ impl<'a> ReadOnly<'a> {
     /// Whether `file` is read-only (its class is [`Class::ReadOnly`]).
     pub fn read_only(&self, file: FileId) -> bool {
         self.class(file) == Class::ReadOnly
+    }
+
+    /// Every file is read-only ([`Self::EVERY_FILE`]).
+    pub(crate) fn is_every_file(&self) -> bool {
+        matches!(self.0, Inner::Every)
+    }
+
+    /// No file is read-only ([`Self::NO_FILE`]).
+    pub(crate) fn is_no_file(&self) -> bool {
+        matches!(self.0, Inner::NoFile)
     }
 }
 
@@ -272,6 +284,37 @@ impl Sets {
     }
 }
 
+/// Computed state of the translation unit's inclusion table (`spec/verify.md`
+/// §2.1, WP-180).
+#[derive(Default)]
+enum SkippedInclusions {
+    /// Not yet read from `Walk::inclusions`.
+    #[default]
+    Unread,
+    /// Read:
+    /// - `tainted`: files tainted read-only in this translation unit (by a
+    ///   skipped or body-not-read read-only inclusion or its transitive
+    ///   closure), mapped to the first read-only file that cut the chain
+    ///   (for WP-118 hints and WP-150 `Fixed.through`).
+    /// - `skipped_rebuilt`: non-tainted files that would have been tainted
+    ///   had a rebuilt includer (directly or transitively) been read-only,
+    ///   mapped to the union of those rebuilt entries (WP-180 S1 `relied`).
+    Ready { tainted: HashMap<FileId, Option<FileId>>, skipped_rebuilt: HashMap<FileId, SetId> },
+    /// Fail closed (Decision 5): absent/incomplete record or unmatched target;
+    /// every file answers read-only (never owned by default) and `<order>` is
+    /// tainted.
+    Unmatched,
+}
+
+/// Whether an inclusion directive site lies on a read-only chain (with the
+/// first read-only cutter file) or a clear chain (with the set of `rebuilt`
+/// entries covering the includer and its chain).
+#[derive(Clone, Copy)]
+enum SiteChain {
+    ReadOnly(Option<FileId>),
+    Clear(SetId),
+}
+
 /// The walk's ownership state: entities by ownership, and the keys of
 /// namespaces seen from a member of the other ownership (rule 2).
 #[derive(Default)]
@@ -281,8 +324,22 @@ pub(crate) struct OwnedState {
     /// Files by class, as `ReadOnly` answered.
     files: HashMap<FileId, Class>,
     /// Inclusions, by the location of the `#include` that entered them:
-    /// their include chain (WP-118: read-only, or clear with its set).
-    inclusions: HashMap<Loc, Chain>,
+    /// their include chain (WP-118: read-only, or clear with its set) and
+    /// the first read-only cutter file on a read-only chain.
+    inclusions: HashMap<Loc, (Chain, Option<FileId>)>,
+    /// Read-only inclusion closure from `Walk::inclusions` (WP-180).
+    skipped: SkippedInclusions,
+    /// When `<order>` is tainted with `SKIPPED_GROUP_IN_TAINTED` (WP-180 W1),
+    /// the `(subject_path, line, column)` of the skipped group's opener.
+    pub(crate) skipped_group_opener: Option<(Vec<u8>, u64, u64)>,
+    /// The skipped-group `<order>` causes (`SKIPPED_GROUP_IN_TAINTED`,
+    /// `SKIPPED_GROUP_READS_OWNED_MACRO`) and their opener, pending until
+    /// the walk knows whether a rule matched a key of the translation unit
+    /// (`spec/digest.md` §3.4, WP-180 fix round 3; `Walk::apply_pending_taints`).
+    pub(crate) pending: Vec<Cause>,
+    pending_opener: Option<(Vec<u8>, u64, u64)>,
+    /// The pending causes were applied.
+    pub(crate) pending_applied: bool,
     /// The sets of `rebuilt` entries of the chains (WP-118).
     pub(crate) sets: Sets,
     /// The read-only files that cut a chain (WP-118 R1.3 rule 3): the
@@ -315,6 +372,30 @@ pub(crate) struct OwnedState {
     /// (WP-146 ruling 2, F5).
     pub keyed: HashMap<DeclId, (bool, slip_model::keys::Key)>,
 }
+
+/// A skipped inclusion in a read-only chain named a file that could not be
+/// matched to an entered file (`spec/verify.md` §2.1, WP-180 Decision 5).
+const UNMATCHED_SKIPPED: Cause = Cause::Unaccounted("owned/unmatched-skipped-inclusion");
+
+/// Kiln's inclusion table was truncated or ran out of location space
+/// (`RecordFlags::TRUNCATED` / `LOC_SPACE_EXHAUSTED`, WP-180 Decision 5).
+const INCOMPLETE_INCLUSIONS: Cause = Cause::Unaccounted("owned/incomplete-inclusions");
+
+/// A walk under rules with per-file ownership was given no inclusion table
+/// (`Input::inclusions` is `None`, WP-180 fail closed).
+const NO_INCLUSIONS: Cause = Cause::Unaccounted("owned/no-inclusions");
+
+/// Interim fail-closed guard (WP-180 fix round 1, W1): a tainted file's
+/// entered instance contains a skipped conditional group whose hidden
+/// directives Kiln's preprocessing record does not yet record.
+const SKIPPED_GROUP_IN_TAINTED: Cause =
+    Cause::Unsupported("ownership/skipped-group-in-tainted-file");
+
+/// Interim fail-closed guard (WP-180 fix round 2, WA1–WA3): a skipped
+/// conditional group in a read-only file or in an instance on a read-only
+/// include chain read a macro definition located in a non-read-only file.
+const SKIPPED_GROUP_READS_OWNED_MACRO: Cause =
+    Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
 
 /// A probe key could not be formed without a more specific cause.
 const PROBE_ABORT: Cause = Cause::Unaccounted("existing/probe");
@@ -972,29 +1053,624 @@ impl Walk<'_> {
         }
     }
 
+    /// Reads the translation unit's inclusion table once (`spec/verify.md`
+    /// §2.1, WP-180) and computes the transitive closure of files that have
+    /// a read-only inclusion in this translation unit.
+    ///
+    /// - Under `ReadOnly::EVERY_FILE` every file is already read-only;
+    ///   nothing can become more read-only and empty-table equivalence holds.
+    /// - Under `ReadOnly::NO_FILE` no file is read-only anywhere; skipped
+    ///   inclusions in owned chains change nothing (Decision 3).
+    /// - Rebuilt files are not read-only by path and pass nothing on
+    ///   (Decision 4, WP-118), unless themselves entered through a read-only
+    ///   chain or tainted by the closure.
+    /// - Where the record is absent or incomplete under per-file ownership,
+    ///   or a read-only inclusion's target cannot be matched to an entered
+    ///   file (Decision 5), every file answers read-only (never owned by
+    ///   default) and `<order>` is tainted indeterminate.
+    pub(crate) fn init_inclusions(&mut self) {
+        if !matches!(self.owned_state.skipped, SkippedInclusions::Unread) {
+            return;
+        }
+        if self.read_only.is_every_file() || self.read_only.is_no_file() {
+            self.owned_state.skipped = SkippedInclusions::Ready {
+                tainted: HashMap::new(),
+                skipped_rebuilt: HashMap::new(),
+            };
+            return;
+        }
+        let Some(inc) = self.inclusions else {
+            self.owned_state.skipped = SkippedInclusions::Unmatched;
+            self.taints.push((None, NO_INCLUSIONS));
+            return;
+        };
+        if inc.incomplete {
+            self.owned_state.skipped = SkippedInclusions::Unmatched;
+            self.taints.push((None, INCOMPLETE_INCLUSIONS));
+            return;
+        }
+        if inc.rows.is_empty()
+            && inc.main_skipped_conds.is_empty()
+            && inc.imported_skipped_conds.is_empty()
+        {
+            self.owned_state.skipped = SkippedInclusions::Ready {
+                tainted: HashMap::new(),
+                skipped_rebuilt: HashMap::new(),
+            };
+            return;
+        }
+
+        let mut entered: HashSet<FileId> = HashSet::new();
+        let mut entered_count: HashMap<FileId, usize> = HashMap::new();
+        if let Some(main) = inc.main_file {
+            entered.insert(main);
+            *entered_count.entry(main).or_default() += 1;
+        }
+        for row in &inc.rows {
+            if matches!(row.outcome, InclusionOutcome::Entered { .. })
+                && let Some(f) = row.file
+            {
+                entered.insert(f);
+                *entered_count.entry(f).or_default() += 1;
+            }
+        }
+
+        let body_not_read = Self::entered_body_not_read(inc, &entered_count);
+        let mut row_sites: Vec<SiteChain> = Vec::with_capacity(inc.rows.len());
+        let mut edges: HashMap<FileId, Vec<usize>> = HashMap::new();
+        let mut tainted: HashMap<FileId, Option<FileId>> = HashMap::new();
+        let mut queue: VecDeque<(FileId, Option<FileId>)> = VecDeque::new();
+        let mut rebuilt_seeds: Vec<(FileId, SetId)> = Vec::new();
+        let mut unmatched = false;
+
+        for (idx, row) in inc.rows.iter().enumerate() {
+            if row.outcome == InclusionOutcome::Other {
+                row_sites.push(SiteChain::Clear(SetId::EMPTY));
+                continue;
+            }
+            let (includer, site) = self.inclusion_site(inc, row);
+            row_sites.push(site);
+            if let Some(from) = includer {
+                edges.entry(from).or_default().push(idx);
+            }
+            // MF2: an `Entered` row produced by a header-unit `import` seeds
+            // just like `Imported`, because its locations do not chain back
+            // to the import site.
+            let is_seed = row.outcome.is_skipped() || row.is_header_import || body_not_read[idx];
+            match site {
+                SiteChain::ReadOnly(site_cutter) if is_seed => match row.file {
+                    Some(target) if entered.contains(&target) => {
+                        if self.file_class(target) != Class::ReadOnly
+                            && let Entry::Vacant(e) = tainted.entry(target)
+                        {
+                            e.insert(site_cutter);
+                            queue.push_back((target, site_cutter));
+                        }
+                    }
+                    _ => unmatched = true,
+                },
+                SiteChain::Clear(rebuilt_set)
+                    if is_seed
+                        && rebuilt_set != SetId::EMPTY
+                        && let Some(target) = row.file
+                        && entered.contains(&target)
+                        && self.file_class(target) != Class::ReadOnly =>
+                {
+                    rebuilt_seeds.push((target, rebuilt_set));
+                }
+                SiteChain::ReadOnly(_) | SiteChain::Clear(_) => {}
+            }
+        }
+
+        if !self.close_tainted(inc, &entered, &edges, &mut tainted, &mut queue) || unmatched {
+            self.owned_state.skipped = SkippedInclusions::Unmatched;
+            self.taints.push((None, UNMATCHED_SKIPPED));
+            return;
+        }
+
+        let skipped_rebuilt =
+            self.propagate_skipped_rebuilt(inc, &entered, &edges, &tainted, rebuilt_seeds);
+        self.check_tainted_skipped_groups(inc, &tainted);
+        self.check_read_only_skipped_groups(inc, &row_sites, &tainted);
+        self.owned_state.skipped = SkippedInclusions::Ready { tainted, skipped_rebuilt };
+    }
+
+    /// Decision 2: transitive closure over every inclusion (entered or
+    /// skipped) written inside a tainted file. Returns `false` if any
+    /// transitive edge targets no file or an unentered file (Decision 5).
+    fn close_tainted(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        entered: &HashSet<FileId>,
+        edges: &HashMap<FileId, Vec<usize>>,
+        tainted: &mut HashMap<FileId, Option<FileId>>,
+        queue: &mut VecDeque<(FileId, Option<FileId>)>,
+    ) -> bool {
+        let mut all_matched = true;
+        while let Some((from, cutter)) = queue.pop_front() {
+            let Some(out) = edges.get(&from) else { continue };
+            for &idx in out {
+                match inc.rows[idx].file {
+                    Some(target) if entered.contains(&target) => {
+                        if self.file_class(target) != Class::ReadOnly
+                            && let Entry::Vacant(e) = tainted.entry(target)
+                        {
+                            e.insert(cutter);
+                            queue.push_back((target, cutter));
+                        }
+                    }
+                    _ => all_matched = false,
+                }
+            }
+        }
+        all_matched
+    }
+
+    /// WP-180 M1 / fix round 2 MF1: marks each `Entered` row whose body was
+    /// not read — an instance of a file entered more than once whose skipped
+    /// conditional read a macro defined in an earlier entered instance of the
+    /// same file (`skipped_by_own_macro`).
+    fn entered_body_not_read(
+        inc: &slip_kiln::inclusions::Inclusions,
+        entered_count: &HashMap<FileId, usize>,
+    ) -> Vec<bool> {
+        inc.rows
+            .iter()
+            .map(|row| {
+                matches!(row.outcome, InclusionOutcome::Entered { .. })
+                    && row.skipped_by_own_macro
+                    && row.file.is_some_and(|f| entered_count.get(&f).copied().unwrap_or(0) >= 2)
+            })
+            .collect()
+    }
+
+    /// WP-180 S1: propagates `rebuilt` entries for skipped/body-not-read rows
+    /// whose rebuilt includer (or rebuilt ancestor) is why they did not seed.
+    fn propagate_skipped_rebuilt(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        entered: &HashSet<FileId>,
+        edges: &HashMap<FileId, Vec<usize>>,
+        tainted: &HashMap<FileId, Option<FileId>>,
+        rebuilt_seeds: Vec<(FileId, SetId)>,
+    ) -> HashMap<FileId, SetId> {
+        let mut skipped_rebuilt: HashMap<FileId, SetId> = HashMap::new();
+        let mut rqueue: VecDeque<FileId> = VecDeque::new();
+        for (target, rset) in rebuilt_seeds {
+            if tainted.contains_key(&target) {
+                continue;
+            }
+            let prev = skipped_rebuilt.get(&target).copied().unwrap_or(SetId::EMPTY);
+            let next = self.owned_state.sets.union(prev, rset);
+            if next != prev {
+                skipped_rebuilt.insert(target, next);
+                rqueue.push_back(target);
+            }
+        }
+        while let Some(from) = rqueue.pop_front() {
+            let from_set = skipped_rebuilt[&from];
+            let Some(out) = edges.get(&from) else { continue };
+            for &idx in out {
+                let Some(target) = inc.rows[idx].file else { continue };
+                if !entered.contains(&target) || tainted.contains_key(&target) {
+                    continue;
+                }
+                let prev = skipped_rebuilt.get(&target).copied().unwrap_or(SetId::EMPTY);
+                let next = self.owned_state.sets.union(prev, from_set);
+                if next != prev {
+                    skipped_rebuilt.insert(target, next);
+                    rqueue.push_back(target);
+                }
+            }
+        }
+        skipped_rebuilt
+    }
+
+    /// WP-180 W1 (interim, fail closed; fix round 2 `n9` + MF2): if any
+    /// tainted file's instance (excluding only `skipped_by_own_macro`
+    /// instances) — or an imported-unit skipped conditional on a read-only
+    /// chain or in a tainted file — has a skipped conditional group, marks
+    /// `<order>` indeterminate with the opener's `file:line`.
+    fn check_tainted_skipped_groups(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) {
+        let mut opener: Option<Loc> = None;
+        if !tainted.is_empty() {
+            if inc.main_file.is_some_and(|m| tainted.contains_key(&m)) {
+                opener = inc.main_skipped_conds.first().map(|c| c.hash);
+            }
+            if opener.is_none() {
+                for row in &inc.rows {
+                    if matches!(
+                        row.outcome,
+                        InclusionOutcome::Entered { .. } | InclusionOutcome::Imported
+                    ) && !row.skipped_by_own_macro
+                        && row.file.is_some_and(|f| tainted.contains_key(&f))
+                        && let Some(c) = row.skipped_conds.first()
+                    {
+                        opener = Some(c.hash);
+                        break;
+                    }
+                }
+            }
+        }
+        if opener.is_none() {
+            for ic in &inc.imported_skipped_conds {
+                let in_tainted = ic.file.is_some_and(|f| tainted.contains_key(&f));
+                let ro_imported_non_ro = self.import_site_is_ro(ic.import_at, tainted)
+                    && ic.file.is_none_or(|f| self.file_class(f) != Class::ReadOnly);
+                if in_tainted || ro_imported_non_ro {
+                    opener = Some(ic.hash);
+                    break;
+                }
+            }
+        }
+        if let Some(loc) = opener {
+            self.owned_state.pending.push(SKIPPED_GROUP_IN_TAINTED);
+            self.record_skipped_group_opener(loc);
+        }
+    }
+
+    /// WP-180 fix rounds 2 and 3 (WA1, WA2, WA3, WA-C1, WA-C2): in every
+    /// instance whose site is on a read-only chain, and in every instance of
+    /// a read-only file, a skipped group whose condition — or an earlier
+    /// branch of the same conditional — read an owned or influenced macro
+    /// definition, or tested an undefined name an owned `#undef` /
+    /// `pop_macro` cleared ([`crate::macro_walk`]), makes `<order>`
+    /// indeterminate with `ownership/skipped-group-reads-owned-macro`.
+    fn check_read_only_skipped_groups(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) {
+        let mut walk: Option<Vec<u8>> = None;
+        let mut opener: Option<Loc> = None;
+        if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
+            for cond in &inc.main_skipped_conds {
+                if self.skipped_hit(
+                    &mut walk,
+                    inc,
+                    row_sites,
+                    tainted,
+                    cond.cond,
+                    &cond.read_def_files,
+                    None,
+                ) {
+                    opener = Some(cond.hash);
+                    break;
+                }
+            }
+        }
+        if opener.is_none() {
+            'rows: for (idx, row) in inc.rows.iter().enumerate() {
+                if row.skipped_conds.is_empty() {
+                    continue;
+                }
+                let on_ro_chain = matches!(row_sites[idx], SiteChain::ReadOnly(_));
+                let is_ro_file = row.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
+                if !on_ro_chain && !is_ro_file {
+                    continue;
+                }
+                let row_tainted = row.file.is_some_and(|f| tainted.contains_key(&f));
+                for cond in &row.skipped_conds {
+                    // A non-MI own-macro guard skip (`reads_earlier_self`)
+                    // already seeded its file into `tainted`, so reading its
+                    // own file's macro is not a foreign-macro skip — but any
+                    // OTHER non-read-only file's macro (or owned `#undef` of a
+                    // non-owned macro) in the same condition still triggers.
+                    let exempt_self =
+                        if cond.reads_earlier_self && row_tainted { row.file } else { None };
+                    if self.skipped_hit(
+                        &mut walk,
+                        inc,
+                        row_sites,
+                        tainted,
+                        cond.cond,
+                        &cond.read_def_files,
+                        exempt_self,
+                    ) {
+                        opener = Some(cond.hash);
+                        break 'rows;
+                    }
+                }
+            }
+        }
+        if opener.is_none() {
+            for ic in &inc.imported_skipped_conds {
+                let is_ro_file = ic.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
+                let on_ro_chain = self.import_site_is_ro(ic.import_at, tainted);
+                if (is_ro_file || on_ro_chain)
+                    && self.skipped_hit(
+                        &mut walk,
+                        inc,
+                        row_sites,
+                        tainted,
+                        ic.cond,
+                        &ic.read_def_files,
+                        None,
+                    )
+                {
+                    opener = Some(ic.hash);
+                    break;
+                }
+            }
+        }
+        if let Some(loc) = opener {
+            self.owned_state.pending.push(SKIPPED_GROUP_READS_OWNED_MACRO);
+            self.record_skipped_group_opener(loc);
+        }
+    }
+
+    /// Whether skipped conditional `cond` (on a read-only chain or in a
+    /// read-only file) read an owned or influenced macro: a definition its
+    /// own condition read lies in a non-read-only file other than
+    /// `exempt_self`, or the TU-order walk ([`crate::macro_walk`], run once
+    /// on the first question) says it or an earlier branch read an owned
+    /// or influenced definition or a cleared name. A stream that could
+    /// not be ordered answers yes (fail closed).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the walk's inputs, computed once in init_inclusions"
+    )]
+    fn skipped_hit(
+        &mut self,
+        walk: &mut Option<Vec<u8>>,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+        cond: u32,
+        read_def_files: &[FileId],
+        exempt_self: Option<FileId>,
+    ) -> bool {
+        if read_def_files
+            .iter()
+            .any(|&df| self.file_class(df) != Class::ReadOnly && exempt_self != Some(df))
+        {
+            return true;
+        }
+        if cond == slip_kiln::inclusions::NO_COND {
+            return false;
+        }
+        if inc.stream.unordered {
+            return true;
+        }
+        let res = match walk {
+            Some(r) => r,
+            None => walk.insert(self.run_macro_walk(inc, row_sites, tainted)),
+        };
+        let bits = res.get(cond as usize).copied().unwrap_or(0);
+        if bits & crate::macro_walk::EVALUATED == 0 {
+            return false;
+        }
+        let want = if exempt_self.is_some() {
+            crate::macro_walk::HIT_EXEMPT
+        } else {
+            crate::macro_walk::HIT
+        };
+        bits & want != 0
+    }
+
+    /// Runs [`crate::macro_walk::run`] over the translation unit's stream.
+    fn run_macro_walk(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> Vec<u8> {
+        let row_ro: Vec<bool> = inc
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                matches!(row_sites.get(i), Some(SiteChain::ReadOnly(_)))
+                    || row.file.is_some_and(|f| {
+                        tainted.contains_key(&f) || self.file_class(f) == Class::ReadOnly
+                    })
+            })
+            .collect();
+        let main_ro = inc
+            .main_file
+            .is_some_and(|m| tainted.contains_key(&m) || self.file_class(m) == Class::ReadOnly);
+        let mut file_nonro = |f: FileId| self.file_class(f) != Class::ReadOnly;
+        let mut classes =
+            crate::macro_walk::Classes { file_nonro: &mut file_nonro, row_ro: &row_ro, main_ro };
+        crate::macro_walk::run(&inc.stream, &mut classes)
+    }
+
+    /// Whether an import site `import_at` lies on a read-only chain or in a
+    /// skip-tainted file.
+    fn import_site_is_ro(
+        &mut self,
+        import_at: Loc,
+        tainted: &HashMap<FileId, Option<FileId>>,
+    ) -> bool {
+        if matches!(self.site_chain_of_loc(import_at), SiteChain::ReadOnly(_)) {
+            return true;
+        }
+        import_at.is_valid()
+            && self
+                .buffer_of(self.sm.expansion_loc(import_at))
+                .is_some_and(|f| tainted.contains_key(&f))
+    }
+
+    fn record_skipped_group_opener(&mut self, loc: Loc) {
+        if self.owned_state.pending_opener.is_none()
+            && let Some(p) = self.sm.line_col(loc)
+        {
+            self.owned_state.pending_opener =
+                Some(((self.subject_path)(p.file), u64::from(p.line), u64::from(p.col)));
+        }
+    }
+
+    /// Applies the pending skipped-group causes to `<order>` and keeps
+    /// their opener, as they were applied when found before the deferral
+    /// (`units::apply_taints` reads `Walk::taints`). Once.
+    pub(crate) fn apply_pending_taints(&mut self) {
+        if self.owned_state.pending_applied {
+            return;
+        }
+        self.owned_state.pending_applied = true;
+        for &c in &self.owned_state.pending {
+            self.taints.push((None, c));
+        }
+        if self.owned_state.skipped_group_opener.is_none() {
+            self.owned_state.skipped_group_opener = self.owned_state.pending_opener.clone();
+        }
+    }
+
+    /// What makes the owned lists (`owned_lists::lists`, WP-172) incomplete
+    /// on the ownership side (WP-180 fix round 4, M2 of WP-172 stage 2's
+    /// review): every inclusion taint of the walk (`owned/no-inclusions`,
+    /// `owned/incomplete-inclusions`, `owned/unmatched-skipped-inclusion`),
+    /// whenever it was pushed, and [`NO_INCLUSIONS`] for an `Unmatched`
+    /// state without one (every file answers read-only there, so the lists
+    /// would be short with no cause); and every pending skipped-group cause
+    /// (the lists are formed under the empty table, where no rule matches,
+    /// so they are never applied).
+    pub(crate) fn list_causes(&self) -> Vec<Cause> {
+        let inclusion = [NO_INCLUSIONS, INCOMPLETE_INCLUSIONS, UNMATCHED_SKIPPED];
+        let mut out: Vec<Cause> =
+            self.taints.iter().map(|&(_, c)| c).filter(|c| inclusion.contains(c)).collect();
+        if matches!(self.owned_state.skipped, SkippedInclusions::Unmatched) && out.is_empty() {
+            out.push(NO_INCLUSIONS);
+        }
+        out.extend(self.owned_state.pending.iter().copied());
+        out
+    }
+
+    /// The pending skipped-group causes and their opener when the walk did
+    /// not apply them (no rule matched a key of the translation unit):
+    /// [`crate::Output::ownership_pending`] (WP-180 fix round 4, MF-D1).
+    pub(crate) fn dropped_pending(&self) -> Option<crate::OwnershipPending> {
+        if self.owned_state.pending_applied || self.owned_state.pending.is_empty() {
+            return None;
+        }
+        let mut causes: Vec<Cause> = Vec::new();
+        for &c in &self.owned_state.pending {
+            if !causes.contains(&c) {
+                causes.push(c);
+            }
+        }
+        Some(crate::OwnershipPending { causes, opener: self.owned_state.pending_opener.clone() })
+    }
+
+    /// The includer file of `row` and whether its directive site is on a
+    /// read-only chain (with the first read-only cutter file) or a clear chain
+    /// (with the `rebuilt` entries of the includer and its chain).
+    fn inclusion_site(
+        &mut self,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row: &slip_kiln::inclusions::InclusionRow,
+    ) -> (Option<FileId>, SiteChain) {
+        let raw_loc = self.sm.expansion_loc(row.hash);
+        let (includer, site_loc) = match self.buffer_of(raw_loc) {
+            Some(f) => (Some(f), raw_loc),
+            None => match row.parent.and_then(|p| inc.rows.get(p as usize)) {
+                Some(pr) => {
+                    let base = match pr.outcome {
+                        InclusionOutcome::Entered { base } => base,
+                        _ => raw_loc,
+                    };
+                    (pr.file, base)
+                }
+                None => (None, raw_loc),
+            },
+        };
+        let chain = self.site_chain_of_file(includer, site_loc);
+        (includer, chain)
+    }
+
+    fn site_chain_of_loc(&mut self, loc: Loc) -> SiteChain {
+        if !loc.is_valid() {
+            return SiteChain::Clear(SetId::EMPTY);
+        }
+        let exp = self.sm.expansion_loc(loc);
+        let file = self.buffer_of(exp);
+        self.site_chain_of_file(file, exp)
+    }
+
+    fn site_chain_of_file(&mut self, file: Option<FileId>, site_loc: Loc) -> SiteChain {
+        match file {
+            Some(f) => match self.file_class(f) {
+                Class::ReadOnly => SiteChain::ReadOnly(Some(f)),
+                Class::Rebuilt(i) => match self.include_chain_info(self.sm.include_loc(site_loc)) {
+                    (Chain::ReadOnly, cutter) => SiteChain::ReadOnly(cutter),
+                    (Chain::Clear(set), _) => SiteChain::Clear(self.owned_state.sets.with(set, i)),
+                },
+                Class::Owned => match self.include_chain_info(self.sm.include_loc(site_loc)) {
+                    (Chain::ReadOnly, cutter) => SiteChain::ReadOnly(cutter),
+                    (Chain::Clear(set), _) => SiteChain::Clear(set),
+                },
+            },
+            None => SiteChain::Clear(SetId::EMPTY),
+        }
+    }
+
+    /// The first read-only cutter file for `file` if `file` is tainted by a
+    /// skipped read-only inclusion (WP-180 S2), else `None`.
+    pub(crate) fn skipped_cutter(&mut self, file: FileId) -> Option<FileId> {
+        if matches!(self.owned_state.skipped, SkippedInclusions::Unread) {
+            self.init_inclusions();
+        }
+        match &self.owned_state.skipped {
+            SkippedInclusions::Ready { tainted, .. } => tainted.get(&file).copied().flatten(),
+            SkippedInclusions::Unread | SkippedInclusions::Unmatched => None,
+        }
+    }
+
     /// For a file location: `None` if it is in no file (invalid, scratch
     /// space, a buffer whose name begins with `<`); else read-only if its
-    /// file is read-only or it was entered through an include chain that
-    /// passes through a read-only file, and clear otherwise, with the set
-    /// of the `rebuilt` entries of its chain and of its own file, and its
-    /// own file when that is rebuilt (WP-118 R3.1). Kiln has one buffer
-    /// per file but one location range per inclusion
-    /// (`SourceManager::add_inclusion`, `include_loc`), so this is decided
-    /// per inclusion.
+    /// file is read-only, has a skipped read-only inclusion in this
+    /// translation unit (or its transitive closure, WP-180), or was entered
+    /// through an include chain that passes through a read-only file, and
+    /// clear otherwise, with the set of the `rebuilt` entries of its chain,
+    /// of its own file, and of any rebuilt-includer skipped chain that kept
+    /// it owned (WP-118 R3.1, WP-180 S1), and its own file when that is
+    /// rebuilt.
     pub(crate) fn read_only_at(&mut self, loc: Loc) -> Option<At> {
         let file = self.buffer_of(loc)?;
         let class = self.file_class(file);
         if class == Class::ReadOnly {
             return Some(At::ReadOnly);
         }
-        match self.include_chain(self.sm.include_loc(loc)) {
-            Chain::ReadOnly => Some(At::ReadOnly),
-            Chain::Clear(set) => Some(match class {
-                Class::Rebuilt(i) => {
-                    At::Clear { set: self.owned_state.sets.with(set, i), own: Some(file) }
+        if matches!(self.owned_state.skipped, SkippedInclusions::Unread) {
+            self.init_inclusions();
+        }
+        let mut skipped_rebuilt_set = SetId::EMPTY;
+        match &self.owned_state.skipped {
+            SkippedInclusions::Unmatched => return Some(At::ReadOnly),
+            SkippedInclusions::Ready { tainted, skipped_rebuilt } => {
+                if let Some(&cutter) = tainted.get(&file) {
+                    if let Some(c) = cutter {
+                        self.owned_state.cutters.insert(c);
+                    }
+                    return Some(At::ReadOnly);
                 }
-                Class::Owned | Class::ReadOnly => At::Clear { set, own: None },
-            }),
+                if let Some(&rset) = skipped_rebuilt.get(&file) {
+                    skipped_rebuilt_set = rset;
+                }
+            }
+            SkippedInclusions::Unread => {}
+        }
+        match self.include_chain_info(self.sm.include_loc(loc)) {
+            (Chain::ReadOnly, cutter) => {
+                if let Some(c) = cutter {
+                    self.owned_state.cutters.insert(c);
+                }
+                Some(At::ReadOnly)
+            }
+            (Chain::Clear(set), _) => {
+                let set = self.owned_state.sets.union(set, skipped_rebuilt_set);
+                Some(match class {
+                    Class::Rebuilt(i) => {
+                        At::Clear { set: self.owned_state.sets.with(set, i), own: Some(file) }
+                    }
+                    Class::Owned | Class::ReadOnly => At::Clear { set, own: None },
+                })
+            }
         }
     }
 
@@ -1030,17 +1706,16 @@ impl Walk<'_> {
     /// `inc` (WP-118 R3.1): read-only if a file on it (the file holding
     /// `inc`, or one further up) is read-only by its own path, else clear
     /// with the set of the `rebuilt` entries covering a file on it. An
-    /// includer that is no file (the command line) decides nothing. The
-    /// first read-only file met is recorded as a cutter (R1.3). Memoised
-    /// per inclusion: each element of the path walked gets the union of
-    /// the entries from itself upwards, or read-only for all when the walk
-    /// ended read-only.
-    fn include_chain(&mut self, inc: Loc) -> Chain {
+    /// includer that is no file (the command line) decides nothing. Returns
+    /// the chain and the first read-only cutter file met (R1.3), without
+    /// mutating `cutters` directly so `init_inclusions` can query chains
+    /// without recording unused cutters. Memoised per inclusion.
+    fn include_chain_info(&mut self, inc: Loc) -> (Chain, Option<FileId>) {
         // Each `#include` location walked, with the entry of its file
         // when that is rebuilt.
         let mut path: Vec<(Loc, Option<u32>)> = Vec::new();
         let mut at = inc;
-        let mut end = Chain::Clear(SetId::EMPTY);
+        let mut end = (Chain::Clear(SetId::EMPTY), None);
         while at.is_valid() {
             if let Some(&c) = self.owned_state.inclusions.get(&at) {
                 end = c;
@@ -1050,8 +1725,7 @@ impl Walk<'_> {
             match class {
                 Some((f, Class::ReadOnly)) => {
                     path.push((at, None));
-                    self.owned_state.cutters.insert(f);
-                    end = Chain::ReadOnly;
+                    end = (Chain::ReadOnly, Some(f));
                     break;
                 }
                 Some((_, Class::Rebuilt(i))) => path.push((at, Some(i))),
@@ -1060,24 +1734,24 @@ impl Walk<'_> {
             // A chain longer than any the preprocessor allows is taken as
             // passing through a read-only file.
             if path.len() > INCLUDE_CHAIN_LIMIT {
-                end = Chain::ReadOnly;
+                end = (Chain::ReadOnly, None);
                 break;
             }
             at = self.sm.include_loc(at);
         }
-        let Chain::Clear(mut set) = end else {
+        let (Chain::Clear(mut set), _) = end else {
             for (p, _) in path {
-                self.owned_state.inclusions.insert(p, Chain::ReadOnly);
+                self.owned_state.inclusions.insert(p, end);
             }
-            return Chain::ReadOnly;
+            return end;
         };
         for &(p, entry) in path.iter().rev() {
             if let Some(i) = entry {
                 set = self.owned_state.sets.with(set, i);
             }
-            self.owned_state.inclusions.insert(p, Chain::Clear(set));
+            self.owned_state.inclusions.insert(p, (Chain::Clear(set), None));
         }
-        Chain::Clear(set)
+        (Chain::Clear(set), None)
     }
 }
 

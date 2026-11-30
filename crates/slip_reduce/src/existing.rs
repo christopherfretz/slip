@@ -14,7 +14,7 @@ use slip_model::declared::ExistingLocal;
 use slip_model::digests::SCHEME;
 use slip_model::hash::Hasher;
 use slip_model::keys::{Key, KeyKind, Name, Parent, RuleTable};
-use slip_model::owned_lists::OwnedList;
+use slip_model::owned_lists::{OwnedList, Space};
 
 /// Tag for deduplicating `(key, file)` entries counted under a `whole` space.
 const LOCAL_COUNT_TAG: &str = "slip.existing.local_count.v1";
@@ -50,9 +50,18 @@ pub struct Amend<'a> {
     /// Local entities from `existing` lines.
     pub given_local: &'a [ExistingLocal],
     /// Namespaces from `members` lines (never listed whole; their members are).
+    /// An explicit `members` line on a produced space (a space whose own key
+    /// a rule produces, or one beneath it) overrides `produced`: the space's
+    /// own members are enumerated and the override is reported
+    /// ([`ReviewLine::Members`]; WP-172 Stage 2 follow-ups round 2, S2).
     pub members: &'a [Digest],
     /// Entities or namespaces from `unlisted` lines (`enumerate` does not list them).
     pub unlisted: &'a [Digest],
+    /// The enclosing namespace of each non-namespace `unlisted` entity: never
+    /// listed whole (W5), so that only the named entity is omitted. Unlike
+    /// [`Amend::members`] it never overrides `produced`, and one under a
+    /// hand-written whole `given` space is refused (F3).
+    pub unlisted_parents: &'a [Digest],
     /// W6: when true, no namespace is listed whole automatically (a namespace
     /// explicitly listed in `given` stays whole).
     pub members_only: bool,
@@ -80,8 +89,13 @@ pub enum ReviewLine {
     Local { key: Digest, name: String, file: Vec<u8>, line: u64, column: u64 },
     /// `unlisted <key, 16 hex> <name>` for each amendment that changed the answer.
     Unlisted { key: Digest, name: String },
-    /// `given <key, 16 hex> <name>` for an `existing` entry held by no list.
+    /// `given <key, 16 hex> <name>` for an entry an `existing` line adds that
+    /// the enumeration did not list itself (whether or not a list holds it).
     Given { key: Digest, name: String, file: Option<Vec<u8>> },
+    /// `members <key, 16 hex> <name> <entries>` for each explicit `members`
+    /// line that overrode a produced space; `entries` counts the entries it
+    /// gave from that space itself (WP-172 Stage 2 follow-ups round 2, S2).
+    Members { key: Digest, name: String, entries: u64 },
 }
 
 impl ReviewLine {
@@ -93,7 +107,8 @@ impl ReviewLine {
             | ReviewLine::Entity { name, .. }
             | ReviewLine::Local { name, .. }
             | ReviewLine::Unlisted { name, .. }
-            | ReviewLine::Given { name, .. } => name,
+            | ReviewLine::Given { name, .. }
+            | ReviewLine::Members { name, .. } => name,
         }
     }
 
@@ -104,7 +119,8 @@ impl ReviewLine {
             | ReviewLine::Entity { key, .. }
             | ReviewLine::Local { key, .. }
             | ReviewLine::Unlisted { key, .. }
-            | ReviewLine::Given { key, .. } => *key,
+            | ReviewLine::Given { key, .. }
+            | ReviewLine::Members { key, .. } => *key,
         }
     }
 
@@ -115,6 +131,7 @@ impl ReviewLine {
             ReviewLine::Local { .. } => 2,
             ReviewLine::Given { .. } => 3,
             ReviewLine::Unlisted { .. } => 4,
+            ReviewLine::Members { .. } => 5,
         }
     }
 
@@ -125,6 +142,7 @@ impl ReviewLine {
             ReviewLine::Given { file: Some(f), .. } => (f.as_slice(), 0, 0),
             ReviewLine::Whole { .. }
             | ReviewLine::Unlisted { .. }
+            | ReviewLine::Members { .. }
             | ReviewLine::Given { file: None, .. } => (&[], 0, 0),
         }
     }
@@ -423,6 +441,10 @@ impl Spaces {
             amend.given_local.iter().map(|g| (g.key, g.file.clone())).collect();
         let members_set: HashSet<Digest> = amend.members.iter().copied().collect();
         let unlisted_set: HashSet<Digest> = amend.unlisted.iter().copied().collect();
+        let unlisted_parent_set: HashSet<Digest> = amend.unlisted_parents.iter().copied().collect();
+        // W5: a space named by `members`, or holding an `unlisted` entity.
+        let not_whole_set: HashSet<Digest> =
+            members_set.union(&unlisted_parent_set).copied().collect();
 
         // Bottom-up pass over `order` for W4 (`under(n)`) and descendant
         // `members`/`unlisted` spaces (a parent namespace must not become
@@ -438,7 +460,7 @@ impl Spaces {
                 for c in ch {
                     w4_hit |= subtree_w4_hit[c];
                     desc_amend |= descendant_amended[c]
-                        || members_set.contains(c)
+                        || not_whole_set.contains(c)
                         || unlisted_set.contains(c);
                 }
             }
@@ -449,35 +471,97 @@ impl Spaces {
         // Compute states parents-first (`order`).
         let mut states: HashMap<Digest, State> = HashMap::with_capacity(spaces_count);
         let mut in_unlisted_scope: HashMap<Digest, bool> = HashMap::with_capacity(spaces_count);
+        let mut in_produced_scope: HashMap<Digest, bool> = HashMap::with_capacity(spaces_count);
         let mut whole_ancestor: HashMap<Digest, Digest> = HashMap::new();
         let mut whole_descendant_spaces: HashMap<Digest, u64> = HashMap::new();
         let mut unlisted_root: HashMap<Digest, Digest> = HashMap::new();
         let mut unlisted_space_would_be_whole: HashSet<Digest> = HashSet::new();
+        let mut produced_members: HashSet<Digest> = HashSet::new();
 
         for &sid in &order {
             let info = &self.spaces[&sid];
-            let (parent_state, parent_unlisted_scope, parent_whole, parent_unlisted_root) =
-                match info.key.parent {
-                    Parent::Root => (None, false, None, None),
-                    Parent::Unit(pid) => (
-                        Some(states[&pid]),
-                        in_unlisted_scope[&pid],
-                        whole_ancestor.get(&pid).copied(),
-                        unlisted_root.get(&pid).copied(),
-                    ),
-                    _ => unreachable!(),
-                };
+            let (
+                parent_state,
+                parent_unlisted_scope,
+                parent_produced_scope,
+                parent_whole,
+                parent_unlisted_root,
+            ) = match info.key.parent {
+                Parent::Root => (None, false, false, None, None),
+                Parent::Unit(pid) => (
+                    Some(states[&pid]),
+                    in_unlisted_scope[&pid],
+                    in_produced_scope[&pid],
+                    whole_ancestor.get(&pid).copied(),
+                    unlisted_root.get(&pid).copied(),
+                ),
+                _ => unreachable!(),
+            };
             let scope_unlisted = parent_unlisted_scope || unlisted_set.contains(&sid);
-            in_unlisted_scope.insert(sid, scope_unlisted);
+            // A space whose own key a rule produces, and every descendant under
+            // it, is not listed — except a descendant that is itself a rule's
+            // target (`matched[&sid]` and not itself produced), as in an
+            // expanding move `relocate outer => outer :: inner` where `outer`
+            // is the source and `outer::inner` is the target.
+            let scope_produced = if produced.contains(&sid) {
+                true
+            } else if matched[&sid] {
+                false
+            } else {
+                parent_produced_scope
+            };
+            in_produced_scope.insert(sid, scope_produced);
 
             let parent_covered = matches!(parent_state, Some(State::Whole | State::Covered));
+
+            // WP-172 Stage 2 S1 (F4): refuse `unlisted` (or `members`) naming a
+            // hand-written whole `existing` space or any space beneath it.
+            if unlisted_set.contains(&sid) && (given_set.contains(&sid) || parent_covered) {
+                let whole_name =
+                    parent_whole.map_or_else(|| names[&sid].as_str(), |w| names[&w].as_str());
+                return Err(Error {
+                    list: info.list_id,
+                    space: Some(sid),
+                    message: format!(
+                        "space `{}` is `unlisted` under hand-written whole `existing` space `{whole_name}`",
+                        names[&sid]
+                    ),
+                });
+            }
+            if members_set.contains(&sid) && (given_set.contains(&sid) || parent_covered) {
+                let whole_name =
+                    parent_whole.map_or_else(|| names[&sid].as_str(), |w| names[&w].as_str());
+                return Err(Error {
+                    list: info.list_id,
+                    space: Some(sid),
+                    message: format!(
+                        "space `{}` is marked `members` under hand-written whole `existing` space `{whole_name}`",
+                        names[&sid]
+                    ),
+                });
+            }
+            // F3: an `unlisted` entity of this space, which is (or is beneath)
+            // a hand-written whole `existing` space.
+            if unlisted_parent_set.contains(&sid) && (given_set.contains(&sid) || parent_covered) {
+                let whole_name =
+                    parent_whole.map_or_else(|| names[&sid].as_str(), |w| names[&w].as_str());
+                return Err(Error {
+                    list: info.list_id,
+                    space: Some(sid),
+                    message: format!(
+                        "an `unlisted` entity of space `{}` is under hand-written whole `existing` space `{whole_name}`",
+                        names[&sid]
+                    ),
+                });
+            }
 
             let w1_to_w6 = |check_w5_w6: bool| -> bool {
                 let w1 = info.key.name != Name::Anonymous && info.opened;
                 let w2 = !matched[&sid];
                 let w3 = !self.spaces.contains_key(&m_id[&sid]);
                 let w4 = !subtree_w4_hit[&sid];
-                let w5 = !check_w5_w6 || (!members_set.contains(&sid) && !descendant_amended[&sid]);
+                let w5 =
+                    !check_w5_w6 || (!not_whole_set.contains(&sid) && !descendant_amended[&sid]);
                 let w6 = !check_w5_w6 || !amend.members_only;
                 w1 && w2 && w3 && w4 && w5 && w6
             };
@@ -488,6 +572,13 @@ impl Spaces {
                 // Item 7: "a namespace an `existing` line lists whole is `whole`
                 // before the states are computed."
                 State::Whole
+            } else if scope_produced && !members_set.contains(&sid) {
+                // WP-172 Stage 2 S2: a space whose own key a rule produces, and
+                // everything under it, is not listed — unless an explicit
+                // `members` line names this space (round 2, S2): that line
+                // overrides `produced` for this space alone (its descendants
+                // stay produced), and the override is reported.
+                State::Produced
             } else if !moved[&sid] {
                 State::Plain
             } else if scope_unlisted {
@@ -497,6 +588,14 @@ impl Spaces {
             } else {
                 State::Members
             };
+
+            // A hand-written `given` whole space resets any inherited `unlisted`
+            // scope from an ancestor so its own children are `Covered` by it
+            // (unless a child itself is directly named `unlisted`, caught above).
+            in_unlisted_scope.insert(sid, state != State::Whole && scope_unlisted);
+            if scope_produced && members_set.contains(&sid) {
+                produced_members.insert(sid);
+            }
 
             states.insert(sid, state);
             match state {
@@ -522,7 +621,7 @@ impl Spaces {
                     };
                     unlisted_root.insert(sid, root_u);
                 }
-                State::Plain | State::Members => {}
+                State::Plain | State::Produced | State::Members => {}
             }
         }
 
@@ -543,6 +642,7 @@ impl Spaces {
             unlisted_root,
             unlisted_space_would_be_whole,
             produced,
+            produced_members,
             given: given_set,
             given_sorted,
             given_local: given_local_set,
@@ -556,6 +656,7 @@ impl Spaces {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     Plain,
+    Produced,
     Unlisted,
     Covered,
     Whole,
@@ -574,6 +675,8 @@ pub struct Decided {
     unlisted_root: HashMap<Digest, Digest>,
     unlisted_space_would_be_whole: HashSet<Digest>,
     produced: HashSet<Digest>,
+    /// Produced spaces an explicit `members` line overrode (round 2, S2).
+    produced_members: HashSet<Digest>,
     given: HashSet<Digest>,
     given_sorted: Vec<Digest>,
     given_local: HashSet<(Digest, Vec<u8>)>,
@@ -615,6 +718,9 @@ pub struct Selected {
     unlisted_spaces_hit: HashSet<Digest>,
     /// Unlisted non-space entities dropped from `Members` spaces, with least name.
     unlisted_entities: HashMap<Digest, String>,
+    /// Distinct entries (wide keys and `(key, file)` hashes) listed from each
+    /// produced space an explicit `members` line overrode (review counts).
+    produced_members_hit: HashMap<Digest, HashSet<Digest>>,
 }
 
 impl Selected {
@@ -651,6 +757,9 @@ impl Selected {
         self.covered_given.extend(other.covered_given);
         self.covered_given_local.extend(other.covered_given_local);
         self.unlisted_spaces_hit.extend(other.unlisted_spaces_hit);
+        for (sid, set) in other.produced_members_hit {
+            self.produced_members_hit.entry(sid).or_default().extend(set);
+        }
         for (k, name) in other.unlisted_entities {
             match self.unlisted_entities.get_mut(&k) {
                 Some(cur) if name < *cur => *cur = name,
@@ -682,7 +791,7 @@ impl Decided {
                 continue;
             };
             match state {
-                State::Plain => {}
+                State::Plain | State::Produced => {}
                 State::Whole | State::Covered => {
                     let w = self.whole_ancestor[&sid];
                     if !sp.wide.is_empty() {
@@ -715,60 +824,71 @@ impl Decided {
                         out.unlisted_spaces_hit.insert(u);
                     }
                 }
-                State::Members => {
-                    for e in &sp.wide {
-                        if self.produced.contains(&e.key) {
-                            continue;
-                        }
-                        if self.unlisted.contains(&e.key) {
-                            match out.unlisted_entities.get_mut(&e.key) {
-                                Some(cur) if e.name < *cur => cur.clone_from(&e.name),
-                                Some(_) => {}
-                                None => {
-                                    out.unlisted_entities.insert(e.key, e.name.clone());
-                                }
-                            }
-                            continue;
-                        }
-                        let place = WidePlace {
-                            file: list.file.clone(),
-                            line: e.line,
-                            column: e.column,
-                            name: e.name.clone(),
-                        };
-                        match out.wide.get_mut(&e.key) {
-                            Some(cur) if place < *cur => *cur = place,
-                            Some(_) => {}
-                            None => {
-                                out.wide.insert(e.key, place);
-                            }
-                        }
+                State::Members => self.select_members(sid, &list.file, sp, out),
+            }
+        }
+    }
+
+    fn select_members(&self, sid: Digest, file: &[u8], sp: &Space, out: &mut Selected) {
+        let overridden = self.produced_members.contains(&sid);
+        for e in &sp.wide {
+            if self.produced.contains(&e.key) {
+                continue;
+            }
+            if self.unlisted.contains(&e.key) {
+                match out.unlisted_entities.get_mut(&e.key) {
+                    Some(cur) if e.name < *cur => cur.clone_from(&e.name),
+                    Some(_) => {}
+                    None => {
+                        out.unlisted_entities.insert(e.key, e.name.clone());
                     }
-                    for e in &sp.local {
-                        if self.produced.contains(&e.key) {
-                            continue;
-                        }
-                        if self.unlisted.contains(&e.key) {
-                            match out.unlisted_entities.get_mut(&e.key) {
-                                Some(cur) if e.name < *cur => cur.clone_from(&e.name),
-                                Some(_) => {}
-                                None => {
-                                    out.unlisted_entities.insert(e.key, e.name.clone());
-                                }
-                            }
-                            continue;
-                        }
-                        let key = (e.key, list.file.clone());
-                        let place =
-                            LocalPlace { line: e.line, column: e.column, name: e.name.clone() };
-                        match out.local.get_mut(&key) {
-                            Some(cur) if place < *cur => *cur = place,
-                            Some(_) => {}
-                            None => {
-                                out.local.insert(key, place);
-                            }
-                        }
+                }
+                continue;
+            }
+            if overridden {
+                out.produced_members_hit.entry(sid).or_default().insert(e.key);
+            }
+            let place = WidePlace {
+                file: file.to_vec(),
+                line: e.line,
+                column: e.column,
+                name: e.name.clone(),
+            };
+            match out.wide.get_mut(&e.key) {
+                Some(cur) if place < *cur => *cur = place,
+                Some(_) => {}
+                None => {
+                    out.wide.insert(e.key, place);
+                }
+            }
+        }
+        for e in &sp.local {
+            if self.produced.contains(&e.key) {
+                continue;
+            }
+            if self.unlisted.contains(&e.key) {
+                match out.unlisted_entities.get_mut(&e.key) {
+                    Some(cur) if e.name < *cur => cur.clone_from(&e.name),
+                    Some(_) => {}
+                    None => {
+                        out.unlisted_entities.insert(e.key, e.name.clone());
                     }
+                }
+                continue;
+            }
+            if overridden {
+                out.produced_members_hit
+                    .entry(sid)
+                    .or_default()
+                    .insert(local_entry_hash(&e.key, file));
+            }
+            let key = (e.key, file.to_vec());
+            let place = LocalPlace { line: e.line, column: e.column, name: e.name.clone() };
+            match out.local.get_mut(&key) {
+                Some(cur) if place < *cur => *cur = place,
+                Some(_) => {}
+                None => {
+                    out.local.insert(key, place);
                 }
             }
         }
@@ -873,6 +993,14 @@ impl Decided {
             merged.unlisted_entities.into_iter().collect();
         for (key, name) in unlisted_entities {
             review.push(ReviewLine::Unlisted { key, name });
+        }
+
+        // 6. Produced spaces an explicit `members` line overrode (round 2, S2).
+        let mut overrides: Vec<Digest> = self.produced_members.iter().copied().collect();
+        overrides.sort_unstable();
+        for sid in overrides {
+            let entries = merged.produced_members_hit.get(&sid).map_or(0, HashSet::len) as u64;
+            review.push(ReviewLine::Members { key: sid, name: self.names[&sid].clone(), entries });
         }
 
         review.sort_by(ReviewLine::cmp_review);

@@ -33,7 +33,12 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                 |p| {
                     assert_eq!(p.errors, 0, "{}", p.diagnostics);
                     let path = |_| Vec::new();
-                    let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+                    let input = Input {
+                        ast: p.ast,
+                        sm: p.sm,
+                        subject_path: &path,
+                        inclusions: Some(p.inclusions()),
+                    };
                     let before = BACKREFS.with(std::cell::Cell::get);
                     let o = crate::digest(
                         &input,
@@ -45,6 +50,7 @@ fn digest_with(src: &str, std: &str, rules: RuleTable) -> (Output, u64) {
                             detail: Detail::All,
                             names: true,
                             rule_use: false,
+                            reach_net: false,
                             owned_lists: false,
                         },
                     );
@@ -207,7 +213,8 @@ fn with_walk<T>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> T) -> T {
     slip_kiln::snippet::parse_with_tables(&snippet, &slip_kiln::snippet::Extra::default(), |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let path = |_| Vec::new();
-        let input = Input { ast: p.ast, sm: p.sm, subject_path: &path };
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
         let rules = RuleTable::empty();
         let mut w = Walk::new(&input, &rules);
         f(&mut w)

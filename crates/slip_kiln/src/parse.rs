@@ -41,8 +41,9 @@ pub struct ParseOptions<'a> {
     pub pp_record: bool,
     /// Record Kiln's written-reference table (Kiln `spec/ast.md` §18) and
     /// its declaration-extent table (§19), which the closure reads through
-    /// [`crate::written`]. How the front end is asked is
-    /// [`written_words`]'s to say.
+    /// [`crate::written`]. Passed to Kiln via `FrontEndOptions::written_refs`
+    /// and `FrontEndOptions::decl_extents` (Kiln WP-3694); both stay `false`
+    /// unless `written` is set.
     pub written: bool,
     /// Record Kiln's lookup log (Kiln `FrontEndOptions::record_lookups`,
     /// Kiln `spec/pp.md` "Lookup log"), which the closure reads as
@@ -60,20 +61,6 @@ pub struct ParseOptions<'a> {
     /// digest from these bytes; [`Unit::overlaid`] says which buffers are
     /// the overlay's.
     pub overlay: &'a [(&'a [u8], Arc<[u8]>)],
-}
-
-/// The words `options` adds to the front end's command line, right after
-/// `-fsyntax-only` (so before any `--` of the command's own). They are
-/// words of the line the front end is given, never of the plan: the
-/// observer and its id do not change, and neither does the shard.
-///
-/// [`ParseOptions::written`] enables Kiln's written-reference table via
-/// `FrontEndOptions::written_refs` (Kiln WP-2320, `front_end.rs:81`) and
-/// its declaration-extent table via `-fkiln-decl-extents` (`args.rs:2182`,
-/// which records the table and prints nothing; `FrontEndOptions` has no
-/// `decl_extents` switch at Kiln `60fb5ab9d`).
-fn written_words(options: ParseOptions<'_>) -> &'static [&'static str] {
-    if options.written { &["-fkiln-decl-extents"] } else { &[] }
 }
 
 /// The token starts of the buffers a unit lexed ([`Unit::is_token_start`]).
@@ -314,6 +301,9 @@ pub struct Unit<'r> {
     sm: &'r SourceManager,
     oven: &'r Oven,
     pp_record: Option<&'r PpRecord>,
+    /// Extracted inclusion rows for units built without a live `PpRecord`
+    /// (`Unit::of_snippet`, WP-180).
+    inclusions: Option<&'r crate::inclusions::Inclusions>,
     lookups: Option<&'r Lookups>,
     /// The interner of the unit's identifiers and the lexer options of
     /// its preprocessor: what Kiln's lexer needs, read by
@@ -349,6 +339,7 @@ impl<'r> Unit<'r> {
             sm,
             oven,
             pp_record: None,
+            inclusions: None,
             lookups: None,
             interner,
             lex,
@@ -358,6 +349,15 @@ impl<'r> Unit<'r> {
             inputs: &[],
             errors,
         }
+    }
+
+    /// Attaches extracted inclusion rows to a snippet unit.
+    pub(crate) fn with_inclusions(
+        mut self,
+        inclusions: &'r crate::inclusions::Inclusions,
+    ) -> Unit<'r> {
+        self.inclusions = Some(inclusions);
+        self
     }
 
     /// The AST.
@@ -387,6 +387,13 @@ impl<'r> Unit<'r> {
     /// of the AST's interner ([`Ast::symbols`]).
     pub fn pp_record(&self) -> Option<&'r PpRecord> {
         self.pp_record
+    }
+
+    /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
+    /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
+    /// parse); `None` when the preprocessing record was not requested.
+    pub fn inclusions(&self) -> Option<&'r crate::inclusions::Inclusions> {
+        self.inclusions
     }
 
     /// What header search looked at ([`Lookups`]), when
@@ -569,6 +576,7 @@ fn new_shard(
         watched_rows: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 
@@ -637,9 +645,7 @@ fn parse_observer_hooked<R: Send>(
     };
     let work_dir_path = resolve_work_dir(&observer.command.directory)?;
 
-    let mut line = front_end_line(&rest);
-    let words = written_words(options);
-    line.splice(1..1, words.iter().map(|&w| w.to_owned()));
+    let line = front_end_line(&rest);
     let program = program(&argv0);
     // `fe_options` disables response-file expansion (`response_files = false`),
     // so the driver sees `line` verbatim without reading any `@file`.
@@ -660,11 +666,16 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
+        let inclusions = fe
+            .pp
+            .record()
+            .map(|rec| crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.main_file));
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
             oven: fe.oven,
             pp_record: fe.pp.record(),
+            inclusions: inclusions.as_ref(),
             lookups: lookups.as_ref(),
             interner: fe.interner,
             lex: *fe.pp.lex_options(),
@@ -759,6 +770,7 @@ fn fe_options(
     fe.response_files = false;
     fe.pp_record = options.pp_record;
     fe.written_refs = options.written;
+    fe.decl_extents = options.written;
     fe.record_lookups = options.lookups;
     fe.working_directory = Some(working_directory);
     fe.overlay = overlay;
@@ -886,24 +898,28 @@ fn collect_inputs(
         if respelled {
             respelled_paths.insert(real.clone());
         }
-        // A `__has_include` hit is a buffer; an `#embed` resource is not.
-        // Note: this cross-check against `found[..buffers_end]` is dead code
-        // at Kiln `60fb5ab9d` and becomes live only once Kiln reports every
-        // read (`kiln_driver/src/front_end.rs:506-510, :519, :525` drops
-        // `#embed` of a file the preprocessor entered and keeps only the first
-        // content of a path read twice). Kept as a defensive check for then.
+        // Kiln WP-3692 reports every `#embed` read in `fe.consulted` even when
+        // the preprocessor also entered the file, and emits a second entry if
+        // a path's content changed between reads. Cross-check against the
+        // entered buffer's bytes (`found[..buffers_end]`) so an `#include` +
+        // `#embed` race fails closed.
         if let Some((_, _, _, Some(buf))) = found[..buffers_end].iter().find(|(p, ..)| *p == real) {
             if let Some(bytes) = sm.original_bytes(*buf) {
                 verify_consulted_content(&real, &bytes, c.content)?;
             }
             continue;
         }
-        let (size, content) = match overlaid_bytes(overlay, overlaid_real, &real)? {
-            Some(bytes) => {
-                verify_consulted_content(&real, &bytes, c.content)?;
-                (bytes.len() as u64, content_digest(&bytes))
+        let (size, content) = if let Some(bytes) = &c.bytes {
+            verify_consulted_content(&real, bytes, c.content)?;
+            (bytes.len() as u64, content_digest(bytes))
+        } else {
+            match overlaid_bytes(overlay, overlaid_real, &real)? {
+                Some(bytes) => {
+                    verify_consulted_content(&real, &bytes, c.content)?;
+                    (bytes.len() as u64, content_digest(&bytes))
+                }
+                None => read_consulted(&real, c.content)?,
             }
-            None => read_consulted(&real, c.content)?,
         };
         found.push((real, size, content, None));
     }
@@ -1134,10 +1150,10 @@ mod tests {
         assert!(e.starts_with("cannot read "), "{e}");
     }
 
-    // WP-173 item 4 (Kiln WP-3640, image format 101 -> 102): a module
-    // declaration image written at the old pin's format version (101) is
-    // refused by Kiln's reader and never read, while one at the current
-    // format version (102) imports cleanly.
+    // WP-173 item 4 / WP-191 item 5 (Kiln WP-3721, image format 102 -> 106):
+    // a module declaration image written at the previous pin's format version
+    // (102) is refused by Kiln's reader and never read, while one at the
+    // current format version (106) imports cleanly.
     #[test]
     fn wp173_old_module_image_version_is_refused() {
         use std::io;
@@ -1178,7 +1194,7 @@ mod tests {
             .iter_mut()
             .find(|s| s.tag == kiln_pp::bmi::SECTION_IMAGE)
             .expect("precompiled module carries SECTION_IMAGE");
-        assert_eq!(&img.bytes[..4], &102u32.to_le_bytes(), "expected current image format 102");
+        assert_eq!(&img.bytes[..4], &106u32.to_le_bytes(), "expected current image format 106");
 
         let parse_with_pcm = |pcm_path: &std::path::Path| {
             let fmod = format!("-fmodule-file=m={}", pcm_path.display());
@@ -1187,13 +1203,13 @@ mod tests {
             super::parse_observer(&obs, Phase::Map, 3).expect("parse_observer")
         };
 
-        // Current format (102) imports cleanly.
+        // Current format (106) imports cleanly.
         let good = parse_with_pcm(&pcm);
         assert_eq!(good.outcome.status, Status::Ok, "{:?}", good.outcome);
         assert_eq!(good.outcome.errors, 0, "{:?}", good.outcome);
 
-        // Old pin's format (101) is refused as unsupported, never read.
-        img.bytes[..4].copy_from_slice(&101u32.to_le_bytes());
+        // Old pin's format (102) is refused as unsupported, never read.
+        img.bytes[..4].copy_from_slice(&102u32.to_le_bytes());
         std::fs::write(&old_pcm, kiln_pp::bmi::write(&capsule)).unwrap();
         let bad = parse_with_pcm(&old_pcm);
         assert_eq!(bad.outcome.status, Status::Diagnosed, "{:?}", bad.outcome);

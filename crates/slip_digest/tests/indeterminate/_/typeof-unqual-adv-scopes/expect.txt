@@ -1,0 +1,26 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate (anonymous namespace)
+indeterminate (anonymous namespace)::AnonBitInt
+indeterminate (anonymous namespace)::AnonBitInt::m
+indeterminate (anonymous namespace)::AnonBitInt::m::<operands>
+indeterminate (anonymous namespace)::AnonClean
+indeterminate (anonymous namespace)::AnonClean::p
+indeterminate (anonymous namespace)::anon_generic(int)
+indeterminate (anonymous namespace)::anon_generic(int)::<operands>
+indeterminate (anonymous namespace)::anon_stmt()
+indeterminate (anonymous namespace)::anon_stmt()::<operands>
+indeterminate <order>
+indeterminate template <class> decltype(_Generic(InlU<T>, int: 1, default: 2.)) v1::inl_gen(type-parameter-0-0)
+indeterminate template <class> int local_clean_host(type-parameter-0-0)
+indeterminate template <class> int local_host(type-parameter-0-0)
+indeterminate template <class> int local_host(type-parameter-0-0)::<operands>
+indeterminate v1
+indeterminate v1::InlAtomic
+indeterminate v1::InlAtomic::p
+indeterminate v1::InlClean
+indeterminate v1::InlClean::p
+indeterminate v1::InlU
+indeterminate v1::inl_as

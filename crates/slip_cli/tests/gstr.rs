@@ -506,6 +506,7 @@ void check() {
                 detail: Detail::All,
                 names: true,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let plain = digest(input, &opts);
@@ -1447,6 +1448,7 @@ void check() { ASSERT( acme::f() == 0); }
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let out = digest_relaxed(
@@ -1522,6 +1524,7 @@ void check() { ASSERT(lacme::f() == 0); }
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let out = digest_relaxed(
@@ -1642,6 +1645,7 @@ SPLIT(one, acme::g)
                 detail: Detail::All,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let out_f = digest_relaxed(
@@ -1908,6 +1912,7 @@ void corpus_probe() {
                 detail: Detail::All,
                 names: false,
                 rule_use: false,
+                reach_net: false,
                 owned_lists: false,
             };
             let out = digest_relaxed(
@@ -3000,6 +3005,7 @@ void check() {
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: false,
                 };
                 let out = digest_relaxed(

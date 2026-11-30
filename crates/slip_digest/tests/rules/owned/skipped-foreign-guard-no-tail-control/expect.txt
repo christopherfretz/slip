@@ -1,0 +1,12 @@
+# WP-180 fix round 2 (q12b control): without tail, Kiln MI detection
+# gives SkippedGuard -> fixed M acme::T, determinate.
+added acme
+added acme::T
+added acme::T::v
+added u(acme::T *)
+removed legacy
+removed legacy::T
+removed legacy::T::v
+removed u(legacy::T *)
+use 1 via 0 direct 0
+fixed M acme::T

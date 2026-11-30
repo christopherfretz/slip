@@ -1,0 +1,10 @@
+indeterminate <order>
+indeterminate S
+indeterminate S<__attribute__((address_space(1))) int>
+indeterminate S<__attribute__((address_space(1))) int>::<definition>
+indeterminate S<__attribute__((address_space(1))) int>::S()
+indeterminate S<__attribute__((address_space(1))) int>::S()::<exception_spec>
+indeterminate g
+indeterminate g1
+indeterminate s
+indeterminate s::<operands>

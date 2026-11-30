@@ -151,7 +151,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     let (out_with, out_without, out_every) =
         slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
             assert_eq!(p.errors, 0, "{}: parse errors:\n{}", dir.display(), p.diagnostics);
@@ -162,12 +162,12 @@ fn run_case(dir: &Path) -> Result<(), String> {
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-            let (ast, sm) = (p.ast, p.sm);
+            let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
             common::on_walk_stack(|| {
                 let path = |f: slip_kiln::kiln::source::FileId| {
                     paths.get(f.index()).cloned().unwrap_or_default()
                 };
-                let input = Input { ast, sm, subject_path: &path };
+                let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
                 let ro_files = ReadOnlyFiles::new(Some(&ownership), sm, &path);
                 let rules = RuleTable::empty();
                 let with = slip_digest::digest(
@@ -180,6 +180,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: true,
                     },
                 );
@@ -193,6 +194,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -206,6 +208,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         detail: Detail::All,
                         names: true,
                         rule_use: false,
+                        reach_net: false,
                         owned_lists: false,
                     },
                 );
@@ -357,6 +360,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     detail: Detail::All,
                     names: false,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: true,
                 },
             );
@@ -473,7 +477,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
         include: &[""],
         std: "c++20",
     };
-    let extra = slip_kiln::snippet::Extra { args: &[], target: None };
+    let extra = slip_kiln::snippet::Extra { args: &[], target: None, ..Default::default() };
     slip_kiln::snippet::parse_with(&snippet, &extra, |p| {
         assert_eq!(p.errors, 0, "parse errors:\n{}", p.diagnostics);
         let paths: Vec<Vec<u8>> =
@@ -482,12 +486,12 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let run =
                 |rules: &RuleTable, existing: &[Digest], rule_use: bool, owned_lists: bool| {
                     slip_digest::digest(
@@ -500,6 +504,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                             detail: Detail::All,
                             names: true,
                             rule_use,
+                            reach_net: false,
                             owned_lists,
                         },
                     )
@@ -657,12 +662,12 @@ fn wp172_instantiated_hidden_friend_variants() {
                     p.path(f).map(|s: &str| format!("{ROOT}/{s}").into_bytes()).unwrap_or_default()
                 })
                 .collect();
-        let (ast, sm) = (p.ast, p.sm);
+        let (ast, sm, inclusions) = (p.ast, p.sm, p.inclusions());
         common::on_walk_stack(|| {
             let path = |f: slip_kiln::kiln::source::FileId| {
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: Some(inclusions) };
             let out = slip_digest::digest(
                 &input,
                 &Options {
@@ -673,6 +678,7 @@ fn wp172_instantiated_hidden_friend_variants() {
                     detail: Detail::All,
                     names: true,
                     rule_use: false,
+                    reach_net: false,
                     owned_lists: true,
                 },
             );
