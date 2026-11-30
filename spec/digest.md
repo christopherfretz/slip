@@ -3302,8 +3302,9 @@ decl-specifier prefix, which Kiln records (`DeclExtent::specs_end`, the end
 of `DeclExtent::prefix()`; fix round 6). A tag the prefix defines (`struct
 L { ... } const a, b;`, `enum E { x } a, b;`) is spelled inside the prefix
 and is a child of its own, so it is skipped; round 5's rule (skip a
-`CXXRecord` or `Enum` declaration) gives the same declarator on every group
-test, and debug builds assert that they agree. Where no row of the group
+`CXXRecord` or `Enum` declaration) gave the same declarator on every group
+test and corpus fixture, and is not kept: the tree reads Kiln's record and
+does not re-derive it. Where no row of the group
 records `specs_end`, or its ends are in another file, every declarator is
 folded (fail-closed):
 `s(DeclStmt) = H("slip.tree.shallow.v3", uv(12) · s_own · s(first))`,

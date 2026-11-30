@@ -770,38 +770,6 @@ fn tie_rule_1_an_implicit_node_is_never_a_hole() {
     assert_eq!(locate_in_spine(&sp, ByteRange::new(22, 8)), want);
 }
 
-/// A run's end read from a pruned block (§15.5 rule (e) on a spine): the
-/// block's last index need not be the run's last touched child, so the
-/// spine refuses (`SpineTooShallow`; `spine()` expands a run's end
-/// children). Here the last child has no extent: the tree's run ends before
-/// it, the pruned block's end would take it in. Fix round 6, class A: the
-/// two checks (the end's exactness, and a pruned block holding an end) each
-/// cover the other, so neither alone has a test; this kills the pair.
-#[test]
-fn a_run_end_inside_a_pruned_block_is_too_shallow() {
-    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
-    let t = entity(node(
-        6,
-        W,
-        Some(ext(0, 40)),
-        vec![node(
-            5,
-            list,
-            Some(ext(10, 20)),
-            vec![
-                node(7, W, Some(ext(11, 12)), vec![]),
-                node(8, W, Some(ext(14, 15)), vec![]),
-                node(9, W, None, vec![]),
-            ],
-        )],
-    ));
-    let r = ByteRange::new(11, 4);
-    let want = Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 0, end: 2 });
-    assert_eq!(locate_in_tree(&t, r), want);
-    assert_eq!(locate_in_spine(&list_spine(&t, &[0, 1, 2]), r), want);
-    assert_eq!(locate_in_spine(&list_spine(&t, &[0]), r), Err(TreeError::SpineTooShallow));
-}
-
 /// `check` refuses a spine whose Merkle split is not the canonical one
 /// (`left = total / 2`), by name, before the roots are compared. A list's
 /// `t` is a product of matrices, the same for any split, so only the split

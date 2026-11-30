@@ -2505,26 +2505,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         GroupFirst::At(first_at) => GroupSpec::One(first_at),
                         GroupFirst::AllInPrefix | GroupFirst::Unrecorded => GroupSpec::All,
                     };
-                    // The rule it replaces (fix round 5), kept as a check in
-                    // debug builds where Kiln records the prefix: every group
-                    // test proves they agree. Without a record (an
-                    // instantiated group, whose declarations Kiln does not
-                    // link to their pattern) every declarator is folded,
-                    // where round 5 folded the first: fail-closed, and such
+                    // Without a record (an instantiated group, whose
+                    // declarations Kiln does not link to their pattern)
+                    // every declarator is folded: fail-closed, and such
                     // declarators have no extent, so they are never holes.
-                    if cfg!(debug_assertions) && recorded != GroupFirst::Unrecorded {
-                        let by_kind = ds.iter().position(|&decl| {
-                            !matches!(
-                                ast.decls.get(decl).kind(),
-                                DeclKind::CXXRecord | DeclKind::Enum
-                            )
-                        });
-                        assert_eq!(
-                            group_spec,
-                            by_kind.map_or(GroupSpec::All, GroupSpec::One),
-                            "DeclExtent::specs_end and the tag rule disagree on a group's first declarator"
-                        );
-                    }
+                    // The shape rule this replaced (skip a `CXXRecord` or
+                    // `Enum`, fix round 5) agreed with Kiln's record on every
+                    // group test and corpus fixture; it is not kept (Slip
+                    // does not re-derive what Kiln records).
                 }
                 for d in ds {
                     let first = ast.first(d);
