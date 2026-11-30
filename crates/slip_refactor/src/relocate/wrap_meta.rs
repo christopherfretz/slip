@@ -10,11 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
-use slip_kiln::kiln::source::{FileId, SourceManager, Span};
-use slip_kiln::ranges;
 use slip_model::migrate::{MigrateRule, NsInlineFactEntry, NsWrapMetaFact, OwnedMacroSite};
 use slip_model::transform::{FileClass, is_file_path};
 
+use super::blocks::{opening_start, owned_macro_body_token};
+use super::opening::{header_copyable, opening_writer, owned_macro_header};
 use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
 type InlineEntryKey = (bool, Vec<Vec<u8>>);
@@ -90,13 +90,7 @@ pub(super) fn collect(
                 && let Some(ext) = ast.decl_extents.get(d)
                 && let Some((open_file, open_offset)) = opening_start(sm, ext.full)
                 && file_cache.is_owned(open_file)
-                && is_owned_macro_opening(
-                    sm,
-                    ast.decls.get(d).loc(),
-                    ext.full,
-                    ext.body,
-                    file_cache,
-                )
+                && opening_writer(sm, ast.decls.get(d).loc(), ext, file_cache).is_owned_macro()
                 && let Some((def_file_id, def_lo, def_hi)) =
                     owned_macro_body_token(sm, ext.name, old_ident, file_cache)
                 && let Some(open_path) = file_cache.path(open_file).map(<[u8]>::to_vec)
@@ -104,11 +98,15 @@ pub(super) fn collect(
                 && is_file_path(&open_path)
                 && is_file_path(&def_path)
             {
+                // Ruling 4: whether a wrap could respell this header exactly.
+                let header_exact = owned_macro_header(sm, ast, ext, Some(d)).is_some()
+                    || header_copyable(sm, ext, open_file, open_offset);
                 by_file.entry(open_path).or_default().owned_macro_sites.insert(OwnedMacroSite {
                     def_file: def_path,
                     def_lo,
                     def_hi,
                     open_offset,
+                    header_exact,
                 });
             }
         }
@@ -135,52 +133,4 @@ pub(super) fn collect(
         }
     }
     out
-}
-
-fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
-    if !span.lo.is_valid() {
-        return None;
-    }
-    let lo_loc = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
-    let (f, lo) = sm.offset_of(lo_loc)?;
-    Some((f, u64::from(lo)))
-}
-
-fn is_owned_macro_opening(
-    sm: &SourceManager,
-    decl_loc: slip_kiln::kiln::source::Loc,
-    full: Span,
-    body: Span,
-    file_cache: &mut FileCache<'_>,
-) -> bool {
-    let mut macro_tokens = 0u32;
-    for l in [decl_loc, full.lo, body.lo, body.hi] {
-        if !l.is_macro() {
-            continue;
-        }
-        macro_tokens += 1;
-        let sp = sm.spelling_loc(l);
-        let owned = sp.is_valid() && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
-        if !owned {
-            return false;
-        }
-    }
-    macro_tokens > 0
-}
-
-fn owned_macro_body_token(
-    sm: &SourceManager,
-    name: Span,
-    old_ident: &[u8],
-    file_cache: &mut FileCache<'_>,
-) -> Option<(FileId, u64, u64)> {
-    let (def_file, lo, hi) = ranges::spelled_range(sm, name)?;
-    if !file_cache.is_owned(def_file) || !sm.load_report(def_file).is_clean() {
-        return None;
-    }
-    let bytes = sm.text(def_file).as_bytes().get(lo as usize..hi as usize)?;
-    if bytes != old_ident {
-        return None;
-    }
-    Some((def_file, u64::from(lo), u64::from(hi)))
 }

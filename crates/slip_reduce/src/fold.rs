@@ -20,7 +20,7 @@ use slip_model::migrate::{
     FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY,
     FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
     MigrateRule, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacroDef, ResidentsPart, StayEntry,
+    Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart, StayEntry,
     StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
     consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
     consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
@@ -610,6 +610,9 @@ fn fold_from_summary(
     let mut inline_meta: BTreeMap<Vec<Vec<u8>>, NsInlineBasisEntry> = BTreeMap::new();
     let mut owned_macro_blocks: BTreeMap<(Vec<u8>, u64), BTreeSet<RenamingMacroDef>> =
         BTreeMap::new();
+    // WP-194 FR1 (ruling 4): whether every site of an owned macro's root opening, in
+    // every observer, has a header a wrap can respell (`[inline] namespace name {`).
+    let mut macro_header_exact: BTreeMap<RenamingMacroDef, bool> = BTreeMap::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -838,14 +841,17 @@ fn fold_from_summary(
                         }
                     }
                     for site in fact.owned_macro_sites {
+                        let def = RenamingMacroDef {
+                            def_file: site.def_file,
+                            def_lo: site.def_lo,
+                            def_hi: site.def_hi,
+                        };
+                        *macro_header_exact.entry(def.clone()).or_insert(true) &=
+                            site.header_exact;
                         owned_macro_blocks
                             .entry((blob.file.clone(), site.open_offset))
                             .or_default()
-                            .insert(RenamingMacroDef {
-                                def_file: site.def_file,
-                                def_lo: site.def_lo,
-                                def_hi: site.def_hi,
-                            });
+                            .insert(def);
                     }
                 }
                 _ => {}
@@ -1133,6 +1139,9 @@ fn fold_from_summary(
     };
 
     let mut unkeyed_blocks: u64 = 0;
+    // WP-194 FR1 (ruling 4): the subtree movers of each root opening written by an owned
+    // macro, for the refusal of a macro whose header no wrap can respell (below).
+    let mut owned_root_movers: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>> = BTreeMap::new();
     for file in &touched_files {
         let mut block_decisions: Vec<BlockDecision> = Vec::new();
         if let Some(blocks) = blocks_by_file.get(file) {
@@ -1255,10 +1264,28 @@ fn fold_from_summary(
                 }
             }
 
-            // SF3: read pre-image file bytes ONLY if at least one block in this file is Mixed,
-            // and require those bytes to be present (never silently treat missing bytes as clean).
+            // WP-194 FR1 (ruling 2): an `AllStayers` opening whose root is written by an
+            // owned macro is wrapped whole when another expansion of that macro renames
+            // (`09` §9.3 row 1); its runs come from this fold over every observer, as a
+            // mixed block's do, never from one unit's parse.
+            let owned_root: Vec<bool> = (0..n).map(|i| ordered[root_of[i]].1.owned_macro).collect();
+            for i in 0..n {
+                if enclosing[i].is_none() && ordered[i].1.owned_macro {
+                    owned_root_movers
+                        .insert((file.clone(), ordered[i].0), subtree_movers[i].clone());
+                }
+            }
+            let any_owned_stayers = (0..n).any(|i| {
+                owned_root[i]
+                    && dispositions[i] == BlockDisposition::AllStayers
+                    && !direct_stayers[i].is_empty()
+            });
+
+            // SF3: read pre-image file bytes ONLY if at least one block in this file is Mixed
+            // (or, ruling 2, an owned-macro `AllStayers` block holds stayers), and require
+            // those bytes to be present (never silently treat missing bytes as clean).
             let any_mixed = dispositions.contains(&BlockDisposition::Mixed);
-            let file_bytes: Option<Vec<u8>> = if any_mixed {
+            let file_bytes: Option<Vec<u8>> = if any_mixed || any_owned_stayers {
                 let bytes = files
                     .read_file(file)
                     .map_err(|detail| FoldError::FileRead { file: file.clone(), detail })?
@@ -1523,7 +1550,11 @@ fn fold_from_summary(
                     })
                     .collect();
 
-                let runs = if disposition == BlockDisposition::Mixed && !block_refused[i] {
+                let wraps_whole = disposition == BlockDisposition::AllStayers && owned_root[i];
+                let runs = if (disposition == BlockDisposition::Mixed || wraps_whole)
+                    && !block_refused[i]
+                    && !direct_stayers[i].is_empty()
+                {
                     let refused_spans = &refused_spans_all[i];
                     let wrappable_stayers: Vec<&MemberUnit> = if refused_spans.is_empty() {
                         direct_stayers[i].clone()
@@ -1540,7 +1571,7 @@ fn fold_from_summary(
                         &acc.barriers,
                         &include_spans_all[i],
                         &nested_spans[i],
-                        file_bytes.as_deref().expect("loaded for mixed block"),
+                        file_bytes.as_deref().expect("loaded for a block with runs"),
                     )
                 } else {
                     Vec::new()
@@ -1582,12 +1613,27 @@ fn fold_from_summary(
 
         if !block_decisions.is_empty() || !extensions.is_empty() {
             let part = FileBasisPart { file: file.clone(), blocks: block_decisions, extensions };
-            let bytes = part.to_bytes();
-            let digest = content_digest(&bytes);
-            parts_bytes.insert(digest, bytes);
-            file_refs.push(BasisFilePartRef { file: file.clone(), part: digest });
             file_parts.insert(file.clone(), part);
         }
+    }
+
+    // WP-194 FR1 (ruling 4): an owned macro whose root header is not exactly
+    // `[inline] namespace name {` cannot be respelled by a wrap. When some expansion of
+    // it would need one (a mixed block, or a block of stayers while another expansion
+    // renames the macro), every expansion that would rename it is refused `macro_body`,
+    // pinning its subtree movers, so that once they are pinned the macro is not renamed
+    // and nothing is wrapped; an expansion with no mover is kept whole (`09` §5.3).
+    refuse_inexact_owned_macros(
+        &mut file_parts,
+        &owned_macro_blocks,
+        &macro_header_exact,
+        &owned_root_movers,
+    );
+    for (file, part) in &file_parts {
+        let bytes = part.to_bytes();
+        let digest = content_digest(&bytes);
+        parts_bytes.insert(digest, bytes);
+        file_refs.push(BasisFilePartRef { file: file.clone(), part: digest });
     }
 
     // Root-level basis extensions (SF4 + WP-194 kind 40).
@@ -1601,19 +1647,29 @@ fn fold_from_summary(
                     || (e.from_is_inline && e.from_first_readonly)
             })
             .collect();
-        let mut renaming_macros: BTreeSet<RenamingMacroDef> = BTreeSet::new();
-        for ((block_file, open_offset), defs) in owned_macro_blocks {
-            if let Some(fp) = file_parts.get(&block_file)
-                && let Some(bd) = fp.block(open_offset)
+        // Each renaming macro carries the subtree movers of its renaming expansions,
+        // over every observer: the pins of a refusal in an expansion of stayers that
+        // no wrap can serve (WP-194 fix round 1, ruling 3).
+        let mut renaming_macros: BTreeMap<RenamingMacroDef, BTreeSet<Digest>> = BTreeMap::new();
+        for (site, defs) in owned_macro_blocks {
+            let (block_file, open_offset) = &site;
+            if let Some(fp) = file_parts.get(block_file)
+                && let Some(bd) = fp.block(*open_offset)
                 && bd.disposition != BlockDisposition::AllStayers
-                && !bd.refusals.iter().any(|r| r.lo == open_offset)
+                && !bd.refusals.iter().any(|r| r.lo == *open_offset)
             {
-                renaming_macros.extend(defs);
+                let movers = owned_root_movers.get(&site);
+                for def in defs {
+                    renaming_macros.entry(def).or_default().extend(movers.into_iter().flatten());
+                }
             }
         }
         let meta_basis = NsWrapMetaBasis {
             inline_entries,
-            renaming_macros: renaming_macros.into_iter().collect(),
+            renaming_macros: renaming_macros
+                .into_iter()
+                .map(|(def, movers)| RenamingMacro { def, movers: movers.into_iter().collect() })
+                .collect(),
         };
         if !meta_basis.is_empty() {
             root_ext_map.insert(BASIS_EXT_NS_WRAP_META, meta_basis.to_bytes());
@@ -1969,6 +2025,90 @@ fn nesting_split_roots(
         }
     }
     flagged
+}
+
+/// Ruling 4 of WP-194 fix round 1 (see the call site).
+fn refuse_inexact_owned_macros(
+    file_parts: &mut BTreeMap<Vec<u8>, FileBasisPart>,
+    owned_macro_blocks: &BTreeMap<(Vec<u8>, u64), BTreeSet<RenamingMacroDef>>,
+    macro_header_exact: &BTreeMap<RenamingMacroDef, bool>,
+    owned_root_movers: &BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>>,
+) {
+    let mut blocks_of: BTreeMap<&RenamingMacroDef, Vec<&(Vec<u8>, u64)>> = BTreeMap::new();
+    for (site, defs) in owned_macro_blocks {
+        for def in defs {
+            if macro_header_exact.get(def) == Some(&false) {
+                blocks_of.entry(def).or_default().push(site);
+            }
+        }
+    }
+    let root_refused = |bd: &BlockDecision| bd.refusals.iter().any(|r| r.lo == bd.open_offset);
+    for sites in blocks_of.values() {
+        let mut mixed = false;
+        let mut stays = false;
+        let mut renames = false;
+        for (file, open) in sites {
+            let Some(bd) = file_parts.get(file).and_then(|fp| fp.block(*open)) else {
+                continue;
+            };
+            if root_refused(bd) {
+                continue;
+            }
+            match bd.disposition {
+                BlockDisposition::Mixed => mixed = true,
+                BlockDisposition::AllStayers => stays = true,
+                BlockDisposition::AllMovers => renames = true,
+            }
+        }
+        if !(mixed || (stays && renames)) {
+            continue;
+        }
+        for (file, open) in sites {
+            let Some(part) = file_parts.get_mut(file) else { continue };
+            let Some(root) = part.blocks.iter().position(|b| b.open_offset == *open) else {
+                continue;
+            };
+            let bd = &part.blocks[root];
+            if bd.disposition == BlockDisposition::AllStayers || root_refused(bd) {
+                continue;
+            }
+            let (body_lo, body_hi, close) = (bd.body_lo, bd.body_hi, bd.close_offset);
+            let pins = owned_root_movers.get(&(file.clone(), *open)).cloned().unwrap_or_default();
+            let inside = |b: &BlockDecision| {
+                b.open_offset == *open || (body_lo <= b.open_offset && b.close_offset <= body_hi)
+            };
+            if pins.is_empty() {
+                // `09` §5.3: a refusal pins something; with no mover the root is kept whole.
+                for b in part.blocks.iter_mut().filter(|b| inside(b)) {
+                    b.disposition = BlockDisposition::AllStayers;
+                    b.runs.clear();
+                }
+                continue;
+            }
+            for b in part.blocks.iter_mut().filter(|b| inside(b)) {
+                b.runs.clear();
+            }
+            let refusals = &mut part.blocks[root].refusals;
+            match refusals.binary_search_by(|r| {
+                (r.lo, r.hi, r.kind).cmp(&(*open, close, BlockRefusalKind::MacroBody))
+            }) {
+                Ok(i) => {
+                    let merged: BTreeSet<Digest> =
+                        refusals[i].pins.iter().copied().chain(pins).collect();
+                    refusals[i].pins = merged.into_iter().collect();
+                }
+                Err(i) => refusals.insert(
+                    i,
+                    BlockRefusal {
+                        lo: *open,
+                        hi: close,
+                        kind: BlockRefusalKind::MacroBody,
+                        pins: pins.into_iter().collect(),
+                    },
+                ),
+            }
+        }
+    }
 }
 
 /// Computes maximal adjacent stayer runs inside a `Mixed` namespace opening.

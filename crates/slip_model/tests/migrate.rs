@@ -809,6 +809,50 @@ fn basis_root_and_parts_round_trip_and_guards() {
         .count(0);
     assert_eq!(FileBasisPart::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
 
+    // WP-194 FR1 (ruling 2): an `AllStayers` block may carry runs (an owned-macro
+    // block wrapped whole, its runs from the fold); only `AllMovers` may not.
+    for (disp, ok) in [
+        (BlockDisposition::AllStayers, true),
+        (BlockDisposition::Mixed, true),
+        (BlockDisposition::AllMovers, false),
+    ] {
+        let part = FileBasisPart {
+            file: b"/src/a.h".to_vec(),
+            blocks: vec![BlockDecision {
+                open_offset: 0,
+                body_lo: 10,
+                body_hi: 50,
+                close_offset: 51,
+                disposition: disp,
+                runs: vec![StayerRun { lo: 12, hi: 20, keys: vec![d(1)] }],
+                refusals: Vec::new(),
+            }],
+            extensions: Vec::new(),
+        };
+        assert_eq!(part.validate().is_ok(), ok, "{disp:?}");
+        let mut e = Encoder::new();
+        e.uv(BASIS_PART_FORMAT)
+            .bytes(b"/src/a.h")
+            .count(1)
+            .uv(0)
+            .uv(10)
+            .uv(50)
+            .uv(51)
+            .uv(disp.code())
+            .count(1)
+            .uv(12)
+            .uv(20)
+            .count(1)
+            .digest(&d(1))
+            .count(0)
+            .count(0);
+        let got = FileBasisPart::from_bytes(e.as_bytes());
+        assert_eq!(got.is_ok(), ok, "{disp:?}: {got:?}");
+        if ok {
+            assert_eq!(got.unwrap(), part);
+        }
+    }
+
     let mut e = Encoder::new();
     e.uv(BASIS_PART_FORMAT).bytes(b"/src/a.h").count(0).count(0);
     assert_eq!(FileBasisPart::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
@@ -937,7 +981,7 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
 fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
     use slip_model::migrate::{
         BASIS_EXT_NS_WRAP_META, FACT_KIND_NS_WRAP_META, NsInlineBasisEntry, NsInlineFactEntry,
-        NsWrapMetaBasis, NsWrapMetaFact, OwnedMacroSite, RenamingMacroDef,
+        NsWrapMetaBasis, NsWrapMetaFact, OwnedMacroSite, RenamingMacro, RenamingMacroDef,
     };
 
     let fact = NsWrapMetaFact {
@@ -962,10 +1006,22 @@ fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
             def_lo: 20,
             def_hi: 26,
             open_offset: 18,
+            header_exact: false,
         }],
     };
     let bytes = fact.to_bytes();
     assert_eq!(NsWrapMetaFact::from_bytes(&bytes).unwrap(), fact);
+    // WP-194 FR1 (ruling 4): `header_exact` is one byte, the last of the site; only
+    // 0 and 1 decode, and the flag round-trips.
+    assert_eq!(*bytes.last().unwrap(), 0);
+    let mut exact = fact.clone();
+    exact.owned_macro_sites[0].header_exact = true;
+    let exact_bytes = exact.to_bytes();
+    assert_eq!(*exact_bytes.last().unwrap(), 1);
+    assert_eq!(NsWrapMetaFact::from_bytes(&exact_bytes).unwrap(), exact);
+    let mut bad_exact = exact_bytes.clone();
+    *bad_exact.last_mut().unwrap() = 2;
+    assert!(NsWrapMetaFact::from_bytes(&bad_exact).is_err());
 
     // FactBlob validates built-in kind 40 payloads on decode!
     let blob = FactBlob::new(b"/src/a.cpp".to_vec(), vec![fact.into_row()]);
@@ -990,10 +1046,9 @@ fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
             dest_has_inline: false,
             dest_has_non_inline: true,
         }],
-        renaming_macros: vec![RenamingMacroDef {
-            def_file: b"/src/ns.h".to_vec(),
-            def_lo: 20,
-            def_hi: 26,
+        renaming_macros: vec![RenamingMacro {
+            def: RenamingMacroDef { def_file: b"/src/ns.h".to_vec(), def_lo: 20, def_hi: 26 },
+            movers: vec![d(1), d(2)],
         }],
     };
     let basis_bytes = basis.to_bytes();
@@ -1003,5 +1058,17 @@ fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
     assert!(basis.inline_entry(&[b"v2".to_vec()]).is_none());
     assert!(basis.is_renaming_macro(b"/src/ns.h", 20, 26));
     assert!(!basis.is_renaming_macro(b"/src/ns.h", 20, 27));
+    // WP-194 FR1 (ruling 3): each renaming macro carries its renaming expansions'
+    // movers, strictly ascending; empty is allowed.
+    assert_eq!(basis.renaming_macro(b"/src/ns.h", 20, 26).unwrap().movers, vec![d(1), d(2)]);
+    let mut no_movers = basis.clone();
+    no_movers.renaming_macros[0].movers.clear();
+    assert_eq!(NsWrapMetaBasis::from_bytes(&no_movers.to_bytes()).unwrap(), no_movers);
+    let mut unsorted = basis.clone();
+    unsorted.renaming_macros[0].movers = vec![d(2), d(1)];
+    assert!(NsWrapMetaBasis::from_bytes(&unsorted.to_bytes()).is_err());
+    let mut dup = basis.clone();
+    dup.renaming_macros[0].movers = vec![d(1), d(1)];
+    assert!(NsWrapMetaBasis::from_bytes(&dup.to_bytes()).is_err());
     assert!(NsWrapMetaBasis::from_bytes(&[0, 0]).is_err());
 }

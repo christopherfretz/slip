@@ -2280,7 +2280,9 @@ pub struct BlockDecision {
     pub body_hi: u64,
     pub close_offset: u64,
     pub disposition: BlockDisposition,
-    /// Empty for `AllMovers` and `AllStayers`; maximal stayer runs for `Mixed`.
+    /// Maximal stayer runs: for `Mixed`, and (WP-194 fix round 1, ruling 2) for an
+    /// `AllStayers` opening whose root is written by an owned macro, which a renaming
+    /// expansion of that macro wraps whole (`09` §9.3 row 1). Empty for `AllMovers`.
     pub runs: Vec<StayerRun>,
     /// Block-level and member-level refusals (`include_split`, `macro_body`),
     /// strictly ascending by `(lo, hi, kind)`.
@@ -2333,8 +2335,8 @@ impl FileBasisPart {
             if i > 0 && self.blocks[i - 1].open_offset >= b.open_offset {
                 return Err("FileBasisPart blocks are not strictly ascending by open_offset");
             }
-            if b.disposition != BlockDisposition::Mixed && !b.runs.is_empty() {
-                return Err("non-Mixed BlockDecision carries runs");
+            if b.disposition == BlockDisposition::AllMovers && !b.runs.is_empty() {
+                return Err("AllMovers BlockDecision carries runs");
             }
             for (j, r) in b.runs.iter().enumerate() {
                 if !(b.body_lo <= r.lo && r.lo < r.hi && r.hi <= b.body_hi) {
@@ -2451,8 +2453,8 @@ impl FileBasisPart {
                 .ok_or_else(|| malformed(disp_at, "unlisted BlockDisposition value"))?;
             let runs_at = d.offset();
             let rn = d.count()?;
-            if disposition != BlockDisposition::Mixed && rn > 0 {
-                return Err(malformed(runs_at, "non-Mixed BlockDecision carries runs"));
+            if disposition == BlockDisposition::AllMovers && rn > 0 {
+                return Err(malformed(runs_at, "AllMovers BlockDecision carries runs"));
             }
             let mut runs: Vec<StayerRun> = Vec::with_capacity(rn.min(256));
             for j in 0..rn {
@@ -2836,6 +2838,10 @@ pub struct OwnedMacroSite {
     pub def_hi: u64,
     /// `open_offset` of the expanded root opening in this `FactBlob`'s file.
     pub open_offset: u64,
+    /// `true` iff the macro-written header is exactly `[inline] namespace name {`
+    /// (or its nested form) in this TU, so a wrap can respell it (WP-194 fix round 1,
+    /// ruling 4). Encoded as one byte, `0` or `1`, after `open_offset`.
+    pub header_exact: bool,
 }
 
 /// Raw per-file fact kind 40 (`FACT_KIND_NS_WRAP_META`): namespace inline metadata
@@ -2905,6 +2911,7 @@ impl NsWrapMetaFact {
         e.count(self.owned_macro_sites.len());
         for site in &self.owned_macro_sites {
             e.bytes(&site.def_file).uv(site.def_lo).uv(site.def_hi).uv(site.open_offset);
+            e.u8(u8::from(site.header_exact));
         }
         e.into_bytes()
     }
@@ -2976,7 +2983,13 @@ impl NsWrapMetaFact {
                 return Err(malformed(at, "OwnedMacroSite def range is empty"));
             }
             let open_offset = d.uv()?;
-            let site = OwnedMacroSite { def_file, def_lo, def_hi, open_offset };
+            let exact_at = d.offset();
+            let header_exact = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => return Err(malformed(exact_at, "OwnedMacroSite header_exact is not 0 or 1")),
+            };
+            let site = OwnedMacroSite { def_file, def_lo, def_hi, open_offset, header_exact };
             if let Some(prev) = owned_macro_sites.last()
                 && *prev >= site
             {
@@ -3031,13 +3044,26 @@ pub struct RenamingMacroDef {
     pub def_hi: u64,
 }
 
+/// A renaming owned macro definition and the movers that make it rename
+/// (WP-194 fix round 1, ruling 3).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RenamingMacro {
+    /// The definition's root name token.
+    pub def: RenamingMacroDef,
+    /// The subtree movers, over every observer, of each expansion of `def` that
+    /// renames (strictly ascending; may be empty). An expansion of stayers that
+    /// no wrap can serve refuses pinning these: once they stay, no expansion
+    /// renames the macro (`09` §5.3, "a refusal pins something").
+    pub movers: Vec<Digest>,
+}
+
 /// Root basis extension kind 40 (`BASIS_EXT_NS_WRAP_META`, WP-194 / M4-M1b).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NsWrapMetaBasis {
     /// Strictly ascending by `rel_path`.
     pub inline_entries: Vec<NsInlineBasisEntry>,
-    /// Strictly ascending by `(def_file, def_lo, def_hi)`.
-    pub renaming_macros: Vec<RenamingMacroDef>,
+    /// Strictly ascending by `def` (`(def_file, def_lo, def_hi)`).
+    pub renaming_macros: Vec<RenamingMacro>,
 }
 
 impl NsWrapMetaBasis {
@@ -3052,15 +3078,22 @@ impl NsWrapMetaBasis {
     /// Returns `true` iff the owned macro definition token `(def_file, def_lo, def_hi)`
     /// opens at least one block that wants rename across the observers (`09` §9.3 row 1).
     pub fn is_renaming_macro(&self, def_file: &[u8], def_lo: u64, def_hi: u64) -> bool {
+        self.renaming_macro(def_file, def_lo, def_hi).is_some()
+    }
+
+    /// The renaming owned macro whose definition token is `(def_file, def_lo, def_hi)`.
+    pub fn renaming_macro(&self, def_file: &[u8], def_lo: u64, def_hi: u64) -> Option<&RenamingMacro> {
         self.renaming_macros
             .binary_search_by(|m| {
-                m.def_file
+                m.def
+                    .def_file
                     .as_slice()
                     .cmp(def_file)
-                    .then(m.def_lo.cmp(&def_lo))
-                    .then(m.def_hi.cmp(&def_hi))
+                    .then(m.def.def_lo.cmp(&def_lo))
+                    .then(m.def.def_hi.cmp(&def_hi))
             })
-            .is_ok()
+            .ok()
+            .map(|i| &self.renaming_macros[i])
     }
 
     /// Whether both lists are empty (when empty, the extension row is omitted).
@@ -3084,7 +3117,10 @@ impl NsWrapMetaBasis {
         }
         e.count(self.renaming_macros.len());
         for m in &self.renaming_macros {
-            e.bytes(&m.def_file).uv(m.def_lo).uv(m.def_hi);
+            e.bytes(&m.def.def_file).uv(m.def.def_lo).uv(m.def.def_hi).count(m.movers.len());
+            for k in &m.movers {
+                e.digest(k);
+            }
         }
         e.into_bytes()
     }
@@ -3131,7 +3167,7 @@ impl NsWrapMetaBasis {
             });
         }
         let n_mac = d.count()?;
-        let mut renaming_macros = Vec::with_capacity(n_mac.min(64));
+        let mut renaming_macros: Vec<RenamingMacro> = Vec::with_capacity(n_mac.min(64));
         for _ in 0..n_mac {
             let at = d.offset();
             let def_file = d.bytes()?.to_vec();
@@ -3146,9 +3182,20 @@ impl NsWrapMetaBasis {
             if def_lo >= def_hi {
                 return Err(malformed(at, "RenamingMacroDef def range is empty"));
             }
-            let m = RenamingMacroDef { def_file, def_lo, def_hi };
+            let def = RenamingMacroDef { def_file, def_lo, def_hi };
+            let n_movers = d.count()?;
+            let mut movers: Vec<Digest> = Vec::with_capacity(n_movers.min(64));
+            for _ in 0..n_movers {
+                let k_at = d.offset();
+                let k = d.digest()?;
+                if movers.last().is_some_and(|p| *p >= k) {
+                    return Err(malformed(k_at, "RenamingMacro movers not strictly ascending"));
+                }
+                movers.push(k);
+            }
+            let m = RenamingMacro { def, movers };
             if let Some(prev) = renaming_macros.last()
-                && *prev >= m
+                && prev.def >= m.def
             {
                 return Err(malformed(
                     at,

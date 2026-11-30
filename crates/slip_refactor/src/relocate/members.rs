@@ -27,6 +27,7 @@ use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
     unit_key_why,
 };
+use super::opening::opening_writer;
 
 /// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
 type ViewKey = (u64, Vec<Vec<u8>>, bool);
@@ -263,21 +264,11 @@ pub(super) fn collect(
 
         let is_inline = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
         // N3 (FR9, `09` §9.3 row 1): the opening's macro-written tokens (its name, its
-        // braces) are all spelled in owned files, as an owned `#define BEGIN_NS namespace
-        // legacy {` writes them.
-        let mut macro_tokens = 0u32;
-        let mut owned_macro = true;
-        for l in [ast.decls.get(d).loc(), ext.full.lo, ext.body.lo, ext.body.hi] {
-            if !l.is_macro() {
-                continue;
-            }
-            macro_tokens += 1;
-            let sp = sm.spelling_loc(l);
-            let owned =
-                sp.is_valid() && sm.offset_of(sp).is_some_and(|(f, _)| file_cache.is_owned(f));
-            owned_macro &= owned;
-        }
-        let owned_macro = owned_macro && macro_tokens > 0;
+        // braces) come from an owned macro, as an owned `#define BEGIN_NS namespace
+        // legacy {` writes them. WP-194 FR1 (ruling 1): the one predicate every site
+        // shares, which follows each token's whole expansion chain.
+        let owned_macro =
+            opening_writer(sm, ast.decls.get(d).loc(), ext, file_cache).is_owned_macro();
         let open_loc =
             if ext.full.lo.is_macro() { sm.expansion_loc(ext.full.lo) } else { ext.full.lo };
         let incl = sm.entry_bounds(open_loc).map_or(open_loc, |(lo, _)| lo);

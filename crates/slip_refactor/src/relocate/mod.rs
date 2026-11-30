@@ -9,15 +9,18 @@ pub mod blocks;
 mod defined;
 mod existing;
 mod members;
+pub mod opening;
 mod ownership;
 mod primaries;
 pub mod wrap;
 mod wrap_meta;
 
 pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
+pub use opening::OpeningWriter;
 pub use wrap::{
-    ChainOpening, FileCondMap, WRAP_CLOSE_RANK, WRAP_REOPEN_RANK, WrapHalf, WrapPlan, WrapTarget,
-    build_header_copy_pieces, plan_wrap, plan_wrap_member, plan_wraps,
+    ChainOpening, EmptyBlocks, FileCondMap, NameComponent, WRAP_CLOSE_RANK, WRAP_REOPEN_RANK,
+    WrapHalf, WrapPlan, WrapTarget, build_header_copy_pieces, plan_wrap, plan_wrap_member,
+    plan_wraps,
 };
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

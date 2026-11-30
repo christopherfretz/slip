@@ -29,10 +29,25 @@ use slip_model::{Digest, FileRef, Phase, Shard};
 use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
 use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
-    BlobSink, ChainOpening, FileCondMap, WRAP_CLOSE_RANK, WRAP_REOPEN_RANK, WrapPlan, WrapTarget,
-    digest_options, extract_facts_from_digest, plan_unit, plan_wrap, plan_wrap_member,
-    publish_facts,
+    BlobSink, ChainOpening, EmptyBlocks, FileCondMap, NameComponent, OpeningWriter,
+    WRAP_CLOSE_RANK, WRAP_REOPEN_RANK, WrapPlan, WrapTarget, digest_options,
+    extract_facts_from_digest, plan_unit, plan_wrap, plan_wrap_member, publish_facts,
 };
+
+/// The unkeyed one-component name `n`.
+fn nm(n: &[u8]) -> Vec<NameComponent> {
+    vec![NameComponent { text: n.to_vec(), key: None }]
+}
+
+/// Ownership of a test tree: everything owned but `dep/`.
+fn own_of(tree: &Tree) -> Ownership {
+    let root = tree.root().to_string_lossy().into_owned();
+    Ownership {
+        owned: vec![root.as_bytes().to_vec()],
+        readonly: vec![format!("{root}/dep").into_bytes()],
+        rebuilt: Vec::new(),
+    }
+}
 
 fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
@@ -251,14 +266,18 @@ fn wrap_routine_one_member() {
             .members(root_ns)
             .find(|&d| slip_digest::display_name(ast, d) == "legacy::stayer()")
             .unwrap();
+        let own = own_of(&tree);
+        let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
         plan_wrap_member(
             unit,
             stayer_decl,
             root_ns,
-            &[b"acme".to_vec()],
-            &[b"legacy".to_vec()],
+            &own,
+            &sp,
+            &nm(b"acme"),
+            &nm(b"legacy"),
             vec![Digest([0xAA; 32])],
-            true,
+            EmptyBlocks::Avoid,
         )
     })
     .unwrap();
@@ -327,14 +346,18 @@ fn wrap_routine_one_member() {
             .members(lk)
             .find(|&d| slip_digest::display_name(ast, d).ends_with("s()"))
             .unwrap();
+        let own = own_of(&tree_lk);
+        let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
         plan_wrap_member(
             unit,
             s_decl,
             root_ns,
-            &[b"acme".to_vec()],
-            &[b"legacy".to_vec()],
+            &own,
+            &sp,
+            &nm(b"acme"),
+            &nm(b"legacy"),
             vec![Digest([0xBB; 32])],
-            true,
+            EmptyBlocks::Avoid,
         )
     })
     .unwrap();
@@ -398,7 +421,7 @@ fn wrap_routine_run() {
                     body_lo: u64::from(body_lo) + 1,
                     body_hi: u64::from(body_hi) - 1,
                     close_offset: u64::from(open_hi),
-                    owned_macro: false,
+                    writer: OpeningWriter::File,
                 }
             })
             .collect();
@@ -425,9 +448,9 @@ fn wrap_routine_run() {
             unit,
             &chain,
             &target,
-            &[b"acme".to_vec()],
-            &[b"legacy".to_vec()],
-            true,
+            &nm(b"acme"),
+            &nm(b"legacy"),
+            EmptyBlocks::RootOnly,
             &cond,
         )?;
         match plan {
@@ -1074,7 +1097,7 @@ fn adv_includes_at_member_level() {
             body_lo: u64::from(body_lo) + 1,
             body_hi: u64::from(body_hi) - 1,
             close_offset: u64::from(open_hi),
-            owned_macro: false,
+            writer: OpeningWriter::File,
         }];
         let inc_lo = src_v12b.find("#include <list.def>").unwrap() as u64;
         let inc_hi = inc_lo + "#include <list.def>".len() as u64;
@@ -1085,7 +1108,7 @@ fn adv_includes_at_member_level() {
             subjects: vec![Digest([0x33; 32])],
         };
         let cond = FileCondMap::build(u, main);
-        plan_wrap(u, &chain, &target, &[b"acme".to_vec()], &[b"legacy".to_vec()], true, &cond)
+        plan_wrap(u, &chain, &target, &nm(b"acme"), &nm(b"legacy"), EmptyBlocks::RootOnly, &cond)
     })
     .unwrap();
     match res_v12b.unwrap().unwrap() {
@@ -1291,7 +1314,8 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
     assert_post_compiles_cxx20("adv-v17-cxx20", &r_v17.actual_post);
 
     // V18: Owned-macro `BEGIN_NS` where an `AllStayers` expansion CANNOT be wrapped
-    //      (`conditional_split` stayer) -> refuses cleanly (`09` §9.3 row 1)!
+    //      (`conditional_split` stayer) -> refuses cleanly (`09` §9.3 row 1), pinning
+    //      the other expansion's mover (`relocate_wraps_fr1` runs the cure).
     let r_v18 = run_inline_case(
         "adv-v18-owned-macro-unwrappable-stayer",
         rule(),
@@ -1317,7 +1341,9 @@ fn adv_macro_members_crossing_and_owned_macro_blocks() {
         ],
         &[],
         "refused",
-        &["refuse(conditional_split) b.cpp:4:1 pin none"],
+        // WP-194 FR1 (ruling 3): the refusal pins the movers that make the macro
+        // rename (from the basis), so pinning them cures it.
+        &["refuse(conditional_split) b.cpp:4:1 pin legacy::m()"],
         None,
     )
     .unwrap();

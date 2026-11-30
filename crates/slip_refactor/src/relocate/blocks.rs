@@ -28,7 +28,7 @@ use slip_kiln::kiln::ast::attr::AttrNode;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::{AnnId, AttrId, DeclId};
 use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, TokKind};
-use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
+use slip_kiln::kiln::source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
@@ -43,6 +43,7 @@ use slip_model::migrate::{
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, FileRef};
 
+use super::opening::{OpeningWriter, opening_writer};
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
     unit_key,
@@ -201,6 +202,15 @@ impl MigrateClaimBuilder {
 
     /// Records a `refuse` claim at `(file, lo, hi)` together with its pin set
     /// (`pin_set` empty means `pin none`, `09` §11.3).
+    ///
+    /// Invariant (`09` §5.3, "a refusal pins something"; WP-194 fix round 1,
+    /// ruling 3): `pin_set` is empty only for a reason no pin can cure
+    /// ([`Reason::NestedOpening`]); a caller with no mover to pin keeps the
+    /// opening whole instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if `file` is unknown to `files`, or the invariant fails.
     #[allow(clippy::too_many_arguments)]
     pub fn push_refuse(
         &mut self,
@@ -214,6 +224,12 @@ impl MigrateClaimBuilder {
         macro_site: Option<MacroSite>,
         files: &dyn Fn(FileId) -> Option<FileRef>,
     ) -> Result<(), String> {
+        if pin_set.is_empty() && !refusal_uncurable(reason) {
+            debug_assert!(false, "refusal {reason:?} at {file:?}:{lo}..{hi} pins nothing");
+            return Err(format!(
+                "refusal {reason:?} at {file:?}:{lo}..{hi} pins nothing (09 §5.3)"
+            ));
+        }
         self.ensure_file(file, files)?;
         self.claims.push(RawClaim {
             file,
@@ -396,6 +412,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
     basis: &mut BasisLookup<'_, L>,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    kept_whole: &BTreeSet<(FileId, u64)>,
     builder: &mut MigrateClaimBuilder,
 ) -> Result<(), String> {
     rule.validate().map_err(|e| format!("invalid migrate rule: {e}"))?;
@@ -500,8 +517,11 @@ pub fn plan_blocks<L: BasisPartLoader>(
             continue;
         };
 
-        let needs_rename =
-            matches!(decision.disposition, BlockDisposition::AllMovers | BlockDisposition::Mixed);
+        // A root `plan_wraps` keeps whole (a refusal in it would pin nothing, `09`
+        // §5.3; WP-194 fix round 1, ruling 3) is not renamed: M2.
+        let keep_whole = kept_whole.contains(&(open_file, open_offset));
+        let needs_rename = !keep_whole
+            && matches!(decision.disposition, BlockDisposition::AllMovers | BlockDisposition::Mixed);
 
         // W1: when the opening needs rename, honour every block-level refusal recorded in
         // `decision.refusals` (`lo == open_offset`), writing `refuse` with its basis pins
@@ -572,19 +592,54 @@ pub fn plan_blocks<L: BasisPartLoader>(
             }
         }
 
-        // `09` §5.1 M4: if a Mixed non-owned-macro root opening begins directly with
-        // a stayer run (nothing but whitespace/comments after `{`), the root opening
-        // keeps its name (`legacy`) and only the trailing half is inserted by M4-M1b.
-        let m4_keeps_root = if decision.disposition == BlockDisposition::Mixed {
-            let owned_macro =
-                ext.full.lo.is_macro() || ext.body.lo.is_macro() || ext.name.lo.is_macro();
+        // Who writes the opening: the one predicate `plan_wraps` also asks (WP-194 fix
+        // round 1, ruling 1). An opening some token of which a macro outside the owned
+        // files writes (`INL namespace legacy {` with a read-only `INL`) is `09` §9.3
+        // row 2: refuse `macro_body` pinning the movers, or keep it when none (W4).
+        let writer = opening_writer(sm, ast.decls.get(d).loc(), ext, &mut file_cache);
+        // Only a `Mixed` root needs the header respelled (`AllMovers` renames the
+        // name where it is written), and a macro-written name is classified below
+        // at its own site (`macro_body` for a read-only `NSNAME`, `crossing` for an
+        // argument).
+        if needs_rename
+            && writer == OpeningWriter::OtherMacro
+            && decision.disposition == BlockDisposition::Mixed
+            && !ext.name.lo.is_macro()
+        {
+            let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
+                opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
+            if mover_keys.is_empty() {
+                builder.push_keep(anc_file, anc_lo, anc_hi, anc_tier, anc_macro, files)?;
+                kept += 1;
+            } else {
+                builder.push_refuse(
+                    anc_file,
+                    anc_lo,
+                    anc_hi,
+                    Reason::MacroBody,
+                    mover_keys.clone(),
+                    mover_keys,
+                    anc_tier,
+                    anc_macro,
+                    files,
+                )?;
+                refused += 1;
+            }
+            continue;
+        }
+
+        // `09` §5.1 M4: if a Mixed root opening whose header is the file's bytes begins
+        // directly with a stayer run (nothing but whitespace/comments after `{`), the
+        // root opening keeps its name (`legacy`) and only the trailing half is inserted
+        // by M4-M1b.
+        let m4_keeps_root = if needs_rename && decision.disposition == BlockDisposition::Mixed {
             let cond_map = cond_maps
                 .entry(open_file)
                 .or_insert_with(|| super::wrap::FileCondMap::build(unit, open_file));
             super::wrap::m4_leading_omitted_for_root(
                 sm.text(open_file).as_bytes(),
                 &decision,
-                owned_macro,
+                writer,
                 cond_map,
             )
         } else {
@@ -658,7 +713,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         .path(def_file)
                         .is_some_and(|p| meta_basis.is_renaming_macro(p, def_lo, def_hi));
                     let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
-                    if needs_rename || macro_renames_elsewhere {
+                    if needs_rename || (macro_renames_elsewhere && !keep_whole) {
                         builder.push_replace(
                             def_file,
                             def_lo,
@@ -778,8 +833,8 @@ pub fn plan_unit<L: BasisPartLoader>(
     let mut basis = BasisLookup::new(basis_root, part_loader);
     let mut builder = MigrateClaimBuilder::new();
 
-    plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
-    super::wrap::plan_wraps(
+    // `plan_wraps` runs first: the roots it keeps whole are not renamed by `plan_blocks`.
+    let kept_whole = super::wrap::plan_wraps(
         unit,
         rule,
         ownership,
@@ -787,6 +842,17 @@ pub fn plan_unit<L: BasisPartLoader>(
         &mut basis,
         files,
         subject_path,
+        &mut builder,
+    )?;
+    plan_blocks(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut basis,
+        files,
+        subject_path,
+        &kept_whole,
         &mut builder,
     )?;
 
@@ -797,6 +863,12 @@ pub fn plan_unit<L: BasisPartLoader>(
 
 // ---------------------------------------------------------------------------
 // Helpers
+
+/// `true` iff no pin cures a refusal for `reason`, so it may pin nothing: a
+/// multi-component `--to` tail on an opening that cannot take it (`09` §5.3).
+fn refusal_uncurable(reason: Reason) -> bool {
+    matches!(reason, Reason::NestedOpening)
+}
 
 /// Merges `pins` into `map[site]` with empty (`pin none`, incurable) absorbing
 /// (`spec/migrate.md` §8.3).
@@ -999,13 +1071,23 @@ pub(super) fn opening_file_span(sm: &SourceManager, span: Span) -> Option<(FileI
 }
 
 /// If `name` is spelled as a plain token matching `old_ident` inside a clean,
-/// owned macro definition file, returns `Some((def_file, lo, hi))`.
+/// owned macro definition file, returns `Some((def_file, lo, hi))`. `None` for a
+/// name that is a file token (`INL namespace legacy {` with an owned `INL`): its
+/// opening is owned-macro written, but its name is not in a macro body (WP-194
+/// fix round 1).
 pub(super) fn owned_macro_body_token(
     sm: &SourceManager,
     name: Span,
     old_ident: &[u8],
     file_cache: &mut FileCache<'_>,
 ) -> Option<(FileId, u64, u64)> {
+    // A macro body's token: not a file token, and not a macro argument
+    // (`NS_SUB(legacy)` is tier 1, `09` §5.1 M1).
+    if !name.lo.is_macro()
+        || !sm.expansion_info(name.lo).is_some_and(|e| matches!(e.kind, ExpansionKind::Macro { .. }))
+    {
+        return None;
+    }
     let (def_file, lo, hi) = ranges::spelled_range(sm, name)?;
     if !file_cache.is_owned(def_file) || !sm.load_report(def_file).is_clean() {
         return None;
@@ -1080,7 +1162,21 @@ pub(super) fn collect_block_movers<L: BasisPartLoader>(
     ties: &FriendTies,
     basis: &mut BasisLookup<'_, L>,
 ) -> Result<BTreeMap<Digest, String>, String> {
+    collect_block_sides(ast, sm, ns_decl, keys, file_cache, ties, basis).map(|(m, _)| m)
+}
+
+/// [`collect_block_movers`], and whether the opening's subtree holds a stayer.
+pub(super) fn collect_block_sides<L: BasisPartLoader>(
+    ast: &Ast,
+    sm: &SourceManager,
+    ns_decl: DeclId,
+    keys: &mut Keys<'_>,
+    file_cache: &mut FileCache<'_>,
+    ties: &FriendTies,
+    basis: &mut BasisLookup<'_, L>,
+) -> Result<(BTreeMap<Digest, String>, bool), String> {
     let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut has_stayer = false;
     let mut seen_units: BTreeSet<Digest> = BTreeSet::new();
     let mut stack: Vec<DeclId> = vec![ns_decl];
 
@@ -1110,17 +1206,26 @@ pub(super) fn collect_block_movers<L: BasisPartLoader>(
             let Some(k) = unit_key(ast, sm, keys, file_cache, unit_ent) else {
                 continue;
             };
-            if seen_units.insert(k) && !basis.is_stay(&k)? {
-                let mut disp = slip_digest::display_name(ast, unit_ent);
-                if disp.is_empty() {
-                    disp = format!("{k}");
+            if seen_units.insert(k) {
+                if basis.is_stay(&k)? {
+                    has_stayer = true;
+                } else {
+                    let mut disp = slip_digest::display_name(ast, unit_ent);
+                    if disp.is_empty() {
+                        disp = format!("{k}");
+                    }
+                    movers.insert(k, disp);
                 }
-                movers.insert(k, disp);
             }
             // Include any friend-first entity tied to `unit_ent` (WB4 / U4) if it moves.
             if let Some(friends) = ties.by_class.get(&k) {
                 for &fk in friends {
-                    if seen_units.insert(fk) && !basis.is_stay(&fk)? {
+                    if !seen_units.insert(fk) {
+                        continue;
+                    }
+                    if basis.is_stay(&fk)? {
+                        has_stayer = true;
+                    } else {
                         movers.entry(fk).or_insert_with(|| format!("{fk}"));
                     }
                 }
@@ -1128,5 +1233,5 @@ pub(super) fn collect_block_movers<L: BasisPartLoader>(
         }
     }
 
-    Ok(movers)
+    Ok((movers, has_stayer))
 }
