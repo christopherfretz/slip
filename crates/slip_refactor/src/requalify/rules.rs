@@ -415,7 +415,16 @@ fn verdict_unqualified<L: BasisPartLoader>(
     first_captured: bool,
     respellable: bool,
 ) -> Result<Verdict, String> {
-    let _ = rd;
+    if !respellable && moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, false) {
+        // An operator or ud-suffix has no capture test (R5 is about
+        // identifiers): ordinary lookup from the moved context reaching a
+        // namespace under `to` that already declares the operator could
+        // find a better candidate. Staying the context (and the operator,
+        // if it moves, so that lookup still finds it) cures it.
+        let pins = ordinary_pin_set(ent, cinfo, false);
+        let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+    }
     let accept = ent.under_from.then(|| Spelling::R4 {
         full_path: canonical_visible_names(&ent.home_ns),
         key: ent.origin_key,
@@ -485,6 +494,10 @@ enum AdlReach {
     Finds,
     /// It does not; staying these movers cures it.
     Misses(Vec<Pin>),
+    /// It may also find a declaration it did not (a moving associated
+    /// entity brings a namespace a dependency declares the name in, or the
+    /// name is captured): staying these movers cures it.
+    Gains(Vec<Pin>),
     /// Kiln's set does not show it (an associated namespace under `from`
     /// that no associated class or enumeration explains).
     Unknown,
@@ -531,8 +544,7 @@ fn adl_reach<L: BasisPartLoader>(
                 movers.entry(k).or_insert(ci.unit_display.clone());
             }
             let declared_there = !post.starts_with(&ctx.rule.from)
-                && ctx.namespace_path_exists(&post)
-                && ctx.names_declared_in(&post).contains(s_name.as_bytes());
+                && ctx.namespace_declares(&post, s_name.as_bytes());
             if captured || declared_there {
                 gaining.entry(k).or_insert(ci.unit_display.clone());
             }
@@ -545,7 +557,7 @@ fn adl_reach<L: BasisPartLoader>(
         {
             gaining.entry(k).or_insert(s.unit_display.clone());
         }
-        return Ok(AdlReach::Misses(gaining.into_iter().collect()));
+        return Ok(AdlReach::Gains(gaining.into_iter().collect()));
     }
     let mut unknown = false;
     for &n in namespaces {
@@ -617,7 +629,7 @@ fn verdict_adl_only<L: BasisPartLoader>(
     }
     match adl_reach_of_row(ctx, input.id, ent, input.referent, captured)? {
         Some(AdlReach::Finds) => Ok(keep(vote)),
-        Some(AdlReach::Misses(pins)) => {
+        Some(AdlReach::Misses(pins) | AdlReach::Gains(pins)) => {
             let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
             Ok(refuse(Reason::UnsupportedRole, pins, subjects))
         }
@@ -829,14 +841,15 @@ fn to_namespaces_declare<L: BasisPartLoader>(
         if !ctx.namespace_path_exists(prefix) {
             continue;
         }
-        let names = ctx.names_declared_in(prefix);
         let Some(token) = &token else { return true };
         let hit = match role {
             // Kiln names an operator function `operator` and its token.
-            Role::Operator => names.contains(&[b"operator".as_slice(), token].concat()),
+            Role::Operator => {
+                ctx.namespace_declares(prefix, &[b"operator".as_slice(), token].concat())
+            }
             // A literal operator: any literal operator counts.
-            Role::UdSuffix => names.iter().any(|k| k.starts_with(b"operator\"")),
-            _ => names.contains(token),
+            Role::UdSuffix => ctx.namespace_declares_any(prefix, |k| k.starts_with(b"operator\"")),
+            _ => ctx.namespace_declares(prefix, token),
         };
         if hit {
             return true;
@@ -1123,8 +1136,13 @@ fn verdict_dependent<L: BasisPartLoader>(
         // No definition-context lookup. A member access (`t.m()`), or a name
         // qualified by a dependent class (`T::type`, `Mine<T>::k`): class
         // member lookup at instantiation, which the move does not change
-        // (R2(d)). Anything else is refused: there is no found set to judge.
-        if member_like(ctx, input) {
+        // (R2(d)). Ruling 5: from a context that does not move, by a
+        // qualifier that touches nothing under `from`, lookup searches the
+        // scopes it did (a name a dependent base's using-declaration brings
+        // in, `using B<T>::value;`; with no definition-context lookup, no
+        // declaration was found in those scopes either). Anything else is
+        // refused, the moving context pinned: there is no found set to judge.
+        if member_like(ctx, input) || (!cinfo.moves && !qualifier_touches_from(ctx, &rd.qual)) {
             return Ok(keep(vote));
         }
         let pins = ctx_movers(&cinfo);
@@ -1233,14 +1251,15 @@ fn verdict_dependent<L: BasisPartLoader>(
             };
             // K1: an operator's per-specialisation set can be too small. A
             // set that holds the callee's namespace still proves it found;
-            // anything else is unknown.
+            // a miss is unknown. A gain stays a refusal: the movers that
+            // bring a declaration of the name into the set are seen.
             let reach = match reach {
                 AdlReach::Misses(_) if is_operator => AdlReach::Unknown,
                 r => r,
             };
             match reach {
                 AdlReach::Finds => {}
-                AdlReach::Misses(p) => {
+                AdlReach::Misses(p) | AdlReach::Gains(p) => {
                     adl_refused = true;
                     adl_pins.extend(p);
                 }
@@ -1264,6 +1283,20 @@ fn verdict_dependent<L: BasisPartLoader>(
             adl_refused = true;
             adl_pins.extend(ctx_movers(&cinfo));
         }
+    }
+
+    // An operator's or ud-suffix's definition-context set from a moving
+    // context: ordinary lookup post-image may also reach a namespace under
+    // `to` that already declares it (no capture test covers operators).
+    // Staying the context and the set's movers cures it.
+    if !qualified
+        && matches!(input.role, Role::Operator | Role::UdSuffix)
+        && !found_set.decls.is_empty()
+        && moved_ctx_lookup_gains(ctx, input.role, rd, &cinfo, false)
+    {
+        adl_refused = true;
+        adl_pins.extend(ctx_movers(&cinfo));
+        adl_pins.extend(found_movers.iter().map(|(k, v)| (*k, v.clone())));
     }
 
     if !needs_edit && !adl_refused {

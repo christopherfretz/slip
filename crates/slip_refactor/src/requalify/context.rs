@@ -951,6 +951,26 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
     /// Names declared directly in the pre-image namespaces with canonical
     /// visible path `path` (empty if none).
     pub(crate) fn names_declared_in(&mut self, path: &[Vec<u8>]) -> HashSet<Vec<u8>> {
+        self.ns_names_index().get(path).cloned().unwrap_or_default()
+    }
+
+    /// Whether the pre-image namespace with canonical visible path `path`
+    /// declares `name` directly.
+    pub(crate) fn namespace_declares(&mut self, path: &[Vec<u8>], name: &[u8]) -> bool {
+        self.ns_names_index().get(path).is_some_and(|s| s.contains(name))
+    }
+
+    /// Whether the pre-image namespace with canonical visible path `path`
+    /// declares a name `pred` accepts.
+    pub(crate) fn namespace_declares_any(
+        &mut self,
+        path: &[Vec<u8>],
+        pred: impl Fn(&[u8]) -> bool,
+    ) -> bool {
+        self.ns_names_index().get(path).is_some_and(|s| s.iter().any(|k| pred(k)))
+    }
+
+    fn ns_names_index(&mut self) -> &HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>> {
         if self.ns_member_names.is_none() {
             let ast = self.unit.ast();
             let pairs: Vec<(DeclId, DeclId)> = ast
@@ -974,7 +994,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             }
             self.ns_member_names = Some(map);
         }
-        self.ns_member_names.as_ref().and_then(|m| m.get(path)).cloned().unwrap_or_default()
+        self.ns_member_names.get_or_insert_with(HashMap::new)
     }
 
     /// Kiln's per-specialisation rows of dependent entry `id`, from a

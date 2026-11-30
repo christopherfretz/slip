@@ -3481,6 +3481,81 @@ fn fr2_carried_nb1_nb2_today() {
     }
 }
 
+/// Fix round 2's own LLVM-slice findings (c03, c04, c09, c10): an operator
+/// has no capture test (R5 is about identifiers), so a namespace under `to`
+/// that a dependency already declares the operator in, reached post-image
+/// by ADL through a moving associated class (c03 dependent, c04 not) or by
+/// ordinary lookup from a moving context (c09 dependent, c10 not), could
+/// offer a better candidate (`clang++-19`: the value changes from 1 to 2).
+/// Each is refused with pins that cure it, never kept. c03 was kept before
+/// the `AdlReach::Gains` split: K1 turned the gain into "unknown", which a
+/// non-moving callee and context then kept.
+#[test]
+fn fr2_operator_lookup_gains_refused_with_curing_pins() {
+    fr2_run("c03-dep-operator-adl-gain");
+    fr2_cured("c03-dep-operator-adl-gain", "stay legacy::K");
+    fr2_run("c04-nondep-operator-adl-gain");
+    fr2_cured("c04-nondep-operator-adl-gain", "stay legacy::K");
+    fr2_run("c09-dep-operator-moved-ctx-gain");
+    fr2_cured(
+        "c09-dep-operator-moved-ctx-gain",
+        "stay legacy::operator==(const util::V &, long)\nstay legacy::eq",
+    );
+    fr2_run("c10-operator-moved-ctx-gain");
+    fr2_cured(
+        "c10-operator-moved-ctx-gain",
+        "stay legacy::operator==(const util::V &, long)\nstay legacy::eq()",
+    );
+}
+
+/// Ruling 5 for a dependent name with no definition-context found set (a
+/// name a dependent base's using-declaration brings in, libstdc++'s
+/// `__value` and `__diff_type`): in code that neither moves nor is under
+/// `from` it is kept (c05; the LLVM slice refused 17 such sites in
+/// `<functional>` and `<ext/numeric_traits.h>` `pin none`). In a moving
+/// context it is still refused, the context pinned (c06, carried: class
+/// member lookup the move does not change, but Kiln records no found set
+/// to show it; see the handback's Kiln requests).
+#[test]
+fn fr2_dependent_name_without_found_set() {
+    fr2_correct("c05-untouched-dependent-base-using");
+    fr2_run("c06-moving-dependent-base-using");
+    // The pin cures it: with `D` staying (a context under `from` that does
+    // not move) the names are kept, no `pin none`. Its post-image waits on
+    // the M4-M1b wraps (the mixed block's stayer is renamed today).
+    let p = FR2_PROBES.iter().find(|p| p.name == "c06-moving-dependent-base-using").unwrap();
+    let res = run_inline_case(
+        "c06-cured",
+        rule(),
+        "stay legacy::D",
+        p.files,
+        &[],
+        "verified",
+        &[],
+        p.observers,
+    )
+    .unwrap();
+    assert!(res.rendered_refusals.is_empty(), "c06 with D staying: {}", res.summary());
+}
+
+/// A declarator-id outside the main file (an out-of-line definition in an
+/// included `.inc` or header, LLVM's `Unix/Program.inc`) has no editable
+/// range from Kiln (`editable_file_range` gives none even for the name
+/// token): refused `crossing` with the curing pins, never skipped (fix
+/// round 1 skipped it, ruling 0). The same definition in the main file is
+/// edited (c02), and so is a reference in an included `.inc` (c07); both
+/// keep `using namespace legacy;`, which names nothing once all of
+/// `legacy` moves (N-B2 class, carried to M4-R4: their post-images do not
+/// compile).
+#[test]
+fn fr2_declarator_outside_main_file_refused_crossing() {
+    fr2_run("c01-inc-out-of-line-def");
+    fr2_run("c08-header-out-of-line-def");
+    fr2_cured("c08-header-out-of-line-def", "stay legacy::sys::f()");
+    fr2_run("c02-out-of-line-def-same-file");
+    fr2_run("c07-inc-reference-not-decl");
+}
+
 /// The remaining round-2 probes, which were already right: they stay right.
 #[test]
 fn fr2_other_probes_stay_right() {
@@ -3520,10 +3595,180 @@ struct Fr2Probe {
 }
 
 const FR2_PROBES: &[Fr2Probe] = &[
-    // B01 (Q2 macro tier): the name token is in the macro body, its qualifier
-    // comes from the argument. One expansion (unqualified, stayer -> mover)
-    // edits the body token at tier 2; the other (`::x`, crossing, kept) votes
-    // only at tier 0 on the invocation.
+    Fr2Probe {
+        name: "c09-dep-operator-moved-ctx-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/acme.h",
+                "#pragma once\nnamespace acme { template <class A> constexpr int operator==(const A &, int) { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"acme.h\"\n\
+namespace util { struct V {}; }\n\
+namespace legacy {\n\
+constexpr int operator==(const util::V &, long) { return 1; }\n\
+template <class T> constexpr int eq(const T &t) { return t == 0; }\n\
+}\n\
+static_assert(legacy::eq(util::V{}) == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c10-operator-moved-ctx-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/acme.h",
+                "#pragma once\nnamespace acme { template <class A> constexpr int operator==(const A &, int) { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"acme.h\"\n\
+namespace util { struct V {}; }\n\
+namespace legacy {\n\
+constexpr int operator==(const util::V &, long) { return 1; }\n\
+constexpr int eq() { return util::V{} == 0; }\n\
+}\n\
+static_assert(legacy::eq() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c01-inc-out-of-line-def",
+        policy: "",
+        files: &[
+            ("h.h", "#pragma once\nnamespace legacy { namespace sys { int f(); int g(); } }\n"),
+            ("x.inc", "int sys::f() { return 1; }\nint legacy::sys::g() { return 2; }\n"),
+            ("a.cpp", "#include \"h.h\"\nusing namespace legacy;\n#include \"x.inc\"\n"),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c02-out-of-line-def-same-file",
+        policy: "",
+        files: &[
+            ("h.h", "#pragma once\nnamespace legacy { namespace sys { int f(); int g(); } }\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nusing namespace legacy;\nint sys::f() { return 1; }\nint legacy::sys::g() { return 2; }\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c03-dep-operator-adl-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/acme.h",
+                "#pragma once\nnamespace acme { template <class A> constexpr int operator==(const A &, int) { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"acme.h\"\n\
+namespace util { template <class T> struct W {}; template <class T> constexpr int operator==(const W<T> &, long) { return 1; } }\n\
+namespace legacy { struct K {}; }\n\
+namespace user { template <class T> constexpr int eq(const T &t) { return t == 0; } }\n\
+static_assert(user::eq(util::W<legacy::K>{}) == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c04-nondep-operator-adl-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/acme.h",
+                "#pragma once\nnamespace acme { template <class A> constexpr int operator==(const A &, int) { return 2; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"acme.h\"\n\
+namespace util { template <class T> struct W {}; template <class T> constexpr int operator==(const W<T> &, long) { return 1; } }\n\
+namespace legacy { struct K {}; }\n\
+namespace user { constexpr int eq() { return util::W<legacy::K>{} == 0; } }\n\
+static_assert(user::eq() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c05-untouched-dependent-base-using",
+        policy: "",
+        files: &[
+            (
+                "dep/u.h",
+                "#pragma once\n\
+namespace util {\n\
+template <class T> struct B { static const bool value = true; using diff = long; };\n\
+template <class T> struct D : B<T> {\n\
+  using B<T>::value;\n\
+  using typename B<T>::diff;\n\
+  enum { w = value ? 1 : 0 };\n\
+  constexpr bool pre(diff len) const { diff s = len; return s > 0; }\n\
+};\n\
+}\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"u.h\"\nnamespace legacy { struct K {}; }\n\
+static_assert(util::D<legacy::K>{}.pre(3));\n\
+static_assert(util::D<legacy::K>::w == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c06-moving-dependent-base-using",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            "namespace legacy {\n\
+template <class T> struct B { static const bool value = true; using diff = long; };\n\
+template <class T> struct D : B<T> {\n\
+  using B<T>::value;\n\
+  using typename B<T>::diff;\n\
+  enum { w = value ? 1 : 0 };\n\
+  constexpr bool pre(diff len) const { diff s = len; return s > 0; }\n\
+};\n\
+struct K {};\n\
+}\n\
+static_assert(legacy::D<legacy::K>{}.pre(3));\n\
+static_assert(legacy::D<legacy::K>::w == 1);\n",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c07-inc-reference-not-decl",
+        policy: "",
+        files: &[
+            (
+                "h.h",
+                "#pragma once\nnamespace legacy { namespace sys { constexpr int f() { return 1; } } }\n",
+            ),
+            ("x.inc", "constexpr int h() { return sys::f(); }\n"),
+            (
+                "a.cpp",
+                "#include \"h.h\"\nusing namespace legacy;\n#include \"x.inc\"\nstatic_assert(h() == 1);\n",
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c08-header-out-of-line-def",
+        policy: "",
+        files: &[
+            ("h.h", "#pragma once\nnamespace legacy { namespace sys { int f(); } }\n"),
+            ("x.h", "int legacy::sys::f() { return 1; }\n"),
+            ("a.cpp", "#include \"h.h\"\n#include \"x.h\"\n"),
+        ],
+        observers: None,
+    },
     Fr2Probe {
         name: "b01-arg-qualifier-body-name",
         policy: "stay legacy::s()",
@@ -4150,6 +4395,104 @@ const FR2_PROBES: &[Fr2Probe] = &[
 /// What each probe gives: `(name, state, refusals, post-image overrides)`.
 #[allow(clippy::type_complexity)]
 const FR2_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
+    (
+        "c09-dep-operator-moved-ctx-gain",
+        "refused",
+        &["refuse(dependent) a.cpp:5:60 pin legacy::operator==(const util::V &, long), legacy::eq"],
+        &[],
+    ),
+    (
+        "c10-operator-moved-ctx-gain",
+        "refused",
+        &[
+            "refuse(unsupported_role) a.cpp:5:39 pin legacy::operator==(const util::V &, long), legacy::eq()",
+        ],
+        &[],
+    ),
+    (
+        "c01-inc-out-of-line-def",
+        "refused",
+        &[
+            "refuse(crossing) x.inc:1:5 pin legacy::sys::f()",
+            "refuse(crossing) x.inc:2:5 pin legacy::sys::g()",
+        ],
+        &[],
+    ),
+    (
+        "c02-out-of-line-def-same-file",
+        "verified",
+        &[],
+        &[
+            (
+                "a.cpp",
+                r#"#include "h.h"
+using namespace legacy;
+int acme::sys::f() { return 1; }
+int acme::sys::g() { return 2; }
+"#,
+            ),
+            (
+                "h.h",
+                r#"#pragma once
+namespace acme { namespace sys { int f(); int g(); } }
+"#,
+            ),
+        ],
+    ),
+    ("c03-dep-operator-adl-gain", "refused", &["refuse(dependent) a.cpp:4:77 pin legacy::K"], &[]),
+    (
+        "c04-nondep-operator-adl-gain",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:4:67 pin legacy::K"],
+        &[],
+    ),
+    (
+        "c05-untouched-dependent-base-using",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r#"#include "u.h"
+namespace acme { struct K {}; }
+static_assert(util::D<acme::K>{}.pre(3));
+static_assert(util::D<acme::K>::w == 1);
+"#,
+        )],
+    ),
+    (
+        "c06-moving-dependent-base-using",
+        "refused",
+        &[
+            "refuse(dependent) a.cpp:6:12 pin legacy::D",
+            "refuse(dependent) a.cpp:7:20 pin legacy::D",
+            "refuse(dependent) a.cpp:7:38 pin legacy::D",
+        ],
+        &[],
+    ),
+    (
+        "c07-inc-reference-not-decl",
+        "verified",
+        &[],
+        &[
+            (
+                "h.h",
+                r#"#pragma once
+namespace acme { namespace sys { constexpr int f() { return 1; } } }
+"#,
+            ),
+            (
+                "x.inc",
+                r#"constexpr int h() { return acme::sys::f(); }
+"#,
+            ),
+        ],
+    ),
+    (
+        "c08-header-out-of-line-def",
+        "refused",
+        &["refuse(crossing) x.h:1:5 pin legacy::sys::f()"],
+        &[],
+    ),
     (
         "b01-arg-qualifier-body-name",
         "refused",

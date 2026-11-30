@@ -1618,8 +1618,15 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   written = true`, `pp_record = true`).
 - `decide_resolved(&mut self, &ResolvedRefInput) -> Result<Decision, String>`
   and `decide_dependent(&mut self, &DependentRefInput<'_>) -> Result<Decision, String>`
-  evaluate one written reference into `Decision::{NotApplicable, Skip, Keep {
-  vote, macro_keeps }, Replace(Replacement), Refuse(Refusal)}`.
+  evaluate one written reference into `Decision::{Component, Keep { vote,
+  macro_keeps }, Replace(Replacement), Refuse(Refusal)}`. There is no silent
+  outcome (WP-195 FR2, ruling 0): `Component` is only a pure namespace or
+  namespace-alias qualifier component, decided with the reference it
+  qualifies; every other row and dependent name ends in an evaluated keep
+  with its vote, a replace, or a refusal whose pins cure it (`pin none` only
+  where the reason names the action that cures it). `plan_requalify` checks
+  that every row was decided and counts any that was not in
+  `m4.r1a.defaults_reached` (`defaults_reached_total()` in tests; always 0).
 - External basis-backed policies are injected through narrow traits with no
   knowledge of the caller:
   - `CaptureSource` (`capture_status(file, ident) -> CaptureStatus::{Free,
@@ -1651,8 +1658,7 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   their spelled bytes live in an owned clean file (e.g. a tier-2 owned macro
   body expanded in a read-only file or a per-inclusion read-only reading of an
   owned header; WP-195 FR1, WA1/WA2), and are skipped otherwise; a moving
-  referent emits `refuse(not_owned)` anchored per `09` §11.2 with pin set `{E}`
-  (or `pin none` for `Lookup::Adl` until M4-R2 computes associated entities).
+  referent emits `refuse(not_owned)` anchored per `09` §11.2 with pin set `{E}`.
 - **R2(0) (`09` §6.2 R2(0))**: A name found in a local scope
   (`FoundScope::Local(_)` — block, parameters, class or base, template
   parameters, lambda, enumeration, designator, label) is kept immediately with
@@ -1661,12 +1667,36 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   vote because their nested type token votes independently (WP-195 FR1, SF7).
 - **R2(d) (`09` §6.2 R2(d))**: `Lookup::Member`, `Lookup::Injected`, and
   `Lookup::Builtin` are kept without qualification.
-- **Interim M4-R2 refusals (WP-195 FR1, SF2)**: `Lookup::Adl` in an owned file
-  fails closed with `refuse(unsupported_role)` and `pin none` until M4-R2
-  (R6a) lands. `Lookup::Both` that fails R2(b)/R2(c)/using-shadow (or is
-  captured) fails closed with `refuse(unsupported_role)` pinning the moving
-  side among `{E, ctx(p)}` (which restores R2(b) and cures it; `pin none` when
-  captured), never silent `NotApplicable`.
+- **ADL (WP-195 FR2, ruling 9; interim until M4-R2's R6a)**: `Lookup::Adl`
+  (and `Lookup::Both` once ordinary lookup no longer finds `E`) is judged from
+  Kiln's associated set for the row (`adl_set`, per specialisation
+  `spec_adl_set`), never re-derived. ADL post-image *reaches* `E` when an
+  associated class or enumeration, or an associated namespace not under
+  `from`, has `home(E)`'s post-image path. The call keeps iff it reaches `E`
+  and gains nothing; it refuses `unsupported_role`, pinning the movers, when:
+  - it no longer reaches `E` (pins: the moving associated entities in `E`'s
+    pre-image namespace, and `E` if it moves);
+  - a moving associated class or enumeration lands in a namespace under `to`
+    that already exists in the unit and declares `E`'s name, or the name is
+    captured (a dependency's declaration joins ADL's set; whether it is viable
+    is overload resolution's to say, and Slip runs none: `planted-swap-template`);
+    pins: those movers and `E`;
+  - the context moves and ordinary lookup of the name from its post-image
+    context reaches a namespace under `to` that already declares the name, or
+    the name is captured (R6a (ii): a non-function there turns ADL off;
+    `adl-hidden-friend-refused`); pins: the context's unit. Operators and
+    ud-suffixes are tested against the TU's declared-names index under the
+    key `operator` + token (`operator"` for any literal operator), since a
+    dependency's operator declared under `to` joins the candidates; an
+    unqualified operator or ud-suffix whose context moves and whose resolved
+    callee would face such a declaration refuses pinning the context's unit
+    and the callee's movers (`fr2_operator_lookup_gains_refused_with_curing_pins`);
+  - the set holds a namespace under `from` that no associated class explains
+    (unknown; and an operator's set that misses `E`, K1/K3): refused iff `E` or
+    the context moves, pinning them.
+  `Lookup::Both` that fails R2(b)/R2(c)/using-shadow and is not kept by ADL
+  refuses `unsupported_role` pinning the moving side among `{E, ctx(p)}`
+  (`pin none` when captured).
 - **First-identifier capture test (`09` §6.2 R2, R5)**: For non-local ordinary
   lookups, the first written identifier is checked against `CaptureSource`:
   - `MergeOnly` exempts a namespace qualifier component (`sub::x`), never a
@@ -1707,9 +1737,49 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   `::name` for global-namespace entities).
 - **R7 (`09` §6.2 R7)**: `Role::Redecl`, `Role::Elaborated`, `Role::SpecTarget`,
   `Role::Base`, and `Role::Designator` flow through the same R1–R4/R12 rules.
-  (`Role::Operator`, `Role::UdSuffix`, `Role::UsingDirective`,
-  `Role::UsingDecl`, `Role::NamespaceAlias` return `NotApplicable` for M4-R2 /
-  M4-R4.)
+- **Using-declarations (WP-195 FR2, ruling 1)**: a `Role::UsingDecl` row is a
+  qualified name whose context is the using-declaration's unit; it follows
+  R2(a)/R3 (respelled to the namespace it named when its qualifier would now
+  reach another, b12), and refuses `unsupported_role` pinning the moving
+  targets when its targets no longer share one post-image scope or that scope
+  is a namespace something else already declares (the snapshot would gain).
+  A qualified name found through a namespace-scope using-declaration is
+  compared with the using-declaration's scope (WB7); a `UsingDecl` row with
+  no recorded shadow whose qualifier names another namespace is compared with
+  that namespace.
+- **Using-directives and namespace aliases (ruling 1)**: the target row keeps
+  when its post-image resolution is exactly its pre-image target, or nothing
+  it involves is under `from`. Otherwise an alias, and an untouched directive
+  or alias whose target is reliable, refuses `unsupported_role` pinning the
+  context's (or the alias's) movers. A directive that now also reaches a
+  namespace a dependency declares refuses only if a declared name there is
+  spelled by an unqualified name of the unit that does not denote a
+  declaration of the directive's own target (b15; names found in the target
+  are judged by their rows, `wa3-relative-directive-silent-rebind`).
+- **Operators and ud-suffixes (ruling 3)**: `Role::Operator` and
+  `Role::UdSuffix` rows are evaluated like calls from Kiln's `how` and
+  associated set: local, `Builtin` and `Injected` keep with no vote; `Member`
+  keeps for the member-only operators (`=`, `[]`, `()`, `->`, conversions) and
+  is otherwise an unknown set; `Adl` follows the ADL rule; ordinary lookups
+  follow R2. They have no qualified spelling, so one that needs an edit
+  refuses `unsupported_role` with the pins that cure it. Capture (R5) is a
+  property of identifiers and is not consulted for them.
+- **Untouched code (ruling 5)**: a qualified name whose entity, scope and
+  context are not under `from` and none of whose qualifier components is
+  (or is an alias) keeps without a test; code outside the migrating set is
+  never respelled.
+- **Reliability (ruling 6)**: an untouched directive or alias is reliable
+  only if the directives and aliases its target was found through still apply
+  from the post-image placement, recursively (`directive_scope_applies` on
+  the post-image placement).
+- **R12 before R3/R4 (ruling 4)**: the macro tier of the whole name is
+  classified before any spelling is built; a name that needs an edit and has
+  no plain bytes (pasted, crossing, read-only macro body) refuses with its
+  reason and pins. Slip never reads bytes to find the name. A declarator-id
+  (`Role::Redecl`) of a moving entity whose bytes Kiln gives no editable range
+  for (a declarator in a non-main file reached through `#include` of a `.inc`
+  or header: Kiln returns none, `c01`, `c08`) refuses `crossing` pinning the
+  entity, never a silent skip (`fr2_declarator_outside_main_file_refused_crossing`).
 - **R8 & R12 (`09` §6.2 R8, R12, §9.1–§9.2)**: Every edit covers the whole
   written name (`[whole_lo, name.hi)`, including leading `::` and all namespace
   qualifier tokens) as one `Piece::Spelled { key, text }` where `key` is the
@@ -1729,13 +1799,36 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   (SF3)**: Entries flagged `REF_UNRESOLVED`, and entity-less entries lacking
   `REF_DEPENDENT` (not `REF_BUILTIN`), refuse with `Reason::NotPlain` and
   `pin none` in owned files (never silently dropped). A dependent name with no
-  definition-context found set, an empty found set, or whose found set all
-  passes R2 is kept (no refusal). Otherwise, in a read-only file it emits
+  definition-context found set (a name a dependent base's using-declaration
+  introduces, or a member named in a dependent scope) keeps if member-like
+  (after `.`/`->`, or qualified by a non-namespace), or, under ruling 5, when
+  its context does not move and no qualifier component touches `from`;
+  otherwise it refuses `dependent` pinning the moving context (curing: stay
+  the context; Kiln request: a found set for such names). A found set whose members all pass R2 (or, untouched, touch
+  nothing under `from`) keeps. An unqualified call whose set carries
+  `FOUND_ADL` is also judged at each specialisation Kiln records
+  (`specs_of`, `spec_adl_set`) by the ADL rule above, for callees not in the
+  definition-context set (WB4, ruling 2); with an empty definition-context set
+  and a moving context it refuses, pinning the context, when ordinary lookup
+  from the post-image context could gain a declaration of the name (captured,
+  or declared in an existing namespace under `to` on that context's path:
+  b20). A member that ordinary lookup at the definition no longer finds needs
+  an edit even where ADL at the specialisations seen finds it (`09` §6.2 R9
+  `dependent_adl`: not every instantiation is seen). Otherwise, in a read-only file it emits
   `refuse(not_owned)` (R1, pinning the moving members of the found set); in an
   owned file it emits `refuse(dependent)` (`Reason::Dependent = 40`) pinning
   the moving members of the found set plus `ctx(p)`'s unit if `ctx(p)` moves
   (or the moving members of the found set alone when qualified; **`pin none`**
   when captured under R5 per `09` §11.3, WP-195 FR1 SF4).
+- **Macro-body name keeps (ruling 7)**: a kept name whose qualifier is in a
+  macro argument and whose name token is in the macro body (a crossing whole
+  name) votes `keep` on the body's name token, so another expansion's edit of
+  that token contests rather than silently changing this one.
+- **Accepting keeps (ruling 8, `spec/edits.md` §4.3)**: a keep whose referent
+  moves (or whose using-shadow scope does) records the spelling it would accept
+  (`KeepSite.accepts`: the R3/R4 spelling of `E` built in its own reading); when
+  every keep at a site accepts exactly the one replace's pieces, the site is
+  live, not contested.
 - **`keep` votes (`09` §3.4, `spec/edits.md` §4.3; WP-195 FR1 WA1/WA2)**:
   **Every** kept reference casts a `keep` vote on its owned bytes, whatever its
   interest — across R2(0), R2(a)–(d), R1 owned-byte skips (tier-2 owned macro
@@ -1749,11 +1842,12 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
 
 | Counter | Definition |
 |---|---|
-| `m4.r1a.references_examined` | Resolved written references examined by `plan_requalify` (excluding `NotApplicable` roles/NNS namespace components/ADL-only rows) |
+| `m4.r1a.references_examined` | Resolved written references examined by `plan_requalify` (every row but pure namespace qualifier components) |
 | `m4.r1a.keeps_written` | `keep` vote claims written by `plan_requalify` (primary whole-name votes plus tier-2 macro-body qualifier keep votes) |
 | `m4.r1a.edits_written` | `replace` claims (`Piece::Spelled`) written by `plan_requalify` |
 | `m4.r1a.refusals_written` | `refuse` claims written by `plan_requalify` (`not_owned`, `crossing`, `macro_body`, `pasted`, `dependent`, etc.) |
 | `m4.r1a.dependents_examined` | Dependent written names examined by `plan_requalify` |
+| `m4.r1a.defaults_reached` | Rows that no rule decided (ruling 0); always 0, asserted by the tests |
 
 ## Tests
 
@@ -1787,7 +1881,10 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   `engine_every_lookup_consulted`, adversarial variant probes `V1`–`V12`,
   Fix Round 1 regression & variant suites (`fr1_wa1_wa2_every_keep_casts_a_vote`,
   `fr1_wa3_sf6_relative_targets_and_m14`, `fr1_sf4_and_ne2_pins_must_cure`,
-  `fr1_sf2_sf3_m19_and_sf7`), and the non-flaky distinct-reference cost, memory,
+  `fr1_sf2_sf3_m19_and_sf7`), Fix Round 2's `fr2_*` suites (the reviewer's
+  round-2 probes `FR2_PROBES` with compile-and-run of each post-image, the
+  curing pin sets, ruling 0's no-default check and the ADL-gain fixtures), and
+  the non-flaky distinct-reference cost, memory,
   and vote-volume benchmark (`cost_guide_real_distinct_refs_and_memory_and_votes`).
 
 ## Open questions
