@@ -37,6 +37,7 @@ use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, TemplLinkKind};
 use slip_kiln::kiln::ast::linkage::Linkage;
 use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::source::image_locs::is_predefined;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::KeyKind;
@@ -1844,13 +1845,17 @@ impl Walk<'_> {
         }
     }
 
-    /// The buffer of file location `loc`, if it is a file.
+    /// The buffer of file location `loc`, if it is a file: not the scratch
+    /// space, and not a buffer Kiln names as its own (`<built-in>`,
+    /// `<command line>`, `<stdin>`), which Kiln's `is_predefined` decides
+    /// by the name until Kiln records a buffer's kind
+    /// (`docs/requests/kiln-workarounds.md` row 41, KR21).
     pub(crate) fn buffer_of(&self, loc: Loc) -> Option<FileId> {
         if self.sm.is_written_in_scratch_space(loc) {
             return None;
         }
         let (file, _) = self.sm.offset_of(loc)?;
-        if self.sm.file_name(file).starts_with('<') {
+        if is_predefined(self.sm.file_name(file)) {
             return None;
         }
         Some(file)
@@ -1978,6 +1983,7 @@ const INCLUDE_CHAIN_LIMIT: usize = 4096;
 
 #[cfg(test)]
 mod tests {
+    use slip_kiln::kiln::source::image_locs::is_predefined;
     use slip_kiln::kiln::source::{FileId, SourceManager};
     use slip_model::transform::Ownership;
 
@@ -2020,7 +2026,7 @@ mod tests {
             let name = sm.file_name(f);
             match name.strip_prefix("/post/") {
                 Some(rest) => p(&format!("/subject/{rest}")),
-                None if name.starts_with('<') => Vec::new(),
+                None if is_predefined(name) => Vec::new(),
                 None => p(name),
             }
         };
@@ -2098,7 +2104,7 @@ mod tests {
         let (sm, ids) = buffers(&names);
         let subject = |f: FileId| -> Vec<u8> {
             let name = sm.file_name(f);
-            if name.starts_with('<') {
+            if is_predefined(name) {
                 return Vec::new();
             }
             let real = name.replacen("/b/gen/link.h", "/opt/dep/d.h", 1);

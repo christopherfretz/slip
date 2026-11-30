@@ -40,6 +40,8 @@ Everything Slip asks of Kiln when it thaws, in priority order, with the migratio
 | 19 | **Accepts-invalid**, low: Kiln accepts `W<Ts...>(t)...` (from WP-214 fix round 2). | Defect | No | none |
 | 20 | **K-e1 reproductions**, if kiln-helper asks (folded into WP-3794 part 3); with the coordinator from WP-191 fix round 5. K-f1 is Kiln WP-3812, not on Kiln main. | — | No | 4 |
 | 21 | **Kiln WP-3824**, the list of shapes where Kiln and clang knowingly differ: accepted, in Kiln's queue. Slip reads it when it lands. | — | No | none |
+| 22 | [KR21](KR21-buffer-kind.md): the kind of a buffer (a file, the predefines buffer, `<stdin>`, the scratch space, a module's copy of a file), set when Kiln makes it. Low priority. | S | No | 41 |
+| 23 | **PR #61 fix round 3, two clang/Kiln differences** (low; Slip is conservative on both, no wrong equal). (a) **Range-for `!=`:** clang 19 selects `::operator!=` on both sides of the pair; Kiln's `by_stmt` follows the definition context, so Slip says `Changed`. (b) **`co_await` with a non-dependent promise** (shapes `ndp_await`, `glam_ndp`, `ndp_nondep_operand`): clang looks the operator up again in `getCurScope()` in its `TransformCoawaitExpr` (a clang FIXME); Kiln follows the definition context, and Slip refuses. **Question:** which does Kiln intend to match? | Question | No | none |
 
 ### Reproductions for items 7, 15 and 16
 

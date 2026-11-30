@@ -3236,30 +3236,29 @@ impl Report {
         };
         for (file, c, bad) in shown.iter().take(HINT_MAX) {
             let (_, main) = bad[0];
+            // An affected observer that did not list this cutter, but may
+            // have dropped it at its cap, may be one more; its files through
+            // the cutter are then unknown too, so no list is exact.
+            let unknown =
+                dropping.iter().any(|&(p, _, last)| !c.observers.contains_key(&p) && *file > last);
+            let at_least = if unknown { "at least " } else { "" };
             let mut details = Vec::new();
-            if !c.entered.is_empty() {
-                details.push(format!("entered: {}", format_cut_files(&c.entered, c.entered_more)));
+            if !c.entered.is_empty() || unknown {
+                details.push(format!(
+                    "entered: {}",
+                    format_cut_files(&c.entered, c.entered_more, unknown)
+                ));
             }
-            if !c.tainted.is_empty() {
+            if !c.tainted.is_empty() || unknown {
                 details.push(format!(
                     "WP-180 tainted: {}",
-                    format_cut_files(&c.tainted, c.tainted_more)
+                    format_cut_files(&c.tainted, c.tainted_more, unknown)
                 ));
             }
             let detail_suffix = if details.is_empty() {
                 String::new()
             } else {
                 format!("; {}", details.join("; "))
-            };
-            // An affected observer that did not list this cutter, but may
-            // have dropped it at its cap, may be one more.
-            let at_least = if dropping
-                .iter()
-                .any(|&(p, _, last)| !c.observers.contains_key(&p) && *file > last)
-            {
-                "at least "
-            } else {
-                ""
             };
             if is_explicit_readonly(file) {
                 let _ = writeln!(
@@ -3741,24 +3740,30 @@ fn read_only_cuts_more_line(
 
 /// Formats up to 4 paths from a read-only cut's folded `entered` or
 /// `tainted` set, then the files not shown (§9.4, "Folded counts"). `more`
-/// is the greatest count any one shard omitted past its 16: when it is 0,
-/// every file is in `files` and `+N more` is exact; otherwise the union of
-/// the kept lists cannot say how many distinct files there are, and
-/// `at least N more` gives a lower bound (the union, or the 16 kept plus
-/// `more` of the shard that omitted most, whichever is larger).
-fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64) -> String {
+/// is the greatest count any one shard omitted past its 16; `unknown` says
+/// an affected observer that did not list the cutter may have dropped it at
+/// its 16-cutter cap, so its files through the cutter are missing here.
+/// When neither holds, every file is in `files` and `+N more` is exact.
+/// Otherwise the true number is unknown and `at least N more` gives a lower
+/// bound from what is known (the union, or the 16 kept plus `more` of the
+/// shard that omitted most, whichever is larger), or `maybe more` when that
+/// bound shows nothing past the paths printed.
+fn format_cut_files(files: &BTreeSet<Vec<u8>>, more: u64, unknown: bool) -> String {
     const MAX_SHOWN: u64 = 4;
     let max_shown = MAX_SHOWN as usize;
     let mut parts: Vec<String> = files.iter().take(max_shown).map(|f| path(f)).collect();
     let listed = files.len() as u64;
-    if more == 0 {
+    if more == 0 && !unknown {
         if listed > MAX_SHOWN {
             parts.push(format!("+{} more", listed - MAX_SHOWN));
         }
     } else {
         let kept = slip_model::ownership::ReadOnlyCut::FILES_MAX as u64;
-        let total = listed.max(kept.saturating_add(more));
-        parts.push(format!("at least {} more", total.saturating_sub(MAX_SHOWN)));
+        let total = if more == 0 { listed } else { listed.max(kept.saturating_add(more)) };
+        match total.saturating_sub(MAX_SHOWN) {
+            0 => parts.push("maybe more".to_owned()),
+            n => parts.push(format!("at least {n} more")),
+        }
     }
     parts.join(", ")
 }
