@@ -1,4 +1,4 @@
-//! `cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--shard <i>/<n>] [--record-durations <file>] [--parallel-steps] [--gate-files-unchanged <base>]`:
+//! `cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--shard <i>/<n>] [--record-durations <file>] [--parallel-steps] [--gate-files-unchanged <base> [--head <rev>]]`:
 //! the gate (`spec/harness.md` §2, `docs/wp/WP-213.md`).
 //!
 //! Steps run in gate order ([`STEPS`]). `--quick` keeps the quick steps;
@@ -44,20 +44,55 @@ use std::time::{Duration, Instant};
 /// the `kiln-boundary` lint enforces).
 pub const KILN_CRATES: &[&str] = lint::KILN_LINKING;
 
-/// Repository paths that define the CI gate (`docs/wp/WP-213.md`).
+/// Repository paths that define the CI gate (`docs/ci.md`, `docs/wp/WP-213.md`).
 /// A PR that changes any of these relative to `main` must be gated locally and
 /// reviewed like trusted base rather than relying on Actions alone.
-pub const GATE_FILES: &[&str] =
-    &[".github", "xtask/ci-shards.toml", "xtask/src/ci.rs", "xtask/src/test_runner.rs"];
+///
+/// A pattern ending in `/` is a directory: the path itself and everything
+/// under it. A pattern starting with `**/` is a file name anywhere (rustfmt
+/// and clippy look for their configuration in every parent directory). A
+/// pattern ending in `*` is a prefix. Any other pattern is one exact path.
+pub const GATE_FILES: &[&str] = &[
+    // The workflow itself.
+    ".github/",
+    // The `xtask` alias, a test runner, `[env]`, rustflags.
+    ".cargo/",
+    // The gate's code, its dispatch, the lint, transform and clang-lint
+    // steps, the shard table, the manifest-lint allow-list.
+    "xtask/",
+    // Members, default members, workspace lints, profiles, `[patch]`.
+    "Cargo.toml",
+    // The rustc, clippy and rustfmt versions.
+    "rust-toolchain.toml",
+    // fmt and clippy configuration, by name, wherever it is.
+    "**/rustfmt.toml",
+    "**/.rustfmt.toml",
+    "**/clippy.toml",
+    "**/.clippy.toml",
+    // Process spawn, wait and kill, the jobserver, signals: every verdict
+    // passes through it.
+    "crates/slip_exec/",
+    // The JSON reader `xtask` parses cargo's messages and metadata with.
+    "crates/slip_model/src/json*",
+];
 
 /// Returns whether a repository-relative path belongs to [`GATE_FILES`].
 pub fn is_gate_file(path: &str) -> bool {
     let norm = path.strip_prefix("./").unwrap_or(path);
-    norm == ".github"
-        || norm.starts_with(".github/")
-        || norm == "xtask/ci-shards.toml"
-        || norm == "xtask/src/ci.rs"
-        || norm == "xtask/src/test_runner.rs"
+    GATE_FILES.iter().any(|pattern| gate_pattern_matches(pattern, norm))
+}
+
+fn gate_pattern_matches(pattern: &str, path: &str) -> bool {
+    if let Some(name) = pattern.strip_prefix("**/") {
+        return path == name || path.ends_with(&format!("/{name}"));
+    }
+    if let Some(dir) = pattern.strip_suffix('/') {
+        return path == dir || path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/'));
+    }
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        return path.starts_with(prefix);
+    }
+    path == pattern
 }
 
 /// One step of the gate.
@@ -82,7 +117,7 @@ pub const STEPS: &[Step] = &[
 
 const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] \
                      [--shard <i>/<n>] [--record-durations <file>] [--parallel-steps] \
-                     [--gate-files-unchanged <base>]\n\
+                     [--gate-files-unchanged <base> [--head <rev>]]\n\
                      steps: lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
 /// A parsed command line.
@@ -99,9 +134,12 @@ pub struct Options {
     /// Overlap `transform` and `clang-lint` concurrently with `test`/`kiln`
     /// (`--parallel-steps`). Off by default.
     pub parallel_steps: bool,
-    /// Standalone check that [`GATE_FILES`] are unchanged relative to `<base>`
-    /// (`--gate-files-unchanged <base>`).
+    /// Standalone check that [`GATE_FILES`] are unchanged between `<base>`
+    /// and the commit `--head` names (`--gate-files-unchanged <base>`).
     pub gate_files_unchanged: Option<String>,
+    /// The commit `--gate-files-unchanged` judges (`--head <rev>`; `None`
+    /// is `HEAD`).
+    pub gate_head: Option<String>,
 }
 
 /// Parses the arguments after `ci`; `Err` is the usage error's message.
@@ -112,6 +150,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut shard: Option<ShardSpec> = None;
     let mut record_durations: Option<PathBuf> = None;
     let mut gate_files_unchanged: Option<String> = None;
+    let mut gate_head: Option<String> = None;
     let mut named: Vec<&str> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -145,17 +184,9 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
                 record_durations = Some(PathBuf::from(val));
             }
             "--gate-files-unchanged" => {
-                let Some(val) = it.next() else {
-                    return Err("`--gate-files-unchanged` needs a base revision".into());
-                };
-                if val.is_empty() || val.starts_with('-') {
-                    return Err(format!("invalid `--gate-files-unchanged` base `{val}`"));
-                }
-                if gate_files_unchanged.is_some() {
-                    return Err("`--gate-files-unchanged` given more than once".into());
-                }
-                gate_files_unchanged = Some(val.clone());
+                take_revision(a, "base", it.next(), &mut gate_files_unchanged)?;
             }
+            "--head" => take_revision(a, "revision", it.next(), &mut gate_head)?,
             other => return Err(format!("unexpected argument `{other}`")),
         }
     }
@@ -169,7 +200,10 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         {
             return Err("`--gate-files-unchanged` cannot be combined with other options".into());
         }
-        return Ok(Options { gate_files_unchanged, ..Options::default() });
+        return Ok(Options { gate_files_unchanged, gate_head, ..Options::default() });
+    }
+    if gate_head.is_some() {
+        return Err("`--head` is only for `--gate-files-unchanged`".into());
     }
     if record_durations.is_some() && shard.is_some_and(|s| s.total > 1) {
         return Err(
@@ -189,6 +223,7 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         .filter(|s| if named.is_empty() { !quick || s.quick } else { named.contains(&s.name) })
         .map(|s| s.name)
         .collect();
+    let shard = no_shard_if_one(shard);
     Ok(Options {
         steps,
         keep_going,
@@ -196,7 +231,35 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         record_durations,
         parallel_steps,
         gate_files_unchanged: None,
+        gate_head: None,
     })
+}
+
+/// The revision after `flag` (`what` names it in messages) into `slot`.
+fn take_revision(
+    flag: &str,
+    what: &str,
+    val: Option<&String>,
+    slot: &mut Option<String>,
+) -> Result<(), String> {
+    let Some(val) = val else {
+        let article = if what == "base" { "a base revision" } else { "a revision" };
+        return Err(format!("`{flag}` needs {article}"));
+    };
+    if val.is_empty() || val.starts_with('-') {
+        return Err(format!("invalid `{flag}` {what} `{val}`"));
+    }
+    if slot.is_some() {
+        return Err(format!("`{flag}` given more than once"));
+    }
+    *slot = Some(val.clone());
+    Ok(())
+}
+
+/// `--shard 1/1` is no shard: the same code path as plain ci (one
+/// partition of everything is everything).
+fn no_shard_if_one(shard: Option<ShardSpec>) -> Option<ShardSpec> {
+    shard.filter(|s| s.total > 1)
 }
 
 /// Explicit process environment inputs for [`run`], isolating the gate and
@@ -277,29 +340,100 @@ pub fn cargo() -> OsString {
     std::env::var_os("CARGO").filter(|c| !c.is_empty()).unwrap_or_else(|| "cargo".into())
 }
 
-/// Lists any paths in [`GATE_FILES`] that differ between `base` and the
-/// working tree at `root` (including committed changes, staged/unstaged edits,
-/// and untracked files under `.github/`).
-pub fn changed_gate_files(root: &Path, base: &str) -> Result<Vec<String>, String> {
-    if base.is_empty() || base.starts_with('-') {
-        return Err(format!("invalid base revision `{base}`"));
-    }
-    let rev_spec = format!("{base}^{{commit}}");
-    let _ = git_stdout(root, &["rev-parse", "--verify", "--quiet", &rev_spec])
-        .map_err(|e| format!("cannot resolve base `{base}`: {e}"))?;
+/// What `--gate-files-unchanged` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateFilesReport {
+    /// The base commit, resolved.
+    pub base_sha: String,
+    /// The judged commit, resolved.
+    pub head_sha: String,
+    /// The paths of [`GATE_FILES`] that differ between the two commits
+    /// (content, mode, type, added or deleted; renames are a deletion and an
+    /// addition).
+    pub changed: Vec<String>,
+}
 
-    let diff_out = git_stdout(root, &["diff", "--name-only", "--no-renames", "-z", base, "--"])?;
-    let mut untracked_args = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
-    untracked_args.extend_from_slice(GATE_FILES);
-    let untracked_out = git_stdout(root, &untracked_args)?;
+/// Compares [`GATE_FILES`] between the commits `base` and `head` (a commit,
+/// not the working tree: what Actions ran is a commit). `Err` when either
+/// does not resolve to a commit, when git fails, or when the commits agree
+/// but the index or the working tree at `root` differs from `head` under
+/// [`GATE_FILES`] (staged, unstaged, untracked or ignored files): the answer
+/// would then be about a tree nobody committed. (When the commits disagree,
+/// the answer is "changed" whatever the tree holds.)
+pub fn changed_gate_files(root: &Path, base: &str, head: &str) -> Result<GateFilesReport, String> {
+    let base_sha = resolve_commit(root, base, "base")?;
+    let head_sha = resolve_commit(root, head, "head")?;
 
-    let mut changed = BTreeSet::new();
-    for raw in diff_out.split('\0').chain(untracked_out.split('\0')) {
-        if !raw.is_empty() && is_gate_file(raw) {
-            changed.insert(raw.to_owned());
+    let diff_out = git_stdout(
+        root,
+        &["diff", "--name-only", "--no-renames", "-z", &base_sha, &head_sha, "--"],
+    )?;
+    let changed: BTreeSet<String> = diff_out
+        .split('\0')
+        .filter(|raw| !raw.is_empty() && is_gate_file(raw))
+        .map(str::to_owned)
+        .collect();
+    if changed.is_empty() {
+        let dirty = dirty_gate_files(root, &head_sha)?;
+        if !dirty.is_empty() {
+            return Err(format!(
+                "the index or working tree differs from head {head_sha} under the gate files \
+                 (commit or clean them, or judge the commit from a clean checkout): {}",
+                dirty.join(", ")
+            ));
         }
     }
-    Ok(changed.into_iter().collect())
+    Ok(GateFilesReport { base_sha, head_sha, changed: changed.into_iter().collect() })
+}
+
+fn resolve_commit(root: &Path, rev: &str, what: &str) -> Result<String, String> {
+    if rev.is_empty() || rev.starts_with('-') {
+        return Err(format!("invalid {what} revision `{rev}`"));
+    }
+    let spec = format!("{rev}^{{commit}}");
+    let out = git_stdout(root, &["rev-parse", "--verify", "--quiet", &spec])
+        .map_err(|e| format!("cannot resolve {what} `{rev}`: {e}"))?;
+    let sha = out.trim();
+    if sha.is_empty() {
+        return Err(format!("cannot resolve {what} `{rev}`"));
+    }
+    Ok(sha.to_owned())
+}
+
+/// The paths under [`GATE_FILES`] where the index or the working tree at
+/// `root` differs from the commit `head_sha`, or that are untracked or
+/// ignored there.
+fn dirty_gate_files(root: &Path, head_sha: &str) -> Result<Vec<String>, String> {
+    let staged = git_stdout(
+        root,
+        &["diff", "--cached", "--name-only", "--no-renames", "-z", head_sha, "--"],
+    )?;
+    let unstaged =
+        git_stdout(root, &["diff", "--name-only", "--no-renames", "-z", head_sha, "--"])?;
+    let untracked = git_stdout(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    // Ignored files only under the gate files' own paths; the names that may
+    // lie at any depth (`**/`) are looked for everywhere, the target
+    // directory included.
+    let mut ignored_args =
+        vec!["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"];
+    let plain: Vec<String> = GATE_FILES
+        .iter()
+        .map(|p| match p.strip_prefix("**/") {
+            Some(name) => format!(":(glob)**/{name}"),
+            None => p.trim_end_matches('/').to_owned(),
+        })
+        .collect();
+    ignored_args.extend(plain.iter().map(String::as_str));
+    let ignored = git_stdout(root, &ignored_args)?;
+    let mut dirty = BTreeSet::new();
+    for out in [&staged, &unstaged, &untracked, &ignored] {
+        for raw in out.split('\0') {
+            if !raw.is_empty() && is_gate_file(raw) {
+                dirty.insert(raw.to_owned());
+            }
+        }
+    }
+    Ok(dirty.into_iter().collect())
 }
 
 fn git_stdout(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -349,22 +483,30 @@ fn git_stdout(root: &Path, args: &[&str]) -> Result<String, String> {
         .map_err(|e| format!("non-UTF-8 stdout from `git {}`: {e}", args.join(" ")))
 }
 
-fn run_gate_files_unchanged(root: &Path, base: &str, out: &mut dyn Write) -> bool {
-    let ok = match changed_gate_files(root, base) {
-        Ok(changed) if changed.is_empty() => {
-            let _ = writeln!(out, "gate-files-unchanged: ok (base {base})");
-            true
-        }
-        Ok(changed) => {
-            for path in &changed {
+fn run_gate_files_unchanged(root: &Path, base: &str, head: &str, out: &mut dyn Write) -> bool {
+    let ok = match changed_gate_files(root, base, head) {
+        Ok(report) => {
+            let _ = writeln!(out, "gate-files-unchanged: base {base} = {}", report.base_sha);
+            let _ = writeln!(out, "gate-files-unchanged: head {head} = {}", report.head_sha);
+            for path in &report.changed {
                 let _ = writeln!(out, "gate-files-unchanged: changed: {path}");
             }
-            let _ = writeln!(
-                out,
-                "gate-files-unchanged: FAILED ({} gate file(s) changed relative to {base})",
-                changed.len()
-            );
-            false
+            if report.changed.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "gate-files-unchanged: ok (head {} against base {base})",
+                    report.head_sha
+                );
+                true
+            } else {
+                let _ = writeln!(
+                    out,
+                    "gate-files-unchanged: FAILED ({} gate file(s) changed in head {} relative to {base})",
+                    report.changed.len(),
+                    report.head_sha
+                );
+                false
+            }
         }
         Err(e) => {
             let _ = writeln!(out, "gate-files-unchanged: error: {e}");
@@ -380,8 +522,11 @@ fn run_gate_files_unchanged(root: &Path, base: &str, out: &mut dyn Write) -> boo
 /// passed.
 pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut dyn Write) -> bool {
     if let Some(base) = &opts.gate_files_unchanged {
-        return run_gate_files_unchanged(root, base, out);
+        let head = opts.gate_head.as_deref().unwrap_or("HEAD");
+        return run_gate_files_unchanged(root, base, head, out);
     }
+    let normalised = Options { shard: no_shard_if_one(opts.shard), ..opts.clone() };
+    let opts = &normalised;
     if let Some(refusal) = bless_refusal(env.bless.as_deref()) {
         let _ = writeln!(out, "{refusal}");
         let _ = writeln!(out, "ci: FAILED ({BLESS} is set)");
@@ -402,18 +547,30 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
     failed.is_empty()
 }
 
+/// Where the output of a step's cargo children goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Children {
+    /// The inherited stdout and stderr, live.
+    Inherit,
+    /// Captured and written to the step's writer when the child ends, so it
+    /// stands under the step's own header (the buffered lane of
+    /// `--parallel-steps`).
+    Capture,
+}
+
 fn run_single_step_logged(
     name: &'static str,
     opts: &Options,
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    children: Children,
     out: &mut dyn Write,
 ) -> bool {
     let _ = writeln!(out, "==> {name}");
     let _ = out.flush();
     let start = Instant::now();
-    let outcome = run_step(name, opts, root, cargo, env, out);
+    let outcome = run_step(name, opts, root, cargo, env, children, out);
     if outcome.ok {
         let secs = start.elapsed().as_secs_f64();
         match outcome.test_stats {
@@ -449,7 +606,7 @@ fn run_steps_sequential(
 ) -> Vec<&'static str> {
     let mut failed = Vec::new();
     for &name in &opts.steps {
-        let ok = run_single_step_logged(name, opts, root, cargo, env, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
         if !ok {
             failed.push(name);
             if !opts.keep_going {
@@ -477,7 +634,7 @@ fn run_steps_parallel(
         if !matches!(name, "lint" | "fmt" | "clippy") {
             continue;
         }
-        let ok = run_single_step_logged(name, opts, root, cargo, env, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
         if !ok {
             failed_set.insert(name);
             if !opts.keep_going {
@@ -501,7 +658,7 @@ fn run_steps_parallel(
 
     if lane_a.is_empty() || lane_b.is_empty() {
         for name in lane_a.into_iter().chain(lane_b) {
-            let ok = run_single_step_logged(name, opts, root, cargo, env, out);
+            let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
             if !ok {
                 failed_set.insert(name);
                 if !opts.keep_going {
@@ -510,56 +667,7 @@ fn run_steps_parallel(
             }
         }
     } else {
-        let any_failed = AtomicBool::new(false);
-        let keep_going = opts.keep_going;
-        let ((buf_a, fail_a), (buf_b, fail_b)) = std::thread::scope(|scope| {
-            let h_b = scope.spawn(|| {
-                let mut buf = Vec::new();
-                let mut fails = Vec::new();
-                for &name in &lane_b {
-                    if !keep_going && any_failed.load(Ordering::Acquire) {
-                        break;
-                    }
-                    let ok = run_single_step_logged(name, opts, root, cargo, env, &mut buf);
-                    if !ok {
-                        fails.push(name);
-                        any_failed.store(true, Ordering::Release);
-                        if !keep_going {
-                            break;
-                        }
-                    }
-                }
-                (buf, fails)
-            });
-            let mut buf_a = Vec::new();
-            let mut fail_a = Vec::new();
-            for &name in &lane_a {
-                if !keep_going && any_failed.load(Ordering::Acquire) {
-                    break;
-                }
-                let ok = run_single_step_logged(name, opts, root, cargo, env, &mut buf_a);
-                if !ok {
-                    fail_a.push(name);
-                    any_failed.store(true, Ordering::Release);
-                    if !keep_going {
-                        break;
-                    }
-                }
-            }
-            let res_b = h_b.join().unwrap_or_else(|_| {
-                let mut msg = Vec::new();
-                let _ = writeln!(msg, "error: parallel step lane panicked");
-                (msg, lane_b.clone())
-            });
-            ((buf_a, fail_a), res_b)
-        });
-
-        let _ = out.write_all(&buf_a);
-        let _ = out.write_all(&buf_b);
-        let _ = out.flush();
-        for f in fail_a.into_iter().chain(fail_b) {
-            failed_set.insert(f);
-        }
+        failed_set.extend(run_overlapped_lanes(&lane_a, &lane_b, opts, root, cargo, env, out));
     }
 
     if !failed_set.is_empty() && !opts.keep_going {
@@ -567,7 +675,7 @@ fn run_steps_parallel(
     }
 
     for name in post {
-        let ok = run_single_step_logged(name, opts, root, cargo, env, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
         if !ok {
             failed_set.insert(name);
             if !opts.keep_going {
@@ -576,6 +684,115 @@ fn run_steps_parallel(
         }
     }
     ordered_failures(&failed_set)
+}
+
+/// The overlap of `--parallel-steps`: `lane_a` (`test`, `kiln`) and
+/// `lane_b` (`transform`, `clang-lint`) at once. Returns the failed steps.
+fn run_overlapped_lanes(
+    lane_a: &[&'static str],
+    lane_b: &[&'static str],
+    opts: &Options,
+    root: &Path,
+    cargo: &OsStr,
+    env: &StepEnv,
+    out: &mut dyn Write,
+) -> Vec<&'static str> {
+    // Lane A (`test`, `kiln`) writes live, its children too; lane B
+    // (`transform`, `clang-lint`) buffers its lines and its children's
+    // output and is written after lane A, so every line stands under its
+    // own step's header, in gate order.
+    let any_failed = AtomicBool::new(false);
+    let lane_a_done = AtomicBool::new(false);
+    let keep_going = opts.keep_going;
+    let (fail_a, (buf_b, fail_b)) = std::thread::scope(|scope| {
+        let h_b = scope.spawn(|| {
+            let mut buf = Vec::new();
+            let mut fails = Vec::new();
+            for &name in lane_b {
+                if !keep_going && any_failed.load(Ordering::Acquire) {
+                    break;
+                }
+                let slot = second_lane_slot(env, &lane_a_done);
+                let ok = run_single_step_logged(
+                    name,
+                    opts,
+                    root,
+                    cargo,
+                    env,
+                    Children::Capture,
+                    &mut buf,
+                );
+                drop(slot);
+                if !ok {
+                    fails.push(name);
+                    any_failed.store(true, Ordering::Release);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            }
+            (buf, fails)
+        });
+        let mut fail_a = Vec::new();
+        for &name in lane_a {
+            if !keep_going && any_failed.load(Ordering::Acquire) {
+                break;
+            }
+            let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
+            if !ok {
+                fail_a.push(name);
+                any_failed.store(true, Ordering::Release);
+                if !keep_going {
+                    break;
+                }
+            }
+        }
+        lane_a_done.store(true, Ordering::Release);
+        let res_b = h_b.join().unwrap_or_else(|_| {
+            let mut msg = Vec::new();
+            let _ = writeln!(msg, "error: parallel step lane panicked");
+            (msg, lane_b.to_vec())
+        });
+        (fail_a, res_b)
+    });
+
+    let _ = out.write_all(&buf_b);
+    let _ = out.flush();
+    fail_a.into_iter().chain(fail_b).collect()
+}
+
+/// The jobserver slot lane B of `--parallel-steps` holds while one of its
+/// steps runs. The process's implicit token is lane A's (its cargo build and
+/// its first test binary run on it); lane B's child is a jobserver client
+/// that also takes an implicit token, so lane B first holds one byte read
+/// from the fifo for it. Once lane A has finished, the implicit token is
+/// free again and lane B stops waiting for a byte. Without a jobserver
+/// nothing is held (`SLIP_CI_JOBS` alone bounds the work).
+fn second_lane_slot(env: &StepEnv, lane_a_done: &AtomicBool) -> Vec<jobserver::Token> {
+    let Some(flags) = env.makeflags.as_deref() else { return Vec::new() };
+    let pool = jobserver::Pool::from_makeflags(flags);
+    if pool.is_free() {
+        return Vec::new();
+    }
+    // This pool's own implicit token stands for nothing (lane A has the
+    // process's); take it so the next acquisition is a byte of the fifo.
+    let implicit = pool.acquire();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let request = pool.request(move |token| {
+        let _ = tx.send(token);
+    });
+    loop {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(byte) => return vec![implicit, byte],
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if lane_a_done.load(Ordering::Acquire) {
+                    drop(request);
+                    return vec![implicit];
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return vec![implicit],
+        }
+    }
 }
 
 fn ordered_failures(failed_set: &BTreeSet<&'static str>) -> Vec<&'static str> {
@@ -603,6 +820,7 @@ fn run_step(
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    children: Children,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
@@ -647,15 +865,19 @@ fn run_step(
                 let _ = writeln!(out, "transform: no transform tests yet (spec/harness.md §6)");
                 true
             }
-            Ok(_) => cargo_ok(cargo, root, &["xtask", "transform"], out),
+            Ok(_) => cargo_run(cargo, root, &["xtask", "transform"], children, out),
             Err(e) => {
                 let _ = writeln!(out, "transform: {e}");
                 false
             }
         }),
-        "clang-lint" => {
-            StepOutcome::plain(cargo_ok(cargo, root, &["xtask", "transform", "--clang-lint"], out))
-        }
+        "clang-lint" => StepOutcome::plain(cargo_run(
+            cargo,
+            root,
+            &["xtask", "transform", "--clang-lint"],
+            children,
+            out,
+        )),
         "release" => StepOutcome::plain(cargo_ok(
             cargo,
             root,
@@ -858,7 +1080,7 @@ fn execute_step_binaries(
         test_runner::run_binaries_with_options(runnable_specs.to_owned(), pool, &run_opts, out);
 
     let mut count_ok = true;
-    let verify_res = if opts.shard.is_none_or(|s| s.total == 1) {
+    let verify_res = if opts.shard.is_none() {
         test_runner::verify_results_match_expected(&summary, expected)
     } else {
         test_runner::verify_shard_results_match_assigned(&summary, runnable_specs)
@@ -872,9 +1094,7 @@ fn execute_step_binaries(
     let unsplit_updates: BTreeMap<String, f64> = summary
         .results
         .iter()
-        .filter(|r| {
-            opts.shard.is_none_or(|s| s.total == 1) || shard_cfg.split_parts(&r.timing_key) <= 1
-        })
+        .filter(|r| opts.shard.is_none() || shard_cfg.split_parts(&r.timing_key) <= 1)
         .map(|r| (r.timing_key.clone(), r.duration.as_secs_f64()))
         .collect();
     if !unsplit_updates.is_empty() && target_dir.is_dir() {
@@ -1000,6 +1220,63 @@ fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
         cmd.env_remove(var);
     }
     cmd
+}
+
+fn cargo_run(
+    cargo: &OsStr,
+    root: &Path,
+    args: &[&str],
+    children: Children,
+    out: &mut dyn Write,
+) -> bool {
+    match children {
+        Children::Inherit => cargo_ok(cargo, root, args, out),
+        Children::Capture => cargo_captured(cargo, root, args, out),
+    }
+}
+
+/// [`cargo_ok`] with the child's stdout and stderr captured together (one
+/// pipe, so their order is kept) and written to `out` when it ends.
+fn cargo_captured(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
+    let what = format!("{} {}", cargo.to_string_lossy(), args.join(" "));
+    let pipe = std::io::pipe().and_then(|(r, w)| {
+        let w2 = w.try_clone()?;
+        Ok((r, w, w2))
+    });
+    let (mut reader, w_out, w_err) = match pipe {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(out, "cannot run `{what}`: cannot create a pipe: {e}");
+            return false;
+        }
+    };
+    let cmd = cargo_command(cargo, root, args);
+    let io = Io { stdin: Stdio::null(), stdout: Stdio::from(w_out), stderr: Stdio::from(w_err) };
+    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = writeln!(out, "cannot run `{what}`: {e}");
+            return false;
+        }
+    };
+    let mut captured = Vec::new();
+    let read = reader.read_to_end(&mut captured);
+    let status = child.wait();
+    let _ = out.write_all(&captured);
+    if !captured.is_empty() && !captured.ends_with(b"\n") {
+        let _ = writeln!(out);
+    }
+    if let Err(e) = read {
+        let _ = writeln!(out, "error reading the output of `{what}`: {e}");
+        return false;
+    }
+    match status {
+        Ok(status) => status.success(),
+        Err(e) => {
+            let _ = writeln!(out, "cannot wait for `{what}`: {e}");
+            false
+        }
+    }
 }
 
 fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {

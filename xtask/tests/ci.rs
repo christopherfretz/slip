@@ -946,6 +946,7 @@ fn make_sharded_fake_env(tag: &str) -> (FakeEnv, PathBuf, PathBuf) {
              for t in \"$@\"; do\n\
                echo \"$t\" >> \"{log}\"\n\
              done\n\
+             echo \"test result: ok. $# passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\"\n\
              exit 0\n",
             log = split_log_path.display()
         ),
@@ -1010,12 +1011,15 @@ fn wp213_end_to_end_sharding_exact_union_and_failing_slice() {
         "bins/ranges",
         "if [ \"$1\" = --list ]; then\n\
            for i in 00 01 02 03 04 05 06; do echo \"ranges::case_$i: test\"; done\n\
+           echo ''\n\
+           echo '7 tests, 0 benchmarks'\n\
            exit 0\n\
          fi\n\
          shift\n\
          for t in \"$@\"; do\n\
            if [ \"$t\" = ranges::case_05 ]; then echo \"BOOM $t\" >&2; exit 1; fi\n\
          done\n\
+         echo \"test result: ok. $# passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\"\n\
          exit 0\n",
     );
     let mut failing_shards = Vec::new();
@@ -1232,6 +1236,287 @@ fn wp213_parallel_steps_overlaps_transform_with_test() {
     );
 }
 
+// WP-213 fix round 1 (SF1): a slice that reports fewer (or more) tests than
+// it named, or no `test result:` line, fails its shard and says why.
+#[test]
+fn wp213_fr1_slice_reporting_the_wrong_count_fails() {
+    let (env, _, _) = make_sharded_fake_env("wp213-slice-count");
+    let wrap = env.wrapped("");
+    let step_env = env.step_env();
+    for (what, run_body) in [
+        (
+            "one fewer",
+            "n=$(( $# - 1 ))\necho \"test result: ok. $n passed; 0 failed; 0 ignored; 0 measured; \
+             0 filtered out; finished in 0.00s\"\n",
+        ),
+        (
+            "one more, as ignored",
+            "echo \"test result: ok. $# passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; \
+             finished in 0.00s\"\n",
+        ),
+        ("silent", ""),
+    ] {
+        let _ = write_script(
+            &env.f,
+            "bins/ranges",
+            &format!(
+                "if [ \"$1\" = --list ]; then\n\
+                   for i in 00 01 02 03 04 05 06; do echo \"ranges::case_$i: test\"; done\n\
+                   echo ''\n\
+                   echo '7 tests, 0 benchmarks'\n\
+                   exit 0\n\
+                 fi\n\
+                 shift\n\
+                 {run_body}exit 0\n"
+            ),
+        );
+        let mut failing = Vec::new();
+        for i in 1..=4 {
+            let opts = Options {
+                steps: vec!["test"],
+                shard: Some(ShardSpec { index: i, total: 4 }),
+                ..Options::default()
+            };
+            let mut buf = Vec::new();
+            let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
+            let out = String::from_utf8(buf).unwrap();
+            if !ok {
+                assert!(out.contains("ran the wrong number of tests"), "{what}: {out}");
+                failing.push(i);
+            }
+        }
+        // Every shard holds a slice of ranges (7 tests in 4 parts).
+        assert_eq!(failing, vec![1, 2, 3, 4], "{what}");
+    }
+}
+
+// WP-213 fix round 1 (SF2): `--shard 1/1` is no shard: the same output, the
+// same cargo calls and the same binary invocations as no `--shard` (no
+// `--list`, no `--exact`, no shard note), even when `xtask/ci-shards.toml`
+// is malformed (a run without `--shard` never reads it).
+#[test]
+fn wp213_fr1_shard_one_of_one_is_no_shard() {
+    let (env, unsplit_log, _) = make_sharded_fake_env("wp213-one-of-one");
+    let ranges_log = env.f.path("ranges_args.log");
+    let _ = write_script(
+        &env.f,
+        "bins/ranges",
+        &format!("echo \"args:$*\" >> \"{}\"\nexit 0\n", ranges_log.display()),
+    );
+    let wrap = env.wrapped("");
+    let step_env = env.step_env();
+    let run_with = |shard: Option<ShardSpec>| {
+        for p in [&env.log, &ranges_log, &unsplit_log] {
+            let _ = std::fs::remove_file(p);
+        }
+        let opts = Options { steps: vec!["test", "kiln"], shard, ..Options::default() };
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        let mut unsplit: Vec<String> = std::fs::read_to_string(&unsplit_log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        unsplit.sort();
+        let notes: Vec<String> = out
+            .lines()
+            .filter(|l| l.contains("shard") || l.contains("note"))
+            .map(str::to_owned)
+            .collect();
+        // Which binary is longest is the host's timing, not the code path.
+        let lines: Vec<String> = normalise_gate_lines(&out)
+            .into_iter()
+            .map(|l| match l.split_once(", longest ") {
+                Some((head, _)) => format!("{head}, longest …)"),
+                None => l,
+            })
+            .collect();
+        (
+            ok,
+            lines,
+            notes,
+            std::fs::read_to_string(&env.log).unwrap_or_default(),
+            std::fs::read_to_string(&ranges_log).unwrap_or_default(),
+            unsplit,
+        )
+    };
+    let one = Some(ShardSpec { index: 1, total: 1 });
+    let plain = run_with(None);
+    assert!(plain.0, "{plain:?}");
+    assert_eq!(plain.4, "args:\n", "ranges runs whole, once: {plain:?}");
+    assert_eq!(run_with(one), plain);
+    assert_eq!(ci::parse_args(&args(&["--shard", "1/1"])).unwrap().shard, None);
+
+    env.f.write("xtask/ci-shards.toml", "[[[ not toml\n");
+    let plain_bad = run_with(None);
+    assert!(plain_bad.0, "{plain_bad:?}");
+    assert_eq!(run_with(one), plain_bad);
+}
+
+// WP-213 fix round 1 (SF8): under `--parallel-steps`, a failing step in the
+// overlapped lane is the one reported, the run fails and stops before
+// `release`, and the lane's output (its child's included) stands under its
+// own step header.
+#[test]
+fn wp213_fr1_parallel_steps_failure_in_each_lane() {
+    let env = FakeEnv::new("wp213-par-fail", &[("alpha", "")]);
+    env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let par_cargo = write_script(
+        &env.f,
+        "bin/par-fail-cargo",
+        &format!(
+            "if [ \"$1\" = xtask ] && [ \"$2\" = transform ]; then\n\
+               if [ \"$3\" = --clang-lint ]; then echo CLANG-LINT-CHILD-OUT; exit \"${{CLANG_RC:-0}}\"; fi\n\
+               echo TRANSFORM-CHILD-OUT\n\
+               exit 0\n\
+             fi\n\
+             exec '{}' \"$@\"\n",
+            env.wrapped("").display()
+        ),
+    );
+    let opts = ci::parse_args(&args(&[
+        "--parallel-steps",
+        "--step",
+        "test",
+        "--step",
+        "transform",
+        "--step",
+        "clang-lint",
+        "--step",
+        "release",
+    ]))
+    .unwrap();
+
+    // Lane B fails (clang-lint), through the binary: exit 1.
+    let out = env
+        .xtask_cmd(
+            &[
+                "--parallel-steps",
+                "--step",
+                "test",
+                "--step",
+                "transform",
+                "--step",
+                "clang-lint",
+                "--step",
+                "release",
+            ],
+            "",
+        )
+        .env("CARGO", &par_cargo)
+        .env("CLANG_RC", "1")
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert_eq!(
+        normalise_gate_lines(&text),
+        [
+            "==> test",
+            "test: ok (Ts; 1 binary, longest alpha Ts)",
+            "==> transform",
+            "transform: ok (Ts)",
+            "==> clang-lint",
+            "clang-lint: FAILED",
+            "ci: FAILED (clang-lint)",
+        ]
+    );
+    let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("no {needle}:\n{text}"));
+    assert!(at("==> transform") < at("TRANSFORM-CHILD-OUT"), "{text}");
+    assert!(at("TRANSFORM-CHILD-OUT") < at("transform: ok"), "{text}");
+    assert!(at("==> clang-lint") < at("CLANG-LINT-CHILD-OUT"), "{text}");
+    assert!(at("CLANG-LINT-CHILD-OUT") < at("clang-lint: FAILED"), "{text}");
+    assert!(!text.contains("==> release"), "{text}");
+
+    // Lane A fails (test), lane B passes.
+    let _ = write_script(&env.f, "bins/alpha", "echo alpha-boom >&2\nexit 1\n");
+    let mut buf = Vec::new();
+    // (Lane B may not have started when the failure stops it.)
+    let ok = ci::run(&opts, env.f.root(), par_cargo.as_os_str(), &env.step_env(), &mut buf);
+    let text = String::from_utf8(buf).unwrap();
+    assert!(!ok, "{text}");
+    assert!(text.contains("test: FAILED\n"), "{text}");
+    assert!(text.ends_with("ci: FAILED (test)\n"), "{text}");
+    assert!(!text.contains("==> release"), "{text}");
+}
+
+// WP-213 fix round 1 (SF8): under a jobserver, the overlapped lane holds a
+// byte of the fifo while its step runs (the process's implicit token is the
+// first lane's), so the process never runs more jobs than it holds tokens;
+// every byte is back afterwards.
+#[test]
+fn wp213_fr1_parallel_steps_takes_a_token_for_the_second_lane() {
+    let env = FakeEnv::new("wp213-par-token", &[("alpha", "")]);
+    env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let fifo = env.f.path("js.fifo");
+    assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+    let mut hold = std::fs::OpenOptions::new().read(true).write(true).open(&fifo).unwrap();
+    std::io::Write::write_all(&mut hold, b"+").unwrap();
+    assert_eq!(slip_exec::jobserver::status(&fifo).unwrap(), 1);
+
+    let go = env.f.path("go");
+    let a_waiting = env.f.path("a.waiting");
+    let b_waiting = env.f.path("b.waiting");
+    let wait_go = |mark: &Path| {
+        format!(
+            ": > \"{m}\"\ni=0\nwhile [ ! -f \"{g}\" ]; do\n  i=$((i+1))\n  \
+             if [ \"$i\" -ge 400 ]; then echo 'no go' >&2; exit 1; fi\n  sleep 0.05\ndone\n",
+            m = mark.display(),
+            g = go.display()
+        )
+    };
+    let _ = write_script(&env.f, "bins/alpha", &wait_go(&a_waiting));
+    let par_cargo = write_script(
+        &env.f,
+        "bin/par-token-cargo",
+        &format!(
+            "if [ \"$1\" = xtask ] && [ \"$2\" = transform ]; then\n\
+               if [ \"$3\" = --clang-lint ]; then exit 0; fi\n\
+               {}\
+               exit 0\n\
+             fi\n\
+             exec '{}' \"$@\"\n",
+            wait_go(&b_waiting),
+            env.wrapped("").display()
+        ),
+    );
+    let opts = ci::parse_args(&args(&[
+        "--parallel-steps",
+        "--step",
+        "test",
+        "--step",
+        "transform",
+        "--step",
+        "clang-lint",
+    ]))
+    .unwrap();
+    let mut step_env = env.step_env();
+    step_env.makeflags = Some(format!("-j2 --jobserver-auth=fifo:{}", fifo.display()));
+    let held_while_both_ran = std::thread::scope(|s| {
+        let run = s.spawn(|| {
+            let mut buf = Vec::new();
+            let ok = ci::run(&opts, env.f.root(), par_cargo.as_os_str(), &step_env, &mut buf);
+            (ok, String::from_utf8(buf).unwrap())
+        });
+        let mut waited = 0;
+        while !(a_waiting.exists() && b_waiting.exists()) && waited < 400 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            waited += 1;
+        }
+        let both = a_waiting.exists() && b_waiting.exists();
+        let idle = slip_exec::jobserver::status(&fifo).unwrap();
+        std::fs::write(&go, "").unwrap();
+        let (ok, text) = run.join().unwrap();
+        assert!(both, "both lanes must be running at once:\n{text}");
+        assert!(ok, "{text}");
+        idle
+    });
+    assert_eq!(held_while_both_ran, 0, "the second lane must hold the fifo's byte");
+    assert_eq!(slip_exec::jobserver::status(&fifo).unwrap(), 1, "the byte must come back");
+    drop(hold);
+}
+
 fn git_ok(root: &Path, args: &[&str]) {
     let out = Command::new("git")
         .args(args)
@@ -1250,102 +1535,318 @@ fn git_ok(root: &Path, args: &[&str]) {
     );
 }
 
-// WP-213: `--gate-files-unchanged <base>` passes when only non-gate files
-// change, and fails whenever any of `.github/`, `xtask/ci-shards.toml`,
-// `xtask/src/ci.rs`, or `xtask/src/test_runner.rs` is modified, added,
-// deleted, renamed away, dirty, or untracked, or when `<base>` is invalid.
-#[test]
-fn wp213_gate_files_unchanged_positive_negative_dirty_and_bad_base() {
-    let f = Fixture::new("gate-files-check");
-    let root = f.root();
+/// A git repository over the lint fixture plus the gate's own files,
+/// committed and tagged `base`.
+fn gate_files_repo(tag: &str) -> Fixture {
+    let f = Fixture::new(tag);
     f.write(".github/workflows/ci.yml", "name: ci\n");
     f.write("xtask/ci-shards.toml", "[splits]\n[durations]\n");
     f.write("xtask/src/ci.rs", "// ci\n");
     f.write("xtask/src/test_runner.rs", "// runner\n");
-    f.write("crates/slip_model/src/lib.rs", "// model\n");
-
+    f.write("crates/slip_model/src/json.rs", "// json\n");
+    f.write("crates/slip_exec/Cargo.toml", "[package]\nname = \"slip_exec\"\n");
+    f.write("crates/slip_exec/src/lib.rs", "// exec\n");
+    f.write("rust-toolchain.toml", "[toolchain]\nchannel = \"1.95.0\"\n");
+    f.write("docs/notes.md", "notes\n");
+    let root = f.root();
     git_ok(root, &["init", "-q"]);
+    git_ok(root, &["config", "core.filemode", "true"]);
     git_ok(root, &["add", "."]);
     git_ok(root, &["commit", "-q", "-m", "base"]);
     git_ok(root, &["tag", "base"]);
+    f
+}
 
-    let run_check = |base: &str| -> (bool, String) {
-        let opts = Options { gate_files_unchanged: Some(base.to_owned()), ..Options::default() };
-        let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
-        let mut buf = Vec::new();
-        let ok = ci::run(&opts, root, "/nonexistent/cargo".as_ref(), &step_env, &mut buf);
-        (ok, String::from_utf8(buf).unwrap())
+/// `cargo xtask ci --gate-files-unchanged <base> [--head <head>]` through
+/// [`ci::run`].
+fn gate_check(f: &Fixture, base: &str, head: Option<&str>) -> (bool, String) {
+    let opts = Options {
+        gate_files_unchanged: Some(base.to_owned()),
+        gate_head: head.map(str::to_owned),
+        ..Options::default()
     };
+    let step_env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    let mut buf = Vec::new();
+    let ok = ci::run(&opts, f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut buf);
+    (ok, String::from_utf8(buf).unwrap())
+}
 
-    // 1. Positive: untouched gate files, even after modifying non-gate files and
-    //    similar-prefix decoys (`.github_other/`, `xtask/src/ci_extra.rs`).
-    f.write("crates/slip_model/src/lib.rs", "// model v2\n");
-    f.write(".github_other/note.txt", "not .github/\n");
-    f.write("xtask/src/ci_extra.rs", "// not ci.rs\n");
-    git_ok(root, &["add", "."]);
-    git_ok(root, &["commit", "-q", "-m", "non-gate changes"]);
-    let (ok, out) = run_check("base");
-    assert!(ok, "non-gate changes must pass:\n{out}");
-    assert!(out.contains("gate-files-unchanged: ok (base base)"), "{out}");
+fn rev(f: &Fixture, r: &str) -> String {
+    let out = Command::new("git")
+        .args(["rev-parse", "--verify", r])
+        .current_dir(f.root())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "rev-parse {r}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
 
-    // 2. Negative: modifying each guarded file individually.
-    for path in [
-        ".github/workflows/ci.yml",
-        "xtask/ci-shards.toml",
-        "xtask/src/ci.rs",
-        "xtask/src/test_runner.rs",
+fn commit_all(f: &Fixture, msg: &str) {
+    git_ok(f.root(), &["add", "-A", "."]);
+    git_ok(f.root(), &["commit", "-q", "--allow-empty", "-m", msg]);
+}
+
+// Every path the gate files name (spec/harness.md §2, docs/ci.md).
+const GATE_FILE_EXAMPLES: &[&str] = &[
+    ".github/workflows/ci.yml",
+    ".cargo/config.toml",
+    "xtask/ci-shards.toml",
+    "xtask/src/ci.rs",
+    "xtask/src/test_runner.rs",
+    "xtask/src/main.rs",
+    "xtask/Cargo.toml",
+    "xtask/tests/new.rs",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+    "crates/slip_cdb/.rustfmt.toml",
+    "clippy.toml",
+    "docs/.clippy.toml",
+    "crates/slip_exec/src/lib.rs",
+    "crates/slip_exec/Cargo.toml",
+    "crates/slip_exec/build.rs",
+    "crates/slip_model/src/json.rs",
+    "crates/slip_model/src/json/read.rs",
+];
+
+// WP-213 fix round 1 (W1/MF1, W2/MF2): `--gate-files-unchanged <base>` judges
+// the commit HEAD: non-gate changes and decoys pass; a committed change to
+// each gate file fails naming it, and its committed revert passes; a rename
+// away fails (`--no-renames`); a bad base is an error. Both commit ids are
+// printed.
+#[test]
+fn wp213_gate_files_unchanged_judges_the_commit() {
+    let f = gate_files_repo("gate-files-commit");
+
+    // Non-gate changes and decoys beside every entry.
+    for decoy in [
+        "crates/slip_model/src/lib.rs",
+        ".github_other/note.txt",
+        ".cargo_other/config.toml",
+        "xtask_other/src/ci.rs",
+        "crates/Cargo.toml.txt",
+        "crates/slip_cdb/Cargo.toml.orig",
+        "docs/rustfmt.toml.md",
+        "rust-toolchain.toml.bak",
+        "crates/slip_exec_other/src/lib.rs",
+        "crates/slip_model/src/jso.rs",
+        "crates/slip_model/json.rs",
+        "docs/notes.md",
     ] {
-        // Uncommitted dirty edit must fail.
-        f.write(path, "// dirty edit\n");
-        let (ok_dirty, out_dirty) = run_check("base");
-        assert!(!ok_dirty, "dirty edit to {path} must fail:\n{out_dirty}");
-        assert!(out_dirty.contains(&format!("changed: {path}")), "{out_dirty}");
+        f.write(decoy, "// decoy\n");
+    }
+    commit_all(&f, "non-gate changes");
+    let head = rev(&f, "HEAD");
+    let base = rev(&f, "base");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(ok, "non-gate changes must pass:\n{out}");
+    assert_eq!(
+        out,
+        format!(
+            "gate-files-unchanged: base base = {base}\n\
+             gate-files-unchanged: head HEAD = {head}\n\
+             gate-files-unchanged: ok (head {head} against base base)\n"
+        )
+    );
 
-        // Committed edit must also fail.
-        git_ok(root, &["add", path]);
-        git_ok(root, &["commit", "-q", "-m", &format!("touch {path}")]);
-        let (ok_commit, out_commit) = run_check("base");
-        assert!(!ok_commit, "committed edit to {path} must fail:\n{out_commit}");
-        assert!(out_commit.contains(&format!("changed: {path}")), "{out_commit}");
-
-        // Revert back to `base` before testing the next path.
-        git_ok(root, &["checkout", "base", "--", path]);
-        git_ok(root, &["commit", "-q", "-m", &format!("revert {path}")]);
-        let (ok_rev, out_rev) = run_check("base");
-        assert!(ok_rev, "reverted {path} must pass:\n{out_rev}");
+    for path in GATE_FILE_EXAMPLES {
+        let existed = f.path(path).exists();
+        f.write(path, "// gate edit\n");
+        commit_all(&f, &format!("touch {path}"));
+        let head = rev(&f, "HEAD");
+        let (ok, out) = gate_check(&f, "base", None);
+        assert!(!ok, "committed edit to {path} must fail:\n{out}");
+        assert!(out.contains(&format!("gate-files-unchanged: changed: {path}\n")), "{out}");
+        assert!(
+            out.contains(&format!(
+                "gate-files-unchanged: FAILED (1 gate file(s) changed in head {head} relative to base)"
+            )),
+            "{out}"
+        );
+        if existed {
+            git_ok(f.root(), &["checkout", "base", "--", path]);
+        } else {
+            std::fs::remove_file(f.path(path)).unwrap();
+        }
+        commit_all(&f, &format!("revert {path}"));
+        let (ok, out) = gate_check(&f, "base", None);
+        assert!(ok, "reverted {path} must pass:\n{out}");
     }
 
-    // 3. Negative: untracked file added under `.github/workflows/`.
-    f.write(".github/workflows/sneaky.yml", "name: sneaky\n");
-    let (ok_untracked, out_untracked) = run_check("base");
-    assert!(!ok_untracked, "untracked workflow file must fail:\n{out_untracked}");
-    assert!(out_untracked.contains("changed: .github/workflows/sneaky.yml"), "{out_untracked}");
-    std::fs::remove_file(f.path(".github/workflows/sneaky.yml")).unwrap();
+    // A rename away is a deletion.
+    git_ok(f.root(), &["mv", "xtask/ci-shards.toml", "renamed-shards.toml"]);
+    commit_all(&f, "rename shards away");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(!ok, "renaming a gate file away must fail:\n{out}");
+    assert!(out.contains("changed: xtask/ci-shards.toml"), "{out}");
+    git_ok(f.root(), &["mv", "renamed-shards.toml", "xtask/ci-shards.toml"]);
+    commit_all(&f, "restore shards");
 
-    // 4. Negative: renaming a gate file away (`--no-renames` must still report it).
-    git_ok(root, &["mv", "xtask/ci-shards.toml", "xtask/renamed-shards.toml"]);
-    git_ok(root, &["commit", "-q", "-m", "rename shards away"]);
-    let (ok_rename, out_rename) = run_check("base");
-    assert!(!ok_rename, "renaming gate file away must fail:\n{out_rename}");
-    assert!(out_rename.contains("changed: xtask/ci-shards.toml"), "{out_rename}");
-    git_ok(root, &["mv", "xtask/renamed-shards.toml", "xtask/ci-shards.toml"]);
-    git_ok(root, &["commit", "-q", "-m", "restore shards"]);
+    // Mode only (W1 probe 3).
+    std::fs::set_permissions(f.path("xtask/src/ci.rs"), std::fs::Permissions::from_mode(0o755))
+        .unwrap();
+    commit_all(&f, "mode change");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(!ok, "a committed mode change must fail:\n{out}");
+    assert!(out.contains("changed: xtask/src/ci.rs"), "{out}");
+    std::fs::set_permissions(f.path("xtask/src/ci.rs"), std::fs::Permissions::from_mode(0o644))
+        .unwrap();
+    commit_all(&f, "mode back");
+    assert!(gate_check(&f, "base", None).0);
 
-    // 5. Negative: invalid base revision fails closed.
-    let (ok_bad, out_bad) = run_check("no-such-ref-xyz");
-    assert!(!ok_bad, "invalid base must fail closed:\n{out_bad}");
-    assert!(out_bad.contains("gate-files-unchanged: error:"), "{out_bad}");
+    for bad in ["no-such-ref-xyz", "-bad"] {
+        let (ok, out) = gate_check(&f, bad, None);
+        assert!(!ok, "invalid base must fail closed:\n{out}");
+        assert!(out.starts_with("gate-files-unchanged: error:"), "{out}");
+    }
+    let (ok, out) = gate_check(&f, "base", Some("no-such-head"));
+    assert!(!ok);
+    assert!(out.starts_with("gate-files-unchanged: error: cannot resolve head"), "{out}");
+}
 
-    // 6. Verify `is_gate_file` boundary cases directly.
-    assert!(ci::is_gate_file(".github"));
-    assert!(ci::is_gate_file(".github/workflows/ci.yml"));
-    assert!(ci::is_gate_file("./.github/CODEOWNERS"));
-    assert!(ci::is_gate_file("xtask/ci-shards.toml"));
-    assert!(ci::is_gate_file("xtask/src/ci.rs"));
-    assert!(ci::is_gate_file("xtask/src/test_runner.rs"));
-    assert!(!ci::is_gate_file(".github_other/ci.yml"));
-    assert!(!ci::is_gate_file("xtask/src/ci.rs.bak"));
-    assert!(!ci::is_gate_file("docs/ci.md"));
+/// A gate file and how to make the tree differ from HEAD there.
+type MakeDirty<'a> = (&'a str, &'a dyn Fn(&Fixture));
+
+// WP-213 fix round 1 (W1/MF1 probes 1 and 2): when the commits agree, a tree
+// that differs from the judged commit under the gate files is refused, so
+// the verdict is about the commit; when the commit changed a gate file, a
+// working tree reverted to base does not hide it.
+#[test]
+fn wp213_fr1_gate_files_dirty_tree_is_refused() {
+    let f = gate_files_repo("gate-files-dirty");
+    let refused = |out: &str, path: &str| {
+        out.starts_with("gate-files-unchanged: error: the index or working tree differs from head")
+            && out.contains(path)
+    };
+
+    // Probe 1: a committed change hidden by a working-tree revert.
+    f.write("xtask/src/ci.rs", "// changed in the commit\n");
+    commit_all(&f, "change ci.rs");
+    f.write("xtask/src/ci.rs", "// ci\n");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(!ok, "a committed change hidden by the working tree must fail:\n{out}");
+    assert!(out.contains("gate-files-unchanged: changed: xtask/src/ci.rs"), "{out}");
+    git_ok(f.root(), &["checkout", "base", "--", "xtask/src/ci.rs"]);
+    commit_all(&f, "revert ci.rs");
+    assert!(gate_check(&f, "base", None).0);
+
+    // An unstaged edit, an index-only edit (probe 2), an unstaged mode
+    // change, an untracked file and an ignored file under the gate files.
+    let cases: &[MakeDirty<'_>] = &[
+        ("xtask/src/ci.rs", &|f| f.write("xtask/src/ci.rs", "// unstaged\n")),
+        ("xtask/src/test_runner.rs", &|f| {
+            f.write("xtask/src/test_runner.rs", "// staged\n");
+            git_ok(f.root(), &["add", "xtask/src/test_runner.rs"]);
+            f.write("xtask/src/test_runner.rs", "// runner\n");
+        }),
+        ("crates/slip_exec/src/lib.rs", &|f| {
+            std::fs::set_permissions(
+                f.path("crates/slip_exec/src/lib.rs"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }),
+        (".cargo/config.toml", &|f| f.write(".cargo/config.toml", "[target.x]\nrunner = \"y\"\n")),
+        ("crates/slip_cdb/rustfmt.toml", &|f| {
+            f.write(".git/info/exclude", "rustfmt.toml\n");
+            f.write("crates/slip_cdb/rustfmt.toml", "max_width = 1\n");
+        }),
+        (".github/workflows/local.yml", &|f| {
+            f.write(".git/info/exclude", ".github/workflows/local.yml\n");
+            f.write(".github/workflows/local.yml", "name: local\n");
+        }),
+    ];
+    for (path, make_dirty) in cases {
+        make_dirty(&f);
+        let (ok, out) = gate_check(&f, "base", None);
+        assert!(!ok, "a dirty {path} must be refused:\n{out}");
+        assert!(refused(&out, path), "{out}");
+        // Clean up: back to HEAD, untracked and ignored files gone.
+        git_ok(f.root(), &["reset", "-q", "--hard", "HEAD"]);
+        git_ok(f.root(), &["clean", "-q", "-f", "-d", "-x"]);
+        f.write(".git/info/exclude", "");
+        let (ok, out) = gate_check(&f, "base", None);
+        assert!(ok, "after cleaning {path}:\n{out}");
+    }
+
+    // Dirty files outside the gate files do not matter.
+    f.write("docs/notes.md", "dirty\n");
+    f.write("untracked.txt", "x\n");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(ok, "non-gate dirt must pass:\n{out}");
+}
+
+// WP-213 fix round 1 (W1/MF1): `--head <rev>` names the judged commit, which
+// need not be HEAD; the output prints its id.
+#[test]
+fn wp213_fr1_gate_files_head_names_the_commit() {
+    let f = gate_files_repo("gate-files-head");
+    git_ok(f.root(), &["checkout", "-q", "-b", "pr"]);
+    f.write("docs/notes.md", "pr notes\n");
+    commit_all(&f, "pr: docs only");
+    let pr_clean = rev(&f, "HEAD");
+    f.write("xtask/src/ci.rs", "// pr changes the gate\n");
+    commit_all(&f, "pr: gate change");
+    let pr_gate = rev(&f, "HEAD");
+    git_ok(f.root(), &["checkout", "-q", "base"]);
+
+    // Judged from base's checkout: the clean commit passes and is named.
+    let (ok, out) = gate_check(&f, "base", Some(&pr_clean));
+    assert!(ok, "{out}");
+    assert!(
+        out.contains(&format!("gate-files-unchanged: head {pr_clean} = {pr_clean}\n")),
+        "{out}"
+    );
+    assert!(out.contains(&format!("ok (head {pr_clean} against base base)")), "{out}");
+
+    // The gate-changing commit fails although HEAD (base) is clean.
+    let (ok, out) = gate_check(&f, "base", Some("pr"));
+    assert!(!ok, "{out}");
+    assert!(out.contains(&format!("gate-files-unchanged: head pr = {pr_gate}\n")), "{out}");
+    assert!(out.contains("changed: xtask/src/ci.rs"), "{out}");
+
+    // HEAD on the gate change, judging the clean commit: the tree on disk
+    // is not that commit under the gate files, so it is refused.
+    git_ok(f.root(), &["checkout", "-q", "pr"]);
+    let (ok, out) = gate_check(&f, "base", Some(&pr_clean));
+    assert!(!ok, "{out}");
+    assert!(out.contains("differs from head"), "{out}");
+    assert!(out.contains("xtask/src/ci.rs"), "{out}");
+}
+
+// WP-213 fix round 1 (W2/MF2): the gate-file set and its boundaries. The W2
+// probes: a `.cargo/config.toml` runner (any file under `.cargo/`) is a gate
+// file; the `#[path]` redirect of slip_model's JSON reader is the
+// `gate-modules` lint (xtask/tests/lint.rs).
+#[test]
+fn wp213_fr1_gate_file_set() {
+    for path in GATE_FILE_EXAMPLES {
+        assert!(ci::is_gate_file(path), "{path} must be a gate file");
+        assert!(ci::is_gate_file(&format!("./{path}")), "./{path} must be a gate file");
+    }
+    for dir in [".github", ".cargo", "xtask", "crates/slip_exec"] {
+        assert!(ci::is_gate_file(dir), "{dir}");
+    }
+    for path in [
+        ".github_other/ci.yml",
+        ".cargo_other/config.toml",
+        "xtask_other/src/ci.rs",
+        "crates/xtask/src/lib.rs",
+        "crates/Cargo.toml",
+        "crates/slip_cdb/Cargo.toml",
+        "sub/rust-toolchain.toml",
+        "docs/rustfmt.toml.md",
+        "docs/my-rustfmt.toml",
+        "docs/xclippy.toml",
+        "crates/slip_exec_other/src/lib.rs",
+        "crates/slip_model/src/jso.rs",
+        "crates/slip_model/src/lib.rs",
+        "crates/slip_model/json.rs",
+        "docs/ci.md",
+        "Cargo.lock",
+    ] {
+        assert!(!ci::is_gate_file(path), "{path} must not be a gate file");
+    }
 }
 
 // WP-213: Checked-in Actions workflow (`.github/workflows/ci.yml`, or
@@ -1407,19 +1908,76 @@ fn wp213_workflow_yaml_sha_pinning_and_shards_toml_invariants() {
     assert!(!text.contains(": write"), "write permissions are forbidden");
     assert!(!text.contains("gh pr merge"), "workflow must never merge");
     assert!(!text.contains("auto-merge"), "workflow must never auto-merge");
-    assert!(text.contains("cancel-in-progress: true"), "concurrency must cancel superseded runs");
+    assert!(
+        text.contains("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}"),
+        "concurrency cancels superseded runs except on main"
+    );
     assert!(text.contains("submodules: recursive"), "checkout must fetch recursive submodules");
     assert!(text.contains("workflow_dispatch:"), "must allow manual dispatch");
+    assert!(
+        text.contains(
+            "on:\n  pull_request:\n    branches: [main]\n  push:\n    branches: [main]\n"
+        ),
+        "triggers: pull requests to main and pushes to main only"
+    );
     assert!(text.contains("SLIP_CI_JOBS:"), "must set SLIP_CI_JOBS");
     assert!(text.contains("RUST_TEST_THREADS:"), "must set RUST_TEST_THREADS");
-    assert!(text.contains("SLIP_TEST_RSS_CAP_KB:"), "must set SLIP_TEST_RSS_CAP_KB");
+    assert!(text.contains("SLIP_CI: \"1\""), "tests needing installed tools must not skip");
+    // WP-213 fix round 1: no per-binary RSS cap on Actions (SF3), and the
+    // target directory is cargo's own (no env! of CARGO_TARGET_DIR).
+    assert!(!text.contains("SLIP_TEST_RSS_CAP_KB"), "Actions has no RSS cap wrapper");
+    assert!(!text.contains("CARGO_TARGET_DIR"), "CARGO_TARGET_DIR must not be set");
     assert!(text.contains("unset MAKEFLAGS"), "must leave MAKEFLAGS unset on hosted runners");
+
+    // The gate-files job judges the commit against main (MF1).
     assert!(
-        text.contains("needs: [quick, test, kiln, transform, clang-lint, release]"),
+        text.contains("cargo xtask ci --gate-files-unchanged origin/main --head \"$HEAD_SHA\"")
+    );
+    assert!(
+        text.contains("needs: [gate-files, quick, test, kiln, transform, clang-lint, release]"),
         "gate job must require every upstream gate job"
     );
     assert!(
         text.contains("if: always()"),
         "gate job must evaluate even on upstream failure/cancel"
     );
+}
+
+// WP-213 fix round 1: every job of the workflow judges one commit with no
+// credentials kept (SF5), caches are saved from main only (SF4), shards
+// come from the matrix (SF6), and the jobs whose tests need clang and libc++
+// install them from a key checked by fingerprint (MF3, notes).
+#[test]
+fn wp213_fr1_workflow_one_commit_main_caches_derived_shards_tools() {
+    let text =
+        std::fs::read_to_string(xtask::repo_root().join(".github/workflows/ci.yml")).unwrap();
+    // Every checkout judges the same commit and keeps no credentials (SF5).
+    let checkouts = text.matches("uses: actions/checkout@").count();
+    assert_eq!(checkouts, 7, "one checkout per job but `gate`");
+    assert_eq!(text.matches("persist-credentials: false").count(), checkouts);
+    assert_eq!(
+        text.matches("ref: ${{ github.event.pull_request.head.sha || github.sha }}").count(),
+        checkouts
+    );
+    // Every cache saves from main only (SF4).
+    let caches = text.matches("uses: Swatinem/rust-cache@").count();
+    let main_only = text.matches("save-if: ${{ github.ref == 'refs/heads/main'").count()
+        + text.matches("save-if: false").count();
+    assert_eq!(main_only, caches, "every cache needs a main-only save-if");
+    // Shards come from the job's place in the matrix (SF6).
+    assert!(!text.contains("--shard ${{ matrix.shard }}"), "shard must not be typed by hand");
+    assert_eq!(text.matches("cargo xtask ci --step test --shard \"$index/$JOB_TOTAL\"").count(), 1);
+    assert_eq!(text.matches("cargo xtask ci --step kiln --shard \"$index/$JOB_TOTAL\"").count(), 1);
+    assert_eq!(text.matches("JOB_INDEX: ${{ strategy.job-index }}").count(), 2);
+    assert_eq!(text.matches("JOB_TOTAL: ${{ strategy.job-total }}").count(), 2);
+    // clang and libc++ where tests need them (MF3), from a pinned key.
+    let clang_jobs = text.matches("Install clang-19 and libc++ 19").count();
+    assert_eq!(clang_jobs, 4, "test, kiln, transform, clang-lint");
+    assert_eq!(
+        text.matches("install -y --no-install-recommends clang-19 libc++-19-dev libc++abi-19-dev")
+            .count(),
+        clang_jobs
+    );
+    assert!(text.contains("LLVM_KEY_FPR: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"));
+    assert_eq!(text.matches("gpg --show-keys --with-colons").count(), 2 * clang_jobs);
 }

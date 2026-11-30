@@ -29,6 +29,10 @@ tests are specified in `spec/pitfalls.md` §1.
 3. **Nothing is skipped silently.** A test that cannot run for lack of a
    capability (a tool, a corpus) is reported as `SKIP` with the reason, and
    is an `ERROR` when the environment variable `SLIP_REQUIRE_ALL=1` is set.
+   `SLIP_CI=1` (hosted CI, `docs/ci.md`) makes a test that would skip for
+   lack of a tool the CI installs (clang 19, libc++ 19, a C++26 compiler,
+   `patch`, `git`, `python3`) fail instead; it leaves capabilities of the
+   file system and the corpora as they are.
    A transform test reports a missing capability as an oracle skipped
    (§6.4), with the same rule.
 4. **Tight gates on deterministic numbers, loose on time.** Counters are
@@ -45,7 +49,7 @@ tests are specified in `spec/pitfalls.md` §1.
 ```
 cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--shard <i>/<n>]
         [--record-durations <file>] [--parallel-steps]
-        [--gate-files-unchanged <base>]
+        [--gate-files-unchanged <base> [--head <rev>]]
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
@@ -120,21 +124,38 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   steps across `n` deterministic shards using `xtask/ci-shards.toml`
   (`[durations]` for greedy longest-first balance, round-robin when empty;
   `[splits]` for `--list` + `--exact` test-name partitioning with an exact
-  disjoint-union self-check). `--shard 1/1` preserves unsharded behavior and
-  order; doc tests (and `kiln` clippy) run on shard 1 only; a shard receiving
-  0 binaries says so and passes; the step header names the shard.
+  disjoint-union self-check). `--shard 1/1` is no shard: it takes the code
+  path of a run without `--shard` (no split, no shard note, the same binaries
+  in the same order). Doc tests (and `kiln` clippy) run on shard 1 only; a
+  shard receiving 0 binaries says so and passes; the step header names the
+  shard. A split binary's `--list` must end with exactly one libtest summary
+  line (`<n> tests, <m> benchmarks`) whose `<n>` equals the names listed, and
+  list at least one; and each slice run must print exactly one
+  `test result:` line whose passed + failed + ignored equals the slice's
+  size. Otherwise the step fails.
 - `--record-durations <file>` writes measured unsplit per-binary durations to
   `<file>` (preserving `[splits]` and existing unmeasured durations); combining
   it with `--shard <i>/<n>` for `n > 1` is a usage error.
 - `--parallel-steps` (off by default) overlaps `[transform, clang-lint]`
   concurrently with `[test, kiln]` after `lint`, `fmt`, `clippy` and before
   `release`, sharing the jobserver while keeping `transform` and `clang-lint`
-  sequential relative to each other.
-- `--gate-files-unchanged <base>` (standalone; cannot combine with other flags)
-  exits 0 only when `.github/`, `xtask/ci-shards.toml`, `xtask/src/ci.rs`, and
-  `xtask/src/test_runner.rs` have no committed, renamed, dirty, or untracked
-  differences relative to `<base>`, else exits 1 listing each changed path
-  (`docs/ci.md`).
+  sequential relative to each other. The second lane's output is captured
+  and printed after the first lane's, each step's under its own `==> <step>`
+  header, so the output is the sequential gate's; a failing step in either
+  lane is named in `ci: FAILED (...)`. Under a jobserver the second lane
+  holds a token of its own while a step runs (the process's implicit token
+  belongs to the first lane), so the process never runs more jobs than it
+  holds tokens.
+- `--gate-files-unchanged <base> [--head <rev>]` (standalone; cannot combine
+  with other flags; `--head` defaults to `HEAD`) judges the commit `<rev>`:
+  it prints `<base>`'s and `<rev>`'s commit ids, and exits 0 only when
+  `git diff --no-renames <base> <rev>` names no gate file. It is an error
+  (exit 1) when the index or working tree differs from `<rev>` under the
+  gate files (staged, unstaged, untracked or ignored), since the tree on
+  disk would not be the commit judged. Gate files: `.github/`, `.cargo/`,
+  `xtask/`, the root `Cargo.toml`, `rust-toolchain.toml`, any
+  `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` or `.clippy.toml`,
+  `crates/slip_exec/`, and `crates/slip_model/src/json*` (`docs/ci.md`).
 The gate's exit status is 0 only if every step that ran passed, else
 1; the last line is `ci: ok` or `ci: FAILED (<steps>)`, the failed steps
 joined by `, ` in gate order.
@@ -170,6 +191,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `api-tests` | Every directory under `crates/slip_script/tests/api/` with a `transform.cpp` has `t.cpp` and `expect.txt`, lies in no other, and its `// spec:` line names a heading of `spec/api.md`; no other file lies there (`spec/api.md` §11). |
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
+| `test-targets` | Every workspace member's manifest has `[lints] workspace = true`, and none sets `test`, `doctest`, `harness`, `autotests`, `autobins` or `autolib` to `false`, or `required-features`, outside the allow list in `xtask/src/lint/crates.rs`. |
+| `gate-modules` | `crates/slip_model/src/lib.rs` has exactly one line `pub mod json;`, with no attribute above it. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -293,6 +316,23 @@ in both places.
   and `.ok()`, `.unwrap_or_default()`, `.unwrap_or(...)`, `.is_ok()`, or
   a discarding `.unwrap_or_else(|_| ...)` / `.unwrap_or_else(|...| ())`
   on the call or tracked binding.
+- **`test-targets`.** The gate runs what `cargo test` builds; a manifest
+  can take a target out of it, and `xtask/` (a gate file) holds the only
+  list of targets allowed to: `TEST_TARGET_ALLOW`, entries (manifest,
+  target, key). The target is `package` for a `[package]` key, else the
+  `name` in the key's `[lib]`/`[[bin]]`/`[[test]]`/`[[example]]`/`[[bench]]`
+  table (the table's kind when it has none). Messages: ``no `[lints]
+  workspace = true`: the workspace's lints would not apply`` (no line) and
+  `` `<key> = <value>` (<target>) leaves tests out of the gate; only
+  TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may`` (at the key's line).
+- **`gate-modules`.** The gate's JSON reader lives in the gate files
+  (`crates/slip_model/src/json*`) only while `slip_model` declares it
+  plainly; `#[path]` or `#[cfg]` on the declaration would move or drop it
+  without touching a gate file. The lines above the declaration, up to a
+  blank line or one ending `;` or `}`, must not start with `#[`. No such
+  file (a fixture tree) is no violation. Messages: ``expected exactly one
+  line `pub mod json;`, found <n>`` and `` `pub mod json;` carries an
+  attribute; the gate reads this module as it is``.
 
 ## 4. Work packages
 
@@ -2352,8 +2392,12 @@ such tests prints which kind each root is, and fails in the same case.
   are the same either way, which is why this is left open.
 - `measured` has no gate. A regression budget (Kiln fails at a stated
   percentage on dedicated hardware) needs a quiet host; ours is shared.
-- Hosted CI (GitHub Actions) for the Slip repository: not set up; the gate
-  runs on the development host for now.
+- Hosted CI (GitHub Actions, `docs/ci.md`) runs the gate in slices; its
+  verdict counts only for a commit whose gate files equal `main`'s. What
+  the gate files do not cover: code under test (a build script, a
+  proc-macro, a test) can write files, gate files included, while the gate
+  runs; and `Cargo.lock` can move a dependency of `xtask` (`signal-hook`).
+  Neither is checked; review covers them.
 - `forbid-unsafe` looks for crate roots in the standard places only
   (`src/lib.rs`, `src/main.rs`, `src/bin/`). No member sets a `[lib]` or
   `[[bin]]` `path` elsewhere today; if one must, the lint has to follow it.

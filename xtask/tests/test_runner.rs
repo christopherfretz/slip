@@ -47,6 +47,7 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         cwd: None,
         env: Vec::new(),
         env_remove: Vec::new(),
+        expected_tests: None,
     }
 }
 
@@ -1609,6 +1610,7 @@ fn named_spec(pkg: &str, name: &str) -> BinarySpec {
         cwd: None,
         env: Vec::new(),
         env_remove: Vec::new(),
+        expected_tests: None,
     }
 }
 
@@ -1885,6 +1887,11 @@ fn wp213_parse_test_list_and_partition_fail_closed() {
         "a: test\n\n2 tests, 0 benchmarks\n",
         "a: test\n\n1 test, 0 benchmarks\nextra: test\n",
         ": test\n",
+        // WP-213 fix round 1 (MF4): a summary line is required.
+        "a: test\nb: test\n",
+        "",
+        "\n\n",
+        "a: test\n\n1 test, 0 benchmarks\n1 test, 0 benchmarks\n",
     ] {
         assert!(test_runner::parse_test_list(bad).is_err(), "must reject `{bad}`");
     }
@@ -1920,6 +1927,19 @@ fn wp213_real_list_binary_tests_and_verify_shard_results() {
     let bad_exe = script(&f, "bin/list_bad", "echo boom >&2; exit 2\n");
     assert!(test_runner::list_binary_tests(&spec_for("list_bad", bad_exe), None).is_err());
 
+    // WP-213 fix round 1 (MF4 probes): a binary that ignores `--list` and
+    // prints nothing (a custom harness), or prints names with no summary
+    // line, or lists no tests, fails closed instead of reading as "no tests".
+    for (name, body, why) in [
+        ("list_silent", "exit 0\n", "no libtest summary line"),
+        ("list_nosummary", "echo 'a: test'\necho 'b: test'\nexit 0\n", "no libtest summary line"),
+        ("list_zero", "echo ''\necho '0 tests, 0 benchmarks'\nexit 0\n", "lists no tests"),
+    ] {
+        let exe = script(&f, &format!("bin/{name}"), body);
+        let err = test_runner::list_binary_tests(&spec_for(name, exe), None).unwrap_err();
+        assert!(err.contains(why), "{name}: {err}");
+    }
+
     // Two slices of the same binary on one shard must verify cleanly.
     let mut s1 = named_spec("slip_kiln", "ranges");
     s1.name = "ranges [1/4]".to_owned();
@@ -1953,4 +1973,34 @@ fn wp213_real_list_binary_tests_and_verify_shard_results() {
         failures: Vec::new(),
     };
     assert!(test_runner::verify_shard_results_match_assigned(&dup, &assigned).is_err());
+}
+
+/// WP-213 fix round 1 (SF1): a slice's libtest output must carry exactly one
+/// `test result:` line whose passed + failed + ignored is the slice's size.
+#[test]
+fn wp213_fr1_check_reported_test_count() {
+    let line = |p: usize, f: usize, i: usize| {
+        format!(
+            "test result: ok. {p} passed; {f} failed; {i} ignored; 0 measured; 0 filtered out; \
+             finished in 0.01s\n"
+        )
+    };
+    assert!(test_runner::check_reported_test_count(3, line(3, 0, 0).as_bytes()).is_ok());
+    assert!(test_runner::check_reported_test_count(3, line(1, 1, 1).as_bytes()).is_ok());
+    let with_noise = format!("running 3 tests\ntest a ... ok\n\n{}\n", line(2, 0, 1));
+    assert!(test_runner::check_reported_test_count(3, with_noise.as_bytes()).is_ok());
+    for (expected, out) in [
+        (3, line(2, 0, 0)),
+        (3, line(4, 0, 0)),
+        (1, line(0, 0, 0)),
+        (2, String::new()),
+        (2, "running 2 tests\n".to_owned()),
+        (2, format!("{}{}", line(1, 0, 0), line(1, 0, 0))),
+        (2, "test result: ok. two passed; 0 failed; 0 ignored\n".to_owned()),
+    ] {
+        assert!(
+            test_runner::check_reported_test_count(expected, out.as_bytes()).is_err(),
+            "expected {expected} must reject `{out}`"
+        );
+    }
 }

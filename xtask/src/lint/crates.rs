@@ -416,6 +416,132 @@ pub fn dependencies(repo: &Repo) -> Vec<Violation> {
     out
 }
 
+/// `test-targets`: the manifest keys that leave a member's tests or lints
+/// out of the gate, allowed only where listed here. `xtask/` is a gate file
+/// (`docs/ci.md`), so a change to this list is a change to the gate.
+/// Each entry is (manifest, target name or `package`, key).
+pub const TEST_TARGET_ALLOW: &[(&str, &str, &str)] = &[
+    // A fixture worker the slip_exec tests start, not a product (spec/exec.md §5).
+    ("crates/slip_exec/Cargo.toml", "slip-fake-worker", "test"),
+    ("crates/slip_exec/Cargo.toml", "slip-fake-worker", "doctest"),
+    // The script tests run by the binary's own `main` (spec/api.md §11);
+    // `api-tests` checks their directories.
+    ("crates/slip_script/Cargo.toml", "api", "harness"),
+];
+
+/// The keys `test-targets` looks for: `false` on any of the first six, or
+/// any `required-features` (a target whose features are off is skipped).
+const TEST_REMOVING_KEYS: &[&str] =
+    &["test", "doctest", "harness", "autotests", "autobins", "autolib"];
+
+/// `test-targets`.
+pub fn test_targets(repo: &Repo) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for m in members(repo) {
+        let Some(text) = repo.read(&m.manifest) else { continue };
+        let (headers, entries) = manifest::parse(&text);
+        let inherits = entries
+            .iter()
+            .any(|e| e.table == "lints" && e.key == "workspace" && e.value.trim() == "true");
+        if !inherits {
+            out.push(Violation::new(
+                &m.manifest,
+                None,
+                "test-targets",
+                "no `[lints] workspace = true`: the workspace's lints would not apply",
+            ));
+        }
+        for e in &entries {
+            let removes = if e.key == "required-features" {
+                true
+            } else {
+                TEST_REMOVING_KEYS.contains(&e.key.as_str()) && e.value.trim() == "false"
+            };
+            if !removes {
+                continue;
+            }
+            let target = target_name(&headers, &entries, e);
+            let allowed = TEST_TARGET_ALLOW
+                .iter()
+                .any(|(path, name, key)| *path == m.manifest && *name == target && *key == e.key);
+            if !allowed {
+                out.push(Violation::new(
+                    &m.manifest,
+                    Some(e.line),
+                    "test-targets",
+                    format!(
+                        "`{} = {}` ({target}) leaves tests out of the gate; only \
+                         TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+                        e.key,
+                        e.value.trim()
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// The target an entry belongs to: the `name` of its `[lib]`, `[[bin]]`,
+/// `[[test]]`, `[[example]]` or `[[bench]]` table (the table's kind when it
+/// has none), or `package` for `[package]` keys.
+fn target_name(headers: &[manifest::Header], entries: &[Entry], e: &Entry) -> String {
+    if e.table == "package" {
+        return "package".to_owned();
+    }
+    let start = headers.iter().rev().find(|h| h.line < e.line).map_or(0, |h| h.line);
+    let end = headers.iter().find(|h| h.line > e.line).map_or(usize::MAX, |h| h.line);
+    entries
+        .iter()
+        .find(|n| n.table == e.table && n.key == "name" && n.line > start && n.line < end)
+        .and_then(|n| manifest::strings(&n.value).into_iter().next())
+        .unwrap_or_else(|| e.table.clone())
+}
+
+/// `gate-modules`: the gate's JSON reader is `crates/slip_model/src/json*`
+/// (a gate file, `docs/ci.md`), reached through `pub mod json;` in
+/// `crates/slip_model/src/lib.rs`. An attribute on that line (`#[path]`)
+/// would move the module out of the gate files without touching them.
+pub const GATE_MODULES: &[(&str, &str)] = &[("crates/slip_model/src/lib.rs", "pub mod json;")];
+
+/// `gate-modules`.
+pub fn gate_modules(repo: &Repo) -> Vec<Violation> {
+    let mut out = Vec::new();
+    for (path, decl) in GATE_MODULES {
+        let Some(text) = repo.read(path) else {
+            // No such crate (a fixture tree): nothing to check.
+            continue;
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let found: Vec<usize> =
+            lines.iter().enumerate().filter(|(_, l)| l.trim() == *decl).map(|(i, _)| i).collect();
+        let [at] = found.as_slice() else {
+            out.push(Violation::new(
+                *path,
+                None,
+                "gate-modules",
+                format!("expected exactly one line `{decl}`, found {}", found.len()),
+            ));
+            continue;
+        };
+        let attributed = lines[..*at]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .take_while(|l| !l.is_empty() && !l.ends_with(';') && !l.ends_with('}'))
+            .any(|l| l.starts_with("#["));
+        if attributed {
+            out.push(Violation::new(
+                *path,
+                Some(at + 1),
+                "gate-modules",
+                format!("`{decl}` carries an attribute; the gate reads this module as it is"),
+            ));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

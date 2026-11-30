@@ -59,7 +59,7 @@ fn s3_kiln_boundary_kiln_crates() {
         "crates/slip_model/Cargo.toml",
         "[package]\nname = \"slip_model\"\n\n[dependencies]\nkiln_ast.workspace = true\n\n\
          [target.'cfg(unix)'.dev-dependencies]\nlex = { path = \"../x\", package = \"kiln_lex\" }\n\
-         \n[build-dependencies.kiln_pp]\npath = \"../y\"\n",
+         \n[build-dependencies.kiln_pp]\npath = \"../y\"\n\n[lints]\nworkspace = true\n",
     );
     assert_eq!(
         lint(&f),
@@ -83,17 +83,17 @@ fn s3_kiln_boundary_dependents() {
     f.write(
         "crates/slip_refactor/Cargo.toml",
         "[package]\nname = \"slip_refactor\"\n\n[dependencies]\nslip_kiln.workspace = true\n\
-         slip_digest = { path = \"x\" }\n",
+         slip_digest = { path = \"x\" }\n\n[lints]\nworkspace = true\n",
     );
     // Direct.
     f.write(
         "crates/slip_cdb/Cargo.toml",
-        "[package]\nname = \"slip_cdb\"\n\n[dependencies]\nslip_kiln.workspace = true\n",
+        "[package]\nname = \"slip_cdb\"\n\n[dependencies]\nslip_kiln.workspace = true\n\n[lints]\nworkspace = true\n",
     );
     // Indirect, through slip_digest, as a dev-dependency.
     f.write(
         "xtask/Cargo.toml",
-        "[package]\nname = \"xtask\"\n\n[dev-dependencies]\nslip_digest = { path = \"x\" }\n",
+        "[package]\nname = \"xtask\"\n\n[dev-dependencies]\nslip_digest = { path = \"x\" }\n\n[lints]\nworkspace = true\n",
     );
     assert_eq!(
         lint(&f),
@@ -200,7 +200,10 @@ fn s3_kiln_boundary_only_members() {
 fn s3_forbid_unsafe() {
     let f = Fixture::new("fu");
     f.write("crates/slip_model/src/bin/two/main.rs", "fn main() {}\n");
-    f.write("crates/slip_model/src/lib.rs", "// #![forbid(unsafe_code)] in a comment\n");
+    f.write(
+        "crates/slip_model/src/lib.rs",
+        "// #![forbid(unsafe_code)] in a comment\npub mod json;\n",
+    );
     f.write("xtask/src/main.rs", "#![deny(unsafe_code)]\n");
     assert_eq!(
         lint(&f),
@@ -752,5 +755,99 @@ fn bad() {
             "crates/slip_digest/src/bad.rs:27: swallowed-result: `.unwrap_or_else()` discards the Err of `parse_with` (a callback panic would be swallowed)",
             "crates/slip_digest/src/bad.rs:31: swallowed-result: `match` discards the Err of `common::digest_side_with` (a callback panic would be swallowed)",
         ]
+    );
+}
+
+// §3 `test-targets` (WP-213 fix round 1): a member without the workspace's
+// lints, and each key that takes a target out of `cargo test`, outside the
+// allow list; allowed entries, `= true` and non-members pass.
+#[test]
+fn s3_test_targets() {
+    let f = Fixture::new("tt");
+    f.write(
+        "crates/slip_cdb/Cargo.toml",
+        "[package]\nname = \"slip_cdb\"\nautotests = false\n\n[lib]\ndoctest = false\n\n\
+         [[test]]\nname = \"big\"\nharness = false\nrequired-features = [\"x\"]\n\n\
+         [[bin]]\nname = \"b\"\ntest = true\nautobins = false\n",
+    );
+    // The allow list: slip_exec's fixture worker (test, doctest), but not
+    // another key on the same target, nor the same key on another target.
+    f.write(
+        "crates/slip_exec/Cargo.toml",
+        "[package]\nname = \"slip_exec\"\n\n[[bin]]\nname = \"slip-fake-worker\"\n\
+         test = false\ndoctest = false\nharness = false\n\n[[bin]]\nname = \"other\"\n\
+         test = false\n\n[lints]\nworkspace = true\n",
+    );
+    f.write("crates/slip_exec/src/lib.rs", "#![forbid(unsafe_code)]\n");
+    // Not a member: never read.
+    f.write("kiln/crates/kiln_x/Cargo.toml", "[package]\nname = \"kiln_x\"\ntest = false\n");
+    assert_eq!(
+        lint(&f),
+        [
+            "crates/slip_cdb/Cargo.toml: test-targets: no `[lints] workspace = true`: the \
+             workspace's lints would not apply",
+            "crates/slip_cdb/Cargo.toml:3: test-targets: `autotests = false` (package) leaves \
+             tests out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+            "crates/slip_cdb/Cargo.toml:6: test-targets: `doctest = false` (lib) leaves tests \
+             out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+            "crates/slip_cdb/Cargo.toml:10: test-targets: `harness = false` (big) leaves tests \
+             out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+            "crates/slip_cdb/Cargo.toml:11: test-targets: `required-features = [\"x\"]` (big) \
+             leaves tests out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+            "crates/slip_cdb/Cargo.toml:16: test-targets: `autobins = false` (b) leaves tests \
+             out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+            "crates/slip_exec/Cargo.toml:8: test-targets: `harness = false` (slip-fake-worker) \
+             leaves tests out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+            "crates/slip_exec/Cargo.toml:12: test-targets: `test = false` (other) leaves tests \
+             out of the gate; only TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may",
+        ]
+    );
+}
+
+// §3 `gate-modules` (WP-213 fix round 1): `pub mod json;` in slip_model's
+// lib.rs, exactly once and with no attribute (`#[path]` would read the
+// gate's JSON from a file outside the gate files).
+#[test]
+fn s3_gate_modules() {
+    let f = Fixture::new("gm");
+    let lib = "crates/slip_model/src/lib.rs";
+    let check = |text: &str| {
+        f.write(lib, text);
+        lint(&f)
+    };
+    // A doc comment, a blank line or an item ending in `;`/`}` before it pass.
+    for ok in [
+        "#![forbid(unsafe_code)]\n/// JSON.\npub mod json;\n",
+        "#![forbid(unsafe_code)]\n#[cfg(test)]\nmod tests;\npub mod json;\n",
+        "#![forbid(unsafe_code)]\n#[cfg(test)]\nmod t {}\npub mod json;\n",
+        "#![forbid(unsafe_code)]\n#[cfg(test)]\nmod tests;\n\npub mod json;\n",
+    ] {
+        assert_eq!(check(ok), none(), "{ok}");
+    }
+    let attributed = |line: usize| {
+        vec![format!(
+            "{lib}:{line}: gate-modules: `pub mod json;` carries an attribute; the gate reads \
+             this module as it is"
+        )]
+    };
+    assert_eq!(
+        check("#![forbid(unsafe_code)]\n#[path = \"elsewhere.rs\"]\npub mod json;\n"),
+        attributed(3)
+    );
+    assert_eq!(
+        check("#![forbid(unsafe_code)]\n#[cfg(\n    any()\n)]\npub mod json;\n"),
+        attributed(5)
+    );
+    assert_eq!(
+        check("#![forbid(unsafe_code)]\n#[path = \"x.rs\"]\n/// JSON.\npub mod json;\n"),
+        attributed(4)
+    );
+    let count = |n: usize| {
+        vec![format!("{lib}: gate-modules: expected exactly one line `pub mod json;`, found {n}")]
+    };
+    assert_eq!(check("#![forbid(unsafe_code)]\n#[path = \"x.rs\"] pub mod json;\n"), count(0));
+    assert_eq!(
+        check("#![forbid(unsafe_code)]\npub mod json;\nmod a {\npub mod json;\n}\n"),
+        count(2)
     );
 }

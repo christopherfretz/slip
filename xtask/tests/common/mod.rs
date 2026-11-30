@@ -25,27 +25,30 @@ pub const BASE: &[(&str, &str)] = &[
     (
         "crates/slip_kiln/Cargo.toml",
         "[package]\nname = \"slip_kiln\"\n\n[dependencies]\nslip_model.workspace = true\n\
-         kiln_ast.workspace = true\n",
+         kiln_ast.workspace = true\n\n[lints]\nworkspace = true\n",
     ),
     ("crates/slip_kiln/src/lib.rs", "//! Adapter.\n\n#![forbid(unsafe_code)]\n"),
     (
         "crates/slip_digest/Cargo.toml",
-        "[package]\nname = \"slip_digest\"\n\n[dependencies]\nslip_kiln = { workspace = true }\n",
+        "[package]\nname = \"slip_digest\"\n\n[dependencies]\nslip_kiln = { workspace = true }\n\n[lints]\nworkspace = true\n",
     ),
     ("crates/slip_digest/src/lib.rs", "#![forbid(unsafe_code)]\n"),
     (
         "crates/slip_model/Cargo.toml",
-        "[package]\nname = \"slip_model\"\n\n[dependencies]\n\n[dev-dependencies]\n",
+        "[package]\nname = \"slip_model\"\n\n[dependencies]\n\n[dev-dependencies]\n\n[lints]\nworkspace = true\n",
     ),
-    ("crates/slip_model/src/lib.rs", "#![forbid(unsafe_code)]\npub mod x;\n"),
+    ("crates/slip_model/src/lib.rs", "#![forbid(unsafe_code)]\npub mod x;\npub mod json;\n"),
     ("crates/slip_model/src/x.rs", "// not a crate root\n"),
     ("crates/slip_model/src/bin/tool.rs", "#![forbid(unsafe_code)]\nfn main() {}\n"),
     (
         "crates/slip_cdb/Cargo.toml",
-        "[package]\nname = \"slip_cdb\"\n\n[dependencies.slip_model]\nworkspace = true\n",
+        "[package]\nname = \"slip_cdb\"\n\n[dependencies.slip_model]\nworkspace = true\n\n[lints]\nworkspace = true\n",
     ),
     ("crates/slip_cdb/src/lib.rs", "#![forbid(unsafe_code)]\n"),
-    ("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n\n[dependencies]\n"),
+    (
+        "xtask/Cargo.toml",
+        "[package]\nname = \"xtask\"\n\n[dependencies]\n\n[lints]\nworkspace = true\n",
+    ),
     ("xtask/src/main.rs", "#![forbid(unsafe_code)]\nfn main() {}\n"),
     (
         "Cargo.lock",

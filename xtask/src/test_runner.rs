@@ -167,6 +167,11 @@ pub struct BinarySpec {
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
     pub env_remove: Vec<OsString>,
+    /// For a slice of a split binary (`--exact <names…>`): how many tests it
+    /// must report on libtest's `test result:` line (passed + failed +
+    /// ignored). libtest exits 0 when `--exact` matches nothing, so a slice
+    /// that ran fewer tests than it named fails instead.
+    pub expected_tests: Option<usize>,
 }
 
 /// Why a test binary failed.
@@ -181,6 +186,8 @@ pub enum FailureReason {
         signal: i32,
     },
     Spawn(String),
+    /// A slice of a split binary did not report the tests it named.
+    TestCount(String),
     Unknown,
 }
 
@@ -197,6 +204,7 @@ impl fmt::Display for FailureReason {
                 None => write!(f, "killed by signal {signal} (runner exit {code})"),
             },
             FailureReason::Spawn(err) => write!(f, "failed to run: {err}"),
+            FailureReason::TestCount(msg) => write!(f, "ran the wrong number of tests: {msg}"),
             FailureReason::Unknown => write!(f, "failed with unknown status"),
         }
     }
@@ -930,6 +938,7 @@ pub fn build_specs(
                 cwd: manifest_dir,
                 env,
                 env_remove: remove.clone(),
+                expected_tests: None,
             }
         })
         .collect()
@@ -2076,8 +2085,10 @@ pub fn assign_shards(
 }
 
 /// Strictly parses `libtest`'s `--list` stdout into a sorted, deduplicated list
-/// of test names, failing closed on unexpected lines, duplicates, or footer
-/// count mismatches.
+/// of test names, failing closed on unexpected lines, duplicates, a missing
+/// summary line (`<n> tests, <m> benchmarks`: exactly one, last) or a summary
+/// whose counts differ from the lines. Empty output has no summary and is
+/// refused: a harness that ignores `--list` must not read as "no tests".
 pub fn parse_test_list(stdout: &str) -> Result<Vec<String>, String> {
     let mut names: Vec<String> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -2119,6 +2130,12 @@ pub fn parse_test_list(stdout: &str) -> Result<Vec<String>, String> {
         } else {
             return Err(format!("test --list line {lineno}: unexpected output `{line}`"));
         }
+    }
+    if !saw_summary {
+        return Err(format!(
+            "test --list: no libtest summary line (`<n> tests, <m> benchmarks`) after {} test name(s)",
+            names.len()
+        ));
     }
     names.sort();
     Ok(names)
@@ -2175,7 +2192,7 @@ pub fn partition_test_names(names: &[String], parts: usize) -> Result<Vec<Vec<St
 }
 
 /// Invokes `spec` with `--list` (through `runner` if configured) and returns
-/// its sorted list of test names.
+/// its sorted list of test names; listing none is an error.
 pub fn list_binary_tests(
     spec: &BinarySpec,
     runner: Option<&[OsString]>,
@@ -2242,7 +2259,13 @@ pub fn list_binary_tests(
     let text = String::from_utf8(stdout).map_err(|e| {
         format!("non-UTF-8 stdout from `{} --list`: {e}", spec.executable.display())
     })?;
-    parse_test_list(&text).map_err(|e| format!("{}: {e}", spec.timing_key))
+    let names = parse_test_list(&text).map_err(|e| format!("{}: {e}", spec.timing_key))?;
+    if names.is_empty() {
+        // A binary is split because it has tests; none listed means the list
+        // is not the binary's tests (and every slice would be empty).
+        return Err(format!("{}: test --list lists no tests", spec.timing_key));
+    }
+    Ok(names)
 }
 
 /// Materializes the runnable [`BinarySpec`] list for a single `shard` from the
@@ -2301,6 +2324,7 @@ pub fn materialize_shard_specs(
                 for name in slice {
                     spec.args.push(OsString::from(name));
                 }
+                spec.expected_tests = Some(slice.len());
                 spec.name = format!("{} [{}/{}]", base.name, part_idx + 1, total_parts);
                 spec.display_path = format!(
                     "{} [part {}/{total_parts}, {} {}]",
@@ -2713,7 +2737,7 @@ fn run_scheduler_loop(
                                 )),
                             };
                             let (stdout, stderr, failure) =
-                                execute_one(&spec, runner_owned.as_deref(), &scratch_dir, job_id);
+                                run_counted(&spec, runner_owned.as_deref(), &scratch_dir, job_id);
                             let result = BinaryResult {
                                 name: spec.name,
                                 timing_key: spec.timing_key,
@@ -2848,6 +2872,65 @@ fn execute_one(
         }
         Err(err) => (stdout, stderr, Some(FailureReason::Spawn(format!("wait failed: {err}")))),
     }
+}
+
+/// [`execute_one`], then, for a slice (`expected_tests`), the check that it
+/// ran exactly the tests it named.
+fn run_counted(
+    spec: &BinarySpec,
+    runner: Option<&[OsString]>,
+    scratch_dir: &Path,
+    job_id: usize,
+) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
+    let (stdout, stderr, mut failure) = execute_one(spec, runner, scratch_dir, job_id);
+    if failure.is_none()
+        && let Some(expected) = spec.expected_tests
+        && let Err(msg) = check_reported_test_count(expected, &stdout)
+    {
+        failure = Some(FailureReason::TestCount(msg));
+    }
+    (stdout, stderr, failure)
+}
+
+/// Checks that libtest's output `stdout` has exactly one `test result:` line
+/// and that its passed + failed + ignored is `expected`.
+pub fn check_reported_test_count(expected: usize, stdout: &[u8]) -> Result<(), String> {
+    let text = String::from_utf8_lossy(stdout);
+    let lines: Vec<&str> =
+        text.lines().filter(|l| l.trim_start().starts_with("test result: ")).collect();
+    let [line] = lines.as_slice() else {
+        return Err(format!(
+            "expected {expected} test(s) and one `test result:` line, found {} such lines",
+            lines.len()
+        ));
+    };
+    let Some(ran) = parse_libtest_result(line) else {
+        return Err(format!("cannot read `{}`", line.trim()));
+    };
+    if ran == expected {
+        Ok(())
+    } else {
+        Err(format!("named {expected} test(s), libtest reported {ran} (`{}`)", line.trim()))
+    }
+}
+
+/// passed + failed + ignored from `test result: <ok|FAILED>. <n> passed; <n>
+/// failed; <n> ignored; …`.
+fn parse_libtest_result(line: &str) -> Option<usize> {
+    let rest = line.trim_start().strip_prefix("test result: ")?;
+    let (_, counts) = rest.split_once(". ")?;
+    let mut fields: BTreeMap<&str, usize> = BTreeMap::new();
+    for part in counts.split("; ") {
+        let mut words = part.split_whitespace();
+        let (Some(n), Some(what)) = (words.next(), words.next()) else { continue };
+        if let Ok(n) = n.parse::<usize>() {
+            fields.insert(what, n);
+        }
+    }
+    let passed = *fields.get("passed")?;
+    let failed = *fields.get("failed")?;
+    let ignored = *fields.get("ignored")?;
+    Some(passed + failed + ignored)
 }
 
 fn status_failure(status: std::process::ExitStatus, has_runner: bool) -> FailureReason {
