@@ -685,25 +685,14 @@ before the status. Their own invariants are `edits.md` §4.7,
 `existing_use`, `negatives` (§8.6), `found` (§8.8), `edits` (32),
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
 `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
-<<<<<<< HEAD
-`consulted` (41, `migrate.md` §6.2), `relaxed` (42, §8.11),
+`consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11),
 `owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), and `cmdline_skipped` (47, `verify.md` §9.3), each section's phase and status first. An
 `insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44, 46 and 47, and a version-1 shard, which predates `names`, is
-=======
-`consulted` (41, `migrate.md` §6.2), `relaxed` (45, §8.11), and
-`owned_lists` (43, §8.12), each section's phase and status first. An
-`insertions` section without `edits`, or empty, is `Malformed` at the first
-byte of its payload, JSON path `sections.insertions`.
-
-Section 27 (`names`, WP-112) changed the version to 2 (above): every
-shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45 and 47 (the sections of `formats/shard.rs` above 26; retired 42 is not one), and a version-1 shard, which predates `names`, is
->>>>>>> origin/main
+have 27, 28, 29, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 44, 45, 46 and 47 (the sections of `formats/shard.rs` above 26; retired 42 is not one), and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
