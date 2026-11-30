@@ -241,6 +241,11 @@ pub enum FoldError {
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
+    /// WP-193 fix round 6 (N-F1, `spec/migrate.md` §4.2): a policy entry's name is
+    /// the display of entities in more than one namespace (a display that leaves out
+    /// an inline namespace). Naming them all could keep an entity the user did not
+    /// name, so the entry is refused (`policy_ambiguous`); the namespaces are named.
+    PolicyAmbiguous { entry: PolicyEntry, namespaces: Vec<String> },
     /// WP-193 FR2 (`09` §4 S5): the destination path `--to`, or one of its prefixes,
     /// names something other than a namespace in some observer (`struct acme {}`, a
     /// typedef, a variable, a function, a namespace alias, a namespace reached through
@@ -288,6 +293,21 @@ impl fmt::Display for FoldError {
             FoldError::PolicyNamesNothing { entry } => {
                 write!(f, "policy: {} {} names no entity", entry.kind.directive(), entry.target)
             }
+            FoldError::PolicyAmbiguous { entry, namespaces } => write!(
+                f,
+                "policy: {} {} is ambiguous: it names entities in {}",
+                entry.kind.directive(),
+                entry.target,
+                namespaces
+                    .iter()
+                    .map(|n| if n.is_empty() {
+                        "the global namespace".to_owned()
+                    } else {
+                        format!("`{n}`")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             FoldError::RuleError { rule, detail } => write!(f, "fold rule `{rule}`: {detail}"),
             FoldError::FixedPointLimit { limit } => {
                 write!(f, "fold: stay-set fixed-point loop exceeded {limit} iterations")
@@ -1918,6 +1938,40 @@ fn resolve_policy(
         }
     };
 
+    // The entities a non-wildcard entry names: its full name, and for a name with
+    // no parameter list every overload of it. Fix round 6 (N-F1): entities in two
+    // different namespaces that display alike are refused (`policy_ambiguous`)
+    // rather than all named.
+    let named_keys = |entry: &PolicyEntry| -> Result<Vec<Digest>, FoldError> {
+        let norm = normalise_signature(&entry.target);
+        let mut keys: Vec<Digest> = Vec::new();
+        let mut matched = false;
+        if let Some(k) = by_full.get(&norm) {
+            keys.extend(k);
+            matched = true;
+        }
+        if !norm.contains('(')
+            && let Some(k) = by_base.get(&norm)
+        {
+            keys.extend(k);
+            matched = true;
+        }
+        if !matched {
+            return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
+        }
+        let namespaces: BTreeSet<String> = keys
+            .iter()
+            .filter_map(|k| info_of(k))
+            .map(|i| MigrateRule::format_path(&i.namespace_path))
+            .collect();
+        if namespaces.len() > 1 {
+            return Err(FoldError::PolicyAmbiguous {
+                entry: entry.clone(),
+                namespaces: namespaces.into_iter().collect(),
+            });
+        }
+        Ok(keys)
+    };
     for entry in &policy.entries {
         match entry.kind {
             PolicyKind::Stay => {
@@ -1933,38 +1987,12 @@ fn resolve_policy(
                     }
                     continue;
                 }
-                let norm = normalise_signature(&entry.target);
-                let mut matched = false;
-                if let Some(keys) = by_full.get(&norm) {
-                    to_units(entry, keys, &mut stay);
-                    matched = true;
-                }
-                if !norm.contains('(')
-                    && let Some(keys) = by_base.get(&norm)
-                {
-                    to_units(entry, keys, &mut stay);
-                    matched = true;
-                }
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
+                let keys = named_keys(entry)?;
+                to_units(entry, &keys, &mut stay);
             }
             PolicyKind::Moves => {
-                let norm = normalise_signature(&entry.target);
-                let mut matched = false;
-                if let Some(keys) = by_full.get(&norm) {
-                    to_units(entry, keys, &mut moves);
-                    matched = true;
-                }
-                if !norm.contains('(')
-                    && let Some(keys) = by_base.get(&norm)
-                {
-                    to_units(entry, keys, &mut moves);
-                    matched = true;
-                }
-                if !matched {
-                    return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
-                }
+                let keys = named_keys(entry)?;
+                to_units(entry, &keys, &mut moves);
             }
             PolicyKind::AdlHook => {
                 // ADL hook names are identifier hooks consulted by S4, not specific entities.

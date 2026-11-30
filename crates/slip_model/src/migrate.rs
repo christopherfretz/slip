@@ -162,14 +162,16 @@ impl MigrateRule {
 
 /// The name a policy entry (`stay`, `moves`) names an entity by, from its
 /// display `name` and `namespace_path` (`spec/migrate.md` §4.2): the display,
-/// unless it carries no `::` before its parameter list while the entity is in a
-/// namespace (a member of an inline root namespace, `f()` for `legacy::f`; an
-/// entity first declared at block scope), when it is qualified by the namespace
-/// path (`legacy::f()`). The fold indexes the policy by it, and pins render by
-/// it, so `stay <pin>` always names the entity (WP-193 FR2, N-B1).
+/// unless it carries no `::` outside its template arguments before its
+/// parameter list while the entity is in a namespace (a member of an inline
+/// root namespace, `f()` for `legacy::f`, `Z<int type-parameter-0-0::*>` for a
+/// partial specialisation of `legacy::Z`; an entity first declared at block
+/// scope), when it is qualified by the namespace path (`legacy::f()`). The fold
+/// indexes the policy by it, and pins render by it, so `stay <pin>` always
+/// names the entity (WP-193 FR2, N-B1; fix round 6, N-F1: a `::` inside the
+/// template arguments is no qualifier).
 pub fn policy_name(name: &str, namespace_path: &[Vec<u8>]) -> String {
-    let base = name.find('(').map_or(name, |paren| &name[..paren]);
-    if base.contains("::") || namespace_path.is_empty() {
+    if namespace_path.is_empty() || display_is_qualified(name) {
         return name.to_owned();
     }
     let mut qualified = String::new();
@@ -179,6 +181,48 @@ pub fn policy_name(name: &str, namespace_path: &[Vec<u8>]) -> String {
     }
     qualified.push_str(name);
     qualified
+}
+
+/// The symbols an operator function's name ends in, longest first.
+const OPERATOR_SYMBOLS: [&str; 40] = [
+    "<<=", ">>=", "<=>", "->*", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "++", "--", "+=",
+    "-=", "*=", "/=", "%=", "^=", "&=", "|=", "->", "()", "[]", "<", ">", "+", "-", "*", "/", "%",
+    "^", "&", "|", "~", "!", "=", ",", "\"\"",
+];
+
+/// Whether a display carries a `::` at depth 0 of its brackets before its
+/// parameter list: outside template arguments (`Z<int T::*>`) and parameters
+/// (`f(std::string)`). An operator's symbol (`operator<`, `operator->*`,
+/// `operator()`) is no bracket.
+fn display_is_qualified(name: &str) -> bool {
+    let b = name.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < b.len() {
+        if name[i..].starts_with("operator")
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_'))
+        {
+            i += "operator".len();
+            if b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_') {
+                continue;
+            }
+            // The longest operator symbol: `operator<<<a::B>` is `operator<<` with
+            // the template argument `a::B`.
+            if let Some(op) = OPERATOR_SYMBOLS.iter().find(|op| name[i..].starts_with(*op)) {
+                i += op.len();
+            }
+            continue;
+        }
+        match b[i] {
+            b'(' if depth == 0 => return false,
+            b'(' | b'<' => depth += 1,
+            b')' | b'>' => depth -= 1,
+            b':' if depth == 0 && b.get(i + 1) == Some(&b':') => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Parses a `::`-separated namespace path (optional leading `::`).

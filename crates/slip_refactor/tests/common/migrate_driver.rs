@@ -584,6 +584,7 @@ fn run_pipeline(
             let is_input = matches!(
                 e,
                 FoldError::PolicyNamesNothing { .. }
+                    | FoldError::PolicyAmbiguous { .. }
                     | FoldError::ObserverErrors { .. }
                     | FoldError::ToNotNamespace { .. }
                     | FoldError::ToIsMacro { .. }

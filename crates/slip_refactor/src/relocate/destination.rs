@@ -23,7 +23,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, EnumData, NamespaceData, VarStorage};
+use slip_kiln::kiln::ast::decl::{
+    DeclFlags, DeclKind, EnumData, FriendKind, NamespaceData, VarStorage,
+};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::Symbol;
@@ -498,6 +500,168 @@ impl Exposure {
     }
 }
 
+/// A name a declaration enters into a scope, as kind 32 judges it.
+struct Named {
+    sym: Symbol,
+    /// The declaration's kind (for a `using enum` shadow, `EnumConstant`).
+    kind: DeclKind,
+    /// The declaration whose context is the scope the name enters (`scope_of`'s
+    /// start).
+    start: Option<DeclId>,
+    /// Where the row points.
+    loc: Loc,
+    /// What the declaration is, for a person.
+    what: String,
+    /// The declaration (for a namespace, the one whose first declaration's
+    /// inline-ness kind 32 records).
+    decl: DeclId,
+    /// A function or function template that argument-dependent lookup may find
+    /// wherever it is declared (fix round 6, WF1).
+    adl: bool,
+}
+
+/// The names declaration `d` enters into a namespace scope (or, for a function,
+/// the names argument-dependent lookup may find), with the scope each enters:
+/// - a declaration that `declares_a_name`, in its context; an unscoped enumerator
+///   in its enumeration's context too ([dcl.enum]/11); a block-scope function or
+///   `extern` variable in its innermost enclosing namespace (WC2);
+/// - fix round 6 (WF2): each enumerator a `using enum` brings, in the scope of
+///   the `using enum` ([enum.udecl]/2; Kiln's implicit `UsingShadow`s, listed by
+///   `Ast::using_shadows`); each member of an anonymous union, in the scope the
+///   union is declared in, at any depth of nested anonymous structs and unions
+///   ([class.union.anon]/1; Kiln's implicit `IndirectField`s, one per member at
+///   every level).
+fn names_entered(ast: &Ast, d: DeclId) -> Vec<Named> {
+    let node = ast.decls.get(d);
+    let kind = node.kind();
+    if node.has(DeclFlags::INVALID) {
+        return Vec::new();
+    }
+    match kind {
+        DeclKind::UsingEnum if !node.has(DeclFlags::IMPLICIT) => {
+            return ast
+                .using_shadows(d)
+                .filter_map(|s| {
+                    let sym = ast.decls.get(s).name().as_ident()?;
+                    Some(Named {
+                        sym,
+                        kind: DeclKind::EnumConstant,
+                        start: node.ctx(),
+                        loc: node.loc(),
+                        what: "enumerator a `using enum` brings".to_owned(),
+                        decl: s,
+                        adl: false,
+                    })
+                })
+                .collect();
+        }
+        // Implicit by construction: the name is the anonymous union's member's.
+        DeclKind::IndirectField => {
+            let Some(sym) = node.name().as_ident() else { return Vec::new() };
+            return vec![Named {
+                sym,
+                kind,
+                start: node.ctx(),
+                loc: node.loc(),
+                what: "member of an anonymous union".to_owned(),
+                decl: d,
+                adl: false,
+            }];
+        }
+        _ => {}
+    }
+    if !declares_a_name(kind) || is_synthetic_or_invalid(ast, d) {
+        return Vec::new();
+    }
+    let Some(sym) = node.name().as_ident() else { return Vec::new() };
+    // An unscoped enumerator is a member of the enumeration's scope's namespace
+    // too ([dcl.enum]/11); a scoped one is not. A block-scope function or `extern`
+    // variable enters its innermost enclosing namespace (WC2).
+    let local_extern = is_local_extern(ast, d);
+    let start = if local_extern {
+        innermost_namespace(ast, d)
+    } else if kind == DeclKind::EnumConstant {
+        let Some(en) = node.ctx() else { return Vec::new() };
+        if ast.decls.enumeration(en).is_none_or(EnumData::is_scoped) {
+            return Vec::new();
+        }
+        ast.decls.get(en).ctx()
+    } else {
+        node.ctx()
+    };
+    let friend = node.misc().friend() != FriendKind::None;
+    let mut what = describe(kind);
+    if friend {
+        what = format!("friend {what}");
+    }
+    if local_extern {
+        what = format!("block-scope {what}");
+    }
+    vec![Named {
+        sym,
+        kind,
+        start,
+        loc: node.loc(),
+        what,
+        decl: d,
+        adl: matches!(kind, DeclKind::Function | DeclKind::FunctionTemplate),
+    }]
+}
+
+/// Kind 32's row for `named` at depth `k` of `--to`: its kind and what it is, or
+/// `None` when the name cannot meet the new `to[..k]`.
+fn classify(
+    ast: &Ast,
+    rule: &MigrateRule,
+    exposure: &Exposure,
+    named: &Named,
+    scope: Option<&Scope>,
+    k: usize,
+) -> Option<(DestinationKind, String)> {
+    let parent = &rule.to[..k - 1];
+    if let Some(scope) = scope {
+        if named.kind == DeclKind::Namespace && scope.canonical == parent {
+            let first = ast.first(named.decl);
+            let inline = ast.decls.namespace(first).is_some_and(NamespaceData::is_inline);
+            let kind =
+                if inline { DestinationKind::InlineNamespace } else { DestinationKind::Namespace };
+            return Some((kind, "namespace".to_owned()));
+        }
+        if scope.visible == parent || scope.found_in(parent) {
+            // A member of the parent as qualified lookup there sees it. For a
+            // namespace, one reached through an inline or unnamed namespace:
+            // `namespace acme {` in the parent would extend this namespace
+            // ([namespace.def.general]/2 searches the inline namespace set).
+            let what = if named.kind == DeclKind::Namespace {
+                "namespace reached through an inline or unnamed namespace".to_owned()
+            } else {
+                named.what.clone()
+            };
+            return Some((DestinationKind::NotNamespace, what));
+        }
+    }
+    let at = |scope: Option<&Scope>| match scope {
+        Some(s) if s.canonical.is_empty() => "the global namespace".to_owned(),
+        Some(s) => format!("`{}`", MigrateRule::format_path(&s.canonical)),
+        None => "a class".to_owned(),
+    };
+    let what =
+        if named.kind == DeclKind::Namespace { "namespace".to_owned() } else { named.what.clone() };
+    // WD1 (FR4): found together with, or hidden by, the new `to[..k]`.
+    // WE1 and WE2 (FR5): or brought by a using-directive, wherever it is.
+    let how = match scope {
+        Some(s) if exposure.ambiguous(rule, k, &s.visible) => "",
+        Some(s) if exposure.reached_by_directive(s) => ", which a using-directive reaches",
+        // WF1 (FR6): a function named `to[k-1]`, wherever it is declared, that
+        // argument-dependent lookup may find from a call whose ordinary lookup
+        // finds the new namespace instead, which turns argument-dependent lookup
+        // off ([basic.lookup.argdep]/3). The conservative form: any such function.
+        _ if named.adl => ", which argument-dependent lookup may find",
+        _ => return None,
+    };
+    Some((DestinationKind::Ambiguous, format!("{what} in {}{how}", at(scope))))
+}
+
 /// The interned symbol of each component of `--to`; a component that no
 /// identifier of the TU spells names nothing here.
 fn to_symbols(unit: &Unit<'_>, rule: &MigrateRule) -> Vec<Option<Symbol>> {
@@ -530,106 +694,31 @@ pub(super) fn collect(
         if syms.iter().all(Option::is_none) {
             break;
         }
-        let node = ast.decls.get(d);
-        let kind = node.kind();
-        if !declares_a_name(kind) || is_synthetic_or_invalid(ast, d) {
-            continue;
-        }
-        let Some(sym) = node.name().as_ident() else { continue };
-        let depths: Vec<usize> = (1..=syms.len()).filter(|&k| syms[k - 1] == Some(sym)).collect();
-        if depths.is_empty() {
-            continue;
-        }
-        // An unscoped enumerator is a member of the enumeration's scope's
-        // namespace too ([dcl.enum]/11); a scoped one is not. A block-scope
-        // function or `extern` variable enters its innermost enclosing namespace
-        // (WC2).
-        let local_extern = is_local_extern(ast, d);
-        let start = if local_extern {
-            innermost_namespace(ast, d)
-        } else if kind == DeclKind::EnumConstant {
-            let Some(en) = node.ctx() else { continue };
-            if ast.decls.enumeration(en).is_none_or(EnumData::is_scoped) {
+        for named in names_entered(ast, d) {
+            let depths: Vec<usize> =
+                (1..=syms.len()).filter(|&k| syms[k - 1] == Some(named.sym)).collect();
+            if depths.is_empty() {
                 continue;
             }
-            ast.decls.get(en).ctx()
-        } else {
-            node.ctx()
-        };
-        let Some(scope) = scope_of(ast, start) else { continue };
-        let loc = node.loc();
-        if !loc.is_valid() {
-            continue;
-        }
-        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
-        let Some((file, off)) = sm.offset_of(exp) else { continue };
-        let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
-
-        for k in depths {
-            let parent = &rule.to[..k - 1];
-            let block = |what: String| {
-                if local_extern { format!("block-scope {what}") } else { what }
-            };
-            let entry = if kind == DeclKind::Namespace && scope.canonical == parent {
-                let first = ast.first(d);
-                let inline = ast.decls.namespace(first).is_some_and(NamespaceData::is_inline);
-                let kind = if inline {
-                    DestinationKind::InlineNamespace
-                } else {
-                    DestinationKind::Namespace
-                };
-                DestinationDecl {
-                    depth: k as u64,
-                    kind,
-                    offset: u64::from(off),
-                    what: "namespace".to_owned(),
-                }
-            } else if scope.visible == parent || scope.found_in(parent) {
-                // A member of the parent as qualified lookup there sees it. For a
-                // namespace, one reached through an inline or unnamed namespace:
-                // `namespace acme {` in the parent would extend this namespace
-                // ([namespace.def.general]/2 searches the inline namespace set).
-                let what = if kind == DeclKind::Namespace {
-                    "namespace reached through an inline or unnamed namespace".to_owned()
-                } else {
-                    block(describe(kind))
-                };
-                DestinationDecl {
-                    depth: k as u64,
-                    kind: DestinationKind::NotNamespace,
-                    offset: u64::from(off),
-                    what,
-                }
-            } else if exposure.ambiguous(rule, k, &scope.visible)
-                || exposure.reached_by_directive(&scope)
-            {
-                // WD1 (FR4): found together with, or hidden by, the new `to[..k]`.
-                // WE1 and WE2 (FR5): or brought by a using-directive, wherever it is.
-                let what = if kind == DeclKind::Namespace {
-                    "namespace".to_owned()
-                } else {
-                    block(describe(kind))
-                };
-                let at = if scope.canonical.is_empty() {
-                    "the global namespace".to_owned()
-                } else {
-                    format!("`{}`", MigrateRule::format_path(&scope.canonical))
-                };
-                let how = if exposure.ambiguous(rule, k, &scope.visible) {
-                    ""
-                } else {
-                    ", which a using-directive reaches"
-                };
-                DestinationDecl {
-                    depth: k as u64,
-                    kind: DestinationKind::Ambiguous,
-                    offset: u64::from(off),
-                    what: format!("{what} in {at}{how}"),
-                }
-            } else {
+            let scope = scope_of(ast, named.start);
+            if scope.is_none() && !named.adl {
                 continue;
-            };
-            out.entry(path.clone()).or_default().insert(entry);
+            }
+            let loc = named.loc;
+            if !loc.is_valid() {
+                continue;
+            }
+            let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+            let Some((file, off)) = sm.offset_of(exp) else { continue };
+            let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
+            for k in depths {
+                let Some((kind, what)) = classify(ast, rule, &exposure, &named, scope.as_ref(), k)
+                else {
+                    continue;
+                };
+                let entry = DestinationDecl { depth: k as u64, kind, offset: u64::from(off), what };
+                out.entry(path.clone()).or_default().insert(entry);
+            }
         }
     }
 

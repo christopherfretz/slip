@@ -1253,4 +1253,18 @@ fn policy_name_qualifies_only_unqualified_displays() {
     assert_eq!(policy_name("f(std::string)", &ns), "legacy::f(std::string)");
     assert_eq!(policy_name("S", &[b"legacy".to_vec(), b"v1".to_vec()]), "legacy::v1::S");
     assert_eq!(policy_name("f()", &[]), "f()");
+    // Fix round 6 (N-F1): a `::` inside template arguments is no qualifier, nor is
+    // an operator's symbol a bracket.
+    let z = "Z<int type-parameter-0-0::*>";
+    assert_eq!(policy_name(z, &ns), "legacy::Z<int type-parameter-0-0::*>");
+    assert_eq!(policy_name("legacy::Z<int Q::*>", &ns), "legacy::Z<int Q::*>");
+    assert_eq!(policy_name("sub::Z<int Q::*>", &ns), "sub::Z<int Q::*>");
+    assert_eq!(policy_name("P<std::string>", &ns), "legacy::P<std::string>");
+    assert_eq!(policy_name("FP<int (*)(a::B)>", &ns), "legacy::FP<int (*)(a::B)>");
+    assert_eq!(policy_name("f<a::B>(c::D)", &ns), "legacy::f<a::B>(c::D)");
+    assert_eq!(policy_name("operator<(a::B, a::B)", &ns), "legacy::operator<(a::B, a::B)");
+    assert_eq!(policy_name("operator<<<a::B>(a::B)", &ns), "legacy::operator<<<a::B>(a::B)");
+    assert_eq!(policy_name("operator->*(a::B)", &ns), "legacy::operator->*(a::B)");
+    assert_eq!(policy_name("operator()(a::B)", &ns), "legacy::operator()(a::B)");
+    assert_eq!(policy_name("legacy::operator>(a::B)", &ns), "legacy::operator>(a::B)");
 }
