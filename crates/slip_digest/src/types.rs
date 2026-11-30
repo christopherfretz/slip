@@ -900,11 +900,14 @@ impl Walk<'_> {
             return;
         }
         let types = &self.ast.types;
-        let views: Vec<ArgView> = types
-            .args(types.canonical_args(l))
-            .iter()
-            .map(slip_kiln::kiln::ast::types::TemplateArg::view)
-            .collect();
+        // Walk `l` itself rather than `canonical_args(l)` so each
+        // `ArgView::Expr { expr, profile: Some(_) }` profiles `expr` (this
+        // site's own expression) rather than `ProfileEntry::first_expr` (an
+        // earlier spelling's expression). Each argument's bytes are canonical
+        // (matching `canonical_args(l)` byte-for-byte), while `left_out` raises
+        // and `operands::mark_in_head` stay on this site's own AST nodes.
+        let views: Vec<ArgView> =
+            types.args(l).iter().map(slip_kiln::kiln::ast::types::TemplateArg::view).collect();
         s.count(views.len());
         for v in views {
             self.write_arg(s, v);
@@ -939,7 +942,17 @@ impl Walk<'_> {
                     s.uv(u64::from(n));
                 }
             }
-            ArgView::Expr { expr, profile: _ } => {
+            ArgView::Expr { expr, profile: Some(_) } => {
+                // Canonicalised to `ArgView::Profile` (same tag and bytes as
+                // `expr_dep::profile`), walking `expr` itself rather than
+                // `ProfileEntry::first_expr` so `left_out` and `head_claims`
+                // stay on this spelling's own nodes.
+                s.tag(arg_view::PROFILE);
+                self.spelling_off += 1;
+                crate::expr_dep::profile_expr(self, s, expr);
+                self.spelling_off -= 1;
+            }
+            ArgView::Expr { expr, profile: None } => {
                 // An argument Kiln never converted; a canonical list holds
                 // no profile with it (`canonical_arg`).
                 s.tag(arg_view::EXPR);

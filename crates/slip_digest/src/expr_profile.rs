@@ -324,8 +324,10 @@ fn push_args(w: &mut Walk<'_>, s: &mut Stream, l: Option<ArgListId>, stack: &mut
         return;
     };
     let types = &w.ast.types;
-    let canon = types.canonical_args(l);
-    let args: Vec<TemplateArg> = types.args(canon).to_vec();
+    // Read `l` itself rather than `canonical_args(l)` so `ArgView::Expr` with
+    // a profile keeps this site's own `expr` (written with `arg_view::PROFILE`
+    // via `write_arg`), matching `own_spelling::args`.
+    let args: Vec<TemplateArg> = types.args(l).to_vec();
     if !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. })) {
         s.uv(ARGS_LIST);
         w.write_args(s, l);
