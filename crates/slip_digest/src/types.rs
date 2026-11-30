@@ -415,8 +415,11 @@ impl Walk<'_> {
                     s.indeterminate(Cause::Unsupported("BuiltinType"));
                 }
             }
-            TypeView::BitInt { signed, width } => {
+            TypeView::BitInt { signed, width, width_expr } => {
                 s.tag(type_view::BIT_INT).bool(signed).uv(u64::from(width));
+                if width_expr.is_some() {
+                    s.indeterminate(sugar("BitInt/width_expr"));
+                }
             }
             TypeView::DependentBitInt { signed, width } => {
                 s.tag(type_view::DEPENDENT_BIT_INT).bool(signed);
@@ -488,10 +491,13 @@ impl Walk<'_> {
                 s.tag(type_view::ATOMIC);
                 self.write_type(s, x);
             }
-            TypeView::Vector { elem, count, kind } => {
+            TypeView::Vector { elem, count, kind, size_expr } => {
                 s.tag(type_view::VECTOR);
                 self.write_type(s, elem);
                 s.uv(u64::from(count)).tag(vector_kind::row(&kind));
+                if size_expr.is_some() {
+                    s.indeterminate(sugar("Vector/size_expr"));
+                }
             }
             TypeView::DependentVector { elem, size, kind } => {
                 s.tag(type_view::DEPENDENT_VECTOR);

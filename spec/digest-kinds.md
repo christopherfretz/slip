@@ -803,6 +803,7 @@ Derived from a node's operands by Kiln when the node is built.
 | `BitInt` | type | in | tag 1027 |  |
 | `BitInt.signed` | flag | in | bool |  |
 | `BitInt.width` | value | in | uv |  |
+| `BitInt.width_expr` | written | out | - | the width as written (Kiln WP-3784, `kiln_ast/src/types/context.rs:67`): sugar, absent in a canonical node, and `width` is the fact. A canonical walk that meets it is indeterminate (`BitInt/width_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound (`operands/slots.rs`) |
 | `DependentBitInt` | type | in | tag 1028 |  |
 | `DependentBitInt.signed` | flag | in | bool |  |
 | `DependentBitInt.width` | value | in | enum ExprOperand | `ExprOperand::Profile` on canonical types; `ExprOperand::Expr` sugar rejected in canonical walk (Kiln WP-3736) |
@@ -842,6 +843,7 @@ Derived from a node's operands by Kiln when the node is built.
 | `Vector` | type | in | tag 1044 |  |
 | `Vector.elem` | type | in | type |  |
 | `Vector.count` | value | in | uv |  |
+| `Vector.size_expr` | written | out | - | the size or count attribute argument as written (`vector_size`, `ext_vector_type`, NEON, SVE; Kiln WP-3784, `kiln_ast/src/types/context.rs:104`): sugar, absent in a canonical node, and `count` is the fact. A canonical walk that meets it is indeterminate (`Vector/size_expr`); §4.4 *Spellings* rule 7 reads it as a constant array's bound, and the operand scan as a bound (`operands/slots.rs`) |
 | `Vector.kind` | flag | in | enum VectorKind |  |
 | `DependentVector` | type | in | tag 1045 |  |
 | `DependentVector.elem` | type | in | type |  |
@@ -4824,6 +4826,7 @@ One element of `ColdExprData` `use_imm` (Kiln WP-3278, `expr.rs:1706`).
 | `union_field` | entity | in | ref |  |
 | `cast_written-unresolved-construct` | type | in | type? | on a `CXXUnresolvedConstructExpr`: the type as written, which instantiation and mangling use |
 | `cast_written-cast` | type | in | type? | on an explicit cast: the type as written, with the qualifiers and the reference the node's type drops. Partial ordering, the search for unexpanded packs and the normal form of a constraint read it |
+| `dtor_written_type` | written | out | - | the destroyed type as written of a destructor `MemberExpr` (`p->~X<f(1L)>()`), recorded only when it holds a written expression (Kiln WP-3784, `kiln_ast/src/expr.rs:1578`): the destructor the member names is the fact; the expressions written in the name are read by no stream (parity with the old pin, where Kiln kept none) |
 | `compound_literal_written` | written | out | - | the type a compound literal wrote when its node's type is not it (Kiln WP-3589, `expr.rs:1559`): `(T[]){1, 2}`, whose node type is `T[2]`. The node's type is what code generation reads; reading the written type is `docs/wp/WP-156.md`'s (operand units) |
 | `offsetof_pattern-type` | type | in | type? | a value-dependent `OffsetOfExpr`: the operand type |
 | `offsetof_pattern-components` | name | in | enum OffsetofComponent* | its designator as written |
@@ -5536,6 +5539,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
 | `member_specs` | bookkeeping | out | - | arena: reached through `TemplLink` |
 | `explicit_inst_qualifiers` | written | unsupported | - | every explicit instantiation targeting a declaration in source order as `(directive_loc, Option<NnsId>)`, keyed on `first(d)`, no-effect ones included (Kiln WP-3721, `kiln_ast/src/templates.rs:475`): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
+| `explicit_inst_types` | written | unsupported | - | the declarator types of explicit instantiations that hold written expressions (`template void g<int>(int) noexcept(noexcept(f(1L)));`), keyed on `first(d)`, in source order as `(directive_loc, QualType)` (Kiln WP-3784, `kiln_ast/src/templates.rs:486`): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin, as `explicit_inst_qualifiers`) |
 | `spec_written_args` | written | unsupported | - | per-declaration written template arguments of explicit specializations and instantiations in source order (Kiln WP-3766): read by `docs/wp/WP-156.md` / written-spelling packages (not read here; parity with the old pin) |
 | `explicit_member_insts` | bookkeeping | out | - | where an explicitly instantiated member is emitted; that it is explicitly instantiated is its `MemberSpecInfo` `kind` or its class's `SpecInfo` `kind` |
 | `end_of_tu_defs` | bookkeeping | demand | - | §11: the definitions instantiated at the end of the translation unit, in instantiation order |
@@ -6755,6 +6759,7 @@ not written: a digest is relative to its command (digest §1 rule 8).
 | `inst` | bookkeeping | out | - | `InstantiationMeter` |
 | `decl_extents` | location | out | - | `DeclExtents`: the extents of each declaration as written, off unless a client turns it on |
 | `clause_extents` | location | out | - | `ClauseExtents`: opt-in clause extents table (mem-inits, bases, template args, captures, attributes, Kiln WP-3703), off unless a client turns it on |
+| `eval_rejected` | bookkeeping | out | - | `EvalRejected`: the pre-evaluated constants whose evaluation relied on behaviour `-fclang-compat=22` rejects (Kiln WP-3772, `kiln_ast/src/ast.rs:146`): how a value was computed, for a diagnostic; the values are the facts (`consts`, the expressions' values) |
 | `split_greaters` | location | out | - | the `>` tokens split off a `>>`, `>=` or `>>=` to close a template argument list, by location (Kiln WP-2542, `kiln_ast/src/ast.rs:110`): where a token ends, which no unit holds |
 
 `Ast` `written_refs`, the table of references as written, is transient
@@ -7003,6 +7008,15 @@ transient and off by default.
 |---|---|---|---|---|
 | `lo` | location | out | - |  |
 | `hi` | location | out | - |  |
+
+### `kiln_ast::ast::EvalRejected`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `decls` | bookkeeping | out | - | by first declaration of a variable: the reliance flags of its stored value |
+| `exprs` | bookkeeping | out | - | by `ConstantExpr` or non-type template argument: the reliance flags of its evaluation |
 
 ### `kiln_ast::ast::InstantiationMeter`
 

@@ -836,11 +836,14 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
             // Kiln interns the node with the first spelling's operand.
             no_spelling(w, s, here, "spelling/bit-int");
         }
-        TypeView::BitInt { signed: _, width: _ } => {
+        TypeView::BitInt { signed: _, width: _, width_expr } => match width_expr {
+            // The width as written (Kiln WP-3784), as a constant array's
+            // bound.
+            Some(e) => written_expr(w, s, e, here),
             // An instantiation-dependent width Kiln computed: the written
             // expression is not held.
-            unreachable_operand(w, s, q, "spelling/bit-int-width");
-        }
+            None => unreachable_operand(w, s, q, "spelling/bit-int-width"),
+        },
         TypeView::Pointer(x)
         | TypeView::LValueRef(x)
         | TypeView::RValueRef(x)
@@ -849,13 +852,20 @@ fn ty(w: &mut Walk<'_>, s: &mut Stream, q: QualType, own_fn: Option<DeclId>) {
         | TypeView::Atomic(x)
         | TypeView::ExtQual { base: x, word: _ }
         | TypeView::PackExpansion { pattern: x, num_expansions: _ }
-        | TypeView::Vector { elem: x, count: _, kind: _ }
         | TypeView::SubstTemplateTypeParm {
             replacement: x,
             associated: _,
             index: _,
             pack_index: _,
         } => ty(w, s, x, None),
+        TypeView::Vector { elem, count: _, kind: _, size_expr } => {
+            ty(w, s, elem, None);
+            // The size or count attribute argument as written (Kiln
+            // WP-3784), as a constant array's bound.
+            if let Some(e) = size_expr {
+                written_expr(w, s, e, here);
+            }
+        }
         TypeView::QualifiedArray { quals: _, base } => ty(w, s, QualType::unqual(base), None),
         TypeView::Paren(x) => ty(w, s, x, own_fn),
         TypeView::Attributed { kind: _, modified, equivalent: _ } => ty(w, s, modified, own_fn),

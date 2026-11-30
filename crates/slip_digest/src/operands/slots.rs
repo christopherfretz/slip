@@ -91,10 +91,21 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
     match types.view(q.ty()) {
         TypeView::Invalid => {}
         TypeView::Builtin(b) => plain(f, "Builtin", b),
-        TypeView::BitInt { signed, width } => {
+        TypeView::BitInt { signed, width, width_expr } => {
             plain(f, "BitInt.signed", signed);
-            let _ = width;
-            f(Slot::Folded("BitInt.width"));
+            // The width as written (Kiln WP-3784): sugar, `None` on the
+            // canonical node, where Kiln folded an expression it keeps no
+            // more.
+            match width_expr {
+                Some(e) => {
+                    denotes(f, "BitInt.width", width);
+                    f(Slot::Bound(ExprOperand::Expr(e)));
+                }
+                None => {
+                    let _ = width;
+                    f(Slot::Folded("BitInt.width"));
+                }
+            }
         }
         TypeView::DependentBitInt { signed, width } => {
             plain(f, "DependentBitInt.signed", signed);
@@ -139,10 +150,20 @@ pub(crate) fn slots(types: &TypeContext, q: QualType, f: &mut impl FnMut(Slot)) 
         TypeView::Record(d) => plain(f, "Record", d),
         TypeView::Enum(d) => plain(f, "Enum", d),
         TypeView::UnresolvedUsing(d) => plain(f, "UnresolvedUsing", d),
-        TypeView::Vector { elem, count, kind } => {
+        TypeView::Vector { elem, count, kind, size_expr } => {
             inner(f, elem);
-            let _ = count;
-            f(Slot::Folded("Vector.count"));
+            // The size or count attribute argument as written (Kiln
+            // WP-3784): sugar, `None` on the canonical node.
+            match size_expr {
+                Some(e) => {
+                    denotes(f, "Vector.count", count);
+                    f(Slot::Bound(ExprOperand::Expr(e)));
+                }
+                None => {
+                    let _ = count;
+                    f(Slot::Folded("Vector.count"));
+                }
+            }
             plain(f, "Vector.kind", kind);
         }
         TypeView::DependentVector { elem, size, kind } => {
