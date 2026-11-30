@@ -77,12 +77,13 @@ pub const STEPS: &[Step] = &[
     Step { name: "kiln", quick: false },
     Step { name: "transform", quick: false },
     Step { name: "clang-lint", quick: false },
+    Step { name: "release", quick: false },
 ];
 
 const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going] \
                      [--shard <i>/<n>] [--record-durations <file>] [--parallel-steps] \
                      [--gate-files-unchanged <base>]\n\
-                     steps: lint, fmt, clippy, test, kiln, transform, clang-lint";
+                     steps: lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
 /// A parsed command line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -489,6 +490,14 @@ fn run_steps_parallel(
         opts.steps.iter().copied().filter(|&s| matches!(s, "test" | "kiln")).collect();
     let lane_b: Vec<&'static str> =
         opts.steps.iter().copied().filter(|&s| matches!(s, "transform" | "clang-lint")).collect();
+    let post: Vec<&'static str> = opts
+        .steps
+        .iter()
+        .copied()
+        .filter(|&s| {
+            !matches!(s, "lint" | "fmt" | "clippy" | "test" | "kiln" | "transform" | "clang-lint")
+        })
+        .collect();
 
     if lane_a.is_empty() || lane_b.is_empty() {
         for name in lane_a.into_iter().chain(lane_b) {
@@ -496,62 +505,75 @@ fn run_steps_parallel(
             if !ok {
                 failed_set.insert(name);
                 if !opts.keep_going {
-                    break;
+                    return ordered_failures(&failed_set);
                 }
             }
         }
-        return ordered_failures(&failed_set);
-    }
-
-    let any_failed = AtomicBool::new(false);
-    let keep_going = opts.keep_going;
-    let ((buf_a, fail_a), (buf_b, fail_b)) = std::thread::scope(|scope| {
-        let h_b = scope.spawn(|| {
-            let mut buf = Vec::new();
-            let mut fails = Vec::new();
-            for &name in &lane_b {
+    } else {
+        let any_failed = AtomicBool::new(false);
+        let keep_going = opts.keep_going;
+        let ((buf_a, fail_a), (buf_b, fail_b)) = std::thread::scope(|scope| {
+            let h_b = scope.spawn(|| {
+                let mut buf = Vec::new();
+                let mut fails = Vec::new();
+                for &name in &lane_b {
+                    if !keep_going && any_failed.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let ok = run_single_step_logged(name, opts, root, cargo, env, &mut buf);
+                    if !ok {
+                        fails.push(name);
+                        any_failed.store(true, Ordering::Release);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                }
+                (buf, fails)
+            });
+            let mut buf_a = Vec::new();
+            let mut fail_a = Vec::new();
+            for &name in &lane_a {
                 if !keep_going && any_failed.load(Ordering::Acquire) {
                     break;
                 }
-                let ok = run_single_step_logged(name, opts, root, cargo, env, &mut buf);
+                let ok = run_single_step_logged(name, opts, root, cargo, env, &mut buf_a);
                 if !ok {
-                    fails.push(name);
+                    fail_a.push(name);
                     any_failed.store(true, Ordering::Release);
                     if !keep_going {
                         break;
                     }
                 }
             }
-            (buf, fails)
+            let res_b = h_b.join().unwrap_or_else(|_| {
+                let mut msg = Vec::new();
+                let _ = writeln!(msg, "error: parallel step lane panicked");
+                (msg, lane_b.clone())
+            });
+            ((buf_a, fail_a), res_b)
         });
-        let mut buf_a = Vec::new();
-        let mut fail_a = Vec::new();
-        for &name in &lane_a {
-            if !keep_going && any_failed.load(Ordering::Acquire) {
+
+        let _ = out.write_all(&buf_a);
+        let _ = out.write_all(&buf_b);
+        let _ = out.flush();
+        for f in fail_a.into_iter().chain(fail_b) {
+            failed_set.insert(f);
+        }
+    }
+
+    if !failed_set.is_empty() && !opts.keep_going {
+        return ordered_failures(&failed_set);
+    }
+
+    for name in post {
+        let ok = run_single_step_logged(name, opts, root, cargo, env, out);
+        if !ok {
+            failed_set.insert(name);
+            if !opts.keep_going {
                 break;
             }
-            let ok = run_single_step_logged(name, opts, root, cargo, env, &mut buf_a);
-            if !ok {
-                fail_a.push(name);
-                any_failed.store(true, Ordering::Release);
-                if !keep_going {
-                    break;
-                }
-            }
         }
-        let res_b = h_b.join().unwrap_or_else(|_| {
-            let mut msg = Vec::new();
-            let _ = writeln!(msg, "error: parallel step lane panicked");
-            (msg, lane_b.clone())
-        });
-        ((buf_a, fail_a), res_b)
-    });
-
-    let _ = out.write_all(&buf_a);
-    let _ = out.write_all(&buf_b);
-    let _ = out.flush();
-    for f in fail_a.into_iter().chain(fail_b) {
-        failed_set.insert(f);
     }
     ordered_failures(&failed_set)
 }
@@ -634,6 +656,12 @@ fn run_step(
         "clang-lint" => {
             StepOutcome::plain(cargo_ok(cargo, root, &["xtask", "transform", "--clang-lint"], out))
         }
+        "release" => StepOutcome::plain(cargo_ok(
+            cargo,
+            root,
+            &["check", "--workspace", "--release", "--all-targets"],
+            out,
+        )),
         _ => unreachable!("parse_args admits only the steps of STEPS, not `{name}`"),
     }
 }

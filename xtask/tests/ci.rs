@@ -291,7 +291,7 @@ fn check_one_decimal(secs: &str, line: &str) {
 #[test]
 fn s2_parse_selects_steps_in_gate_order() {
     let steps = |a: &[&str]| ci::parse_args(&args(a)).map(|o| o.steps);
-    let all = vec!["lint", "fmt", "clippy", "test", "kiln", "transform", "clang-lint"];
+    let all = vec!["lint", "fmt", "clippy", "test", "kiln", "transform", "clang-lint", "release"];
     assert_eq!(steps(&[]), Ok(all));
     assert_eq!(steps(&["--quick"]), Ok(vec!["lint", "fmt", "clippy", "test"]));
     assert_eq!(
@@ -300,6 +300,7 @@ fn s2_parse_selects_steps_in_gate_order() {
     );
     assert_eq!(steps(&["--step", "kiln"]), Ok(vec!["kiln"]));
     assert_eq!(steps(&["--step", "clang-lint"]), Ok(vec!["clang-lint"]));
+    assert_eq!(steps(&["--step", "release"]), Ok(vec!["release"]));
     assert_eq!(steps(&["--quick", "--step", "fmt"]), Ok(vec!["fmt"]));
     assert_eq!(ci::parse_args(&args(&["--keep-going"])).map(|o| o.keep_going), Ok(true));
 }
@@ -312,6 +313,7 @@ fn s2_usage_errors() {
         &["--step", "nosuch"],
         &["--quick", "--step", "kiln"],
         &["--quick", "--step", "clang-lint"],
+        &["--quick", "--step", "release"],
         &["--fast"],
     ] {
         assert!(ci::parse_args(&args(a)).is_err(), "{a:?}");
@@ -403,7 +405,7 @@ fn s2_keep_going() {
 }
 
 // §2: the full gate, over a fixture so the `lint` step is deterministic:
-// the order of all seven steps and the `kiln` step's commands.
+// the order of all eight steps and the `kiln` step's commands.
 #[test]
 fn s2_full_gate_order() {
     let env = FakeEnv::new("full", &[("alpha", "echo alpha-ok")]);
@@ -432,6 +434,8 @@ fn s2_full_gate_order() {
             "transform: ok (Ts)",
             "==> clang-lint",
             "clang-lint: ok (Ts)",
+            "==> release",
+            "release: ok (Ts)",
             "ci: ok",
         ]
     );
@@ -448,7 +452,8 @@ fn s2_full_gate_order() {
              test --no-run --message-format=json-render-diagnostics {k}\n\
              metadata --no-deps --format-version 1\n\
              test --doc {k}\n\
-             xtask transform --clang-lint\n"
+             xtask transform --clang-lint\n\
+             check --workspace --release --all-targets\n"
         )
     );
 }
