@@ -11,7 +11,9 @@ use slip_kiln::kiln::ast::expr::{ExprDeps, ExprFlags, ExprKind, GenericControl, 
 use slip_kiln::kiln::ast::friend_form::{FriendFormAnswer, FriendFormKind};
 use slip_kiln::kiln::ast::oper_lookup::OperSetId;
 use slip_kiln::kiln::ast::stmt::{CaseData, IfData, LoopData, StmtKind, SwitchData};
-use slip_kiln::kiln::ast::templates::{Requirement, SpecKind};
+use slip_kiln::kiln::ast::templates::{
+    PatternMemInitArgs, PatternMemInitId, Requirement, SpecKind,
+};
 use slip_kiln::kiln::ast::types::{ArgView, ExprOperand};
 use slip_kiln::kiln::ast::{
     AnnId, ArgListId, Ast, DeclId, ExprId, LambdaId, ListId, NnsId, QualType, StmtId,
@@ -1040,6 +1042,23 @@ impl ExprOwnerMap {
                 && (init.target as usize) <= ast.types.len()
             {
                 self.walk_type(ast, d, QualType::unqual(t), 0);
+            }
+        }
+        // A pattern constructor's mem-initializers as written (Kiln
+        // WP-3026; `decl_class::pattern_mem_init` walks them).
+        if let Some(rec) = ast.pattern_mem_inits(d) {
+            for init in &rec.inits {
+                if let PatternMemInitId::Type { ty, .. } = init.id {
+                    self.walk_type(ast, d, ty, 0);
+                }
+                match &init.init {
+                    PatternMemInitArgs::Paren { args, .. } => {
+                        for &a in args {
+                            self.walk_expr(ast, d, a);
+                        }
+                    }
+                    PatternMemInitArgs::List(e) => self.walk_expr(ast, d, *e),
+                }
             }
         }
         for cold_e in [

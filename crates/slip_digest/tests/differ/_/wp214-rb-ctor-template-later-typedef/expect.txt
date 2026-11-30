@@ -1,0 +1,2 @@
+# clang 19: A initialises Y (member typedef Z after the constructor template), B initialises X.
+changed template <class> S::S(type-parameter-0-0)

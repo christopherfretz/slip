@@ -70,7 +70,7 @@ bad-19:  mismatch derived_only_pre A<int>::k::<definition>
 good-20: none as pre
 bad-20:  mismatch derived_only_pre vt<int>::<definition>
 # pre-21: pre-15's initialiser used by a user-written constructor. The
-# tree also has an unrelated `indeterminate A::A<T>()`
+# tree had an unrelated `indeterminate A::A<T>()` until WP-214
 # (kiln/pattern-mem-initializers); the finding named is the mark's.
 good-21: none as pre
 bad-21:  mismatch derived_only_pre A<int>::x::<default_argument 0>

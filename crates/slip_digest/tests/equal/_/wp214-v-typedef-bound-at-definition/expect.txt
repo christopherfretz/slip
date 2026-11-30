@@ -1,0 +1,1 @@
+# Clang 19 gives the same result on both sides (T1() P(int)), and so do Kiln's instantiations: X is bound to the typedef at the definition.

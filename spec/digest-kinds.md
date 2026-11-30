@@ -2973,13 +2973,12 @@ A local enumeration (§2.4) writes its enumerators in place as `decl*`.
 
 The list a constructor holds (`ColdDeclData` `ctor_inits`) is in
 initialisation order. Kiln stores it only for a definition it checks
-(`Sema::act_on_mem_initializers`, `check_mem_inits_of`); for a
-constructor definition that is `INVALID`, whose class is
-`DEPENDENT_CTX`, or that is `DEPENDENT_CTX` itself (made while a
-template head was open), the written list is kept outside the AST, and
-the stream that writes `ctor_inits` for it is indeterminate,
-`Unsupported("kiln/pattern-mem-initializers")`, with a ctor-initializer
-or without (`spec/landed/digest/WP-124.md`).
+(`Sema::act_on_mem_initializers`, `check_mem_inits_of`); a constructor
+definition that is `INVALID`, whose class is `DEPENDENT_CTX`, or that is
+`DEPENDENT_CTX` itself (made while a template head was open) has no
+resolved list, and its ctor-initializer as written is the record
+`PatternMemInits` (`TemplateTables` `pattern_mem_inits`, §9.5, the rule
+there; `spec/landed/digest/WP-214.md`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
@@ -3163,7 +3162,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `begin_loc` | location | out | - |  |
 | `delete_message` | child | in | child? |  |
 | `explicit_expr` | child | in | child? |  |
-| `ctor_inits` | child | in | record CtorInit* |  |
+| `ctor_inits` | child | in | record CtorInit* | for a constructor, `TemplateTables` `pattern_mem_inits` follows it (§9.5) |
 | `overrides` | entity | in | ref*sorted | the functions this one overrides: filled when the member is declared, also for an implicitly declared one (§11.5). Read from the first declaration, whose list a redeclaration copies |
 | `friends` | entity | in | key*sorted | the class's `Friend` units |
 | `key_function` | entity | demand | - | §11.5 |
@@ -5452,15 +5451,15 @@ a namespace), which an instantiation set there, is written absent.
 `kind=struct; pin=schema`
 
 A pattern constructor's ctor-initializer as written (Kiln WP-3026,
-WP-3200, `kiln_ast/src/templates.rs:293`). Read only with
-`TemplateTables` `pattern_mem_inits` (`unsupported`, `docs/wp/WP-124.md`
-item 5), so no row below reaches a stream.
+WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
+`pattern_mem_inits` (the rule under that table;
+`spec/landed/digest/WP-214.md`).
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `colon` | location | out | - |  |
-| `failed` | flag | out | - | read with `pattern_mem_inits` |
-| `inits` | child | out | - | read with `pattern_mem_inits` |
+| `colon` | location | out | - | whether a ctor-initializer is written is the count of `inits`: a written one holds at least one mem-initializer ([class.base.init]/1), and Kiln's record of `S() {}` is the empty list. They can disagree only in a `failed` record (a mem-initializer whose packs are ill-formed is left out), which is indeterminate |
+| `failed` | flag | unsupported | - | a mem-initializer failed its definition-time check (diagnosed; the instantiations then add no implicit initializers): `true` is indeterminate, `Unsupported("PatternMemInits/failed")` |
+| `inits` | child | in | record PatternMemInit* | in written order (the rule under `TemplateTables`) |
 
 ### `kiln_ast::templates::PatternMemInit`
 
@@ -5468,11 +5467,11 @@ item 5), so no row below reaches a stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `id` | entity | out | - | read with `pattern_mem_inits` |
+| `id` | entity | in | enum PatternMemInitId |  |
 | `loc` | location | out | - |  |
 | `end` | location | out | - |  |
-| `pack_expansion` | flag | out | - | read with `pattern_mem_inits` |
-| `init` | child | out | - | read with `pattern_mem_inits` |
+| `pack_expansion` | flag | in | bool | `B(args)...` ([temp.variadic]/5): each instantiation makes one mem-initializer per element |
+| `init` | child | in | enum PatternMemInitArgs |  |
 
 ### `kiln_ast::templates::PatternMemInitId`
 
@@ -5480,13 +5479,13 @@ item 5), so no row below reaches a stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `Member` | entity | out | - | read with `pattern_mem_inits` |
-| `Member.0` | entity | out | - | read with `pattern_mem_inits` |
-| `Type` | entity | out | - | read with `pattern_mem_inits` |
-| `Type.ty` | type | out | - | read with `pattern_mem_inits` |
-| `Type.ident` | name | out | - | read with `pattern_mem_inits` |
-| `Ident` | name | out | - | read with `pattern_mem_inits` |
-| `Ident.0` | name | out | - | read with `pattern_mem_inits` |
+| `Member` | entity | in | tag 1 | a non-static data member of the class (`Field`), or of an anonymous union or struct in it (`IndirectField`), found at the definition |
+| `Member.0` | entity | in | ref | the member: its key, as `CtorInit` `Field.target` |
+| `Type` | entity | in | tag 2 | a base or the class itself (a delegating constructor), dependent types included |
+| `Type.ty` | type | in | type | the type as the definition resolved it, canonical like every type (`B<type-parameter-0-0>`, `decltype(e)` by its operand, a dependent name by its qualifier and identifier); its written names are the operand unit's (digest §2.4: the written type is a holder, as a base specifier's) |
+| `Type.ident` | written | out | - | the identifier the type was written as (absent for a qualified name, a template-id, `decltype`); a mem-initializer-id is a non-dependent name, bound at the definition ([temp.res.general]), and `Type.ty` is what it found, so `X(1)` and `legacy::X(1)` for the same base are equal (rule below) |
+| `Ident` | name | unsupported | - | an identifier the definition could not resolve: diagnosed there and the record is `failed` (Kiln §8.6), so the stream is already indeterminate; `Unsupported("PatternMemInitId/Ident")` |
+| `Ident.0` | name | out | - | read only with `Ident`, which is unsupported |
 
 ### `kiln_ast::templates::PatternMemInitArgs`
 
@@ -5494,12 +5493,12 @@ item 5), so no row below reaches a stream.
 
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
-| `Paren` | child | out | - | read with `pattern_mem_inits` |
-| `Paren.args` | child | out | - | read with `pattern_mem_inits` |
+| `Paren` | child | in | tag 1 | `( expression-list )`, possibly empty: direct-initialisation |
+| `Paren.args` | child | in | child* | the arguments as built at the definition (a pack expansion is one `PackExpansionExpr`, a braced argument a type-`void` `InitListExpr`) |
 | `Paren.lparen` | location | out | - |  |
 | `Paren.rparen` | location | out | - |  |
-| `List` | child | out | - | read with `pattern_mem_inits` |
-| `List.0` | child | out | - | read with `pattern_mem_inits` |
+| `List` | child | in | tag 2 | a braced-init-list: direct-list-initialisation, which can choose another constructor and refuses narrowing |
+| `List.0` | child | in | child | the type-`void` `InitListExpr` |
 
 ### `kiln_ast::templates::TemplateTables`
 
@@ -5515,7 +5514,7 @@ item 5), so no row below reaches a stream.
 | `defaults` | value | in | enum ArgView? | by parameter; rule above |
 | `inherited_defaults` | bookkeeping | out | - | which earlier parameter owns the default `defaults` writes |
 | `trailing_requires` | child | in | child? | by function; also in the key as a profile (§3.3) |
-| `pattern_mem_inits` | child | unsupported | - | the ctor-initializer of a constructor definition in a template, as written (Kiln WP-3026, WP-3200, `kiln_ast/src/templates.rs:396`): reading it is `docs/wp/WP-124.md` item 5. Every constructor definition that has an entry is indeterminate (`kiln/pattern-mem-initializers`, `decl_class.rs` `mem_inits_outside_ast`, the condition under which Kiln keeps the list here and not in `ctor_inits`) |
+| `pattern_mem_inits` | child | in | record PatternMemInits? | by constructor definition: its ctor-initializer as written, when Kiln did not resolve it (Kiln WP-3026, WP-3200, `kiln_ast/src/templates.rs:396`); written after `ColdDeclData` `ctor_inits` by every stream that writes that row for a constructor (rule below) |
 | `expr_targs` | value | in | enum ArgView*? | the explicit template arguments of a dependent or unresolved name |
 | `expr_nns` | name | in | enum Nns? | the qualifier of a dependent or unresolved name |
 | `oper_lookups` | entity | in | record OperLookups | the definition-context lookup set of a dependent operator expression (rule below; `(S)` candidate under `Relax`, `digest.md` §8.1, joined via `PatternNode::Oper`; none where no user-defined operator can be selected, Kiln `spec/ast.md` §8.5) |
@@ -5557,6 +5556,67 @@ item 5), so no row below reaches a stream.
 | `partial_map` | bookkeeping | out | - | lookup table for redeclarations of a partial specialisation |
 | `param_objects` | bookkeeping | out | - | the inverse of `param_object_values` |
 | `param_object_values` | value | in | value? | by `TemplateParamObject`: the object's value, which is its unit's whole stream |
+
+`pattern_mem_inits` is read for a constructor only, by the two streams
+that write its `ColdDeclData` `ctor_inits` (its own unit, and its
+resolved unit `definition` when it is of the definition class, §11.9),
+right after that row; a declaration that is no constructor writes
+nothing for it. The record is present when the definition is one Kiln
+does not resolve (`decl_class::mem_inits_outside_ast`: a constructor
+with a body that is `INVALID`, or `DEPENDENT_CTX`, or whose class is;
+Kiln's `check_mem_inits_of`) and absent otherwise. Kiln's resolved list
+of such a definition is empty, so a pattern writes `ctor_inits` as the
+empty list and then the presence byte 1, and a constructor that is no
+pattern writes its list and then the presence byte 0: the presence byte
+follows a list that delimits itself, so the two forms never share their
+bytes, and a pattern never compares equal to a constructor that is no
+pattern whatever their lists hold.
+
+- A definition of that condition with no record. Since Kiln WP-3200
+  every pattern constructor definition has one, the empty list included
+  (`S() {}` is `colon` `None` and no mem-initializers), so an absent
+  record never means "no ctor-initializer". An `INVALID` constructor
+  (Kiln keeps a record for it only when a mem-initializer failed, and
+  then no list) is indeterminate as an invalid declaration (digest
+  §10: its `invalid_cause`, else `Cause::Error`), with a record or
+  without; any other is `Unaccounted("PatternMemInits/missing")`, a
+  disagreement between this condition and Kiln's.
+- A constructor that is not of that condition with a record anyway is
+  `Unaccounted("PatternMemInits/unexpected")`, the same disagreement the
+  other way: it would otherwise write "no pattern" for a constructor
+  Kiln instantiates from its record (no source reaches it;
+  `decl_class::tests::pattern_record_on_a_resolved_constructor_is_unaccounted`).
+- `failed` is indeterminate (its row). So is an `Ident`, which Kiln
+  makes only in a `failed` record.
+- `Type.ident` is out (WP-214 fix round 2). A mem-initializer-id is a
+  non-dependent name, so the definition binds it ([temp.res.general])
+  and every instantiation initialises what `Type.ty` names (clang 19
+  agrees on every pair tried, `spec/landed/digest/WP-214.md` §6–7).
+  Kiln looks the identifier up again on each instantiation
+  (`Sema::mem_init_named`), so that a member of a dependent base, a
+  dominating typedef or a later declaration can change what it
+  initialises; that is a Kiln defect, reported, not a meaning. The
+  digest does not repeat Kiln's lookup to guess where that happens (it
+  would be a second reader of a Kiln decision). The defect still shows
+  where it acts: the instantiation's resolved list (its `definition`
+  unit) differs, as `differ/_/wp214-fr1-relookup-*` pin.
+- `inits` is in written order, not in initialisation order as
+  `ctor_inits` is. At the definition the initialisation order is not
+  known: a dependent base (`B<T>`), a pack expansion (`Bs(a)...`) and an
+  identifier looked up again name bases whose place in the base list
+  only an instantiation fixes, so no canonical order follows from the
+  record, and an order by encoded bytes would number the locals of a
+  lambda in an argument by a sort. Reordering mem-initializers changes
+  no instantiation's behaviour (initialisation follows the declaration
+  order, [class.base.init]/13; only a warning sees the written order), so
+  the cost is a `changed` pattern for an edit that means nothing, a
+  difference on the safe side; the instantiations' resolved lists (their
+  `definition` units) are in initialisation order and stay equal.
+- An argument is an expression of the definition, walked as any
+  expression of a template is (`expr::child`, the constructor's
+  parameters numbered by the unit): a dependent call by its found set,
+  a dependent operator by `oper_lookups`, a member of the current
+  instantiation by its declaration.
 
 `oper_lookups` holds, for a unary, binary or compound-assignment
 operator expression with a type-dependent operand in a template, and for

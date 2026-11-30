@@ -73,6 +73,7 @@ impl Enumeration for Cause {
         (Cause::RuleConflict, 15, "rule_conflict"),
         (Cause::NoEdit, 16, "no_edit"),
         (Cause::WithGroup, 17, "with_group"),
+        (Cause::HeaderUnits, 18, "header_units"),
     ];
     const UNLISTED: &'static str = "unlisted Cause value";
     const EXPECTED: &'static str = "expected a Cause of spec/edits.md §6";
@@ -1056,7 +1057,8 @@ fn order_violation(x: &EditSet) -> Violation {
 /// Row 17: a refusal's fields against its cause, for each refusal in turn
 /// (§6): `file` present iff of a site; a refusal of a subject but
 /// `no_subject` has a `subject`, and `no_subject`, `no_observer`, `no_edit`
-/// and `rule_conflict` have none; no `macro` but of a site; `other` only
+/// and `rule_conflict` have none, nor has `header_units` (G1, WP-174 I0);
+/// no `macro` but of a site; `other` only
 /// for `contested`, `overlap`, `buried` and `with_group`; `observers` 0 for the four
 /// without a subject (row 14 then makes `first` empty); a `no_edit`
 /// refusal only in a set with no edit, and beside no refusal that needs a
@@ -1091,6 +1093,8 @@ fn refusal_violation(x: &EditSet) -> Violation {
                 Loc::RefusalSubject(i),
                 "a no_subject, no_observer, no_edit or rule_conflict refusal has a subject",
             ))
+        } else if c == Cause::HeaderUnits && r.subject.is_some() {
+            Some((Loc::RefusalSubject(i), "a header_units refusal has a subject"))
         } else if r.subject.is_none() && r.display.is_some() {
             Some((Loc::RefusalDisplay(i), "a refusal without a subject has a display"))
         } else if let (Some(id), Some(disp)) = (r.subject, r.display.as_deref())
@@ -1149,7 +1153,8 @@ fn counter_violation(counters: &[Counter]) -> Violation {
 
 /// Row 19: an accepted set has an edit, and no refusal of a subject,
 /// `no_observer` or `rule_conflict`; a refused set has a refusal (§5.5:
-/// "with the refusals that explain it, or with `no_edit`").
+/// "with the refusals that explain it, or with `no_edit`"); a set with a
+/// `header_units` refusal is refused (G1, WP-174 I0).
 fn state_violation(x: &EditSet) -> Violation {
     let forces = |r: &Refusal| {
         r.cause.is_of_subject() || matches!(r.cause, Cause::NoObserver | Cause::RuleConflict)
@@ -1160,6 +1165,9 @@ fn state_violation(x: &EditSet) -> Violation {
              rule_conflict, is not refused"
         }
         SetState::Refused if !x.has_refusals() => "a refused edit set has no refusal",
+        SetState::Accepted if x.refusals.iter().any(|r| r.cause == Cause::HeaderUnits) => {
+            "an edit set with a header_units refusal is not refused"
+        }
         _ => return None,
     };
     Some((Loc::State, what))

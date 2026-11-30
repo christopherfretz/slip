@@ -1712,10 +1712,10 @@ fn wp144_dep_opened_listed_namespace_stays_and_existing_use() {
     assert_eq!(o.existing_use, slip_model::ExistingUse { existing: vec![0], local: Vec::new() });
 }
 
-/// WP-144 SF1: a probe abort on a using-directive (`using namespace n1::...::n205;`
-/// with `existing_local` non-empty and `existing` empty so Pass 1 does not warm
-/// `n1..n205`, making `probe_u(d)` abort at `DEPTH_LIMIT` while `d`'s real key
-/// forms cleanly):
+/// WP-144 SF1: a probe abort on a using-directive (`using namespace n1::...::n199;`,
+/// where `n1..n199` and `n199::sym` fit within `DEPTH_LIMIT = 200` while the
+/// content-keyed directive enters `key` + `decl_stream` + `n199` = 201 > `DEPTH_LIMIT`,
+/// making `probe_u(d)` abort deterministically at `DEPTH_LIMIT`):
 /// - (A) When `acme`'s classification (`stays`) depends on the directive, the
 ///   directive, `acme`, and clean `acme::g()` are indeterminate (not `other`).
 /// - (B) When `acme` is cleanly decided (`existing_local` `acme::s()` and clean
@@ -1733,7 +1733,7 @@ fn wp144_probe_abort_on_using_directive() {
 
     let mut deep_ns = String::new();
     let mut target = String::new();
-    for i in 1..=205 {
+    for i in 1..=199 {
         writeln!(deep_ns, "namespace n{i} {{").unwrap();
         if i > 1 {
             target.push_str("::");
@@ -1741,7 +1741,7 @@ fn wp144_probe_abort_on_using_directive() {
         write!(target, "n{i}").unwrap();
     }
     writeln!(deep_ns, "int sym(int); int sym(double);").unwrap();
-    for _ in 1..=205 {
+    for _ in 1..=199 {
         deep_ns.push_str("}\n");
     }
 
@@ -2269,12 +2269,16 @@ fn wp144_probe_abort_deep_namespace_listed() {
     );
 
     // (4) Listed `acme` enclosing 201 unnamed -> `target`: `p_listed` clears `direct_cause`,
-    // so `acme`, `target`, and `g` are NOT indeterminate.
-    let src_4 = format!("namespace acme {{\n{}\n}}\n", make_deep("int g() { return 1; }"));
+    // so `acme` and its shallow members (`acme::ok()`) are NOT indeterminate (only the
+    // entities nested past `DEPTH_LIMIT` carry `walk/depth` on their own keys, WP-208).
+    let src_4 = format!(
+        "namespace acme {{\nint ok() {{ return 1; }}\n{}\n}}\n",
+        make_deep("int g() { return 1; }")
+    );
     let indet_4 = run_deep(None, src_4, table_one, "acme");
     assert!(
-        indet_4.is_empty(),
-        "4 (listed ancestor clears direct_cause): expected NO indeterminate units, got: {indet_4:?}"
+        !indet_4.contains("acme") && !indet_4.contains("acme::ok()"),
+        "4 (listed ancestor clears direct_cause): expected acme and acme::ok() clean, got: {indet_4:?}"
     );
 }
 
@@ -2346,13 +2350,13 @@ const ENTRIES: &[&str] = &[
     "f1-rename-x: made fresh::k rule 0 main.cpp:1:45",
 ];
 
-/// WP-146 ruling 2, F1: a made entity whose post-image key cannot be
-/// formed. `tests/own_lists/deep-no-post` (outside `tests/rules/`: the
-/// runner's key agreement refuses a key the walk formed only through its
-/// memo) nests `fresh::X` 205 namespaces deep. The walk keys each level
-/// as it reaches it, so `X`'s own key is formed; its key in the dependency
-/// view climbs every level at once, past the depth limit (200): the entry
-/// is in `made` with `post` `None`, not dropped.
+/// WP-146 ruling 2, F1 & WP-208: on `tests/own_lists/deep-no-post` (205
+/// namespaces deep, past `DEPTH_LIMIT = 200`), height-checked memos ensure
+/// owned `X` deterministically fails closed with `Cause::Unaccounted("walk/depth")`
+/// instead of receiving a memo-warmed determinate key with `post: None`.
+/// (The defensive `Made { post: None }` emission when `post_key`'s `apart`
+/// hits `DEPTH_LIMIT` on an already keyed entity is pinned directly by
+/// `own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
 #[test]
 fn wp146_made_without_post() {
     let dir = common::manifest().join("tests/own_lists/deep-no-post");
@@ -2362,24 +2366,30 @@ fn wp146_made_without_post() {
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
-    let made = common::with_side(&dir, Side::B, |input| {
+    let out = common::with_side(&dir, Side::B, |input| {
         let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
-        digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[]).made
+        digest_with(input, &t.table, ReadOnly::NO_FILE, &[], &[], true, &[])
     })
     .unwrap();
-    let got: Vec<(String, bool)> = made
+    let x_causes: Vec<Cause> = out
+        .causes
         .iter()
-        .map(|m| (m.name.rsplit("::").next().unwrap_or("").to_owned(), m.post.is_some()))
+        .filter(|(k, _)| {
+            out.names.iter().any(|(nk, n)| nk == k && n.rsplit("::").next() == Some("X"))
+        })
+        .map(|(_, c)| *c)
         .collect();
-    assert_eq!(got, [("X".to_owned(), false)], "{made:?}");
+    assert_eq!(x_causes, [Cause::Unaccounted("walk/depth")], "{:?}", out.causes);
 }
 
-/// WP-150 stage 3, item 9: a dependency entity whose as-if-owned (or chain)
-/// key cannot be formed is never silently dropped — it is emitted as
-/// `FixedAs::Unkeyable` so Stage 3 reports it and fails closed.
-/// Uses the same 205-deep namespace fixture `tests/own_lists/deep-no-post`,
-/// walked with every file read-only (`ReadOnly::EVERY_FILE`).
+/// WP-150 stage 3, item 9 & WP-208: on `tests/own_lists/deep-no-post` (205
+/// namespaces deep, past `DEPTH_LIMIT = 200`), height-checked memos ensure
+/// `X` deterministically fails closed with `Cause::Unaccounted("walk/depth")`
+/// instead of receiving a memo-warmed determinate key. (The `FixedAs::Unkeyable`
+/// fallback emission when `as_if_owned` / `chain_produced` fails on an already
+/// keyed entity is pinned by
+/// `own_lists::tests::made_without_post_and_fixed_unkeyable_on_depth_abort`.)
 #[test]
 fn wp150_fixed_unkeyable() {
     let dir = common::manifest().join("tests/own_lists/deep-no-post");
@@ -2389,17 +2399,21 @@ fn wp150_fixed_unkeyable() {
     .unwrap()
     .unwrap();
     let lines = lines_of(&dir).unwrap();
-    let fixed = common::with_side(&dir, Side::B, |input| {
+    let out = common::with_side(&dir, Side::B, |input| {
         let plain = records(input, &RuleTable::empty(), ReadOnly::EVERY_FILE, &[], &[]).unwrap();
         let t = table(&lines, &pre, &plain).unwrap();
-        digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[]).fixed
+        digest_with(input, &t.table, ReadOnly::EVERY_FILE, &[], &[], true, &[])
     })
     .unwrap();
-    let got: Vec<(String, slip_digest::FixedAs)> = fixed
+    let x_causes: Vec<Cause> = out
+        .causes
         .iter()
-        .map(|f| (f.name.rsplit("::").next().unwrap_or("").to_owned(), f.as_))
+        .filter(|(k, _)| {
+            out.names.iter().any(|(nk, n)| nk == k && n.rsplit("::").next() == Some("X"))
+        })
+        .map(|(_, c)| *c)
         .collect();
-    assert_eq!(got, [("X".to_owned(), slip_digest::FixedAs::Unkeyable)], "{fixed:?}");
+    assert_eq!(x_causes, [Cause::Unaccounted("walk/depth")], "{:?}", out.causes);
 }
 
 /// One row of [`wp146_joins`]: the keys stage 3's join reads, by shape.

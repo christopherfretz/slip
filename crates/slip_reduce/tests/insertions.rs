@@ -17,6 +17,7 @@
 //! - `insert_mixed_groups` (S2)
 //! - `insert_cyclic_sets` (S2)
 //! - `insert_sites_counted_in_reduce_counters` (`reduce.sites*`)
+//! - `g1_refuses_a_set_with_an_insertion_edit` (WP-174 I0, guard G1)
 
 #![forbid(unsafe_code)]
 
@@ -34,7 +35,7 @@ use slip_model::editset::{Cause, InsertSite, SetState};
 use slip_model::formats;
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
-use slip_reduce::{Options, ReduceError, Shards, reduce};
+use slip_reduce::{HeaderUnits, Options, ReduceError, Shards, reduce, reduce_guarded};
 
 fn d(b: u8) -> Digest {
     Digest([b; 32])
@@ -1131,4 +1132,61 @@ fn adv_declared_dependent_with_insertions_cross_file_and_both_orders() {
     .unwrap();
     assert_eq!(res_div.edits.state, SetState::Refused);
     assert!(slip_reduce::declared(&res_div.edits, &indiv_req.ownership).unwrap().is_none());
+}
+
+/// WP-174 I0, guard G1 (`spec/edits.md` §4.2, §6): under `reduce_guarded`
+/// with G1's observers, a set that would be accepted with an insertion
+/// edit is refused with one `header_units` refusal of the set (its
+/// observers and first those given) and no edit; a set with replacements
+/// only, or one refused already, is the set `reduce` makes; with no G1
+/// observers the set is `reduce`'s.
+#[test]
+fn g1_refuses_a_set_with_an_insertion_edit() {
+    let (req, req_id) = request(false, &[b"/src"], &[]);
+    let f = vec![file_ref(b"/src/a.h", 100)];
+    let g1 = HeaderUnits { observers: 9, first: (1..=9).map(d).collect() };
+    let run = |name: &str, shards: &VecShards, g: Option<&HeaderUnits>| {
+        let o = Options::new(scratch(name));
+        reduce_guarded(&req, req_id, d(9), 1, shards, &o, g).unwrap()
+    };
+    // An insertion and a replacement: refused, both edits gone.
+    let ins = insert_claim(10, Side::Before, 0, (10, 14), b"int x;");
+    let rep = replace_claim(50, 53, vec![Piece::Literal(b"abc".to_vec())]);
+    let both = VecShards(vec![make_shard(
+        d(1),
+        req_id,
+        f.clone(),
+        vec![rep.clone()],
+        vec![ins.clone()],
+        vec![],
+    )]);
+    let plain = reduce(&req, req_id, d(9), 1, &both, &Options::new(scratch("g1-plain"))).unwrap();
+    assert_eq!(plain.edits.state, SetState::Accepted);
+    assert_eq!(run("g1-none", &both, None).edits, plain.edits);
+    let g = run("g1-both", &both, Some(&g1));
+    assert_eq!(g.edits.state, SetState::Refused);
+    assert!(g.edits.edits.is_empty() && g.edits.insertions.edits.is_empty());
+    assert!(g.declared.is_none());
+    assert_eq!(g.edits.refusals.len(), 1, "{:?}", g.edits.refusals);
+    let r = &g.edits.refusals[0];
+    assert_eq!(r.cause, Cause::HeaderUnits);
+    assert_eq!((r.file, r.subject, r.observers), (None, None, 9));
+    assert_eq!(r.first, (1..=8).map(d).collect::<Vec<_>>());
+    g.edits.validate().unwrap();
+    let cnt = |name: &str| g.edits.counters.iter().find(|c| c.name == name).map(|c| c.value);
+    assert_eq!(cnt("reduce.edits"), Some(0));
+    // Replacements only: G1 does not apply.
+    let reps = VecShards(vec![make_shard(d(1), req_id, f.clone(), vec![rep], vec![], vec![])]);
+    let plain = reduce(&req, req_id, d(9), 1, &reps, &Options::new(scratch("g1-rp"))).unwrap();
+    assert_eq!(plain.edits.state, SetState::Accepted);
+    assert_eq!(run("g1-reps", &reps, Some(&g1)).edits, plain.edits);
+    // A set refused already (divergent insertion): no `header_units` beside it.
+    let c2 = insert_claim(10, Side::Before, 0, (10, 14), b"int y;");
+    let div = VecShards(vec![
+        make_shard(d(1), req_id, f.clone(), vec![], vec![ins], vec![]),
+        make_shard(d(2), req_id, f, vec![], vec![c2], vec![]),
+    ]);
+    let plain = reduce(&req, req_id, d(9), 1, &div, &Options::new(scratch("g1-dp"))).unwrap();
+    assert_eq!(plain.edits.state, SetState::Refused);
+    assert_eq!(run("g1-div", &div, Some(&g1)).edits, plain.edits);
 }
