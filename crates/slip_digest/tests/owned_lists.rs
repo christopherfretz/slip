@@ -308,10 +308,22 @@ const P3_UNLISTED: &[(&str, &str)] = &[
     ),
 ];
 
+/// Entries of `tests/rules/existing/` whose `existing.txt` deliberately writes
+/// the wrong form (wide vs local, or wrong file), so Probe P3 verifies their
+/// exact opposite placement instead of silently accepting a fallback
+/// (WP-172 Stage 2 follow-ups round 3 bug-class audit).
+const P3_WRONG_FORM_LOCAL_FOR_WIDE: &[(&str, &str)] =
+    &[("rules/existing/file-entry-does-not-cover-external", "acme::x() @ main.cpp")];
+const P3_WRONG_FORM_WRONG_FILE: &[(&str, &str)] =
+    &[("rules/existing/local-entry-wrong-file", "acme::helper() @ wrong.cpp")];
+const P3_WRONG_FORM_KEY_FOR_LOCAL: &[(&str, &str)] =
+    &[("rules/existing/key-entry-does-not-cover-local", "acme::x()")];
+
 /// WP-172 Probe P3: in `tests/rules/existing/`, for every fixture whose
 /// `existing.txt` names pre-image entities, the key the pre-image walk
 /// memoised (and placed into its owned lists / digests) equals the key
-/// `existing.txt` resolves to.
+/// `existing.txt` resolves to, in the exact expected list class (`space`,
+/// `wide`, or `(local, file)`).
 #[allow(clippy::too_many_lines, reason = "Probe P3 sweeps every existing fixture end-to-end")]
 #[test]
 fn probe_p3_existing_fixtures_pre_image_keys_match() {
@@ -323,6 +335,10 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
     let mut checked_fixtures = 0usize;
     let mut checked_entries = 0usize;
     let mut failures = Vec::new();
+    let mut seen_unlisted = BTreeSet::new();
+    let mut seen_wrong_local_for_wide = BTreeSet::new();
+    let mut seen_wrong_file = BTreeSet::new();
+    let mut seen_wrong_key_for_local = BTreeSet::new();
 
     for dir in &dirs {
         let existing_path = dir.join("existing.txt");
@@ -330,13 +346,18 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
             continue;
         };
         let rel = common::rel(dir);
-        let pre_lines: Vec<String> = text
-            .lines()
-            .map(|l| l.split('#').next().unwrap_or("").trim())
-            .filter(|l| !l.is_empty() && !l.starts_with("post "))
-            .filter(|l| !P3_UNLISTED.contains(&(rel.as_str(), *l)))
-            .map(str::to_owned)
-            .collect();
+        let mut pre_lines = Vec::new();
+        for raw in text.lines() {
+            let line = raw.split('#').next().unwrap_or("").trim();
+            if line.is_empty() || line.starts_with("post ") {
+                continue;
+            }
+            if P3_UNLISTED.contains(&(rel.as_str(), line)) {
+                seen_unlisted.insert((rel.clone(), line.to_owned()));
+                continue;
+            }
+            pre_lines.push(line.to_owned());
+        }
         if pre_lines.is_empty() {
             continue;
         }
@@ -404,21 +425,27 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     if !unit_keys.contains(&key) {
                         return Err(format!("local `{line}`: key {key} not in pre-image digests"));
                     }
-                    // If the listed file is one of the pre-image's own files,
-                    // the owned list for that file must hold `(key, file)`.
-                    let has_file = out.owned_lists.iter().any(|l| l.file == file_bytes);
-                    if has_file && !local_pairs.contains(&(key, file_bytes.clone())) {
-                        // A fixture may intentionally test a wrong file or
-                        // non-local entity; verify at least `key` is in `wide`
-                        // or `local` or `space` of some pre-image list.
-                        let anywhere = space_keys.contains(&key)
-                            || wide_keys.contains(&key)
-                            || local_pairs.iter().any(|(k, _)| *k == key);
-                        if !anywhere {
+                    if P3_WRONG_FORM_LOCAL_FOR_WIDE.contains(&(rel.as_str(), line.as_str())) {
+                        seen_wrong_local_for_wide.insert((rel.clone(), line.clone()));
+                        if !wide_keys.contains(&key) || local_pairs.iter().any(|(k, _)| *k == key) {
                             return Err(format!(
-                                "local `{line}`: key {key} not in any pre-image owned list"
+                                "local-for-wide `{line}`: expected key {key} in wide_keys only"
                             ));
                         }
+                    } else if P3_WRONG_FORM_WRONG_FILE.contains(&(rel.as_str(), line.as_str())) {
+                        seen_wrong_file.insert((rel.clone(), line.clone()));
+                        if local_pairs.contains(&(key, file_bytes))
+                            || !local_pairs.iter().any(|(k, _)| *k == key)
+                        {
+                            return Err(format!(
+                                "wrong-file `{line}`: expected key {key} in local_pairs for another file"
+                            ));
+                        }
+                    } else if !local_pairs.contains(&(key, file_bytes)) {
+                        return Err(format!(
+                            "local `{line}`: (key {key}, file `{}`) missing from pre-image owned_lists `local`",
+                            file.trim()
+                        ));
                     }
                     count += 1;
                 } else {
@@ -426,14 +453,22 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     if !unit_keys.contains(&key) {
                         return Err(format!("`{line}`: key {key} not in pre-image digests"));
                     }
-                    let found = if kind == slip_model::keys::KeyKind::Namespace {
-                        space_keys.contains(&key)
-                    } else {
-                        wide_keys.contains(&key) || local_pairs.iter().any(|(k, _)| *k == key)
-                    };
-                    if !found {
+                    if kind == slip_model::keys::KeyKind::Namespace {
+                        if !space_keys.contains(&key) {
+                            return Err(format!(
+                                "`{line}` (Namespace): key {key} missing from pre-image owned_lists `spaces`"
+                            ));
+                        }
+                    } else if P3_WRONG_FORM_KEY_FOR_LOCAL.contains(&(rel.as_str(), line.as_str())) {
+                        seen_wrong_key_for_local.insert((rel.clone(), line.clone()));
+                        if wide_keys.contains(&key) || !local_pairs.iter().any(|(k, _)| *k == key) {
+                            return Err(format!(
+                                "key-for-local `{line}`: expected key {key} in local_pairs only"
+                            ));
+                        }
+                    } else if !wide_keys.contains(&key) {
                         return Err(format!(
-                            "`{line}` ({kind:?}): key {key} was in digests but not in pre-image owned_lists"
+                            "`{line}` ({kind:?}): key {key} missing from pre-image owned_lists `wide`"
                         ));
                     }
                     count += 1;
@@ -446,6 +481,28 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
             Ok(Ok(n)) => checked_entries += n,
             Ok(Err(e)) => failures.push(format!("{}: {e}", common::rel(dir))),
             Err(e) => failures.push(format!("{}: parse: {e}", common::rel(dir))),
+        }
+    }
+
+    // No exemption table entry may go stale.
+    for &(rel, entry) in P3_UNLISTED {
+        if !seen_unlisted.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_UNLISTED entry: ({rel}, {entry})"));
+        }
+    }
+    for &(rel, entry) in P3_WRONG_FORM_LOCAL_FOR_WIDE {
+        if !seen_wrong_local_for_wide.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_WRONG_FORM_LOCAL_FOR_WIDE entry: ({rel}, {entry})"));
+        }
+    }
+    for &(rel, entry) in P3_WRONG_FORM_WRONG_FILE {
+        if !seen_wrong_file.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_WRONG_FORM_WRONG_FILE entry: ({rel}, {entry})"));
+        }
+    }
+    for &(rel, entry) in P3_WRONG_FORM_KEY_FOR_LOCAL {
+        if !seen_wrong_key_for_local.contains(&(rel.to_owned(), entry.to_owned())) {
+            failures.push(format!("stale P3_WRONG_FORM_KEY_FOR_LOCAL entry: ({rel}, {entry})"));
         }
     }
 

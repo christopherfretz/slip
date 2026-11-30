@@ -13,10 +13,10 @@ use super::common::{
     read_list, read_record, read_str, read_uv,
 };
 use super::{
-    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, cmdline_skipped, digests, edits,
-    existing_use, found, insertions, names, negatives, open, owned_lists, ownership,
-    ownership_pending, read_container, rebuilt_use, relaxed, render_container, seal, spellings,
-    token_use, verdict, watched,
+    At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, cmdline_skipped, consulted,
+    digests, edits, existing_use, facts, found, insertions, names, negatives, open, owned_lists,
+    ownership, ownership_pending, read_container, rebuilt_use, relaxed, render_container, seal,
+    spellings, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -39,6 +39,8 @@ const OWNERSHIP: u64 = ownership::ID;
 const TOKEN_USE: u64 = token_use::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
+const FACTS: u64 = facts::ID;
+const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
 const OWNED_LISTS: u64 = owned_lists::ID;
 const OWNERSHIP_PENDING: u64 = ownership_pending::ID;
@@ -72,6 +74,8 @@ enum Loc {
     TokenUse(token_use::Loc),
     WatchedRows(watched::Loc),
     Insertions(insertions::Loc),
+    Facts(facts::Loc),
+    Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
     OwnershipPending(ownership_pending::Loc),
@@ -101,6 +105,8 @@ impl Loc {
             Loc::TokenUse(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
             Loc::Insertions(l) => l.path(),
+            Loc::Facts(l) => l.path(),
+            Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
             Loc::OwnershipPending(l) => l.path(),
@@ -252,6 +258,17 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Insertions(l), what));
     }
+    // WP-175: sections 40 (`facts`) and 41 (`consulted`).
+    if let Some(f) = &s.facts
+        && let Some((l, what)) = facts::violation(f, phase, status)
+    {
+        return Some((Loc::Facts(l), what));
+    }
+    if let Some(c) = &s.consulted
+        && let Some((l, what)) = consulted::violation(c, phase, status)
+    {
+        return Some((Loc::Consulted(l), what));
+    }
     // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
     if let Some(r) = &s.relaxed {
         let cx =
@@ -344,6 +361,8 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (TOKEN_USE, section(s.token_use.as_ref(), token_use::encode)),
         (WATCHED_ROWS, section(s.watched_rows.as_ref(), watched::encode)),
         (INSERTIONS, section(s.edits.as_ref().filter(|e| e.has_insertions()), insertions::encode)),
+        (FACTS, section(s.facts.as_ref(), facts::encode)),
+        (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
         // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
@@ -398,6 +417,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             TOKEN_USE,
             WATCHED_ROWS,
             INSERTIONS,
+            FACTS,
+            CONSULTED,
             OWNED_LISTS,
             OWNERSHIP_PENDING,
             RELAXED,
@@ -429,6 +450,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         token_use,
         watched_rows,
         insertions_sec,
+        facts,
+        consulted,
         owned_lists,
         ownership_pending,
         relaxed,
@@ -607,6 +630,22 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (facts, facts_at) = match facts {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = facts::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (consulted, consulted_at) = match consulted {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = consulted::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (relaxed, relaxed_at) = match relaxed {
         None => (None, None),
         Some(mut d) => {
@@ -662,6 +701,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         ownership,
         token_use,
         watched_rows,
+        facts,
+        consulted,
         relaxed,
         owned_lists,
         ownership_pending,
@@ -734,6 +775,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an insertions violation without insertions"),
                 |o| o.of(l),
             ),
+            Loc::Facts(l) => facts_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a facts violation without facts"), |o| o.of(l)),
+            Loc::Consulted(l) => consulted_at.as_ref().map_or_else(
+                || unreachable!("a consulted violation without consulted"),
+                |o| o.of(l),
+            ),
             Loc::Relaxed(l) => relaxed_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a relaxed violation without relaxed"), |o| o.of(l)),
@@ -758,7 +806,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 24] = [
+const SECTION_NAMES: [SectionName; 26] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -779,6 +827,8 @@ const SECTION_NAMES: [SectionName; 24] = [
     SectionName { id: TOKEN_USE, name: "token_use", required: false },
     SectionName { id: WATCHED_ROWS, name: "watched_rows", required: false },
     SectionName { id: INSERTIONS, name: "insertions", required: false },
+    SectionName { id: FACTS, name: "facts", required: false },
+    SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
     SectionName { id: RELAXED, name: "relaxed", required: false },
@@ -864,6 +914,12 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     {
         sections.push(("insertions", insertions::render(x)));
     }
+    if let Some(x) = &s.facts {
+        sections.push(("facts", facts::render(x)));
+    }
+    if let Some(x) = &s.consulted {
+        sections.push(("consulted", consulted::render(x)));
+    }
     if let Some(x) = &s.owned_lists {
         sections.push(("owned_lists", owned_lists::render(x)));
     }
@@ -907,6 +963,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         token_use,
         watched_rows,
         insertions_sec,
+        facts,
+        consulted,
         owned_lists,
         ownership_pending,
         relaxed,
@@ -981,6 +1039,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         token_use.map(|v| token_use::read(v, &sections.key("token_use"))).transpose()?;
     let watched_rows =
         watched_rows.map(|v| watched::read(v, &sections.key("watched_rows"))).transpose()?;
+    let facts = facts.map(|v| facts::read(v, &sections.key("facts"))).transpose()?;
+    let consulted =
+        consulted.map(|v| consulted::read(v, &sections.key("consulted"))).transpose()?;
     let relaxed = relaxed.map(|v| relaxed::read(v, &sections.key("relaxed"))).transpose()?;
     let owned_lists =
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
@@ -1013,6 +1074,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         ownership,
         token_use,
         watched_rows,
+        facts,
+        consulted,
         relaxed,
         owned_lists,
         ownership_pending,

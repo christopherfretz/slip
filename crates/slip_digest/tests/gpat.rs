@@ -551,6 +551,8 @@ fn fold_results(
             found: None,
             token_use: None,
             watched_rows: None,
+            facts: None,
+            consulted: None,
             owned_lists: None,
             ownership_pending: None,
             cmdline_skipped: None,

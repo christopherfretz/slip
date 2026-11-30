@@ -639,8 +639,10 @@ the redeclaration holds the entries of its head (Kiln `spec/ast.md`
 `operands::begin` skips that redeclaration on the target's own unit while
 `operands::friend_form` scans the head of an uninstantiated unqualified
 friend class template on the friend's unit (never scanning defaults, since a
-friend template cannot carry default template arguments and member targets'
-defaults belong to their own declaration). A qualified one (a resolved `Class` row of
+friend template's outer parameter list cannot carry default template arguments
+— nested template-template parameter defaults are legal in C++ and are omitted
+from the friend's key-form head too — and member targets' defaults belong to
+their own declaration). A qualified one (a resolved `Class` row of
 `Ast::friend_form` with a head of its own) leaves them to the befriending
 class, so an entry that class holds is the friend's when its preprocessed
 translation-unit position (`operands::ledger::tu_path`, climbing macro

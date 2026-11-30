@@ -1454,10 +1454,16 @@ pub(crate) const FRIEND_NAME: Cause = Cause::Unaccounted("spelling/friend-name")
 ///     of an enclosing class currently has its own head discarded unchecked by
 ///     Kiln without a row, so `FriendFormAnswer::None` sees only the target's
 ///     head; that mismatch is pending a Kiln fix.) For a resolved friend
-///     function template (`FriendFormKind::Function`), the `FunctionTemplate`
+///     function or function template (`FriendFormKind::Function`), the
 ///     target's key already carries its heads and requires, so nothing extra
 ///     is written (keeping requalification of `template<class T> friend int
-///     peek(const T &);` to `legacy::peek` equal, pitfall N25).
+///     peek(const T &);` to `legacy::peek` equal, pitfall N25), EXCEPT when
+///     its qualifier names a namespace whose `lookup_local` for the friend's
+///     name contains any `VIA_INLINE` entry ([`resolved_friend_has_inline_ns`]):
+///     because Kiln K-b prefers a direct declaration over an earlier
+///     inline-namespace one where `clang++-19` picks the first-declared
+///     inline-namespace entity (`[dcl.meaning]`, WP-211 follow-up WB1), those
+///     rows fail closed through `write_unresolved_friend_form`.
 pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: FriendTarget) {
     let ast = w.ast;
     let view = match ast.friend_form(d) {
@@ -1513,7 +1519,12 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
         || matches!(target, FriendTarget::Type { ty, .. } if ast.types.is_function(ty));
     let head_list: Vec<TemplateParamListId> =
         ast.lists.iter::<TemplateParamListId>(heads).collect();
-    if !unresolved || resolved_friend_fn_template(w, d, target, form, &head_list) {
+    let take_resolved = if unresolved {
+        resolved_friend_fn_template(w, d, target, form)
+    } else {
+        !resolved_friend_has_inline_ns(ast, form)
+    };
+    if take_resolved {
         if flags.contains(FriendFormFlags::EVERY_SPEC) {
             s.indeterminate(Cause::Unaccounted("FriendFormFlags/every-spec-resolved"));
         }
@@ -1535,9 +1546,36 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
     write_unresolved_friend_form(w, s, form, &head_list);
 }
 
+/// Whether a resolved (`!DEPENDENT`) qualified `Function` friend-form row
+/// names a namespace whose local lookup for the friend's name contains any
+/// `VIA_INLINE` entry (WP-211 follow-up, WB1).
+///
+/// When both an inline namespace of `ns` and `ns` directly declare matching
+/// functions or function templates (e.g. `inline namespace I { ... peek }`
+/// followed by direct `N::peek`, or non-template `g` / `operator+`),
+/// `clang++-19` resolves qualified `N::peek` by first-declared order
+/// (`[dcl.meaning]`, befriending `N::I::peek`) while unqualified `peek`
+/// redeclares direct `N::peek`. Kiln K-b picks the direct declaration on
+/// both spellings, so `FriendTarget::Decl` agrees even though the two sides
+/// befriend different entities. Failing closed through
+/// [`write_unresolved_friend_form`] mirrors the dependent branch
+/// ([`resolved_friend_fn_template`]): unqualified vs qualified differs,
+/// while two qualified spellings (`N::peek` vs `::N::peek`) still write
+/// identical canonical bytes and remain equal.
+fn resolved_friend_has_inline_ns(ast: &Ast, form: FriendForm) -> bool {
+    if form.kind != FriendFormKind::Function {
+        return false;
+    }
+    let Some(qual) = form.qualifier else { return false };
+    let Some(ns) = pure_namespace_nns(ast, qual) else { return false };
+    ast.lookup_local(ns, form.name)
+        .iter_with_flags()
+        .any(|(_, lf)| lf.contains(LookupFlags::VIA_INLINE))
+}
+
 /// Whether a `DEPENDENT` `Function` friend-form row inside a class template
 /// names, through its qualifier, the very function template its unqualified
-/// spelling would redeclare (WP-211, Q4; fix round 1).
+/// spelling would redeclare (WP-211, Q4; fix round 1 & follow-ups).
 ///
 /// Kiln defers matching a qualified friend function template inside a class
 /// template (`kiln_sema/src/decl.rs:5561`): the qualified spelling records a
@@ -1563,9 +1601,21 @@ pub(crate) fn friend_name(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, target: F
 ///   direct, visible declaration of a namespace-scope `FunctionTemplate` of
 ///   `N`: an inline-namespace member (`VIA_INLINE`), a hidden friend first
 ///   declared in a class (`ADL_ONLY`), a using-shadow, or any other
-///   non-`FunctionTemplate` entry fails closed (WA-1).
+///   non-`FunctionTemplate` entry fails closed (WA-1). Note on `ADL_ONLY`
+///   (SF-B2, review mutant RB2): returning `false` on `ADL_ONLY` rather than
+///   skipping it with `continue` only over-refuses when a matching visible
+///   direct `FunctionTemplate` coexists with an unrelated hidden friend of
+///   another signature — skipping `ADL_ONLY` cannot admit a wrong `equal`
+///   (when only the hidden friend matches, `matched` stays `false` and the
+///   function still fails closed; removing the `ADL_ONLY` check altogether
+///   is killed by `wp211-q4-hidden-friend-{plain,tmpl}-differs`).
 /// - One of those must have `ft`'s relative-depth head, function type and
-///   trailing requires-clause (`fn_template_relative_sig`).
+///   trailing requires-clause (`fn_template_relative_sig`). Kiln constructs
+///   both `ft`'s `template_info.params` and `form.heads` from the same
+///   `Option<TemplateParamListId>` (`kiln_sema/src/class/friend.rs:511,529`,
+///   and `record_instantiated_friend_form` is never called for
+///   `FriendTarget::Decl`), so `form.heads` is always `[ft_info.params]`
+///   (SF-B2, review note RB6).
 ///
 /// Anything else (signature or requires mismatch, outer-parameter
 /// dependence, member friend, local class) returns `false` and fails closed
@@ -1575,7 +1625,6 @@ fn resolved_friend_fn_template(
     d: DeclId,
     target: FriendTarget,
     form: FriendForm,
-    head_list: &[TemplateParamListId],
 ) -> bool {
     let ast = w.ast;
     if form.kind != FriendFormKind::Function
@@ -1595,8 +1644,7 @@ fn resolved_friend_fn_template(
     }
     let Some(ft_info) = ast.template_info(ft) else { return false };
     let Some(ft_pat) = ft_info.pattern else { return false };
-    if head_list != [ft_info.params]
-        || form.requires != ast.templates.trailing_requires.get(ft_pat).copied()
+    if form.requires != ast.templates.trailing_requires.get(ft_pat).copied()
         || ast.definition(ft_pat).is_some()
     {
         return false;
