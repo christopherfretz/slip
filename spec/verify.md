@@ -445,7 +445,7 @@ is a **dependency entity** if
   the run's verdict reads the section.
   Once Kiln records inclusion directives inside
   skipped groups, a later package narrows both checks to groups that
-  contain one; Kiln WP-3728's narrowing, at a later pin move, also
+  contain one; [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s narrowing, at a later pin move, also
   removes the interim over-refusals named in §9.2 (`skipped-t01`,
   `skipped-t02`). *Limits*:
   (i) where a skipped file's declarations cannot be known in the
@@ -477,7 +477,7 @@ is a **dependency entity** if
   `spec/model.md` §8) for deterministic per-site notes (§9.4,
   `spec/edits.md` §10.5) without changing the verdict; a later package
   will replace this interim visibility with a token-level content check
-  of the skipped group via Kiln WP-3728. An owned `#undef`, `#define` or
+  of the skipped group via [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md). An owned `#undef`, `#define` or
   `pop_macro` of a command-line macro is already refused (c); (iv) **a
   read-only definition is taken as present in the dependency's build
   wherever it is made**: a read-only header that owned code includes,
@@ -683,10 +683,10 @@ the dependency's build, `-D` / `-U` of the observer's), not refused and
 wrong where the builds differ (observer-side `-D`/`-U` hits are counted
 in `verify.ownership.cmdline_skipped_groups` and noted per site via
 section 47 under option (c), to be measured on LLVM and narrowed later
-by Kiln WP-3728's token-level content check); (iv) a read-only definition taken as
+by [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s token-level content check); (iv) a read-only definition taken as
 present in the dependency's build wherever it is made; (v) header
 units, kept safe only by `UnitInfo/imports`; the interim
-over-refusals `skipped-t01` and `skipped-t02` until Kiln WP-3728's
+over-refusals `skipped-t01` and `skipped-t02` until [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s
 narrowing; and the accepted over-refusals `skipped-d04` and
 `skipped-d04c` (§9.2 (f)).
 
@@ -3523,7 +3523,7 @@ empty message.
   build's command line or predefines (`-DDEP_BUILD`, `-D`, `-U`;
   observer-side `-D`/`-U` hits are counted in
   `verify.ownership.cmdline_skipped_groups` and noted per site without
-  refusal under option (c), pending LLVM measurement and Kiln WP-3728's
+  refusal under option (c), pending LLVM measurement and [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s
   token-level content check), a
   read-only definition taken as present in the dependency's build
   wherever it is made, header units kept safe only by
@@ -4040,7 +4040,7 @@ observer-side `-D` or `-U` hit (`DefSource::CommandLine`, excluding
 compiler predefines and groups already refused by rule (2)) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
 deterministic per-site note via section 47 (§9.4) without changing the
-verdict, to be measured on LLVM and narrowed later by Kiln WP-3728's
+verdict, to be measured on LLVM and narrowed later by [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s
 token-level content check of skipped groups (K3 and an owned `#undef`
 of a `-D` remain refused);
 (c) *a read-only definition is taken as present in the dependency's
@@ -4055,7 +4055,7 @@ present, known-wrong list behind that cause); a real header-unit
 import without a built module file is an `Entered` row and produces no
 `IncContext::Imported` conditional, so the checks' imported path is
 tested only synthetically (`wp180_fr2_mf2_imported_context_skipped_conds`);
-(e) *interim over-refusals until Kiln WP-3728's narrowing at a later
+(e) *interim over-refusals until [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s narrowing at a later
 pin move*: an owned X-macro definition read by a read-only `.def`'s
 default group (`skipped-t01-ro-def-owned-xmacro`, LLVM's
 `Instruction.def` idiom used as a dependency: owned code defines
@@ -4065,7 +4065,7 @@ read-only header (`skipped-t02-owned-feature-macro`, the
 `WIN32_LEAN_AND_MEAN` / `NOMINMAX` idiom: an owned `#define` before a
 read-only header whose `#ifndef` group is skipped) are refused although
 the skipped group holds no inclusion, because at the Kiln pin the
-record does not say what a skipped group holds; Kiln WP-3728's
+record does not say what a skipped group holds; [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s
 narrowing removes both;
 (f) *accepted over-refusals of a guarded first inclusion*: a read-only
 header whose first inclusion is influenced (made under a read-only
