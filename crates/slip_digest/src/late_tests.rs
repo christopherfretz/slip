@@ -204,6 +204,7 @@ mod tests {
                 None,
                 false,
                 false,
+                false,
                 |w, _, _| {
                     w.note_key(&key);
                 },
@@ -228,6 +229,7 @@ mod tests {
                 &options(&legacy, ro),
                 &[],
                 None,
+                false,
                 false,
                 false,
                 |w, _, o| {
