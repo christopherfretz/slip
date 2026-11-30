@@ -862,14 +862,19 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
 - Any `stay` (including `stay <path>::*`) or `moves` entry that matches no
   entity in any observer fails the fold with `PolicyNamesNothing`:
   `policy: <directive> <target> names no entity` (`09` §3.1).
-- A `stay` or `moves` entry other than `<path>::*` whose matches lie in more
-  than one `namespace_path` fails the fold with `PolicyAmbiguous`: `policy:
-  <directive> <target> is ambiguous: it names entities in `<ns>`, `<ns>``
-  (WP-193 fix round 6, N-F1). A display can leave out an inline namespace
-  between named ones (`legacy::sub::Z` and `legacy::v1::sub::Z`, `v1` and
-  the root inline, both print `sub::Z`); naming them all would keep an entity
-  the user did not name. Such a pin set does not cure (it fails closed);
-  `stay <path>::*` names one namespace's entities.
+- A `stay` or `moves` entry other than `<path>::*` that names two
+  declarations in different `namespace_path`s fails the fold with
+  `PolicyAmbiguous`: `policy: <directive> <target> is ambiguous: it names
+  entities in `<ns>`, `<ns>`` (WP-193 fix round 6, N-F1). A display can leave
+  out an inline namespace between named ones (`legacy::sub::Z` and
+  `legacy::v1::sub::Z`, `v1` and the root inline, both print `sub::Z`);
+  naming them all would keep an entity the user did not name. Such a pin set
+  does not cure (it fails closed); `stay <path>::*` names one namespace's
+  entities. Two entities whose units share a declaration's text (a kind-3
+  member's `(file, lo)`) are one declaration that readings place in
+  different namespaces, as a versioned inline namespace opened in one
+  configuration only does (`ABSL_NAMESPACE_BEGIN`): the entry names both, as
+  before.
 
 ### 4.3 Stay set fixed point (S1, S2, S3, S6, S7 + pluggable rules)
 

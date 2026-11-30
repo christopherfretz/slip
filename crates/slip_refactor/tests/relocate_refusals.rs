@@ -1828,13 +1828,20 @@ fn wd1_variants_collisions_directives_and_hiding() {
     for (tag, dep) in [
         ("none", "#pragma once\n"),
         ("scoped-enumerator", "#pragma once\nenum class E { acme };\n"),
-        ("member-of-another-namespace", "#pragma once\nnamespace z { int acme(); }\n"),
+        ("member-of-another-namespace", "#pragma once\nnamespace z { extern int acme; }\n"),
     ] {
         let name = format!("wd1-ok-{tag}");
         let lp = pin_loop(&name, &r, "", &[("dep/x.h", dep), ("h.h", WD1_H), ("a.cpp", a)], None);
         assert_converged(&name, &lp, None);
         assert!(post(&lp, "h.h").contains("namespace acme {\ninline int f()"), "{name}");
     }
+    // A function in another namespace: argument-dependent lookup may find it, so
+    // it refuses (fix round 6, WF1, the conservative form), although here no call
+    // can (the rename compiles).
+    let dep = "#pragma once\nnamespace z { int acme(); }\n";
+    let files = [("dep/x.h", dep), ("h.h", WD1_H), ("a.cpp", a)];
+    let lp = pin_loop("wd1-function-of-another-namespace", &r, "", &files, None);
+    assert_refused_then_kept("wd1-function-of-another-namespace", &lp, &refused, &files, None);
     // The destination already declared there: the rename extends it.
     let hd = "#pragma once\ninline namespace outer {\nnamespace acme { inline int k() { return 3; } }\nnamespace legacy {\ninline int f() { return 2; }\n}\n}\n";
     let lp = pin_loop(
@@ -2323,7 +2330,9 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
         (
             "pointer-member-spec",
             "struct Q { int m; };\ntemplate <class T> struct PM {};\ntemplate <> struct PM<int Q::*> {};\n",
-            "legacy::Q, legacy::PM, PM<int Q::*>",
+            // Fix round 6 (N-F1): the `::` inside the template argument is no
+            // qualifier, so the inline root's name is added.
+            "legacy::Q, legacy::PM, legacy::PM<int Q::*>",
             "legacy::Q, legacy::PM, legacy::PM<int legacy::Q::*>",
         ),
         (
@@ -3219,13 +3228,13 @@ fn wf1_a_function_argument_dependent_lookup_finds_refuses() {
 fn wf1_variants_templates_friends_parents_and_observers() {
     let g = "legacy::g()";
     let a1 = format!("{LG}#include \"dep/o.h\"\n");
-    let s = "namespace other { struct S {}; }\n";
+    let other_s = "namespace other { struct S {}; }\n";
     let cases: Vec<(&str, String)> = vec![
         // C++20: a call with explicit template arguments is looked up by
         // argument-dependent lookup too ([temp.names]/3).
         (
             "explicit-template-args",
-            format!("{s}namespace other {{ template <class T> constexpr int acme(S) {{ return 1; }} }}\nconstexpr int u() {{ return acme<int>(other::S{{}}); }}\nstatic_assert(u() == 1);\n"),
+            format!("{other_s}namespace other {{ template <class T> constexpr int acme(S) {{ return 1; }} }}\nconstexpr int u() {{ return acme<int>(other::S{{}}); }}\nstatic_assert(u() == 1);\n"),
         ),
         // A friend function template, in a class and in a class template.
         (
@@ -3283,7 +3292,7 @@ fn wf1_variants_templates_friends_parents_and_observers() {
     }
     // Control: an operator call cannot name the namespace, so the rename stands.
     let dep = format!(
-        "#pragma once\n{s}namespace other {{ constexpr int operator+(S, S) {{ return 1; }} }}\nconstexpr int u() {{ return other::S{{}} + other::S{{}}; }}\nstatic_assert(u() == 1);\n"
+        "#pragma once\n{other_s}namespace other {{ constexpr int operator+(S, S) {{ return 1; }} }}\nconstexpr int u() {{ return other::S{{}} + other::S{{}}; }}\nstatic_assert(u() == 1);\n"
     );
     assert_wf_renamed(
         "wf1-v-operator-control",

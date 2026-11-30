@@ -990,8 +990,22 @@ fn fold_from_summary(
     }
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
+    // N-F1 (WP-193 FR6): where each owned unit's text is, so that a policy entry
+    // naming entities in two namespaces can tell one declaration read two ways (a
+    // versioned inline namespace opened in one configuration only) from two.
+    let mut member_sites: HashMap<Digest, BTreeSet<(&[u8], u64)>> = HashMap::new();
+    if !options.policy.entries.is_empty() {
+        for (file, blocks) in &blocks_by_file {
+            for acc in blocks.values() {
+                for m in &acc.members {
+                    member_sites.entry(m.key).or_default().insert((file.as_slice(), m.lo));
+                }
+            }
+        }
+    }
     let (policy_stay, policy_moves, mut notes) =
-        resolve_policy(&options.policy, &entities, &local_entities)?;
+        resolve_policy(&options.policy, &entities, &local_entities, &member_sites)?;
+    drop(member_sites);
     if let Some((depth, file, offset, what)) = &dest_ambiguous {
         let depth = *depth as usize;
         notes.push(format!(
@@ -1856,6 +1870,7 @@ fn resolve_policy(
     policy: &Policy,
     entities: &BTreeMap<Digest, EntityInfo>,
     local_entities: &BTreeMap<(Digest, Vec<u8>), EntityInfo>,
+    member_sites: &HashMap<Digest, BTreeSet<(&[u8], u64)>>,
 ) -> Result<Resolved, FoldError> {
     let mut stay = BTreeSet::new();
     let mut moves = BTreeSet::new();
@@ -1939,9 +1954,12 @@ fn resolve_policy(
     };
 
     // The entities a non-wildcard entry names: its full name, and for a name with
-    // no parameter list every overload of it. Fix round 6 (N-F1): entities in two
-    // different namespaces that display alike are refused (`policy_ambiguous`)
-    // rather than all named.
+    // no parameter list every overload of it. Fix round 6 (N-F1): two declarations
+    // in different namespaces that display alike are refused (`policy_ambiguous`)
+    // rather than both named. Two entities that share a declaration's text (one
+    // declaration that readings put in different namespaces, as a versioned inline
+    // namespace opened in one configuration only does) are one declaration, named
+    // together as before.
     let named_keys = |entry: &PolicyEntry| -> Result<Vec<Digest>, FoldError> {
         let norm = normalise_signature(&entry.target);
         let mut keys: Vec<Digest> = Vec::new();
@@ -1959,12 +1977,21 @@ fn resolve_policy(
         if !matched {
             return Err(FoldError::PolicyNamesNothing { entry: entry.clone() });
         }
-        let namespaces: BTreeSet<String> = keys
+        let ns_of = |k: &Digest| info_of(k).map(|i| i.namespace_path.as_slice());
+        let one_text = |a: &Digest, b: &Digest| match (member_sites.get(a), member_sites.get(b)) {
+            (Some(x), Some(y)) => !x.is_disjoint(y),
+            _ => false,
+        };
+        let two_declarations = keys
             .iter()
-            .filter_map(|k| info_of(k))
-            .map(|i| MigrateRule::format_path(&i.namespace_path))
-            .collect();
-        if namespaces.len() > 1 {
+            .enumerate()
+            .any(|(i, a)| keys[i + 1..].iter().any(|b| ns_of(a) != ns_of(b) && !one_text(a, b)));
+        if two_declarations {
+            let namespaces: BTreeSet<String> = keys
+                .iter()
+                .filter_map(&info_of)
+                .map(|i| MigrateRule::format_path(&i.namespace_path))
+                .collect();
             return Err(FoldError::PolicyAmbiguous {
                 entry: entry.clone(),
                 namespaces: namespaces.into_iter().collect(),
