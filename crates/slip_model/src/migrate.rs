@@ -2840,8 +2840,16 @@ pub struct OwnedMacroSite {
     pub open_offset: u64,
     /// `true` iff the macro-written header is exactly `[inline] namespace name {`
     /// (or its nested form) in this TU, so a wrap can respell it (WP-194 fix round 1,
-    /// ruling 4). Encoded as one byte, `0` or `1`, after `open_offset`.
+    /// ruling 4). Bit 0 of one flags byte after `open_offset`.
     pub header_exact: bool,
+    /// `true` iff this row is not an owned rename point but another expansion of
+    /// the definition (WP-194 fix round 2, rulings 1 and 2): the name token
+    /// expanded other than as the name of a root opening in an owned file written
+    /// through an owned macro chain (`NSNAME::s()`, an opening reached through a
+    /// read-only macro, an opening in a file that is not owned). Such a row's
+    /// `open_offset` is `0`, its file is the definition's file, and
+    /// `header_exact` is `false`. Bit 1 of the flags byte (`0`, `1` or `2`).
+    pub foreign: bool,
 }
 
 /// Raw per-file fact kind 40 (`FACT_KIND_NS_WRAP_META`): namespace inline metadata
@@ -2886,6 +2894,9 @@ impl NsWrapMetaFact {
             if s.def_lo >= s.def_hi {
                 return Err("OwnedMacroSite def range is empty");
             }
+            if s.foreign && (s.header_exact || s.open_offset != 0) {
+                return Err("OwnedMacroSite foreign row has header_exact or an open_offset");
+            }
             if i > 0 && self.owned_macro_sites[i - 1] >= *s {
                 return Err("NsWrapMetaFact owned_macro_sites not strictly ascending");
             }
@@ -2911,7 +2922,7 @@ impl NsWrapMetaFact {
         e.count(self.owned_macro_sites.len());
         for site in &self.owned_macro_sites {
             e.bytes(&site.def_file).uv(site.def_lo).uv(site.def_hi).uv(site.open_offset);
-            e.u8(u8::from(site.header_exact));
+            e.u8(u8::from(site.header_exact) | (u8::from(site.foreign) << 1));
         }
         e.into_bytes()
     }
@@ -2984,12 +2995,17 @@ impl NsWrapMetaFact {
             }
             let open_offset = d.uv()?;
             let exact_at = d.offset();
-            let header_exact = match d.u8()? {
-                0 => false,
-                1 => true,
-                _ => return Err(malformed(exact_at, "OwnedMacroSite header_exact is not 0 or 1")),
+            let (header_exact, foreign) = match d.u8()? {
+                0 => (false, false),
+                1 => (true, false),
+                2 => (false, true),
+                _ => return Err(malformed(exact_at, "OwnedMacroSite flags are not 0, 1 or 2")),
             };
-            let site = OwnedMacroSite { def_file, def_lo, def_hi, open_offset, header_exact };
+            if foreign && open_offset != 0 {
+                return Err(malformed(at, "OwnedMacroSite foreign row has a nonzero open_offset"));
+            }
+            let site =
+                OwnedMacroSite { def_file, def_lo, def_hi, open_offset, header_exact, foreign };
             if let Some(prev) = owned_macro_sites.last()
                 && *prev >= site
             {

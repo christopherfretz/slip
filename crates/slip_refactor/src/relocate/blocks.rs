@@ -726,8 +726,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
             }
             // Tier 2 (macro definition body): check owned vs read-only (`09` §9.3 rows 1 & 2).
             Located::Refused { reason: SiteReason::MacroBody, tier, at, macro_site } => {
-                if let Some((def_file, def_lo, def_hi)) =
-                    owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache)
+                // WP-194 FR2 (ruling 1): the body is an owned rename point only when the
+                // one writer predicate says an owned macro writes the opening; a
+                // read-only `RO_BEGIN` expanding an owned `OWN_BEGIN` is row 2.
+                let owned_body = owned_macro_body_token(sm, ext.name, old_ident, &mut file_cache);
+                if let Some((def_file, def_lo, def_hi)) = owned_body
+                    && writer.is_owned_macro()
                 {
                     // §9.3 row 1: owned macro body -> vote at the body token (`tiers::T2`,
                     // `spec/edits.md` §4.7); `macro_site` is set iff the invocation is in `def_file`.
@@ -784,6 +788,12 @@ pub fn plan_blocks<L: BasisPartLoader>(
                         )?;
                         refused += 1;
                     }
+                } else if let Some((def_file, def_lo, def_hi)) = owned_body {
+                    // Row 2 over an owned body that is not renamed here: a `keep` vote at
+                    // the body token, so that no other expansion renames it unseen.
+                    let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
+                    builder.push_keep(def_file, def_lo, def_hi, tiers::T2, body_macro, files)?;
+                    macro_votes += 1;
                 }
             }
             // Any other refusal (`Crossing`, `Pasted`, `NotAFile`, `Directive`, `NotOwned`, ...).

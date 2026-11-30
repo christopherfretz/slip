@@ -613,6 +613,9 @@ fn fold_from_summary(
     // WP-194 FR1 (ruling 4): whether every site of an owned macro's root opening, in
     // every observer, has a header a wrap can respell (`[inline] namespace name {`).
     let mut macro_header_exact: BTreeMap<RenamingMacroDef, bool> = BTreeMap::new();
+    // WP-194 FR2 (rulings 1 and 2): owned macros some observer expands other than as
+    // an owned rename point (`NSNAME::s()`, a read-only macro expanding it).
+    let mut foreign_macros: BTreeSet<RenamingMacroDef> = BTreeSet::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -846,6 +849,10 @@ fn fold_from_summary(
                             def_lo: site.def_lo,
                             def_hi: site.def_hi,
                         };
+                        if site.foreign {
+                            foreign_macros.insert(def);
+                            continue;
+                        }
                         *macro_header_exact.entry(def.clone()).or_insert(true) &= site.header_exact;
                         owned_macro_blocks
                             .entry((blob.file.clone(), site.open_offset))
@@ -1622,10 +1629,16 @@ fn fold_from_summary(
     // renames the macro), every expansion that would rename it is refused `macro_body`,
     // pinning its subtree movers, so that once they are pinned the macro is not renamed
     // and nothing is wrapped; an expansion with no mover is kept whole (`09` §5.3).
+    //
+    // WP-194 FR2 (rulings 1 and 2): an owned macro that some observer expands other
+    // than as an owned rename point must not be renamed at all, so when any of its
+    // rename points would rename it (a mixed block or a block of movers), every one
+    // that would is refused `macro_body` the same way.
     refuse_inexact_owned_macros(
         &mut file_parts,
         &owned_macro_blocks,
         &macro_header_exact,
+        &foreign_macros,
         &owned_root_movers,
     );
     for (file, part) in &file_parts {
@@ -2031,18 +2044,21 @@ fn refuse_inexact_owned_macros(
     file_parts: &mut BTreeMap<Vec<u8>, FileBasisPart>,
     owned_macro_blocks: &BTreeMap<(Vec<u8>, u64), BTreeSet<RenamingMacroDef>>,
     macro_header_exact: &BTreeMap<RenamingMacroDef, bool>,
+    foreign_macros: &BTreeSet<RenamingMacroDef>,
     owned_root_movers: &BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>>,
 ) {
     let mut blocks_of: BTreeMap<&RenamingMacroDef, Vec<&(Vec<u8>, u64)>> = BTreeMap::new();
     for (site, defs) in owned_macro_blocks {
         for def in defs {
-            if macro_header_exact.get(def) == Some(&false) {
+            if macro_header_exact.get(def) == Some(&false) || foreign_macros.contains(def) {
                 blocks_of.entry(def).or_default().push(site);
             }
         }
     }
     let root_refused = |bd: &BlockDecision| bd.refusals.iter().any(|r| r.lo == bd.open_offset);
-    for sites in blocks_of.values() {
+    for (def, sites) in &blocks_of {
+        let foreign = foreign_macros.contains(*def);
+        let inexact = macro_header_exact.get(*def) == Some(&false);
         let mut mixed = false;
         let mut stays = false;
         let mut renames = false;
@@ -2059,7 +2075,7 @@ fn refuse_inexact_owned_macros(
                 BlockDisposition::AllMovers => renames = true,
             }
         }
-        if !(mixed || (stays && renames)) {
+        if !((inexact && (mixed || (stays && renames))) || (foreign && (mixed || renames))) {
             continue;
         }
         for (file, open) in sites {

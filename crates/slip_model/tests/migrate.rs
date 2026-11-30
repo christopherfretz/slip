@@ -1007,6 +1007,7 @@ fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
             def_hi: 26,
             open_offset: 18,
             header_exact: false,
+            foreign: false,
         }],
     };
     let bytes = fact.to_bytes();
@@ -1020,8 +1021,24 @@ fn ns_wrap_meta_fact_and_basis_round_trip_and_guards() {
     assert_eq!(*exact_bytes.last().unwrap(), 1);
     assert_eq!(NsWrapMetaFact::from_bytes(&exact_bytes).unwrap(), exact);
     let mut bad_exact = exact_bytes.clone();
-    *bad_exact.last_mut().unwrap() = 2;
+    *bad_exact.last_mut().unwrap() = 3;
     assert!(NsWrapMetaFact::from_bytes(&bad_exact).is_err());
+    // WP-194 FR2 (rulings 1 and 2): bit 1 marks a foreign use of the definition;
+    // such a row has `open_offset` 0 and is never exact.
+    let mut foreign = fact.clone();
+    foreign.owned_macro_sites[0].open_offset = 0;
+    foreign.owned_macro_sites[0].foreign = true;
+    let foreign_bytes = foreign.to_bytes();
+    assert_eq!(*foreign_bytes.last().unwrap(), 2);
+    assert_eq!(NsWrapMetaFact::from_bytes(&foreign_bytes).unwrap(), foreign);
+    let mut bad_foreign = foreign.clone();
+    bad_foreign.owned_macro_sites[0].open_offset = 18;
+    assert!(bad_foreign.validate().is_err());
+    let mut bad_foreign_bytes = foreign_bytes.clone();
+    // The open_offset byte (18 as one uv byte) precedes the flags byte.
+    let n = bad_foreign_bytes.len();
+    bad_foreign_bytes[n - 2] = 18;
+    assert!(NsWrapMetaFact::from_bytes(&bad_foreign_bytes).is_err());
 
     // FactBlob validates built-in kind 40 payloads on decode!
     let blob = FactBlob::new(b"/src/a.cpp".to_vec(), vec![fact.into_row()]);

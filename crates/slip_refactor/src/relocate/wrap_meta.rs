@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
+use slip_kiln::kiln::lex::TokKind;
+use slip_kiln::kiln::pp::{DefSource, ExpIx, Origin};
 use slip_model::migrate::{MigrateRule, NsInlineFactEntry, NsWrapMetaFact, OwnedMacroSite};
 use slip_model::transform::{FileClass, is_file_path};
 
@@ -40,6 +42,10 @@ pub(super) fn collect(
     };
 
     let mut by_file: BTreeMap<Vec<u8>, FileMetaAcc> = BTreeMap::new();
+    // WP-194 fix round 2 (rulings 1 and 2): the expansions that are owned rename
+    // points (an owned macro writing a root opening's name, `09` §9.3 row 1).
+    let mut rename_points: BTreeSet<ExpIx> = BTreeSet::new();
+    let pp = unit.pp_record();
 
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
@@ -101,15 +107,25 @@ pub(super) fn collect(
                 // Ruling 4: whether a wrap could respell this header exactly.
                 let header_exact = owned_macro_header(sm, ast, ext, Some(d)).is_some()
                     || header_copyable(sm, ext, open_file, open_offset);
+                if let Some(pp) = pp
+                    && let Origin::Body { exp, .. } = pp.origin(sm, ext.name.lo)
+                {
+                    rename_points.insert(exp);
+                }
                 by_file.entry(open_path).or_default().owned_macro_sites.insert(OwnedMacroSite {
                     def_file: def_path,
                     def_lo,
                     def_hi,
                     open_offset,
                     header_exact,
+                    foreign: false,
                 });
             }
         }
+    }
+
+    if let Some(pp) = pp {
+        foreign_uses(unit, pp, old_ident, &rename_points, file_cache, &mut by_file);
     }
 
     let mut out = BTreeMap::new();
@@ -133,4 +149,67 @@ pub(super) fn collect(
         }
     }
     out
+}
+
+/// Rulings 1 and 2 of WP-194 fix round 2: an owned macro whose body spells the old
+/// root's name may be renamed only if every expansion of it is an owned rename point
+/// (it writes a root opening's name and an owned macro writes that opening). Each
+/// definition in an owned file whose body holds the old name as a token, with an
+/// expansion that is not one of `rename_points` (`NSNAME::s()`, an `#if NSNAME`, a
+/// read-only `RO_BEGIN` expanding it), gets a `foreign` row per such token, in the
+/// definition's file. The fold then refuses every expansion that would rename it.
+/// Reads Kiln's preprocessing record only: the definitions, their body tokens and
+/// the expansions.
+fn foreign_uses(
+    unit: &Unit<'_>,
+    pp: &slip_kiln::kiln::pp::PpRecord,
+    old_ident: &[u8],
+    rename_points: &BTreeSet<ExpIx>,
+    file_cache: &mut FileCache<'_>,
+    by_file: &mut BTreeMap<Vec<u8>, FileMetaAcc>,
+) {
+    let sm = unit.sm();
+    let Some(old) = std::str::from_utf8(old_ident).ok().and_then(|s| unit.interner().get(s))
+    else {
+        return;
+    };
+    let mut foreign_defs = BTreeSet::new();
+    for (i, x) in pp.exps().iter().enumerate() {
+        let e = ExpIx::from_index(i);
+        if !rename_points.contains(&e) {
+            foreign_defs.insert(x.def);
+        }
+    }
+    if foreign_defs.is_empty() {
+        return;
+    }
+    for def in pp.defs() {
+        if def.source != DefSource::File
+            || !pp.def_of(&def.def).is_some_and(|ix| foreign_defs.contains(&ix))
+        {
+            continue;
+        }
+        for tok in def.def.body() {
+            if tok.kind != TokKind::Identifier(old) {
+                continue;
+            }
+            let Some((file, lo)) = sm.offset_of(tok.span.lo) else { continue };
+            let Some((hi_file, hi)) = sm.offset_of(tok.span.hi) else { continue };
+            if hi_file != file || !file_cache.is_owned(file) || !sm.load_report(file).is_clean() {
+                continue;
+            }
+            let Some(path) = file_cache.path(file).map(<[u8]>::to_vec) else { continue };
+            if !is_file_path(&path) {
+                continue;
+            }
+            by_file.entry(path.clone()).or_default().owned_macro_sites.insert(OwnedMacroSite {
+                def_file: path,
+                def_lo: u64::from(lo),
+                def_hi: u64::from(hi),
+                open_offset: 0,
+                header_exact: false,
+                foreign: true,
+            });
+        }
+    }
 }

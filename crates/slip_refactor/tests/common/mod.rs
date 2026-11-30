@@ -4,6 +4,7 @@
 #![allow(dead_code, reason = "each test file uses a part")]
 
 pub mod migrate_driver;
+pub mod wraps_driver;
 
 #[path = "../../../slip_kiln/tests/common/work_root.rs"]
 pub mod work_root;
