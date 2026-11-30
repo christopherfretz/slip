@@ -162,6 +162,11 @@ pub enum Reason {
     /// A namespace opening holds a unit under `from` with no unit key
     /// (`09-namespace-migration.md` §5.3, WP-175 FR10). Added by WP-193.
     UnkeyedUnit = 26,
+    /// The root opening being renamed and a declaration of the destination
+    /// namespace that some observer sees disagree on `inline`
+    /// (`09-namespace-migration.md` §5.3, the root form). Added by WP-193
+    /// fix round 2.
+    InlineMismatch = 27,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.
@@ -313,6 +318,10 @@ pub struct PinEntry {
     /// Strictly ascending pre-image entity keys (`KeyId`) whose staying would
     /// cure the refusal; empty means `pin none` (`09` §11.3).
     pub pins: Vec<KeyId>,
+    /// Strictly ascending, not empty, none `none` or `outcome_only`: every
+    /// reason a refusal at the site was given, by any refusing claim of any
+    /// observer, so a site refused for two reasons says both (WP-193 FR2, N-B2).
+    pub reasons: Vec<Reason>,
 }
 
 /// How much a report matters (§4.5).

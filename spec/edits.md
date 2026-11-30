@@ -517,6 +517,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
+        | inline_mismatch = 27
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -553,8 +554,10 @@ read under disagreeing views (`09-namespace-migration.md` §5.3).
 written onto an `inline` or attributed namespace opening (`inline
 namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
 `unkeyed_unit` = 26 (WP-193 / WP-175 FR10): a namespace opening holds a
-unit under `from` with no unit key (`09-namespace-migration.md` §5.3). All
-were added without a change of shard format version, as `instantiated`,
+unit under `from` with no unit key (`09-namespace-migration.md` §5.3).
+`inline_mismatch` = 27 (WP-193 fix round 2): the root opening being renamed
+and a declaration of the destination namespace that some observer sees
+disagree on `inline` (§5.3 of `09`, the root form). All were added without a change of shard format version, as `instantiated`,
 `rebuilt` and `captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::edits::{Edits, InsertStance, PinEntry, PinSite, Place, Stance};
+use crate::edits::{Edits, InsertStance, PinEntry, PinSite, Place, Reason, Stance};
 use crate::editset::{EditSet, InsertSite};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
@@ -12,7 +12,8 @@ use crate::{Digest, FileRef, Phase, Status};
 
 use super::At;
 use super::common::{
-    JResult, Result, dec_list, malformed, object, read_digest, read_list, read_record,
+    JResult, Result, dec_enum, dec_list, enc_enum, json_enum, malformed, object, read_digest,
+    read_enum, read_list, read_record,
 };
 use super::edits::{dec_place, enc_place, json_digests, json_place, read_place, within};
 use super::insertions::{dec_site, enc_site, json_site, offset_within, read_site};
@@ -32,6 +33,7 @@ pub(super) enum Loc {
     Entry(usize),
     Site(usize),
     Pin(usize, usize),
+    Reason(usize, usize),
 }
 
 impl Loc {
@@ -42,6 +44,7 @@ impl Loc {
             Loc::Entry(i) => format!("{S}[{i}]"),
             Loc::Site(i) => format!("{S}[{i}].site"),
             Loc::Pin(i, j) => format!("{S}[{i}].pins[{j}]"),
+            Loc::Reason(i, j) => format!("{S}[{i}].reasons[{j}]"),
         }
     }
 }
@@ -66,6 +69,19 @@ fn entries_violation(files: &[FileRef], entries: &[PinEntry]) -> Option<(Loc, &'
         }
         if let Some(j) = (1..entry.pins.len()).find(|&j| entry.pins[j - 1] >= entry.pins[j]) {
             return Some((Loc::Pin(i, j), "a pin entry's pins are not strictly ascending"));
+        }
+        if entry.reasons.is_empty() {
+            return Some((Loc::Entry(i), "a pin entry has no reason"));
+        }
+        if let Some(j) =
+            (1..entry.reasons.len()).find(|&j| entry.reasons[j - 1] >= entry.reasons[j])
+        {
+            return Some((Loc::Reason(i, j), "a pin entry's reasons are not strictly ascending"));
+        }
+        if let Some(j) =
+            entry.reasons.iter().position(|&r| matches!(r, Reason::None | Reason::OutcomeOnly))
+        {
+            return Some((Loc::Reason(i, j), "a pin entry's reason is none or outcome_only"));
         }
     }
     None
@@ -105,7 +121,16 @@ pub(super) fn shard_violation(
     let mut refuse_sites: BTreeSet<PinSite> = BTreeSet::new();
     for c in &e.claims {
         if c.stance == Stance::Refuse {
-            refuse_sites.insert(PinSite::Range(Place { file: c.file, lo: c.lo, hi: c.hi }));
+            let site = PinSite::Range(Place { file: c.file, lo: c.lo, hi: c.hi });
+            refuse_sites.insert(site);
+            if let Ok(i) = entries.binary_search_by_key(&site, |p| p.site)
+                && !entries[i].reasons.contains(&c.reason)
+            {
+                return Some((
+                    Loc::Entry(i),
+                    "a refuse claim's reason is not among its pin entry's reasons",
+                ));
+            }
         }
     }
     for c in &e.insertions {
@@ -200,6 +225,10 @@ pub(super) fn encode(e: &mut Encoder, entries: &[PinEntry]) {
         for k in &entry.pins {
             e.digest(k);
         }
+        e.count(entry.reasons.len());
+        for &r in &entry.reasons {
+            enc_enum(e, r);
+        }
     }
 }
 
@@ -214,6 +243,7 @@ struct EntryOffsets {
     start: usize,
     site: usize,
     pins: Vec<usize>,
+    reasons: Vec<usize>,
 }
 
 impl Offsets {
@@ -223,6 +253,7 @@ impl Offsets {
             Loc::Entry(i) => self.entry[i].start,
             Loc::Site(i) => self.entry[i].site,
             Loc::Pin(i, j) => self.entry[i].pins[j],
+            Loc::Reason(i, j) => self.entry[i].reasons[j],
         }
     }
 }
@@ -238,8 +269,18 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<PinEntry>, Offsets)> {
             pin_offsets.push(d.offset());
             d.digest()
         })?;
-        o.entry.push(EntryOffsets { start, site: site_at, pins: pin_offsets });
-        Ok(PinEntry { site, pins })
+        let mut reason_offsets = Vec::new();
+        let reasons = dec_list(d, None, |d| {
+            reason_offsets.push(d.offset());
+            dec_enum(d)
+        })?;
+        o.entry.push(EntryOffsets {
+            start,
+            site: site_at,
+            pins: pin_offsets,
+            reasons: reason_offsets,
+        });
+        Ok(PinEntry { site, pins, reasons })
     })?;
     Ok((entries, o))
 }
@@ -273,17 +314,24 @@ pub(super) fn render(entries: &[PinEntry]) -> Value {
     Value::Array(
         entries
             .iter()
-            .map(|e| object(vec![("site", json_pin_site(e.site)), ("pins", json_digests(&e.pins))]))
+            .map(|e| {
+                object(vec![
+                    ("site", json_pin_site(e.site)),
+                    ("pins", json_digests(&e.pins)),
+                    ("reasons", Value::Array(e.reasons.iter().map(|&r| json_enum(r)).collect())),
+                ])
+            })
             .collect(),
     )
 }
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<PinEntry>> {
     read_list(v, at, |v, at| {
-        let [site, pins] = read_record(v, at, ["site", "pins"])?;
+        let [site, pins, reasons] = read_record(v, at, ["site", "pins", "reasons"])?;
         Ok(PinEntry {
             site: read_pin_site(site, &at.key("site"))?,
             pins: read_list(pins, &at.key("pins"), read_digest)?,
+            reasons: read_list(reasons, &at.key("reasons"), read_enum)?,
         })
     })
 }

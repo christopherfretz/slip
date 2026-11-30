@@ -57,6 +57,13 @@ pub const FACT_KIND_PRIMARIES: u64 = 4;
 pub const FACT_KIND_EXISTING: u64 = 5;
 /// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
 pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
+/// Fact kind 32 (WP-193 fix round 2, from WP-193's block 32 to 39): what an
+/// observer sees declared at the destination path `--to` and at each of its
+/// prefixes (`09` §4 S5 and §5.3 `inline_mismatch`, root form).
+pub const FACT_KIND_DESTINATION: u64 = 32;
+/// Root-level basis extension row kind 32 (WP-193 fix round 2): the fold of
+/// every observer's [`DestinationFact`] namespaces, a [`DestinationExtension`].
+pub const BASIS_EXT_DESTINATION: u64 = 32;
 
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
@@ -151,6 +158,27 @@ impl MigrateRule {
         }
         Ok(MigrateRule { from, to })
     }
+}
+
+/// The name a policy entry (`stay`, `moves`) names an entity by, from its
+/// display `name` and `namespace_path` (`spec/migrate.md` §4.2): the display,
+/// unless it carries no `::` before its parameter list while the entity is in a
+/// namespace (a member of an inline root namespace, `f()` for `legacy::f`; an
+/// entity first declared at block scope), when it is qualified by the namespace
+/// path (`legacy::f()`). The fold indexes the policy by it, and pins render by
+/// it, so `stay <pin>` always names the entity (WP-193 FR2, N-B1).
+pub fn policy_name(name: &str, namespace_path: &[Vec<u8>]) -> String {
+    let base = name.find('(').map_or(name, |paren| &name[..paren]);
+    if base.contains("::") || namespace_path.is_empty() {
+        return name.to_owned();
+    }
+    let mut qualified = String::new();
+    for seg in namespace_path {
+        qualified.push_str(&String::from_utf8_lossy(seg));
+        qualified.push_str("::");
+    }
+    qualified.push_str(name);
+    qualified
 }
 
 /// Parses a `::`-separated namespace path (optional leading `::`).
@@ -658,6 +686,9 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         }
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
+        }
+        FACT_KIND_DESTINATION => {
+            DestinationFact::from_bytes(payload)?;
         }
         // Unknown future fact kinds (`kind >= 7`) are admitted without error
         // so later packages never require a FactBlob version change.
@@ -1698,6 +1729,226 @@ impl UsedDeclaredOnlyFact {
     /// Wraps as a [`FactRow`].
     pub fn into_row(&self) -> FactRow {
         FactRow { kind: FACT_KIND_USED_DECLARED_ONLY, payload: self.to_bytes() }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fact kind 32: DestinationFact (WP-193 FR2, `09` §4 S5 and §5.3 `inline_mismatch`)
+
+/// What a declaration at a prefix of `--to` is (`DestinationDecl::what`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum DestinationKind {
+    /// An opening of the namespace whose path is the prefix, which is not inline
+    /// in the observer (its first declaration there has no `inline`).
+    Namespace = 1,
+    /// An opening of the namespace whose path is the prefix, which is inline in
+    /// the observer (its first declaration there is `inline namespace`).
+    InlineNamespace = 2,
+    /// Anything else that the prefix's last component names in the scope of the
+    /// prefix's parent: a class, a typedef or alias, a variable, a function, an
+    /// enumeration or an unscoped enumerator, a template, a concept, a
+    /// using-declaration, a namespace alias (which is not a namespace that can
+    /// be reopened), or a namespace reached through an inline namespace (an
+    /// opening of the prefix would extend it, not declare the destination).
+    NotNamespace = 3,
+}
+
+impl DestinationKind {
+    pub const fn code(self) -> u64 {
+        self as u64
+    }
+
+    pub const fn from_code(code: u64) -> Option<DestinationKind> {
+        match code {
+            1 => Some(DestinationKind::Namespace),
+            2 => Some(DestinationKind::InlineNamespace),
+            3 => Some(DestinationKind::NotNamespace),
+            _ => None,
+        }
+    }
+}
+
+/// One declaration at a prefix of `--to`, in the blob's file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DestinationDecl {
+    /// How many leading components of `--to` the declaration names (`1..=to.len()`).
+    pub depth: u64,
+    pub kind: DestinationKind,
+    /// Byte offset of the declaration's first token in the blob's file.
+    pub offset: u64,
+    /// What the declaration is, for a person (`namespace`, `struct`, `typedef`,
+    /// `namespace alias`, …); not empty.
+    pub what: String,
+}
+
+/// Built-in fact kind 32 (`FACT_KIND_DESTINATION`): the declarations at a prefix
+/// of `--to` written in the blob's file, as one observer reads them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DestinationFact {
+    /// Strictly ascending; not empty.
+    pub decls: Vec<DestinationDecl>,
+}
+
+impl DestinationFact {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.decls.is_empty() {
+            return Err("DestinationFact is empty");
+        }
+        for (i, d) in self.decls.iter().enumerate() {
+            if d.depth == 0 {
+                return Err("DestinationDecl depth is 0");
+            }
+            if d.what.is_empty() {
+                return Err("DestinationDecl has an empty description");
+            }
+            if i > 0 && self.decls[i - 1] >= *d {
+                return Err("DestinationFact decls are not strictly ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.count(self.decls.len());
+        for d in &self.decls {
+            e.uv(d.depth).uv(d.kind.code()).uv(d.offset).str(&d.what);
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<DestinationFact, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut decls: Vec<DestinationDecl> = Vec::with_capacity(n.min(1024));
+        for i in 0..n {
+            let at = d.offset();
+            let depth = d.uv()?;
+            if depth == 0 {
+                return Err(malformed(at, "DestinationDecl depth is 0"));
+            }
+            let kind_at = d.offset();
+            let kind = DestinationKind::from_code(d.uv()?)
+                .ok_or_else(|| malformed(kind_at, "unknown DestinationKind"))?;
+            let offset = d.uv()?;
+            let what_at = d.offset();
+            let what = d.str()?.to_owned();
+            if what.is_empty() {
+                return Err(malformed(what_at, "DestinationDecl has an empty description"));
+            }
+            let decl = DestinationDecl { depth, kind, offset, what };
+            if i > 0 && decls[i - 1] >= decl {
+                return Err(malformed(at, "DestinationFact decls are not strictly ascending"));
+            }
+            decls.push(decl);
+        }
+        d.finish()?;
+        if decls.is_empty() {
+            return Err(malformed(0, "DestinationFact is empty"));
+        }
+        Ok(DestinationFact { decls })
+    }
+
+    /// Wraps as a [`FactRow`].
+    pub fn into_row(&self) -> FactRow {
+        FactRow { kind: FACT_KIND_DESTINATION, payload: self.to_bytes() }
+    }
+}
+
+/// The inline-ness the observers give the namespace at one prefix of `--to`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DestinationPrefix {
+    /// Leading components of `--to` (`1..=to.len()`).
+    pub depth: u64,
+    /// Some observer declares the namespace and it is inline there.
+    pub inline: bool,
+    /// Some observer declares the namespace and it is not inline there.
+    pub non_inline: bool,
+}
+
+/// Root-level basis extension row kind 32 ([`BASIS_EXT_DESTINATION`]): for each
+/// prefix of `--to` that some observer declares as a namespace, whether it is
+/// inline (WP-193 FR2). Absent when no observer declares any.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct DestinationExtension {
+    /// Strictly ascending by `depth`; each with `inline || non_inline`; not empty.
+    pub prefixes: Vec<DestinationPrefix>,
+}
+
+impl DestinationExtension {
+    /// Checks invariants.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.prefixes.is_empty() {
+            return Err("DestinationExtension is empty");
+        }
+        for (i, p) in self.prefixes.iter().enumerate() {
+            if p.depth == 0 {
+                return Err("DestinationPrefix depth is 0");
+            }
+            if !p.inline && !p.non_inline {
+                return Err("DestinationPrefix declares nothing");
+            }
+            if i > 0 && self.prefixes[i - 1].depth >= p.depth {
+                return Err("DestinationExtension prefixes are not strictly ascending");
+            }
+        }
+        Ok(())
+    }
+
+    /// The prefix of `depth` components, if some observer declares it.
+    pub fn prefix(&self, depth: u64) -> Option<&DestinationPrefix> {
+        self.prefixes.binary_search_by_key(&depth, |p| p.depth).ok().map(|i| &self.prefixes[i])
+    }
+
+    /// Encodes to canonical bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!(self.validate().is_ok());
+        let mut e = Encoder::new();
+        e.count(self.prefixes.len());
+        for p in &self.prefixes {
+            e.uv(p.depth).u8(u8::from(p.inline) | (u8::from(p.non_inline) << 1));
+        }
+        e.into_bytes()
+    }
+
+    /// Decodes and validates from bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<DestinationExtension, Error> {
+        let mut d = Decoder::new(bytes);
+        let n = d.count()?;
+        let mut prefixes: Vec<DestinationPrefix> = Vec::with_capacity(n.min(64));
+        for i in 0..n {
+            let at = d.offset();
+            let depth = d.uv()?;
+            if depth == 0 {
+                return Err(malformed(at, "DestinationPrefix depth is 0"));
+            }
+            let flags_at = d.offset();
+            let flags = d.u8()?;
+            if flags == 0 || flags > 3 {
+                return Err(malformed(flags_at, "DestinationPrefix flags are not 1, 2 or 3"));
+            }
+            if i > 0 && prefixes[i - 1].depth >= depth {
+                return Err(malformed(
+                    at,
+                    "DestinationExtension prefixes are not strictly ascending",
+                ));
+            }
+            prefixes.push(DestinationPrefix {
+                depth,
+                inline: flags & 1 != 0,
+                non_inline: flags & 2 != 0,
+            });
+        }
+        d.finish()?;
+        if prefixes.is_empty() {
+            return Err(malformed(0, "DestinationExtension is empty"));
+        }
+        Ok(DestinationExtension { prefixes })
     }
 }
 

@@ -37,6 +37,7 @@ use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
 use slip_model::migrate::{
     BasisPartLoader, FACT_KIND_OWNERSHIP, MigrateRule, OwnershipFact, Policy, local_unit_key,
+    policy_name,
 };
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
@@ -524,12 +525,17 @@ fn run_pipeline(
         for (blob, _) in obs_facts.blobs.values() {
             if let Some(pl) = blob.row(FACT_KIND_OWNERSHIP) {
                 let own_fact = OwnershipFact::from_bytes(pl).map_err(|e| e.to_string())?;
+                // N-B1 (WP-193 FR2): pins render by the name a `stay` names them by.
                 for e in own_fact.entities {
-                    entity_display.entry(e.key).or_insert(e.name);
+                    entity_display
+                        .entry(e.key)
+                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
                 }
                 for e in own_fact.local {
                     let lk = local_unit_key(&e.key, &blob.file);
-                    entity_display.entry(lk).or_insert(e.name);
+                    entity_display
+                        .entry(lk)
+                        .or_insert_with(|| policy_name(&e.name, &e.namespace_path));
                 }
             }
         }
@@ -560,7 +566,9 @@ fn run_pipeline(
         Err(e) => {
             let is_input = matches!(
                 e,
-                FoldError::PolicyNamesNothing { .. } | FoldError::ObserverErrors { .. }
+                FoldError::PolicyNamesNothing { .. }
+                    | FoldError::ObserverErrors { .. }
+                    | FoldError::ToNotNamespace { .. }
             );
             return Ok(CaseResult {
                 case: case_name.to_owned(),
@@ -818,8 +826,17 @@ fn render_refusals(
         let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.lo));
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
-        let pin_str = format_pins(PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi }));
+        let site = PinSite::Range(Place { file: fi, lo: r.lo, hi: r.hi });
+        let pin_str = format_pins(site);
         out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        // N-B2 (WP-193 FR2): a site refused for several reasons renders each.
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
     }
 
     for r in &edit_set.insertions.refusals {
@@ -830,13 +847,17 @@ fn render_refusals(
         let (line, col) = pre_files.get(&rel).map_or((1, 1), |b| byte_offset_to_line_col(b, r.at));
         let reason_name =
             if r.cause == Cause::SiteRefused { r.reason.name() } else { r.cause.name() };
-        let pin_str = format_pins(PinSite::Insert(InsertSite {
-            file: r.file,
-            at: r.at,
-            side: r.side,
-            rank: r.rank,
-        }));
+        let site =
+            PinSite::Insert(InsertSite { file: r.file, at: r.at, side: r.side, rank: r.rank });
+        let pin_str = format_pins(site);
         out.insert(format!("refuse({reason_name}) {rel}:{line}:{col} pin {pin_str}"));
+        if r.cause == Cause::SiteRefused
+            && let Some(reasons) = edit_set.pin_reasons_of(site)
+        {
+            for reason in reasons {
+                out.insert(format!("refuse({}) {rel}:{line}:{col} pin {pin_str}", reason.name()));
+            }
+        }
     }
     out
 }

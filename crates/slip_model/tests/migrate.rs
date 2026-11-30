@@ -11,15 +11,16 @@ use slip_model::keys::KeyKind;
 use slip_model::migrate::{
     BASIS_PART_FORMAT, BarrierKind, BasisFilePartRef, BasisLookup, BasisPartLoader, BasisRoot,
     BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DeclaredOnlyMember,
-    DefinedFact, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
-    FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES,
-    FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart, LocalResident,
-    MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OwnershipEntry,
-    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink,
-    ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
+    DefinedFact, DestinationDecl, DestinationExtension, DestinationFact, DestinationKind,
+    DestinationPrefix, ExistingEntry, ExistingFact, FACT_BLOB_FORMAT, FACT_KIND_DEFINED,
+    FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
+    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, Facts, FileBasisPart,
+    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
+    OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact,
+    PrimaryLink, ResidentsPart, StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit,
     UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
-    local_unit_key, normalise_signature,
+    local_unit_key, normalise_signature, policy_name,
 };
 use slip_model::wire::{Encoder, ErrorKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -930,4 +931,161 @@ fn basis_lookup_records_negative_and_loads_only_queried_files() {
             "missing consulted key {expected}"
         );
     }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn destination_fact_and_extension_round_trip_and_guards() {
+    // WP-193 FR2: fact kind 32 and root extension 32 (`spec/migrate.md`).
+    let fact = DestinationFact {
+        decls: vec![
+            DestinationDecl {
+                depth: 1,
+                kind: DestinationKind::Namespace,
+                offset: 3,
+                what: "namespace".into(),
+            },
+            DestinationDecl {
+                depth: 2,
+                kind: DestinationKind::NotNamespace,
+                offset: 9,
+                what: "class".into(),
+            },
+        ],
+    };
+    fact.validate().unwrap();
+    assert_eq!(DestinationFact::from_bytes(&fact.to_bytes()).unwrap(), fact);
+    let row = fact.into_row();
+    assert_eq!(row.kind, FACT_KIND_DESTINATION);
+    // A blob carrying the row validates it as a built-in kind.
+    let blob = FactBlob::new(b"/src/a.h".to_vec(), vec![row]);
+    assert_eq!(FactBlob::from_bytes(&blob.to_bytes()).unwrap(), blob);
+    let mut bad = Encoder::new();
+    bad.count(1).uv(1).uv(9).uv(0).str("namespace");
+    let mut e = Encoder::new();
+    e.uv(1).bytes(b"/src/a.h").count(1).uv(FACT_KIND_DESTINATION).bytes(bad.as_bytes());
+    assert_eq!(FactBlob::from_bytes(e.as_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Fact guards: empty, depth 0, unknown kind, empty description, not ascending, trailing bytes.
+    let guard = |build: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        build(&mut e);
+        DestinationFact::from_bytes(e.as_bytes()).unwrap_err().kind
+    };
+    assert_eq!(
+        guard(&|e| {
+            e.count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(0).uv(1).uv(0).str("namespace");
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(0).uv(0).str("namespace");
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(4).uv(0).str("namespace");
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(1).uv(0).str("");
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2).uv(2).uv(1).uv(0).str("namespace").uv(1).uv(1).uv(0).str("namespace");
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2).uv(1).uv(1).uv(0).str("namespace").uv(1).uv(1).uv(0).str("namespace");
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).uv(1).uv(0).str("namespace").u8(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert!(DestinationFact { decls: vec![] }.validate().is_err());
+
+    // Extension: round trip, the three flag values, lookup by depth.
+    let ext = DestinationExtension {
+        prefixes: vec![
+            DestinationPrefix { depth: 1, inline: true, non_inline: false },
+            DestinationPrefix { depth: 2, inline: false, non_inline: true },
+            DestinationPrefix { depth: 3, inline: true, non_inline: true },
+        ],
+    };
+    ext.validate().unwrap();
+    assert_eq!(DestinationExtension::from_bytes(&ext.to_bytes()).unwrap(), ext);
+    assert_eq!(ext.prefix(2), Some(&ext.prefixes[1]));
+    assert_eq!(ext.prefix(4), None);
+    let guard = |build: &dyn Fn(&mut Encoder)| {
+        let mut e = Encoder::new();
+        build(&mut e);
+        DestinationExtension::from_bytes(e.as_bytes()).unwrap_err().kind
+    };
+    assert_eq!(
+        guard(&|e| {
+            e.count(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(0).u8(1);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).u8(0);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(1).uv(1).u8(4);
+        }),
+        ErrorKind::Malformed
+    );
+    assert_eq!(
+        guard(&|e| {
+            e.count(2).uv(1).u8(1).uv(1).u8(2);
+        }),
+        ErrorKind::Malformed
+    );
+    assert!(DestinationExtension { prefixes: vec![] }.validate().is_err());
+    assert!(
+        DestinationExtension {
+            prefixes: vec![DestinationPrefix { depth: 1, inline: false, non_inline: false }]
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
+fn policy_name_qualifies_only_unqualified_displays() {
+    let ns = vec![b"legacy".to_vec()];
+    assert_eq!(policy_name("f()", &ns), "legacy::f()");
+    assert_eq!(policy_name("legacy::f()", &ns), "legacy::f()");
+    // A `::` inside the parameter list does not count as a qualifier.
+    assert_eq!(policy_name("f(std::string)", &ns), "legacy::f(std::string)");
+    assert_eq!(policy_name("S", &[b"legacy".to_vec(), b"v1".to_vec()]), "legacy::v1::S");
+    assert_eq!(policy_name("f()", &[]), "f()");
 }

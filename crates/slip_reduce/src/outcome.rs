@@ -8,7 +8,7 @@ use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
 use slip_model::editset::Cause;
 
 use crate::records::{
-    ClaimVal, ISite, KPiece, Sample, Site, insert_variant, least_macro, union, variant,
+    ClaimVal, ISite, KPiece, PinVal, Sample, Site, insert_variant, least_macro, union, variant,
 };
 
 /// What the table makes of a site.
@@ -27,7 +27,7 @@ pub(crate) enum Outcome {
         reason: Reason,
         macro_site: Option<MacroSite>,
         sample: Sample,
-        pins: Option<Vec<Digest>>,
+        pins: Option<PinVal>,
     },
     /// Every claim was dropped (§5.2: a `refuse` all of whose subjects are
     /// unselected).
@@ -215,7 +215,7 @@ pub(crate) enum InsertOutcome {
         reason: Reason,
         macro_site: Option<MacroSite>,
         sample: Sample,
-        pins: Option<Vec<Digest>>,
+        pins: Option<PinVal>,
     },
     Nothing,
 }

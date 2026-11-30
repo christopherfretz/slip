@@ -26,6 +26,8 @@ Cases for `docs/design/09-namespace-migration.md`, ordered by section.
 | `move-extern-c-inside` | §5.1 M1; §8 (`extern "C"` inside the root) | `M4-M1a` |
 | `move-two-observers-agree` | §5.2 (why observers agree); §5.1 M3 | `M4-M1b` |
 | `move-braces-from-macro-refused` | §5.1 M1; §5.3 (`macro_body`); §9.3 | `M4-M1a` |
+| `move-inline-mismatch-root-forward-refused` | §5.3 (`inline_mismatch`, root form: inline root, non-inline destination in a read-only dependency) | `M4-M1a` |
+| `move-inline-mismatch-root-reverse-refused` | §5.3 (`inline_mismatch`, root form: non-inline root, inline destination in a read-only dependency) | `M4-M1a` |
 | `move-stayer-middle` | §5.1 M3; §5.4 (indentation) | `M4-M1b` |
 | `move-stayer-first-no-empty-block` | §5.1 M4 | `M4-M1b` |
 | `move-stayer-last` | §5.1 M4 | `M4-M1b` |

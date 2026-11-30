@@ -137,6 +137,7 @@ impl Shards for VecShards {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
     let (req, req_id) = request();
     let f = file(b"/src/a.h", 100, 0x11);
@@ -170,23 +171,33 @@ fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
             notes: Vec::new(),
         }],
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k1] },
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k1],
+                reasons: vec![Reason::MacroBody],
+            },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::Crossing],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k3],
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
 
-    // Observer 2 refuses [10, 20) pinning {k2}, votes Replace on [30, 40) (overridden by obs 1's refuse).
+    // Observer 2 refuses [10, 20) pinning {k2} for another reason (N-B2: both reasons
+    // survive), votes Replace on [30, 40) (overridden by obs 1's refuse).
     let s2 = make_shard(
         d(0x02),
         req_id,
         vec![f],
         vec![seed(k2, "legacy::b()")],
         vec![
-            refuse(0, 10, 20, Reason::MacroBody, vec![k2]),
+            refuse(0, 10, 20, Reason::IncludeSplit, vec![k2]),
             Claim {
                 file: 0,
                 lo: 30,
@@ -205,6 +216,7 @@ fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
         Some(vec![PinEntry {
             site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
             pins: vec![k2],
+            reasons: vec![Reason::IncludeSplit],
         }]),
     );
 
@@ -221,11 +233,17 @@ fn reduce_unions_pin_sets_across_observers_and_preserves_pin_none() {
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
                 pins: vec![k1, k2],
+                reasons: vec![Reason::MacroBody, Reason::IncludeSplit],
             },
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::Crossing]
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k3],
+                reasons: vec![Reason::Directive],
             },
         ]
     );
@@ -266,6 +284,7 @@ fn reduce_omits_edts_section_3_when_no_shard_has_pins() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
     // SF4 (`spec/migrate.md` §8.3): an empty pin set (`pin none`) means incurable
     // and absorbs any non-empty pin set at the same site (`Some([]) ∪ Some(x) = Some([])`),
@@ -298,10 +317,15 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
             notes: Vec::new(),
         }],
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: Vec::new(),
+                reasons: vec![Reason::NestedOpening],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k2],
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
@@ -329,10 +353,15 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
             notes: Vec::new(),
         }],
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k1] },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k1],
+                reasons: vec![Reason::MacroBody],
+            },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: Vec::new(),
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
@@ -352,10 +381,15 @@ fn reduce_pin_none_absorbs_nonempty_in_both_observer_orders() {
         reduce(&req, req_id, d(0x99), 1, &VecShards(vec![s2, s1]), &Options::new(dir_rev)).unwrap();
 
     let expected = vec![
-        PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: Vec::new() },
+        PinEntry {
+            site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+            pins: Vec::new(),
+            reasons: vec![Reason::MacroBody, Reason::NestedOpening],
+        },
         PinEntry {
             site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
             pins: Vec::new(),
+            reasons: vec![Reason::Directive],
         },
     ];
     assert_eq!(fwd.edits.pins, expected);
@@ -432,10 +466,12 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
                 pins: vec![k_unsel],
+                reasons: vec![Reason::MacroBody],
             },
             PinEntry {
                 site: PinSite::Insert(InsertSite { file: 0, at: 50, side: Side::Before, rank: 0 }),
                 pins: vec![k_unsel],
+                reasons: vec![Reason::Directive],
             },
         ]),
     );
@@ -466,10 +502,15 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
         ],
         Vec::new(),
         Some(vec![
-            PinEntry { site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }), pins: vec![k_sel] },
+            PinEntry {
+                site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
+                pins: vec![k_sel],
+                reasons: vec![Reason::MacroBody],
+            },
             PinEntry {
                 site: PinSite::Range(Place { file: 0, lo: 30, hi: 40 }),
                 pins: vec![k_unsel],
+                reasons: vec![Reason::Crossing],
             },
         ]),
     );
@@ -483,6 +524,7 @@ fn reduce_drops_unselected_subject_refusals_and_their_pin_entries() {
         vec![PinEntry {
             site: PinSite::Range(Place { file: 0, lo: 10, hi: 20 }),
             pins: vec![k_sel],
+            reasons: vec![Reason::MacroBody],
         }]
     );
     assert!(res2.edits.pins_of(PinSite::Range(Place { file: 0, lo: 30, hi: 40 })).is_none());

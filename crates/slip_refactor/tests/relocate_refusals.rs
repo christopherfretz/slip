@@ -1,0 +1,940 @@
+//! WP-193 fix round 2: the refusals of the block plan and their pin sets
+//! (`docs/wp/WP-193.md` "Fix round 2", `docs/design/09-namespace-migration.md`
+//! §4 S5, §5.3, §11.3).
+//!
+//! The class under test: a refusal or a user's `stay` that the block plan
+//! drops, or that its pin set makes uncurable, so the run either stops
+//! needlessly or moves what it was told to keep. Every case runs the
+//! `--on-refusal pin` loop (each round's pins join the policy as stays) to its
+//! end and, where the run edits, compiles the final image with
+//! `clang++-19 -std=c++20` under every observer's flags.
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use common::migrate_driver::{CaseResult, run_inline_case};
+use slip_kiln::ParseOptions;
+use slip_kiln::kiln::source::FileId;
+use slip_kiln::sites::Sites;
+use slip_kiln::tree::Tree;
+use slip_model::edits::{PinSite, Place, Reason};
+use slip_model::hash::content_digest;
+use slip_model::migrate::{BlockRefusal, BlockRefusalKind, FileBasisPart, MigrateRule, Policy};
+use slip_model::transform::Ownership;
+use slip_model::{Digest, Phase};
+use slip_reduce::Shards;
+use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold};
+use slip_refactor::relocate::{BlobSink, extract_facts, plan_unit, publish_facts};
+
+fn rule() -> MigrateRule {
+    MigrateRule::parse("legacy", "acme").unwrap()
+}
+
+fn multi() -> MigrateRule {
+    MigrateRule::parse("legacy", "acme::v2").unwrap()
+}
+
+type Obs<'a> = Option<&'a [(&'a str, &'a [&'a str])]>;
+
+/// How a pin loop ended.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    /// No refusal: the last round's edit set is accepted.
+    Converged,
+    /// A refusal with `pin none`.
+    PinNone,
+    /// A refusal whose pins are all stays already.
+    Stuck,
+    /// The map failed (a named cause such as `unplanned_refusal`).
+    PlanError(String),
+    /// The fold refused the run (a named cause such as `to_not_namespace`).
+    FoldError(String),
+}
+
+struct Loop {
+    end: End,
+    rounds: usize,
+    policy: String,
+    /// Each round's rendered refusals.
+    refusals: Vec<BTreeSet<String>>,
+    last: Option<CaseResult>,
+}
+
+/// The names a round's rendered refusals pin, and whether one is `pin none`.
+fn pins_of(lines: &BTreeSet<String>) -> (bool, Vec<String>) {
+    let mut none = false;
+    let mut names = Vec::new();
+    for l in lines {
+        let Some(idx) = l.find(" pin ") else { continue };
+        let tail = &l[idx + 5..];
+        if tail == "none" {
+            none = true;
+            continue;
+        }
+        names.extend(tail.split(", ").map(str::to_owned));
+    }
+    (none, names)
+}
+
+/// Runs the case to the end of the `--on-refusal pin` loop.
+fn pin_loop(
+    name: &str,
+    r: &MigrateRule,
+    base_policy: &str,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+) -> Loop {
+    let mut policy = base_policy.to_owned();
+    let mut stays: BTreeSet<String> = BTreeSet::new();
+    let mut refusals = Vec::new();
+    for round in 1..=6 {
+        let tag = format!("{name}-r{round}");
+        let res = match run_inline_case(&tag, r.clone(), &policy, files, &[], "verified", &[], obs)
+        {
+            Ok(res) => res,
+            Err(e) => {
+                return Loop {
+                    end: End::PlanError(e),
+                    rounds: round,
+                    policy,
+                    refusals,
+                    last: None,
+                };
+            }
+        };
+        if let Some(e) = &res.fold_error {
+            let end = End::FoldError(e.clone());
+            return Loop { end, rounds: round, policy, refusals, last: Some(res) };
+        }
+        refusals.push(res.rendered_refusals.clone());
+        let (none, names) = pins_of(&res.rendered_refusals);
+        let new: BTreeSet<String> = names.into_iter().filter(|n| !stays.contains(n)).collect();
+        let end = if res.rendered_refusals.is_empty() {
+            Some(End::Converged)
+        } else if none {
+            Some(End::PinNone)
+        } else if new.is_empty() {
+            Some(End::Stuck)
+        } else {
+            None
+        };
+        if let Some(end) = end {
+            return Loop { end, rounds: round, policy, refusals, last: Some(res) };
+        }
+        for n in new {
+            policy.push_str("stay ");
+            policy.push_str(&n);
+            policy.push('\n');
+            stays.insert(n);
+        }
+    }
+    panic!("{name}: the pin loop did not end in 6 rounds: {refusals:?}");
+}
+
+/// Compiles every observer's translation unit of `post` with its flags under
+/// `clang++-19 -std=c++20`, making an inline namespace reopened as non-inline
+/// an error (it changes lookup). `Err` names the first that fails.
+fn compile(tag: &str, post: &BTreeMap<String, Vec<u8>>, obs: Obs<'_>) -> Result<(), String> {
+    let pairs: Vec<(&str, &[u8])> = post.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
+    let tree = Tree::new(&common::work_root(), &format!("{tag}-cxx"), &pairs).unwrap();
+    let root = tree.root();
+    let tus: Vec<(String, Vec<String>)> = match obs {
+        Some(o) => o
+            .iter()
+            .map(|(t, f)| ((*t).to_owned(), f.iter().map(|s| (*s).to_owned()).collect()))
+            .collect(),
+        None => post
+            .keys()
+            .filter(|k| {
+                std::path::Path::new(k.as_str()).extension().is_some_and(|e| e == "cpp")
+                    && !k.starts_with("dep/")
+            })
+            .map(|k| (k.clone(), Vec::new()))
+            .collect(),
+    };
+    for (tu, flags) in tus {
+        let out = std::process::Command::new("clang++-19")
+            .args(["-std=c++20", "-fsyntax-only", "-Werror=inline-namespace-reopened-noninline"])
+            .arg(format!("-I{}", root.display()))
+            .args(&flags)
+            .arg(root.join(&tu))
+            .output()
+            .map_err(|e| format!("{tag}: clang++-19: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "{tag}: clang++-19 rejected {tu} {flags:?}:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Asserts the loop converged and its final image compiles.
+fn assert_converged(name: &str, lp: &Loop, obs: Obs<'_>) {
+    assert_eq!(
+        lp.end,
+        End::Converged,
+        "{name}: {:?} after {} round(s): {:?}",
+        lp.end,
+        lp.rounds,
+        lp.refusals
+    );
+    let last = lp.last.as_ref().unwrap();
+    compile(name, &last.actual_post, obs).unwrap();
+}
+
+fn post(lp: &Loop, file: &str) -> String {
+    String::from_utf8(lp.last.as_ref().unwrap().actual_post[file].clone()).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// WB3: `nested_opening` pins the block's movers, or keeps when none are local.
+
+#[test]
+fn wb3_nested_opening_one_site_converges_in_every_observer_order() {
+    // One opening, attributed only under `-DX`: `namespace [[deprecated]] acme::v2` is
+    // ill-formed, so `-DX` refuses `nested_opening`; `-DY1` and `-DY2` see other
+    // movers. With `pin none` the `-DX` refusal absorbed the other observers' pins and
+    // the run stopped; it must now converge, in every order of the observers.
+    let a = concat!(
+        "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
+        "#define OPEN(N) namespace ATTR N {\n",
+        "OPEN(legacy)\n",
+        "#ifdef Y1\ninline int m() { return 1; }\n#endif\n",
+        "#ifdef Y2\ninline int n() { return 2; }\n#endif\n",
+        "inline int k() { return 3; }\n",
+        "}\n",
+    );
+    let orders: [&[(&str, &[&str])]; 3] = [
+        &[("a.cpp", &["-DX"]), ("a.cpp", &["-DY1"]), ("a.cpp", &["-DY2"])],
+        &[("a.cpp", &["-DY1"]), ("a.cpp", &["-DX"]), ("a.cpp", &["-DY2"])],
+        &[("a.cpp", &["-DY1"]), ("a.cpp", &["-DY2"]), ("a.cpp", &["-DX"])],
+    ];
+    let mut finals = BTreeSet::new();
+    for (i, o) in orders.iter().enumerate() {
+        let name = format!("wb3-one-site-order{i}");
+        let lp = pin_loop(&name, &multi(), "", &[("a.cpp", a)], Some(o));
+        assert_converged(&name, &lp, Some(o));
+        finals.insert((lp.rounds, lp.policy.clone(), post(&lp, "a.cpp")));
+    }
+    assert_eq!(finals.len(), 1, "the observer order changed the outcome: {finals:?}");
+}
+
+#[test]
+fn wb3_nested_opening_without_local_movers_keeps() {
+    // An inline root whose only member stays: no mover is local, so the opening
+    // votes `keep` (W4) instead of refusing; nothing is edited.
+    let a = "inline namespace legacy {\ninline int s() { return 0; }\n}\n";
+    let lp = pin_loop("wb3-keep", &multi(), "stay legacy::s()\n", &[("a.cpp", a)], None);
+    assert_converged("wb3-keep", &lp, None);
+    assert_eq!(lp.rounds, 1);
+    assert_eq!(post(&lp, "a.cpp"), a);
+}
+
+// ---------------------------------------------------------------------------
+// WB1: `inline_mismatch` at the root, both directions.
+
+#[test]
+fn wb1_inline_mismatch_reverse_destination_inline_in_read_only_dependency() {
+    // `inline namespace acme` in a dependency; renaming the non-inline root would
+    // reopen it as non-inline (a lookup change, `-Winline-namespace-reopened-noninline`).
+    let dep = "#pragma once\ninline namespace acme {\nint x;\n}\n";
+    let a = "#include \"dep/acme.h\"\nnamespace legacy {\ninline int f() { return 1; }\n}\n";
+    let files = [("dep/acme.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("wb1-reverse-dep", &rule(), "", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+    );
+    assert_converged("wb1-reverse-dep", &lp, None);
+    assert_eq!(lp.rounds, 2);
+    assert_eq!(post(&lp, "a.cpp"), a);
+}
+
+#[test]
+fn wb1_inline_mismatch_forward_destination_non_inline_in_read_only_dependency() {
+    // `namespace acme` in a dependency; renaming the inline root would reopen it as
+    // inline: "non-inline namespace cannot be reopened as inline".
+    let dep = "#pragma once\nnamespace acme {\nint x;\n}\n";
+    let a = "#include \"dep/acme.h\"\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let files = [("dep/acme.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("wb1-forward-dep", &rule(), "", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+    );
+    assert_converged("wb1-forward-dep", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a);
+}
+
+#[test]
+fn wb1_inline_mismatch_forward_in_the_same_file_and_only_in_one_observer() {
+    // The destination is declared in the owned file itself, and in a second case
+    // only under `-DD`: one observer seeing it refuses for all.
+    let a =
+        "namespace acme {\nint x;\n}\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = pin_loop("wb1-forward-same-file", &rule(), "", &[("a.cpp", a)], None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:4:1 pin legacy::f()".to_owned()])
+    );
+    assert_converged("wb1-forward-same-file", &lp, None);
+
+    let dep = "#pragma once\nnamespace acme {\nint x;\n}\n";
+    let a = concat!(
+        "#ifdef D\n#include \"dep/acme.h\"\n#endif\n",
+        "inline namespace legacy {\ninline int f() { return 1; }\n}\n",
+    );
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &[]), ("a.cpp", &["-DD"])];
+    let lp = pin_loop(
+        "wb1-forward-one-config",
+        &rule(),
+        "",
+        &[("dep/acme.h", dep), ("a.cpp", a)],
+        Some(obs),
+    );
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:4:1 pin legacy::f()".to_owned()])
+    );
+    assert_converged("wb1-forward-one-config", &lp, Some(obs));
+}
+
+#[test]
+fn wb1_matching_inline_ness_renames() {
+    // Same inline-ness both ways: the rename is sound and goes ahead.
+    let dep = "#pragma once\ninline namespace acme {\nint x;\n}\n";
+    let a = "#include \"dep/acme.h\"\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = pin_loop("wb1-both-inline", &rule(), "", &[("dep/acme.h", dep), ("a.cpp", a)], None);
+    assert_converged("wb1-both-inline", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a.replace("legacy", "acme"));
+
+    let dep = "#pragma once\nnamespace acme {\nint x;\n}\n";
+    let a = "#include \"dep/acme.h\"\nnamespace legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = pin_loop("wb1-both-plain", &rule(), "", &[("dep/acme.h", dep), ("a.cpp", a)], None);
+    assert_converged("wb1-both-plain", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a.replace("legacy", "acme"));
+}
+
+#[test]
+fn wb1_inline_prefix_of_a_multi_component_destination() {
+    // `--to acme::v2` writes `namespace acme::v2 {`, which reopens `acme` as
+    // non-inline: an inline `acme` in a dependency refuses.
+    let dep = "#pragma once\ninline namespace acme {\nint x;\n}\n";
+    let a = "#include \"dep/acme.h\"\nnamespace legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = pin_loop("wb1-prefix", &multi(), "", &[("dep/acme.h", dep), ("a.cpp", a)], None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+    );
+    assert_converged("wb1-prefix", &lp, None);
+}
+
+// ---------------------------------------------------------------------------
+// WB2: `--to` names something other than a namespace.
+
+fn assert_to_not_namespace(name: &str, r: &MigrateRule, files: &[(&str, &str)], what: &str) {
+    let lp = pin_loop(name, r, "", files, None);
+    let End::FoldError(e) = &lp.end else {
+        panic!("{name}: expected to_not_namespace, got {:?}: {:?}", lp.end, lp.refusals);
+    };
+    assert!(e.contains("to_not_namespace") && e.contains(what), "{name}: {e}");
+    assert_eq!(lp.rounds, 1, "{name}: refused at the rule, before any edit");
+}
+
+#[test]
+fn wb2_to_names_a_non_namespace() {
+    let legacy = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let cases: &[(&str, &str, &str)] = &[
+        ("class", "struct acme {};\n", "`acme` is a class"),
+        ("typedef", "typedef int acme;\n", "`acme` is a typedef"),
+        ("alias", "using acme = int;\n", "`acme` is an alias declaration"),
+        ("variable", "int acme;\n", "`acme` is a variable"),
+        ("function", "void acme();\n", "`acme` is a function"),
+        ("namespace-alias", "namespace other {}\nnamespace acme = other;\n", "namespace alias"),
+        ("enum", "enum acme { e0 };\n", "`acme` is an enumeration"),
+        ("scoped-enum", "enum class acme { e0 };\n", "enumeration"),
+        ("enumerator", "enum E { acme };\n", "enumerator"),
+        ("concept", "template <class T> concept acme = true;\n", "concept"),
+        ("class-template", "template <class T> struct acme {};\n", "class"),
+        ("through-inline", "inline namespace v1 {\nnamespace acme {}\n}\n", "inline or unnamed"),
+        ("through-unnamed", "namespace {\nnamespace acme {}\n}\n", "inline or unnamed"),
+    ];
+    for (tag, decl, what) in cases {
+        let a = format!("{decl}{legacy}");
+        assert_to_not_namespace(&format!("wb2-{tag}"), &rule(), &[("a.cpp", &a)], what);
+    }
+    // A prefix that is a namespace and a last component that is not.
+    let a = format!("namespace acme {{\nstruct v2 {{}};\n}}\n{legacy}");
+    assert_to_not_namespace("wb2-component", &multi(), &[("a.cpp", &a)], "`acme::v2` is a class");
+    // A prefix that is not a namespace.
+    let a = format!("struct acme {{}};\n{legacy}");
+    assert_to_not_namespace("wb2-prefix", &multi(), &[("a.cpp", &a)], "`acme` is a class");
+    // In a read-only dependency.
+    let dep = "#pragma once\nstruct acme {};\n";
+    let a = format!("#include \"dep/acme.h\"\n{legacy}");
+    assert_to_not_namespace("wb2-dep", &rule(), &[("dep/acme.h", dep), ("a.cpp", &a)], "class");
+}
+
+#[test]
+fn wb2_names_that_are_not_members_of_the_destination_s_parent_do_not_refuse() {
+    // A class member, a block-scope variable, a member of another namespace and a
+    // scoped enumerator named `acme` name nothing at global scope: the run renames.
+    let legacy = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let decls = [
+        "struct S { int acme; };\n",
+        "inline int g() { int acme = 0; return acme; }\n",
+        "namespace other { int acme; }\n",
+        "enum class E { acme };\n",
+        "namespace acme {}\n",
+    ];
+    for (i, decl) in decls.iter().enumerate() {
+        let a = format!("{decl}{legacy}");
+        let name = format!("wb2-not-a-member-{i}");
+        let lp = pin_loop(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_converged(&name, &lp, None);
+        assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SF-B1: the three views of one header.
+
+#[test]
+fn sf_b1_three_views_of_one_header_converge_in_two_rounds() {
+    // `x.h` read at global scope (a.cpp), inside `namespace other` (b.cpp) and inside
+    // `namespace legacy` (c.cpp, as `legacy::legacy`). Round 1 refuses
+    // `include_split` pinning both views' `f`; round 2 converges with nothing moved.
+    let x = "#pragma once\nnamespace legacy {\ninline int f() { return 1; }\n}\n";
+    let a = "#include \"x.h\"\nint ua() { return legacy::f(); }\n";
+    let b = "namespace other {\n#include \"x.h\"\n}\nint ub() { return other::legacy::f(); }\n";
+    let c = "namespace legacy {\n#include \"x.h\"\n}\nint uc() { return legacy::legacy::f(); }\n";
+    let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b), ("c.cpp", c)];
+    let lp = pin_loop("sf-b1-three-views", &rule(), "", &files, None);
+    assert_converged("sf-b1-three-views", &lp, None);
+    assert_eq!(lp.rounds, 2, "{:?}", lp.refusals);
+    let (none, pins) = pins_of(&lp.refusals[0]);
+    assert!(!none);
+    assert!(pins.contains(&"legacy::f()".to_owned()), "{pins:?}");
+    assert!(pins.contains(&"legacy::legacy::f()".to_owned()), "{pins:?}");
+    assert_eq!(post(&lp, "x.h"), x);
+}
+
+// ---------------------------------------------------------------------------
+// SF-B2: basis refusals this package does not plan fail the run closed.
+
+fn assert_unplanned(name: &str, lp: &Loop, site: &str, kind: &str) {
+    let End::PlanError(e) = &lp.end else {
+        panic!("{name}: expected unplanned_refusal, got {:?}: {:?}", lp.end, lp.refusals);
+    };
+    assert!(e.contains("unplanned_refusal"), "{name}: {e}");
+    assert!(e.contains(site), "{name}: {e}");
+    assert!(e.contains(&format!("refuse({kind})")), "{name}: {e}");
+}
+
+#[test]
+fn sf_b2_member_level_include_split_fails_closed() {
+    // A member-level `#include` inside the root: the fold refuses `include_split` at
+    // the include; renaming the root would move `s`, which the user asked to keep.
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\n#include \"inc.h\"\ninline int k() { return 2; }\n}\n";
+    let lp = pin_loop(
+        "sf-b2-member",
+        &rule(),
+        "stay legacy::s()\n",
+        &[("inc.h", inc), ("a.cpp", a)],
+        None,
+    );
+    assert_unplanned("sf-b2-member", &lp, "a.cpp:2:1", "include_split");
+}
+
+#[test]
+fn sf_b2_nested_opening_read_under_two_views_fails_closed() {
+    // `sub.h`'s opening is `legacy::sub` in a.cpp and `legacy::w::sub` in b.cpp; both
+    // roots are renamed, so `s`, asked to stay, would move with them.
+    let sub = "namespace sub {\ninline int f() { return 1; }\ninline int s() { return 2; }\n}\n";
+    let a = "namespace legacy {\n#include \"sub.h\"\n}\nint ua() { return legacy::sub::f(); }\n";
+    let b = "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\nint ub() { return legacy::w::sub::f(); }\n";
+    let files = [("sub.h", sub), ("a.cpp", a), ("b.cpp", b)];
+    let lp = pin_loop("sf-b2-nested", &rule(), "stay legacy::sub::s()\n", &files, None);
+    // What fails closed is the member-level `#include` of the two-view header inside
+    // a.cpp's renamed root; the nested opening's own refusal is planned at its anchor.
+    assert_unplanned("sf-b2-nested", &lp, "a.cpp:2:1", "include_split");
+}
+
+#[test]
+fn sf_b2_refusals_inside_a_root_that_is_not_renamed_wait() {
+    // A header root refused at its opening (`include_split`, two views) holds a nested
+    // opening refused too: nothing moves this round, so the nested refusal waits and
+    // the loop converges.
+    let x = "namespace legacy {\nnamespace sub {\ninline int f() { return 1; }\n}\n}\n";
+    let a = "#include \"x.h\"\nint ua() { return 0; }\n";
+    let b =
+        "namespace other {\n#include \"x.h\"\n}\nint ub() { return other::legacy::sub::f(); }\n";
+    let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b)];
+    let lp = pin_loop("sf-b2-waits", &rule(), "", &files, None);
+    assert_converged("sf-b2-waits", &lp, None);
+    assert_eq!(post(&lp, "x.h"), x);
+}
+
+// ---------------------------------------------------------------------------
+// SF-B3: a block refusal with an empty pin set is an error, never a skip.
+
+struct TestStore(BTreeMap<Digest, Vec<u8>>);
+
+impl BlobSink for TestStore {
+    fn has_blob(&self, id: &Digest) -> Result<bool, String> {
+        Ok(self.0.contains_key(id))
+    }
+    fn put_blob(&mut self, id: &Digest, bytes: &[u8]) -> Result<(), String> {
+        self.0.insert(*id, bytes.to_vec());
+        Ok(())
+    }
+}
+
+impl BlobStore for TestStore {
+    fn get(&self, id: &Digest) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.get(id).cloned())
+    }
+}
+
+struct TestFiles(BTreeMap<Vec<u8>, Vec<u8>>);
+
+impl FileSource for TestFiles {
+    fn read_file(&self, path: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.0.get(path).cloned())
+    }
+}
+
+struct TestShards(Vec<(Digest, Vec<u8>)>);
+
+impl Shards for TestShards {
+    fn open(&self, i: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.0[i].1.clone()))
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn observer(&self, i: usize) -> Digest {
+        self.0[i].0
+    }
+}
+
+/// Folds `src` as `a.cpp` under `rule()`, lets `patch` change `a.cpp`'s basis
+/// part, and plans the unit under the patched basis.
+fn plan_patched(
+    tag: &str,
+    src: &str,
+    patch: impl FnOnce(&mut FileBasisPart),
+) -> Result<(), String> {
+    let tree = Tree::new(&common::work_root(), tag, &[("a.cpp", src.as_bytes())]).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let abs_a = format!("{root_str}/a.cpp").into_bytes();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
+    let parse = |phase_round: u64| {
+        let mut opts = ParseOptions::default();
+        opts.pp_record = true;
+        opts.written = true;
+        (opts, phase_round)
+    };
+
+    let (obs_c, own_c) = (obs.clone(), ownership.clone());
+    let (mut map_shard, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let (opts, round) = parse(0);
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, round, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &rule(), &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    let facts = facts.unwrap().unwrap();
+    let mut store = TestStore(BTreeMap::new());
+    map_shard.facts = Some(publish_facts(&facts, &mut store).unwrap());
+    let shards = TestShards(vec![(obs.id, map_shard.to_bytes())]);
+    let files = TestFiles(BTreeMap::from([(abs_a.clone(), src.as_bytes().to_vec())]));
+    let mut opts = FoldOptions::new(rule());
+    opts.policy = Policy::parse("").unwrap();
+    let out = fold(&shards, &store, &files, &mut opts).unwrap();
+
+    let mut basis = out.basis.clone();
+    let mut parts = out.parts_bytes.clone();
+    let slot = basis.files.iter_mut().find(|r| r.file == abs_a).expect("a.cpp has a basis part");
+    let mut part = FileBasisPart::from_bytes(&parts[&slot.part]).unwrap();
+    patch(&mut part);
+    let bytes = part.to_bytes();
+    slot.part = content_digest(&bytes);
+    parts.insert(slot.part, bytes);
+
+    let req_id = content_digest(tag.as_bytes());
+    let (_, plan) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let (opts, round) = parse(1);
+            slip_kiln::parse_observer_with(&obs, Phase::Map, round, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let sites = Sites::new(unit, &ownership);
+                let fref = |f: FileId| sites.file_ref(f);
+                plan_unit(unit, &rule(), &ownership, req_id, &basis, &parts, &fref, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    plan.unwrap().map(|_| ())
+}
+
+#[test]
+fn sf_b3_block_refusals_with_only_empty_pin_sets_are_an_error() {
+    let src = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    // Unpatched, the block renames.
+    plan_patched("sf-b3-baseline", src, |_| {}).unwrap();
+    // A block-level refusal with an empty pin set: the plan must not skip it (and
+    // so rename the opening), it must fail.
+    let err = plan_patched("sf-b3-empty-pins", src, |part| {
+        let b = &mut part.blocks[0];
+        b.refusals = vec![BlockRefusal {
+            lo: b.open_offset,
+            hi: b.close_offset,
+            kind: BlockRefusalKind::IncludeSplit,
+            pins: Vec::new(),
+        }];
+    })
+    .unwrap_err();
+    assert!(err.contains("empty pin set") && err.contains("a.cpp:1:1"), "{err}");
+}
+
+#[test]
+fn sf_b2_member_refusal_in_a_renamed_root_is_an_error_at_the_map() {
+    // The basis holds a member-level refusal inside a root that is renamed.
+    let src = "namespace legacy {\ninline int f() { return 1; }\ninline int g() { return 2; }\n}\n";
+    let err = plan_patched("sf-b2-member-patched", src, |part| {
+        let b = &mut part.blocks[0];
+        let lo = b.body_lo + 1;
+        b.refusals = vec![BlockRefusal {
+            lo,
+            hi: lo + 1,
+            kind: BlockRefusalKind::MacroBody,
+            pins: Vec::new(),
+        }];
+    })
+    .unwrap_err();
+    assert!(err.contains("unplanned_refusal") && err.contains("refuse(macro_body)"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// N-B1 and N-B2: what a pin and a refusal render.
+
+#[test]
+fn n_b1_an_inline_root_s_pins_name_what_stay_names() {
+    // `inline namespace legacy { f }` displays `f()`; the pin renders `legacy::f()`,
+    // which `stay` accepts. A nested namespace under the inline root renders as the
+    // policy index has it.
+    let a = concat!(
+        "inline namespace legacy {\n",
+        "inline int f() { return 1; }\n",
+        "namespace sub {\ninline int g() { return 2; }\n}\n",
+        "}\n",
+    );
+    let lp = pin_loop("n-b1", &multi(), "", &[("a.cpp", a)], None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin legacy::f(), sub::g()".to_owned()])
+    );
+    assert_converged("n-b1", &lp, None);
+    assert_eq!(lp.rounds, 2);
+}
+
+#[test]
+fn n_b2_two_refusals_at_one_site_render_both_reasons() {
+    // One observer refuses the header root's opening for `include_split` (two views)
+    // and `nested_opening` (inline root, multi-component `--to`).
+    let x = "#pragma once\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let a = "#include \"x.h\"\n";
+    let b = "namespace other {\n#include \"x.h\"\n}\n";
+    let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b)];
+    let lp = pin_loop("n-b2-one-observer", &multi(), "", &files, None);
+    let first = &lp.refusals[0];
+    assert!(first.iter().any(|l| l.starts_with("refuse(include_split) x.h:2:1 ")), "{first:?}");
+    assert!(first.iter().any(|l| l.starts_with("refuse(nested_opening) x.h:2:1 ")), "{first:?}");
+    assert_converged("n-b2-one-observer", &lp, None);
+    let set = lp.last.as_ref().unwrap();
+    assert!(set.edit_set.as_ref().unwrap().pins.is_empty());
+
+    // Two observers: `-DX` refuses `nested_opening`, the other `crossing` (the name
+    // is a macro argument); both reasons reach the edit set's pin entry.
+    let a = concat!(
+        "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
+        "#define OPEN(N) INL namespace N {\n",
+        "OPEN(legacy)\n",
+        "inline int k() { return 3; }\n",
+        "}\n",
+    );
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
+    let lp = pin_loop("n-b2-two-observers", &multi(), "", &[("a.cpp", a)], Some(obs));
+    let first = &lp.refusals[0];
+    let reasons: BTreeSet<&str> = first.iter().map(|l| &l[..l.find(' ').unwrap()]).collect();
+    assert!(reasons.len() >= 2, "{first:?}");
+    assert_converged("n-b2-two-observers", &lp, Some(obs));
+}
+
+#[test]
+fn n_b2_pin_entry_carries_every_reason() {
+    let x = "#pragma once\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let a = "#include \"x.h\"\n";
+    let b = "namespace other {\n#include \"x.h\"\n}\n";
+    let res = run_inline_case(
+        "n-b2-entry",
+        multi(),
+        "",
+        &[("x.h", x), ("a.cpp", a), ("b.cpp", b)],
+        &[],
+        "refused",
+        &[],
+        None,
+    )
+    .unwrap();
+    let set = res.edit_set.as_ref().unwrap();
+    let r = set
+        .refusals
+        .iter()
+        .find(|r| r.reason == Reason::IncludeSplit)
+        .expect("refusal at the opening");
+    let reasons = set
+        .pin_reasons_of(PinSite::Range(Place { file: r.file.unwrap(), lo: r.lo, hi: r.hi }))
+        .unwrap();
+    assert_eq!(reasons, [Reason::IncludeSplit, Reason::NestedOpening]);
+    // The refusal itself carries the least of them.
+    assert_eq!(r.reason, Reason::IncludeSplit);
+}
+
+// ---------------------------------------------------------------------------
+// Variant probes of the class (FR2): every case runs the loop to its end and
+// compiles the final image (the post-image when the run converged, otherwise
+// the pre-image, since a refused run applies nothing).
+
+/// Runs the loop and compiles its final image; returns the end, the rounds and
+/// the final policy for the assertions.
+fn probe(name: &str, r: &MigrateRule, policy: &str, files: &[(&str, &str)], obs: Obs<'_>) -> Loop {
+    let lp = pin_loop(name, r, policy, files, obs);
+    let image: BTreeMap<String, Vec<u8>> = match (&lp.end, &lp.last) {
+        (End::Converged, Some(last)) => last.actual_post.clone(),
+        _ => files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect(),
+    };
+    let compiled = compile(name, &image, obs);
+    let posts: Vec<String> = match &lp.last {
+        Some(last) if lp.end == End::Converged => last
+            .actual_post
+            .iter()
+            .filter(|(k, _)| !k.starts_with("dep/"))
+            .map(|(k, v)| format!("{k}:\n{}", String::from_utf8_lossy(v)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    eprintln!(
+        "PROBE {name}: end={:?} rounds={} policy={:?} refusals={:?} clang={:?}\n{}",
+        lp.end,
+        lp.rounds,
+        lp.policy,
+        lp.refusals,
+        compiled,
+        posts.join("")
+    );
+    compiled.unwrap();
+    lp
+}
+
+/// The note on every probe whose block is mixed: WP-193 writes the rename half
+/// of M3 only, so the stayer is inside the renamed block until WP-194's wraps
+/// (`docs/wp/WP-193.md` M3; `move-mixed-block-header-renamed`).
+const MIXED: &str = "mixed block: rename half only, the stayer's wrap is WP-194's";
+
+fn assert_fold_refused(name: &str, lp: &Loop, what: &str) {
+    assert!(
+        matches!(&lp.end, End::FoldError(e) if e.contains("to_not_namespace") && e.contains(what)),
+        "{name}: {:?}",
+        lp.end
+    );
+    assert_eq!(lp.rounds, 1, "{name}");
+}
+
+fn assert_renamed_mixed(name: &str, lp: &Loop, file: &str, renamed: &str) {
+    assert_eq!(lp.end, End::Converged, "{name}: {MIXED}: {:?}", lp.refusals);
+    assert_eq!(lp.rounds, 1, "{name}");
+    assert!(post(lp, file).contains(renamed), "{name}: {MIXED}: {}", post(lp, file));
+}
+
+#[test]
+fn probe_stay_on_a_member_of_an_included_header_s_own_opening() {
+    // The header's own opening is mixed; a.cpp's is all movers. (A member-level
+    // `#include` instead fails closed: `sf_b2_member_level_include_split_fails_closed`.)
+    let inc = "#pragma once\nnamespace legacy {\ninline int s() { return 0; }\ninline int m() { return 1; }\n}\n";
+    let a = "#include \"inc.h\"\nnamespace legacy {\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-inc", &rule(), "stay legacy::s()\n", &[("inc.h", inc), ("a.cpp", a)], None);
+    assert_renamed_mixed("p-inc", &lp, "inc.h", "namespace acme {\ninline int s()");
+    assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int k()"));
+}
+
+#[test]
+fn probe_stay_on_a_member_of_a_nested_namespace() {
+    let a = "namespace legacy {\nnamespace sub {\ninline int s() { return 0; }\ninline int f() { return 1; }\n}\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-nested", &rule(), "stay legacy::sub::s()\n", &[("a.cpp", a)], None);
+    assert_renamed_mixed("p-nested", &lp, "a.cpp", "namespace acme {\nnamespace sub {");
+    // The nested namespace's only member stays: `sub` is all stayers, the root mixed.
+    let a = "namespace legacy {\nnamespace sub {\ninline int s() { return 0; }\n}\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-nested-only", &rule(), "stay legacy::sub::s()\n", &[("a.cpp", a)], None);
+    assert_renamed_mixed("p-nested-only", &lp, "a.cpp", "namespace acme {\nnamespace sub {");
+}
+
+#[test]
+fn probe_stay_on_a_macro_made_declaration() {
+    let a = "#define DECL(n, v) inline int n() { return v; }\nnamespace legacy {\nDECL(s, 0)\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-macro", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], None);
+    assert_renamed_mixed("p-macro", &lp, "a.cpp", "namespace acme {\nDECL(s, 0)");
+    // Every member stays: the block is kept.
+    let a = "#define DECL(n, v) inline int n() { return v; }\nnamespace legacy {\nDECL(s, 0)\n}\n";
+    let lp = probe("p-macro-all", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], None);
+    assert_converged("p-macro-all", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a);
+    // A macro-made opening (a read-only macro): `macro_body` pins the mover; once it
+    // stays, the block is all stayers and the run converges with nothing edited.
+    let dep = "#pragma once\n#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\n";
+    let a = "#include \"dep/ns.h\"\nDEP_BEGIN_NS\ninline int mover() { return 1; }\nDEP_END_NS\n";
+    let lp = probe("p-macro-opening", &rule(), "", &[("dep/ns.h", dep), ("a.cpp", a)], None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(macro_body) a.cpp:2:1 pin legacy::mover()".to_owned()])
+    );
+    assert_converged("p-macro-opening", &lp, None);
+    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
+}
+
+#[test]
+fn probe_stay_on_a_friend_and_on_an_enumerator() {
+    let a = "namespace legacy {\nstruct C { friend int g(C); };\ninline int g(C) { return 1; }\ninline int k() { return g(C{}); }\n}\n";
+    let lp = probe("p-friend", &rule(), "stay legacy::g(legacy::C)\n", &[("a.cpp", a)], None);
+    assert_renamed_mixed("p-friend", &lp, "a.cpp", "namespace acme {\nstruct C");
+    // An enumerator is not a unit; its enumeration is.
+    let a = "namespace legacy {\nenum E { e0, e1 };\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-enum", &rule(), "stay legacy::E\n", &[("a.cpp", a)], None);
+    assert_renamed_mixed("p-enum", &lp, "a.cpp", "namespace acme {\nenum E");
+}
+
+#[test]
+fn probe_observers_disagree_on_whether_a_member_exists() {
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
+    let a = "namespace legacy {\n#ifdef X\ninline int s() { return 0; }\n#endif\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-exists", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], Some(obs));
+    assert_renamed_mixed("p-exists", &lp, "a.cpp", "namespace acme {\n#ifdef X");
+    // The member only one observer sees is its block's only member: the other observer
+    // sees a skipped group, which makes the block mixed (`09` §5.2).
+    let a = "namespace legacy {\n#ifdef X\ninline int s() { return 0; }\n#endif\n}\nnamespace legacy {\ninline int k() { return 2; }\n}\n";
+    let lp = probe("p-exists-only", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], Some(obs));
+    assert_renamed_mixed("p-exists-only", &lp, "a.cpp", "namespace acme {\n#ifdef X");
+}
+
+#[test]
+fn probe_an_inline_root_with_a_nested_inline_namespace() {
+    let a =
+        "inline namespace legacy {\ninline namespace v1 {\ninline int f() { return 1; }\n}\n}\n";
+    let lp = probe("p-inline-inline", &rule(), "", &[("a.cpp", a)], None);
+    assert_converged("p-inline-inline", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a.replace("namespace legacy", "namespace acme"));
+    // A multi-component `--to` cannot be written on an inline opening: `nested_opening`
+    // pins the nested member, which then stays, and the block is kept.
+    let lp = probe("p-inline-inline-multi", &multi(), "", &[("a.cpp", a)], None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin legacy::v1::f()".to_owned()])
+    );
+    assert_converged("p-inline-inline-multi", &lp, None);
+    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
+    // The pin's name is the one `stay` takes.
+    let lp =
+        probe("p-inline-inline-stay", &rule(), "stay legacy::v1::f()\n", &[("a.cpp", a)], None);
+    assert_converged("p-inline-inline-stay", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a);
+}
+
+#[test]
+fn probe_to_names_an_enum_or_concept_under_a_namespace() {
+    let legacy = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let a = format!("namespace acme {{\nenum class v2 {{ x }};\n}}\n{legacy}");
+    let lp = probe("p-to-enum", &multi(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("p-to-enum", &lp, "`acme::v2` is an enumeration");
+    let a = format!("namespace acme {{\ntemplate <class T> concept v2 = true;\n}}\n{legacy}");
+    let lp = probe("p-to-concept", &multi(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("p-to-concept", &lp, "`acme::v2` is a concept");
+}
+
+#[test]
+fn probe_destination_declared_only_under_a_skipped_if() {
+    let legacy = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    // No observer takes the group: nothing sees the class, and the run renames (the
+    // configuration with `-DD` is not observed; that is coverage, `09` §5.2 / §13).
+    let a = format!("#ifdef D\nstruct acme {{}};\n#endif\n{legacy}");
+    let lp = probe("p-skipped-none", &rule(), "", &[("a.cpp", &a)], None);
+    assert_converged("p-skipped-none", &lp, None);
+    assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"));
+    // One observer of two takes it: that observer refuses for all.
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DD"]), ("a.cpp", &[])];
+    let lp = probe("p-skipped-one", &rule(), "", &[("a.cpp", &a)], Some(obs));
+    assert_fold_refused("p-skipped-one", &lp, "`acme` is a class");
+    // An inline destination under the group, one observer of two.
+    let a = format!("#ifdef D\ninline namespace acme {{}}\n#endif\n{legacy}");
+    let lp = probe("p-skipped-inline", &rule(), "", &[("a.cpp", &a)], Some(obs));
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:4:1 pin legacy::f()".to_owned()])
+    );
+    assert_converged("p-skipped-inline", &lp, Some(obs));
+    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.clone()));
+}
+
+#[test]
+fn sf_b2_nested_opening_s_own_refusal_is_planned_at_its_anchor() {
+    // `sub.h` is read only nested, as `legacy::sub` (a.cpp) and `legacy::w::sub` (b.cpp):
+    // its views disagree, so the fold refuses `include_split` at its opening. Neither TU
+    // reads it as a root; each plans the refusal at the nested opening's anchor with
+    // the basis pins, rather than drop it while renaming the roots around it.
+    let sub = "namespace sub {\ninline int f() { return 1; }\n}\n";
+    let a = "namespace legacy {\n#include \"sub.h\"\n}\n";
+    let b = "namespace legacy {\nnamespace w {\n#include \"sub.h\"\n}\n}\n";
+    let files = [("sub.h", sub), ("a.cpp", a), ("b.cpp", b)];
+    let lp = probe("sf-b2-nested-own", &rule(), "", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from([
+            "refuse(include_split) sub.h:1:1 pin legacy::sub::f(), legacy::w::sub::f()".to_owned()
+        ])
+    );
+    // Once they stay, both roots are all stayers and nothing is edited.
+    assert_converged("sf-b2-nested-own", &lp, None);
+    assert_eq!(
+        (lp.rounds, post(&lp, "a.cpp"), post(&lp, "b.cpp")),
+        (2, a.to_owned(), b.to_owned())
+    );
+}
+
+#[test]
+fn sf_b2_member_level_refusal_inside_a_nested_opening_fails_closed() {
+    // The member-level `#include` is inside `legacy::sub`, a nested opening of the
+    // renamed root: its `include_split` is WP-194's, and the run fails closed.
+    let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
+    let a = "namespace legacy {\nnamespace sub {\n#include \"inc.h\"\n}\ninline int k() { return 2; }\n}\n";
+    let files = [("inc.h", inc), ("a.cpp", a)];
+    let lp = probe("sf-b2-nested-member", &rule(), "stay legacy::sub::s()\n", &files, None);
+    assert_unplanned("sf-b2-nested-member", &lp, "a.cpp:3:1", "include_split");
+}

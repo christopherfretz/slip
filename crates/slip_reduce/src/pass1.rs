@@ -17,8 +17,8 @@ use crate::Shards;
 use crate::groups::Ties;
 use crate::meter::{Held, Meter};
 use crate::records::{
-    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, RefusalK, Sample, Site, Val,
-    identity, insert_identity, insert_variant, variant,
+    ClaimVal, Entry, FailVal, IEntry, ISite, KPiece, Key, NOTES_MAX, PinVal, RefusalK, Sample,
+    Site, Val, identity, insert_identity, insert_variant, variant,
 };
 use crate::runs::BasisEntry;
 use crate::subjects::SubjectJoin;
@@ -249,9 +249,12 @@ fn put(records: &mut BTreeMap<Key, Val>, key: Key, val: Val) -> Result<(), Strin
 }
 
 /// Looks up a pin set in a shard's sorted section 46 (`pins`).
-fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<Vec<Digest>> {
+fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<PinVal> {
     let entries = pins?;
-    entries.binary_search_by_key(&site, |e| e.site).ok().map(|i| entries[i].pins.clone())
+    entries
+        .binary_search_by_key(&site, |e| e.site)
+        .ok()
+        .map(|i| (entries[i].pins.clone(), entries[i].reasons.clone()))
 }
 
 /// Folds an `ok` shard, checked by [`read`], into a run.

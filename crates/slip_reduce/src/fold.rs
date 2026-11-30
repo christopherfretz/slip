@@ -14,16 +14,17 @@ use slip_model::Digest;
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot, BlockDecision, BlockDisposition,
-    BlockRefusal, BlockRefusalKind, Consulted, DefinedFact, ExistingEntry, ExistingFact,
-    FACT_KIND_DEFINED, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_OWNERSHIP,
-    FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow, FileBasisPart,
-    LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart, StayEntry, StayReason,
-    StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    BASIS_EXT_DESTINATION, BarrierKind, BasisFilePartRef, BasisPartLoader, BasisRoot,
+    BlockDecision, BlockDisposition, BlockRefusal, BlockRefusalKind, Consulted, DefinedFact,
+    DestinationExtension, DestinationFact, DestinationKind, DestinationPrefix, ExistingEntry,
+    ExistingFact, FACT_KIND_DEFINED, FACT_KIND_DESTINATION, FACT_KIND_EXISTING, FACT_KIND_MEMBERS,
+    FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY, FactBlob, FactRow,
+    FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact, MigrateRule,
+    OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind, PrimariesFact, ResidentsPart,
+    StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature, parse_namespace_path, policy_name,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -240,6 +241,13 @@ pub enum FoldError {
     /// (`friend_first_declaration`, `spec/migrate.md` §4.3). Unreachable by S7's iff; the
     /// fail-closed guard of a fold that would not hold it.
     FriendFirstDeclaration { dependent: Digest, primary: Digest },
+    /// WP-193 FR2 (`09` §4 S5): the destination path `--to`, or one of its prefixes,
+    /// names something other than a namespace in some observer (`struct acme {}`, a
+    /// typedef, a variable, a function, a namespace alias, a namespace reached through
+    /// an inline namespace): no opening of it can be written. Refused at the rule,
+    /// before any edit (`to_not_namespace`). The least such declaration by
+    /// `(prefix, file, offset, what)` is named.
+    ToNotNamespace { prefix: String, what: String, file: Vec<u8>, offset: u64 },
 }
 
 impl fmt::Display for FoldError {
@@ -300,6 +308,14 @@ impl fmt::Display for FoldError {
             },
             FoldError::FileRead { file, detail } => {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
+            }
+            FoldError::ToNotNamespace { prefix, what, file, offset } => {
+                let article = if what.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                write!(
+                    f,
+                    "fold: to_not_namespace: `{prefix}` is {article} {what} at {}@{offset}, not a namespace: no opening of the destination can be written",
+                    String::from_utf8_lossy(file)
+                )
             }
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
@@ -605,6 +621,10 @@ fn fold_from_summary(
     let mut residents: BTreeMap<Digest, ExistingEntry> = BTreeMap::new();
     let mut local_residents: BTreeMap<(Digest, Vec<u8>), ExistingEntry> = BTreeMap::new();
     let mut touched_files: BTreeSet<Vec<u8>> = BTreeSet::new();
+    // WP-193 FR2: the destination's namespaces (depth -> (inline, non-inline)) and the
+    // least declaration at a prefix of `--to` that is not a namespace.
+    let mut dest_prefixes: BTreeMap<u64, (bool, bool)> = BTreeMap::new();
+    let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -807,6 +827,40 @@ fn fold_from_summary(
                             .or_insert(ent);
                     }
                 }
+                FACT_KIND_DESTINATION => {
+                    let fact = DestinationFact::from_bytes(&row.payload).map_err(|e| {
+                        FoldError::BadBlob {
+                            blob: blob_id,
+                            detail: format!("destination row: {e}"),
+                        }
+                    })?;
+                    let to_len = options.rule.to.len() as u64;
+                    for decl in fact.decls {
+                        if decl.depth > to_len {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "destination row: depth {} exceeds `--to`'s {to_len} components",
+                                    decl.depth
+                                ),
+                            });
+                        }
+                        match decl.kind {
+                            DestinationKind::Namespace => {
+                                dest_prefixes.entry(decl.depth).or_default().1 = true;
+                            }
+                            DestinationKind::InlineNamespace => {
+                                dest_prefixes.entry(decl.depth).or_default().0 = true;
+                            }
+                            DestinationKind::NotNamespace => {
+                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
+                                if dest_conflict.as_ref().is_none_or(|cur| cand < *cur) {
+                                    dest_conflict = Some(cand);
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
 
@@ -836,6 +890,13 @@ fn fold_from_summary(
     drop(observer_blobs);
     drop(blob_doms);
     drop(incomplete_blob_ids);
+
+    // WP-193 FR2 (`09` §4 S5): the destination and each of its prefixes must name a
+    // namespace or nothing in every observer; refused at the rule, before any edit.
+    if let Some((depth, file, offset, what)) = dest_conflict {
+        let prefix = MigrateRule::format_path(&options.rule.to[..depth as usize]);
+        return Err(FoldError::ToNotNamespace { prefix, what, file, offset });
+    }
 
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
     let (policy_stay, policy_moves, mut notes) =
@@ -1552,6 +1613,21 @@ fn fold_from_summary(
 
     // Root-level basis extensions (SF4).
     let mut root_ext_map: BTreeMap<u64, Vec<u8>> = BTreeMap::new();
+    // WP-193 FR2: the built-in destination row (kind 32), before any pluggable rule's,
+    // so a rule that emits kind 32 is a duplicate.
+    if !dest_prefixes.is_empty() {
+        let ext = DestinationExtension {
+            prefixes: dest_prefixes
+                .iter()
+                .map(|(&depth, &(inline, non_inline))| DestinationPrefix {
+                    depth,
+                    inline,
+                    non_inline,
+                })
+                .collect(),
+        };
+        root_ext_map.insert(BASIS_EXT_DESTINATION, ext.to_bytes());
+    }
     for rule in &mut options.rules {
         let rows = rule
             .finish_root(&ctx)
@@ -1640,26 +1716,12 @@ fn resolve_policy(
         // qualified name instead, so `stay legacy::x` names it. SF-I3 (WP-175 FR9): only
         // that name: a bare `stay x` or `moves x` names nothing, even when no other entity
         // is called `x` (`spec/migrate.md` §4.2).
-        let base = norm.find('(').map_or(norm.as_str(), |paren| &norm[..paren]);
-        let block_first = !base.contains("::") && !info.namespace_path.is_empty();
-        if block_first {
-            let mut qualified = String::new();
-            for seg in &info.namespace_path {
-                qualified.push_str(&String::from_utf8_lossy(seg));
-                qualified.push_str("::");
-            }
-            qualified.push_str(&norm);
-            let qualified = normalise_signature(&qualified);
-            if let Some(paren) = qualified.find('(') {
-                by_base.entry(qualified[..paren].to_owned()).or_default().push(key);
-            }
-            by_full.entry(qualified).or_default().push(key);
-        } else {
-            if let Some(paren) = norm.find('(') {
-                by_base.entry(norm[..paren].to_owned()).or_default().push(key);
-            }
-            by_full.entry(norm).or_default().push(key);
+        // N-B1 (WP-193 FR2): the same name pins render by (`policy_name`).
+        let norm = normalise_signature(&policy_name(&norm, &info.namespace_path));
+        if let Some(paren) = norm.find('(') {
+            by_base.entry(norm[..paren].to_owned()).or_default().push(key);
         }
+        by_full.entry(norm).or_default().push(key);
         if need_ns {
             for len in 1..=info.namespace_path.len() {
                 by_ns.entry(info.namespace_path[..len].to_vec()).or_default().push(key);

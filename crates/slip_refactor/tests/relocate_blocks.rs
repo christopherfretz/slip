@@ -744,6 +744,8 @@ fn driver_runs_assigned_cases() {
             "move-unnamed-inside",
             "move-extern-c-inside",
             "move-braces-from-macro-refused",
+            "move-inline-mismatch-root-forward-refused",
+            "move-inline-mismatch-root-reverse-refused",
         ],
         "INDEX.md M4-M1a assignment changed"
     );
@@ -767,7 +769,14 @@ fn driver_runs_assigned_cases() {
         "driver over M4-M1a cases took {:.2}s (cost guide budget: < 60s)",
         elapsed.as_secs_f64()
     );
-    assert_eq!(passed_cases, vec!["move-braces-from-macro-refused"]);
+    assert_eq!(
+        passed_cases,
+        vec![
+            "move-braces-from-macro-refused",
+            "move-inline-mismatch-root-forward-refused",
+            "move-inline-mismatch-root-reverse-refused",
+        ]
+    );
     assert_eq!(
         waiting_r3,
         vec![
@@ -1018,7 +1027,8 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
     let multi_rule = MigrateRule::parse("legacy", "acme::v2").unwrap();
 
     // W2 (`p04b`): `inline namespace legacy` and `namespace [[deprecated]] legacy` with
-    // `--to acme::v2` MUST both be refused with `nested_opening` and `pin none`!
+    // `--to acme::v2` MUST both be refused with `nested_opening`. WB3 (FR2): the pin set
+    // is the block's movers (`09` §11.3), named as `stay` names them (N-B1).
     let a_p04b = concat!(
         "inline namespace legacy {\n",
         "inline int f() { return 1; }\n",
@@ -1034,14 +1044,31 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_p04b)],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin none", "refuse(nested_opening) a.cpp:4:1 pin none"],
+        &[
+            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
+        ],
         None,
     )
     .unwrap();
     assert!(r_p04b.passed, "{}", r_p04b.summary());
     let set = r_p04b.edit_set.as_ref().unwrap();
     assert_eq!(set.pins.len(), 2);
-    assert!(set.pins.iter().all(|p| p.pins.is_empty()), "W2 must emit pin none (empty pin set)");
+    assert!(set.pins.iter().all(|p| p.pins.len() == 1), "WB3: nested_opening pins the movers");
+    // Round 2: staying the pins cures both openings; nothing is edited.
+    let r_p04b2 = run_inline_case(
+        "p04b-inline-attr-multi-to-r2",
+        multi_rule.clone(),
+        "stay legacy::f()\nstay legacy::g()\n",
+        &[("a.cpp", a_p04b)],
+        &[],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(r_p04b2.passed, "{}", r_p04b2.summary());
+    assert_post_compiles_cxx20("p04b-r2-cxx20", &r_p04b2.actual_post);
 
     // Variant B1: valid multi-component `--to acme::v2` openings — plain, nested form,
     // nested `::inline detail`, and `#pragma GCC visibility` (not a written header attribute) —
@@ -1100,7 +1127,10 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_b2)],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin none", "refuse(nested_opening) a.cpp:4:1 pin none"],
+        &[
+            "refuse(nested_opening) a.cpp:1:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:4:1 pin legacy::g()",
+        ],
         None,
     )
     .unwrap();
@@ -1120,7 +1150,10 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", a_b3)],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:3:1 pin none", "refuse(nested_opening) a.cpp:6:1 pin none"],
+        &[
+            "refuse(nested_opening) a.cpp:3:1 pin legacy::f()",
+            "refuse(nested_opening) a.cpp:6:1 pin legacy::g()",
+        ],
         None,
     )
     .unwrap();
@@ -1135,7 +1168,7 @@ fn fr1_w2_p04b_and_variants_multi_component_to_grammar_and_structured_pieces() {
         &[("a.cpp", "namespace outer::inline legacy {\ninline int f() { return 1; }\n}\n")],
         &[],
         "refused",
-        &["refuse(nested_opening) a.cpp:1:1 pin none"],
+        &["refuse(nested_opening) a.cpp:1:1 pin outer::f()"],
         None,
     )
     .unwrap();
