@@ -1716,10 +1716,14 @@ mod tests {
     /// WP-193 fix round 7 (GA1): `opening_inline` answers only for the whitelisted
     /// forms, read directly. Each condition of the whitelist has a row it alone
     /// decides; the `relocate_refusals` tests check the refusals they lead to.
+    /// One case: its label, its source, its compiler arguments and the readings expected
+    /// by namespace name, in order.
+    type Case<'a> = (&'a str, &'a str, &'a [&'a str], &'a [(&'a str, WrittenInline)]);
+
     #[test]
     fn fr7_opening_inline_reads_only_the_whitelisted_forms() {
         use WrittenInline::{Inline, Plain, Unclear};
-        let cases: &[(&str, &str, &[&str], &[(&str, WrittenInline)])] = &[
+        let cases: &[Case<'_>] = &[
             (
                 "forms",
                 "namespace p {}\ninline namespace q {}\n",

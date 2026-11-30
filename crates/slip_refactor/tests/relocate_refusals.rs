@@ -2139,14 +2139,12 @@ fn wd3_variants_pragma_function_like_and_empty_macros() {
     let refused = ["refuse(inline_mismatch) a.cpp:1:1 pin legacy::f()"];
     assert_refused_then_kept("wd3-comment", &lp, &refused, &[("a.cpp", a)], None);
     // Control: the plain header.
-    for (t, hdr) in [("plain", "namespace legacy {")] {
-        let name = format!("wd3-ok-{t}");
-        let a = format!("{hdr}\ninline int f() {{ return 1; }}\n}}\n");
-        let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
-        assert_converged(&name, &lp, None);
-        assert_eq!(lp.rounds, 1, "{name}");
-        assert!(post(&lp, "a.cpp").contains(" acme::v2 {"), "{name}: {}", post(&lp, "a.cpp"));
-    }
+    let name = "wd3-ok-plain";
+    let a = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = pin_loop(name, &multi(), "", &[("a.cpp", a)], None);
+    assert_converged(name, &lp, None);
+    assert_eq!(lp.rounds, 1, "{name}");
+    assert!(post(&lp, "a.cpp").contains(" acme::v2 {"), "{name}: {}", post(&lp, "a.cpp"));
 }
 
 const INL: &str = "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n";
@@ -3932,10 +3930,8 @@ fn ga1_openings_the_whitelist_does_not_read_refuse() {
         assert_a1_refused(t, &rule(), &files, obs, "a.cpp:2:1", "legacy::g()");
     }
     // An attribute before the name, with an inline destination.
-    let a = format!(
-        "#include \"dep/o.h\"\nnamespace [[deprecated]] legacy {{ constexpr int g(int) {{ return 2; }} }}\nstatic_assert(g(0) == 1);\n"
-    );
-    let files = [("dep/o.h", DEP_INLINE_ACME_G), ("a.cpp", a.as_str())];
+    let a = "#include \"dep/o.h\"\nnamespace [[deprecated]] legacy { constexpr int g(int) { return 2; } }\nstatic_assert(g(0) == 1);\n";
+    let files = [("dep/o.h", DEP_INLINE_ACME_G), ("a.cpp", a)];
     assert_a1_refused("ga1-attribute-dest-inline", &rule(), &files, None, "a.cpp:2:1", g_int);
 }
 
