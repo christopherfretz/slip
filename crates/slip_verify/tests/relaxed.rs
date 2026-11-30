@@ -13,8 +13,8 @@ use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
     Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite, RelaxedUnit,
-    SCOPED_NON_MOVING, SCOPED_STAYER, SetElem, SiteKind, frame_digest, pattern_digest,
-    payload_digest, relaxed_digest, set_payload_digest,
+    SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SetElem, SiteKind,
+    frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -98,7 +98,8 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     let post_v = group(GroupClass::Derived, b"/a.h", vec![u(2, 0x21)]);
 
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
 
@@ -182,7 +183,8 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
 #[test]
 fn step_2r_rejects_multiplicity_two() {
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
@@ -297,7 +299,7 @@ fn step_2r_no_site_diff_and_keep_refusal() {
 
     // 2) `keep` site with differing payload -> refused.
     let e_a = SetElem { ref_bytes: b"a".to_vec(), key: Some(d(0x51)), scoped: 2 };
-    let e_b = SetElem { ref_bytes: b"b".to_vec(), key: Some(d(0x52)), scoped: 2 };
+    let e_b = SetElem { ref_bytes: b"b".to_vec(), key: Some(d(0x52)), scoped: SCOPED_EXISTING };
     let ru_pre_k = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -445,8 +447,10 @@ fn step_2r_hider_and_created_refusal() {
         assert_eq!(gained.relaxed_stats.refused, 1);
     }
 
-    // 4) Differing element in `created` -> refused even with `scoped == 2`.
-    let created_elem = SetElem { ref_bytes: b"c".to_vec(), key: Some(d(0x77)), scoped: 2 };
+    // 4) Differing element in `created` -> refused even with `scoped == 5` (a
+    // gained existing destination member, which passes otherwise).
+    let created_elem =
+        SetElem { ref_bytes: b"c".to_vec(), key: Some(d(0x77)), scoped: SCOPED_EXISTING };
     let ru_pre_c = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -484,7 +488,8 @@ fn zz_step_2r_with_alternate_for_key() {
     let pre = group(GroupClass::Tu, b"", vec![u(k, 0x10)]);
     let post = group(GroupClass::Tu, b"", vec![u(k, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
@@ -559,7 +564,8 @@ fn step_2r_derived_key_named_by_alternate_refused() {
     let pre = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x10)]);
     let post = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
@@ -630,7 +636,8 @@ fn step_2r_derived_key_named_by_alternate_refused() {
 fn step_2r_pre_image_alternate_refused() {
     let k = 0x44;
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
@@ -699,34 +706,41 @@ fn step_2r_pre_image_alternate_refused() {
     }
 }
 
-/// **WP-189 FR3**: a lost class-2 element (`SCOPED_RULE` in the pre-image
-/// only: a mover the post-image's found set no longer holds) passes only when
-/// the site is written in the observer's main file in both images (MF3), and
-/// never by the lacking image's hider; a gained one passes anywhere, without
-/// the main-file flag.
+/// **WP-189 FR3, FR4**: a class-2 element (`SCOPED_RULE`: a mover) that
+/// differs, lost (in the pre-image only: the post-image's found set no longer
+/// holds it, FR3) or gained (in the post-image only: the edit declared it
+/// before the template, FR4), passes only when the site is written in the
+/// observer's main file in both images (MF3), and never by the lacking
+/// image's hider; a gained class-5 element (`SCOPED_EXISTING`: an existing
+/// destination member, the §8 limit) passes anywhere, without the main-file
+/// flag, and a lost one never (the pre-image has no class 5).
 #[test]
-fn step_2r_lost_mover_passes_only_in_the_main_file() {
+fn step_2r_mover_passes_only_in_the_main_file() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
-    let mover = SetElem { ref_bytes: b"mover".to_vec(), key: Some(d(0x50)), scoped: 2 };
     let holds = |_: u64| true;
-    // (pre elems, post elems, pre main, post main) -> accepted flags.
-    let cases: [(bool, bool, bool, Option<u64>); 5] = [
-        (true, false, false, None),
-        (true, true, false, None),
-        (true, false, true, None),
-        (true, true, true, Some(CHANGED_EXPOSED | CHANGED_MAIN_FILE)),
-        (false, false, false, Some(CHANGED_EXPOSED)),
+    // (class, lost, pre main, post main) -> accepted flags.
+    let cases: [(u64, bool, bool, bool, Option<u64>); 12] = [
+        (SCOPED_RULE, true, false, false, None),
+        (SCOPED_RULE, true, true, false, None),
+        (SCOPED_RULE, true, false, true, None),
+        (SCOPED_RULE, true, true, true, Some(CHANGED_EXPOSED | CHANGED_MAIN_FILE)),
+        (SCOPED_RULE, false, false, false, None),
+        (SCOPED_RULE, false, true, false, None),
+        (SCOPED_RULE, false, false, true, None),
+        (SCOPED_RULE, false, true, true, Some(CHANGED_EXPOSED | CHANGED_MAIN_FILE)),
+        (SCOPED_EXISTING, false, false, false, Some(CHANGED_EXPOSED)),
+        (SCOPED_EXISTING, false, true, true, Some(CHANGED_EXPOSED)),
+        (SCOPED_EXISTING, true, false, false, None),
+        (SCOPED_EXISTING, true, true, true, None),
     ];
-    for (lost, pre_main, post_main, want) in cases {
-        let (pe, qe) = if lost {
-            (vec![mover.clone()], Vec::new())
-        } else {
-            (Vec::new(), vec![mover.clone()])
-        };
-        let mut ps = set_site(false, 1, false, pe);
+    for (scoped, lost, pre_main, post_main, want) in cases {
+        let elem = SetElem { ref_bytes: b"mover".to_vec(), key: Some(d(0x50)), scoped };
+        let (pe, qe) =
+            if lost { (vec![elem.clone()], Vec::new()) } else { (Vec::new(), vec![elem.clone()]) };
+        // The lacking image has a hider: it never helps a mover.
+        let mut ps = set_site(false, 1, !lost, pe);
         ps.main = pre_main;
-        // A lost element's lacking image has a hider: it never helps a mover.
         let mut qs = set_site(false, 1, lost, qe);
         qs.main = post_main;
         let ru_pre = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![ps])];
@@ -741,7 +755,7 @@ fn step_2r_lost_mover_passes_only_in_the_main_file() {
         };
         let cmp =
             compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
-        let label = format!("lost {lost}, main {pre_main}/{post_main}");
+        let label = format!("scoped {scoped}, lost {lost}, main {pre_main}/{post_main}");
         match want {
             None => {
                 assert!(cmp.accepted.is_empty(), "{label}: refused: {:?}", cmp.accepted);
@@ -766,7 +780,7 @@ fn step_2r_lost_mover_passes_only_in_the_main_file() {
 fn step_2r_refuses_keyless_differing_element() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
-    let keyless = SetElem { ref_bytes: b"local-ref".to_vec(), key: None, scoped: 2 };
+    let keyless = SetElem { ref_bytes: b"local-ref".to_vec(), key: None, scoped: SCOPED_EXISTING };
     let ru_pre = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -804,7 +818,8 @@ fn step_2r_refuses_set_site_payload_mismatch() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
@@ -903,7 +918,8 @@ fn step_2r_kills_m6_class_mismatch() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Tu, b"", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     // Put `(Declared, 1, 0x11)` in `cx.post` so dropping `pk[0].class != qk[0].class`
@@ -988,7 +1004,8 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
@@ -1048,7 +1065,8 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let u_pre = relaxed_unit(
@@ -1116,7 +1134,8 @@ fn step_2r_populates_and_clips_accepted_name() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
     // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
     // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;

@@ -1532,21 +1532,39 @@ a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
 `payload` matching `payload_digest(count ‖ sorted, unique elems.ref_bytes)`,
 and every differing element carrying a mapped key outside `created` and having
-`scoped == 2` as an element the post-image has and the pre-image lacks (a
-gained mover), or (`scoped == 1` with `hider` true on the lacking image's
+`scoped == 5` as an element the post-image has and the pre-image lacks (a
+gained existing destination member: a gain the edit did not create, §8's
+limit), or (`scoped == 1` with `hider` true on the lacking image's
 lexical chain, failing closed on any `using namespace` directive on that chain);
-`scoped == 2` as an element the pre-image has and the post-image lacks (a
-**lost mover**: the mover is in the post-image but its set no longer holds it,
-WP-189 FR3) and `scoped == 3` (a non-moving member of a source namespace,
-`digest.md` §8.1) never pass by `hider`, and pass only as elements the
-pre-image has and the post-image lacks at a site written in the observer's
+`scoped == 2` (a **mover**, `digest.md` §8.1) as an element the pre-image has
+and the post-image lacks (a **lost mover**: the mover is in the post-image but
+its set no longer holds it, WP-189 FR3) or as one the post-image has and the
+pre-image lacks (a **gained mover**: the edit moved the mover's declaration
+before the template, or added it, WP-189 FR4), and `scoped == 3` (a
+non-moving member of a source namespace, `digest.md` §8.1) as an element the
+pre-image has and the post-image lacks, never pass by `hider`, and pass only at
+a site written in the observer's
 **main file** in both images (`RelaxedSite::main`: the site's expansion is in
 the main file's own buffer, not in an inclusion of any file, the main file
-included; the **main-file exemption**, WP-189 FR2 MF3, FR3: every
+included; the **main-file exemption**, WP-189 FR2 MF3, FR3, FR4: every
 instantiation of a template defined there is in this translation unit, so
 `sel` covers them all, and an observer that `#include`s that file sees the
-site in an inclusion and keeps it strict); `scoped == 4` (a destination member at a site whose context did
-not move) and `scoped == 0` never pass; this applies identically to
+site in an inclusion and keeps it strict). The exemption is granted only
+when no other translation unit can include or import the main file, by the
+front end's facts, and is withheld when they do not say so (fail closed,
+WP-189 FR4): not when the job compiles it as a header or a header unit
+(`-x c-header`, `-x c++-header` in either spelling, a header extension
+without `-x`, `-fmodule-header`, `-x c++-*-header`), precompiles it
+(`--precompile`), emits a precompiled header (`-emit-pch`) or writes a
+module file (`-fmodule-output`), or compiles it as `-x c++-module`; not when
+its module declaration makes it a module interface unit or a partition
+(interface or implementation; a `module m;` implementation unit cannot be
+imported and keeps it); and not when its path as the command names it, or
+its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
+as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
+extensions and an extensionless file are refused, even with `-x c++`).
+`scoped == 4` (a mover or destination member at a site whose context did
+not move), a gained `scoped == 3`, and `scoped == 0` never pass; this applies identically to
 `non_overloadable` and `constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
 the declaration, equal non-empty `marks`, and every claim holding in both
 parses of this observer. If every site passes yet no site's strict payloads
@@ -3314,11 +3332,18 @@ empty message.
   (§9.4: all keys in JSON `"patterns"."notes"`, up to 100 `note:
   pattern_accepted:` lines in text) so a reader can inspect every template to
   which this limit applies. It does **not** show that a hypothetical
-  instantiation outside the run for which an overload in the
-  moved/destination namespace becomes a better match (a gained element: e.g.
-  an existing destination overload beating the old callee,
-  `notes/m4-trusted-base-gaps.md` §3.4 "Limit of condition 2") would bind
-  identically. A **lost mover** is not inside this limit (WP-189 FR3): a
+  instantiation outside the run for which an existing overload in the
+  destination namespace becomes a better match (a gained element the edit
+  did not create, `scoped = 5`: e.g. an existing destination overload
+  beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
+  condition 2") would bind identically. A **gained mover** is not inside this
+  limit (WP-189 FR4): a mover the post-image's set holds and the pre-image's
+  lacks, at a site whose context moved (the edit declares the mover before
+  the template instead of after, or adds it), is `scoped = 2` in the
+  post-image and is refused (`changed`) outside the main file, since an
+  instantiation outside the run with an argument that converts to the
+  mover's parameter type gains it (`fr4_gained_mover`), the mirror of the
+  lost mover. A **lost mover** is not inside this limit (WP-189 FR3): a
   mover the pre-image's set held and the post-image's lacks, at a site whose
   context moved (an edit that declares the mover after the template instead
   of before), is `scoped = 2` in the pre-image and is refused (`changed`)
@@ -3336,12 +3361,18 @@ empty message.
   (`changed`), since an instantiation outside the run with an argument that
   converts to the mover's parameter type gets no ADL into the destination and
   loses the mover (WP-189 FR2 MF2, WA-S; `stayer-loses-mover`). The
-  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3) accepts a lost
-  non-moving member or a lost mover at a site written in the observer's main file because
-  no other translation unit can instantiate that template; its residual
-  limit is **a translation unit outside the database that `#include`s that
-  `.cpp` file** (an observer in the run that does sees the site in an
-  inclusion and is refused there): its instantiations are not in the run.
+  **main-file exemption** (§4 step 2r; WP-189 FR2 MF3, FR3, FR4) accepts a
+  lost non-moving member, or a lost or gained mover, at a site written in the
+  observer's main file because no other translation unit can instantiate that
+  template. It is granted only when the front end's facts say no other unit
+  can include or import the main file (not a header or header-unit compile,
+  not a precompile, PCH emit or module-file write, not a module interface
+  unit or partition, and a source extension on the path given and the real
+  path; fail closed otherwise, WP-189 FR4). Its residual limit is exactly
+  **a translation unit outside the database that `#include`s (or
+  `-include`s) that `.cpp` file** (an observer in the run that does sees the
+  site in an inclusion and is refused there): its instantiations are not in
+  the run.
   Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d);
   a key whose changed sites are all `non_overloadable` or
   `constraint_spine` carries no exposure. For

@@ -1945,14 +1945,18 @@ no `RelaxedUnit` is emitted.
     distinct rows of kind `1` or `2`.
   - `scoped` per element of `elems` (MF1; WP-189 FR2). The site's **context
     moved** when the outermost entity enclosing the site below a namespace (a
-    template or a class, its specialisations mapped to their template), or the
-    innermost enclosing namespace when there is none, has a mapped key in
-    `RelaxScope::moved_keys`; a site whose context the walk cannot key, or a
-    local one, has not moved (fail closed).
+    template or a class, its specialisations mapped to their template; a
+    local entity, such as the closure type of a namespace-scope lambda, by its
+    owner, the variable or function whose stream numbers it, §4.3; WP-189
+    FR4), or the innermost enclosing namespace when there is none, has a
+    mapped key in `RelaxScope::moved_keys`; a site whose context the walk
+    cannot key, or a local entity without an owner, has not moved (fail
+    closed).
     - In the post-image (step 1): for a member of a destination (`matched`)
-      namespace of a used namespace rule (or nested in one), covering both
-      movers and existing destination members (WA2), `2` when the site's
-      context moved and `4` otherwise; `3` for a member of a source-only
+      namespace of a used namespace rule (or nested in one), `4` when the
+      site's context did not move; when it moved, `2` for a **mover** (its
+      mapped key is in `RelaxScope::moved_keys`) and `5` for any other
+      destination member (an existing one, WA2; WP-189 FR4); `3` for a member of a source-only
       (`produced`) namespace (it does not move); `1` for a member of an
       enclosing namespace (including the global namespace); `0` otherwise.
     - In the pre-image (step 4): for a member of a source (`produced`)
@@ -1966,16 +1970,21 @@ no `RelaxedUnit` is emitted.
       a destination member present in pre, gets `3`. Outside target
       namespaces, `1` for an enclosing namespace (including the global
       namespace) and `0` otherwise.
-    - Condition 2 (`spec/verify.md` §4 step 2r) passes `2` when gained (in
-      the post-image only) and, when lost (in the pre-image only), only under
-      the main-file exemption (WP-189 FR3); `1` only with `hider` in the
-      lacking image; `3` only under the main-file exemption; never `0` or
+    - Condition 2 (`spec/verify.md` §4 step 2r) passes `5` when gained (in
+      the post-image only); `2`, lost or gained, only under the main-file
+      exemption (WP-189 FR3, FR4); `1` only with `hider` in the lacking
+      image; `3` only when lost, under the main-file exemption; never `0` or
       `4`.
   - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
     the observer's main file's own buffer range (`SourceManager::include_loc`
     invalid, and the buffer is the parse's main file), so not in an inclusion
     of any file, a re-inclusion of the main file included; `false` when the
-    walk has no main file or cannot place the location.
+    walk has no main file or cannot place the location. The walk is given the
+    main file only when no other translation unit can include or import it
+    (`slip_kiln::Unit::private_main_file`, WP-189 FR4: Kiln's driver options,
+    the main unit's module declaration, and the extension of the main path as
+    given and of its real path; `spec/verify.md` §4 step 2r), so `main` is
+    `false` at every site of any other unit.
   - `hider` is `true` iff some used namespace rule's namespace on the site's
     lexical chain (stopping at the first scope that declares a visible
     non-hidden-friend declaration of the site's name before the site in TU

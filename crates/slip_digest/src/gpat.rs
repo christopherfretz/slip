@@ -37,8 +37,12 @@ pub(crate) const SCOPED_UNRELATED: u64 = slip_model::relaxed::SCOPED_UNRELATED;
 /// `scoped` of a member of a namespace enclosing a rule's namespace: passes
 /// with `hider` in the image that lacks it.
 pub(crate) const SCOPED_ENCLOSING: u64 = slip_model::relaxed::SCOPED_ENCLOSING;
-/// `scoped` of a rule-namespace member at a site whose context moved: passes.
+/// `scoped` of a mover at a site whose context moved: passes, lost or gained,
+/// only at a main-file site (WP-189 FR3, FR4).
 pub(crate) const SCOPED_RULE: u64 = slip_model::relaxed::SCOPED_RULE;
+/// `scoped` of an existing (non-moving) destination member at a site whose
+/// context moved, in the post-image: passes when gained (WP-189 FR4).
+pub(crate) const SCOPED_EXISTING: u64 = slip_model::relaxed::SCOPED_EXISTING;
 /// `scoped` of a rule-namespace member that does not move (WP-189 FR2 MF1):
 /// passes only when the pre-image held it at a main-file site (MF3).
 pub(crate) const SCOPED_NON_MOVING: u64 = slip_model::relaxed::SCOPED_NON_MOVING;
@@ -729,15 +733,19 @@ impl RuleScope {
     /// Computes `scoped` for entity `decl` at a site whose context moved
     /// (`ctx_moved`, [`Self::site_context_moved`]) or did not
     /// (`m4-trusted-base-gaps.md` §3.1; WP-189 FR1 MF1, FR2 MF1/MF2):
-    /// - [`SCOPED_RULE`] (`2`, passes): the site's context moved, and
+    /// - [`SCOPED_RULE`] (`2`, passes only at a main-file site, lost or
+    ///   gained; WP-189 FR3, FR4): the site's context moved, and
     ///   - in the post-image (step 1): `decl` is a member of a destination
-    ///     (`matched`) namespace of a used rule (or nested in one) — movers and
-    ///     existing destination members (WA2);
+    ///     (`matched`) namespace of a used rule (or nested in one) whose key
+    ///     is a moved key (`moved_keys`): a mover;
     ///   - in the pre-image (step 4): `decl` is a member of a source
     ///     (`produced`) namespace of a used rule (or nested in one) that is
     ///     **owned** (not read-only) AND **actually moved** into a destination
     ///     namespace in post (`moved_keys`).
-    /// - [`SCOPED_STAYER`] (`4`, never passes): as `2`, but the site's context
+    /// - [`SCOPED_EXISTING`] (`5`, passes when gained; FR4): in the post-image,
+    ///   at a moved context, any other destination member (an existing one,
+    ///   WA2: the §8 limit);
+    /// - [`SCOPED_STAYER`] (`4`, never passes): as `2` or `5`, but the site's context
     ///   did not move (WA-S: a stayer that loses or gains a rule-namespace
     ///   member; ADL is no argument, an `int` converted to a moved class finds
     ///   nothing by ADL).
@@ -775,7 +783,17 @@ impl RuleScope {
             let (in_dest, in_source) = self.ns_dest_source(ast, rules, ns);
             if self.is_post {
                 if in_dest {
-                    return rule_member;
+                    // FR4 (N-c1): a mover (its key moved) is told apart from an
+                    // existing destination member; only the latter's gain is
+                    // inside the §8 limit.
+                    let mover = elem_key.is_some_and(|k| self.moved_keys.contains(&k));
+                    return if !ctx_moved {
+                        SCOPED_STAYER
+                    } else if mover {
+                        SCOPED_RULE
+                    } else {
+                        SCOPED_EXISTING
+                    };
                 }
                 if in_source {
                     return SCOPED_NON_MOVING;
@@ -834,7 +852,8 @@ impl RuleScope {
     /// contexts through classes, functions and lambdas; a pattern stands for
     /// its template, and a specialisation its template) has its key in
     /// `moved_keys`, which holds the
-    /// namespace-level movers (a member moves with its class). Fails closed
+    /// namespace-level movers (a member moves with its class); a closure is
+    /// judged by its owner ([`Self::context_entity`], FR4). Fails closed
     /// (`false`) when no entity encloses the site, or its key cannot be
     /// formed.
     pub(crate) fn site_context_moved(&self, w: &mut Walk<'_>, enclosing: Option<DeclId>) -> bool {
@@ -849,17 +868,7 @@ impl RuleScope {
             let kind = ast.decls.get(d).kind();
             if matches!(kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
                 let Some(o) = outer else { return false };
-                // A specialisation (explicit or partial) moves with its
-                // template.
-                let mut e = w.entity(o);
-                if let Some((_, si)) = ast.spec_info(e) {
-                    e = w.entity(si.template);
-                } else if let Some((_, pi)) = ast.partial_spec_info(e) {
-                    e = w.entity(pi.template);
-                }
-                if w.is_local(e) {
-                    return false;
-                }
+                let Some(e) = Self::context_entity(w, o) else { return false };
                 return matches!(
                     w.key(e),
                     KeyRes::Key { id, cause: None, .. } if self.moved_keys.contains(&id)
@@ -878,6 +887,30 @@ impl RuleScope {
             cur = ast.decls.get(d).ctx();
         }
         false
+    }
+
+    /// The entity whose move decides a site's context (WP-189 FR2 MF2, FR4
+    /// SF-c1/OR-c1): `o`'s entity; a specialisation (explicit or partial)
+    /// moves with its template; a local entity (a closure type at namespace
+    /// scope, `inline auto lam = [](auto t) { ... };`) with its owner, the
+    /// variable or function whose stream numbers it (`digest.md` §4.3).
+    /// `None` when a local entity has no owner, or the chain does not end
+    /// (fail closed).
+    fn context_entity(w: &Walk<'_>, o: DeclId) -> Option<DeclId> {
+        let ast = w.ast;
+        let mut e = w.entity(o);
+        for _ in 0..CHAIN_LIMIT {
+            if let Some((_, si)) = ast.spec_info(e) {
+                e = w.entity(si.template);
+            } else if let Some((_, pi)) = ast.partial_spec_info(e) {
+                e = w.entity(pi.template);
+            }
+            if !w.is_local(e) {
+                return Some(e);
+            }
+            e = w.entity(crate::local::owner(w, e)?);
+        }
+        None
     }
 
     fn is_dest_namespace(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {

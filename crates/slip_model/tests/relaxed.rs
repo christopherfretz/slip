@@ -393,3 +393,39 @@ fn set_payload_digest_binds_sorted_refs_and_rejects_duplicates() {
     // Duplicate ref_bytes is rejected by checked helper.
     assert_eq!(set_payload_digest_checked(&[a.clone(), a]), None);
 }
+
+/// WP-189 FR4 (re-check c SF-c2, adopted from its `zz_c_q4_sections_44_and_45_round_trip`):
+/// sections 44 (`ownership_pending`) and 45 (`relaxed`) in one verify shard
+/// survive the binary, JSON and dump/undump round trips, in ascending id order
+/// (the writer refuses an id out of order: kills a swap of the two sections'
+/// encoding order).
+#[test]
+fn sections_44_and_45_round_trip_in_one_shard() {
+    let mut s = verify_shard(
+        Some(ok_verdict(VerdictKind::Verified)),
+        Some(vec![
+            sample_entry(GroupClass::Declared, 0x30),
+            sample_entry(GroupClass::Declared, 0x31),
+        ]),
+    );
+    if let Some(r) = s.relaxed.as_mut() {
+        r[1].changed[0].flags = CHANGED_EXPOSED | CHANGED_MAIN_FILE;
+    }
+    s.ownership_pending = Some(slip_model::ownership::Pending {
+        causes: vec!["unsupported ownership/skipped-group-in-tainted-file".to_owned()],
+        file: b"/src/dep/dep.h".to_vec(),
+        line: 4,
+        column: 1,
+    });
+    round_trip(&s);
+    let bytes = s.to_bytes();
+    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).expect("open");
+    let ids: Vec<u64> = r.ids().collect();
+    let (at44, at45) = (
+        ids.iter().position(|&i| i == 44).expect("44"),
+        ids.iter().position(|&i| i == 45).expect("45"),
+    );
+    assert!(at44 < at45 && !ids.contains(&42), "{ids:?}");
+    let text = dump(&bytes).expect("dump");
+    assert!(text.contains("\"ownership_pending\"") && text.contains("\"relaxed\""), "{text}");
+}

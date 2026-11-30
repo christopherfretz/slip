@@ -454,7 +454,7 @@ fn post_walk(
                             input,
                             &options,
                             kept,
-                            Relax::production(t).with_main(unit.main_file()),
+                            Relax::production(t).with_main(unit.private_main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
                     }
@@ -619,7 +619,7 @@ fn overlay_walk<'o>(
                             &options,
                             kept,
                             Relax::for_strings(t, RelaxSide::Post, &edits)
-                                .with_main(unit.main_file()),
+                                .with_main(unit.private_main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
                     };
@@ -871,7 +871,8 @@ fn pre_image(
                                     input,
                                     &pre_opts,
                                     &[],
-                                    Relax::for_pre(t, scope, edits).with_main(unit.main_file()),
+                                    Relax::for_pre(t, scope, edits)
+                                        .with_main(unit.private_main_file()),
                                 )
                             }
                             (Some(t), None) => digest_relaxed(
@@ -879,7 +880,7 @@ fn pre_image(
                                 &options,
                                 &[],
                                 Relax::for_strings(t, RelaxSide::Pre, edits)
-                                    .with_main(unit.main_file()),
+                                    .with_main(unit.private_main_file()),
                             ),
                             (None, _) => digest(input, &options),
                         };

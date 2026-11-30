@@ -5502,6 +5502,140 @@ fn wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e() {
     );
 }
 
+/// One `verify_job` run of `files` (pre) against `post` (the files that
+/// change), observer `main` compiled with `flags` (`-x`, `-include`, ...);
+/// `w.h` read-only, the rest owned. `links`: `(link, target)` symbolic links
+/// made in both trees.
+fn wp189_fr4_run(
+    name: &str,
+    files: &[(&str, &str)],
+    post: &[(&str, &str)],
+    links: &[(&str, &str)],
+    main: &str,
+    flags: &[&str],
+) -> Shard {
+    let tree = Tree::new(name, files);
+    for (f, text) in post {
+        write(&tree.post.join(f), text);
+    }
+    for (link, target) in links {
+        std::os::unix::fs::symlink(target, tree.subject.join(link)).unwrap();
+        std::os::unix::fs::symlink(target, tree.post.join(link)).unwrap();
+    }
+    let flags: Vec<String> = flags
+        .iter()
+        .map(|f| {
+            f.strip_prefix('@').map_or_else(
+                || (*f).to_owned(),
+                |rel| tree.subject.join(rel).to_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let obs = tree.observer_of(main, &flags);
+    let _ = tree.map(&obs);
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: files.iter().filter(|(f, _)| *f != "w.h").map(|(f, _)| path(f)).collect(),
+        readonly: vec![path("w.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    let v = tree.verify_with(&obs, &params).unwrap();
+    v.validate().unwrap();
+    v
+}
+
+/// WP-189 FR4 ruling 1 end-to-end: the bug class "an exemption that rests on
+/// who can see the main file", by build shape. The reorder shape (a lost
+/// mover) is written in one owned file; each row is the observer that
+/// compiles it, and the verdict. Clang proofs:
+/// `.build/impl-189-fr2/cxx/fr4/run_fr4.log` (every out-of-run `g(1)` binds
+/// 1 before, 2 after).
+/// - `lib.cpp` compiled alone: `Verified` (the exemption; control).
+/// - `all.cpp`, a database TU that `#include`s `lib.cpp` (V1): `Mismatch`.
+/// - `main2.cpp` with `-include lib.cpp` (V2): `Mismatch`.
+/// - `r.h` with `-x c++-header`, `-xc++-header`, `-x c++` (WA-c1), and with
+///   `-x c++-header ... -o r.h.pch`: `Mismatch`.
+/// - `link.cpp`, a symbolic link to `r.h` (V5): `Mismatch` (real path).
+/// - `m.cppm` (module interface, WA-c2; the importer `-fmodule-file=m=` is
+///   V4), `-x c++-module mi.cpp`: `Mismatch`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one row per build shape")]
+fn wp189_fr4_main_file_exposure_by_build_shape_e2e() {
+    use std::fmt::Write as _;
+
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+
+    type Row<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], bool);
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let pre = "namespace legacy { inline int f(int) { return 1; } }\n\
+               namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let post = "namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                namespace acme { inline int f(int) { return 1; } }\n";
+    let src = |body: &str, ns: &str| {
+        format!("#include \"w.h\"\n{body}inline int in_run() {{ return {ns}::g(adl::S{{}}); }}\n")
+    };
+    let hdr = |body: &str, ns: &str| format!("#pragma once\n{}", src(body, ns));
+    let module = |body: &str, ns: &str| {
+        format!(
+            "module;\n#include \"w.h\"\nexport module m;\n{}export int in_run() {{ return {ns}::g(adl::S{{}}); }}\n",
+            body.replace("namespace ", "export namespace ")
+        )
+    };
+    let (lp, lq) = (src(pre, "legacy"), src(post, "acme"));
+    let (hp, hq) = (hdr(pre, "legacy"), hdr(post, "acme"));
+    let (mp, mq) = (module(pre, "legacy"), module(post, "acme"));
+    let all = "#include \"lib.cpp\"\nint all() { return 0; }\n";
+    let main2 = "int main2() { return 0; }\n";
+    let rows: [Row<'_>; 10] = [
+        ("lib-alone", "lib", "lib.cpp", &[], true),
+        ("v1-included", "lib", "all.cpp", &[], false),
+        ("v2-forced", "lib", "main2.cpp", &["-include", "@lib.cpp"], false),
+        ("c1-xheader", "hdr", "r.h", &["-x", "c++-header"], false),
+        ("c1-xheader-joined", "hdr", "r.h", &["-xc++-header"], false),
+        ("c1-xcxx", "hdr", "r.h", &["-x", "c++"], false),
+        ("c1-pch", "hdr", "r.h", &["-x", "c++-header", "-o", "@r.h.pch"], false),
+        ("v5-symlink", "hdr", "link.cpp", &[], false),
+        ("c2-module", "mod", "m.cppm", &[], false),
+        ("c2-xmodule", "mod", "mi.cpp", &["-x", "c++-module"], false),
+    ];
+    let mut table = String::new();
+    for (label, shape, main, flags, verified) in rows {
+        let (file, p, q): (&str, &str, &str) = match shape {
+            "lib" => ("lib.cpp", &lp, &lq),
+            "hdr" => ("r.h", &hp, &hq),
+            _ => (main, &mp, &mq),
+        };
+        let mut files = vec![("w.h", w), (file, p), ("all.cpp", all), ("main2.cpp", main2)];
+        files.dedup_by(|a, b| a.0 == b.0);
+        let links: &[(&str, &str)] = if main == "link.cpp" { &[("link.cpp", "r.h")] } else { &[] };
+        let v =
+            wp189_fr4_run(&format!("wp189_fr4_{label}"), &files, &[(file, q)], links, main, flags);
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        let by_main = v.relaxed.as_ref().is_some_and(|r| {
+            r.iter().any(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0))
+        });
+        writeln!(table, "{label}\t{main} {flags:?}\t{:?}\tby_main={by_main}", kind(&v)).unwrap();
+        if verified {
+            assert_eq!(kind(&v), VerdictKind::Verified, "{label}: {findings:?}");
+            assert!(by_main, "{label}: accepted by the main-file exemption: {:?}", v.relaxed);
+        } else {
+            assert_eq!(kind(&v), VerdictKind::Mismatch, "{label}: {findings:?}\n{table}");
+            assert!(
+                findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+                "{label}: the template's changed finding: {findings:?}"
+            );
+            assert!(!by_main, "{label}: no exemption: {:?}", v.relaxed);
+        }
+    }
+    println!("{table}");
+}
+
 /// WP-189 FR2 MF3 end-to-end (probe R1): `w == 0` in a moved `ELFT` template
 /// whose found set loses a read-only `legacy::operator==`.
 /// 1. The template is written in `a.cpp`, the observer's main file, and no

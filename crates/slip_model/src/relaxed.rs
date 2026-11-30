@@ -45,9 +45,9 @@ pub struct SetElem {
     /// Mapped key of the entity when the reference is a unit reference
     /// (checked against `Declared.created` in step 2r, §3.3).
     pub key: Option<Digest>,
-    /// The element's class (`m4-trusted-base-gaps.md` §3.1; WP-189 FR2):
-    /// [`SCOPED_RULE`], [`SCOPED_STAYER`], [`SCOPED_NON_MOVING`],
-    /// [`SCOPED_ENCLOSING`] or [`SCOPED_UNRELATED`].
+    /// The element's class (`m4-trusted-base-gaps.md` §3.1; WP-189 FR2,
+    /// FR4): [`SCOPED_RULE`], [`SCOPED_EXISTING`], [`SCOPED_STAYER`],
+    /// [`SCOPED_NON_MOVING`], [`SCOPED_ENCLOSING`] or [`SCOPED_UNRELATED`].
     pub scoped: u64,
 }
 
@@ -59,8 +59,10 @@ pub const SCOPED_UNRELATED: u64 = 0;
 /// true in the image that lacks it.
 pub const SCOPED_ENCLOSING: u64 = 1;
 /// `scoped` 2: at a site whose context moved, a mover (pre-image: an owned
-/// source-namespace member that moved) or a destination member (post-image).
-/// A differing element passes (the §8 limit, `pattern_accepted`).
+/// source-namespace member that moved; post-image: a destination member whose
+/// key is a moved key). The edit made the difference (it moved the mover, or
+/// reordered or added its declaration), so a differing element, lost (WP-189
+/// FR3) or gained (FR4), passes only at a site in the observer's main file.
 pub const SCOPED_RULE: u64 = 2;
 /// `scoped` 3: a member of a used rule's namespace that does not move (a
 /// read-only or pinned source-namespace member; in the pre-image, an existing
@@ -70,6 +72,11 @@ pub const SCOPED_NON_MOVING: u64 = 3;
 /// `scoped` 4: a mover or destination member at a site whose context did not
 /// move (WP-189 FR2 MF2). A differing element never passes.
 pub const SCOPED_STAYER: u64 = 4;
+/// `scoped` 5: in the post-image, at a site whose context moved, a member of a
+/// destination namespace that is not a mover (an existing destination member:
+/// a dependency's, or one the edit did not move; WP-189 FR4). A gained element
+/// passes (the §8 limit, `pattern_accepted`: a gain the edit did not create).
+pub const SCOPED_EXISTING: u64 = 5;
 
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
