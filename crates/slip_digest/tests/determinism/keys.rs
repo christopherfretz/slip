@@ -124,8 +124,7 @@ pub const UNPARSED: &[(&str, Side, &str)] = &[
 const KF5: &str = "a module unit from memory needs Kiln (docs/requests/KF5)";
 
 /// Why 4 valid-C++20 WP-126 nested-template friend tests fail to parse at Kiln 41741ec90.
-const KILN_FRIEND_HEAD: &str =
-    "Kiln Substituter::friend_head defect on instantiated nested class templates (kiln_sema/src/templ/subst/decls.rs:2531-2556)";
+const KILN_FRIEND_HEAD: &str = "Kiln Substituter::friend_head defect on instantiated nested class templates (kiln_sema/src/templ/subst/decls.rs:2531-2556)";
 
 /// The fewest directories a sweep walks: a floor, so that it cannot pass
 /// on nothing (a moved root, a broken directory filter).

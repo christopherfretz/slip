@@ -467,28 +467,18 @@ fn inclusion_rows(record: &PpRecord) -> Vec<InclusionRow> {
 }
 
 /// Every skipped conditional of `record` with its `reads_earlier_self`
-/// and `read_def_files`: those in the main file and in imported images
-/// are returned, those in an inclusion instance go to its row.
-fn skipped_conds(
-    record: &PpRecord,
-    sm: &SourceManager,
-    rows: &mut [InclusionRow],
-    def_origin: &[Option<DefOrigin>],
-) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
-    // `reads_earlier_self` of every branch so far, by opener: an
-    // earlier branch's read counts for every later branch.
-    let n_conds = record.conds().len();
-    let mut earlier_self: Vec<bool> = vec![false; n_conds];
-    // Kiln WP-3728: propagate skipped-inclusion presence up the conditional
-    // nesting chain in O(N) total (each node marked at most once).
-    let mut cond_has_skipped_inc: Vec<bool> = vec![false; n_conds];
-    let mut unplaced_skipped_inc = false;
+/// Kiln WP-3728: marks every conditional whose skipped group (directly or in a
+/// nested conditional) contains a skipped inclusion directive, in O(N) total.
+/// Returns `(cond_has_skipped_inc, unplaced_skipped_inc)`.
+fn skipped_inc_cond_flags(record: &PpRecord) -> (Vec<bool>, bool) {
+    let mut flags = vec![false; record.conds().len()];
+    let mut unplaced = false;
     for si in record.skipped_inclusions() {
         let Some(mut cur) = si.cond() else {
-            unplaced_skipped_inc = true;
+            unplaced = true;
             continue;
         };
-        while let Some(slot) = cond_has_skipped_inc.get_mut(cur.index()) {
+        while let Some(slot) = flags.get_mut(cur.index()) {
             if *slot {
                 break;
             }
@@ -499,6 +489,22 @@ fn skipped_conds(
             cur = parent;
         }
     }
+    (flags, unplaced)
+}
+
+/// Collects every skipped conditional directive (`NotTaken` / `NotEvaluated`)
+/// and `read_def_files`: those in the main file and in imported images
+/// are returned, those in an inclusion instance go to its row.
+fn skipped_conds(
+    record: &PpRecord,
+    sm: &SourceManager,
+    rows: &mut [InclusionRow],
+    def_origin: &[Option<DefOrigin>],
+) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
+    // `reads_earlier_self` of every branch so far, by opener: an
+    // earlier branch's read counts for every later branch.
+    let mut earlier_self: Vec<bool> = vec![false; record.conds().len()];
+    let (cond_has_skipped_inc, unplaced_skipped_inc) = skipped_inc_cond_flags(record);
     let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
     for (c_idx, cond) in record.conds().iter().enumerate() {

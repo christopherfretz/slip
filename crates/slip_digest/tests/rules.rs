@@ -4393,7 +4393,12 @@ fn wp180_sweep_axis3_templates() {
         ],
         &["dep.h"],
     );
-    assert_eq!(cause(&out, ok), None, "V3a template spec without #include (WP-3728): {:?}", out.causes);
+    assert_eq!(
+        cause(&out, ok),
+        None,
+        "V3a template spec without #include (WP-3728): {:?}",
+        out.causes
+    );
 
     let (out, ok) = wp180_snippet_digest(
         &[
@@ -4537,6 +4542,7 @@ fn wp180_sweep_axis4_unnamed_and_inline_scopes() {
 /// - V5d: W1 + nested `#include "z.h"` inside taken branch beside skipped `#else` in
 ///   tainted `x.h` -> `z.h` is `fixed M` AND W1 triggers at `#else`.
 #[test]
+#[allow(clippy::too_many_lines, reason = "sweep test covering V5a-V5d nesting cases")]
 fn wp180_sweep_axis5_nesting() {
     use slip_digest::FixedAs;
 
@@ -6432,10 +6438,9 @@ fn wp180_wp3728_and_wp3729_narrowing_probes() {
     assert_eq!(out.skipped_group_opener, Some((b"/case/dep.h".to_vec(), 1, 1)));
 
     // 2. Skipped `#import` and `#embed` in read-only dep.h:
-    for (label, dir) in [
-        ("skipped-import", "#import \"extra.h\""),
-        ("skipped-embed", "#embed \"extra.h\""),
-    ] {
+    for (label, dir) in
+        [("skipped-import", "#import \"extra.h\""), ("skipped-embed", "#embed \"extra.h\"")]
+    {
         let dep = format!("#ifndef OWN_M\n{dir}\n#endif\nnamespace dep_ns {{ int ok(); }}\n");
         let (out, ok) = wp180_snippet_digest(
             &[

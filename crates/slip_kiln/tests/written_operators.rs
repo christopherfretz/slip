@@ -13,10 +13,9 @@ use slip_kiln::kiln::ast::{DeclId, QualType};
 use slip_kiln::kiln::source::{Loc, Span};
 use slip_kiln::written::{
     AssocSet, AssocSetResult, AssocUnknown, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_NO_KILN_ROW,
-    CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef,
-    FoundScope, LocalScope, Lookup, OperatorCallee, OperatorExpr, OperatorKind, Role,
-    all_dependent_names, all_instances, all_written_refs, associated_set, associated_set_of_types,
-    operator_exprs, written_refs,
+    CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, DetailedRef, FoundScope, LocalScope, Lookup,
+    OperatorCallee, OperatorExpr, OperatorKind, Role, all_dependent_names, all_instances,
+    all_written_refs, associated_set, associated_set_of_types, operator_exprs, written_refs,
 };
 use slip_kiln::{ParseOptions, Unit, parse_observer_with};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};

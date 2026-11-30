@@ -1813,10 +1813,9 @@ mod tests {
         let bitint_unqual_first = "\
             template <class T> void g(T, _BitInt(8 + __is_same(__typeof_unqual__(T), int)));\n\
             template <class T> void f(T, _BitInt(8 + __is_same(T, int)));\n";
-        for (label, src) in [
-            ("bitint-f-first", bitint_plain_first),
-            ("bitint-g-first", bitint_unqual_first),
-        ] {
+        for (label, src) in
+            [("bitint-f-first", bitint_plain_first), ("bitint-g-first", bitint_unqual_first)]
+        {
             let (fwd, rev) = walk_in_two_orders(src);
             assert_eq!(fwd, rev, "{label}: digests/causes must not depend on unit walk order");
             assert!(

@@ -2861,7 +2861,10 @@ template<class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
                 crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
 
                 let unacc: Vec<_> = rep.unaccounted().collect();
-                assert!(!unacc.is_empty(), "side {label}: P<T*> redecl requires must be Unaccounted");
+                assert!(
+                    !unacc.is_empty(),
+                    "side {label}: P<T*> redecl requires must be Unaccounted"
+                );
                 assert!(
                     unacc.iter().all(|n| n.unit_key.is_none()),
                     "side {label}: without decl_extents, owner must be None (never placed in k): {unacc:?}"

@@ -1289,8 +1289,7 @@ impl Walk<'_> {
         let mut opener: Option<Loc> = None;
         if !tainted.is_empty() {
             if inc.main_file.is_some_and(|m| tainted.contains_key(&m)) {
-                opener =
-                    inc.main_skipped_conds.iter().find(|c| c.has_skipped_inc).map(|c| c.hash);
+                opener = inc.main_skipped_conds.iter().find(|c| c.has_skipped_inc).map(|c| c.hash);
             }
             if opener.is_none() {
                 for row in &inc.rows {
@@ -1345,6 +1344,49 @@ impl Walk<'_> {
     /// undefine is recorded for the `verify.ownership.cmdline_skipped_groups`
     /// counter and per-site notes (limit (iii) option (c), kept un-narrowed
     /// until the follow-up token-level content check).
+    /// Evaluates one skipped conditional in a read-only file or on a read-only
+    /// chain: sets `opener` when `can_refuse` holds and the condition read an
+    /// owned/influenced macro, else records `cmdline_skipped_groups` when
+    /// `inc.stream.has_cmdline` holds. Returns `true` when the caller may stop
+    /// scanning (opener found and no cmdline tracking active).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "shared per-conditional body for check_read_only_skipped_groups"
+    )]
+    fn visit_ro_skipped_cond(
+        &mut self,
+        walk: &mut Option<crate::macro_walk::WalkResult>,
+        opener: &mut Option<Loc>,
+        inc: &slip_kiln::inclusions::Inclusions,
+        row_sites: &[SiteChain],
+        tainted: &HashMap<FileId, Option<FileId>>,
+        can_refuse: bool,
+        cond: u32,
+        hash: Loc,
+        read_def_files: &[FileId],
+        exempt_self: Option<FileId>,
+    ) -> bool {
+        let track_cmdline = inc.stream.has_cmdline;
+        if !can_refuse && !track_cmdline {
+            return false;
+        }
+        let hit = can_refuse
+            && self.skipped_hit(walk, inc, row_sites, tainted, cond, read_def_files, exempt_self);
+        if hit {
+            if opener.is_none() {
+                *opener = Some(hash);
+            }
+            return !track_cmdline;
+        }
+        if track_cmdline {
+            if walk.is_none() && cond != slip_kiln::inclusions::NO_COND && !inc.stream.unordered {
+                *walk = Some(self.run_macro_walk(inc, row_sites, tainted));
+            }
+            self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond, hash);
+        }
+        false
+    }
+
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1356,35 +1398,19 @@ impl Walk<'_> {
         let track_cmdline = inc.stream.has_cmdline;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
-                let can_refuse = cond.has_skipped_inc;
-                if !can_refuse && !track_cmdline {
-                    continue;
-                }
-                let hit = can_refuse
-                    && self.skipped_hit(
-                        &mut walk,
-                        inc,
-                        row_sites,
-                        tainted,
-                        cond.cond,
-                        &cond.read_def_files,
-                        None,
-                    );
-                if hit {
-                    if opener.is_none() {
-                        opener = Some(cond.hash);
-                    }
-                    if !track_cmdline {
-                        break;
-                    }
-                } else if track_cmdline {
-                    if walk.is_none()
-                        && cond.cond != slip_kiln::inclusions::NO_COND
-                        && !inc.stream.unordered
-                    {
-                        walk = Some(self.run_macro_walk(inc, row_sites, tainted));
-                    }
-                    self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                if self.visit_ro_skipped_cond(
+                    &mut walk,
+                    &mut opener,
+                    inc,
+                    row_sites,
+                    tainted,
+                    cond.has_skipped_inc,
+                    cond.cond,
+                    cond.hash,
+                    &cond.read_def_files,
+                    None,
+                ) {
+                    break;
                 }
             }
         }
@@ -1400,10 +1426,6 @@ impl Walk<'_> {
                 }
                 let row_tainted = row.file.is_some_and(|f| tainted.contains_key(&f));
                 for cond in &row.skipped_conds {
-                    let can_refuse = !is_ro_file || cond.has_skipped_inc;
-                    if !can_refuse && !track_cmdline {
-                        continue;
-                    }
                     // A non-MI own-macro guard skip (`reads_earlier_self`)
                     // already seeded its file into `tainted`, so reading its
                     // own file's macro is not a foreign-macro skip — but any
@@ -1411,31 +1433,19 @@ impl Walk<'_> {
                     // non-owned macro) in the same condition still triggers.
                     let exempt_self =
                         if cond.reads_earlier_self && row_tainted { row.file } else { None };
-                    let hit = can_refuse
-                        && self.skipped_hit(
-                            &mut walk,
-                            inc,
-                            row_sites,
-                            tainted,
-                            cond.cond,
-                            &cond.read_def_files,
-                            exempt_self,
-                        );
-                    if hit {
-                        if opener.is_none() {
-                            opener = Some(cond.hash);
-                        }
-                        if !track_cmdline {
-                            break 'rows;
-                        }
-                    } else if track_cmdline {
-                        if walk.is_none()
-                            && cond.cond != slip_kiln::inclusions::NO_COND
-                            && !inc.stream.unordered
-                        {
-                            walk = Some(self.run_macro_walk(inc, row_sites, tainted));
-                        }
-                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
+                    if self.visit_ro_skipped_cond(
+                        &mut walk,
+                        &mut opener,
+                        inc,
+                        row_sites,
+                        tainted,
+                        !is_ro_file || cond.has_skipped_inc,
+                        cond.cond,
+                        cond.hash,
+                        &cond.read_def_files,
+                        exempt_self,
+                    ) {
+                        break 'rows;
                     }
                 }
             }
@@ -1447,35 +1457,19 @@ impl Walk<'_> {
                 if !is_ro_file && !on_ro_chain {
                     continue;
                 }
-                let can_refuse = !is_ro_file || ic.has_skipped_inc;
-                if !can_refuse && !track_cmdline {
-                    continue;
-                }
-                let hit = can_refuse
-                    && self.skipped_hit(
-                        &mut walk,
-                        inc,
-                        row_sites,
-                        tainted,
-                        ic.cond,
-                        &ic.read_def_files,
-                        None,
-                    );
-                if hit {
-                    if opener.is_none() {
-                        opener = Some(ic.hash);
-                    }
-                    if !track_cmdline {
-                        break;
-                    }
-                } else if track_cmdline {
-                    if walk.is_none()
-                        && ic.cond != slip_kiln::inclusions::NO_COND
-                        && !inc.stream.unordered
-                    {
-                        walk = Some(self.run_macro_walk(inc, row_sites, tainted));
-                    }
-                    self.maybe_record_cmdline_skipped(walk.as_ref(), inc, ic.cond, ic.hash);
+                if self.visit_ro_skipped_cond(
+                    &mut walk,
+                    &mut opener,
+                    inc,
+                    row_sites,
+                    tainted,
+                    !is_ro_file || ic.has_skipped_inc,
+                    ic.cond,
+                    ic.hash,
+                    &ic.read_def_files,
+                    None,
+                ) {
+                    break;
                 }
             }
         }

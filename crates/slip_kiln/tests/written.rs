@@ -1840,8 +1840,7 @@ void h() { f(a); }
 ";
     with_unit("origin-friend-defined", src, |u| {
         let r = written_refs(u);
-        let call =
-            r.iter().find(|x| bytes(u, x.name) == at(src, "f(a)", "f")).expect("the call");
+        let call = r.iter().find(|x| bytes(u, x.name) == at(src, "f(a)", "f")).expect("the call");
         let friend = decl_at(u, at(src, "friend void f(A) {}", "f").0);
         assert_eq!(origin(u, call.referent), friend, "the defined friend is followed");
     });
