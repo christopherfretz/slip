@@ -77,6 +77,15 @@ pub(crate) struct CtxInfo {
     pub post_ns: Vec<NsSegment>,
 }
 
+/// Extracted target metadata of a `UsingDirective`, `NamespaceAlias`, or
+/// `Using` declaration for WA3 / SF6 reliability checks.
+struct DeclTargetRef {
+    is_global: bool,
+    comps: Vec<(Option<DeclId>, Option<DeclId>)>,
+    entity: Option<DeclId>,
+    ref_udir: Option<DeclId>,
+}
+
 /// Decomposed namespace qualifier chain immediately preceding a reference.
 #[derive(Clone, Debug)]
 pub(crate) struct NsQualChain {
@@ -634,33 +643,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         Ok(ok)
     }
 
-    fn compute_decl_target_reliable(
-        &mut self,
-        decl: DeclId,
-        visiting: &mut HashSet<DeclId>,
-    ) -> Result<bool, String> {
-        if let Some(&cached) = self.decl_target_reliable.get(&decl) {
-            return Ok(cached);
-        }
-        if !visiting.insert(decl) {
-            return Ok(false);
-        }
-
-        let kind = self.unit.ast().decls.get(decl).kind();
-        let in_moved = if matches!(
-            kind,
-            DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum
-        ) {
-            self.entity_info(decl)?.moves
-        } else {
-            let parent = self.unit.ast().decls.get(decl).ctx();
-            self.ctx_info(parent)?.moves
-        };
-
-        // Collect target written ref ids for `decl`:
-        // - `NamespaceAlias` and `Using` claim their target refs via `enclosed_by(decl)`.
-        // - `UsingDirective` records `ext.name` (ending at the target `WrittenRef`'s `range.hi`)
-        //   without claiming it under `enclosed_by(decl)`, so match via `udir_refs_by_hi`.
+    fn collect_decl_target_refs(&mut self, decl: DeclId) -> Vec<DeclTargetRef> {
         let mut target_wids: Vec<WrittenRefId> = {
             let table = &self.unit.ast().written_refs;
             table
@@ -695,46 +678,64 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 target_wids.extend(wids.iter().copied());
             }
         }
+        let table = &self.unit.ast().written_refs;
+        target_wids
+            .into_iter()
+            .map(|wid| {
+                let r = table.get(wid);
+                let qual = self.ns_qualifier_chain(wid);
+                let comps = qual
+                    .components
+                    .iter()
+                    .map(|&qid| (table.get(qid).entity, table.using_directive(qid)))
+                    .collect();
+                DeclTargetRef {
+                    is_global: qual.global,
+                    comps,
+                    entity: r.entity,
+                    ref_udir: table.using_directive(wid),
+                }
+            })
+            .collect()
+    }
 
-        // Gather metadata for all target written refs before mutable calls.
-        let targets: Vec<(
-            WrittenRefId,
-            bool,
-            Vec<(Option<DeclId>, Option<DeclId>)>,
-            Option<DeclId>,
-            Option<DeclId>,
-        )> = {
-            let table = &self.unit.ast().written_refs;
-            target_wids
-                .into_iter()
-                .map(|wid| {
-                    let r = table.get(wid);
-                    let qual = self.ns_qualifier_chain(wid);
-                    let comps = qual
-                        .components
-                        .iter()
-                        .map(|&qid| (table.get(qid).entity, table.using_directive(qid)))
-                        .collect();
-                    (wid, qual.global, comps, r.entity, table.using_directive(wid))
-                })
-                .collect()
-        };
+    fn compute_decl_target_reliable(
+        &mut self,
+        decl: DeclId,
+        visiting: &mut HashSet<DeclId>,
+    ) -> Result<bool, String> {
+        if let Some(&cached) = self.decl_target_reliable.get(&decl) {
+            return Ok(cached);
+        }
+        if !visiting.insert(decl) {
+            return Ok(false);
+        }
 
+        let kind = self.unit.ast().decls.get(decl).kind();
+        let in_moved =
+            if matches!(kind, DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum) {
+                self.entity_info(decl)?.moves
+            } else {
+                let parent = self.unit.ast().decls.get(decl).ctx();
+                self.ctx_info(parent)?.moves
+            };
+
+        let targets = self.collect_decl_target_refs(decl);
         if targets.is_empty() {
             return Ok(false);
         }
 
-        for (_wid, is_global, comps, ent_opt, ref_udir) in targets {
+        for target in targets {
             // A target written without leading `::` inside a moving block or
             // moving function/class resolves relative to the moved scope
             // post-image, so its post-image target is unknown (WA3 / SF6).
-            if in_moved && !is_global {
+            if in_moved && !target.is_global {
                 return Ok(false);
             }
 
             // Check any written using-directive that found the first component
             // (or the target itself when unqualified).
-            let first_udir = comps.first().and_then(|&(_, u)| u).or(ref_udir);
+            let first_udir = target.comps.first().and_then(|&(_, u)| u).or(target.ref_udir);
             if let Some(u) = first_udir
                 && !is_synthetic_or_invalid(self.unit.ast(), u)
                 && !self.compute_decl_target_reliable(u, visiting)?
@@ -745,14 +746,14 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             // Check every `NamespaceAlias` traversed by the qualifier or named
             // directly as the target.
             let mut alias_decls = Vec::new();
-            for (comp_ent, _) in &comps {
+            for (comp_ent, _) in &target.comps {
                 if let Some(e) = *comp_ent
                     && self.unit.ast().decls.get(e).kind() == DeclKind::NamespaceAlias
                 {
                     alias_decls.push(e);
                 }
             }
-            if let Some(e) = ent_opt
+            if let Some(e) = target.entity
                 && self.unit.ast().decls.get(e).kind() == DeclKind::NamespaceAlias
             {
                 alias_decls.push(e);
@@ -761,7 +762,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 // If an alias itself moves while `decl` accesses it from outside
                 // (or via a qualifier), its enclosing namespace moved, so fail closed.
                 let alias_in_moved = self.entity_info(alias_decl)?.moves;
-                if alias_in_moved && (!in_moved || !comps.is_empty()) {
+                if alias_in_moved && (!in_moved || !target.comps.is_empty()) {
                     return Ok(false);
                 }
                 if !self.compute_decl_target_reliable(alias_decl, visiting)? {

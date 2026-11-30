@@ -154,10 +154,7 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
     // `slip_digest::check_spellings` (`placed_refs`) uses `ranges::file_range_of_span`
     // (tier 0/1 only), so tier-2 `#define` body landings return `NotSeen` from
     // `check_spellings`; we verify those additionally via `ranges::spelled_range`.
-    let t2_edits_exist = edit_set
-        .edits
-        .iter()
-        .any(|e| e.tiers & slip_model::edits::tiers::T2 != 0);
+    let t2_edits_exist = edit_set.edits.iter().any(|e| e.tiers & slip_model::edits::tiers::T2 != 0);
     let mut is_t2_obl: Vec<bool> = Vec::with_capacity(built.overlay.spellings.len());
     // Map obligations from original temp root to `post_root`.
     let mut obligations: Vec<Obligation> = Vec::new();
@@ -247,7 +244,8 @@ fn assert_spelled_obligations_hold(res: &CaseResult, std: &str, rule_val: &Migra
                     );
                     let mut t2_ok = vec![false; obs_list.len()];
                     if is_t2_c.iter().any(|&b| b) {
-                        let mut k = Keys::with_rules(&input, &rules_c, ReadOnly::files(&ro), &[], &[]);
+                        let mut k =
+                            Keys::with_rules(&input, &rules_c, ReadOnly::files(&ro), &[], &[]);
                         for wr in written::all_written_refs(unit) {
                             let Some((f, lo, hi)) =
                                 slip_kiln::ranges::spelled_range(unit.sm(), wr.name)
@@ -1933,7 +1931,7 @@ fn fr1_wa1_wa2_every_keep_casts_a_vote() {
 fn fr1_wa3_sf6_relative_targets_and_m14() {
     // WA3-1 (p17): relative alias in moved block with `acme::sub::y = 99` in dep.
     // Must respell `S::y` -> `legacy::sub::y` (NOT silently bind `acme::sub::y`).
-    let res_p17 = run_inline_case(
+    let res_rel_alias = run_inline_case(
         "wa3-p17-relative-alias-moved",
         rule(),
         "stay legacy::sub::y",
@@ -1970,12 +1968,12 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
         None,
     )
     .unwrap();
-    assert!(res_p17.passed, "{}", res_p17.summary());
-    assert_clang_compiles_post(&res_p17, "c++20");
-    assert_spelled_obligations_hold(&res_p17, "c++20", &rule());
+    assert!(res_rel_alias.passed, "{}", res_rel_alias.summary());
+    assert_clang_compiles_post(&res_rel_alias, "c++20");
+    assert_spelled_obligations_hold(&res_rel_alias, "c++20", &rule());
 
     // WA3-2 (p13): using-declaration and relative alias inside a moved block.
-    let res_p13 = run_inline_case(
+    let res_using_alias = run_inline_case(
         "wa3-p13-using-and-relative-alias",
         rule(),
         "stay legacy::sub::y",
@@ -2015,17 +2013,17 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     )
     .unwrap();
     assert!(
-        res_p13.passed,
+        res_using_alias.passed,
         "{}\nACTUAL:\n{}",
-        res_p13.summary(),
-        String::from_utf8_lossy(&res_p13.actual_post["a.cpp"])
+        res_using_alias.summary(),
+        String::from_utf8_lossy(&res_using_alias.actual_post["a.cpp"])
     );
-    assert_clang_compiles_post(&res_p13, "c++20");
-    assert_spelled_obligations_hold(&res_p13, "c++20", &rule());
+    assert_clang_compiles_post(&res_using_alias, "c++20");
+    assert_spelled_obligations_hold(&res_using_alias, "c++20", &rule());
 
     // WA3-3 (p14): relative `using namespace det;` in moved block vs qualified
     // `using namespace legacy::det;` in staying `namespace user`.
-    let res_p14 = run_inline_case(
+    let res_directives = run_inline_case(
         "wa3-p14-directives",
         rule(),
         "stay legacy::det::s",
@@ -2058,9 +2056,9 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
         None,
     )
     .unwrap();
-    assert!(res_p14.passed, "{}", res_p14.summary());
-    assert_clang_compiles_post(&res_p14, "c++20");
-    assert_spelled_obligations_hold(&res_p14, "c++20", &rule());
+    assert!(res_directives.passed, "{}", res_directives.summary());
+    assert_clang_compiles_post(&res_directives, "c++20");
+    assert_spelled_obligations_hold(&res_directives, "c++20", &rule());
 
     // WA3-4 (adversarial variant): relative `using namespace det;` in moved block
     // with `acme::det::s = 99` in dep — silent rebind prevented!
@@ -2252,7 +2250,7 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
     // m14 killer: using-declaration in a stayer (`namespace user`) naming a
     // MOVER (`legacy::m`) vs a STAYER (`legacy::s`): `m` must be respelled to
     // `acme::m` (NOT kept by `using_shadow_keeps`), while `s` is kept!
-    let res_m14 = run_inline_case(
+    let res_using_mover = run_inline_case(
         "m14-using-decl-in-stayer-names-mover",
         rule(),
         "stay legacy::s",
@@ -2283,10 +2281,10 @@ fn fr1_wa3_sf6_relative_targets_and_m14() {
         None,
     )
     .unwrap();
-    assert!(res_m14.passed, "{}", res_m14.summary());
-    // Note: in `res_m14`, `using legacy::m;` is untouched before M4-R4 so we verify
+    assert!(res_using_mover.passed, "{}", res_using_mover.summary());
+    // Note: in `res_using_mover`, `using legacy::m;` is untouched before M4-R4 so we verify
     // `acme::m` was written on `return s + acme::m;` (and `s` stayed unqualified).
-    let post_m14 = String::from_utf8_lossy(&res_m14.actual_post["a.cpp"]);
+    let post_m14 = String::from_utf8_lossy(&res_using_mover.actual_post["a.cpp"]);
     assert!(post_m14.contains("return s + acme::m;"), "m14 post: {post_m14}");
 
     // WA3-7 (adversarial variant): alias-to-alias chain (`S2 = S1` inside moved block,
@@ -2395,11 +2393,8 @@ fn fr1_sf4_and_ne2_pins_must_cure() {
         DirectiveDecision::Untouched,
         None,
     );
-    let refusals: Vec<_> = edits
-        .claims
-        .iter()
-        .filter(|c| c.reason == slip_model::edits::Reason::Dependent)
-        .collect();
+    let refusals: Vec<_> =
+        edits.claims.iter().filter(|c| c.reason == slip_model::edits::Reason::Dependent).collect();
     assert_eq!(refusals.len(), 2, "expected 2 dependent refusals, got {refusals:?}");
     let pins_list = pins_opt.expect("dependent refusals record PinEntry rows");
     assert_eq!(pins_list.len(), 2, "expected 2 pin entries, got {pins_list:?}");
@@ -2473,11 +2468,8 @@ fn fr1_sf4_and_ne2_pins_must_cure() {
         DirectiveDecision::Untouched,
         None,
     );
-    let reps: Vec<_> = edits_ro
-        .claims
-        .iter()
-        .filter(|c| c.stance == slip_model::edits::Stance::Replace)
-        .collect();
+    let reps: Vec<_> =
+        edits_ro.claims.iter().filter(|c| c.stance == slip_model::edits::Stance::Replace).collect();
     assert_eq!(reps.len(), 1, "expected 1 replace for captured X: {reps:?}");
     assert!(
         reps[0].subjects.is_empty(),
@@ -2575,7 +2567,8 @@ fn fr1_sf2_sf3_m19_and_sf7() {
     // MUST produce a `Refuse(Reason::NotPlain)` with `pin none` (never a silent drop!).
     let files_sf3 = [(
         "a.cpp",
-        b"namespace legacy { int ok() { return 1; } }\nint u() { return legacy::ok(); }\n".as_slice(),
+        b"namespace legacy { int ok() { return 1; } }\nint u() { return legacy::ok(); }\n"
+            .as_slice(),
     )];
     let tree = Tree::new(&common::work_root(), "sf3-unresolved", &files_sf3).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
@@ -2669,15 +2662,15 @@ fn fr1_sf2_sf3_m19_and_sf7() {
             assert_eq!(refuse.reason, slip_model::edits::Reason::NotPlain);
             assert!(refuse.pins.is_empty(), "unresolved refusal must have pin none: {refuse:?}");
         }
-        other => panic!("SF3 violation: expected Refuse(NotPlain) for unresolved ref, got {other:?}"),
+        other => {
+            panic!("SF3 violation: expected Refuse(NotPlain) for unresolved ref, got {other:?}")
+        }
     }
 
     // Also test SF3 end-to-end through `plan_requalify` on a TU containing a
     // real Kiln `REF_UNRESOLVED` entry (`unknown_ident` in a broken function).
-    let files_unres = [(
-        "a.cpp",
-        b"namespace legacy { int f() { return unknown_ident; } }\n".as_slice(),
-    )];
+    let files_unres =
+        [("a.cpp", b"namespace legacy { int f() { return unknown_ident; } }\n".as_slice())];
     let tree_u = Tree::new(&common::work_root(), "sf3-plan-unresolved", &files_unres).unwrap();
     let root_u = tree_u.root().to_string_lossy().into_owned();
     let own_u = Ownership {
@@ -2779,7 +2772,7 @@ fn fr1_sf2_sf3_m19_and_sf7() {
     // SF7 (p19): `H{}.operator Mine().v` in a stayer where `Mine` moves — must
     // rewrite cleanly to `H{}.operator acme::Mine().v` instead of over-refusing
     // as `contested`!
-    let res_p19 = run_inline_case(
+    let res_conv = run_inline_case(
         "sf7-p19-conversion-name",
         rule(),
         "stay legacy::H\nstay legacy::g()",
@@ -2802,9 +2795,9 @@ fn fr1_sf2_sf3_m19_and_sf7() {
         None,
     )
     .unwrap();
-    assert!(res_p19.passed, "{}", res_p19.summary());
-    assert_clang_compiles_post(&res_p19, "c++20");
-    assert_spelled_obligations_hold(&res_p19, "c++20", &rule());
+    assert!(res_conv.passed, "{}", res_conv.summary());
+    assert_clang_compiles_post(&res_conv, "c++20");
+    assert_spelled_obligations_hold(&res_conv, "c++20", &rule());
 }
 
 // ---------------------------------------------------------------------------
@@ -2882,10 +2875,8 @@ fn run_synthetic_cost_tu(name: &str, groups: usize) -> CostRun {
     }
     src.push_str("}\n");
     for i in 0..groups {
-        let _ = writeln!(
-            src,
-            "constexpr int ext_{i}() {{ return legacy::dep_{i} + legacy::mv_{i}; }}"
-        );
+        let _ =
+            writeln!(src, "constexpr int ext_{i}() {{ return legacy::dep_{i} + legacy::mv_{i}; }}");
         if i % 4 == 0 {
             let _ = writeln!(src, "constexpr int cr_{i}() {{ return CROSS_{i}(mv_{i}); }}");
         }
@@ -3041,9 +3032,10 @@ fn cost_guide_real_distinct_refs_and_memory_and_votes() {
     let rss_delta_kb = large.rss_after_kb.saturating_sub(large.rss_before_kb);
     let hwm_delta_kb = large.hwm_after_kb.saturating_sub(large.hwm_before_kb);
     let plan_vs_parse = large.plan_secs / large.parse_secs.max(1e-6);
-    let consulted_scale = large.consulted_len as f64 / small.consulted_len.max(1) as f64;
-    let capture_per_ref =
-        large.capture_queries as f64 / large.counters.references_examined.max(1) as f64;
+    let consulted_scale = f64::from(u32::try_from(large.consulted_len).unwrap())
+        / f64::from(u32::try_from(small.consulted_len.max(1)).unwrap());
+    let capture_per_ref = f64::from(u32::try_from(large.capture_queries).unwrap())
+        / f64::from(u32::try_from(large.counters.references_examined.max(1)).unwrap());
 
     eprintln!(
         "SF1 cost_guide (small=100 groups): refs={} dep={} keeps={} edits={} refusals={} \

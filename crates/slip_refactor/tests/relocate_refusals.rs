@@ -2138,18 +2138,66 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 /// `refuse(unsupported_role) ... pin none` (no stay set cures an unimplemented
 /// lookup route); M4-R2 removes these entries when R6a takes over `Lookup::Adl`.
 const UNCURABLE: &[(&str, &str, &str)] = &[
-    ("adl-home-is-associated-kept", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("adl-hidden-friend-refused", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("adl-hidden-friend-greedy-kept", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("adl-greedy-in-home-refused", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("friend-hidden-moves-with-class", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("s5-hidden-friend-against-object-pins-class", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("shape-s01-vector-targ-arrival", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("shape-s02-hidden-friend-capture", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("hazard-04-adl-staying-callee-moved-arg", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("planted-swap-template", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("planted-to-string-template", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
-    ("planted-hash-value-template", "refuse(unsupported_role)", "M4-R2 interim SF2 refusal on Lookup::Adl"),
+    (
+        "adl-home-is-associated-kept",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "adl-hidden-friend-refused",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "adl-hidden-friend-greedy-kept",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "adl-greedy-in-home-refused",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "friend-hidden-moves-with-class",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "s5-hidden-friend-against-object-pins-class",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "shape-s01-vector-targ-arrival",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "shape-s02-hidden-friend-capture",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "hazard-04-adl-staying-callee-moved-arg",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "planted-swap-template",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "planted-to-string-template",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
+    (
+        "planted-hash-value-template",
+        "refuse(unsupported_role)",
+        "M4-R2 interim SF2 refusal on Lookup::Adl",
+    ),
 ];
 
 #[test]

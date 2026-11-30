@@ -1647,14 +1647,26 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
 - **R1 (`09` §6.2 R1, tested before R12)**: Any reference whose whole-name
   location is read-only (file class `ReadOnly` or per-inclusion read-only
   reading of an owned header) is never edited. Local-scope / `Member` /
-  `Injected` / `Builtin` and stayer referents are skipped; a moving referent
-  emits `refuse(not_owned)` anchored per `09` §11.2 with pin set `{E}`.
+  `Injected` / `Builtin` and stayer referents still emit a `keep` vote when
+  their spelled bytes live in an owned clean file (e.g. a tier-2 owned macro
+  body expanded in a read-only file or a per-inclusion read-only reading of an
+  owned header; WP-195 FR1, WA1/WA2), and are skipped otherwise; a moving
+  referent emits `refuse(not_owned)` anchored per `09` §11.2 with pin set `{E}`
+  (or `pin none` for `Lookup::Adl` until M4-R2 computes associated entities).
 - **R2(0) (`09` §6.2 R2(0))**: A name found in a local scope
   (`FoundScope::Local(_)` — block, parameters, class or base, template
   parameters, lambda, enumeration, designator, label) is kept immediately with
-  **no capture test and no side test**.
+  **no capture test and no side test**. Conversion-function member names
+  (`DeclKind::CXXConversion`, e.g. `operator Mine`) omit the outer span keep
+  vote because their nested type token votes independently (WP-195 FR1, SF7).
 - **R2(d) (`09` §6.2 R2(d))**: `Lookup::Member`, `Lookup::Injected`, and
   `Lookup::Builtin` are kept without qualification.
+- **Interim M4-R2 refusals (WP-195 FR1, SF2)**: `Lookup::Adl` in an owned file
+  fails closed with `refuse(unsupported_role)` and `pin none` until M4-R2
+  (R6a) lands. `Lookup::Both` that fails R2(b)/R2(c)/using-shadow (or is
+  captured) fails closed with `refuse(unsupported_role)` pinning the moving
+  side among `{E, ctx(p)}` (which restores R2(b) and cures it; `pin none` when
+  captured), never silent `NotApplicable`.
 - **First-identifier capture test (`09` §6.2 R2, R5)**: For non-local ordinary
   lookups, the first written identifier is checked against `CaptureSource`:
   - `MergeOnly` exempts a namespace qualifier component (`sub::x`), never a
@@ -1664,15 +1676,23 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   identifier is not captured and every namespace / namespace-alias component of
   its qualifier resolves post-image to `home(E)`'s path (honouring written
   inline namespaces, U1 directives on the first component, and U3 aliases).
+  Untouched directives, namespace aliases, and using-declarations whose target
+  is written relative to (or inside) a moving block/context — or traverses an
+  unreliable alias or directive — are treated as unknown (WP-195 FR1, WA3/SF6),
+  forcing R3/R4 to respell from the root (or refuse if uneditable). Namespace
+  aliases and using-declarations are units (`entity_info` determines their
+  post-image enclosing namespace even inside mixed blocks).
 - **R2(b) (`09` §6.2 R2(b))**: An unqualified name found in an enclosing
   namespace (ignoring compiler-synthesised implicit `UsingDirective`s for
   unnamed/inline namespaces) is kept iff its first identifier is not captured
-  and either `E` is outside `rule.from` or `E` and `ctx(p)` end on the same
-  side (`ent.moves == cinfo.moves`).
+  and either neither `E` nor `ctx(p)` is affected by the move (`!ent.under_from
+  && !cinfo.moves`) or `home(E)`'s post-image namespace encloses `ctx(p)`'s
+  post-image namespace.
 - **R2(c) (`09` §6.2 R2(c))**: An unqualified name found through a written
   using-directive `U` is kept iff its first identifier is not captured and
   `home(E)` is nominated post-image by `U` (or U1's retargeted/paired
-  directive) from a scope that still applies.
+  directive, failing closed on untouched relative directives in moving contexts
+  per WA3) from a scope that still applies.
 - **R3 (`09` §6.2 R3, MF9)**: A qualified name that fails R2(a) is respelled
   from `home(E)`'s path (keeping written inline namespaces and any written
   leading `::`). A U3-valid leading alias component is kept when free; a
@@ -1694,25 +1714,36 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   written name (`[whole_lo, name.hi)`, including leading `::` and all namespace
   qualifier tokens) as one `Piece::Spelled { key, text }` where `key` is the
   referent's pre-image `KeyId` (`Keys::key_id(written::origin(unit, referent))`,
-  verified by `slip_digest::spelling::check_spellings`). A multi-token name
-  whose tokens cross tiers or macro boundaries is `refuse(crossing)` only when
-  it needs an edit (silent when R2 keeps it; tested after R1 and before R8).
-  Tier 0, tier 1 (excluding stringised / paste-operand parameters, which refuse
-  `pasted` per `09` §9.1), and owned tier 2 macro-body references are editable;
-  read-only tier 2 (`macro_body`), tier 3 (`pasted`), and tier X (`crossing`,
-  `not_a_file`, `directive`, `rebuilt`, `file_recoded`) refuse with §11.3 pins.
-- **R9 interim (`09` §6.2 R9, `Reason::Dependent = 40`)**: A dependent name
-  with no definition-context found set, an empty found set, or whose found set
-  all passes R2 is kept (no refusal). Otherwise, in a read-only file it emits
+  verified by `slip_digest::spelling::check_spellings`). A `replace` claim's
+  `subjects` lists ONLY the moving units whose staying removes the need for the
+  edit (never a read-only or staying referent; WP-195 FR1 Addendum N-E2), so
+  `slip_reduce`'s `contested` pin promotion (§8.3, OPEN-1) always produces a
+  curable pin set (or `pin none`). A multi-token name whose tokens cross tiers
+  or macro boundaries is `refuse(crossing)` only when it needs an edit (silent
+  when R2 keeps it; tested after R1 and before R8). Tier 0, tier 1 (excluding
+  stringised / paste-operand parameters, which refuse `pasted` per `09` §9.1),
+  and owned tier 2 macro-body references are editable; read-only tier 2
+  (`macro_body`), tier 3 (`pasted`), and tier X (`crossing`, `not_a_file`,
+  `directive`, `rebuilt`, `file_recoded`) refuse with §11.3 pins.
+- **R9 interim (`09` §6.2 R9, `Reason::Dependent = 40`) & unresolved entries
+  (SF3)**: Entries flagged `REF_UNRESOLVED`, and entity-less entries lacking
+  `REF_DEPENDENT` (not `REF_BUILTIN`), refuse with `Reason::NotPlain` and
+  `pin none` in owned files (never silently dropped). A dependent name with no
+  definition-context found set, an empty found set, or whose found set all
+  passes R2 is kept (no refusal). Otherwise, in a read-only file it emits
   `refuse(not_owned)` (R1, pinning the moving members of the found set); in an
   owned file it emits `refuse(dependent)` (`Reason::Dependent = 40`) pinning
   the moving members of the found set plus `ctx(p)`'s unit if `ctx(p)` moves
-  (or the moving members of the found set alone when qualified).
-- **`keep` votes (`09` §3.4)**: Every kept reference whose referent, enclosing
-  context, or first identifier is of interest writes a `keep` claim covering
-  the whole written name; kept qualified references whose qualifier components
-  lie in an owned macro body also emit tier-2 `keep` votes on those components
-  so conflicting macro-body edits contest cleanly.
+  (or the moving members of the found set alone when qualified; **`pin none`**
+  when captured under R5 per `09` §11.3, WP-195 FR1 SF4).
+- **`keep` votes (`09` §3.4, `spec/edits.md` §4.3; WP-195 FR1 WA1/WA2)**:
+  **Every** kept reference casts a `keep` vote on its owned bytes, whatever its
+  interest — across R2(0), R2(a)–(d), R1 owned-byte skips (tier-2 owned macro
+  bodies expanded in read-only files and per-inclusion read-only readings of
+  owned headers), macro tiers 1 and 2, multi-configuration headers, and kept
+  dependent names. Kept qualified references whose qualifier components lie in
+  an owned macro body also emit tier-2 `keep` votes on those components so
+  conflicting macro-body edits contest cleanly.
 
 ### 10.3 Counters (`m4.r1a.*`)
 
@@ -1750,11 +1781,14 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   claims, consulted negative-lookup remapping, and the in-process migration case
   driver (`tests/common/migrate_driver.rs`).
 - `crates/slip_refactor/tests/requalify.rs` — M4-R1a requalification rule
-  engine tests: all 30 `M4-R1a` + 7 `M4-M1a` `INDEX.md` cases (including
+  engine tests: all 30 `M4-R1a` + 9 `M4-M1a` `INDEX.md` cases (including
   `clang++-19` post-image compile checks and `slip_digest::spelling::
-  check_spellings` trusted-base verification), `engine_every_lookup_consulted`,
-  adversarial variant probes `V1`–`V12`, and the 300,000-reference cost-guide
-  benchmark.
+  check_spellings` trusted-base verification on both INDEX and inline cases),
+  `engine_every_lookup_consulted`, adversarial variant probes `V1`–`V12`,
+  Fix Round 1 regression & variant suites (`fr1_wa1_wa2_every_keep_casts_a_vote`,
+  `fr1_wa3_sf6_relative_targets_and_m14`, `fr1_sf4_and_ne2_pins_must_cure`,
+  `fr1_sf2_sf3_m19_and_sf7`), and the non-flaky distinct-reference cost, memory,
+  and vote-volume benchmark (`cost_guide_real_distinct_refs_and_memory_and_votes`).
 
 ## Open questions
 
