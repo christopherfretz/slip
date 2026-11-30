@@ -373,7 +373,10 @@ fn map_shard_with_reach_net(
     // WP-156 fix round 3, L0).
     parse.written = true;
     ensure_reach_net_written(&mut parse, options.reach_net);
-    if transform.is_some() {
+    // An owned walk classifies files under per-file ownership, which reads
+    // the inclusion rows of the preprocessing record (`spec/verify.md`
+    // §2.1, WP-180); without them every file is read-only.
+    if transform.is_some() || owned.is_some() {
         parse.pp_record = true;
     }
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);

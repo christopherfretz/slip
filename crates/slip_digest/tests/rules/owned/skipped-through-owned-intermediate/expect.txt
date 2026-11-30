@@ -1,0 +1,12 @@
+# WP-180 FR1 S4 (m11): mid.h is owned by path but entered through read-only
+# dep.h, so its skipped #include "own.h" still seeds own.h as read-only.
+added acme
+added acme::ViaOwnedMid
+added acme::ViaOwnedMid::v
+added u(acme::ViaOwnedMid *)
+removed legacy
+removed legacy::ViaOwnedMid
+removed legacy::ViaOwnedMid::v
+removed u(legacy::ViaOwnedMid *)
+use 1 via 0 direct 0
+fixed M acme::ViaOwnedMid

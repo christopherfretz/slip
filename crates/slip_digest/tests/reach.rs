@@ -473,7 +473,7 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
             let rules = RuleTable::empty();
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
             let rep = audit(&input, &opts(&rules, false));
             let err = rep.check_accounted().expect_err("must fail closed on unaccounted node");
             assert!(
@@ -552,7 +552,7 @@ fn run_stdlib_tu(
                 paths.get(f.index()).cloned().unwrap_or_default()
             };
             let rules = RuleTable::empty();
-            let input = Input { ast, sm, subject_path: &path };
+            let input = Input { ast, sm, subject_path: &path, inclusions: None };
 
             let t0 = Instant::now();
             let base = slip_digest::digest(&input, &opts(&rules, false));

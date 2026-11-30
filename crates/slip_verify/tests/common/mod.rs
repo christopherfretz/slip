@@ -259,6 +259,7 @@ impl Run {
             consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
         }
     }
 

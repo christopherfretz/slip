@@ -111,6 +111,7 @@ pub fn old_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     })
 }
 

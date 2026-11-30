@@ -121,6 +121,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; 8]>) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     s.validate().expect("a valid shard");
     s
@@ -159,6 +160,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     s.validate().expect("a valid shard");
     s

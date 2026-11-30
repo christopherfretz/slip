@@ -483,7 +483,11 @@ fn run_one(l: &mut Loaded<'_>, script: &Script) -> Ran {
     let snippet =
         slip_kiln::snippet::Snippet { files: &refs, main: MAIN, include: &[""], std: &header.std };
     let args: Vec<&str> = header.args.iter().map(String::as_str).collect();
-    let extra = slip_kiln::snippet::Extra { args: &args, target: header.target.as_deref() };
+    let extra = slip_kiln::snippet::Extra {
+        args: &args,
+        target: header.target.as_deref(),
+        ..Default::default()
+    };
     let owned = script.owned;
     let owned = move |_: &[u8]| owned;
     let parsed = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
@@ -565,7 +569,7 @@ fn key_names(p: &slip_kiln::snippet::Parsed<'_>) -> BTreeMap<Digest, String> {
                     paths.get(f.index()).cloned().unwrap_or_default()
                 };
                 let rules = slip_model::keys::RuleTable::empty();
-                let input = slip_digest::Input { ast, sm, subject_path: &path };
+                let input = slip_digest::Input { ast, sm, subject_path: &path, inclusions: None };
                 let options = slip_digest::Options {
                     rules: &rules,
                     // The empty table reads no ownership (verify.md §2.1).

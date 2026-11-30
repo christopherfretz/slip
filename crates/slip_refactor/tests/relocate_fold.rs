@@ -1036,6 +1036,7 @@ fn mf2_perf_benchmark_std_headers_and_openings() {
                         ast: unit.ast(),
                         sm: unit.sm(),
                         subject_path: &subject_path,
+                        inclusions: unit.inclusions(),
                     };
                     let d_opts = digest_options(&key_rules, &ro_files);
                     let digest_out = slip_digest::digest(&input, &d_opts);
@@ -1828,6 +1829,7 @@ fn fold_mf2_openings_linear_growth_1600_vs_6400() {
                             ast: unit.ast(),
                             sm: unit.sm(),
                             subject_path: &subject_path,
+                            inclusions: unit.inclusions(),
                         };
                         let d = slip_digest::digest(&input, &digest_options(&key_rules, &ro));
                         for _ in 0..5 {

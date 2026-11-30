@@ -98,6 +98,7 @@ fn key_of(src: &str, needle: &str) -> Digest {
             ast: p.ast,
             sm: p.sm,
             subject_path: &|f| paths.get(f.index()).cloned().unwrap_or_default(),
+            inclusions: Some(p.inclusions()),
         };
         let rules = RuleTable::new(vec![]).unwrap();
         let recs = records(&input, &rules, ReadOnly::NO_FILE, &[], &[]).unwrap();
@@ -127,6 +128,7 @@ fn check_post_spellings(
             ast: p.ast,
             sm: p.sm,
             subject_path: &|f| paths.get(f.index()).cloned().unwrap_or_default(),
+            inclusions: Some(p.inclusions()),
         };
         check_spellings(p.unit(), &input, rules, ReadOnly::NO_FILE, &[], &[], obligations)
     })
@@ -218,6 +220,7 @@ fn map_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     };
     shard.validate().unwrap();
     shard

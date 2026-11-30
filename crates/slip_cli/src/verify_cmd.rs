@@ -101,6 +101,7 @@ fn check_existing_staleness(
     Ok(())
 }
 
+#[allow(clippy::too_many_lines, reason = "one linear command: plan, run, fold, report")]
 fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8> {
     // The store, exclusively, and at once the signal handling (§8.2).
     let store = commands::open_store(&a.run.store, Access::Exclusive)?;
@@ -201,11 +202,14 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
             .map_err(input)?;
         report.directory_at(position, &o.command.directory);
     }
-    ownership_fold
+    let peak = ownership_fold
         .finish(&mut report, a.findings as usize, &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
+    if report.has_rules() {
+        report.set_ownership_counters(peak.counters());
+    }
 
     if let Some(path) = &a.report {
         write_report(path, &report.to_json())?;
@@ -466,6 +470,7 @@ mod tests {
             consulted: None,
             relaxed: None,
             owned_lists: None,
+            ownership_pending: None,
         }
         .to_bytes()
     }

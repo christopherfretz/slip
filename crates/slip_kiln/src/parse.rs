@@ -301,6 +301,9 @@ pub struct Unit<'r> {
     sm: &'r SourceManager,
     oven: &'r Oven,
     pp_record: Option<&'r PpRecord>,
+    /// Extracted inclusion rows for units built without a live `PpRecord`
+    /// (`Unit::of_snippet`, WP-180).
+    inclusions: Option<&'r crate::inclusions::Inclusions>,
     lookups: Option<&'r Lookups>,
     /// The interner of the unit's identifiers and the lexer options of
     /// its preprocessor: what Kiln's lexer needs, read by
@@ -336,6 +339,7 @@ impl<'r> Unit<'r> {
             sm,
             oven,
             pp_record: None,
+            inclusions: None,
             lookups: None,
             interner,
             lex,
@@ -345,6 +349,15 @@ impl<'r> Unit<'r> {
             inputs: &[],
             errors,
         }
+    }
+
+    /// Attaches extracted inclusion rows to a snippet unit.
+    pub(crate) fn with_inclusions(
+        mut self,
+        inclusions: &'r crate::inclusions::Inclusions,
+    ) -> Unit<'r> {
+        self.inclusions = Some(inclusions);
+        self
     }
 
     /// The AST.
@@ -374,6 +387,13 @@ impl<'r> Unit<'r> {
     /// of the AST's interner ([`Ast::symbols`]).
     pub fn pp_record(&self) -> Option<&'r PpRecord> {
         self.pp_record
+    }
+
+    /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
+    /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
+    /// parse); `None` when the preprocessing record was not requested.
+    pub fn inclusions(&self) -> Option<&'r crate::inclusions::Inclusions> {
+        self.inclusions
     }
 
     /// What header search looked at ([`Lookups`]), when
@@ -558,6 +578,7 @@ fn new_shard(
         consulted: None,
         relaxed: None,
         owned_lists: None,
+        ownership_pending: None,
     }
 }
 
@@ -647,11 +668,16 @@ fn parse_observer_hooked<R: Send>(
         let (inputs, buffers, respelled) =
             collect_inputs(fe, effective_dir, overlay_ref, overlaid_real_ref)?;
         let lookups = Lookups::of(fe, || driver(program_ref, line_ref));
+        let inclusions = fe
+            .pp
+            .record()
+            .map(|rec| crate::inclusions::Inclusions::from_record(rec, fe.sm, fe.main_file));
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
             oven: fe.oven,
             pp_record: fe.pp.record(),
+            inclusions: inclusions.as_ref(),
             lookups: lookups.as_ref(),
             interner: fe.interner,
             lex: *fe.pp.lex_options(),

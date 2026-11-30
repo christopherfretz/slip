@@ -1,0 +1,4 @@
+# WP-180 fix round 2 (MF1, q13): .def with default #ifndef DECL included
+# in read-only enum and in owned namespace -> made acme::f1(), determinate.
+use 1 via 1 direct 0
+made acme::f1()
