@@ -1601,6 +1601,18 @@ lookup into shard section 41 (`consulted`):
       compiling. Both routes reach a fixed point that compiles: with a `stay`
       of the other opening's member, this opening's movers are pinned; with
       none (deviation 4), both openings are refused and both stay.
+    - Unclear text (WP-193 fix round 6, audit A1): when some declaration of
+      the root in this translation unit has an opening whose text does not
+      tell whether it is written `inline`, the opening is refused
+      `inline_mismatch` with its movers as the pins. The text from the
+      opening's first token to its name is unclear when an `inline` word in
+      it is followed by anything but blanks and a name (a comment, a line
+      splice), when it holds a line splice (which can split the keyword), or
+      when no run of text joins the first token and the name (a function-like
+      macro's body and argument spelled in different files). Kiln records no
+      `inline` keyword location or written-inline bit of a declaration's own
+      (the AST flag is inherited from the original), so the text is the
+      source, and a reading the text cannot settle refuses.
   Every refusal that applies is written at the anchor (a site refused for two
   reasons carries both in its pin entry, §8.1).
   - **`to_ambiguous` (fix round 4, WD1)** is the fold's (§4.6), from kind 32's
