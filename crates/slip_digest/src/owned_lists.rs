@@ -95,6 +95,8 @@ fn lists_with(
     let query = w.owned_state.query;
     let taints_before = w.taints.len();
     let aborts_before = w.aborts;
+    let cycle_aborts_before = w.cycle_aborts;
+    let node_aborts_before = w.node_aborts;
     let cycles_before = w.owned_state.cycles;
     w.owned_state.query = true;
 
@@ -146,6 +148,8 @@ fn lists_with(
     }
 
     w.aborts = aborts_before;
+    w.cycle_aborts = cycle_aborts_before;
+    w.node_aborts = node_aborts_before;
     w.owned_state.cycles = cycles_before;
     w.owned_state.query = query;
     w.bytes = bytes;
@@ -195,7 +199,7 @@ fn collect_candidates(
     ns_keys: &mut HashMap<DeclId, Option<Key>>,
     causes: &mut Vec<Cause>,
 ) -> u64 {
-    let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &r)| (e, r)).collect();
+    let mut entities: Vec<(DeclId, KeyRes)> = w.keys.iter().map(|(&e, &(r, _))| (e, r)).collect();
     entities.sort_by_key(|&(e, _)| e.index());
 
     let mut unkeyed: u64 = 0;
@@ -566,7 +570,7 @@ mod tests {
                 })
                 .expect("owned namespace var");
             let entity = w.entity(var);
-            w.keys.insert(entity, KeyRes::None(None));
+            w.keys.insert(entity, (KeyRes::None(None), 1));
             let (lists, unkeyed, causes) = super::lists(&mut w);
             assert_eq!(
                 unkeyed, 1,
