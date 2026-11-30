@@ -1738,9 +1738,11 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
         let Some(ref own) = files else {
             unreachable!("enumerate requires a namespace rule, which requires --owned");
         };
-        let mut effective_members: BTreeSet<Digest> = resolved.members.iter().copied().collect();
-        effective_members.extend(&meta.unlisted_parents);
-        let members_vec: Vec<Digest> = effective_members.into_iter().collect();
+        // The parents of `unlisted` entities are passed apart from the
+        // `members` lines: they keep their namespace from being listed whole
+        // (W5) but, unlike an explicit `members` line, never override a
+        // produced space (WP-172 Stage 2 follow-ups round 2, S2).
+        let unlisted_parents: Vec<Digest> = meta.unlisted_parents.iter().copied().collect();
         let erun = crate::enumerate::run(
             &run.store,
             &run.plan,
@@ -1749,8 +1751,9 @@ fn declare(a: &DeclareArgs, out: &mut dyn Write, err: &mut dyn Write) -> command
             &resolved.rules,
             &resolved.existing,
             &resolved.existing_local,
-            &members_vec,
+            &resolved.members,
             &resolved.unlisted,
+            &unlisted_parents,
             a.members_only,
             a.jobs,
         )?;
@@ -1844,6 +1847,11 @@ fn write_declared(
             "enumerated {} {} {} from {} lists of {} observers, {} without an ok map shard",
             rec.whole, rec.keys, rec.local, rec.lists, rec.observers, rec.skipped
         );
+        // An explicit `members` line that overrode a produced space is said
+        // on standard output too, never silently (round 2, S2).
+        for line in erun.produced_members_lines() {
+            let _ = writeln!(out, "{line}");
+        }
     }
     Ok(())
 }
