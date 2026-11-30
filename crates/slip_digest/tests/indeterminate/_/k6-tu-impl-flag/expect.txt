@@ -1,0 +1,19 @@
+# WP-191 fix round 5: every unit of side A is refused for Kiln K6 or
+# K-e1 (`walk::refuse_k6_tu`); see `t.cpp`.
+indeterminate <order>
+indeterminate H
+indeterminate H::H<T>(W<type-parameter-0-0>)
+indeterminate H::H<T>(type-parameter-0-0)
+indeterminate H<W<X>>
+indeterminate H<W<X>>::<definition>
+indeterminate H<W<X>>::H(W<W<X>>)
+indeterminate H<W<X>>::H(W<X>)
+indeterminate W
+indeterminate W::t
+indeterminate W<X>
+indeterminate W<X>::<definition>
+indeterminate W<X>::t
+indeterminate X
+indeterminate flag
+indeterminate flag::<value>
+indeterminate v4
