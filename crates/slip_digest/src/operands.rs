@@ -3437,7 +3437,11 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
             let mut scratch = Stream::new();
             scratch.uv(7).indeterminate(Cause::Unaccounted("dirty"));
             let mut fresh = Stream::new();
-            for &op in &ops {
+            // Each entry twice running: were a node the first wrote a
+            // back-reference in the second, the two would differ (the
+            // cleared scratch takes a new identity, as a fresh stream has;
+            // today `write_ref` writes no node, so no back-reference).
+            for op in ops.iter().flat_map(|&o| [o, o]) {
                 let a = write_name_entry(w, &mut reused, &mut scratch, op);
                 let b = write_name_entry(w, &mut fresh, &mut Stream::new(), op);
                 assert_eq!(a, b, "{op:?}");
