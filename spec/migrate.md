@@ -84,7 +84,23 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
   from `made`/`fixed`), stored separately in `local` under the entity's first
   declaring file so unrelated translation units defining the same local name
   stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
-  key ‖ bytes(file))`; `09` §8).
+  key ‖ bytes(file))`; `09` §8), and
+- every unit a tie link (kind 4: a friend-first or block-scope declaration's
+  tie) names that no list above gives, filed under the file of its
+  declaration, `dependency` iff it is not owned (`Keys::owned`), as for any
+  other entity (WP-175, WP-192 review C2). The case known to arise is a friend
+  first declared in a class template's pattern, a partial specialisation's, or
+  a class nested in one (WJ3, §2.2 kind 3): an entity of its own that the
+  digest lists nowhere, since it is a pattern member. Its link to its class
+  carries it into the stay set by S7 whenever the class stays; without an
+  entry the fold reads it as owned (no observer says it is a dependency), so
+  a hidden friend in a read-only class template (every std-like library has
+  one) failed the WA3 guard below although it is read-only and stays with the
+  rest of its class's text. With the entry it is a dependency, exempt from
+  that guard; an owned one is recorded at its class's spans (kind 3, WB4) and
+  meets it. Its display name is the pattern's (`legacy::get(const
+  legacy::R<type-parameter-0-0> &)`), so a policy naming the function by its
+  base name names it too, and pins its class.
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
@@ -685,7 +701,10 @@ not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
 `outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
 the fold fails closed with
 `FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
-entity.
+entity. A key no ownership entry names is not known to be a dependency, so
+it is checked as owned; the extract gives every key it puts in a tie link an
+entry (kind 1), so a read-only one is exempt by its entry, never by a weaker
+guard (WP-192 review C2).
 
 **The mirror (WP-175 fix round 6).** Every owned **moving** key (an entity
 with `ever_owned == true` outside the stay set) MUST likewise appear as a
