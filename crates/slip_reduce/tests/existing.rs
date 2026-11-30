@@ -1674,6 +1674,7 @@ fn wp172_round2_f3_refused_in_decide() {
 /// space's scope overridden by an explicit `members` line prints `0` entries
 /// when all of its direct members are `unlisted`, all are produced, a mix of
 /// produced and `unlisted` leaves none, or it has no direct members.
+#[allow(clippy::too_many_lines, reason = "exercises all moved-overridden 0-entry N2 shapes")]
 #[test]
 fn wp172_round4_n2_moved_overridden_zero_entries() {
     let members_lines = |res: &Enumerated| -> Vec<(String, u64)> {

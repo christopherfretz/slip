@@ -6752,9 +6752,12 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
     {
         let fake_local =
             CoverageDiff { text: "-local acme::y()".to_owned(), key: y_key, space: Some(acme_sid) };
-        let err =
-            item9_code_semantics("produced-space-member-stays", &[fake_local.clone()], &psms_sp)
-                .unwrap_err();
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            std::slice::from_ref(&fake_local),
+            &psms_sp,
+        )
+        .unwrap_err();
         assert!(err.contains("not a local candidate"), "{err}");
         let fake_pair = [
             fake_local,
@@ -6807,8 +6810,12 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
         assert_ne!(loc_s.space, loc_h.space, "s and h live in different spaces");
 
         // 1. Standalone `-extra-local` for a real staying local key (no paired `-local`) -> rejected.
-        let err = item9_code_semantics("produced-space-member-stays", &[ext_s.clone()], &mix_sp)
-            .unwrap_err();
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            std::slice::from_ref(&ext_s),
+            &mix_sp,
+        )
+        .unwrap_err();
         assert!(err.contains("without a paired `-local`"), "{err}");
 
         // 2. `-extra-local` whose space differs from its paired `-local` -> rejected.
