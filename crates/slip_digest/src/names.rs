@@ -52,7 +52,7 @@ use slip_kiln::kiln::ast::consts::{
     ConstValue, IntBits, PrintEnv, PrintOptions as ValueOptions, PrintStyle, PtrBase, Scalar,
     Shape, union_path_member,
 };
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, NamespaceData, VarStorage};
+use slip_kiln::kiln::ast::decl::{DeclKind, FieldData, FriendTarget, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{ArgListId, ConstValueId, ExprId, QualType, ReflectionId};
@@ -935,7 +935,7 @@ impl<'a> TypedNull<'a> {
                             nonzero_unnamed_base || (unnamed_base && m.offset_bits != 0);
                         let is_mut = m
                             .field
-                            .is_some_and(|f| ast.decls.field(f).is_some_and(|fd| fd.is_mutable()));
+                            .is_some_and(|f| ast.decls.field(f).is_some_and(FieldData::is_mutable));
                         let next_inh =
                             if is_mut { cur_quals & !Quals::CONST.bits() } else { cur_quals };
                         let at = offset - m.offset_bits / 8;
@@ -997,13 +997,6 @@ impl<'a> TypedNull<'a> {
                 ast.decls.get(d_canon).ty().or_else(|| kiln.decl_type(d))
             }
             PtrBase::Const(c) => Some(ast.consts.ty(c)),
-            PtrBase::TypeInfo(_) => {
-                return PointerDisambig {
-                    cast_ty: is_void.then_some(c_ty),
-                    designated_base: None,
-                    nonzero_base_offset: None,
-                };
-            }
             PtrBase::Absolute => {
                 return PointerDisambig {
                     cast_ty: Some(c_ty),
@@ -1011,7 +1004,10 @@ impl<'a> TypedNull<'a> {
                     nonzero_base_offset: None,
                 };
             }
-            PtrBase::StringLit { .. } | PtrBase::Label { .. } | PtrBase::LabelDiff { .. } => {
+            PtrBase::TypeInfo(_)
+            | PtrBase::StringLit { .. }
+            | PtrBase::Label { .. }
+            | PtrBase::LabelDiff { .. } => {
                 return PointerDisambig {
                     cast_ty: is_void.then_some(c_ty),
                     designated_base: None,

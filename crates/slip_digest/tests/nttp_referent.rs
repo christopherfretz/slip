@@ -515,12 +515,7 @@ fn explicit_instantiation_overload_pairs_differ_with_reach_net_off() {
     }
 }
 
-/// WP-212 FR1 (MF1): same referent with a different pointer, reference, or
-/// member-pointer type must yield distinct printed names in both `Output::names`
-/// and `display_name` (reviewer reproduction + full bug-class variants).
-#[test]
-fn pointer_type_differs_same_referent_names() {
-    let src = r"
+const POINTER_TYPE_DIFFERS_SRC: &str = r"
 void f(int) noexcept {}
 int x;
 const int &cx = x;
@@ -595,7 +590,13 @@ template int ei<static_cast<const void *>(Hold<Tpo{1}>::p)>();
 template int ei<&cs.a>();
 template int ei<static_cast<const volatile int *>(&cs.a)>();
 ";
-    let (rows, disp) = digest_src(src, &[]);
+
+/// WP-212 FR1 (MF1): same referent with a different pointer, reference, or
+/// member-pointer type must yield distinct printed names in both `Output::names`
+/// and `display_name` (reviewer reproduction + full bug-class variants).
+#[test]
+fn pointer_type_differs_same_referent_names() {
+    let (rows, disp) = digest_src(POINTER_TYPE_DIFFERS_SRC, &[]);
     let expected = [
         "ei<&f(int) noexcept>()",
         "ei<(void (*)(int))&f(int) noexcept>()",
