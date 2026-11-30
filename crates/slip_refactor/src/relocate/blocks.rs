@@ -1668,3 +1668,119 @@ fn collect_block_movers<L: BasisPartLoader>(
 
     Ok(movers)
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_kiln::ParseOptions;
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::types::TypeNames;
+    use slip_kiln::tree::Tree;
+
+    use super::{WrittenInline, opening_inline};
+
+    /// The reading of every namespace opening of `src`, in source order (by name).
+    fn readings(tag: &str, src: &str, args: &[&str]) -> Vec<(String, WrittenInline)> {
+        let exe = std::env::current_exe().unwrap();
+        let tree = Tree::new(exe.parent().unwrap(), tag, &[("main.cpp", src.as_bytes())]).unwrap();
+        let obs = tree.observer("main.cpp", "c++20", args);
+        let mut o = ParseOptions::default();
+        o.pp_record = true;
+        o.written = true;
+        let (_, r) = tree
+            .parse(&obs, &o, |unit| {
+                let ast = unit.ast();
+                let mut out = Vec::new();
+                let mut stack = vec![ast.tu];
+                while let Some(x) = stack.pop() {
+                    let members: Vec<_> = ast.decls.members(x).collect();
+                    for m in members.into_iter().rev() {
+                        match ast.decls.get(m).kind() {
+                            DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
+                                stack.push(m);
+                            }
+                            _ => {}
+                        }
+                    }
+                    if ast.decls.get(x).kind() == DeclKind::Namespace {
+                        let mut name = String::new();
+                        ast.write_decl_name(x, false, &mut name);
+                        out.push((name, opening_inline(ast, unit.sm(), x)));
+                    }
+                }
+                out
+            })
+            .unwrap();
+        r.unwrap()
+    }
+
+    /// WP-193 fix round 7 (GA1): `opening_inline` answers only for the whitelisted
+    /// forms, read directly. Each condition of the whitelist has a row it alone
+    /// decides; the `relocate_refusals` tests check the refusals they lead to.
+    #[test]
+    fn fr7_opening_inline_reads_only_the_whitelisted_forms() {
+        use WrittenInline::{Inline, Plain, Unclear};
+        let cases: &[(&str, &str, &[&str], &[(&str, WrittenInline)])] = &[
+            (
+                "forms",
+                "namespace p {}\ninline namespace q {}\n",
+                &[],
+                &[("p", Plain), ("q", Inline)],
+            ),
+            (
+                "nested",
+                "namespace a::inline b::c {}\n",
+                &[],
+                &[("a", Plain), ("b", Inline), ("c", Plain)],
+            ),
+            (
+                "blanks",
+                "namespace\t\x0b\x0c a \r\n:: inline\r\nb {}\n",
+                &[],
+                &[("a", Plain), ("b", Inline)],
+            ),
+            // (bytes) a comment, a splice, an attribute, a string.
+            ("comment", "namespace /**/ p {}\n", &[], &[("p", Unclear)]),
+            ("splice", "inl\\\r\nine namespace p {}\n", &[], &[("p", Unclear)]),
+            ("attr", "namespace [[deprecated]] p {}\n", &[], &[("p", Unclear)]),
+            ("extern", "extern \"C++\" namespace p {}\n", &[], &[("p", Unclear)]),
+            // (words) a macro spelling a component.
+            (
+                "component-macro",
+                "#define A a\nnamespace A::p {}\n",
+                &[],
+                &[("a", Plain), ("p", Unclear)],
+            ),
+            // (form) `export`; and `inline` before the first component, from a
+            // keyword macro, on a declaration that is not the first.
+            (
+                "keyword-macro-form",
+                "inline namespace p {}\n#define inline\nnamespace inline p {}\n",
+                &[],
+                &[("p", Inline), ("p", Unclear)],
+            ),
+            // (record) the same text as a first declaration written plain.
+            (
+                "keyword-macro-record",
+                "namespace a {}\n#define inline\nnamespace a::inline p {}\n",
+                &[],
+                &[("a", Plain), ("a", Plain), ("p", Unclear)],
+            ),
+            // (the run) a name later in a macro body has no run, here on a
+            // declaration that is not the first (the record check does not apply);
+            // a name that begins its expansion reads the expanded run.
+            (
+                "name-in-macro-body",
+                "namespace a { inline namespace p {} }\n#define IP inline p\nnamespace a::IP {}\n",
+                &[],
+                &[("a", Plain), ("p", Inline), ("a", Plain), ("p", Unclear)],
+            ),
+            ("name-begins-macro", "#define N p\nnamespace N {}\n", &[], &[("p", Plain)]),
+        ];
+        for (tag, src, args, want) in cases {
+            let got = readings(&format!("fr7-unit-{tag}"), src, args);
+            let want: Vec<(String, WrittenInline)> =
+                want.iter().map(|(n, r)| ((*n).to_owned(), *r)).collect();
+            assert_eq!(got, want, "{tag}");
+        }
+    }
+}
