@@ -223,6 +223,7 @@ mod expr_init;
 mod expr_misc;
 mod expr_profile;
 mod fp;
+mod gpat;
 mod groups;
 mod keys;
 mod local;
@@ -258,6 +259,7 @@ mod walk;
 #[cfg(test)]
 mod tests;
 
+pub use gpat::RelaxScope;
 pub use names::display_name;
 pub use ns_refs::{NamespaceOpening, NamespacePart};
 pub use own_lists::{Fixed, FixedAs, Made};
@@ -424,6 +426,11 @@ pub struct Output {
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.
     pub relax_missing: Vec<RelaxMissing>,
+    /// Used-namespace-rule scope computed by a post-image `Relax::production`
+    /// walk to pass into the step-4 pre-image walk via [`Relax::for_pre`]
+    /// (`spec/digest.md` §8.1; work package WP-189). `None` unless `Relax`
+    /// ran in post-image production mode with `options.rule_use`.
+    pub relax_scope: Option<RelaxScope>,
     /// Per-file owned lists under the empty rule table (`spec/model.md` §8.12,
     /// WP-172), sorted by `file`; empty when `Options::owned_lists` is false
     /// or `rules` is not empty.

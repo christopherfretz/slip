@@ -115,7 +115,7 @@ pub(crate) fn made_by_instantiation(w: &Walk<'_>, x: DeclId) -> bool {
 /// bring in its `TemplateParmInfo`) and nothing else, so that a key does
 /// not change when a default argument is added.
 pub(crate) fn template_head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId) {
-    head(w, s, l, Head::Key);
+    head(w, s, l, Head::Key, false);
 }
 
 /// `record TemplateParamList` (§9.2) as a unit writes it: the parameters
@@ -123,7 +123,7 @@ pub(crate) fn template_head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamLi
 /// of `TemplateTables` keyed by the parameter: its default argument
 /// (`decl_maps`).
 pub(crate) fn template_head_unit(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId) {
-    head(w, s, l, Head::Unit(&[]));
+    head(w, s, l, Head::Unit(&[]), false);
 }
 
 /// How a head is written.
@@ -162,7 +162,7 @@ pub(crate) fn write_head_depth(w: &Walk<'_>, s: &mut Stream, depth: u32) {
     }
 }
 
-fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>) {
+fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>, is_lambda: bool) {
     if !w.enter() {
         s.uv(0).indeterminate(TOO_DEEP);
         return;
@@ -196,12 +196,18 @@ fn head(w: &mut Walk<'_>, s: &mut Stream, l: TemplateParamListId, how: Head<'_>)
     }
     s.opt(requires.is_some());
     if let Some(r) = requires {
+        if is_lambda {
+            w.unit.s6_lambda_requires += 1;
+        }
         match how {
             // A key's head holds the requires-clause's canonical operand,
             // as a trailing one's (§3.3, §4.4): two spellings of one
             // constraint are one key.
             Head::Key => crate::expr_dep::profile_expr(w, s, r),
             Head::Unit(_) => crate::expr::requires_clause(w, s, r),
+        }
+        if is_lambda {
+            w.unit.s6_lambda_requires -= 1;
         }
     }
     if forced_key {
@@ -287,14 +293,19 @@ pub(crate) fn template_info(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .filter(|&t| t != d)
         .filter_map(|t| ast.template_info(t).map(|x| x.params))
         .collect();
-    head(w, s, params, Head::Unit(&others));
+    let is_lambda = pattern.is_some_and(|p| ast.call_op_lambda(p).is_some());
+    head(w, s, params, Head::Unit(&others), is_lambda);
     s.opt(pattern.is_some());
     if let Some(p) = pattern {
         // Its defining declaration (a variable's, `units::defining_decl`).
         let read = crate::units::defining_decl(w, p).unwrap_or(p);
         w.decl_stream(s, read, p);
     }
-    crate::expr::child_opt(w, s, constraint);
+    if ast.decls.get(d).kind() == DeclKind::Concept {
+        crate::expr::concept_constraint_opt(w, s, constraint);
+    } else {
+        crate::expr::child_opt(w, s, constraint);
+    }
 }
 
 /// `record TemplLink` (§9.1): the `templ` row of the payload record of
@@ -564,7 +575,15 @@ pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         let start = s.as_bytes().len();
         let encoded = w.write_refs_sorted_encoded(s, &decls);
         let end = s.as_bytes().len();
-        w.relax_set_candidate(s, crate::relax::CandidateKind::OperLookup, e, start, end, &encoded);
+        w.relax_set_candidate(
+            s,
+            crate::relax::CandidateKind::OperLookup,
+            e,
+            &decls,
+            start,
+            end,
+            &encoded,
+        );
     }
     // size_of_pack_origin: ref.
     match tables.size_of_pack_origin.get(e).copied() {
@@ -718,7 +737,14 @@ fn decl_map_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     let requires = templates.trailing_requires.get(d).copied();
     s.opt(requires.is_some());
     if let Some(r) = requires {
+        let is_lambda = ast.call_op_lambda(d).is_some();
+        if is_lambda {
+            w.unit.s6_lambda_requires += 1;
+        }
         crate::expr::requires_clause(w, s, r);
+        if is_lambda {
+            w.unit.s6_lambda_requires -= 1;
+        }
     }
     // ttp_owner: ref (a pattern: its template's `Ref`).
     let owner = templates.ttp_owner.get(d).copied();

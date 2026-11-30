@@ -333,6 +333,7 @@ fn s8_5_cause_counters() {
         skipped_group_opener: None,
         relaxed: Vec::new(),
         relax_missing: Vec::new(),
+        relax_scope: None,
         owned_lists: Vec::new(),
         owned_unkeyed: 0,
         owned_causes: Vec::new(),

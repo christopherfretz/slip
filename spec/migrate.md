@@ -84,7 +84,24 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
   from `made`/`fixed`), stored separately in `local` under the entity's first
   declaring file so unrelated translation units defining the same local name
   stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
-  key ‖ bytes(file))`; `09` §8).
+  key ‖ bytes(file))`; `09` §8), and
+- every program-wide unit a friend tie (kind 4, WB4 and WJ3) names that no
+  list above gives (a TU-local one is in
+  `local` by the item above, a pattern's friend included), filed under the
+  file of its declaration, `dependency` iff it is not owned (`Keys::owned`), as for any
+  other entity (WP-175, WP-192 review C2). The case known to arise is a friend
+  first declared in a class template's pattern, a partial specialisation's, or
+  a class nested in one (WJ3, §2.2 kind 3): an entity of its own that the
+  digest lists nowhere, since it is a pattern member. Its link to its class
+  carries it into the stay set by S7 whenever the class stays; without an
+  entry the fold reads it as owned (no observer says it is a dependency), so
+  a hidden friend in a read-only class template (every std-like library has
+  one) failed the WA3 guard below although it is read-only and stays with the
+  rest of its class's text. With the entry it is a dependency, exempt from
+  that guard; an owned one is recorded at its class's spans (kind 3, WB4) and
+  meets it. Its display name is the pattern's (`legacy::get(const
+  legacy::R<type-parameter-0-0> &)`), so a policy naming the function by its
+  base name names it too, and pins its class.
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
@@ -219,8 +236,12 @@ it is; WP-175 fix round 9, MF-I1: for a closure owned by a template
 parameter, a default template argument of a type, non-type or template template
 parameter, the template it parameterises, walked out through a template
 template parameter's own parameters; for one owned by a function parameter, its
-function), and tied to that unit (kind 4). A block-scope declaration in a lambda
-owned by no declaration (a `static_assert`'s) fails the extract closed
+function; WP-175 re-check l, N-L3: for a closure in a requires-expression
+whose body is at namespace scope, `concept C = requires { [] {...}; };` or a
+template's requires-clause, the walk does not stop at the body, which is no
+declaration and has no key, but takes the outermost closure below it, whose
+owner is the concept or template), and tied to that unit (kind 4). A block-scope
+declaration in a lambda owned by no declaration (a `static_assert`'s) fails the extract closed
 (`unit_unknown: … is declared at block scope in a lambda owned by no
 declaration …`), and so does every case where the target is known and the tie
 cannot be recorded (fix round 9): the unit whose text writes the declaration is
@@ -238,7 +259,16 @@ of the enclosing namespace whose text lies inside that declaration: it is
 recorded at the enclosing unit's spans, never at its own, and tied to that unit
 both ways (kind 4), as a friend-first class is (`09` §7 U4). `typedef struct F
 *FP;`, `typedef struct F F;` and a return type (`struct F *get();`) share their
-declaration's span already and are unchanged. Every friend-first and
+declaration's span already and are unchanged. The rule is the same when the
+elaborated-type-specifier is a **redeclaration** (WP-175, WP-192 review C1): a
+class first declared by a friend declaration (`struct A { friend struct MB;
+friend unsigned enc(struct MB a); };`, LLVM's `Alignment.h`) is invisible to
+ordinary lookup, so `struct MB` in `enc`'s parameter redeclares it, lexically in
+the namespace but written by `A`'s text. Such a row is recorded at `A`'s spans and
+tied to `A`, never at its own span. A friend declaration itself is no member of
+the namespace (its lexical context is its class); the name it introduces enters
+the members fact only through its class's spans (`09` §7 U4) and the
+declarations of it written at namespace scope. Every friend-first and
 elaborated tie is expanded to a fixed point (a hidden friend's block-scope
 declaration reaches the class through the friend; fix round 9, SF-I1). The
 extract then checks each opening's member spans: two that overlap without being
@@ -397,10 +427,13 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   one), where a closure type, which is no unit, is held by the declaration
   owning its lambda (`inline auto mk = [] {...};`, `using L =
   decltype([] {...});`: fix round 12, WK1), through closure owners as for a
-  reference's holder; every namespace alias declared under `from` that is a
+  reference's holder (past a requires-expression's body at namespace scope,
+  as for a block-scope declaration above: re-check l, N-L3); every namespace alias declared under `from` that is a
   component of a qualified reference's qualifier, outermost to innermost
   (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
-  the tied user's spelling naming nothing); the using-declaration (or
+  the tied user's spelling naming nothing. This tie only keeps the alias's
+  unit with its user; the alias's target is decided by reach, below); the
+  using-declaration (or
   using-enum) through which the name was found; the using-directive ordinary
   lookup took. A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
@@ -410,6 +443,50 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   key no namespace-scope declaration shares; every namespace-scope function
   and function template of its name in its namespace is tied to the class
   (WB4, both ways; to a keyless class as a partner).
+
+**Aliases and directives that reach a keyless unit (WP-175 re-check l,
+WL1; the review of its follow-ups, WF1; the WP-192 review, WA3 and WA4).**
+A keyless unit has no key, so a list of the keys reached through a namespace
+alias or a using-directive cannot show it, and a rule that counts the keys
+reached would see only the keyed units. So the facts carry flags, set by
+**reach** (not by WK2's tie, which covers only aliases under `from` written
+in a use's qualifier; the fields are WP-192's):
+
+- the `aliases` fact (kind 24) **must** carry `reached_unkeyed` per alias:
+  set when any unit reached through the alias has no unit key, a use held
+  by an opening's text or by no unit included. Reach is credited to
+  **every alias on the chain** (WA4): a use through `L2`, where
+  `namespace L2 = L;`, reaches through `L2` and through `L`, and a
+  directive whose nominated name is written through an alias credits its
+  reached units, keyed or not, to that alias's chain. This holds for every
+  alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
+  at file scope);
+- the `directives` fact (kind 21) **must** carry `reached_unkeyed`, set
+  when any unit reached through the directive has no unit key, and
+  `before_unkeyed`, set when a member of the nominated namespace declared
+  before the directive has none (the bounded sample lists keys only).
+
+The fold sets a flag when any observer does, and reads a set flag as
+"reaches a stayer": a keyless unit's root is pinned, and nothing respells a
+keyless name. `09` §7:
+
+- **U3:** an alias with `reached_unkeyed` is decided "both" or "all stay",
+  which gives the stayers' view, and R3 replaces the alias component for
+  the keyed movers reached through it.
+- **U1:** `reached_unkeyed` counts as a reached stayer and `before_unkeyed`
+  as a stayer's view of the nominated namespace declared before the
+  directive; either one rules out retargeting, so the old directive is
+  kept, and paired when some reached unit moves. Neither makes the
+  movers' view declared before the directive.
+
+Decided from the reached keys alone, U3 is wrong in three shapes, each with
+a `_dep` variant where a dependency declares `acme::in::rf` and the post
+image compiles and calls it:
+`namespace L = ::legacy::in;` reaching the keyless `rf` and a moving `P`
+would be retargeted to `::acme::in`, and `L::rf(0)` would name nothing; so
+would a file-scope `namespace GL = legacy::in;` used as `GL::rf(0)` and
+`GL::P{}`; and so would `L` in `namespace L2 = L;` when `L2::rf(0)` is the
+only use of `rf` and `L::P{}` is `L`'s own.
 
 The extract fails closed (`unit_unknown`) when such a tie cannot be
 recorded: argument-dependent lookup found the keyless unit through no
@@ -676,7 +753,10 @@ not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
 `outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
 the fold fails closed with
 `FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
-entity.
+entity. A key no ownership entry names is not known to be a dependency, so
+it is checked as owned; the extract gives every key a friend tie names an
+entry (kind 1; a block-scope tie's ends are listed by the digest already), so a read-only one is exempt by its entry, never by a weaker
+guard (WP-192 review C2).
 
 **The mirror (WP-175 fix round 6).** Every owned **moving** key (an entity
 with `ever_owned == true` outside the stay set) MUST likewise appear as a

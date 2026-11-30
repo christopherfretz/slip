@@ -271,3 +271,34 @@ fn s2_database_error_top_level_not_an_array() {
         assert_eq!(e.detail, format!("the top level is {kind}, not an array"), "{text}");
     }
 }
+
+/// WP-189 FR4 (a variant of the main-file exemption's class): a header
+/// compiled as a translation unit reads to the same command line whether the
+/// entry gives `-x c++-header` in `arguments` or in `command`, in either
+/// spelling (`-x c++-header`, `-xc++-header`), so the front end sees the
+/// same driver options and withholds the exemption the same way
+/// (`slip_kiln` `wp189_fr4_main_file_private_by_kiln_facts`).
+#[test]
+fn wp189_fr4_header_language_in_arguments_and_command_forms() {
+    for (args, command) in [
+        (r#"["c++", "-std=c++20", "-x", "c++-header", "r.h"]"#, "c++ -std=c++20 -x c++-header r.h"),
+        (r#"["c++", "-std=c++20", "-xc++-header", "r.h"]"#, "c++ -std=c++20 -xc++-header r.h"),
+        (
+            r#"["c++", "-x", "c++-header", "r.h", "-o", "r.h.pch"]"#,
+            "c++ -x 'c++-header' r.h -o \"r.h.pch\"",
+        ),
+    ] {
+        let text = format!(
+            r#"[{{"directory": "/b", "file": "r.h", "arguments": {args}}},
+                {{"directory": "/b", "file": "r.h", "command": "{}"}}]"#,
+            command.replace('"', "\\\"")
+        );
+        let entries = read_json(text.as_bytes()).expect("database reads");
+        let (a, c) = (
+            entries[0].clone().expect("arguments form"),
+            entries[1].clone().expect("command form"),
+        );
+        assert_eq!(a, c, "{command}");
+        assert!(a.arguments.iter().any(|w| w.contains("c++-header")), "{a:?}");
+    }
+}
