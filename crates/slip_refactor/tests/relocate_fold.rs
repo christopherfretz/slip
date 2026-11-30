@@ -3063,7 +3063,9 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
         BlockDisposition::AllMovers
     );
 
-    // 6. MF-B: owned header with `static` included by 2 TUs dedups to 1 blob.
+    // 6. MF-B: owned header with `static` included by 2 TUs dedups to 1 shared blob
+    //    (each `.cpp` also emits its own kind-25 `UncoveredFact` blob under WP-192 SF3,
+    //    so total is 3 distinct blobs across 4 blob refs: 1 shared `h.h` × 2 + `a.cpp` + `b.cpp`).
     let fx_mfb_hdr = Fixture::build(
         "fr3_mfb_hdr_dedup",
         &[
@@ -3074,8 +3076,18 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
         &[("a.cpp", &[]), ("b.cpp", &[])],
     );
     let out_mfb_hdr = fx_mfb_hdr.fold_default();
-    assert_eq!(out_mfb_hdr.distinct_blobs, 1, "shared header with static must dedup to 1 blob");
-    assert_eq!(out_mfb_hdr.total_blob_refs, 2);
+    let h_path = fx_mfb_hdr.path("h.h");
+    let h_ids: std::collections::BTreeSet<_> = fx_mfb_hdr
+        .extracted
+        .iter()
+        .filter_map(|ext| ext.blobs.iter().find(|(_, (b, _))| b.file == h_path).map(|(id, _)| *id))
+        .collect();
+    assert_eq!(h_ids.len(), 1, "shared header with static must dedup to 1 blob");
+    assert_eq!(
+        out_mfb_hdr.distinct_blobs, 3,
+        "shared h.h dedups to 1 blob + 1 SF3 uncovered blob per owned .cpp"
+    );
+    assert_eq!(out_mfb_hdr.total_blob_refs, 4);
 
     // 7. MF-A: nested `BEGIN_A` / `#include "inner.h"` / `END_A` macro opening refuses on root
     //    with non-empty pins `[Mine]`.
