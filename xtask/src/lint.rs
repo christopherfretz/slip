@@ -18,7 +18,7 @@ mod specs;
 mod swallowed_result;
 mod wp_files;
 
-pub use crates::KILN_LINKING;
+pub use crates::{KILN_LINKING, TEST_TARGET_ALLOW};
 pub use local_paths::local_paths;
 
 use crate::repo::Repo;
@@ -42,6 +42,8 @@ pub const LINTS: &[&str] = &[
     "swallowed-result",
     "test-targets",
     "case-collisions",
+    "ci-env",
+    "member-steps",
 ];
 
 /// One violation of one lint.
@@ -99,6 +101,8 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         swallowed_result::check(repo),
         crates::test_targets(repo),
         gate::case_collisions(repo),
+        gate::ci_env(repo),
+        crates::member_steps(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

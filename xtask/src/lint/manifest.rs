@@ -128,7 +128,7 @@ fn unquote(key: &str) -> String {
         .join(".")
 }
 
-fn strip_comment(line: &str) -> &str {
+pub fn strip_comment(line: &str) -> &str {
     let mut quote: Option<char> = None;
     for (i, c) in line.char_indices() {
         match quote {

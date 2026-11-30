@@ -106,6 +106,8 @@ pub struct TargetMeta {
     pub kind: Vec<String>,
     pub src_path: PathBuf,
     pub test: bool,
+    /// cargo's `doctest` (absent in hand-written metadata: `true`).
+    pub doctest: bool,
     pub required_features: Vec<String>,
 }
 
@@ -167,11 +169,26 @@ pub struct BinarySpec {
     pub cwd: Option<PathBuf>,
     pub env: Vec<(OsString, OsString)>,
     pub env_remove: Vec<OsString>,
-    /// For a slice of a split binary (`--exact <names…>`): how many tests it
-    /// must report on libtest's `test result:` line (passed + failed +
-    /// ignored). libtest exits 0 when `--exact` matches nothing, so a slice
+    /// How many tests the binary must report on libtest's one `test
+    /// result:` line (passed + failed + ignored).
+    pub expected_tests: ExpectedTests,
+}
+
+/// What a test binary's run is counted against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExpectedTests {
+    /// A libtest binary run whole: its `--list` (through the runner),
+    /// taken just before the run. A binary that lists `n` tests and does
+    /// not report `n` once fails: a runner such as `true`, or a test that
+    /// ends the process early with status 0, runs fewer.
+    Listed,
+    /// A slice of a split binary (`--exact <names…>`): the names it was
+    /// given. libtest exits 0 when `--exact` matches nothing, so a slice
     /// that ran fewer tests than it named fails instead.
-    pub expected_tests: Option<usize>,
+    Exact(usize),
+    /// Not counted: a `harness = false` target on the allow-list, or a
+    /// binary that is not libtest's.
+    Uncounted,
 }
 
 /// Why a test binary failed.
@@ -589,6 +606,7 @@ fn parse_target_meta(t: &Value, pkg_name: &str) -> Result<TargetMeta, String> {
         kind,
         src_path: PathBuf::from(src_path),
         test: test_flag,
+        doctest: t.get("doctest").and_then(Value::as_bool).unwrap_or(true),
         required_features,
     })
 }
@@ -938,7 +956,7 @@ pub fn build_specs(
                 cwd: manifest_dir,
                 env,
                 env_remove: remove.clone(),
-                expected_tests: None,
+                expected_tests: ExpectedTests::Listed,
             }
         })
         .collect()
@@ -1243,30 +1261,39 @@ pub fn resolve_runner(
     Ok(None)
 }
 
+/// The cargo config files a cargo call in `root` reads, present ones only,
+/// in cargo's order (the root's first). Where a directory has both
+/// `config` and `config.toml`, cargo reads `config` (and warns), so that
+/// is the one returned.
 fn find_cargo_configs(root: &Path, cargo_home: Option<&Path>) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    let mut dir = Some(root);
-    while let Some(d) = dir {
-        let dot_cargo = d.join(".cargo");
-        let toml = dot_cargo.join("config.toml");
-        let legacy = dot_cargo.join("config");
-        if toml.is_file() {
-            files.push(toml);
-        } else if legacy.is_file() {
-            files.push(legacy);
-        }
-        dir = d.parent();
-    }
-    if let Some(home) = cargo_home {
-        let toml = home.join("config.toml");
-        let legacy = home.join("config");
-        if toml.is_file() && !files.contains(&toml) {
-            files.push(toml);
-        } else if legacy.is_file() && !files.contains(&legacy) {
-            files.push(legacy);
+    let mut files: Vec<PathBuf> = Vec::new();
+    for pair in cargo_config_candidates(root, cargo_home).chunks(2) {
+        if let Some(found) = pair.iter().find(|p| p.is_file())
+            && !files.contains(found)
+        {
+            files.push(found.clone());
         }
     }
     files
+}
+
+/// Every place a cargo call in `root` looks for a config file, present or
+/// not, in pairs (`config`, then `config.toml`): `.cargo/` in `root` and
+/// each directory above it, then `cargo_home`.
+pub fn cargo_config_candidates(root: &Path, cargo_home: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut dir = Some(root);
+    while let Some(d) = dir {
+        let dot_cargo = d.join(".cargo");
+        out.push(dot_cargo.join("config"));
+        out.push(dot_cargo.join("config.toml"));
+        dir = d.parent();
+    }
+    if let Some(home) = cargo_home {
+        out.push(home.join("config"));
+        out.push(home.join("config.toml"));
+    }
+    out
 }
 
 fn config_mentions_any_runner(text: &str) -> bool {
@@ -2197,6 +2224,19 @@ pub fn list_binary_tests(
     spec: &BinarySpec,
     runner: Option<&[OsString]>,
 ) -> Result<Vec<String>, String> {
+    let names = list_tests(spec, runner)?;
+    if names.is_empty() {
+        // A binary is split because it has tests; none listed means the list
+        // is not the binary's tests (and every slice would be empty).
+        return Err(format!("{}: test --list lists no tests", spec.timing_key));
+    }
+    Ok(names)
+}
+
+/// Invokes `spec` with `--list` (through `runner` if configured) and returns
+/// its sorted list of test names, which may be empty (`0 tests, 0
+/// benchmarks`).
+pub fn list_tests(spec: &BinarySpec, runner: Option<&[OsString]>) -> Result<Vec<String>, String> {
     let mut cmd = match runner {
         Some([program, args @ ..]) => {
             let mut c = Command::new(program);
@@ -2259,13 +2299,7 @@ pub fn list_binary_tests(
     let text = String::from_utf8(stdout).map_err(|e| {
         format!("non-UTF-8 stdout from `{} --list`: {e}", spec.executable.display())
     })?;
-    let names = parse_test_list(&text).map_err(|e| format!("{}: {e}", spec.timing_key))?;
-    if names.is_empty() {
-        // A binary is split because it has tests; none listed means the list
-        // is not the binary's tests (and every slice would be empty).
-        return Err(format!("{}: test --list lists no tests", spec.timing_key));
-    }
-    Ok(names)
+    parse_test_list(&text).map_err(|e| format!("{}: {e}", spec.timing_key))
 }
 
 /// Materializes the runnable [`BinarySpec`] list for a single `shard` from the
@@ -2324,7 +2358,7 @@ pub fn materialize_shard_specs(
                 for name in slice {
                     spec.args.push(OsString::from(name));
                 }
-                spec.expected_tests = Some(slice.len());
+                spec.expected_tests = ExpectedTests::Exact(slice.len());
                 spec.name = format!("{} [{}/{}]", base.name, part_idx + 1, total_parts);
                 spec.display_path = format!(
                     "{} [part {}/{total_parts}, {} {}]",
@@ -2874,17 +2908,29 @@ fn execute_one(
     }
 }
 
-/// [`execute_one`], then, for a slice (`expected_tests`), the check that it
-/// ran exactly the tests it named.
+/// [`execute_one`], with the count of [`BinarySpec::expected_tests`]: a
+/// whole libtest binary is listed first, and every counted binary must
+/// report exactly the tests it was expected to run.
 fn run_counted(
     spec: &BinarySpec,
     runner: Option<&[OsString]>,
     scratch_dir: &Path,
     job_id: usize,
 ) -> (Vec<u8>, Vec<u8>, Option<FailureReason>) {
+    let expected = match spec.expected_tests {
+        ExpectedTests::Uncounted => None,
+        ExpectedTests::Exact(n) => Some(n),
+        ExpectedTests::Listed => match list_tests(spec, runner) {
+            Ok(names) => Some(names.len()),
+            Err(e) => {
+                let msg = format!("cannot list its tests: {e}");
+                return (Vec::new(), Vec::new(), Some(FailureReason::TestCount(msg)));
+            }
+        },
+    };
     let (stdout, stderr, mut failure) = execute_one(spec, runner, scratch_dir, job_id);
     if failure.is_none()
-        && let Some(expected) = spec.expected_tests
+        && let Some(expected) = expected
         && let Err(msg) = check_reported_test_count(expected, &stdout)
     {
         failure = Some(FailureReason::TestCount(msg));

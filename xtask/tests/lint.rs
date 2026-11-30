@@ -835,3 +835,90 @@ fn s3_case_collisions() {
           file system"]
     );
 }
+
+// §3 `test-targets`, the forms it does not read (WP-213 fix round 2, SF-B1;
+// re-check b's three probes, adopted): an inline table, a dotted key and an
+// inline array of tables take a target out of `cargo test` as the plain
+// keys do. The lint fails closed on each; the gate reads `test`, `doctest`
+// and `required-features` from `cargo metadata` as well. A key name inside
+// a string, a `[[test]]` header and a plain `name` are not keys of the list.
+#[test]
+fn s3_test_targets_unread_forms() {
+    let msg = |line: usize, key: &str| {
+        format!(
+            "crates/slip_cdb/Cargo.toml:{line}: test-targets: `{key}` in an inline table, dotted \
+             key or inline array, which this lint does not read; write it as a plain key under \
+             its table header"
+        )
+    };
+    let tail = "[package]\nname = \"slip_cdb\"\ndescription = \"test = false, harness = x\"\n\n\
+                [dependencies.slip_model]\nworkspace = true\n\n[lints]\nworkspace = true\n";
+    for (head, key) in [
+        ("lib = { test = false }\n\n", "test"),
+        ("lib.test = false\n\n", "test"),
+        ("test = [{ name = \"t\", path = \"tests/t.rs\", harness = false }]\n\n", "harness"),
+        ("package.autotests = false\n\n", "autotests"),
+        ("bin = [{ name = \"b\", required-features = [\"x\"] }]\n\n", "required-features"),
+    ] {
+        let f = Fixture::new("tt-forms");
+        f.write("crates/slip_cdb/Cargo.toml", &format!("{head}{tail}"));
+        assert_eq!(lint(&f), [msg(1, key)], "{head}");
+    }
+    // The plain forms and a `[[test]]` header are read by the plain rule.
+    let f = Fixture::new("tt-forms-plain");
+    f.write(
+        "crates/slip_cdb/Cargo.toml",
+        &format!("{tail}\n[[test]]\nname = \"t\"\npath = \"src/t.rs\"\ntest = true\n"),
+    );
+    assert_eq!(lint(&f), Vec::<String>::new());
+}
+
+// §3 `ci-env` (WP-213 fix round 2, WB3): code under test does not read the
+// Actions runner's environment; `SLIP_CI` and names outside `crates/` pass.
+#[test]
+fn s3_ci_env() {
+    let f = Fixture::new("ci-env");
+    f.write(
+        "crates/slip_cdb/src/lib.rs",
+        "#![forbid(unsafe_code)]\n\
+         pub fn a() -> bool { std::env::var_os(\"CI\").is_some() }\n\
+         pub fn b() -> bool { std::env::var_os(\"SLIP_CI\").is_some() }\n\
+         pub fn c() -> Option<&'static str> { option_env!(\"GITHUB_ACTIONS\") }\n\
+         // \"RUNNER_OS\" in a comment\n\
+         pub fn d() -> bool { std::env::var(\"RUNNER_TEMP\").is_ok() }\n",
+    );
+    f.write("xtask/src/ci_env.rs", "const X: &str = \"GITHUB_SHA\";\n");
+    let msg = "ci-env: names the Actions runner's environment (`CI`, `GITHUB_*`, `RUNNER_*`); \
+               code under test reads `SLIP_CI` only";
+    assert_eq!(lint(&f), [2, 4, 6].map(|l| format!("crates/slip_cdb/src/lib.rs:{l}: {msg}")),);
+}
+
+// §3 `member-steps` (WP-213 fix round 2, SF-B2; re-check b's probe
+// `zz_213b_new_member_outside_every_test_step`, adopted): with
+// `default-members`, a member that is neither one of them nor in
+// KILN_LINKING is tested by no step. Without `default-members` every member
+// is a default member.
+#[test]
+fn s3_member_steps() {
+    let f = Fixture::new("member-steps");
+    assert_eq!(lint(&f), Vec::<String>::new());
+    f.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"crates/*\", \"xtask\"]\nexclude = [\"kiln\"]\n\
+         default-members = [\"crates/slip_model\", \"crates/slip_cdb\", \"xtask\"]\n\n\
+         [workspace.dependencies]\nkiln_ast = { path = \"kiln/crates/kiln_ast\" }\n\
+         slip_kiln = { path = \"crates/slip_kiln\" }\n",
+    );
+    assert_eq!(lint(&f), Vec::<String>::new(), "slip_kiln and slip_digest link Kiln");
+    f.write(
+        "crates/slip_new/Cargo.toml",
+        "[package]\nname = \"slip_new\"\n\n[dependencies]\n\n[lints]\nworkspace = true\n",
+    );
+    f.write("crates/slip_new/src/lib.rs", "#![forbid(unsafe_code)]\n");
+    assert_eq!(
+        lint(&f),
+        ["crates/slip_new/Cargo.toml: member-steps: `slip_new` is a workspace member no test \
+          step runs: not in `default-members` (the `test` step), not in KILN_LINKING (the \
+          `kiln` step), not on MEMBER_STEP_ALLOW in xtask/src/lint/crates.rs"]
+    );
+}

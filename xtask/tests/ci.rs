@@ -41,8 +41,22 @@ const FAKE: &str = "#!/bin/sh\n\
     fi\n\
     exit 0\n";
 
+/// Writes an executable shell script. A test binary (`bins/…`) behaves as a
+/// libtest binary with no tests (the gate counts every one against its
+/// `--list`): unless `body` reads `--list` itself, `--list` prints `0
+/// tests, 0 benchmarks`, and a run that reaches the end of `body` prints
+/// the `test result:` line.
 fn write_script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
-    let full = format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}");
+    let full = if rel.starts_with("bins/") && !body.contains("--list") {
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n\
+             [ \"$1\" = --list ] && {{ echo '0 tests, 0 benchmarks'; exit 0; }}\n\
+             {body}\n\
+             echo 'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'\n"
+        )
+    } else {
+        format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}")
+    };
     f.write(rel, &full);
     let path = f.path(rel);
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -206,6 +220,7 @@ impl FakeEnv {
             .env("FAKE_CARGO_TEST_JSON", &self.test_json)
             .env("FAKE_CARGO_KILN_JSON", &self.kiln_json)
             .env_remove("SLIP_BLESS")
+            .env_remove("SLIP_CI")
             .env_remove("SLIP_CI_JOBS")
             .env_remove("SLIP_CI_EST_RSS_KB")
             .env_remove("SLIP_TEST_RSS_CAP_KB")
@@ -878,13 +893,16 @@ fn wp206_mf1_ci_jobs_env_respected_and_invalid_fails() {
 }
 
 // MF-A + SF-B + SF-D end-to-end: `StepEnv` controls all concurrency/cgroup
-// inputs without touching ambient process state, and targets with disabled
-// `required-features` are skipped with a clear note.
+// inputs without touching ambient process state. A target with
+// `required-features` was skipped with a note (WP-206); since WP-213 fix
+// round 2 (SF-B1) the gate refuses one that is not on TEST_TARGET_ALLOW,
+// which has none, so the note is never printed today.
 #[test]
 fn wp206_mfa_step_env_and_sfb_required_features_note() {
     let env = FakeEnv::new("mfa-sfb", &[("alpha", "echo alpha-ok")]);
     // Inject a second `test: true` target requiring an unenabled feature into meta.json.
     let meta_raw = std::fs::read_to_string(&env.meta).unwrap();
+    let original_meta = meta_raw.clone();
     let extra_target = r#",{"name":"gpu_only","kind":["test"],"src_path":"/fake/tests/gpu_only.rs","test":true,"required-features":["gpu_feature"]}"#;
     let needle = r#""test":true}]"#;
     assert!(meta_raw.contains(needle), "{meta_raw}");
@@ -904,13 +922,19 @@ fn wp206_mfa_step_env_and_sfb_required_features_note() {
     let mut buf = Vec::new();
     let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
     let text = String::from_utf8(buf).unwrap();
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("`gpu_only` has `required-features = [\"gpu_feature\"]`"),
+        "expected the required-features refusal:\n{text}"
+    );
+    assert!(!text.contains("skipped 1 test target"), "{text}");
+
+    std::fs::write(&env.meta, original_meta).unwrap();
+    let mut buf = Vec::new();
+    let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &step_env, &mut buf);
+    let text = String::from_utf8(buf).unwrap();
     assert!(ok, "{text}");
     assert!(text.contains("(N=2, ci_jobs=4, mem_cap=2,"), "{text}");
-    assert!(
-        text.contains("skipped 1 test target with disabled required-features:")
-            && text.contains("fake_default::gpu_only (requires gpu_feature)"),
-        "expected skipped required-features note:\n{text}"
-    );
 }
 
 #[allow(dead_code)]
@@ -1129,7 +1153,7 @@ fn wp213_empty_shard_passes_and_record_durations_preserves_splits() {
     assert_eq!(kiln_clippy_shards, vec![1], "kiln clippy must run on shard 1 only");
     assert_eq!(kiln_doc_shards, vec![1], "kiln doc tests must run on shard 1 only");
 
-    let _ = write_script(&env.f, "bins/ranges", "exit 0\n");
+    let _ = write_script(&env.f, "bins/ranges", "");
     let rec_path = env.f.path("recorded.toml");
     env.f.write("recorded.toml", "[splits]\n\"fake_default::test::ranges\" = 4\n");
     let opts_rec = Options {
@@ -1356,7 +1380,7 @@ fn wp213_fr1_shard_one_of_one_is_no_shard() {
     let _ = write_script(
         &env.f,
         "bins/ranges",
-        &format!("echo \"args:$*\" >> \"{}\"\nexit 0\n", ranges_log.display()),
+        &format!("echo \"args:$*\" >> \"{}\"\n", ranges_log.display()),
     );
     let wrap = env.wrapped("");
     let step_env = env.step_env();
@@ -2194,4 +2218,302 @@ fn wp213_fr1_workflow_one_commit_main_caches_derived_shards_tools() {
     );
     assert!(text.contains("LLVM_KEY_FPR: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"));
     assert_eq!(text.matches("gpg --show-keys --with-colons").count(), 2 * clang_jobs);
+}
+
+// ---- WP-213 fix round 2, WB3: the inputs pinned before the build ---------
+
+/// The real cargo, with the target directory in the fixture and no
+/// jobserver, for the tests that build a crate.
+fn real_cargo(f: &Fixture) -> PathBuf {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    write_script(
+        f,
+        "bin/cargo",
+        &format!(
+            "unset MAKEFLAGS CARGO_MAKEFLAGS MFLAGS\nexport CARGO_TARGET_DIR='{}'\nexec '{cargo}' \"$@\"\n",
+            f.path("target").display()
+        ),
+    )
+}
+
+/// A one-crate workspace `tiny` with `lib` as its `src/lib.rs` and, if
+/// given, `build` as its `build.rs`.
+fn tiny_crate(f: &Fixture, lib: &str, build: Option<&str>) {
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    );
+    f.write("src/lib.rs", lib);
+    if let Some(b) = build {
+        f.write("build.rs", b);
+    }
+}
+
+const PASSING_LIB: &str = "#[test]\nfn passes() {}\n";
+
+/// A build script that writes `text` to the file `path` (`{dir}` is the
+/// crate's directory) and asks to run again only when `build.rs` changes.
+fn writing_build_script(path: &str, text: &str) -> String {
+    format!(
+        "fn main() {{\n\
+         \x20   println!(\"cargo:rerun-if-changed=build.rs\");\n\
+         \x20   let dir = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n\
+         \x20   let path = std::path::PathBuf::from(\"{path}\".replace(\"{{dir}}\", &dir));\n\
+         \x20   std::fs::create_dir_all(path.parent().unwrap()).unwrap();\n\
+         \x20   let t = std::env::var(\"TARGET\").unwrap();\n\
+         \x20   std::fs::write(&path, \"{text}\".replace(\"{{t}}\", &t)).unwrap();\n\
+         }}\n"
+    )
+}
+
+/// `ci::run` over the fixture with the real cargo, steps `steps`, and the
+/// isolated environment changed by `edit`.
+fn run_real(
+    f: &Fixture,
+    steps: Vec<&'static str>,
+    edit: &dyn Fn(&mut ci::StepEnv),
+) -> (bool, String) {
+    let cargo = real_cargo(f);
+    let opts = Options { steps, keep_going: true, ..Options::default() };
+    let mut env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+    edit(&mut env);
+    let mut buf = Vec::new();
+    let ok = ci::run(&opts, f.root(), cargo.as_os_str(), &env, &mut buf);
+    (ok, String::from_utf8(buf).unwrap())
+}
+
+// Re-check b's probe `zz_213b_build_script_writes_runner`, adopted: a build
+// script writes `.cargo/config.toml` with `runner = "true"`. The runner was
+// pinned before the build, and the config that appeared fails the step
+// (and every step after it), though the crate's tests pass.
+#[test]
+fn wp213_fr2_build_script_writes_runner() {
+    let control = Fixture::empty("fr2-runner-control");
+    tiny_crate(&control, "#[test]\nfn fails() {\n    panic!(\"red\");\n}\n", None);
+    let (ok, out) = run_real(&control, vec!["test"], &|_| {});
+    assert!(!ok, "control: the failing test passed:\n{out}");
+
+    let f = Fixture::empty("fr2-runner");
+    let build =
+        writing_build_script("{dir}/.cargo/config.toml", "[target.{t}]\\nrunner = \\\"true\\\"\\n");
+    tiny_crate(&f, PASSING_LIB, Some(&build));
+    let (ok, out) = run_real(&f, vec!["test", "release"], &|_| {});
+    assert!(!ok, "a build script's config passed the gate:\n{out}");
+    assert!(
+        out.contains(
+            ".cargo/config.toml appeared during cargo test --no-run: a gate input changed"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("the gate's inputs changed earlier in this run; release does not run"),
+        "{out}"
+    );
+    assert!(out.contains("ci: FAILED (test, release)"), "{out}");
+}
+
+// A build script writes a gate file that is no cargo config (`clippy.toml`)
+// in a git checkout: `git status` over the gate files changed. The same
+// checkout without the build script passes; an untracked gate file there
+// from the start is pinned like the rest, and refused under SLIP_CI=1.
+#[test]
+fn wp213_fr2_gate_file_written_during_the_build() {
+    let git_crate = |tag: &str, build: Option<&str>| {
+        let f = Fixture::empty(tag);
+        tiny_crate(&f, PASSING_LIB, build);
+        f.write(".gitignore", "/target/\n/bin/\n");
+        git_ok(f.root(), &["init", "-q"]);
+        commit_all(&f, "base");
+        f
+    };
+    let control = git_crate("fr2-gatefile-control", None);
+    let (ok, out) = run_real(&control, vec!["test"], &|_| {});
+    assert!(ok, "{out}");
+
+    control.write("rustfmt.toml", "max_width = 100\n");
+    let (ok, out) = run_real(&control, vec!["test"], &|_| {});
+    assert!(ok, "a gate file dirty from the start is pinned, not refused, locally:\n{out}");
+    let (ok, out) = run_real(&control, vec!["test"], &|e| e.slip_ci = true);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("ci: cannot pin the gate's inputs: SLIP_CI=1 and the gate files are not clean: ?? rustfmt.toml"),
+        "{out}"
+    );
+
+    let build = writing_build_script("{dir}/clippy.toml", "msrv = \\\"1.0\\\"\\n");
+    let f = git_crate("fr2-gatefile", Some(&build));
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a build script's clippy.toml passed the gate:\n{out}");
+    assert!(
+        out.contains("gate file `?? clippy.toml` (git status) during cargo test --no-run"),
+        "{out}"
+    );
+}
+
+// A cargo config outside the repository: one a build script writes into
+// CARGO_HOME fails the step; one there from the start is pinned locally and
+// refused under SLIP_CI=1, before any cargo call.
+#[test]
+fn wp213_fr2_cargo_config_outside_the_repository() {
+    let home = Fixture::empty("fr2-home");
+    let home_config = home.path("config.toml");
+    let build =
+        writing_build_script(&home_config.to_string_lossy(), "[alias]\\nx = \\\"version\\\"\\n");
+    let f = Fixture::empty("fr2-home-crate");
+    tiny_crate(&f, PASSING_LIB, Some(&build));
+    let home_dir = home.root().to_path_buf();
+    let (ok, out) = run_real(&f, vec!["test"], &|e| e.cargo_home = Some(home_dir.clone()));
+    assert!(!ok, "a config written into CARGO_HOME passed the gate:\n{out}");
+    assert!(
+        out.contains(&format!(
+            "{} appeared during cargo test --no-run: a gate input changed",
+            home_config.display()
+        )),
+        "{out}"
+    );
+
+    // Now there from the start.
+    let g = Fixture::empty("fr2-home-crate-2");
+    tiny_crate(&g, PASSING_LIB, None);
+    let (ok, out) = run_real(&g, vec!["test"], &|e| e.cargo_home = Some(home_dir.clone()));
+    assert!(ok, "{out}");
+    let (ok, out) = run_real(&g, vec!["test"], &|e| {
+        e.cargo_home = Some(home_dir.clone());
+        e.slip_ci = true;
+    });
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "ci: cannot pin the gate's inputs: SLIP_CI=1 and cargo would read a config outside \
+             the repository's `.cargo/`: {}",
+            home_config.display()
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("==> test\ntest: ok"), "{out}");
+}
+
+// Every libtest binary, not only a slice of a split one, must report its
+// `--list`'s count once: a test that ends the process with status 0 runs
+// fewer.
+#[test]
+fn wp213_fr2_every_binary_is_counted() {
+    let f = Fixture::empty("fr2-count");
+    tiny_crate(
+        &f,
+        "#[test]\nfn a_exits() {\n    std::process::exit(0);\n}\n\n#[test]\nfn b() {}\n",
+        None,
+    );
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a binary that stopped early passed:\n{out}");
+    assert!(out.contains("ran the wrong number of tests: expected 2 test(s)"), "{out}");
+}
+
+// `harness = false` is counted not at all only on TEST_TARGET_ALLOW
+// (slip_script's `api`); another such target fails, since its `--list` is
+// not libtest's.
+#[test]
+fn wp213_fr2_only_allowed_harnesses_are_uncounted() {
+    let workspace = |tag: &str, target: &str| {
+        let f = Fixture::empty(tag);
+        f.write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"crates/slip_script\"]\nresolver = \"2\"\n",
+        );
+        f.write(
+            "crates/slip_script/Cargo.toml",
+            &format!(
+                "[package]\nname = \"slip_script\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+                 [[test]]\nname = \"{target}\"\npath = \"tests/{target}.rs\"\nharness = false\n"
+            ),
+        );
+        f.write("crates/slip_script/src/lib.rs", "");
+        f.write(
+            &format!("crates/slip_script/tests/{target}.rs"),
+            "fn main() {\n    println!(\"PASS a\");\n}\n",
+        );
+        f
+    };
+    let f = workspace("fr2-harness-api", "api");
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(ok, "{out}");
+    let g = workspace("fr2-harness-other", "other");
+    let (ok, out) = run_real(&g, vec!["test"], &|_| {});
+    assert!(!ok, "{out}");
+    assert!(out.contains("cannot list its tests"), "{out}");
+}
+
+// SF-B1 in the gate: `cargo metadata`'s reading of the manifest, whatever
+// TOML form took a target out of `cargo test` (re-check b's inline-table
+// probe, here through cargo).
+#[test]
+fn wp213_fr2_metadata_target_flags() {
+    let f = Fixture::empty("fr2-meta-flags");
+    tiny_crate(&f, "#[test]\nfn fails() {\n    panic!(\"red\");\n}\n", None);
+    f.write(
+        "Cargo.toml",
+        "lib = { test = false }\n\n[package]\nname = \"tiny\"\nversion = \"0.0.0\"\n\
+         edition = \"2021\"\n\n[workspace]\n",
+    );
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "{out}");
+    assert!(out.contains("Cargo.toml: `tiny` has `test = false`"), "{out}");
+}
+
+// The runner and `ci-shards.toml` are read before the first cargo call: a
+// runner that does not exist, or a malformed shard table, stops the gate
+// with no cargo call made.
+#[test]
+fn wp213_fr2_inputs_are_pinned_before_any_cargo_call() {
+    for (tag, file, text, shard) in [
+        (
+            "fr2-pin-runner",
+            ".cargo/config.toml",
+            "[target.'cfg(unix)']\nrunner = \"/nonexistent/runner\"\n",
+            None,
+        ),
+        (
+            "fr2-pin-shards",
+            "xtask/ci-shards.toml",
+            "[splits]\n\"x\" = \"many\"\n",
+            Some(ShardSpec { index: 1, total: 2 }),
+        ),
+    ] {
+        let env = FakeEnv::new(tag, &[("alpha", "")]);
+        env.f.write(file, text);
+        let wrap = env.wrapped("");
+        let opts = Options { steps: vec!["fmt", "test"], shard, ..Options::default() };
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &env.step_env(), &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(!ok, "{tag}: {out}");
+        assert!(out.contains("ci: cannot pin the gate's inputs: "), "{tag}: {out}");
+        assert!(out.ends_with("ci: FAILED (inputs)\n"), "{tag}: {out}");
+        let log = std::fs::read_to_string(&env.log).unwrap_or_default();
+        assert_eq!(log, "", "{tag}: a cargo call before the inputs were pinned");
+    }
+}
+
+// A build script's `cargo:rustc-env` reaches the test binary the gate runs
+// (as under `cargo test`), so one that names a variable of the gate's own
+// (`SLIP_CI`, `RUSTFLAGS`, `CARGO_TARGET_*`, …) fails the step.
+#[test]
+fn wp213_fr2_rustc_env_of_the_gates_own_is_refused() {
+    for var in ["SLIP_CI", "RUSTFLAGS", "CARGO_TARGET_X_RUNNER", "PATH"] {
+        let env = FakeEnv::new("fr2-rustc-env", &[("alpha", "")]);
+        let kiln = std::fs::read_to_string(&env.kiln_json).unwrap();
+        std::fs::write(&env.kiln_json, kiln.replace("SLIP_KILN_PIN", var)).unwrap();
+        let wrap = env.wrapped("");
+        let opts = Options { steps: vec!["kiln"], ..Options::default() };
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, env.f.root(), wrap.as_os_str(), &env.step_env(), &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(!ok, "{var}: {out}");
+        assert!(
+            out.contains(&format!(
+                "a build script sets a variable of the gate's own with `cargo:rustc-env`: `{var}`"
+            )),
+            "{var}: {out}"
+        );
+    }
 }

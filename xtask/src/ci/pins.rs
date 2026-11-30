@@ -1,0 +1,395 @@
+//! The gate's run-time inputs, pinned before the first cargo call on the
+//! code under test and checked after every cargo call and every batch of
+//! test binaries (`docs/ci.md`, *Inputs pinned before the build*;
+//! `docs/wp/WP-213.md` fix round 2, WB3).
+//!
+//! A build script, a proc-macro or a test is code under test, and it can
+//! write files. What it must not change is what the gate decides with:
+//!
+//! - the test runner, resolved once here and passed explicitly to every
+//!   test binary the gate runs;
+//! - `xtask/ci-shards.toml`, read once here;
+//! - every file cargo and rustup read their settings from: `.cargo/config`
+//!   and `.cargo/config.toml`, `rust-toolchain` and `rust-toolchain.toml`
+//!   in the root and in each directory above it, `config` and
+//!   `config.toml` in `CARGO_HOME`, `settings.toml` in `RUSTUP_HOME`
+//!   (their content, or that they are absent);
+//! - the gate files ([`super::GATE_FILES`]): in a git checkout, `git status
+//!   --porcelain --ignored --untracked-files=all` over them (the `**/`
+//!   names where the tools read them, [`git_specs`]), with the content of
+//!   each path it lists; elsewhere, every gate file's content.
+//!
+//! Under `SLIP_CI=1` the gate refuses to start when a cargo config exists
+//! outside the repository's own `.cargo/` or the gate files are not clean.
+//! Elsewhere (a local worktree is nested in the main checkout, whose
+//! `.cargo/config.toml` is a parent's config) such a config is named in a
+//! note and pinned like the rest.
+//!
+//! A change found by [`Pins::check`] fails the step that made the call,
+//! and every later check and step of the run fails too: the gate cannot
+//! say what the rest of the run would have meant.
+
+use super::{GATE_FILES, Options, StepEnv, git_stdout, is_gate_file};
+use crate::test_runner::{self, ShardConfig};
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// The inputs the gate pinned at its start; see the module documentation.
+#[derive(Debug)]
+pub struct Pins {
+    /// The test runner, `[program, args…]`, if one is configured.
+    pub runner: Option<Vec<OsString>>,
+    /// `xtask/ci-shards.toml`, read when the run is sharded (else empty).
+    pub shards: ShardConfig,
+    configs: Contents,
+    gate: GateSnapshot,
+    /// The pathspecs the gate files are read through in a git checkout.
+    specs: Option<Vec<String>>,
+    /// The `--record-durations` file, relative to the root: the gate's own
+    /// output, never compared.
+    own_output: Option<String>,
+    tripped: AtomicBool,
+}
+
+/// The gate files' state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GateSnapshot {
+    /// `git status --porcelain` lines over the gate files, each with the
+    /// content of its path (`None`: absent or not a file).
+    Git(Vec<(String, Option<Vec<u8>>)>),
+    /// Every gate file under the root, by relative path, with its content.
+    Tree(BTreeMap<String, Vec<u8>>),
+}
+
+impl Pins {
+    /// Resolves and records the inputs for a run of `opts` at `root`.
+    /// Returns the pins and the notes to print, or why the gate cannot
+    /// start.
+    pub fn take(opts: &Options, root: &Path, env: &StepEnv) -> Result<(Self, Vec<String>), String> {
+        let own_output = opts.record_durations.as_ref().map(|p| {
+            let p = p.strip_prefix(root).unwrap_or(p);
+            p.to_string_lossy().trim_start_matches("./").to_owned()
+        });
+        let configs = read_configs(&config_candidates(root, env))?;
+        let own_dir = root.join(".cargo");
+        let outside: Vec<&Path> = configs
+            .iter()
+            .filter(|(path, content)| {
+                content.is_some() && is_cargo_config(path) && path.parent() != Some(&own_dir)
+            })
+            .map(|(path, _)| path.as_path())
+            .collect();
+        let mut notes = Vec::new();
+        if !outside.is_empty() {
+            let list: Vec<String> = outside.iter().map(|p| p.display().to_string()).collect();
+            if env.slip_ci {
+                return Err(format!(
+                    "SLIP_CI=1 and cargo would read a config outside the repository's `.cargo/`: {}",
+                    list.join(", ")
+                ));
+            }
+            notes.push(format!(
+                "ci: note: cargo config outside the repository's `.cargo/` (refused under \
+                 SLIP_CI=1; pinned here): {}",
+                list.join(", ")
+            ));
+        }
+        let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env)?;
+        let shards = if opts.shard.is_some() {
+            ShardConfig::load(&root.join(test_runner::SHARDS_CONFIG_FILE))?
+        } else {
+            ShardConfig::default()
+        };
+        let specs = git_specs(root)?;
+        let gate = gate_snapshot(root, own_output.as_deref(), specs.as_deref())?;
+        if env.slip_ci
+            && let GateSnapshot::Git(lines) = &gate
+            && !lines.is_empty()
+        {
+            let list: Vec<&str> = lines.iter().map(|(l, _)| l.as_str()).collect();
+            return Err(format!("SLIP_CI=1 and the gate files are not clean: {}", list.join("; ")));
+        }
+        let pins = Self {
+            runner,
+            shards,
+            configs,
+            gate,
+            specs,
+            own_output,
+            tripped: AtomicBool::new(false),
+        };
+        Ok((pins, notes))
+    }
+
+    /// Whether an earlier check found a change.
+    pub fn tripped(&self) -> bool {
+        self.tripped.load(Ordering::Acquire)
+    }
+
+    /// Checks the pinned inputs against the disk after `what` (a cargo
+    /// call or a batch of test binaries); writes each difference to `out`
+    /// and returns `false` if there is one, or if an earlier check found
+    /// one.
+    pub fn check(&self, root: &Path, env: &StepEnv, what: &str, out: &mut dyn Write) -> bool {
+        if self.tripped() {
+            let _ = writeln!(
+                out,
+                "error: the gate's inputs changed earlier in this run; nothing after that counts"
+            );
+            let _ = out.flush();
+            return false;
+        }
+        let mut problems = Vec::new();
+        let paths: Vec<PathBuf> = self.configs.iter().map(|(p, _)| p.clone()).collect();
+        let mut candidates = config_candidates(root, env);
+        candidates.retain(|c| !paths.contains(c));
+        match read_configs(&paths) {
+            Ok(now) => {
+                for ((path, before), (_, after)) in self.configs.iter().zip(&now) {
+                    if before != after {
+                        problems.push(format!(
+                            "{} {}",
+                            path.display(),
+                            change(before.as_ref(), after.as_ref())
+                        ));
+                    }
+                }
+            }
+            Err(e) => problems.push(e),
+        }
+        // A candidate the pin did not have (`CARGO_HOME` cannot move, but
+        // be sure): present now is new.
+        for path in candidates {
+            if path.exists() {
+                problems.push(format!("{} appeared", path.display()));
+            }
+        }
+        match gate_snapshot(root, self.own_output.as_deref(), self.specs.as_deref()) {
+            Ok(now) => problems.extend(gate_differences(&self.gate, &now)),
+            Err(e) => problems.push(format!("cannot read the gate files: {e}")),
+        }
+        if problems.is_empty() {
+            return true;
+        }
+        self.tripped.store(true, Ordering::Release);
+        for p in &problems {
+            let _ = writeln!(out, "error: {p} during {what}: a gate input changed");
+        }
+        let _ = out.flush();
+        false
+    }
+}
+
+fn change(before: Option<&Vec<u8>>, after: Option<&Vec<u8>>) -> &'static str {
+    match (before, after) {
+        (None, Some(_)) => "appeared",
+        (Some(_), None) => "was removed",
+        _ => "changed",
+    }
+}
+
+/// Whether `path` is a cargo config file (`.cargo/config[.toml]` or
+/// `CARGO_HOME`'s), as opposed to a toolchain or rustup file.
+fn is_cargo_config(path: &Path) -> bool {
+    matches!(path.file_name().and_then(|n| n.to_str()), Some("config" | "config.toml"))
+}
+
+/// Every file cargo or rustup would read settings from for a cargo call
+/// in `root`, present or not.
+fn config_candidates(root: &Path, env: &StepEnv) -> Vec<PathBuf> {
+    let mut out = test_runner::cargo_config_candidates(root, env.cargo_home.as_deref());
+    let mut dir = Some(root);
+    while let Some(d) = dir {
+        out.push(d.join("rust-toolchain"));
+        out.push(d.join("rust-toolchain.toml"));
+        dir = d.parent();
+    }
+    if let Some(home) = &env.rustup_home {
+        out.push(home.join("settings.toml"));
+    }
+    out.dedup();
+    out
+}
+
+/// Each settings file with its content (`None`: absent).
+type Contents = Vec<(PathBuf, Option<Vec<u8>>)>;
+
+fn read_configs(paths: &[PathBuf]) -> Result<Contents, String> {
+    paths.iter().map(|p| Ok((p.clone(), read_if_file(p)?))).collect()
+}
+
+/// A file's content; `None` if nothing is there. A directory where a file
+/// is looked for is refused (cargo would fail on it, and it is not a
+/// state the pin can compare).
+fn read_if_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotADirectory => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+/// The pathspecs [`gate_snapshot`] reads in a git checkout (`None`
+/// elsewhere): the gate's directories and root files, and each `**/` name
+/// of [`GATE_FILES`] where the tools read it: in the root and in every
+/// directory that holds a tracked `.rs` file or `Cargo.toml`, and the
+/// directories between it and the root (rustfmt reads its configuration
+/// beside each file it formats and above, clippy beside each manifest and
+/// above). A full walk for those names, untracked and ignored files
+/// included, takes tens of seconds on the development host's workspace
+/// volume; this one, under a second.
+fn git_specs(root: &Path) -> Result<Option<Vec<String>>, String> {
+    if !root.join(".git").exists() {
+        return Ok(None);
+    }
+    let listed = git_stdout(
+        root,
+        &["-c", "safe.directory=*", "ls-files", "-z", "--", "*.rs", "*Cargo.toml"],
+    )?;
+    let mut dirs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    dirs.insert(String::new());
+    for path in listed.split('\0').filter(|p| !p.is_empty()) {
+        let mut rest = path;
+        while let Some((dir, _)) = rest.rsplit_once('/') {
+            dirs.insert(dir.to_owned());
+            rest = dir;
+        }
+    }
+    let mut specs: Vec<String> = GATE_FILES
+        .iter()
+        .filter(|p| !p.starts_with("**/"))
+        .map(|p| format!(":(icase){}", p.trim_end_matches('/')))
+        .collect();
+    for dir in &dirs {
+        for name in GATE_FILES.iter().filter_map(|p| p.strip_prefix("**/")) {
+            let path = if dir.is_empty() { (*name).to_owned() } else { format!("{dir}/{name}") };
+            specs.push(format!(":(icase,literal){path}"));
+        }
+    }
+    Ok(Some(specs))
+}
+
+/// The gate files' state at `root` (read through `specs` in a git
+/// checkout), leaving out `own_output`.
+fn gate_snapshot(
+    root: &Path,
+    own_output: Option<&str>,
+    specs: Option<&[String]>,
+) -> Result<GateSnapshot, String> {
+    let own = |rel: &str| own_output.is_some_and(|o| o == rel);
+    if let Some(specs) = specs {
+        let mut args = vec![
+            "--no-optional-locks",
+            "-c",
+            "safe.directory=*",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--ignored=matching",
+            "--untracked-files=all",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "--",
+        ];
+        args.extend(specs.iter().map(String::as_str));
+        let text = git_stdout(root, &args)?;
+        let mut lines = Vec::new();
+        for entry in text.split('\0').filter(|e| !e.is_empty()) {
+            let Some(path) = entry.get(3..) else {
+                return Err(format!("unexpected `git status` entry `{entry}`"));
+            };
+            if own(path) || !is_gate_file(path) {
+                continue;
+            }
+            let content = read_if_file(&root.join(path)).unwrap_or(None);
+            lines.push((entry.to_owned(), content));
+        }
+        return Ok(GateSnapshot::Git(lines));
+    }
+    let mut files = BTreeMap::new();
+    walk(root, root, &mut |rel, path| {
+        if is_gate_file(rel) && !own(rel) {
+            let bytes =
+                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            files.insert(rel.to_owned(), bytes);
+        }
+        Ok(())
+    })?;
+    Ok(GateSnapshot::Tree(files))
+}
+
+/// The pathspecs of [`GATE_FILES`], case-insensitive.
+pub(super) fn gate_pathspecs() -> Vec<String> {
+    GATE_FILES
+        .iter()
+        .map(|p| match p.strip_prefix("**/") {
+            Some(name) => format!(":(glob,icase)**/{name}"),
+            None => format!(":(icase){}", p.trim_end_matches('/')),
+        })
+        .collect()
+}
+
+fn walk(
+    root: &Path,
+    dir: &Path,
+    f: &mut dyn FnMut(&str, &Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("cannot list {}: {e}", dir.display()))?;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        paths.push(entry.map_err(|e| format!("cannot list {}: {e}", dir.display()))?.path());
+    }
+    paths.sort();
+    for path in paths {
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().into_owned();
+        if meta.is_dir() {
+            walk(root, &path, f)?;
+        } else if meta.is_file() || meta.file_type().is_symlink() {
+            f(&rel, &path)?;
+        }
+    }
+    Ok(())
+}
+
+fn gate_differences(before: &GateSnapshot, after: &GateSnapshot) -> Vec<String> {
+    let mut out = Vec::new();
+    match (before, after) {
+        (GateSnapshot::Git(a), GateSnapshot::Git(b)) => {
+            for (line, content) in b {
+                match a.iter().find(|(l, _)| l == line) {
+                    None => out.push(format!("gate file `{line}` (git status)")),
+                    Some((_, c)) if c != content => {
+                        out.push(format!("gate file `{line}` (content)"));
+                    }
+                    Some(_) => {}
+                }
+            }
+            for (line, _) in a {
+                if !b.iter().any(|(l, _)| l == line) {
+                    out.push(format!("gate file `{line}` (git status, now clean)"));
+                }
+            }
+        }
+        (GateSnapshot::Tree(a), GateSnapshot::Tree(b)) => {
+            for (path, content) in b {
+                match a.get(path) {
+                    None => out.push(format!("gate file `{path}` appeared")),
+                    Some(c) if c != content => out.push(format!("gate file `{path}` changed")),
+                    Some(_) => {}
+                }
+            }
+            for path in a.keys().filter(|p| !b.contains_key(*p)) {
+                out.push(format!("gate file `{path}` was removed"));
+            }
+        }
+        _ => out.push("the root's `.git` appeared or was removed".to_owned()),
+    }
+    out
+}

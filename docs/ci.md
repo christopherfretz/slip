@@ -115,7 +115,28 @@ The `gate-files` job runs it on every pull request, and `gate` fails when it doe
 2. Unchanged gate files: the Actions `gate` verdict on that head counts.
 3. Changed gate files: gate the head locally (`cargo xtask ci`) and review it as trusted base.
 4. **The local gate runs the pull request's own `xtask`**, built with the pull request's `slip_model`, `slip_exec`, `slip_verify` and `Cargo.lock`. So whatever the gate files say, a change to `xtask/`, to any `build.rs`, or to `crates/slip_model/`, `crates/slip_exec/` or `crates/slip_verify/` is read by the coordinator before a local verdict on it is trusted.
-5. Code under test is adversarial only through review: a test or a build script can do anything the job's user can, and no in-job check stops all of it (what the gate does check is below, *Inputs pinned before the build*). Review is where a test that writes outside its scratch directory, or reads `GITHUB_*`, `RUNNER_*` or `CI`, is refused.
+5. Code under test is adversarial only through review: a test, a build script or a proc-macro can do anything the job's user can, and no in-job check stops all of it (what the gate does check is below, *Inputs pinned before the build*). Review is where a test that writes outside its scratch directory, rewrites another binary, or behaves differently under the runner is refused; the `ci-env` lint refuses the plain way to tell (`crates/` naming `CI`, `GITHUB_*` or `RUNNER_*`).
+
+### Inputs pinned before the build
+
+Before the first cargo call of a run (`fmt`, the first build of code under test), the gate resolves and records what it decides with, and after every cargo call and every batch of test binaries it checks them again:
+
+- **The test runner** (`CARGO_TARGET_<TRIPLE>_RUNNER`, else the configs' `runner`), passed explicitly to every test binary the gate runs; a runner a build script configures is never read.
+- **`xtask/ci-shards.toml`**, read once when the run is sharded.
+- **Every file cargo and rustup take settings from**, by content (or absence): `.cargo/config` and `.cargo/config.toml` (cargo reads `config` when both exist) and `rust-toolchain` and `rust-toolchain.toml` in the root and every directory above it, `config` and `config.toml` in `CARGO_HOME`, `settings.toml` in `RUSTUP_HOME`.
+- **The gate files**, by `git status --porcelain --ignored --untracked-files=all` and the content of each path it lists. The `**/` names are looked for where the tools read them: the root and every directory that holds a tracked `.rs` file or `Cargo.toml`, and those between it and the root (a walk of every directory takes tens of seconds on the development host's workspace volume). Outside a git checkout, every gate file's content.
+
+A difference fails the step (`error: <what> during <cargo call>: a gate input changed`), and every later check and step of the run fails too. The `--record-durations` file is the gate's own output and is not compared.
+
+Under `SLIP_CI=1` the gate refuses to start (`ci: cannot pin the gate's inputs: …`, `ci: FAILED (inputs)`) when cargo would read a config outside the repository's own `.cargo/`, or the gate files are not clean. Locally a worktree under the main checkout reads the main checkout's `.cargo/config.toml`, so there such a config is named on stderr and pinned like the rest.
+
+Also in the test steps:
+
+- every libtest binary, run whole or as a slice of a split one, must print exactly one `test result:` line whose passed + failed + ignored equals its `--list` (taken through the runner just before the run, or the names of the slice), so a runner such as `true` or a test that ends the process with status 0 fails; only the `harness = false` targets on `TEST_TARGET_ALLOW` are not counted;
+- `cargo metadata` must show no workspace target that `cargo test` leaves out (`test` or, for a library, `doctest` false, or `required-features`) outside `TEST_TARGET_ALLOW`, whatever TOML form the manifest used;
+- a build script's `cargo:rustc-env` (which cargo, and the gate, give to the test binary) must not set a variable of the gate's own: `SLIP_CI`, `SLIP_REQUIRE_ALL`, `SLIP_BLESS`, `SLIP_TEST_*`, `SLIP_DIGEST_*`, `PATH`, `HOME`, the jobserver's, rustc's and rustup's, `RUSTFLAGS`, `RUSTDOCFLAGS`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, or any `CARGO_TARGET_*`, `CARGO_BUILD_*`, `CARGO_PROFILE_*`.
+
+What this does not reach is code under test acting on purpose: a test that rewrites a binary of a later batch, a test that runs cargo itself (its own cargo reads what it likes), a write reverted before the next check. Those are review items (item 5 above).
 
 ## Timings
 

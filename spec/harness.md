@@ -164,6 +164,22 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   own executable, pointed at the root (`CARGO_MANIFEST_DIR=<root>/xtask`),
   never `cargo xtask`, which would build the `xtask` of the tree under
   test.
+- Before its first cargo call the gate pins its run-time inputs: the
+  test runner (resolved once, passed explicitly to every test binary),
+  `xtask/ci-shards.toml` when sharded, every cargo and rustup settings
+  file cargo would read for a call in the root (by content or absence),
+  and the gate files (`git status --porcelain --ignored` over them). After
+  every cargo call and every batch of test binaries it checks them; a
+  difference fails the step and every later step (`error: <what> during
+  <call>: a gate input changed`). Under `SLIP_CI=1` it refuses to start
+  (`ci: cannot pin the gate's inputs: …`, then `ci: FAILED (inputs)`) on a
+  cargo config outside the root's `.cargo/` or gate files that are not
+  clean. Every libtest binary must report its `--list`'s count on one
+  `test result:` line (the allow-listed `harness = false` targets are not
+  counted); `cargo metadata` must show no member target left out of
+  `cargo test` outside `TEST_TARGET_ALLOW`; a build script's
+  `cargo:rustc-env` must not set a variable of the gate's own
+  (`docs/ci.md`, *Inputs pinned before the build*).
 The gate's exit status is 0 only if every step that ran passed, else
 1; the last line is `ci: ok` or `ci: FAILED (<steps>)`, the failed steps
 joined by `, ` in gate order.
@@ -201,6 +217,8 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `test-targets` | Every workspace member's manifest has `[lints] workspace = true`, and none sets `test`, `doctest`, `harness`, `autotests`, `autobins` or `autolib` to `false`, or `required-features`, outside the allow list in `xtask/src/lint/crates.rs`. |
 | `case-collisions` | No two tracked paths, or directories of them, are equal with ASCII case folded. |
+| `ci-env` | No `.rs` file under `crates/` has the string `"CI"` or one starting `"GITHUB_"` or `"RUNNER_"` outside a `//` comment. |
+| `member-steps` | With `default-members` in the root `Cargo.toml`, every workspace member is one of them, in `KILN_LINKING`, or on `MEMBER_STEP_ALLOW` in `xtask/src/lint/crates.rs`. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -333,6 +351,16 @@ in both places.
   workspace = true`: the workspace's lints would not apply`` (no line) and
   `` `<key> = <value>` (<target>) leaves tests out of the gate; only
   TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may`` (at the key's line).
+  The plain reading misses other TOML forms cargo honours (`lib = { test
+  = false }`, `lib.test = false`, `test = [{ …, harness = false }]`), so
+  the lint fails closed: on any line where one of `test`, `doctest`,
+  `harness`, `required-features`, `autotests`, `autobins`, `autolib`,
+  `autoexamples` or `autobenches` is used as a key (outside strings and
+  comments, followed by `=` or `.`) other than as the plain key at the
+  start of the line, `` `<key>` in an inline table, dotted key or inline
+  array, which this lint does not read; write it as a plain key under its
+  table header`` (at that line). The gate also reads `test`, `doctest`
+  and `required-features` from `cargo metadata` (§2).
 - **`case-collisions`.** On a case-insensitive file system two spellings
   of one path are one file, so a tracked `.CARGO/config` would be read as
   `.cargo/config`. Every tracked path and gitlink, and every directory
@@ -340,6 +368,17 @@ in both places.
   than one, every spelling after the first in byte order is reported at
   that spelling (no line): `` `<other>` and `<first>` are one path on a
   case-insensitive file system``.
+- **`ci-env`.** Code under test that read the Actions runner's
+  environment could pass there and fail locally, or the reverse; the
+  jobs' own switch is `SLIP_CI`. Message, at the line: ``names the Actions
+  runner's environment (`CI`, `GITHUB_*`, `RUNNER_*`); code under test
+  reads `SLIP_CI` only``.
+- **`member-steps`.** The `test` step runs the default members and the
+  `kiln` step `KILN_LINKING`; a member in neither is built by `release`
+  but never tested or clippied. Message, at the member's manifest (no
+  line): `` `<name>` is a workspace member no test step runs: not in
+  `default-members` (the `test` step), not in KILN_LINKING (the `kiln`
+  step), not on MEMBER_STEP_ALLOW in xtask/src/lint/crates.rs``.
 
 ## 4. Work packages
 

@@ -4,6 +4,7 @@
 use super::Violation;
 use crate::repo::Repo;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// `case-collisions`: no two tracked paths, or directories of them, that
 /// are equal with ASCII case folded. On a case-insensitive checkout (the
@@ -39,6 +40,34 @@ pub fn case_collisions(repo: &Repo) -> Vec<Violation> {
                 "case-collisions",
                 format!("`{other}` and `{first}` are one path on a case-insensitive file system"),
             ));
+        }
+    }
+    out
+}
+
+/// `ci-env`: no `.rs` file under `crates/` names the environment of the
+/// Actions runner: a string `"CI"`, or one starting `"GITHUB_"` or
+/// `"RUNNER_"`. Code under test that behaved differently there would make
+/// the runner's verdict differ from the local one; the gate's own switch is
+/// `SLIP_CI`, which the jobs set and a test may read (`docs/ci.md`).
+pub fn ci_env(repo: &Repo) -> Vec<Violation> {
+    let mut out = Vec::new();
+    let rust = |f: &&str| Path::new(f).extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"));
+    for path in repo.files().filter(|f| f.starts_with("crates/")).filter(rust) {
+        let Some(text) = repo.read(path) else { continue };
+        for (i, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or(line);
+            let hit =
+                code.contains("\"CI\"") || code.contains("\"GITHUB_") || code.contains("\"RUNNER_");
+            if hit {
+                out.push(Violation::new(
+                    path,
+                    Some(i + 1),
+                    "ci-env",
+                    "names the Actions runner's environment (`CI`, `GITHUB_*`, `RUNNER_*`); \
+                     code under test reads `SLIP_CI` only",
+                ));
+            }
         }
     }
     out

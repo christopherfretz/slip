@@ -27,8 +27,11 @@
 //! `SLIP_BLESS` set (the script tests would write their `expect.txt`) no
 //! step runs and the gate fails.
 
+mod pins;
+
 use crate::lint;
 use crate::test_runner::{self, ShardConfig, ShardSpec, WorkspaceMeta};
+use pins::Pins;
 use slip_exec::jobserver;
 use slip_exec::process::{Child, Io, Killed, Limits};
 use slip_exec::signals;
@@ -301,20 +304,26 @@ pub struct StepEnv {
     /// them, never an `xtask` built from the tree under test (`docs/ci.md`,
     /// the judge). Empty: those steps fail.
     pub xtask: Vec<OsString>,
+    /// `SLIP_CI=1`: the gate refuses to start on a cargo config outside the
+    /// repository's `.cargo/` or on gate files that are not clean
+    /// ([`pins`]).
+    pub slip_ci: bool,
+    /// `RUSTUP_HOME` (or `$HOME/.rustup`), whose `settings.toml` is pinned.
+    pub rustup_home: Option<PathBuf>,
 }
 
 impl StepEnv {
     /// Captures all gate inputs from the current process environment and host
     /// cgroup / CPU configuration.
     pub fn from_process() -> Self {
-        let cargo_home = std::env::var_os("CARGO_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| {
+        let home_dir = |var: &str, dot: &str| {
+            std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(|| {
                 std::env::var_os("HOME")
                     .filter(|v| !v.is_empty())
-                    .map(|h| PathBuf::from(h).join(".cargo"))
-            });
+                    .map(|h| PathBuf::from(h).join(dot))
+            })
+        };
+        let cargo_home = home_dir("CARGO_HOME", ".cargo");
         Self {
             bless: std::env::var_os(BLESS),
             ci_jobs: std::env::var("SLIP_CI_JOBS").ok(),
@@ -332,6 +341,8 @@ impl StepEnv {
             cargo_home,
             runner_env: std::env::vars_os().collect(),
             xtask: std::env::current_exe().map(|p| vec![p.into_os_string()]).unwrap_or_default(),
+            slip_ci: std::env::var_os("SLIP_CI").is_some_and(|v| v == "1"),
+            rustup_home: home_dir("RUSTUP_HOME", ".rustup"),
         }
     }
 
@@ -428,13 +439,7 @@ fn dirty_gate_files(root: &Path, head_sha: &str) -> Result<Vec<String>, String> 
     // directory included.
     let mut ignored_args =
         vec!["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--"];
-    let plain: Vec<String> = GATE_FILES
-        .iter()
-        .map(|p| match p.strip_prefix("**/") {
-            Some(name) => format!(":(glob,icase)**/{name}"),
-            None => format!(":(icase){}", p.trim_end_matches('/')),
-        })
-        .collect();
+    let plain = pins::gate_pathspecs();
     ignored_args.extend(plain.iter().map(String::as_str));
     let ignored = git_stdout(root, &ignored_args)?;
     let mut dirty = BTreeSet::new();
@@ -545,10 +550,29 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
         let _ = out.flush();
         return false;
     }
+    // spec/harness.md §2, docs/ci.md (*Inputs pinned before the build*):
+    // before any cargo call on the code under test.
+    let pins = match Pins::take(opts, root, env) {
+        Ok((pins, notes)) => {
+            // On stderr: whether there is one depends on the host, not on
+            // the tree judged.
+            for note in notes {
+                eprintln!("{note}");
+            }
+            pins
+        }
+        Err(e) => {
+            let _ = writeln!(out, "ci: cannot pin the gate's inputs: {e}");
+            let _ = writeln!(out, "ci: FAILED (inputs)");
+            let _ = out.flush();
+            return false;
+        }
+    };
+    let pins = &pins;
     let failed = if opts.parallel_steps {
-        run_steps_parallel(opts, root, cargo, env, out)
+        run_steps_parallel(opts, root, cargo, env, pins, out)
     } else {
-        run_steps_sequential(opts, root, cargo, env, out)
+        run_steps_sequential(opts, root, cargo, env, pins, out)
     };
     if failed.is_empty() {
         let _ = writeln!(out, "ci: ok");
@@ -570,19 +594,29 @@ enum Children {
     Capture,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_single_step_logged(
     name: &'static str,
     opts: &Options,
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    pins: &Pins,
     children: Children,
     out: &mut dyn Write,
 ) -> bool {
     let _ = writeln!(out, "==> {name}");
     let _ = out.flush();
     let start = Instant::now();
-    let outcome = run_step(name, opts, root, cargo, env, children, out);
+    let outcome = if pins.tripped() {
+        let _ = writeln!(
+            out,
+            "error: the gate's inputs changed earlier in this run; {name} does not run"
+        );
+        StepOutcome::failed()
+    } else {
+        run_step(name, opts, root, cargo, env, pins, children, out)
+    };
     if outcome.ok {
         let secs = start.elapsed().as_secs_f64();
         match outcome.test_stats {
@@ -614,11 +648,12 @@ fn run_steps_sequential(
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    pins: &Pins,
     out: &mut dyn Write,
 ) -> Vec<&'static str> {
     let mut failed = Vec::new();
     for &name in &opts.steps {
-        let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
         if !ok {
             failed.push(name);
             if !opts.keep_going {
@@ -638,6 +673,7 @@ fn run_steps_parallel(
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    pins: &Pins,
     out: &mut dyn Write,
 ) -> Vec<&'static str> {
     let mut failed_set: BTreeSet<&'static str> = BTreeSet::new();
@@ -646,7 +682,7 @@ fn run_steps_parallel(
         if !matches!(name, "lint" | "fmt" | "clippy") {
             continue;
         }
-        let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
         if !ok {
             failed_set.insert(name);
             if !opts.keep_going {
@@ -670,7 +706,8 @@ fn run_steps_parallel(
 
     if lane_a.is_empty() || lane_b.is_empty() {
         for name in lane_a.into_iter().chain(lane_b) {
-            let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
+            let ok =
+                run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
             if !ok {
                 failed_set.insert(name);
                 if !opts.keep_going {
@@ -679,7 +716,8 @@ fn run_steps_parallel(
             }
         }
     } else {
-        failed_set.extend(run_overlapped_lanes(&lane_a, &lane_b, opts, root, cargo, env, out));
+        failed_set
+            .extend(run_overlapped_lanes(&lane_a, &lane_b, opts, root, cargo, env, pins, out));
     }
 
     if !failed_set.is_empty() && !opts.keep_going {
@@ -687,7 +725,7 @@ fn run_steps_parallel(
     }
 
     for name in post {
-        let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
+        let ok = run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
         if !ok {
             failed_set.insert(name);
             if !opts.keep_going {
@@ -700,6 +738,7 @@ fn run_steps_parallel(
 
 /// The overlap of `--parallel-steps`: `lane_a` (`test`, `kiln`) and
 /// `lane_b` (`transform`, `clang-lint`) at once. Returns the failed steps.
+#[allow(clippy::too_many_arguments)]
 fn run_overlapped_lanes(
     lane_a: &[&'static str],
     lane_b: &[&'static str],
@@ -707,6 +746,7 @@ fn run_overlapped_lanes(
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    pins: &Pins,
     out: &mut dyn Write,
 ) -> Vec<&'static str> {
     // Lane A (`test`, `kiln`) writes live, its children too; lane B
@@ -731,6 +771,7 @@ fn run_overlapped_lanes(
                     root,
                     cargo,
                     env,
+                    pins,
                     Children::Capture,
                     &mut buf,
                 );
@@ -750,7 +791,8 @@ fn run_overlapped_lanes(
             if !keep_going && any_failed.load(Ordering::Acquire) {
                 break;
             }
-            let ok = run_single_step_logged(name, opts, root, cargo, env, Children::Inherit, out);
+            let ok =
+                run_single_step_logged(name, opts, root, cargo, env, pins, Children::Inherit, out);
             if !ok {
                 fail_a.push(name);
                 any_failed.store(true, Ordering::Release);
@@ -826,17 +868,26 @@ impl StepOutcome {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_step(
     name: &str,
     opts: &Options,
     root: &Path,
     cargo: &OsStr,
     env: &StepEnv,
+    pins: &Pins,
     children: Children,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let clippy_tail = ["--all-targets", "--", "-D", "warnings"];
     let kiln_packages: Vec<&str> = KILN_CRATES.iter().flat_map(|c| ["-p", c]).collect();
+    // Every cargo call is followed by the check of the pinned inputs
+    // (`pins`); a call that failed is still checked, so the message says
+    // what it changed.
+    let checked = |ok: bool, what: &str, out: &mut dyn Write| {
+        let pinned = pins.check(root, env, what, out);
+        ok && pinned
+    };
     match name {
         "lint" => StepOutcome::plain(match lint::run(root) {
             Ok(v) => {
@@ -850,25 +901,27 @@ fn run_step(
                 false
             }
         }),
-        "fmt" => StepOutcome::plain(cargo_ok(cargo, root, &["fmt", "--all", "--check"], out)),
+        "fmt" => {
+            let ok = cargo_ok(cargo, root, &["fmt", "--all", "--check"], out);
+            StepOutcome::plain(checked(ok, "cargo fmt", out))
+        }
         // Without `-p`, cargo uses the workspace's default members: the
         // crates that do not link Kiln. The `kiln` step runs the same clippy
         // over `KILN_CRATES` (including `slip_cli`).
-        "clippy" => StepOutcome::plain(cargo_ok(
-            cargo,
-            root,
-            &[&["clippy"][..], &clippy_tail].concat(),
-            out,
-        )),
-        "test" => run_test_step("test", opts, root, cargo, &[], env, out),
+        "clippy" => {
+            let ok = cargo_ok(cargo, root, &[&["clippy"][..], &clippy_tail].concat(), out);
+            StepOutcome::plain(checked(ok, "cargo clippy", out))
+        }
+        "test" => run_test_step("test", opts, root, cargo, &[], env, pins, out),
         "kiln" => {
             if opts.shard.is_none_or(|s| s.index == 1) {
                 let clippy = [&["clippy"][..], &kiln_packages, &clippy_tail].concat();
-                if !cargo_ok(cargo, root, &clippy, out) {
+                let ok = cargo_ok(cargo, root, &clippy, out);
+                if !checked(ok, "cargo clippy (kiln)", out) {
                     return StepOutcome::failed();
                 }
             }
-            run_test_step("kiln", opts, root, cargo, KILN_CRATES, env, out)
+            run_test_step("kiln", opts, root, cargo, KILN_CRATES, env, pins, out)
         }
         // spec/harness.md §2: `cargo xtask transform` over the tests of
         // `tests/transform/`, and today's line while there are none.
@@ -877,37 +930,35 @@ fn run_step(
                 let _ = writeln!(out, "transform: no transform tests yet (spec/harness.md §6)");
                 true
             }
-            Ok(_) => xtask_run(env, root, &["transform"], children, out),
+            Ok(_) => {
+                let ok = xtask_run(env, root, &["transform"], children, out);
+                checked(ok, "xtask transform", out)
+            }
             Err(e) => {
                 let _ = writeln!(out, "transform: {e}");
                 false
             }
         }),
         "clang-lint" => {
-            StepOutcome::plain(xtask_run(env, root, &["transform", "--clang-lint"], children, out))
+            let ok = xtask_run(env, root, &["transform", "--clang-lint"], children, out);
+            StepOutcome::plain(checked(ok, "xtask transform --clang-lint", out))
         }
-        "release" => StepOutcome::plain(cargo_ok(
-            cargo,
-            root,
-            &["check", "--workspace", "--release", "--all-targets"],
-            out,
-        )),
+        "release" => {
+            let args = ["check", "--workspace", "--release", "--all-targets"];
+            let ok = cargo_ok(cargo, root, &args, out);
+            StepOutcome::plain(checked(ok, "cargo check --release", out))
+        }
         _ => unreachable!("parse_args admits only the steps of STEPS, not `{name}`"),
     }
 }
 
 fn prepare_step_specs(
     opts: &Options,
-    root: &Path,
+    shard_cfg: &ShardConfig,
     specs: &mut [test_runner::BinarySpec],
     prev_times: &BTreeMap<String, f64>,
     runner: Option<&[OsString]>,
-) -> Result<(ShardConfig, Vec<test_runner::BinarySpec>), String> {
-    let shard_cfg = if opts.shard.is_some() {
-        ShardConfig::load(&root.join(test_runner::SHARDS_CONFIG_FILE))?
-    } else {
-        ShardConfig::default()
-    };
+) -> Result<Vec<test_runner::BinarySpec>, String> {
     let runnable_specs = match opts.shard {
         None => {
             test_runner::order_longest_first(specs, prev_times);
@@ -915,13 +966,69 @@ fn prepare_step_specs(
         }
         Some(shard) => test_runner::materialize_shard_specs(
             specs,
-            &shard_cfg,
+            shard_cfg,
             shard,
             prev_times,
             &mut |spec| test_runner::list_binary_tests(spec, runner),
         )?,
     };
-    Ok((shard_cfg, runnable_specs))
+    Ok(runnable_specs)
+}
+
+/// The test step's build (`cargo test --no-run`) and `cargo metadata`,
+/// each followed by the check of the pinned inputs, with the checks of
+/// what they describe: no `cargo:rustc-env` of the gate's own, no target
+/// left out of `cargo test` ([`verify_target_flags`]).
+fn build_and_describe(
+    root: &Path,
+    cargo: &OsStr,
+    pkg_args: &[&str],
+    env: &StepEnv,
+    pins: &Pins,
+    out: &mut dyn Write,
+) -> Option<(test_runner::ParsedBuild, WorkspaceMeta)> {
+    let build_args =
+        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], pkg_args].concat();
+    let built = cargo_stdout(cargo, root, &build_args, out);
+    if !pins.check(root, env, "cargo test --no-run", out) {
+        return None;
+    }
+    let json_stdout = built?;
+
+    let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return None;
+        }
+    };
+
+    if let Err(e) = refuse_gate_env(&parsed) {
+        let _ = writeln!(out, "error: {e}");
+        let _ = out.flush();
+        return None;
+    }
+
+    let meta = query_metadata(cargo, root);
+    if !pins.check(root, env, "cargo metadata", out) {
+        return None;
+    }
+    let meta = match meta {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return None;
+        }
+    };
+
+    if let Err(e) = verify_target_flags(&meta, root) {
+        let _ = writeln!(out, "error: {e}");
+        let _ = out.flush();
+        return None;
+    }
+    Some((parsed, meta))
 }
 
 /// Builds the test binaries with `cargo test --no-run --message-format=json-render-diagnostics`,
@@ -929,6 +1036,7 @@ fn prepare_step_specs(
 /// `opts.shard`, runs the collected executables concurrently, writes
 /// `<target>/slip-ci-times.json` (and `opts.record_durations` if set), and
 /// runs doc tests via `cargo test --doc` (shard 1 only when sharded).
+#[allow(clippy::too_many_arguments)]
 fn run_test_step(
     step_name: &str,
     opts: &Options,
@@ -936,31 +1044,12 @@ fn run_test_step(
     cargo: &OsStr,
     selected_packages: &[&str],
     env: &StepEnv,
+    pins: &Pins,
     out: &mut dyn Write,
 ) -> StepOutcome {
     let pkg_args: Vec<&str> = selected_packages.iter().flat_map(|c| ["-p", c]).collect();
-    let build_args =
-        [&["test", "--no-run", "--message-format=json-render-diagnostics"][..], &pkg_args].concat();
-    let Some(json_stdout) = cargo_stdout(cargo, root, &build_args, out) else {
+    let Some((parsed, meta)) = build_and_describe(root, cargo, &pkg_args, env, pins, out) else {
         return StepOutcome::failed();
-    };
-
-    let parsed = match test_runner::parse_cargo_messages(&json_stdout) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
-    };
-
-    let meta = match query_metadata(cargo, root) {
-        Ok(m) => m,
-        Err(e) => {
-            let _ = writeln!(out, "error: {e}");
-            let _ = out.flush();
-            return StepOutcome::failed();
-        }
     };
 
     let target_dir = meta
@@ -990,7 +1079,7 @@ fn run_test_step(
         let _ = out.flush();
     }
 
-    let (pool, max_parallel, limit, runner) = match resolve_step_runtime(root, env) {
+    let (pool, max_parallel, limit) = match resolve_step_runtime(env) {
         Ok(rt) => rt,
         Err(e) => {
             let _ = writeln!(out, "error: {e}");
@@ -998,16 +1087,23 @@ fn run_test_step(
             return StepOutcome::failed();
         }
     };
+    // The runner and the shard table were pinned before the build.
+    let runner = pins.runner.as_deref();
+    let shard_cfg = &pins.shards;
+    mark_uncounted_harnesses(&mut specs, &meta, root);
 
-    let (shard_cfg, runnable_specs) =
-        match prepare_step_specs(opts, root, &mut specs, &prev_times, runner.as_deref()) {
-            Ok(pair) => pair,
-            Err(e) => {
-                let _ = writeln!(out, "error: {e}");
-                let _ = out.flush();
-                return StepOutcome::failed();
-            }
-        };
+    let prepared = prepare_step_specs(opts, shard_cfg, &mut specs, &prev_times, runner);
+    if !pins.check(root, env, "listing the tests of split binaries", out) {
+        return StepOutcome::failed();
+    }
+    let runnable_specs = match prepared {
+        Ok(specs) => specs,
+        Err(e) => {
+            let _ = writeln!(out, "error: {e}");
+            let _ = out.flush();
+            return StepOutcome::failed();
+        }
+    };
 
     let (mut run_ok, binaries_run, longest) = execute_step_binaries(
         step_name,
@@ -1015,20 +1111,26 @@ fn run_test_step(
         root,
         &target_dir,
         &times_path,
-        &shard_cfg,
+        shard_cfg,
         &runnable_specs,
         &expected_targets.expected,
         &pool,
         max_parallel,
         limit,
-        runner.as_deref(),
+        runner,
         env,
         out,
     );
+    if !pins.check(root, env, &format!("the {step_name} binaries"), out) {
+        return StepOutcome::failed();
+    }
 
     let doc_ok = if opts.shard.is_none_or(|s| s.index == 1) {
         let doc_args = [&["test", "--doc"][..], &pkg_args].concat();
         let ok = cargo_ok(cargo, root, &doc_args, out);
+        if !pins.check(root, env, "cargo test --doc", out) {
+            return StepOutcome::failed();
+        }
         if !ok {
             let _ = writeln!(out, "error: doc tests failed");
             let _ = out.flush();
@@ -1124,9 +1226,9 @@ fn execute_step_binaries(
     (summary.ok && count_ok && record_ok, summary.binaries_run, summary.longest)
 }
 
-type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit, Option<Vec<OsString>>);
+type StepRuntime = (jobserver::Pool, usize, test_runner::ConcurrencyLimit);
 
-fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, String> {
+fn resolve_step_runtime(env: &StepEnv) -> Result<StepRuntime, String> {
     let limit = test_runner::resolve_concurrency(
         env.ci_jobs.as_deref(),
         env.est_rss_kb.as_deref(),
@@ -1136,8 +1238,141 @@ fn resolve_step_runtime(root: &Path, env: &StepEnv) -> Result<StepRuntime, Strin
     )?;
     let (pool, max_parallel) =
         test_runner::resolve_pool(env.makeflags.as_deref(), limit.max_parallel);
-    let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env)?;
-    Ok((pool, max_parallel, limit, runner))
+    Ok((pool, max_parallel, limit))
+}
+
+/// The variables a build script's `cargo:rustc-env` must not set: cargo
+/// gives them to the test binary the gate runs, and they would change
+/// what the gate's own settings mean there (a test's skip guard reads
+/// `SLIP_CI`; a nested cargo reads `RUSTFLAGS` and the cargo settings).
+const GATE_ENV: &[&str] = &[
+    "SLIP_CI",
+    "SLIP_REQUIRE_ALL",
+    "SLIP_BLESS",
+    "SLIP_TEST_ROOT",
+    "SLIP_TEST_RSS_CAP_KB",
+    "SLIP_TEST_THREADS",
+    "MAKEFLAGS",
+    "CARGO_MAKEFLAGS",
+    "MFLAGS",
+    "PATH",
+    "HOME",
+    "RUSTFLAGS",
+    "RUSTDOCFLAGS",
+    "CARGO_ENCODED_RUSTFLAGS",
+    "CARGO_ENCODED_RUSTDOCFLAGS",
+    "RUSTC",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "RUSTDOC",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+];
+
+/// Refuses a build script's `cargo:rustc-env` of a [`GATE_ENV`] variable,
+/// or of any `CARGO_TARGET_*`, `CARGO_BUILD_*`, `CARGO_PROFILE_*` or
+/// `SLIP_DIGEST_*` one.
+fn refuse_gate_env(parsed: &test_runner::ParsedBuild) -> Result<(), String> {
+    let prefixes = ["CARGO_TARGET_", "CARGO_BUILD_", "CARGO_PROFILE_", "SLIP_DIGEST_"];
+    let mut bad = Vec::new();
+    for (package, vars) in &parsed.build_env {
+        for (name, _) in vars {
+            let upper = name.to_ascii_uppercase();
+            if GATE_ENV.contains(&upper.as_str()) || prefixes.iter().any(|p| upper.starts_with(p)) {
+                bad.push(format!("`{name}` ({package})"));
+            }
+        }
+    }
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "a build script sets a variable of the gate's own with `cargo:rustc-env`: {}",
+            bad.join(", ")
+        ))
+    }
+}
+
+/// Refuses a workspace member target that `cargo metadata` says `cargo
+/// test` leaves out (`test` or, for a library, `doctest` false, or any
+/// `required-features`) unless it is on `TEST_TARGET_ALLOW`: cargo's own
+/// reading of the manifest, whatever TOML form wrote it (the
+/// `test-targets` lint reads the text and fails closed on forms it does
+/// not read).
+fn verify_target_flags(meta: &WorkspaceMeta, root: &Path) -> Result<(), String> {
+    let mut bad = Vec::new();
+    for pkg in meta.packages.values() {
+        let manifest = pkg.manifest_path.strip_prefix(root).unwrap_or(&pkg.manifest_path);
+        let manifest = manifest.to_string_lossy();
+        let allowed = |name: &str, key: &str| {
+            lint::TEST_TARGET_ALLOW
+                .iter()
+                .any(|(m, n, k)| *m == manifest && *n == name && *k == key)
+        };
+        for t in &pkg.targets {
+            // Examples and benches are not tested by default.
+            let tested_kind = t.kind.iter().any(|k| {
+                matches!(
+                    k.as_str(),
+                    "lib"
+                        | "rlib"
+                        | "dylib"
+                        | "cdylib"
+                        | "staticlib"
+                        | "proc-macro"
+                        | "bin"
+                        | "test"
+                )
+            });
+            let lib = t.kind.iter().any(|k| matches!(k.as_str(), "lib" | "rlib" | "proc-macro"));
+            if tested_kind && !t.test && !allowed(&t.name, "test") {
+                bad.push(format!("{manifest}: `{}` has `test = false`", t.name));
+            }
+            if lib && !t.doctest && !allowed(&t.name, "doctest") {
+                bad.push(format!("{manifest}: `{}` has `doctest = false`", t.name));
+            }
+            if !t.required_features.is_empty() && !allowed(&t.name, "required-features") {
+                bad.push(format!(
+                    "{manifest}: `{}` has `required-features = {:?}`",
+                    t.name, t.required_features
+                ));
+            }
+        }
+    }
+    if bad.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "cargo metadata: target(s) that `cargo test` leaves out, not on TEST_TARGET_ALLOW in \
+             xtask/src/lint/crates.rs: {}",
+            bad.join("; ")
+        ))
+    }
+}
+
+/// Every test binary is counted against its `--list` (`docs/ci.md`) but
+/// the `harness = false` targets on `TEST_TARGET_ALLOW`, whose `main` is
+/// not libtest's; the `test-targets` lint refuses any other.
+fn mark_uncounted_harnesses(
+    specs: &mut [test_runner::BinarySpec],
+    meta: &WorkspaceMeta,
+    root: &Path,
+) {
+    for spec in specs {
+        let Some(key) = &spec.target_key else { continue };
+        let Some(pkg) = meta.packages.get(&key.package_id) else { continue };
+        let manifest = pkg.manifest_path.strip_prefix(root).unwrap_or(&pkg.manifest_path);
+        let manifest = manifest.to_string_lossy();
+        let exempt = lint::TEST_TARGET_ALLOW
+            .iter()
+            .any(|(path, name, what)| *what == "harness" && *path == manifest && *name == key.name);
+        if exempt {
+            spec.expected_tests = test_runner::ExpectedTests::Uncounted;
+        }
+    }
 }
 
 fn query_metadata(cargo: &OsStr, root: &Path) -> Result<WorkspaceMeta, String> {

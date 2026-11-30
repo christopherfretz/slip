@@ -429,6 +429,53 @@ pub const TEST_TARGET_ALLOW: &[(&str, &str, &str)] = &[
     ("crates/slip_script/Cargo.toml", "api", "harness"),
 ];
 
+/// `member-steps`: the workspace members no test step needs to cover,
+/// each with why. A member outside `default-members` (the `test` step) and
+/// [`KILN_LINKING`] (the `kiln` step) is built by `release` but never
+/// tested or clippied. `xtask/` is a gate file, so a change here is a
+/// change to the gate.
+pub const MEMBER_STEP_ALLOW: &[&str] = &[];
+
+/// `member-steps`.
+pub fn member_steps(repo: &Repo) -> Vec<Violation> {
+    let Some(text) = repo.read("Cargo.toml") else { return Vec::new() };
+    let (_, entries) = manifest::parse(&text);
+    let Some(defaults) = entries
+        .iter()
+        .find(|e| e.table == "workspace" && e.key == "default-members")
+        .map(|e| manifest::strings(&e.value))
+    else {
+        // No `default-members`: every member is one.
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for m in members(repo) {
+        let dir = if m.dir.is_empty() { "." } else { m.dir.as_str() };
+        let name = m.name.clone().unwrap_or_else(|| dir.to_owned());
+        let default = defaults.iter().any(|p| {
+            let p = p.trim_end_matches('/');
+            p == dir || glob(p, dir) || (m.dir.is_empty() && p.is_empty())
+        });
+        if default
+            || KILN_LINKING.contains(&name.as_str())
+            || MEMBER_STEP_ALLOW.contains(&name.as_str())
+        {
+            continue;
+        }
+        out.push(Violation::new(
+            &m.manifest,
+            None,
+            "member-steps",
+            format!(
+                "`{name}` is a workspace member no test step runs: not in `default-members` (the \
+                 `test` step), not in KILN_LINKING (the `kiln` step), not on MEMBER_STEP_ALLOW in \
+                 xtask/src/lint/crates.rs"
+            ),
+        ));
+    }
+    out
+}
+
 /// The keys `test-targets` looks for: `false` on any of the first six, or
 /// any `required-features` (a target whose features are off is skipped).
 const TEST_REMOVING_KEYS: &[&str] =
@@ -478,8 +525,102 @@ pub fn test_targets(repo: &Repo) -> Vec<Violation> {
                 ));
             }
         }
+        out.extend(unread_forms(&m.manifest, &text, &entries));
     }
     out
+}
+
+/// The keys of [`TEST_REMOVING_KEYS`], `required-features`, and the
+/// other `auto*` keys, written in a form the plain reading above does
+/// not see: an inline table (`lib = { test = false }`), a dotted key
+/// (`lib.test = false`) or an inline array of tables (`test = [{ …,
+/// harness = false }]`). cargo honours each, so the lint fails closed on
+/// every occurrence that is not a plain key of its table; the gate also
+/// checks `test`, `doctest` and `required-features` in `cargo metadata`
+/// (`harness` and the `auto*` keys are not there).
+fn unread_forms(manifest: &str, text: &str, entries: &[Entry]) -> Vec<Violation> {
+    const KEYS: &[&str] = &[
+        "test",
+        "doctest",
+        "harness",
+        "required-features",
+        "autotests",
+        "autobins",
+        "autolib",
+        "autoexamples",
+        "autobenches",
+    ];
+    let mut out = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let line = without_strings(manifest::strip_comment(raw));
+        let plain = |key: &str| entries.iter().any(|e| e.line == i + 1 && e.key == key);
+        for key in KEYS {
+            let found = key_uses(&line, key);
+            // A plain `key = …` at the start of the line is read above.
+            let plain_use = usize::from(plain(key) && line.trim_start().starts_with(key));
+            if found > plain_use {
+                out.push(Violation::new(
+                    manifest,
+                    Some(i + 1),
+                    "test-targets",
+                    format!(
+                        "`{key}` in an inline table, dotted key or inline array, which this \
+                         lint does not read; write it as a plain key under its table header"
+                    ),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// `line` with the text inside each string blanked, so a key name in a
+/// value is not taken for a key.
+fn without_strings(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut quote: Option<char> = None;
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => {
+                quote = None;
+                out.push(c);
+            }
+            Some(_) => out.push(' '),
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// How many times `key` is used as a key in `line`: the word, not part of
+/// a longer name, followed by `=` or by `.` (a dotted key), with only
+/// spaces between.
+fn key_uses(line: &str, key: &str) -> usize {
+    let bytes = line.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    let mut n = 0;
+    let mut from = 0;
+    while let Some(at) = line[from..].find(key) {
+        let start = from + at;
+        let end = start + key.len();
+        from = end;
+        if start > 0 && word(bytes[start - 1]) {
+            continue;
+        }
+        if end < bytes.len() && word(bytes[end]) {
+            continue;
+        }
+        let rest = line[end..].trim_start();
+        if rest.starts_with('=') && !rest.starts_with("==") || rest.starts_with('.') {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// The target an entry belongs to: the `name` of its `[lib]`, `[[bin]]`,

@@ -16,8 +16,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use xtask::test_runner::{
-    self, BinaryResult, BinarySpec, ConcurrencyLimit, FailureReason, PackageMeta, RunOptions,
-    RunSummary, ShardConfig, ShardSpec, SkippedTarget, TargetKey, TargetMeta, WorkspaceMeta,
+    self, BinaryResult, BinarySpec, ConcurrencyLimit, ExpectedTests, FailureReason, PackageMeta,
+    RunOptions, RunSummary, ShardConfig, ShardSpec, SkippedTarget, TargetKey, TargetMeta,
+    WorkspaceMeta,
 };
 
 fn script(f: &Fixture, rel: &str, body: &str) -> PathBuf {
@@ -47,7 +48,7 @@ fn spec_for(name: &str, exe: PathBuf) -> BinarySpec {
         cwd: None,
         env: Vec::new(),
         env_remove: Vec::new(),
-        expected_tests: None,
+        expected_tests: ExpectedTests::Uncounted,
     }
 }
 
@@ -90,6 +91,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["custom-build".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/build.rs"),
                     test: false,
+                    doctest: true,
                     required_features: Vec::new(),
                 },
                 TargetMeta {
@@ -97,6 +99,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["lib".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/src/lib.rs"),
                     test: true,
+                    doctest: true,
                     required_features: Vec::new(),
                 },
                 TargetMeta {
@@ -104,6 +107,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["test".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_kiln/tests/ranges.rs"),
                     test: true,
+                    doctest: true,
                     required_features: Vec::new(),
                 },
             ],
@@ -128,6 +132,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["bin".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_cli/src/main.rs"),
                     test: true,
+                    doctest: true,
                     required_features: Vec::new(),
                 },
                 TargetMeta {
@@ -135,6 +140,7 @@ fn fixture_workspace_meta() -> (WorkspaceMeta, String) {
                     kind: vec!["test".to_owned()],
                     src_path: PathBuf::from("/workspace/slip/crates/slip_cli/tests/cli.rs"),
                     test: true,
+                    doctest: true,
                     required_features: Vec::new(),
                 },
             ],
@@ -1610,7 +1616,7 @@ fn named_spec(pkg: &str, name: &str) -> BinarySpec {
         cwd: None,
         env: Vec::new(),
         env_remove: Vec::new(),
-        expected_tests: None,
+        expected_tests: ExpectedTests::Uncounted,
     }
 }
 
@@ -2005,4 +2011,37 @@ fn wp213_fr1_check_reported_test_count() {
             "expected {expected} must reject `{out}`"
         );
     }
+}
+
+/// WP-213 fix round 2 (N-B6): where `.cargo/` holds both `config` and
+/// `config.toml`, cargo reads `config` (and warns), so the runner comes from
+/// it; the same in `CARGO_HOME`. Every place cargo looks is a candidate the
+/// gate pins, present or not.
+#[test]
+fn wp213_fr2_legacy_config_is_preferred() {
+    let f = Fixture::new("runner-legacy");
+    let legacy = script(&f, "bin/legacy", "exec \"$@\"\n");
+    let toml = script(&f, "bin/toml", "exec \"$@\"\n");
+    let env = vec![
+        (OsString::from("CARGO_BUILD_TARGET"), OsString::from("x86_64-unknown-linux-gnu")),
+        (OsString::from("PATH"), std::env::var_os("PATH").unwrap_or_default()),
+    ];
+    let runner = |path: &Path| format!("[target.'cfg(unix)']\nrunner = \"{}\"\n", path.display());
+    for dir in [".cargo", "home"] {
+        let g = Fixture::new("runner-legacy-dir");
+        g.write(&format!("{dir}/config"), &runner(&legacy));
+        g.write(&format!("{dir}/config.toml"), &runner(&toml));
+        let home = g.path("home");
+        assert_eq!(
+            test_runner::resolve_runner(g.root(), Some(&home), &env).unwrap(),
+            Some(vec![legacy.clone().into_os_string()]),
+            "{dir}"
+        );
+    }
+    let home = f.path("home");
+    let candidates = test_runner::cargo_config_candidates(f.root(), Some(&home));
+    assert_eq!(candidates[0], f.path(".cargo/config"));
+    assert_eq!(candidates[1], f.path(".cargo/config.toml"));
+    assert_eq!(candidates[candidates.len() - 2], home.join("config"));
+    assert_eq!(candidates[candidates.len() - 1], home.join("config.toml"));
 }
