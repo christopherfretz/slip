@@ -18,8 +18,12 @@ use super::{
 
 const W: NodeFlags = NodeFlags(NodeFlags::WRITTEN);
 
+/// The identity of a hand-built tree.
+const ID0: (super::TreeIdent, Digest) =
+    (super::TreeIdent { owner: None, kind: super::TreeKind::Entity }, Digest([0; 32]));
+
 fn ext(lo: u32, hi: u32) -> RelExtent {
-    RelExtent { offset: lo, len: hi - lo, macro_expanded: false }
+    RelExtent { offset: lo, len: hi - lo, macro_expanded: false, scanned: false }
 }
 
 fn node(
@@ -32,14 +36,7 @@ fn node(
 }
 
 fn entity(root: TreeNode) -> EntityTree {
-    EntityTree {
-        base_file: None,
-        base_offset: 0,
-        t_root: root.t_digest,
-        a_root: root.a_digest,
-        root,
-        cause: None,
-    }
+    EntityTree::new(root, None, 0, ID0, None)
 }
 
 /// Runs `f` on a thread with a stack of `mib` MiB.
@@ -247,7 +244,7 @@ fn list_children_pruned(t: &EntityTree) -> Spine {
         child_count: 1,
         children: Some(Box::new(SpineMerkle::Leaf(Box::new(list)))),
     };
-    Spine { places: Vec::new(), body: SpineBody::Pruned(root) }
+    Spine { places: Vec::new(), ident: t.ident, body: SpineBody::Pruned(root) }
 }
 
 #[test]
@@ -358,7 +355,7 @@ fn full_tree_bytes(heads: &[(u32, u32)]) -> Vec<u8> {
     // Each `(seed, child_count)` is one 35-byte head, in pre-order.
     let mut e = slip_model::wire::Encoder::new();
     // Version, no places, no types, `FullTree`.
-    e.u8(super::SPINE_WIRE_VERSION).count(0).count(0).u8(1);
+    e.u8(super::SPINE_WIRE_VERSION).bool(false).u8(0).count(0).count(0).u8(1);
     for &(seed, k) in heads {
         e.digest(&Digest([seed as u8; 32])).u8(0).bool(false).uv(u64::from(k));
     }
@@ -469,4 +466,244 @@ fn auth_leaf_and_node_hashes_bind_every_input() {
             AuthChildren { root: &other_root, bounds: Some((1, 9)), any_unknown: false },
         )
     );
+}
+
+// ---------------------------------------------------------------------------
+// WP-185 fix round 6: rule (e)'s interior check and rule (f) on the spine's
+// Merkle path (N-F1, SF-F4), and rule (g) (scanned extents).
+
+/// A root over one synthetic list of 8 children, child `i` at `[100 i + 10,
+/// 100 i + 60)` with 20 one-byte grandchildren (so a pruned spine is
+/// smaller than the full tree). Child `bad`, if any, has one more
+/// grandchild whose extent runs to 790, past child 7: its bounds leave any
+/// range that ends with child 7.
+fn heavy_list(bad: Option<u32>) -> EntityTree {
+    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+    let children = (0..8u32)
+        .map(|i| {
+            let b = 100 * i;
+            let mut g: Vec<TreeNode> = (0..20u32)
+                .map(|k| node(10 + k as u8, W, Some(ext(b + 11 + 2 * k, b + 12 + 2 * k)), vec![]))
+                .collect();
+            if bad == Some(i) {
+                g.push(node(40, W, Some(ext(b + 51, 790)), vec![]));
+            }
+            node(3, W, Some(ext(b + 10, b + 60)), g)
+        })
+        .collect();
+    entity(node(6, W, Some(ext(0, 900)), vec![node(5, list, Some(ext(0, 800)), children)]))
+}
+
+/// Child `i`'s exact extent in [`heavy_list`].
+fn heavy_child(i: u32) -> ByteRange {
+    ByteRange::new(100 * i + 10, 50)
+}
+
+/// The pruned Merkle entries over `children[lo..hi)` (split as the tree
+/// is, `mid = lo + (hi - lo) / 2`), with the children `expand` names as
+/// `Leaf`s (their own children pruned) and every other run pruned.
+fn merkle_of(
+    children: &[TreeNode],
+    lo: usize,
+    hi: usize,
+    expand: &[usize],
+    is_list: bool,
+) -> SpineMerkle {
+    if hi - lo == 1 && expand.contains(&lo) {
+        return SpineMerkle::Leaf(Box::new(spine_node_of(&children[lo], &[])));
+    }
+    if !(lo..hi).any(|i| expand.contains(&i)) {
+        let s = merkle_summary(&children[lo..hi], is_list);
+        return SpineMerkle::Pruned {
+            count: (hi - lo) as u32,
+            t: s.t,
+            a: s.a,
+            bounds: s.bounds,
+            any_unknown: s.any_unknown,
+        };
+    }
+    let mid = lo + (hi - lo) / 2;
+    SpineMerkle::Branch {
+        left: Box::new(merkle_of(children, lo, mid, expand, is_list)),
+        right: Box::new(merkle_of(children, mid, hi, expand, is_list)),
+    }
+}
+
+/// `n` as an expanded spine node whose children `expand` names are leaves.
+fn spine_node_of(n: &TreeNode, expand: &[usize]) -> SpineNode {
+    let k = n.children.len();
+    SpineNode {
+        shallow: n.shallow,
+        flags: n.flags,
+        extent: n.extent,
+        expr_info: None,
+        child_count: k as u32,
+        children: (k > 0)
+            .then(|| Box::new(merkle_of(&n.children, 0, k, expand, n.flags.is_list()))),
+    }
+}
+
+/// A pruned spine of a root over one list (as [`heavy_list`] and
+/// `rule_g_a_scanned_extent_bounds_no_hole` build), with the list's
+/// children `expand` names expanded; `check` accepts it.
+fn list_spine(t: &EntityTree, expand: &[usize]) -> Spine {
+    let mut root = spine_node_of(&t.root, &[]);
+    root.children =
+        Some(Box::new(SpineMerkle::Leaf(Box::new(spine_node_of(&t.root.children[0], expand)))));
+    let sp = Spine { places: Vec::new(), ident: t.ident, body: SpineBody::Pruned(root) };
+    assert_eq!(check(&sp, t.t_root, t.a_root), Ok(()));
+    sp
+}
+
+/// N-F1 (fix round 6): rule (e)'s check of a run's interior on the spine.
+/// The run over children 0 to 7 holds a child whose bounds leave the range;
+/// the tree refuses it, and so does a spine whose interior is pruned (the
+/// summaries of the subtrees wholly inside the run's interior, read in
+/// `check_run_inside_merkle`), or holds an expanded leaf. Without the
+/// interior checks the spine would give the run.
+#[test]
+fn n_f1_a_run_interior_child_with_bounds_outside_the_range_is_refused_by_the_spine() {
+    let range = ByteRange::new(10, 750);
+    let honest = heavy_list(None);
+    let run = Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 0, end: 8 });
+    assert_eq!(locate_in_tree(&honest, range), run);
+    for expand in [&[0, 7][..], &[0, 3, 7]] {
+        assert_eq!(locate_in_spine(&list_spine(&honest, expand), range), run);
+    }
+    for bad in 1..7u32 {
+        let t = heavy_list(Some(bad));
+        assert_eq!(locate_in_tree(&t, range), Err(TreeError::Unaligned), "bad child {bad}");
+        // Only the run's ends expanded: every interior subtree is read from
+        // its summary. A pruned block of two children that straddles the
+        // range's end with its bounds is too shallow already (children 2 to
+        // 5); a one-child block (children 1 and 6) reaches the interior
+        // check, which refuses it.
+        let sp = list_spine(&t, &[0, 7]);
+        let want =
+            if matches!(bad, 1 | 6) { TreeError::Unaligned } else { TreeError::SpineTooShallow };
+        assert_eq!(locate_in_spine(&sp, range), Err(want), "bad child {bad}");
+        let holed = holed_from_spine(&sp, t.t_root, t.a_root, &[range]);
+        assert_eq!(holed, Err(want), "bad child {bad}");
+        // An interior leaf expanded too: refused (as unaligned, or as too
+        // shallow where the bad child's bounds reach over the leaf).
+        assert!(locate_in_spine(&list_spine(&t, &[0, 3, 7]), range).is_err(), "bad child {bad}");
+    }
+}
+
+/// SF-F4 (fix round 6): rule (f) on the spine's Merkle path. A pruned spine
+/// that expands two children of the list (not the root's full tree) is
+/// read as Merkle entries; a non-empty range between them touches no child
+/// and is refused there as in the tree, not taken as an empty run.
+#[test]
+fn sf_f4_rule_f_on_a_pruned_spine_built_for_children() {
+    let t = heavy_list(None);
+    let gap = ByteRange::new(70, 10);
+    assert_eq!(locate_in_tree(&t, gap), Err(TreeError::Unaligned));
+    let sp = round_trip(&t, &[heavy_child(0), heavy_child(1)]);
+    assert!(!sp.is_full_tree());
+    assert_eq!(locate_in_spine(&sp, gap), Err(TreeError::Unaligned));
+    assert_eq!(locate_in_spine(&list_spine(&t, &[0, 1]), gap), Err(TreeError::Unaligned));
+    // An insertion there is the empty run before child 1, in both.
+    let at = ByteRange::new(75, 0);
+    let want = Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 1, end: 1 });
+    assert_eq!(locate_in_tree(&t, at), want);
+    assert_eq!(locate_in_spine(&sp, at), want);
+}
+
+/// A scanned extent (§15.5 rule g).
+fn scanned(lo: u32, hi: u32) -> RelExtent {
+    RelExtent { scanned: true, ..ext(lo, hi) }
+}
+
+/// §15.5 rule (g) (fix round 6): `locate` never makes a scanned extent a
+/// hole's boundary, in the tree and through a spine. Each case is located
+/// with the extent as Kiln would record it (a hole) and scanned (refused).
+#[test]
+fn rule_g_a_scanned_extent_bounds_no_hole() {
+    let list = NodeFlags(NodeFlags::WRITTEN | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
+    let kids = |end: RelExtent| {
+        vec![
+            node(7, W, Some(ext(11, 12)), vec![]),
+            node(8, W, Some(ext(14, 15)), vec![]),
+            node(9, W, Some(end), vec![]),
+        ]
+    };
+    // (case, tree with Kiln's extents, tree with a scanned one, ranges
+    // refused only when scanned, a range located alike in both).
+    let in_list = |lext, last| {
+        entity(node(6, W, Some(ext(0, 40)), vec![node(5, list, Some(lext), kids(last))]))
+    };
+    let cases: Vec<(&str, EntityTree, EntityTree, Vec<ByteRange>)> = vec![
+        // A list whose extent is scanned (a call's arguments): no gap in
+        // it (an insertion point before, between or after its children).
+        (
+            "list",
+            in_list(ext(10, 20), ext(17, 18)),
+            in_list(scanned(10, 20), ext(17, 18)),
+            vec![ByteRange::new(11, 0), ByteRange::new(13, 0), ByteRange::new(19, 0)],
+        ),
+        // A run's end child whose extent is scanned (a ctor initialiser's
+        // closing bracket): no run ends at it; inside it, rule (a) still
+        // holds for the run's other end.
+        (
+            "run end",
+            in_list(ext(10, 20), ext(17, 18)),
+            in_list(ext(10, 20), scanned(17, 18)),
+            vec![ByteRange::new(14, 4), ByteRange::new(11, 7)],
+        ),
+        // A node whose extent is scanned (a function's parameter list): it
+        // is not the hole of its exact extent.
+        (
+            "node",
+            in_list(ext(10, 20), ext(17, 18)),
+            in_list(ext(10, 20), scanned(17, 18)),
+            vec![ByteRange::new(17, 1)],
+        ),
+    ];
+    for (case, plain, scan, refused) in &cases {
+        for &p in refused {
+            assert!(locate_in_tree(plain, p).is_ok(), "{case} {p:?}: a hole with Kiln's extent");
+            assert_eq!(locate_in_tree(scan, p), Err(TreeError::Unaligned), "{case} {p:?}");
+            // Through a pruned spine whose list is read as Merkle entries,
+            // and a full one.
+            let sp = list_spine(scan, &[0, 1, 2]);
+            assert_eq!(locate_in_spine(&sp, p), Err(TreeError::Unaligned), "{case} {p:?} spine");
+            let full = Spine {
+                places: Vec::new(),
+                ident: scan.ident,
+                body: SpineBody::FullTree(scan.root.clone()),
+            };
+            assert_eq!(locate_in_spine(&full, p), Err(TreeError::Unaligned), "{case} {p:?} full");
+        }
+        // A non-empty run whose ends have Kiln's extents is still a run,
+        // in a list whose extent is scanned too.
+        let inner = ByteRange::new(11, 4);
+        let want = Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 0, end: 2 });
+        assert_eq!(locate_in_tree(plain, inner), want, "{case}");
+        assert_eq!(locate_in_tree(scan, inner), want, "{case}");
+        assert_eq!(locate_in_spine(&list_spine(scan, &[0, 1, 2]), inner), want, "{case}");
+    }
+    // An interior child's scanned extent bounds nothing: the run over it
+    // stays.
+    let mid = entity(node(
+        6,
+        W,
+        Some(ext(0, 40)),
+        vec![node(
+            5,
+            list,
+            Some(ext(10, 20)),
+            vec![
+                node(7, W, Some(ext(11, 12)), vec![]),
+                node(8, W, Some(scanned(14, 15)), vec![]),
+                node(9, W, Some(ext(17, 18)), vec![]),
+            ],
+        )],
+    ));
+    let run = ByteRange::new(11, 7);
+    assert_eq!(
+        locate_in_tree(&mid, run),
+        Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 0, end: 3 })
+    );
+    assert_eq!(locate_in_spine(&list_spine(&mid, &[0, 2]), run), locate_in_tree(&mid, run));
 }

@@ -282,7 +282,12 @@ impl ExtentCtx<'_> {
         if file != base_file || lo < self.base_offset || hi < lo {
             return None;
         }
-        Some(RelExtent { offset: lo - self.base_offset, len: hi - lo, macro_expanded })
+        Some(RelExtent {
+            offset: lo - self.base_offset,
+            len: hi - lo,
+            macro_expanded,
+            scanned: false,
+        })
     }
 
     /// Converts a token pair `(first, last)` (token starts) to a [`RelExtent`].
@@ -372,6 +377,7 @@ impl ExtentCtx<'_> {
                 offset: min_lo,
                 len: max_hi - min_lo,
                 macro_expanded: any_macro,
+                scanned: false,
             })
         };
 
@@ -392,7 +398,7 @@ impl ExtentCtx<'_> {
                     self.scan_param_parens(base_file, self.base_offset + rb.end(), false)
                 && self.parens_cover_params(open_pos, close_end, param_extents)
             {
-                return self.to_rel(base_file, open_pos, close_end, false);
+                return scanned(self.to_rel(base_file, open_pos, close_end, false));
             }
             return fallback();
         }
@@ -433,7 +439,7 @@ impl ExtentCtx<'_> {
             self.scan_param_parens(base_file, scan_from, skip_call_op_parens)
             && self.parens_cover_params(open_pos, close_end, param_extents)
         {
-            return self.to_rel(base_file, open_pos, close_end, false);
+            return scanned(self.to_rel(base_file, open_pos, close_end, false));
         }
         fallback()
     }
@@ -561,6 +567,7 @@ impl ExtentCtx<'_> {
             (None, Some((b_lo, b_hi))) => (b_lo, b_hi, init_macro),
             (None, None) => return None,
         };
+        let mut scanned = false;
         if !macro_expanded
             && let Some(base_file) = self.base_file
             && let Some(nr) = name_rel
@@ -568,12 +575,13 @@ impl ExtentCtx<'_> {
                 self.scan_balanced_delim(base_file, self.base_offset + nr.end())
         {
             let rel_end = close_end.saturating_sub(self.base_offset);
-            if rel_end >= hi {
+            if rel_end > hi {
                 hi = rel_end;
+                scanned = true;
             }
         }
         let _ = &mut lo;
-        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded })
+        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded, scanned })
     }
 
     /// Scans forward from `from` for the next `(` or `{` (skipping `<...>`
@@ -664,7 +672,7 @@ impl ExtentCtx<'_> {
                 && let Some(open_pos) =
                     self.find_next_punct(base_file, from, end_byte, &[Punct::LParen, Punct::LBrace])
             {
-                return self.to_rel(base_file, open_pos, end_byte, false);
+                return scanned(self.to_rel(base_file, open_pos, end_byte, false));
             }
         }
         // Fallback: union of argument extents (or closing token if empty).
@@ -677,10 +685,49 @@ impl ExtentCtx<'_> {
             any_macro |= ext.macro_expanded;
         }
         if min_lo < max_hi {
-            Some(RelExtent { offset: min_lo, len: max_hi - min_lo, macro_expanded: any_macro })
+            Some(RelExtent {
+                offset: min_lo,
+                len: max_hi - min_lo,
+                macro_expanded: any_macro,
+                scanned: false,
+            })
         } else {
             Some(end_rel)
         }
+    }
+
+    /// The index in `ds`, a declarator group's declarations, of its first
+    /// declarator (WP-185 fix round 6, the audit's WE-E1b note): the first
+    /// declaration whose `own` extent ends after the group's shared
+    /// decl-specifier prefix, `[full.lo, specs_end)` of Kiln's declaration
+    /// extent table (`DeclExtent::prefix`); a tag the prefix defines
+    /// (`struct L { int m; } const a{}, b{};`) is spelled inside it. Ends
+    /// are compared as offsets in the expansion file, so a prefix or a
+    /// declarator spelled by a macro compares by its invocation.
+    pub(crate) fn group_first_declarator(&self, ds: &[DeclId]) -> GroupFirst {
+        self.group_first_recorded(ds).unwrap_or(GroupFirst::Unrecorded)
+    }
+
+    /// [`Self::group_first_declarator`]; `None` where a record is missing.
+    fn group_first_recorded(&self, ds: &[DeclId]) -> Option<GroupFirst> {
+        let row = |d: DeclId| self.ast.decl_extent(pattern_origin(self.ast, d));
+        let specs_end =
+            ds.iter().find_map(|&d| row(d).map(|de| de.specs_end).filter(|l| l.is_valid()))?;
+        let (file, end) = file_offset(self.sm, specs_end)?;
+        for (i, &d) in ds.iter().enumerate() {
+            let de = row(d)?;
+            if !de.own.hi.is_valid() {
+                return None;
+            }
+            let (own_file, own_end) = file_offset(self.sm, de.own.hi)?;
+            if own_file != file {
+                return None;
+            }
+            if own_end > end {
+                return Some(GroupFirst::At(i));
+            }
+        }
+        Some(GroupFirst::AllInPrefix)
     }
 
     /// Whether [`Self::decl_extent`] of `d` comes from Kiln's declaration
@@ -724,7 +771,7 @@ impl ExtentCtx<'_> {
                 }
             }
         }
-        (self.decl_extent_fallback(origin, use_own, children_bounds), DeclExtentSrc::Fallback)
+        (self.decl_extent_fallback(origin, children_bounds), DeclExtentSrc::Fallback)
     }
 
     /// The fallback of [`Self::decl_extent_src`] for `origin`, a
@@ -732,11 +779,10 @@ impl ExtentCtx<'_> {
     fn decl_extent_fallback(
         &self,
         origin: DeclId,
-        use_own: bool,
         children_bounds: Option<(u32, u32)>,
     ) -> Option<RelExtent> {
         // Fallback without `-fkiln-decl-extents`: `begin_loc` (or `loc`) to
-        // closing brace / `declarator_end` / children end / trailing `;`.
+        // closing brace / `declarator_end` / children end (no `;`, below).
         let cand = origin;
         let start_loc = self
             .ast
@@ -768,16 +814,11 @@ impl ExtentCtx<'_> {
             lo = lo.min(c_lo);
             hi = hi.max(c_hi);
         }
-        // Match `DeclExtent::full`: when `!use_own` and not in a macro, include
-        // the terminating `;` of a simple declaration (e.g. `int a = 1;`).
-        if !use_own
-            && !macro_expanded
-            && let Some(base_file) = self.base_file
-            && let Some(semi_end) = self.next_semicolon_end(base_file, self.base_offset + hi)
-        {
-            hi = semi_end - self.base_offset;
-        }
-        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded })
+        // No `;`: a declaration with a row in Kiln's table ends at it
+        // (`DeclExtent::full`, `DeclEnd::semi`); one without has no record of
+        // it, and Slip does not look for it in the bytes (WP-185 fix round
+        // 6). This extent is never a hole (§15.5 rule (a)).
+        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded, scanned: false })
     }
 
     /// Relative extent of statement `st` given the union of its children's
@@ -795,6 +836,7 @@ impl ExtentCtx<'_> {
                 offset: lo,
                 len: hi - lo,
                 macro_expanded: false,
+                scanned: false,
             });
         }
         if kind == StmtKind::CompoundStmt {
@@ -870,38 +912,29 @@ impl ExtentCtx<'_> {
             // Only extend if label loc is the goto's operand (not the label's
             // own definition elsewhere); find next identifier + `;` after `goto`.
             let _ = lbl_loc;
+            // Kiln records no place of a `goto`'s label: the label and `;`
+            // are found by scanning, so the extent is scanned (§15.5 rule
+            // (g)); without them it would leave out the label, a fact of
+            // the node.
             if !macro_expanded
                 && let Some(base_file) = self.base_file
                 && let Some(semi_end) =
                     self.scan_to_semicolon_after(base_file, self.base_offset + hi, 2)
             {
                 hi = semi_end - self.base_offset;
-                return Some(RelExtent { offset: lo, len: hi - lo, macro_expanded });
+                return Some(RelExtent { offset: lo, len: hi - lo, macro_expanded, scanned: true });
             }
+            return Some(RelExtent { offset: lo, len: hi - lo, macro_expanded, scanned: true });
         }
 
-        // Statements that terminate with `;`: extend through the immediately
-        // following `;` token when outside a macro expansion.
-        let needs_semi = matches!(
-            kind,
-            StmtKind::ExprStmt
-                | StmtKind::DeclStmt
-                | StmtKind::ReturnStmt
-                | StmtKind::BreakStmt
-                | StmtKind::ContinueStmt
-                | StmtKind::IndirectGotoStmt
-                | StmtKind::DoStmt
-                | StmtKind::CoreturnStmt
-                | StmtKind::GCCAsmStmt
-                | StmtKind::ContractAssertStmt
-        );
-        if needs_semi
-            && !macro_expanded
-            && let Some(base_file) = self.base_file
-            && let Some(semi_end) = self.next_semicolon_end(base_file, self.base_offset + hi)
-        {
-            hi = semi_end - self.base_offset;
-        }
+        // A statement ending in `;` (an expression statement, `return`,
+        // `break`, `continue`, `do`, `co_return`, `asm`, `contract_assert`)
+        // ends at its last token Kiln records, without the `;`: Kiln records
+        // no statement's `;`, and Slip does not look for it in the bytes
+        // (WP-185 fix round 6, the audit's second readers). The `;` spells
+        // no fact of the node, so the extent still holds every fact the node
+        // hashes; a range over the statement and its `;` is a run of the
+        // list it is in (§15.5 rule (e)), or refused (rule (d)).
 
         // For `DeclStmt` without `decl_extent`, also ensure `lo` starts at the
         // statement's own `loc` (the decl-specifier-seq, e.g. `int`).
@@ -912,7 +945,7 @@ impl ExtentCtx<'_> {
             macro_expanded |= s.macro_expanded;
         }
 
-        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded })
+        Some(RelExtent { offset: lo, len: hi - lo, macro_expanded, scanned: false })
     }
 
     /// Computes the [`LocalPlace`] of a local declaration `d` (parameter,
@@ -974,12 +1007,6 @@ impl ExtentCtx<'_> {
         LocalPlace::Implicit { anchor_offset: anchor, slot: 0 }
     }
 
-    /// If the very next non-comment token at or after `from` in `file` is `;`,
-    /// returns its exclusive end byte offset.
-    fn next_semicolon_end(&self, file: FileId, from: u32) -> Option<u32> {
-        self.scan_to_semicolon_after(file, from, 1)
-    }
-
     /// Scans up to `max_tokens` tokens starting at `from` in `file`; returns
     /// the exclusive end byte offset of `;` if found within that budget.
     fn scan_to_semicolon_after(&self, file: FileId, from: u32, max_tokens: usize) -> Option<u32> {
@@ -1032,6 +1059,24 @@ impl ExtentCtx<'_> {
         }
         None
     }
+}
+
+/// A declarator group's first declarator, by Kiln's record of where the
+/// group's shared prefix ends ([`ExtentCtx::group_first_declarator`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GroupFirst {
+    /// The declaration at this index of the group.
+    At(usize),
+    /// Every declaration lies in the prefix.
+    AllInPrefix,
+    /// No row of the group records `specs_end`, or a declaration has no
+    /// row, or the ends are in different files.
+    Unrecorded,
+}
+
+/// `ext` marked as found by scanning raw bytes ([`RelExtent::scanned`]).
+fn scanned(ext: Option<RelExtent>) -> Option<RelExtent> {
+    ext.map(|e| RelExtent { scanned: true, ..e })
 }
 
 /// Maps `loc` (file or macro) to its file byte offset in the expansion file.

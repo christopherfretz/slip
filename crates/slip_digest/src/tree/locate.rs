@@ -20,6 +20,11 @@
 //!    every non-list stop node (d); a list run for a non-empty range holds
 //!    only children wholly inside the range, its two ends with their own
 //!    extent (e); and a non-empty range never gives an empty run (f).
+//! 7. A scanned extent is never a hole's boundary (`spec/digest.md` §15.5
+//!    rule (g), WP-185 fix round 6): a node whose extent Slip found by
+//!    scanning raw bytes ([`RelExtent::scanned`]) is never a hole, a list
+//!    whose extent is scanned holds no gap, and a run's end children have
+//!    extents Kiln recorded.
 
 use std::collections::HashMap;
 
@@ -147,6 +152,31 @@ fn empty_run_unaligned(range: ByteRange, start: u32, end: u32) -> Result<(), Tre
     if !range.is_empty() && start == end { Err(TreeError::Unaligned) } else { Ok(()) }
 }
 
+/// §15.5 rule (g) (WP-185 fix round 6): a hole is never bounded by an
+/// extent Slip found by scanning raw bytes ([`RelExtent::scanned`]): a
+/// parameter list's parentheses, a call's opening bracket, a ctor
+/// initialiser's closing bracket, a `goto`'s label. Kiln records none of
+/// them, and a scan outside the preprocessor can be misled (a macro that
+/// supplies a bracket, a `#if` inside the list). So `locate` refuses:
+/// - a node whose extent is scanned, as a hole;
+/// - a run whose end child's extent is scanned ([`run_child_inside`]);
+/// - a gap (an empty run, an insertion point) in a list whose extent is
+///   scanned ([`gap_scanned_unaligned`]): whether the place is inside the
+///   list, between its delimiters, is read from that extent.
+///
+/// A non-empty run in a list whose extent is scanned stays: the run is
+/// bounded by its end children's own extents, which Kiln records, and every
+/// child of it lies wholly inside the range (rule (e)).
+fn scanned_unaligned(extent: Option<RelExtent>) -> Result<(), TreeError> {
+    if extent.is_some_and(|x| x.scanned) { Err(TreeError::Unaligned) } else { Ok(()) }
+}
+
+/// §15.5 rule (g) for a list stop's run `[start, end)`: an empty run in a
+/// list whose extent is scanned is refused.
+fn gap_scanned_unaligned(start: u32, end: u32, list: Option<RelExtent>) -> Result<(), TreeError> {
+    if start == end { scanned_unaligned(list) } else { Ok(()) }
+}
+
 /// Whether `[lo, hi)` lies wholly inside the non-empty `range`.
 #[inline]
 fn inside(lo: u32, hi: u32, range: ByteRange) -> bool {
@@ -161,7 +191,8 @@ fn inside(lo: u32, hi: u32, range: ByteRange) -> bool {
 /// only, such as an instantiated local's statement, holds facts spelled
 /// where the tree has no extent for). Otherwise a range that covers its end
 /// children only partly (`g2(1); return` in `{ int a = g2(1); return a +
-/// g(5); }`) would hide the rest of them.
+/// g(5); }`) would hide the rest of them. An end's own extent is not
+/// scanned (rule (g)): the ends bound the hole.
 fn run_child_inside(
     extent: Option<RelExtent>,
     bounds: Option<(u32, u32)>,
@@ -169,7 +200,7 @@ fn run_child_inside(
     range: ByteRange,
 ) -> bool {
     let own_ok = match extent {
-        Some(x) => inside(x.offset, x.end(), range),
+        Some(x) => inside(x.offset, x.end(), range) && !(is_end && x.scanned),
         None => !is_end,
     };
     own_ok && bounds.is_none_or(|(lo, hi)| inside(lo, hi, range))
@@ -194,6 +225,7 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
     loop {
         // Tie rule 2: outermost of equal-extent written nodes.
         if stop_at_equal_written(cur.flags, cur.extent, range) {
+            scanned_unaligned(cur.extent)?;
             return Ok(Hole::Node { path: NodePath(path) });
         }
 
@@ -219,6 +251,7 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
         if stop_as_list_run(cur.flags, cur.extent, range) {
             let (start, end) = find_list_run_in_tree(&cur.children, range)?;
             empty_run_unaligned(range, start, end)?;
+            gap_scanned_unaligned(start, end, cur.extent)?;
             return Ok(Hole::ListRun { path: NodePath(path), start, end });
         }
 
@@ -242,6 +275,7 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
         if narrower_stop_unaligned(path.is_empty(), cur.flags, ext, range) {
             return Err(TreeError::Unaligned);
         }
+        scanned_unaligned(Some(ext))?;
 
         return Ok(Hole::Node { path: NodePath(path) });
     }
@@ -489,6 +523,7 @@ fn locate_in_spine_node(
     loop {
         // Tie rule 2: outermost of equal-extent written nodes.
         if stop_at_equal_written(cur.flags, cur.extent, range) {
+            scanned_unaligned(cur.extent)?;
             return Ok(Hole::Node { path: NodePath(path) });
         }
 
@@ -511,6 +546,7 @@ fn locate_in_spine_node(
                 Some(merkle) => find_list_run_in_merkle(merkle, cur.child_count, range, idx)?,
             };
             empty_run_unaligned(range, start, end)?;
+            gap_scanned_unaligned(start, end, cur.extent)?;
             return Ok(Hole::ListRun { path: NodePath(path), start, end });
         }
 
@@ -531,6 +567,7 @@ fn locate_in_spine_node(
         if narrower_stop_unaligned(path.is_empty(), cur.flags, ext, range) {
             return Err(TreeError::Unaligned);
         }
+        scanned_unaligned(Some(ext))?;
 
         return Ok(Hole::Node { path: NodePath(path) });
     }

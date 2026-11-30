@@ -1,9 +1,11 @@
 //! Canonical binary serialisation and decoding of [`Spine`] (`spec/digest.md`,
 //! WP-185).
 //!
-//! Format (version 1):
+//! Format (version 4):
 //! ```text
-//! Spine      := version: u8 (= 1)
+//! Spine      := version: u8 (= 4)
+//!               owner:   opt<digest>                    // the tree's entity key
+//!               tree:    u8                             // 0 = entity, 1 = definition
 //!               places:  list<(offset: uv, len: uv)>    // strictly ascending
 //!               types:   list<digest>                   // strictly ascending
 //!               kind:    u8                             // 0 = Pruned, 1 = FullTree
@@ -11,7 +13,7 @@
 //!
 //! NodeHead   := shallow:   digest
 //!               flags:     u8
-//!               extent:    opt<(offset: uv, len: uv, macro_expanded: bool)>
+//!               extent:    opt<(offset: uv, len: uv, bits: u8)>  // 1 = macro, 2 = scanned
 //!               expr_info: if flags.IS_EXPR { (ty_idx: uv, valcat: u8) }
 //!               children:  uv                           // child_count
 //!
@@ -40,7 +42,7 @@ use slip_model::wire::{Decoder, Encoder};
 
 use super::merkle::{
     ByteRange, ExprHoleInfo, MerkleT, NodeFlags, RelExtent, Spine, SpineBody, SpineMerkle,
-    SpineNode, TreeError, TreeNode, ValueCategoryTag, finalize_tree_node,
+    SpineNode, TreeError, TreeIdent, TreeKind, TreeNode, ValueCategoryTag, finalize_tree_node,
 };
 use super::sl2::Sl2;
 
@@ -49,8 +51,21 @@ use super::sl2::Sl2;
 /// another version is refused with [`TreeError::Version`]. 2: own-spelling
 /// facts in the node that read them (fix round 3 part b) and
 /// [`NodeFlags::PARTIAL`] (fix round 4). 3: a declarator group's
-/// `DeclStmt` folds in its shared specifiers (fix round 5, WE-E1b).
-pub const SPINE_WIRE_VERSION: u8 = 3;
+/// `DeclStmt` folds in its shared specifiers (fix round 5, WE-E1b). 4: the
+/// spine carries its tree's identity (owner, kind), which `a_root` binds,
+/// and an extent's bits say whether a bound was scanned (fix round
+/// 6, SF-F1 and `spec/digest.md` §15.5 rule (g)).
+pub const SPINE_WIRE_VERSION: u8 = 4;
+
+/// An extent's bits on the wire.
+const EXTENT_MACRO: u8 = 1;
+const EXTENT_SCANNED: u8 = 2;
+
+/// The bits of `ext` on the wire.
+fn extent_bits(ext: RelExtent) -> u8 {
+    (if ext.macro_expanded { EXTENT_MACRO } else { 0 })
+        | (if ext.scanned { EXTENT_SCANNED } else { 0 })
+}
 
 const BODY_PRUNED: u8 = 0;
 const BODY_FULL_TREE: u8 = 1;
@@ -100,7 +115,7 @@ impl Spine {
             SpineBody::Pruned(root) => BodyRef::Pruned(root),
             SpineBody::FullTree(root) => BodyRef::FullTree(root),
         };
-        encode_parts(&self.places, body)
+        encode_parts(&self.places, &self.ident, body)
     }
 
     /// Decodes a spine from canonical binary bytes, rejecting any truncation,
@@ -118,6 +133,17 @@ pub(crate) fn decode_limited(bytes: &[u8], lim: Limits) -> Result<Spine, TreeErr
     if version != SPINE_WIRE_VERSION {
         return Err(TreeError::Version(version));
     }
+    let owner = if dec.bool().map_err(|_| TreeError::Malformed("owner opt"))? {
+        Some(dec.digest().map_err(|_| TreeError::Malformed("owner"))?)
+    } else {
+        None
+    };
+    let kind = match dec.u8().map_err(|_| TreeError::Malformed("tree kind"))? {
+        0 => TreeKind::Entity,
+        1 => TreeKind::Definition,
+        _ => return Err(TreeError::Malformed("unknown tree kind")),
+    };
+    let ident = TreeIdent { owner, kind };
 
     // Places: strictly ascending.
     let place_count = dec.count().map_err(|_| TreeError::Malformed("places count"))?;
@@ -157,7 +183,7 @@ pub(crate) fn decode_limited(bytes: &[u8], lim: Limits) -> Result<Spine, TreeErr
     };
 
     dec.finish().map_err(|_| TreeError::Malformed("trailing bytes after spine"))?;
-    Ok(Spine { places, body })
+    Ok(Spine { places, ident, body })
 }
 
 fn collect_spine_types(root: &SpineNode, set: &mut BTreeSet<Digest>) {
@@ -206,10 +232,7 @@ fn encode_node_head(
     enc.digest(shallow).u8(flags.0);
     match extent {
         Some(ext) => {
-            enc.bool(true)
-                .uv(u64::from(ext.offset))
-                .uv(u64::from(ext.len))
-                .bool(ext.macro_expanded);
+            enc.bool(true).uv(u64::from(ext.offset)).uv(u64::from(ext.len)).u8(extent_bits(ext));
         }
         None => {
             enc.bool(false);
@@ -320,8 +343,16 @@ fn decode_node_head(dec: &mut Decoder<'_>, types: &[Digest]) -> Result<DecodedHe
     let extent = if has_extent {
         let offset = decode_u32(dec, "extent offset")?;
         let len = decode_u32(dec, "extent len")?;
-        let macro_expanded = dec.bool().map_err(|_| TreeError::Malformed("macro flag"))?;
-        Some(RelExtent { offset, len, macro_expanded })
+        let bits = dec.u8().map_err(|_| TreeError::Malformed("extent bits"))?;
+        if bits & !(EXTENT_MACRO | EXTENT_SCANNED) != 0 {
+            return Err(TreeError::Malformed("unknown extent bits"));
+        }
+        Some(RelExtent {
+            offset,
+            len,
+            macro_expanded: bits & EXTENT_MACRO != 0,
+            scanned: bits & EXTENT_SCANNED != 0,
+        })
     } else {
         None
     };
@@ -648,10 +679,20 @@ pub(crate) enum BodyRef<'a> {
     FullTree(&'a TreeNode),
 }
 
-/// Encodes `places` and `body` in the canonical form of [`Spine::encode`].
-pub(crate) fn encode_parts(places: &[ByteRange], body: BodyRef<'_>) -> Vec<u8> {
+/// Encodes `places`, the tree's identity, and `body` in the canonical form
+/// of [`Spine::encode`].
+pub(crate) fn encode_parts(places: &[ByteRange], ident: &TreeIdent, body: BodyRef<'_>) -> Vec<u8> {
     let mut enc = Encoder::new();
     enc.u8(SPINE_WIRE_VERSION);
+    match ident.owner {
+        Some(k) => {
+            enc.bool(true).digest(&k);
+        }
+        None => {
+            enc.bool(false);
+        }
+    }
+    enc.u8(ident.kind as u8);
 
     // Canonical sorted, deduplicated places.
     let mut places = places.to_vec();

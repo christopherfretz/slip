@@ -11,19 +11,25 @@ use std::path::PathBuf;
 use slip_digest::tree::{
     ByteRange, EntityTree, ExprHoleInfo, Hole, MAX_DECODE_DEPTH, MerkleT, NodeFlags, RelExtent,
     SPINE_WIRE_VERSION, Sl2, Spine, SpineBody, SpineMerkle, SpineNode, TreeContext, TreeError,
-    TreeNode, ValueCategoryTag, check, copy_source_from_spine, copy_source_from_tree,
-    expr_hole_digest, hole_digest, holed, holed_at_places, holed_from_spine, locate_in_spine,
-    locate_in_tree, spine,
+    TreeIdent, TreeKind, TreeNode, ValueCategoryTag, auth_root, check, copy_source_from_spine,
+    copy_source_from_tree, expr_hole_digest, hole_digest, holed, holed_at_places, holed_from_spine,
+    locate_in_spine, locate_in_tree, spine,
 };
-use slip_digest::tree::{FlatSide, FlatUnits, Image, Refusal, Side, Verdict, edit_verdict};
+use slip_digest::tree::{
+    FlatSide, FlatUnits, Image, Mispair, Refusal, Side, Verdict, edit_verdict, image_id,
+};
 use slip_digest::{Cause, Detail, Input, Options};
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
 use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with, parse_with_tables};
+
 use slip_model::Digest;
 use slip_model::keys::RuleTable;
+
+/// The identity of a hand-built tree (WP-185 fix round 6).
+const ID0: TreeIdent = TreeIdent { owner: None, kind: TreeKind::Entity };
 
 /// Runs `f` on a thread with [`slip_digest::STACK_SIZE`] stack.
 fn on_walk_stack<R: Send>(f: impl FnOnce() -> R + Send) -> R {
@@ -308,13 +314,18 @@ fn holed_digest_hole_count_irrelevant() {
     let ta1 = parse_cpp(a1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
     let ta2 = parse_cpp(a2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
 
+    // Since fix round 6 the gap after the first argument is refused (the
+    // call's opening bracket is scanned, §15.5 rule (g)); the run `0, 1`
+    // names the list.
     let gap_a0 = ByteRange::new(rel_range_of(a0, &ta0, "0)").offset + 1, 0);
+    assert_eq!(locate_in_tree(&ta0, gap_a0), Err(TreeError::Unaligned));
     // Use `Hole::ListRun` on `ArgList` for [1..1), [1..2), [1..3).
-    let Hole::ListRun { path: p0, start: st0, end: en0 } = locate_in_tree(&ta0, gap_a0).unwrap()
+    let Hole::ListRun { path: p0, start: st0, end: en0 } =
+        locate_in_tree(&ta1, rel_range_of(a1, &ta1, "0, 1")).unwrap()
     else {
-        panic!("expected list run for gap after first arg");
+        panic!("expected list run for the two arguments");
     };
-    assert_eq!((st0, en0), (1, 1));
+    assert_eq!((st0, en0), (0, 2));
     let ha0 = holed(&ta0, &[Hole::ListRun { path: p0.clone(), start: 1, end: 1 }]).unwrap();
     let ha1 = holed(&ta1, &[Hole::ListRun { path: p0.clone(), start: 1, end: 2 }]).unwrap();
     let ha2 = holed(&ta2, &[Hole::ListRun { path: p0, start: 1, end: 3 }]).unwrap();
@@ -331,8 +342,10 @@ fn holed_digest_container_shallow_kept() {
     let s2 = "void g(int); void g(double);\nvoid f(double x) { g(x); }\n";
     // Same outer signature `void f(int x)` with overloaded callee `g1` vs `g2`
     // so the ONLY difference is the callee of the call containing the hole!
-    let c1 = "void g1(int); void g2(int);\nvoid f(int x) { g1(x); }\n";
-    let c2 = "void g1(int); void g2(int);\nvoid f(int x) { g2(x); }\n";
+    // (Returned, so the call is not the whole of an expression statement,
+    // which since fix round 6 shares its extent and is the outer hole.)
+    let c1 = "int g1(int); int g2(int);\nint f(int x) { return g1(x); }\n";
+    let c2 = "int g1(int); int g2(int);\nint f(int x) { return g2(x); }\n";
 
     let tc1 = parse_cpp(c1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
     let tc2 = parse_cpp(c2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
@@ -410,14 +423,26 @@ fn holed_digest_expression_hole_type() {
     let h2 = holed_at_places(&t2, &[rel_range_of(s2, &t2, "2 + 3")]).unwrap();
     assert_eq!(h1, h2, "same expression hole type/valcat -> equal holed digest");
 
-    // 5b. Different type (int vs double in an ignored expression statement) -> different holed digest.
-    let d1 = "void f() { 1; }\n";
-    let d2 = "void f() { 1.5; }\n";
+    // 5b. Different type (int vs double in a discarded-value operand) -> different holed digest.
+    let d1 = "void f() { (void)(1); }\n";
+    let d2 = "void f() { (void)(1.5); }\n";
     let td1 = parse_cpp(d1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
     let td2 = parse_cpp(d2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
     let hd1 = holed_at_places(&td1, &[rel_range_of(d1, &td1, "1")]).unwrap();
     let hd2 = holed_at_places(&td2, &[rel_range_of(d2, &td2, "1.5")]).unwrap();
     assert_ne!(hd1, hd2, "int hole vs double hole must differ");
+    // Fix round 6: a whole expression statement `1;` ends before its `;`,
+    // so `1` is the statement's extent too and the hole is the statement
+    // (tie rule 2: the outermost), which has no type: a statement may be
+    // replaced by any statement.
+    let (e1, e2) = ("void f() { 1; }\n", "void f() { 1.5; }\n");
+    let te1 = parse_cpp(e1, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    let te2 = parse_cpp(e2, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_fn(p.ast, "f"))));
+    assert_eq!(
+        holed_at_places(&te1, &[rel_range_of(e1, &te1, "1")]).unwrap(),
+        holed_at_places(&te2, &[rel_range_of(e2, &te2, "1.5")]).unwrap(),
+        "a statement hole is untyped"
+    );
 
     // 5c. Absorbed LValueToRValue conversion of scalar type (`08` §9.2 rule 5):
     // `42` (prvalue int) vs `kAnswer` (lvalue int under LValueToRValue cast -> prvalue int)
@@ -812,7 +837,7 @@ fn site_smallest_covering_node() {
         with_ctx(p, |ctx| {
             let tree = ctx.entity_tree(find_fn(p.ast, "f"));
 
-            let r_ret = rel_range_of(src, &tree, "return g(a + 1, b);");
+            let r_ret = rel_range_of(src, &tree, "return g(a + 1, b)");
             let r_call = rel_range_of(src, &tree, "g(a + 1, b)");
             let r_add = rel_range_of(src, &tree, "a + 1");
             let r_one = rel_range_of(src, &tree, "1");
@@ -895,6 +920,27 @@ fn spine_extent_altered_rejected() {
                 holed_from_spine(&altered, tree.t_root, tree.a_root, &[site]),
                 Err(TreeError::AuthRootMismatch)
             );
+            // Each of the extent's bits is committed too (fix round 6: a
+            // spine cannot clear `scanned` to make a scanned extent a hole).
+            for bit in 0..2 {
+                let mut altered = sp.clone();
+                let ext = match &mut altered.body {
+                    SpineBody::Pruned(r) => r.extent.as_mut().unwrap(),
+                    SpineBody::FullTree(r) => r.extent.as_mut().unwrap(),
+                };
+                if bit == 0 {
+                    ext.scanned = !ext.scanned;
+                } else {
+                    ext.macro_expanded = !ext.macro_expanded;
+                }
+                assert_eq!(
+                    check(&altered, tree.t_root, tree.a_root),
+                    Err(TreeError::AuthRootMismatch),
+                    "bit {bit}"
+                );
+                let back = Spine::decode(&altered.encode()).unwrap();
+                assert_eq!(back, altered, "bit {bit}: the wire keeps it");
+            }
         });
     });
 }
@@ -1226,8 +1272,8 @@ fn spine_reaches_copy_sources_inside_site() {
         with_ctx(p, |ctx| {
             let tree = ctx.entity_tree(find_fn(p.ast, "f"));
             let r_if = rel_range_of(src, &tree, "if (c) { A(); B(); }");
-            let r_a = rel_range_of_nth(src, &tree, "A();", 1);
-            let r_b = rel_range_of_nth(src, &tree, "B();", 1);
+            let r_a = rel_range_of_nth(src, &tree, "A()", 1);
+            let r_b = rel_range_of_nth(src, &tree, "B()", 1);
 
             let sp = spine(&tree, &[r_if, r_a, r_b]).unwrap();
             let decoded = Spine::decode(&sp.encode()).unwrap();
@@ -1270,8 +1316,8 @@ fn spine_copy_source_altered_rejected() {
         with_ctx(p, |ctx| {
             let tree = ctx.entity_tree(find_fn(p.ast, "f"));
             let r_if = rel_range_of(&src, &tree, "if (c) { A(); B(); }");
-            let r_a = rel_range_of_nth(&src, &tree, "A();", 1);
-            let r_b = rel_range_of_nth(&src, &tree, "B();", 1);
+            let r_a = rel_range_of_nth(&src, &tree, "A()", 1);
+            let r_b = rel_range_of_nth(&src, &tree, "B()", 1);
 
             let sp = spine(&tree, &[r_if, r_a, r_b]).unwrap();
             let Hole::Node { path: p_a } = locate_in_spine(&sp, r_a).unwrap() else {
@@ -1793,7 +1839,9 @@ fn wa1_adversarial_variants_rejected() {
     );
     let tpre = tree_of_fn(&pre, "f");
     let site_run = rel_in_entity(&pre, &tpre, "b(); c();", 0);
-    let site_single = rel_in_entity(&pre, &tpre, "b();", 0);
+    // The statement without its `;` (fix round 6: a statement's extent
+    // ends at its last token Kiln records).
+    let site_single = rel_in_entity(&pre, &tpre, "b()", 0);
     let k = Sl2::from_digest(&Digest([99; 32]));
     let k_inv = sl2_inv(&k);
 
@@ -1937,7 +1985,7 @@ fn wa1_adversarial_variants_rejected() {
                 2 => root.children[0].bounds = Some((0, 100_000)),
                 _ => root.children[0].any_unknown = !root.children[0].any_unknown,
             }
-            let mem = Spine { places: vec![site], body: SpineBody::FullTree(root) };
+            let mem = Spine { places: vec![site], ident: t.ident, body: SpineBody::FullTree(root) };
             assert!(
                 matches!(check(&mem, t.t_root, t.a_root), Err(TreeError::Malformed(_))),
                 "forged FullTree cache mode {mode} must be rejected by check"
@@ -2110,12 +2158,14 @@ fn indeterminate_tree_refused_by_all_apis() {
     assert!(matches!(copy_source_from_tree(&tree, r), Err(TreeError::Indeterminate(_))));
 
     // Even a manually crafted spine carrying `tree.root` MUST be refused by `check`!
-    let manual = Spine { places: vec![], body: SpineBody::FullTree(tree.root.clone()) };
+    let manual =
+        Spine { places: vec![], ident: tree.ident, body: SpineBody::FullTree(tree.root.clone()) };
     assert!(matches!(check(&manual, tree.t_root, tree.a_root), Err(TreeError::Indeterminate(_))));
     // And stripping the INDETERMINATE flag breaks `a_root`!
     let mut stripped_root = tree.root.clone();
     stripped_root.flags.0 &= !NodeFlags::INDETERMINATE;
-    let stripped = Spine { places: vec![], body: SpineBody::FullTree(stripped_root) };
+    let stripped =
+        Spine { places: vec![], ident: tree.ident, body: SpineBody::FullTree(stripped_root) };
     assert_eq!(check(&stripped, tree.t_root, tree.a_root), Err(TreeError::AuthRootMismatch));
 }
 
@@ -2192,19 +2242,17 @@ fn wa6_param_list_and_variants_never_swallow_body() {
         let pa = ByteRange::new(rel_range_of(a, &ta, needle).offset + dx, 0);
         let pb = ByteRange::new(rel_range_of(b, &tb, needle).offset + dx, 0);
 
-        let hole_a = locate_in_tree(&ta, pa).unwrap();
-        assert!(
-            matches!(hole_a, Hole::ListRun { ref path, .. } if !path.0.is_empty()),
-            "{label}: expected ParamList ListRun, got {hole_a:?}"
-        );
-        let ha = holed_at_places(&ta, &[pa]).unwrap();
-        let hb = holed_at_places(&tb, &[pb]).unwrap();
-        assert_ne!(ha, hb, "{label}: body change outside ParamList hole must differ");
-
-        let sp = Spine::decode(&spine(&ta, &[pa]).unwrap().encode()).unwrap();
-        let hs = holed_from_spine(&sp, ta.t_root, ta.a_root, &[pa]).unwrap();
-        assert_eq!(hs, ha, "{label}: decoded spine must match direct holed");
-        assert_ne!(hs, hb, "{label}: decoded spine must not equal changed post-image");
+        // Since fix round 6 an insertion point in a parameter list is
+        // refused (its parentheses are scanned, §15.5 rule (g)), so it
+        // swallows nothing; through a spine built for the root as well.
+        assert_eq!(locate_in_tree(&ta, pa), Err(TreeError::Unaligned), "{label}");
+        assert_eq!(holed_at_places(&ta, &[pa]), Err(TreeError::Unaligned), "{label}");
+        assert_eq!(holed_at_places(&tb, &[pb]), Err(TreeError::Unaligned), "{label}");
+        assert_eq!(spine(&ta, &[pa]).map(|_| ()), Err(TreeError::Unaligned), "{label}");
+        let root = ta.root.extent.unwrap().range();
+        let sp = Spine::decode(&spine(&ta, &[root]).unwrap().encode()).unwrap();
+        let via = holed_from_spine(&sp, ta.t_root, ta.a_root, &[pa]);
+        assert!(via.is_err(), "{label}: through the spine: {via:?}");
     }
 
     // Variant: ctor init list — both `S(int v|)` and `m(v + 1)` keep the body outside the hole!
@@ -2216,22 +2264,28 @@ fn wa6_param_list_and_variants_never_swallow_body() {
     // 1. Insertion after parameter `int v|)` in constructor with ctor-init-list.
     let p_param_a = ByteRange::new(rel_range_of(ctor_a, &tca, "int v)").offset + 5, 0);
     let p_param_b = ByteRange::new(rel_range_of(ctor_b, &tcb, "int v)").offset + 5, 0);
-    assert!(matches!(locate_in_tree(&tca, p_param_a).unwrap(), Hole::ListRun { .. }));
-    assert_ne!(
-        holed_at_places(&tca, &[p_param_a]).unwrap(),
-        holed_at_places(&tcb, &[p_param_b]).unwrap()
-    );
+    // Rule (g): the parameter list's `)` is scanned, so a gap at its end is refused.
+    assert_eq!(locate_in_tree(&tca, p_param_a), Err(TreeError::Unaligned));
+    assert_eq!(holed_at_places(&tca, &[p_param_a]), Err(TreeError::Unaligned));
+    assert_eq!(holed_at_places(&tcb, &[p_param_b]), Err(TreeError::Unaligned));
 
-    // 2. Editing `m(v + 1)` locates to the `CtorInit` node, NEVER the whole ctor!
+    // 2. Editing `m(v + 1)` NEVER locates to the whole ctor. Its `)` is
+    // found by a byte scan (Kiln records no Loc for it), so the
+    // `CtorInit` node's extent is scan-derived and never a hole (rule
+    // (g), fix round 6): refused. Its argument `v + 1` is a hole.
     let p_init_a = rel_range_of(ctor_a, &tca, "m(v + 1)");
     let p_init_b = rel_range_of(ctor_b, &tcb, "m(v + 1)");
-    let Hole::Node { path: init_path } = locate_in_tree(&tca, p_init_a).unwrap() else {
-        panic!("expected CtorInit Hole::Node");
+    assert_eq!(locate_in_tree(&tca, p_init_a), Err(TreeError::Unaligned));
+    assert_eq!(holed_at_places(&tcb, &[p_init_b]), Err(TreeError::Unaligned));
+    let p_arg_a = rel_range_of(ctor_a, &tca, "v + 1");
+    let p_arg_b = rel_range_of(ctor_b, &tcb, "v + 1");
+    let Hole::Node { path: init_path } = locate_in_tree(&tca, p_arg_a).unwrap() else {
+        panic!("expected the argument's Hole::Node");
     };
-    assert!(!init_path.0.is_empty(), "m(v + 1) must not locate to ctor root");
+    assert!(!init_path.0.is_empty(), "v + 1 must not locate to ctor root");
     assert_ne!(
-        holed_at_places(&tca, &[p_init_a]).unwrap(),
-        holed_at_places(&tcb, &[p_init_b]).unwrap()
+        holed_at_places(&tca, &[p_arg_a]).unwrap(),
+        holed_at_places(&tcb, &[p_arg_b]).unwrap()
     );
 
     // Variant: editing the trailing `requires` constraint `C<T>` locates to the
@@ -2340,7 +2394,7 @@ fn wa6_rewritten_operator_k1_k8_never_enlarges_hole() {
 fn deep_pruned_chain_bytes(levels: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(SPINE_WIRE_VERSION); // version
+    e.u8(SPINE_WIRE_VERSION).bool(false).u8(0); // version
     e.count(0); // places
     e.count(0); // types
     e.u8(0); // pruned
@@ -2359,7 +2413,7 @@ fn deep_pruned_chain_bytes(levels: usize) -> Vec<u8> {
 fn deep_full_tree_chain_bytes(levels: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(SPINE_WIRE_VERSION); // version
+    e.u8(SPINE_WIRE_VERSION).bool(false).u8(0); // version
     e.count(0); // places
     e.count(0); // types
     e.u8(1); // full tree
@@ -2403,7 +2457,7 @@ fn wa7_deep_400k_spine_normal_thread_no_overflow() {
             children: Some(Box::new(SpineMerkle::Leaf(Box::new(cur)))),
         };
     }
-    let sp = Spine { places: vec![], body: SpineBody::Pruned(cur) };
+    let sp = Spine { places: vec![], ident: ID0, body: SpineBody::Pruned(cur) };
     assert_eq!(check(&sp, Digest([0; 32]), Digest([0; 32])), Err(TreeError::TreeRootMismatch));
     assert_eq!(locate_in_spine(&sp, ByteRange::new(0, 1)), Err(TreeError::OutOfBounds));
     assert_eq!(
@@ -2442,7 +2496,7 @@ fn wa7_deep_400k_spine_normal_thread_no_overflow() {
             any_unknown: false,
         };
     }
-    let ft = Spine { places: vec![], body: SpineBody::FullTree(tcur) };
+    let ft = Spine { places: vec![], ident: ID0, body: SpineBody::FullTree(tcur) };
     assert_eq!(check(&ft, Digest([0; 32]), Digest([0; 32])), Err(TreeError::TreeRootMismatch));
     assert_eq!(locate_in_spine(&ft, ByteRange::new(0, 1)), Err(TreeError::OutOfBounds));
     drop(ft);
@@ -2516,8 +2570,12 @@ fn r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected() {
         // (`true`), so ONLY `a_merkle` detects the forgery (kills R3 in `tree_spine`).
         let mut kids = Vec::with_capacity(40);
         for i in 0..40u32 {
-            let ext =
-                (i < 39).then_some(RelExtent { offset: i * 2, len: 1, macro_expanded: false });
+            let ext = (i < 39).then_some(RelExtent {
+                offset: i * 2,
+                len: 1,
+                macro_expanded: false,
+                scanned: false,
+            });
             kids.push(TreeNode {
                 shallow: Digest([i as u8 + 1; 32]),
                 flags: NodeFlags(NodeFlags::WRITTEN),
@@ -2532,10 +2590,16 @@ fn r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected() {
         }
         let synth_ft = Spine {
             places: vec![],
+            ident: ID0,
             body: SpineBody::FullTree(TreeNode {
                 shallow: Digest([99; 32]),
                 flags: NodeFlags(NodeFlags::WRITTEN),
-                extent: Some(RelExtent { offset: 0, len: 100, macro_expanded: false }),
+                extent: Some(RelExtent {
+                    offset: 0,
+                    len: 100,
+                    macro_expanded: false,
+                    scanned: false,
+                }),
                 expr_info: None,
                 children: kids,
                 t_digest: Digest([0; 32]),
@@ -2546,15 +2610,8 @@ fn r1_r3_r4_sf2_pruned_metadata_and_expr_info_tampering_rejected() {
         };
         let genuine_ft = Spine::decode(&synth_ft.encode()).unwrap();
         let SpineBody::FullTree(gr) = genuine_ft.body else { unreachable!() };
-        let (gt, ga) = (gr.t_digest, gr.a_digest);
-        let synth_tree = EntityTree {
-            base_file: None,
-            base_offset: 0,
-            t_root: gt,
-            a_root: ga,
-            root: gr,
-            cause: None,
-        };
+        let synth_tree = EntityTree::new(gr, None, 0, (ID0, Digest([0; 32])), None);
+        let (gt, ga) = (synth_tree.t_root, synth_tree.a_root);
         let mut forged_r3 = spine(&synth_tree, &[ByteRange::new(0, 1)]).unwrap();
         assert!(!forged_r3.is_full_tree(), "40-child synthetic spine must be Pruned");
         let SpineBody::Pruned(ref mut r3_root) = forged_r3.body else { unreachable!() };
@@ -2610,7 +2667,7 @@ fn r10_rule_a_implicit_node_never_returned_as_hole() {
     let grandchild = TreeNode {
         shallow: Digest([3; 32]),
         flags: NodeFlags(NodeFlags::WRITTEN),
-        extent: Some(RelExtent { offset: 2, len: 2, macro_expanded: false }),
+        extent: Some(RelExtent { offset: 2, len: 2, macro_expanded: false, scanned: false }),
         expr_info: None,
         children: vec![],
         t_digest: Digest([3; 32]),
@@ -2621,7 +2678,7 @@ fn r10_rule_a_implicit_node_never_returned_as_hole() {
     let implicit_child = TreeNode {
         shallow: Digest([2; 32]),
         flags: NodeFlags(0), // IMPLICIT (`!written()`)
-        extent: Some(RelExtent { offset: 2, len: 6, macro_expanded: false }),
+        extent: Some(RelExtent { offset: 2, len: 6, macro_expanded: false, scanned: false }),
         expr_info: None,
         children: vec![grandchild],
         t_digest: Digest([2; 32]),
@@ -2632,7 +2689,7 @@ fn r10_rule_a_implicit_node_never_returned_as_hole() {
     let root = TreeNode {
         shallow: Digest([1; 32]),
         flags: NodeFlags(NodeFlags::WRITTEN),
-        extent: Some(RelExtent { offset: 0, len: 10, macro_expanded: false }),
+        extent: Some(RelExtent { offset: 0, len: 10, macro_expanded: false, scanned: false }),
         expr_info: None,
         children: vec![implicit_child],
         t_digest: Digest([1; 32]),
@@ -2640,33 +2697,26 @@ fn r10_rule_a_implicit_node_never_returned_as_hole() {
         bounds: Some((0, 10)),
         any_unknown: false,
     };
-    let tree = EntityTree {
-        base_file: None,
-        base_offset: 0,
-        t_root: root.t_digest,
-        a_root: root.a_digest,
-        root,
-        cause: None,
-    };
+    let tree = EntityTree::new(root, None, 0, (ID0, Digest([0; 32])), None);
     assert_eq!(locate_in_tree(&tree, ByteRange::new(5, 2)), Err(TreeError::Unaligned));
 
     // Same check through `locate_in_spine` on a `SpineBody::Pruned`!
     let spine_root = SpineNode {
         shallow: Digest([1; 32]),
         flags: NodeFlags(NodeFlags::WRITTEN),
-        extent: Some(RelExtent { offset: 0, len: 10, macro_expanded: false }),
+        extent: Some(RelExtent { offset: 0, len: 10, macro_expanded: false, scanned: false }),
         expr_info: None,
         child_count: 1,
         children: Some(Box::new(SpineMerkle::Leaf(Box::new(SpineNode {
             shallow: Digest([2; 32]),
             flags: NodeFlags(0), // IMPLICIT
-            extent: Some(RelExtent { offset: 2, len: 6, macro_expanded: false }),
+            extent: Some(RelExtent { offset: 2, len: 6, macro_expanded: false, scanned: false }),
             expr_info: None,
             child_count: 0,
             children: None,
         })))),
     };
-    let sp = Spine { places: vec![], body: SpineBody::Pruned(spine_root) };
+    let sp = Spine { places: vec![], ident: ID0, body: SpineBody::Pruned(spine_root) };
     assert_eq!(locate_in_spine(&sp, ByteRange::new(5, 2)), Err(TreeError::Unaligned));
 }
 
@@ -2896,10 +2946,13 @@ fn sf6_fallback_rule_is_exact() {
         let site = rel_range_of_nth(src, &t, needle, nth);
         let sp = spine(&t, &[site]).unwrap();
         let chosen_len = sp.encode().len();
-        let full_len =
-            Spine { places: sp.places.clone(), body: SpineBody::FullTree(t.root.clone()) }
-                .encode()
-                .len();
+        let full_len = Spine {
+            places: sp.places.clone(),
+            ident: t.ident,
+            body: SpineBody::FullTree(t.root.clone()),
+        }
+        .encode()
+        .len();
         assert!(
             chosen_len <= full_len,
             "chosen spine ({chosen_len} B) must never exceed FullTree ({full_len} B)"
@@ -3025,11 +3078,22 @@ fn fr2_mf1_root_children_pruned_bounds_forgery_rejected() {
 
 /// MF1 repro 2: `g2(12)` -> `g2(2, 3)` on a variadic callee. The argument
 /// list's one child is pruned with bounds `(14, 16)`; forged to `(14, 15)` it
-/// would make the site `12` a gap and match the post digest. Refused.
+/// would make the site `12` a gap and match the post digest. Refused. Since
+/// fix round 6 a gap in a call's arguments is refused outright (their
+/// opening bracket is scanned, §15.5 rule (g)), so the forgery is tried on
+/// a braced initialiser list (`{12}` -> `{2, 3}`), whose braces Kiln
+/// records.
 #[test]
 fn fr2_mf1_arg_list_pruned_bounds_forgery_rejected() {
     let pre = "void g2(...);\nvoid f() { g2(12); }\n";
-    let post = "void g2(...);\nvoid f() { g2(2, 3); }\n";
+    let tp = tree_of_fn(pre, "f");
+    let s_pre = rel_range_of(pre, &tp, "12");
+    let gap = ByteRange::new(s_pre.end(), 0);
+    assert_eq!(locate_in_tree(&tp, gap), Err(TreeError::Unaligned));
+    assert_eq!(spine(&tp, &[gap]).map(|_| ()), Err(TreeError::Unaligned));
+    let pad: String = (0..40).map(|_| "  g2(1);\n").collect();
+    let pre = &format!("void g2(...);\nvoid f() {{ int a[] = {{12}};\n{pad}}}\n");
+    let post = &format!("void g2(...);\nvoid f() {{ int a[] = {{2, 3}};\n{pad}}}\n");
     let tp = tree_of_fn(pre, "f");
     let tq = tree_of_fn(post, "f");
     let s_pre = rel_range_of(pre, &tp, "12");
@@ -3043,7 +3107,7 @@ fn fr2_mf1_arg_list_pruned_bounds_forgery_rejected() {
     let mut done = 0;
     let mut nodes: Vec<&mut SpineNode> = vec![root];
     while let Some(n) = nodes.pop() {
-        let is_args = n.flags.synthetic_list();
+        let is_args = n.flags.is_list();
         match n.children.as_deref_mut() {
             Some(SpineMerkle::Pruned { count: 1, bounds: Some(b), .. }) if is_args => {
                 assert_eq!(*b, (s_pre.offset, s_pre.end()));
@@ -3067,7 +3131,7 @@ fn fr2_mf1_arg_list_pruned_bounds_forgery_rejected() {
             _ => {}
         }
     }
-    assert_eq!(done, 1, "the argument list's children are one pruned block");
+    assert_eq!(done, 1, "the initialiser list's children are one pruned block");
     let forged = Spine::decode(&forged.encode()).unwrap();
     assert_eq!(check(&forged, tp.t_root, tp.a_root), Err(TreeError::AuthRootMismatch));
     let got = holed_from_spine(&forged, tp.t_root, tp.a_root, &[s_pre]);
@@ -3136,18 +3200,19 @@ fn vm_hwm_kb() -> u64 {
 fn child_count_bomb(k: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(SPINE_WIRE_VERSION).count(0).count(0).u8(1);
+    e.u8(SPINE_WIRE_VERSION).bool(false).u8(0).count(0).count(0).u8(1);
     for _ in 0..k {
         e.digest(&Digest([1; 32])).u8(0).bool(false).uv(slip_digest::tree::MAX_DECODE_ITEMS as u64);
     }
     e.into_bytes()
 }
 
-/// MF2: the reviewer's 41 B and 152 B child-count bombs are refused at the
+/// MF2: the reviewer's 41 B and 152 B child-count bombs (43 B and 154 B
+/// since the version 4 header holds the tree's identity) are refused at the
 /// first head, before anything proportional to the claim is allocated.
 #[test]
 fn fr2_mf2_child_count_bombs_refused_at_the_head() {
-    for (k, len) in [(1usize, 41usize), (4, 152)] {
+    for (k, len) in [(1usize, 43usize), (4, 154)] {
         let bytes = child_count_bomb(k);
         assert_eq!(bytes.len(), len);
         let h0 = vm_hwm_kb();
@@ -3166,7 +3231,7 @@ fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
     // version, places count, then `rest` bytes.
     let with_places = |n: usize, rest: usize| {
         let mut e = Encoder::new();
-        e.u8(SPINE_WIRE_VERSION).count(n);
+        e.u8(SPINE_WIRE_VERSION).bool(false).u8(0).count(n);
         for i in 0..rest {
             e.u8(u8::try_from(i % 100).unwrap());
         }
@@ -3181,7 +3246,7 @@ fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
     }
     let with_types = |n: usize, rest: usize| {
         let mut e = Encoder::new();
-        e.u8(SPINE_WIRE_VERSION).count(0).count(n);
+        e.u8(SPINE_WIRE_VERSION).bool(false).u8(0).count(0).count(n);
         for i in 0..rest {
             e.u8(u8::try_from(i % 100).unwrap());
         }
@@ -3203,7 +3268,7 @@ fn fr2_mf2_places_and_types_counts_bounded_by_the_bytes_left() {
 fn pruned_chain_ending(levels: usize, pruned_end: bool) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(SPINE_WIRE_VERSION).count(0).count(0).u8(0);
+    e.u8(SPINE_WIRE_VERSION).bool(false).u8(0).count(0).count(0).u8(0);
     for i in 0..levels {
         e.digest(&Digest([1; 32])).u8(0).bool(false);
         if i + 1 < levels {
@@ -3250,7 +3315,8 @@ fn fr2_o3_sf_d_indeterminate_refused_without_places_and_in_locate() {
     assert_eq!(holed(&t, &[]), Err(why));
     let x = rel_range_of_nth(src, &t, "x", 1);
     assert_eq!(holed_at_places(&t, &[x]), Err(why));
-    let manual = Spine { places: vec![], body: SpineBody::FullTree(t.root.clone()) };
+    let manual =
+        Spine { places: vec![], ident: t.ident, body: SpineBody::FullTree(t.root.clone()) };
     assert!(matches!(locate_in_spine(&manual, x), Err(TreeError::Indeterminate(_))));
     // Without the table the root's extent is the fallback, which the tree
     // does not hold (§15.5 rule a); its bounds still span the function.
@@ -3263,7 +3329,8 @@ fn fr2_o3_sf_d_indeterminate_refused_without_places_and_in_locate() {
     let t = parse_cpp(src, "c++20", |p| with_ctx(p, |c| c.entity_tree(find_ctor(p.ast))));
     assert!(t.cause.is_some());
     assert!(matches!(holed_at_places(&t, &[]), Err(TreeError::Indeterminate(_))));
-    let manual = Spine { places: vec![], body: SpineBody::FullTree(t.root.clone()) };
+    let manual =
+        Spine { places: vec![], ident: t.ident, body: SpineBody::FullTree(t.root.clone()) };
     assert!(matches!(
         locate_in_spine(&manual, ByteRange::new(0, 1)),
         Err(TreeError::Indeterminate(_))
@@ -3342,7 +3409,7 @@ fn fr2_sf_c_trees_without_decl_extents_are_refused() {
 fn deep_honest_full_tree_bytes(levels: usize) -> Vec<u8> {
     use slip_model::wire::Encoder;
     let mut e = Encoder::new();
-    e.u8(SPINE_WIRE_VERSION).count(0).count(0).u8(1);
+    e.u8(SPINE_WIRE_VERSION).bool(false).u8(0).count(0).count(0).u8(1);
     let width = u32::try_from(levels).unwrap() * 2 + 2;
     for i in 0..levels {
         let off = u32::try_from(i).unwrap();
@@ -3361,21 +3428,14 @@ fn fr2_mf3_deep_honest_full_tree_on_8_mib() {
         let levels = 65_536usize;
         let decoded = Spine::decode(&deep_honest_full_tree_bytes(levels)).unwrap();
         let SpineBody::FullTree(root) = &decoded.body else { unreachable!() };
-        let (t, a) = (root.t_digest, root.a_digest);
+        let (t, a) = (root.t_digest, auth_root(&decoded.ident, &root.a_digest));
         assert_eq!(check(&decoded, t, a), Ok(()));
         let inner = ByteRange::new(u32::try_from(levels - 1).unwrap(), 4);
         let hole = locate_in_spine(&decoded, inner).unwrap();
         assert!(matches!(&hole, Hole::Node { path } if path.0.len() == levels - 1));
         let h = holed_from_spine(&decoded, t, a, &[inner]).unwrap();
         assert!(copy_source_from_spine(&decoded, t, a, inner).is_ok());
-        let tree = EntityTree {
-            base_file: None,
-            base_offset: 0,
-            root: root.clone(),
-            t_root: t,
-            a_root: a,
-            cause: None,
-        };
+        let tree = EntityTree::new(root.clone(), None, 0, (decoded.ident, Digest([0; 32])), None);
         assert_eq!(holed_at_places(&tree, &[inner]), Ok(h));
         let sp = spine(&tree, &[inner]).unwrap();
         assert!(sp.is_full_tree(), "a pruned chain is twice as deep");
@@ -3455,7 +3515,7 @@ fn fr2_mf3_deep_spine_node_clone_eq_debug_on_2_mib() {
                 ..leaf()
             };
         }
-        let sp = Spine { places: vec![], body: SpineBody::Pruned(cur) };
+        let sp = Spine { places: vec![], ident: ID0, body: SpineBody::Pruned(cur) };
         let c = sp.clone();
         assert_eq!(c, sp);
         let mut other = sp.clone();
@@ -4893,7 +4953,10 @@ fn fr4_locate_off_by_one_at_node_boundaries_never_hides_a_change() {
             report
                 .push(format!("{case}: {tried} ranges, {located_n} located, {spine_n} via spine"));
             assert!(tried > 15, "{case}: {tried} ranges");
-            assert!(located_n > 5, "{case}: only {located_n} of {tried} ranges located");
+            // (A parameter list's insertion points and its delimiters are
+            // refused since fix round 6, §15.5 rule (g).)
+            let min = if case == "params" { 2 } else { 5 };
+            assert!(located_n > min, "{case}: only {located_n} of {tried} ranges located");
             assert!(wrong.is_empty(), "{case}: holes hide the change: {wrong:?}");
         }
         println!("{}", report.join("\n"));
@@ -4961,7 +5024,8 @@ fn fr4_n_d4_spine_of_another_version_refused_by_name() {
         let mut bytes = sp.encode();
         assert_eq!(bytes[0], SPINE_WIRE_VERSION);
         assert_eq!(Spine::decode(&bytes).unwrap(), sp);
-        for v in [0u8, 1, SPINE_WIRE_VERSION + 1, 0xFF] {
+        // N-F3 (fix round 6): every earlier version, 2 and 3 included.
+        for v in [0u8, 1, 2, 3, SPINE_WIRE_VERSION + 1, 0xFF] {
             bytes[0] = v;
             let e = Spine::decode(&bytes).unwrap_err();
             assert_eq!(e, TreeError::Version(v));
@@ -5016,15 +5080,34 @@ fn flat_trees(src: &str) -> FlatTrees {
     .expect("snippet parses")
 }
 
-/// The verdict of one tree against another with the sites `places_a` and
-/// `places_b` (relative), through the public entry point.
+/// The verdict of one entity tree against another with the sites `a.2`
+/// and `b.2` (relative), through the public entry point, the definition
+/// compared flat.
 fn tree_verdict(
     a: (&EntityTree, &FlatSide, &[ByteRange]),
     b: (&EntityTree, &FlatSide, &[ByteRange]),
 ) -> Verdict {
     edit_verdict(
-        &Side { image: Image::Tree(a.0), places: a.2, flat: a.1 },
-        &Side { image: Image::Tree(b.0), places: b.2, flat: b.1 },
+        &Side { image: Image::Tree(a.0), places: a.2, flat: a.1, definition: None },
+        &Side { image: Image::Tree(b.0), places: b.2, flat: b.1, definition: None },
+    )
+}
+
+/// The verdict of one entity against another with definition sides: the
+/// definition trees `da.0` and `db.0` with the sites `da.1` and `db.1`, and
+/// the entity's flat sides' definitions.
+fn def_verdict(
+    a: (&EntityTree, &FlatSide, &[ByteRange]),
+    b: (&EntityTree, &FlatSide, &[ByteRange]),
+    da: (&EntityTree, &[ByteRange]),
+    db: (&EntityTree, &[ByteRange]),
+) -> Verdict {
+    let (fa, fb) = (a.1.definition().expect("definition"), b.1.definition().expect("definition"));
+    let sda = Side { image: Image::Tree(da.0), places: da.1, flat: fa, definition: None };
+    let sdb = Side { image: Image::Tree(db.0), places: db.1, flat: fb, definition: None };
+    edit_verdict(
+        &Side { image: Image::Tree(a.0), places: a.2, flat: a.1, definition: Some(&sda) },
+        &Side { image: Image::Tree(b.0), places: b.2, flat: b.1, definition: Some(&sdb) },
     )
 }
 
@@ -5129,11 +5212,14 @@ fn fr5_we_e2_flat_derived_units_decide_with_the_tree() {
             assert!(tree_half.0.is_ok() && tree_half.1.is_ok(), "{case}: {tree_half:?}");
             let tree_equal = tree_half.0 == tree_half.1;
             let v = tree_verdict((&ta, &sa, &pa), (&tb, &sb, &pb));
-            // An instantiation's body is its definition's: the entity's own
-            // side leaves the definition unit out, and is aligned.
+            // An instantiation's body is its definition's: without the
+            // definition's sides, the entity's verdict compares the
+            // definition unit flat (fix round 6, N-F5), and that differs.
+            // A requires-clause is part of a constrained template's key:
+            // the entity of side B is another one (fix round 6, SF-F1).
             let want = match (in_def, tree_equal) {
-                (true, _) => Verdict::Aligned,
-                (false, true) => Verdict::DerivedDiffers,
+                _ if case == "requires" => Verdict::Refused(Refusal::Mispaired(Mispair::Keys)),
+                (true, _) | (false, true) => Verdict::DerivedDiffers,
                 (false, false) => Verdict::HoledDiffers,
             };
             assert_eq!(v, want, "{case}: entity verdict");
@@ -5145,10 +5231,12 @@ fn fr5_we_e2_flat_derived_units_decide_with_the_tree() {
             assert_eq!(tree_verdict((&tb, &sb, &pb), (&tb, &sb, &pb)), Verdict::Aligned, "{case}");
             // A site in the definition: its tree and flat side decide too.
             if in_def {
-                let (da, db, sda, sdb) = (da.unwrap(), db.unwrap(), sda.unwrap(), sdb.unwrap());
+                let (da, db) = (da.unwrap(), db.unwrap());
+                assert_eq!(sda.as_ref(), sa.definition(), "{case}");
+                assert_eq!(sdb.as_ref(), sb.definition(), "{case}");
                 let pa = [rel_range_of(&a_src, &da, site)];
                 let pb = [rel_range_of(&b_src, &db, site)];
-                let v = tree_verdict((&da, &sda, &pa), (&db, &sdb, &pb));
+                let v = def_verdict((&ta, &sa, &[]), (&tb, &sb, &[]), (&da, &pa), (&db, &pb));
                 assert_eq!(v, Verdict::DerivedDiffers, "{case}: definition verdict");
             }
             report.push(format!("{case}: tree equal {tree_equal}"));
@@ -5174,35 +5262,62 @@ fn fr5_we_e2_verdict_refuses_an_indeterminate_flat_side_and_reads_spines() {
         let fa = flat_trees(&a_src);
         let fb = flat_trees(&b_src);
         let inst = |v: &FlatTrees| v.iter().find(|(n, _, d, ..)| n == "f" && d.is_some()).cloned();
-        let (_, _, da, _, sda) = inst(&fa).unwrap();
-        let (_, _, db, _, sdb) = inst(&fb).unwrap();
-        let (da, db, sda, sdb) = (da.unwrap(), db.unwrap(), sda.unwrap(), sdb.unwrap());
+        let (_, ta, da, sa, _) = inst(&fa).unwrap();
+        let (_, tb, db, sb, _) = inst(&fb).unwrap();
+        let (da, db) = (da.unwrap(), db.unwrap());
         let pa = [rel_range_of(&a_src, &da, "0")];
         let pb = [rel_range_of(&b_src, &db, "0")];
+        // The pre definition side is a spine; its flat side is the pre
+        // walk's (the spine path's caller walks the pre-image).
         let sp = spine(&da, &pa).unwrap();
-        let pre = Side {
-            image: Image::Spine { spine: &sp, t_root: da.t_root, a_root: da.a_root },
+        let pre_d = Side {
+            image: Image::Spine {
+                spine: &sp,
+                t_root: da.t_root,
+                a_root: da.a_root,
+                image: da.image,
+            },
             places: &pa,
-            flat: &sda,
+            flat: sa.definition().unwrap(),
+            definition: None,
         };
-        let post = Side { image: Image::Tree(&db), places: &pb, flat: &sdb };
+        let post_d = Side {
+            image: Image::Tree(&db),
+            places: &pb,
+            flat: sb.definition().unwrap(),
+            definition: None,
+        };
+        let same_d = Side {
+            image: Image::Tree(&da),
+            places: &pa,
+            flat: sa.definition().unwrap(),
+            definition: None,
+        };
+        let pre =
+            Side { image: Image::Tree(&ta), places: &[], flat: &sa, definition: Some(&pre_d) };
+        let post =
+            Side { image: Image::Tree(&tb), places: &[], flat: &sb, definition: Some(&post_d) };
+        let same =
+            Side { image: Image::Tree(&ta), places: &[], flat: &sa, definition: Some(&same_d) };
         assert_eq!(edit_verdict(&pre, &post), Verdict::DerivedDiffers);
-        let same = Side { image: Image::Tree(&da), places: &pa, flat: &sda };
         assert_eq!(edit_verdict(&pre, &same), Verdict::Aligned);
         // The control: an edit inside the body (`0` to `1`) where nothing
-        // else changes is aligned, through the definition's verdict, and the
-        // entity's own side leaves the changed definition unit out.
+        // else changes is aligned through the definition's sides; without
+        // them, the definition unit is compared flat and differs (fix round
+        // 6, N-F5: the entity's verdict alone no longer leaves it out).
         let c_src = a_src.replace("x = 0", "x = 1");
         let fc = flat_trees(&c_src);
-        let (_, tc, dc, sc, sdc) = inst(&fc).unwrap();
-        let (_, ta, _, sa, _) = inst(&fa).unwrap();
-        let (dc, sdc) = (dc.unwrap(), sdc.unwrap());
+        let (_, tc, dc, sc, _) = inst(&fc).unwrap();
+        let dc = dc.unwrap();
         let one = |r: ByteRange| ByteRange::new(r.offset, 1);
         let pc = [one(rel_range_of(&c_src, &dc, "1; return"))];
         let pa0 = [one(rel_range_of(&a_src, &da, "0; return"))];
         assert_ne!(da.t_root, dc.t_root);
-        assert_eq!(tree_verdict((&da, &sda, &pa0), (&dc, &sdc, &pc)), Verdict::Aligned);
-        assert_eq!(tree_verdict((&ta, &sa, &[]), (&tc, &sc, &[])), Verdict::Aligned);
+        assert_eq!(
+            def_verdict((&ta, &sa, &[]), (&tc, &sc, &[]), (&da, &pa0), (&dc, &pc)),
+            Verdict::Aligned
+        );
+        assert_eq!(tree_verdict((&ta, &sa, &[]), (&tc, &sc, &[])), Verdict::DerivedDiffers);
         // A side whose flat unit is indeterminate refuses, whatever the
         // trees say (a unit in an indeterminate fixture).
         // (the fixture `indeterminate/_/lambda-in-lambda-requires-clause`).
@@ -5576,7 +5691,7 @@ fn fr5_review_e_runs_and_rule_d_shapes_never_hide_a_change() {
             'e',
             "int h(int c) { if (c) [[likely]] return g(5); return 0; }\n",
             "int h(int c) { if (c) [[unlikely]] return g(5); return 0; }\n",
-            "return g(5);",
+            "return g(5)",
         ),
         (
             "fn-attr-node",
@@ -6271,9 +6386,14 @@ fn fr5_we_e2_a_derived_unit_two_levels_under_the_entity_decides() {
         assert_eq!((sa.derived_len(), sb.derived_len()), (2, 2));
         assert_eq!(tree_verdict((&ta, &sa, &[]), (&tb, &sb, &[])), Verdict::DerivedDiffers);
         assert_eq!(tree_verdict((&ta, &sa, &[]), (&ta, &sa, &[])), Verdict::Aligned);
-        // The body does not hold it: the definition's verdict is aligned.
-        let (da, db, sda, sdb) = (da.unwrap(), db.unwrap(), sda.unwrap(), sdb.unwrap());
-        assert_eq!(tree_verdict((&da, &sda, &[]), (&db, &sdb, &[])), Verdict::Aligned);
+        // The body does not hold it: the definition tree is equal, and the
+        // verdict with the definition's sides decides by the entity's
+        // derived units still.
+        let (da, db) = (da.unwrap(), db.unwrap());
+        assert_eq!((sda.as_ref(), sdb.as_ref()), (sa.definition(), sb.definition()));
+        assert_eq!(holed_at_places(&da, &[]), holed_at_places(&db, &[]));
+        let v = def_verdict((&ta, &sa, &[]), (&tb, &sb, &[]), (&da, &[]), (&db, &[]));
+        assert_eq!(v, Verdict::DerivedDiffers);
     });
 }
 
@@ -6385,4 +6505,409 @@ fn fr5_n_e1_a_parameter_of_a_member_template_of_a_specialisation_is_no_empty_run
             assert!(seen >= 2, "the member template and its specialisation's member");
         }
     });
+}
+
+/// SF-F1 (fix round 6, `08` §9.2, `spec/digest.md` §15.6): `edit_verdict`
+/// ties each side's flat side to its image, and the two sides to each
+/// other. Review f's `zz_f3` mis-pairings (the post flat side on both
+/// sides, the pre flat side on both sides, another entity's flat side on
+/// both sides, flat sides of two keys) gave `Aligned` or a verdict of the
+/// wrong unit; each is refused by name now, as are an entity's flat side
+/// with a definition tree, a definition side given on one side only, a
+/// definition side whose flat side is not its entity's, and a spine whose
+/// stated image is the post-image's.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn sf_f1_the_verdict_refuses_mispaired_sides() {
+    on_walk_stack(|| {
+        let a_src = "int make(long);\ndecltype(make(1)) f();\n";
+        let b_src = "int make(long);\nint make(int);\ndecltype(make(1)) f();\n";
+        let fa = flat_trees(a_src);
+        let fb = flat_trees(b_src);
+        let named = |v: &FlatTrees, n: &str| v.iter().find(|(x, ..)| x == n).cloned().unwrap();
+        let (_, ta, _, sa, _) = named(&fa, "f");
+        let (_, tb, _, sb, _) = named(&fb, "f");
+        let (_, _, _, other, _) = named(&fa, "make");
+        let (_, _, _, other_b, _) = named(&fb, "make");
+        assert_ne!(ta.image, tb.image, "two images");
+        assert_eq!(sa.image(), ta.image);
+        assert_eq!(sa.ident(), ta.ident);
+        assert_eq!(sa.ident().kind, TreeKind::Entity);
+        let v = |x: &FlatSide, y: &FlatSide| {
+            edit_verdict(
+                &Side { image: Image::Tree(&ta), places: &[], flat: x, definition: None },
+                &Side { image: Image::Tree(&tb), places: &[], flat: y, definition: None },
+            )
+        };
+        let mis = |m| Verdict::Refused(Refusal::Mispaired(m));
+        assert_eq!(v(&sa, &sb), Verdict::DerivedDiffers, "honest");
+        assert_eq!(v(&sb, &sb), mis(Mispair::Image), "the post flat side on both sides");
+        assert_eq!(v(&sa, &sa), mis(Mispair::Image), "the pre flat side on both sides");
+        assert_eq!(v(&other, &other_b), mis(Mispair::Owner), "another entity's on both sides");
+        assert_eq!(v(&other, &other), mis(Mispair::Owner), "another entity's, one image");
+        assert_eq!(v(&sa, &other_b), mis(Mispair::Keys), "pre f, post make");
+        assert_eq!(v(&other, &sb), mis(Mispair::Keys), "pre make, post f");
+        // A spine pre-image whose caller states the post-image's id.
+        let sp = spine(&ta, &[]).unwrap();
+        let pre = |image| Side {
+            image: Image::Spine { spine: &sp, t_root: ta.t_root, a_root: ta.a_root, image },
+            places: &[],
+            flat: &sa,
+            definition: None,
+        };
+        let post = Side { image: Image::Tree(&tb), places: &[], flat: &sb, definition: None };
+        assert_eq!(edit_verdict(&pre(ta.image), &post), Verdict::DerivedDiffers);
+        assert_eq!(edit_verdict(&pre(tb.image), &post), mis(Mispair::Image));
+        // A spine whose identity is altered fails its `a_root` (the spine's
+        // owner and kind are authenticated, `auth_root`).
+        let mut forged = sp.clone();
+        forged.ident.kind = TreeKind::Definition;
+        let s = Side {
+            image: Image::Spine {
+                spine: &forged,
+                t_root: ta.t_root,
+                a_root: ta.a_root,
+                image: ta.image,
+            },
+            places: &[],
+            flat: &sa,
+            definition: None,
+        };
+        assert_eq!(edit_verdict(&s, &post), mis(Mispair::Kind));
+        // The identity is bound by `a_root`: a spine whose owner or kind is
+        // altered fails its check, whatever the verdict's pairing says.
+        assert_eq!(
+            holed_from_spine(&forged, ta.t_root, ta.a_root, &[]),
+            Err(TreeError::AuthRootMismatch)
+        );
+        let mut forged = sp.clone();
+        forged.ident.owner = other.ident().owner;
+        assert_eq!(
+            holed_from_spine(&forged, ta.t_root, ta.a_root, &[]),
+            Err(TreeError::AuthRootMismatch)
+        );
+        let mut forged = sp.clone();
+        forged.ident.owner = None;
+        assert_eq!(
+            holed_from_spine(&forged, ta.t_root, ta.a_root, &[]),
+            Err(TreeError::AuthRootMismatch)
+        );
+        assert_eq!(ta.a_root, auth_root(&ta.ident, &ta.root.a_digest));
+        assert!(holed_from_spine(&sp, ta.t_root, ta.a_root, &[]).is_ok());
+
+        // Definition sides: an instantiation, whose body is its definition
+        // tree's.
+        let body = "template<class U> int f(U) { decltype(make(1)) x = 0; return x; }\n\
+                    int u = f(1);\n";
+        let (a_src, b_src) = (
+            format!("int make(long);\n{body}"),
+            format!("int make(long);\nint make(int);\n{body}"),
+        );
+        let fa = flat_trees(&a_src);
+        let fb = flat_trees(&b_src);
+        let inst = |v: &FlatTrees| v.iter().find(|(n, _, d, ..)| n == "f" && d.is_some()).cloned();
+        let (_, ta, da, sa, _) = inst(&fa).unwrap();
+        let (_, tb, db, sb, _) = inst(&fb).unwrap();
+        let (da, db) = (da.unwrap(), db.unwrap());
+        let (dsa, dsb) = (sa.definition().unwrap(), sb.definition().unwrap());
+        assert_eq!(da.ident, dsa.ident());
+        assert_eq!(dsa.ident(), TreeIdent { owner: ta.ident.owner, kind: TreeKind::Definition });
+        let d = |t, f| Side { image: Image::Tree(t), places: &[], flat: f, definition: None };
+        let e = |t, f, def| Side { image: Image::Tree(t), places: &[], flat: f, definition: def };
+        let (dpa, dpb) = (d(&da, dsa), d(&db, dsb));
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&dpa)), &e(&tb, &sb, Some(&dpb))),
+            Verdict::DerivedDiffers,
+            "honest, with definition sides"
+        );
+        // An entity's flat side with a definition tree, on the entity's
+        // side: the kinds differ.
+        assert_eq!(
+            edit_verdict(&e(&da, &sa, None), &e(&db, &sb, None)),
+            mis(Mispair::Kind),
+            "the entity's flat sides with the definition trees"
+        );
+        // The definition's flat sides as the entity's: the kind again.
+        assert_eq!(
+            edit_verdict(&d(&da, dsa), &d(&db, dsb)),
+            mis(Mispair::Kind),
+            "definitions as entities"
+        );
+        // A definition side whose tree is the entity's tree.
+        let (wpa, wpb) = (d(&ta, dsa), d(&tb, dsb));
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&wpa)), &e(&tb, &sb, Some(&wpb))),
+            mis(Mispair::Kind),
+            "a definition side with the entity tree"
+        );
+        // A definition side on one side only.
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&dpa)), &e(&tb, &sb, None)),
+            mis(Mispair::Definition),
+            "pre only"
+        );
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, None), &e(&tb, &sb, Some(&dpb))),
+            mis(Mispair::Definition),
+            "post only"
+        );
+        // A definition side whose flat side is the entity's own.
+        let (xa, xb) = (d(&da, &sa), d(&db, &sb));
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&xa)), &e(&tb, &sb, Some(&xb))),
+            mis(Mispair::Definition),
+            "the entity's flat side as the definition's"
+        );
+        // The definition sides swapped: each is of the other image.
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&dpb)), &e(&tb, &sb, Some(&dpa))),
+            mis(Mispair::Definition),
+            "swapped definition sides"
+        );
+        // The post-image's definition flat side on the pre definition tree.
+        let ya = d(&da, dsb);
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&ya)), &e(&tb, &sb, Some(&dpb))),
+            mis(Mispair::Definition),
+            "the post definition flat side on the pre definition tree"
+        );
+        // A definition side that holds a definition side of its own.
+        let nested = e(&da, dsa, Some(&dpa));
+        assert_eq!(
+            edit_verdict(&e(&ta, &sa, Some(&nested)), &e(&tb, &sb, Some(&dpb))),
+            mis(Mispair::Definition),
+            "a nested definition side"
+        );
+    });
+}
+
+/// A multi-place case of fix round 6: (case, a text in the tree's root
+/// that picks the smallest tree holding it, `e`ntity or `d`efinition tree,
+/// side A, A's places, side B, B's places, the verdict of
+/// [`fr5_verdict`]).
+type Fr6Multi = (
+    &'static str,
+    &'static str,
+    char,
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+    char,
+);
+
+/// The smallest tree (entity or definition) of `src` whose root holds `needle`.
+fn fr6_pick(src: &str, needle: &str, which: char) -> Option<EntityTree> {
+    let at = src.find(needle)? as u32;
+    let mut best: Option<(u32, EntityTree)> = None;
+    for (_, e, d) in all_trees(src, false) {
+        let Some(t) = (if which == 'd' { d } else { Some(e) }) else { continue };
+        let Some((lo, hi)) = t.root.extent.map(|x| (x.offset, x.end())).or(t.root.bounds) else {
+            continue;
+        };
+        let (lo, hi) = (t.base_offset + lo, t.base_offset + hi);
+        if lo <= at && at + needle.len() as u32 <= hi && best.as_ref().is_none_or(|b| hi - lo < b.0)
+        {
+            best = Some((hi - lo, t));
+        }
+    }
+    best.map(|(_, t)| t)
+}
+
+/// Runs fix round 6's multi-place cases: each case's [`fr5_verdict`] is its
+/// `want`.
+fn fr6_multi(cases: &[Fr6Multi]) {
+    on_walk_stack(|| {
+        let mut bad = Vec::new();
+        let mut report = Vec::new();
+        for &(case, needle, which, a_body, a_pl, b_body, b_pl, want) in cases {
+            let a_src = format!("{FR5_PRE}{a_body}");
+            let b_src = format!("{FR5_PRE}{b_body}");
+            let a = fr6_pick(&a_src, needle, which).unwrap_or_else(|| panic!("{case}: A"));
+            let b = fr6_pick(&b_src, needle, which).unwrap_or_else(|| panic!("{case}: B"));
+            if a.cause.is_some() || b.cause.is_some() {
+                bad.push(format!("{case}: indeterminate {:?} {:?}", a.cause, b.cause));
+                continue;
+            }
+            let pa: Vec<ByteRange> = a_pl.iter().map(|p| fr5_place(&a_src, &a, p)).collect();
+            let pb: Vec<ByteRange> = b_pl.iter().map(|p| fr5_place(&b_src, &b, p)).collect();
+            let v = fr5_verdict(&a, &b, &pa, &pb);
+            report.push(format!("{case}: {v}"));
+            if v != want {
+                bad.push(format!("{case}: {v}, want {want}"));
+            }
+        }
+        println!("{}", report.join("\n"));
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    });
+}
+
+/// SF-F2 (fix round 6, §15.5 rule e): a run's interior children are
+/// checked as its ends are. Review f's `zz_f1` shapes: an implicit child
+/// between two written ones (an implicit base or member initialiser in a
+/// constructor's initialiser list, out of line and inline; a designated
+/// initialiser list with an omitted member) has an extent that is not
+/// inside the range (the constructor's name, the list's `}`), so the run is
+/// refused; checking only the run's ends swallowed it, and the change of
+/// `S`'s constructor (which the implicit child calls) was hidden.
+#[test]
+fn sf_f2_a_runs_interior_implicit_children_are_checked() {
+    macro_rules! both {
+        ($rest:literal) => {
+            (concat!("struct S { S(); };\n", $rest), concat!("struct S { S(int = 0); };\n", $rest))
+        };
+    }
+    let base = both!(
+        "struct B1 { B1(int); };\nstruct D : B1, S { int x; D(); };\nD::D() : B1(1), x(2) {}\n"
+    );
+    let member = both!("struct D { int a; S s; int c; D(); };\nD::D() : a(1), c(3) {}\n");
+    let inline = both!("struct D { int a; S s; int c; D() : a(1), c(3) {} };\n");
+    let desig = both!("struct P { int a; S s; int c; };\nP h() { return {.a = 1, .c = 3}; }\n");
+    let cases: &[Fr6Multi] = &[
+        (
+            "ctor-init-implicit-base-between",
+            "D::D() :",
+            'e',
+            base.0,
+            &["B1(1), x(2)"],
+            base.1,
+            &["B1(1), x(2)"],
+            'R',
+        ),
+        (
+            "ctor-init-implicit-member-between",
+            "D::D() :",
+            'e',
+            member.0,
+            &["a(1), c(3)"],
+            member.1,
+            &["a(1), c(3)"],
+            'R',
+        ),
+        (
+            "ctor-init-implicit-member-between-inline",
+            "D() :",
+            'e',
+            inline.0,
+            &["a(1), c(3)"],
+            inline.1,
+            &["a(1), c(3)"],
+            'R',
+        ),
+        (
+            "designated-omitted-member",
+            "P h()",
+            'e',
+            desig.0,
+            &[".a = 1, .c = 3"],
+            desig.1,
+            &[".a = 1, .c = 3"],
+            'R',
+        ),
+        (
+            "designated-omitted-member-inner",
+            "P h()",
+            'e',
+            desig.0,
+            &["1, .c = 3"],
+            desig.1,
+            &["1, .c = 3"],
+            'R',
+        ),
+    ];
+    fr6_multi(cases);
+}
+
+/// SF-F3 (fix round 6, §15.6's group fold): a tag defined in a declarator
+/// group's prefix is skipped by the fold, and the specifiers it does not
+/// hold (cv, storage, a pointer's cv) are hashed into the group's own
+/// stream. Review f's `zz_f10` shapes: the change is in such a specifier,
+/// with holes on every declarator; the tree differs. Folding from the tag
+/// (the first declarator taken as the tag) hid it.
+#[test]
+fn sf_f3_a_tag_in_a_groups_prefix_leaves_its_specifiers_hashed() {
+    let two_a: &[&str] = &["a{}", "b{}"];
+    let cases: &[Fr6Multi] = &[
+        (
+            "tag-prefix-const",
+            "void h()",
+            'e',
+            "void h() { struct L { int m; } const a{}, b{}; }\n",
+            two_a,
+            "void h() { struct L { int m; } a{}, b{}; }\n",
+            two_a,
+            'D',
+        ),
+        (
+            "tag-prefix-static",
+            "void h()",
+            'e',
+            "void h() { static struct L { int m; } a{}, b{}; }\n",
+            two_a,
+            "void h() { struct L { int m; } a{}, b{}; }\n",
+            two_a,
+            'D',
+        ),
+        (
+            "tag-prefix-volatile-ptr",
+            "void h()",
+            'e',
+            "void h() { struct L { int m; } volatile *a = 0, *b = 0; }\n",
+            &["*a = 0", "*b = 0"],
+            "void h() { struct L { int m; } *a = 0, *b = 0; }\n",
+            &["*a = 0", "*b = 0"],
+            'D',
+        ),
+        (
+            "enum-prefix-const",
+            "void h()",
+            'e',
+            "void h() { enum E { x, y } const a = x, b = y; }\n",
+            &["a = x", "b = y"],
+            "void h() { enum E { x, y } a = x, b = y; }\n",
+            &["a = x", "b = y"],
+            'D',
+        ),
+    ];
+    fr6_multi(cases);
+}
+
+/// SF-F1 (fix round 6): a tree's image is [`image_id`] of its input, the
+/// same for two parses of the same bytes and different for other bytes,
+/// and the flat walk's sides carry the same id.
+#[test]
+fn sf_f1_a_trees_image_is_the_image_id_of_its_input() {
+    let image_of = |src: &str| -> (Digest, Vec<Digest>) {
+        let files = [("main.cpp", src)];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+        on_walk_stack(|| {
+            parse_with_tables(&snippet, &Extra::default(), |p| {
+                let path =
+                    |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let id = image_id(&input);
+                let trees = with_ctx(p, |c| {
+                    let ents: Vec<DeclId> = c.entities();
+                    ents.into_iter().map(|e| c.entity_tree(e).image).collect()
+                });
+                (id, trees)
+            })
+            .expect("snippet parses")
+        })
+    };
+    let src = "int g(int);\nint h() { return g(1); }\n";
+    let (a, ta) = image_of(src);
+    let (a2, _) = image_of(src);
+    let (b, tb) = image_of("int g(int);\nint h() { return g(2); }\n");
+    assert_eq!(a, a2);
+    assert_ne!(a, b);
+    assert!(!ta.is_empty() && ta.iter().all(|&t| t == a), "{ta:?}");
+    assert!(!tb.is_empty() && tb.iter().all(|&t| t == b));
+    let fa = flat_trees(src);
+    assert!(fa.iter().all(|(_, t, _, s, _)| s.image() == a && t.image == a));
 }

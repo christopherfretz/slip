@@ -15,6 +15,13 @@
 //!   (fix round 5, SF-E1), and in a TU the flat walk refuses whole (`K1_TU`, `K9_TU`,
 //!   `K6_TU`, an `error` unit) every entity and definition tree is
 //!   indeterminate.
+//!
+//! These are gate tests (WP-185 fix round 6, the audit's ruling 8): none
+//! is `#[ignore]`d, and they read only the repository's fixtures
+//! (`crates/slip_digest/tests/{differ,equal,indeterminate}/`), not the
+//! pinned corpus, so `cargo xtask ci` runs them in its `kiln` step with
+//! every other test of `slip_digest` (a crate of `KILN_CRATES`). Keep them
+//! un-ignored.
 
 #![allow(clippy::unwrap_used, reason = "corpus regression assertions")]
 

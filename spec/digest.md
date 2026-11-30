@@ -3252,12 +3252,14 @@ nothing is computed for an entity nobody asks about (`TreeContext`).
 
 ### 15.1 Tree digest `t(n)`
 
-Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v3", stream(n))`
+Every AST node `n` of an entity has a shallow digest `s(n) = H("slip.tree.shallow.v4", stream(n))`
 (the domain names the tree encoding's version, `SPINE_WIRE_VERSION`, §15.6:
 2 from WP-185 fix round 4, after FR3 moved the own-spelling facts into the
 declarations' nodes and fix round 4 added `PARTIAL`; 3 from fix round 5,
 which folds a declarator group's shared specifiers into its `DeclStmt`,
-below; a spine of another version is refused by name)
+below; 4 from fix round 6, which marks scanned extents (§15.3), ends
+statements without their `;` and binds the tree's identity into `a_root`;
+a spine of another version is refused by name)
 carrying only the semantic properties attributed to `n` (never source
 locations, §1 rule 2), and an ordered list of child nodes `c_0, ..., c_{k-1}`
 (AST walk order). Nodes are identified strictly **by position** (path of child
@@ -3294,8 +3296,16 @@ position it occupies, with no back-references.
 The declarators of a multi-declarator `DeclStmt` (`int a, b = g(1);`) are
 children with their **own** extents (Kiln's `DeclExtent.own`), which leave
 out the decl-specifiers they share. So the `DeclStmt`'s shallow digest
-folds in the shallow digest of its first declarator that is not a tag
-(the tag of `struct L { ... } a, b;` is a child of its own):
+folds in the shallow digest of its first declarator: the first declaration
+of the group whose `own` extent ends after the group's shared
+decl-specifier prefix, which Kiln records (`DeclExtent::specs_end`, the end
+of `DeclExtent::prefix()`; fix round 6). A tag the prefix defines (`struct
+L { ... } const a, b;`, `enum E { x } a, b;`) is spelled inside the prefix
+and is a child of its own, so it is skipped; round 5's rule (skip a
+`CXXRecord` or `Enum` declaration) gives the same declarator on every group
+test, and debug builds assert that they agree. Where no row of the group
+records `specs_end`, or its ends are in another file, every declarator is
+folded (fail-closed):
 `s(DeclStmt) = H("slip.tree.shallow.v3", uv(12) · s_own · s(first))`,
 where `s_own` is the statement's own shallow digest. That declarator's
 stream holds every specifier the group shares: the written type and its
@@ -3411,8 +3421,22 @@ Every node `n` carries:
   specialisation that is not local (its members are their own entities) and
   every enumeration (its enumerators are not nodes). `locate` never returns a `PARTIAL` node for a
   range narrower than its extent (§15.5 rule b);
-- `extent: opt<(offset: uv, len: uv, macro_expanded: bool)>` relative to the
-  entity's first byte (`base_offset` in `base_file`). For a macro-expanded
+- `extent: opt<(offset: uv, len: uv, macro_expanded: bool, scanned: bool)>`
+  relative to the entity's first byte (`base_offset` in `base_file`).
+  `scanned` (fix round 6): an end of the extent was found by Slip scanning
+  raw bytes, not from a Kiln record: a parameter list's parentheses
+  (`scan_param_parens`, and the `ends_with(')')` test that chooses where
+  it starts), a call's or construction's opening bracket
+  (`find_next_punct`), a constructor initialiser's closing bracket when it
+  extends the extent past its arguments (`scan_balanced_delim`), and a
+  `goto`'s label and `;` (`scan_to_semicolon_after`); a synthetic list
+  whose children include a scanned extent is scanned too. A scanned extent
+  is never a hole's boundary (§15.5 rule (g)). No statement's or
+  declaration's extent takes its `;` from the bytes any more: a
+  declaration with a row in Kiln's table ends where `DeclExtent::full` ends
+  (`DeclEnd::semi`), and a statement ends at its last recorded token, so a
+  range over `g(1);` is a one-statement run of its list, not a hole on the
+  `ExprStmt` (whose extent is its expression's). For a macro-expanded
   written node whose spelling lies in a macro body, `extent` is the written
   macro invocation or argument span and `macro_expanded = true`. Instantiated
   template nodes carry their pattern node's extent (Kiln KS9). The entity's
@@ -3457,7 +3481,16 @@ digest, `bounds`, `any_unknown`, and leaf `count`:
 - Node:
   `a(n) = H("slip.auth.node.v1", s(n), flags, extent, expr_info, child_count, children_bounds, children_any_unknown, a_children)`,
   where `a_children` is `a_empty`, the children's Merkle root `a`, or for a
-  transparent paren `a_leaf(c_0)`.
+  transparent paren `a_leaf(c_0)`; `extent` encodes both of its bits.
+- **The roots (fix round 6, SF-F1).** `t_root = t(root)`, the content's
+  digest. `a_root = H("slip.auth.root.v1", u8 kind, opt<owner>,
+  a(root))`, where `kind` is `0` for an entity tree and `1` for a
+  definition tree and `owner` is the entity's key (absent when the entity
+  has none, and then the tree is indeterminate, `key/none`). A spine
+  carries the kind and owner, and `check` recomputes `a_root` from them, so
+  a spine that passes `check` against a stored `a_root` is of the unit it
+  says. The image (the translation unit, `image_id`) is in neither root: a
+  spine stays content-addressed across translation units (§15.6).
 
 Because `SL_2(F_p)` multiplication in `t(n)` is associative, checking `t_root`
 and `a_root` without binding each pruned block's `t`-summary in `a_leaf` /
@@ -3574,6 +3607,19 @@ Given a relative `ByteRange { offset, len }`:
      - **(f)** (fix round 5, N-E1) a non-empty `range` that finds no child
        (`start == end`: whitespace or a comment between two children) is
        `Unaligned`; an empty `range` there is an insertion point (Rule D).
+     - **(g)** (fix round 6) a scanned extent (§15.3) is never a hole's
+       boundary: a node whose extent is scanned is never a hole (at Rule B
+       and at the end of descent), a run's first or last child whose own
+       extent is scanned makes the run `Unaligned`, and a gap (an empty
+       run) in a list whose extent is scanned is `Unaligned` (whether the
+       place lies inside the list's delimiters is read from that extent).
+       A non-empty run in such a list stays: its ends are its end
+       children's own extents, which Kiln records. So no hole depends on
+       Slip's reading of the bytes, which a macro supplying a bracket or a
+       `#if` inside the list could mislead. The cost: an insertion at the
+       end of a parameter or argument list, and a range over a whole
+       constructor initialiser `m(v + 1)`, are refused until Kiln records
+       the punctuation's places (WP-185 fix round 6, the request to Kiln).
 2. **Global tie rules.**
    - **Rule A (implicit nodes):** an implicit node (`flags.WRITTEN == 0`) is
      never returned as a hole. Descent passes transparently through implicit
@@ -3614,7 +3660,8 @@ Given a relative `ByteRange { offset, len }`:
    expands exactly those children. Rule (e) reads the run's interior
    children through the Merkle: a `Pruned` block wholly between the ends is
    checked by its bounds (inside `range`, else `Unaligned`), a `Leaf` by its
-   own extent and bounds, as in the tree.
+   own extent and bounds, as in the tree. Rules (f) and (g) are applied on
+   the Merkle path as in the tree (`sf_f4_…`, `rule_g_…`).
 
 ### 15.6 The spine, canonical wire format, and tree fallback
 
@@ -3665,6 +3712,35 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   initialiser that changes that unit's stream is not aligned
   (fail-closed). `holed`, `holed_at_places` and `holed_from_spine` are the
   tree's half only.
+- **The verdict's inputs are paired (fix round 6, SF-F1).** A tree and a
+  `FlatSide` each record their identity: the owner (the entity's key), the
+  kind (entity or definition tree) and the image (`image_id`: `H("slip.tree.image.v1",
+  count · per file (subject path, opt<BLAKE3 of the file's original
+  bytes>))`, computed by `TreeContext::new` and `FlatUnits::walk` from the
+  same `Input`). Before anything else `edit_verdict` returns
+  `Refused(Mispaired(m))`, where `m` is:
+  `Keys` when the two sides' flat sides are of different units; `Kind`
+  when a side's flat side or tree is not of the kind its place requires
+  (an entity's side: entity; a definition side: definition); `Owner` when
+  a flat side's owner is not its tree's; `Image` when a flat side is of
+  another image than its tree (the post-image's flat side on the pre side,
+  or the reverse); `Definition` when a definition side is given on one
+  side only, holds a definition side of its own, or its flat side is not
+  its entity's `FlatSide::definition`.
+- **The definition (N-F5).** With definition sides (a site in the
+  definition tree), the definition is decided as the entity is, holed and
+  derived. Without them its unit is compared **flat**: present on both
+  sides or neither, equal own digests and equal derived units, else
+  `DerivedDiffers`. So an entity's verdict never leaves its definition
+  out.
+- **The spine path.** A stored spine stands for the pre-image's tree. The
+  pre side's `FlatSide` comes from a flat walk of the pre-image (verify
+  re-parses the pre-image for each observer it checks); map stores no
+  `FlatSide`, so a caller that holds only a spine cannot call the verdict.
+  The spine holds its owner and kind (bound by `a_root`, §15.3) but no
+  image, since it is content-addressed across translation units: the
+  caller passes the pre-image's `image_id` with `t_root` and `a_root`
+  (`Image::Spine`), and a flat side of another image is refused.
 - **Indeterminate trees refused:** if `tree.cause.is_some()`, `locate_in_tree`,
   `holed`, `holed_at_places`, `spine`, and `copy_source_from_tree` all return
   `Err(TreeError::Indeterminate(cause))`. The root node also carries
@@ -3723,7 +3799,7 @@ every `place` in `places` (the edit sites and every copy source inside a site):
   `node_digest` (`t(n)` for a single node, or `H("slip.tree.run.v1", enc_64(M_run))`
   for a list run), `extent`, and `expr_info`.
 
-**Canonical binary wire format (`SPINE_WIRE_VERSION = 3`):**
+**Canonical binary wire format (`SPINE_WIRE_VERSION = 4`):**
 
 The version is the tree encoding's: the wire format and the shallow
 streams (§15.1). `Spine::decode` refuses another version with
@@ -3731,10 +3807,14 @@ streams (§15.1). `Spine::decode` refuses another version with
 an older or newer build is refused by name, not merely unequal. Version 1
 predates FR3's own-spelling move and fix round 4's `PARTIAL` (bit 7 unused);
 version 2 predates fix round 5's declarator-group fold (§15.1), so a
-version-2 spine's `DeclStmt` shallow digests are not this build's.
+version-2 spine's `DeclStmt` shallow digests are not this build's;
+version 3 predates fix round 6's identity, scanned extents and statements
+without `;`.
 
 ```text
-Spine       := version: u8 (= 3)
+Spine       := version: u8 (= 4)
+               owner:   opt<digest>                       // the tree's entity key
+               tree:    u8                                // 0 = entity, 1 = definition
                places:  list<(offset: uv, len: uv)>       // strictly ascending
                types:   list<digest>                      // strictly ascending (deduplicated)
                kind:    u8                                // 0 = Pruned, 1 = FullTree
@@ -3742,7 +3822,7 @@ Spine       := version: u8 (= 3)
 
 NodeHead    := shallow:   digest
                flags:     u8                              // bits 0–7 (bit 7 PARTIAL)
-               extent:    opt<(offset: uv, len: uv, macro_expanded: bool)>
+               extent:    opt<(offset: uv, len: uv, bits: u8)>  // 1 = macro, 2 = scanned
                expr_info: if flags.IS_EXPR { (ty_idx: uv, valcat: u8) }
                children:  uv                              // child_count
 
@@ -3762,7 +3842,7 @@ TreeNode    := NodeHead, child_count × TreeNode (pre-order)
 
 `Spine::decode` is iterative (explicit heap stack), enforces strict ascending
 order on `places` and `types`, checks `lo <= hi`, `count > 0`, `SL_2` canonical
-range and `det == 1 (mod p)`, known flags, type index bounds, and zero
+range and `det == 1 (mod p)`, known flags, known extent bits and tree kind, type index bounds, and zero
 trailing bytes (the last two pinned by
 `fr5_sf_e3_decode_refuses_trailing_bytes_and_a_zero_pruned_count`), and bounds every count, length and depth before it reserves
 anything for it (WP-185 FR2, MF2):

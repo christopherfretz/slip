@@ -17,15 +17,17 @@ pub use build::TreeContext;
 pub use locate::{locate_in_spine, locate_in_tree};
 pub use merkle::{
     ByteRange, CopySource, EntityTree, ExprHoleInfo, Hole, MerkleT, NodeFlags, NodePath, RelExtent,
-    Spine, SpineBody, SpineMerkle, SpineNode, TreeError, TreeNode, ValueCategoryTag,
-    expr_hole_digest, hole_digest, spine_key,
+    Spine, SpineBody, SpineMerkle, SpineNode, TreeError, TreeIdent, TreeKind, TreeNode,
+    ValueCategoryTag, auth_root, expr_hole_digest, hole_digest, spine_key,
 };
 pub use sl2::Sl2;
 pub use spine::{
     check, copy_source_from_spine, copy_source_from_tree, holed, holed_at_places, holed_from_spine,
     spine,
 };
-pub use verdict::{FlatSide, FlatUnits, Image, Refusal, Side, Verdict, edit_verdict};
+pub use verdict::{
+    FlatSide, FlatUnits, Image, Mispair, Refusal, Side, Verdict, edit_verdict, image_id,
+};
 pub use wire::{MAX_DECODE_DEPTH, MAX_DECODE_ITEMS, SPINE_WIRE_VERSION};
 
 #[cfg(test)]

@@ -457,16 +457,25 @@ pub fn spine(tree: &EntityTree, places: &[ByteRange]) -> Result<Spine, TreeError
     } else if !pruned_fits {
         true
     } else {
-        let pruned_len = encode_parts(&sorted, BodyRef::Pruned(&pruned_root)).len();
+        let id = &tree.ident;
+        let pruned_len = encode_parts(&sorted, id, BodyRef::Pruned(&pruned_root)).len();
         pruned_len >= full_cost.items.saturating_mul(MIN_TREE_NODE_BYTES)
-            && encode_parts(&sorted, BodyRef::FullTree(&tree.root)).len() <= pruned_len
+            && encode_parts(&sorted, id, BodyRef::FullTree(&tree.root)).len() <= pruned_len
     };
     if use_full {
         // `TreeNode::clone` is iterative (MF3).
-        return Ok(Spine { places: sorted, body: SpineBody::FullTree(tree.root.clone()) });
+        return Ok(Spine {
+            places: sorted,
+            ident: tree.ident,
+            body: SpineBody::FullTree(tree.root.clone()),
+        });
     }
     if pruned_fits {
-        return Ok(Spine { places: sorted, body: SpineBody::Pruned(pruned_root) });
+        return Ok(Spine {
+            places: sorted,
+            ident: tree.ident,
+            body: SpineBody::Pruned(pruned_root),
+        });
     }
     Err(if full_cost.depth > MAX_DECODE_DEPTH {
         TreeError::SpineLimit("entity tree deeper than MAX_DECODE_DEPTH")
@@ -922,7 +931,8 @@ fn build_pruned_spine_node(root: &TreeNode, places: &[ByteRange]) -> SpineNode {
 // Checking and using a spine
 
 /// Verifies `spine` against `(expected_tree_root, expected_auth_root)` by
-/// recomputing BOTH roots with no hole. Also rejects indeterminate trees and
+/// recomputing BOTH roots with no hole (the authentication root binds the
+/// spine's identity, [`super::auth_root`]). Also rejects indeterminate trees and
 /// `FullTree` nodes whose in-memory cached summaries disagree with recomputed
 /// values (SF1).
 pub fn check(
@@ -943,7 +953,7 @@ pub fn check(
     if recomputed_t != expected_tree_root {
         return Err(TreeError::TreeRootMismatch);
     }
-    if recomputed_a != expected_auth_root {
+    if super::merkle::auth_root(&spine.ident, &recomputed_a) != expected_auth_root {
         return Err(TreeError::AuthRootMismatch);
     }
     if any_indeterminate {
@@ -1252,12 +1262,14 @@ fn copy_source_from_tree_node(root: &TreeNode, place: ByteRange) -> Result<CopyS
 }
 
 /// The extent of a list-run copy source: its children's union bounds, with
-/// the list node's macro flag.
+/// the list node's macro flag. Not scanned: `locate` gives no run whose
+/// list or end children have a scanned extent (§15.5 rule (g)).
 fn run_extent(bounds: Option<(u32, u32)>, parent_extent: Option<RelExtent>) -> Option<RelExtent> {
     bounds.map(|(lo, hi)| RelExtent {
         offset: lo,
         len: hi - lo,
         macro_expanded: parent_extent.is_some_and(|e| e.macro_expanded),
+        scanned: false,
     })
 }
 

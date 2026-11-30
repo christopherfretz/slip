@@ -14,7 +14,7 @@ use crate::Cause;
 /// (WP-185 fix round 4, N-d4): any change to what a node's shallow stream
 /// holds bumps both, so roots from another build are never equal and its
 /// spines are refused by name ([`TreeError::Version`]).
-pub(crate) const TAG_SHALLOW: &str = "slip.tree.shallow.v3";
+pub(crate) const TAG_SHALLOW: &str = "slip.tree.shallow.v4";
 pub(crate) const TAG_NODE: &str = "slip.tree.node.v1";
 pub(crate) const TAG_LIST: &str = "slip.tree.list.v1";
 pub(crate) const TAG_MERKLE_T: &str = "slip.tree.merkle.v1";
@@ -27,6 +27,12 @@ pub(crate) const TAG_AUTH_EMPTY: &str = "slip.auth.empty.v1";
 pub(crate) const TAG_AUTH_LEAF: &str = "slip.auth.leaf.v1";
 pub(crate) const TAG_AUTH_MERKLE: &str = "slip.auth.merkle.v1";
 pub(crate) const TAG_SPINE_KEY: &str = "slip.spine.key.v1";
+/// The authentication root's binding of the tree's identity (WP-185 fix
+/// round 6, SF-F1): `a_root = H("slip.auth.root.v1", kind, owner,
+/// a(root))`.
+pub(crate) const TAG_AUTH_ROOT: &str = "slip.auth.root.v1";
+/// The image a tree or a flat walk was made from ([`super::image_id`]).
+pub(crate) const TAG_IMAGE: &str = "slip.tree.image.v1";
 
 /// A byte range relative to an entity's first byte (`[offset, offset + len)`).
 ///
@@ -59,6 +65,13 @@ pub struct RelExtent {
     /// `true` when the node came from a macro expansion (its extent is the
     /// written invocation or macro argument that spells it).
     pub macro_expanded: bool,
+    /// `true` when a bound of the extent was found by Slip scanning raw
+    /// bytes, not read from a record Kiln made while parsing (WP-185 fix
+    /// round 6, `spec/digest.md` §15.5 rule (g)): a function's parameter
+    /// list parentheses, a call's or construction's opening bracket, a
+    /// ctor initialiser's closing bracket, a `goto`'s label and `;`.
+    /// `locate` never makes such an extent a hole's boundary.
+    pub scanned: bool,
 }
 
 impl RelExtent {
@@ -265,7 +278,7 @@ pub enum MerkleT {
 /// overflow the stack on deep honest trees. `Debug` prints this node's own
 /// fields and the number of children, not the subtree.
 pub struct TreeNode {
-    /// Hash of this node's shallow properties (`H("slip.tree.shallow.v3", ...)`).
+    /// Hash of this node's shallow properties (`H("slip.tree.shallow.v4", ...)`).
     pub shallow: Digest,
     pub flags: NodeFlags,
     /// Extent relative to the entity's first byte, if this node has a file extent.
@@ -293,6 +306,31 @@ impl Drop for TreeNode {
     }
 }
 
+/// Which unit a tree stands for (WP-185 fix round 6, SF-F1): an entity's
+/// own unit ([`super::TreeContext::entity_tree`]) or its resolved
+/// `definition` unit ([`super::TreeContext::definition_tree`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum TreeKind {
+    Entity = 0,
+    Definition = 1,
+}
+
+/// What a tree is of (WP-185 fix round 6, SF-F1): the entity and which of
+/// its units. [`super::edit_verdict`] refuses a flat side whose identity is
+/// not its tree's ([`super::FlatSide::ident`]). Both are the same in every
+/// translation unit that sees the entity, so `a_root`, which binds them,
+/// stays content-addressed; the image a tree was built from is not part of
+/// it ([`EntityTree::image`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TreeIdent {
+    /// The key of the entity the tree is of ([`super::TreeContext::entity_key`]);
+    /// `None` when it has none (the tree is then indeterminate, `key/none`).
+    pub owner: Option<Digest>,
+    /// Whether the tree is the entity's or its definition's.
+    pub kind: TreeKind,
+}
+
 /// The authenticated tree of one entity, computed on demand in one bottom-up pass.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntityTree {
@@ -300,8 +338,59 @@ pub struct EntityTree {
     pub base_offset: u32,
     pub root: TreeNode,
     pub t_root: Digest,
+    /// [`auth_root`] of `ident` and the root's `a(n)`.
     pub a_root: Digest,
     pub cause: Option<Cause>,
+    /// What the tree is of; bound into `a_root`.
+    pub ident: TreeIdent,
+    /// The image the tree was built from ([`super::image_id`] of its
+    /// translation unit's buffers); in neither root. The verdict refuses a
+    /// flat side of another image.
+    pub image: Digest,
+}
+
+impl EntityTree {
+    /// A tree over `root` built from `image`, with its two roots computed:
+    /// `t_root` is the root's `t(n)`, `a_root` binds `ident` to its `a(n)`.
+    pub fn new(
+        root: TreeNode,
+        base_file: Option<FileId>,
+        base_offset: u32,
+        (ident, image): (TreeIdent, Digest),
+        cause: Option<Cause>,
+    ) -> EntityTree {
+        EntityTree {
+            base_file,
+            base_offset,
+            t_root: root.t_digest,
+            a_root: auth_root(&ident, &root.a_digest),
+            root,
+            cause,
+            ident,
+            image,
+        }
+    }
+}
+
+/// The authentication root of a tree (WP-185 fix round 6, SF-F1): its
+/// root's `a(n)` bound to the tree's identity (the entity and its kind), so
+/// a spine that passes [`super::check`] against a stored `a_root` carries
+/// the identity the tree had, and [`super::edit_verdict`] can refuse a flat
+/// side of another unit. `t_root` binds neither: it is the content's
+/// digest.
+pub fn auth_root(ident: &TreeIdent, a: &Digest) -> Digest {
+    let mut e = Encoder::new();
+    e.u8(ident.kind as u8);
+    match ident.owner {
+        Some(k) => {
+            e.bool(true).digest(&k);
+        }
+        None => {
+            e.bool(false);
+        }
+    }
+    e.digest(a);
+    tagged_digest(TAG_AUTH_ROOT, e.as_bytes())
 }
 
 /// One expanded node in a pruned spine.
@@ -692,6 +781,9 @@ pub enum SpineBody {
 pub struct Spine {
     /// Canonical sorted, deduplicated set of places this spine was built for.
     pub places: Vec<ByteRange>,
+    /// The tree's [`EntityTree::ident`], authenticated by `a_root`
+    /// ([`auth_root`]).
+    pub ident: TreeIdent,
     pub body: SpineBody,
 }
 
@@ -885,7 +977,11 @@ pub(crate) fn auth_node_hash(
     e.digest(shallow).u8(flags.0);
     match extent {
         Some(ext) => {
-            e.bool(true).uv(u64::from(ext.offset)).uv(u64::from(ext.len)).bool(ext.macro_expanded);
+            e.bool(true)
+                .uv(u64::from(ext.offset))
+                .uv(u64::from(ext.len))
+                .bool(ext.macro_expanded)
+                .bool(ext.scanned);
         }
         None => {
             e.bool(false);

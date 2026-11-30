@@ -51,12 +51,12 @@ use slip_model::Digest;
 use slip_model::keys::RuleTable;
 
 use super::extents::{
-    DeclExtentSrc, ExtentCtx, LocalPlace, is_expr_written, is_lvalue_to_rvalue_scalar,
+    DeclExtentSrc, ExtentCtx, GroupFirst, LocalPlace, is_expr_written, is_lvalue_to_rvalue_scalar,
     is_stmt_written, pattern_origin, value_category_tag,
 };
 use super::merkle::{
-    EntityTree, ExprHoleInfo, NodeFlags, RelExtent, TAG_SHALLOW, TreeNode, finalize_tree_node,
-    union_bounds,
+    EntityTree, ExprHoleInfo, NodeFlags, RelExtent, TAG_SHALLOW, TreeIdent, TreeKind, TreeNode,
+    finalize_tree_node, union_bounds,
 };
 use crate::keys::{KeyRes, Role, info};
 use crate::refs::{REF_NONE, REF_OUTER, REF_PARAM, REF_TEMPLATE_PARAM, REF_UNIT};
@@ -121,6 +121,8 @@ pub struct TreeContext<'a> {
     /// The whole-TU cause every tree of this TU takes before its own
     /// ([`tu_cause`]), computed once.
     tu_cause: std::cell::OnceCell<Option<Cause>>,
+    /// The image every tree of this TU is of ([`super::image_id`]).
+    image: Digest,
 }
 
 impl std::fmt::Debug for TreeContext<'_> {
@@ -140,6 +142,7 @@ impl<'a> TreeContext<'a> {
             expr_extents,
             locals_numbered: false,
             tu_cause: std::cell::OnceCell::new(),
+            image: super::image_id(input),
         }
     }
 
@@ -236,7 +239,7 @@ impl<'a> TreeContext<'a> {
         self.ensure_locals_numbered();
         let tu = self.tu_cause();
         let e = self.walk.entity(entity);
-        let key = key_cause(&mut self.walk, e);
+        let (owner, key) = key_cause(&mut self.walk, e);
         let read = crate::local::stream_source(&mut self.walk, e);
         let (base_file, base_offset) = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, read);
 
@@ -265,14 +268,8 @@ impl<'a> TreeContext<'a> {
 
         self.walk.unit = saved_unit;
 
-        EntityTree {
-            base_file,
-            base_offset,
-            t_root: root.t_digest,
-            a_root: root.a_digest,
-            root,
-            cause,
-        }
+        let ident = (TreeIdent { owner, kind: TreeKind::Entity }, self.image);
+        EntityTree::new(root, base_file, base_offset, ident, cause)
     }
 
     fn build_definition_tree(
@@ -287,7 +284,7 @@ impl<'a> TreeContext<'a> {
         }
         let def = crate::demand::defining_declaration(&self.walk, e)?;
         let tu = self.tu_cause();
-        let key = key_cause(&mut self.walk, e);
+        let (owner, key) = key_cause(&mut self.walk, e);
         let (base_file, base_offset) = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, def);
 
         let saved_unit = self.walk.take_unit();
@@ -316,14 +313,8 @@ impl<'a> TreeContext<'a> {
 
         self.walk.unit = saved_unit;
 
-        Some(EntityTree {
-            base_file,
-            base_offset,
-            t_root: root.t_digest,
-            a_root: root.a_digest,
-            root,
-            cause,
-        })
+        let ident = (TreeIdent { owner, kind: TreeKind::Definition }, self.image);
+        Some(EntityTree::new(root, base_file, base_offset, ident, cause))
     }
 }
 
@@ -357,11 +348,12 @@ fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
 /// carries (a lambda in a call operator's requires-clause makes the key
 /// read a local the numbering does not declare, `undeclared_local`), or,
 /// with no key, the reason (the flat unit is then fallback-keyed). A tree
-/// stands for that unit, so it takes the same cause after its own.
-fn key_cause(w: &mut Walk<'_>, e: DeclId) -> Option<Cause> {
+/// stands for that unit, so it takes the same cause after its own. Also
+/// the key itself, the tree's [`super::TreeIdent::owner`] (WP-185 fix round 6).
+pub(super) fn key_cause(w: &mut Walk<'_>, e: DeclId) -> (Option<Digest>, Option<Cause>) {
     match w.key(e) {
-        KeyRes::Key { cause, .. } => cause,
-        KeyRes::None(cause) => Some(cause.unwrap_or(Cause::Unaccounted("key/none"))),
+        KeyRes::Key { id, cause, .. } => (Some(id), cause),
+        KeyRes::None(cause) => (None, Some(cause.unwrap_or(Cause::Unaccounted("key/none")))),
     }
 }
 
@@ -393,6 +385,28 @@ fn fold_group_shallow(own: &Digest, spec: &Digest) -> Digest {
     let mut s = Stream::new();
     s.uv(DOMAIN_DECL_GROUP).digest(own).digest(spec);
     s.finish(TAG_SHALLOW).digest
+}
+
+/// Whether a synthetic list over `children` takes a scanned extent: it is
+/// the union of theirs, so one scanned bound makes it scanned (§15.5 rule
+/// (g), WP-185 fix round 6).
+fn any_scanned(children: &[TreeNode]) -> bool {
+    children.iter().any(|c| c.extent.is_some_and(|e| e.scanned))
+}
+
+/// Which children of a `DeclStmt` carry its group's shared decl-specifiers
+/// ([`fold_group_shallow`]; WP-185 fix rounds 5 and 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GroupSpec {
+    /// Not a group (one declaration).
+    None,
+    /// The group's first declarator: the first declaration not spelled in
+    /// the shared prefix ([`ExtentCtx::group_first_declarator`]).
+    One(usize),
+    /// No record says where the prefix ends (or every declaration is in
+    /// it): every child is folded, so an edit inside any of them changes
+    /// the statement's node (fail-closed).
+    All,
 }
 
 /// Sets [`NodeFlags::INDETERMINATE`] on an entity tree's root and recomputes
@@ -527,10 +541,10 @@ enum BuildTask {
         shallow: Digest,
         flags: NodeFlags,
         child_count: usize,
-        /// For a `DeclStmt` of more than one declaration, the child whose
-        /// shallow digest carries the group's shared decl-specifiers
+        /// For a `DeclStmt` of more than one declaration, the children whose
+        /// shallow digests carry the group's shared decl-specifiers
         /// ([`fold_group_shallow`]).
-        group_spec: Option<usize>,
+        group_spec: GroupSpec,
     },
     FinishExpr {
         e: ExprId,
@@ -858,9 +872,14 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 BuildTask::FinishStmt { st, shallow, flags, child_count, group_spec } => {
                     let start = results.len() - child_count;
                     let children: Vec<TreeNode> = results.drain(start..).collect();
-                    let shallow = match group_spec.and_then(|i| children.get(i)) {
-                        Some(spec) => fold_group_shallow(&shallow, &spec.shallow),
-                        None => shallow,
+                    let shallow = match group_spec {
+                        GroupSpec::None => shallow,
+                        GroupSpec::One(i) => children
+                            .get(i)
+                            .map_or(shallow, |c| fold_group_shallow(&shallow, &c.shallow)),
+                        GroupSpec::All => children
+                            .iter()
+                            .fold(shallow, |acc, c| fold_group_shallow(&acc, &c.shallow)),
                     };
                     let children_bounds = children_bounds_of(&children);
                     let extent = self.ext.stmt_extent(st, children_bounds);
@@ -925,6 +944,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                         offset: lo,
                         len: hi - lo,
                         macro_expanded: any_macro,
+                        scanned: any_scanned(&children),
                     });
                     results.push(finalize_tree_node(shallow, flags, extent, None, children));
                 }
@@ -1259,6 +1279,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             offset: lo,
             len: hi - lo,
             macro_expanded: any_macro,
+            scanned: any_scanned(&kids),
         });
         let written_flag = if extent.is_some() { NodeFlags::WRITTEN } else { 0 };
         let flags = NodeFlags(written_flag | NodeFlags::IS_LIST | NodeFlags::SYNTHETIC_LIST);
@@ -2456,7 +2477,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         let (aux, a, b) = (n.aux(), n.a(), n.b());
 
         let mut children: Vec<BuildTask> = Vec::new();
-        let mut group_spec: Option<usize> = None;
+        let mut group_spec = GroupSpec::None;
         let push_expr = |children: &mut Vec<BuildTask>, e: ExprId| {
             children.push(BuildTask::Expr { e, keep_paren: reads_paren(ast, e), decayed: false });
         };
@@ -2475,11 +2496,35 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 // A group's declarators have their `own` extents, which
                 // leave the shared prefix out: its facts are folded into
                 // this node (`fold_group_shallow`), from the first
-                // declaration that is not a tag the prefix defines.
+                // declaration not spelled in the prefix, by Kiln's record of
+                // where the prefix ends (`DeclExtent::specs_end`; WP-185 fix
+                // round 6). A tag the prefix defines is spelled in it.
                 if use_own {
-                    group_spec = ds.iter().position(|&d| {
-                        !matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
-                    });
+                    let recorded = self.ext.group_first_declarator(&ds);
+                    group_spec = match recorded {
+                        GroupFirst::At(first_at) => GroupSpec::One(first_at),
+                        GroupFirst::AllInPrefix | GroupFirst::Unrecorded => GroupSpec::All,
+                    };
+                    // The rule it replaces (fix round 5), kept as a check in
+                    // debug builds where Kiln records the prefix: every group
+                    // test proves they agree. Without a record (an
+                    // instantiated group, whose declarations Kiln does not
+                    // link to their pattern) every declarator is folded,
+                    // where round 5 folded the first: fail-closed, and such
+                    // declarators have no extent, so they are never holes.
+                    if cfg!(debug_assertions) && recorded != GroupFirst::Unrecorded {
+                        let by_kind = ds.iter().position(|&decl| {
+                            !matches!(
+                                ast.decls.get(decl).kind(),
+                                DeclKind::CXXRecord | DeclKind::Enum
+                            )
+                        });
+                        assert_eq!(
+                            group_spec,
+                            by_kind.map_or(GroupSpec::All, GroupSpec::One),
+                            "DeclExtent::specs_end and the tag rule disagree on a group's first declarator"
+                        );
+                    }
                 }
                 for d in ds {
                     let first = ast.first(d);
@@ -2812,6 +2857,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     offset: lo,
                     len: hi - lo,
                     macro_expanded: h_macro,
+                    scanned: any_scanned(&h_nodes),
                 });
                 let _ = h_tasks;
                 children.push(BuildTask::PushLeaf(finalize_tree_node(
@@ -4897,3 +4943,77 @@ fn write_definition_bits(s: &mut Stream, defn: DefinitionBits) {
 /// Ensures `pattern_origin` and `Row` stay referenced cleanly if needed.
 const _: fn(&Ast, DeclId) -> DeclId = pattern_origin;
 const _: fn(&Row) -> u32 = |r| r.tag;
+
+#[cfg(test)]
+mod tests {
+    //! N-F2 (WP-185 fix round 6): a tree whose entity has no key takes the
+    //! key's cause, or `key/none`, and no owner. No snippet gives an entity
+    //! without a key (`TreeContext::entities` keys every entity it lists),
+    //! so the walk's key is forced, as `records.rs`'s tests force one.
+
+    use slip_kiln::kiln::ast::decl::DeclKind;
+    use slip_kiln::kiln::ast::names::DeclNameView;
+    use slip_model::keys::RuleTable;
+
+    use super::{TreeContext, key_cause};
+    use crate::keys::KeyRes;
+    use crate::{Cause, Input};
+
+    #[test]
+    fn n_f2_a_tree_whose_entity_has_no_key_is_indeterminate() {
+        let files = [("main.cpp", "int g(int);\nint h() { return g(1); }\n")];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = RuleTable::empty();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: Some(p.inclusions()),
+                };
+                let mut c = TreeContext::new(&input, p.unit().tokens(), &rules);
+                let h = c
+                    .entities()
+                    .into_iter()
+                    .find(|&d| {
+                        p.ast.decls.get(d).kind() == DeclKind::Function
+                            && matches!(p.ast.names.view(p.ast.decls.get(d).name()),
+                            DeclNameView::Identifier(s) if p.ast.symbols().as_str(s) == "h")
+                    })
+                    .expect("h");
+                // The honest tree: keyed, determinate.
+                let honest = c.entity_tree(h);
+                assert!(honest.cause.is_none());
+                let e = c.walk.entity(h);
+                let (owner, cause) = key_cause(&mut c.walk, e);
+                assert!(owner.is_some() && cause.is_none());
+                assert_eq!(honest.ident.owner, owner);
+                // No key, no cause: `key/none`.
+                c.walk.keys.insert(e, KeyRes::None(None));
+                assert_eq!(key_cause(&mut c.walk, e), (None, Some(Cause::Unaccounted("key/none"))));
+                let t = c.entity_tree(h);
+                assert_eq!(t.cause, Some(Cause::Unaccounted("key/none")));
+                assert_eq!(t.ident.owner, None);
+                assert_eq!(
+                    super::super::holed_at_places(&t, &[]).map(|_| ()),
+                    Err(super::super::TreeError::Indeterminate(Cause::Unaccounted("key/none")))
+                );
+                // No key, with the walk's cause: that cause.
+                let why = Cause::Unaccounted("key/test");
+                c.walk.keys.insert(e, KeyRes::None(Some(why)));
+                assert_eq!(key_cause(&mut c.walk, e), (None, Some(why)));
+                assert_eq!(c.entity_tree(h).cause, Some(why));
+            },
+        )
+        .expect("snippet parses");
+    }
+}
