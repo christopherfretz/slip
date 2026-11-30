@@ -4408,7 +4408,9 @@ dropped it at its 16-cutter cap:
   the `mismatch` or stale ones among them. Each is exact as so defined, over
   the shards that listed the cutter; when any `*_more` (or `cuts_more`) is
   above 0, the true number of files or cutters is unknown, and is at least
-  the bound above.
+  the bound above. The JSON does not mark an open observer count: its
+  lists are those of the shards that listed the cutter, and an observer
+  that dropped the cutter adds nothing to them.
 
 An entry is **relied on** by an observer whose `rebuilt_use.relied`
 has it; the fold is over every `ok` verify shard that has the
