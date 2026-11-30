@@ -1149,6 +1149,90 @@ pub(super) fn deduction_guide_template(ast: &Ast, d: DeclId) -> Option<DeclId> {
     }
 }
 
+/// The re-declarations of each namespace alias (WP-192 fix round 2, WB2).
+///
+/// **Kiln workaround** (`docs/requests/kiln-workarounds.md`, "namespace alias
+/// re-declarations"): Kiln links no redeclaration chain for a `NamespaceAlias`
+/// (`kiln/spec/ast.md` §4.2: an alias's `prev` "is not yet a redeclaration-chain
+/// link"), so [`Ast::first`] is the declaration itself, and
+/// `namespace GL = legacy::in; namespace GL = legacy::in;` are two unrelated
+/// declarations to every map keyed by it. Lookup after the second finds the second
+/// only. Here an alias's re-declarations are the alias declarations with the same
+/// declaring scope ([`alias_scope`]), the same name and the same namespace
+/// ([`Ast::resolve_alias`]): exactly what [namespace.alias]/2 allows a
+/// re-declaration to be. Removed when Kiln chains them (then `ast.first(d)` and
+/// `ast.redecls` serve).
+///
+/// A block-scope alias's scope is its function (Kiln records no block): two
+/// declarations of one name and namespace in sibling blocks of one function are
+/// grouped too. That over-credits reach, never under-credits it.
+pub(super) struct AliasRedecls {
+    /// Each alias with re-declarations -> the group's first declaration (lowest id).
+    canon: HashMap<DeclId, DeclId>,
+    /// The group's first declaration -> every declaration of the group, ascending.
+    groups: HashMap<DeclId, Vec<DeclId>>,
+}
+
+impl AliasRedecls {
+    /// One pass over the translation unit's declarations.
+    pub(super) fn build(ast: &Ast) -> AliasRedecls {
+        let mut by_identity: HashMap<(DeclId, DeclName, DeclId), Vec<DeclId>> = HashMap::new();
+        for d in ast.decls.ids() {
+            if ast.decls.get(d).kind() != DeclKind::NamespaceAlias {
+                continue;
+            }
+            let Some(scope) = alias_scope(ast, d) else { continue };
+            let target = ast.resolve_alias(d);
+            if target == d {
+                continue;
+            }
+            by_identity.entry((scope, ast.decls.get(d).name(), target)).or_default().push(d);
+        }
+        let mut canon = HashMap::new();
+        let mut groups = HashMap::new();
+        for (_, mut decls) in by_identity {
+            if decls.len() < 2 {
+                continue;
+            }
+            decls.sort_unstable();
+            let first = decls[0];
+            for &d in &decls {
+                canon.insert(d, first);
+            }
+            groups.insert(first, decls);
+        }
+        AliasRedecls { canon, groups }
+    }
+
+    /// The representative of `d`'s re-declarations (its first declaration); `d` itself
+    /// for an alias declared once, or for any other declaration.
+    pub(super) fn canon(&self, d: DeclId) -> DeclId {
+        self.canon.get(&d).copied().unwrap_or(d)
+    }
+
+    /// Every declaration of the alias `d` declares, `d` included, ascending.
+    pub(super) fn all(&self, d: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+        let group = self.canon.get(&d).and_then(|c| self.groups.get(c));
+        let single = group.is_none().then_some(d);
+        group.into_iter().flatten().copied().chain(single)
+    }
+}
+
+/// The scope that declares namespace alias `d`: its semantic context through
+/// transparent linkage and `export` blocks, a namespace by its first declaration
+/// ([`Ast::primary_context`]), the translation unit, or (block scope) the function.
+pub(super) fn alias_scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..64 {
+        let c = cur?;
+        match ast.decls.get(c).kind() {
+            DeclKind::LinkageSpec | DeclKind::Export => cur = ast.decls.get(c).ctx(),
+            _ => return Some(ast.primary_context(c)),
+        }
+    }
+    None
+}
+
 /// True if `d` is an implicit or invalid declaration that should be skipped.
 pub(super) fn is_synthetic_or_invalid(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);

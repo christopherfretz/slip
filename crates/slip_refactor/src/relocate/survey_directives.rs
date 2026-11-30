@@ -33,7 +33,9 @@ use slip_model::transform::FileClass;
 
 use super::keyless::{Holder, unit_holding};
 use super::survey_names::{first_ident_at, immediate_namespace};
-use super::{FileCache, NsCache, is_synthetic_or_invalid, unit_key, unit_key_why};
+use super::{
+    AliasRedecls, FileCache, NsCache, alias_scope, is_synthetic_or_invalid, unit_key, unit_key_why,
+};
 
 pub(super) struct DirectivesSurveyOutput {
     pub directives: BTreeMap<Vec<u8>, DirectivesFact>,
@@ -122,11 +124,15 @@ pub(super) fn collect(
 
     // 2a. Build the transitive alias-parent map (WA4): for every `NamespaceAlias` `A`, record
     //     every alias `P` that `A`'s target names directly (`namespace A = P;`) or in its
-    //     qualifier (`namespace A = P::sub;`), keyed by `ast.first(alias)`.
+    //     qualifier (`namespace A = P::sub;`), keyed by the representative of the alias's
+    //     re-declarations (WB2).
     //     Also index `RefRole::UsingDirective` written-ref entries by `range.hi` so directives
     //     written through an alias (`using namespace GL;` / `using namespace GL::sub;`) credit
     //     their reached units to that alias's chain.
     let wr_table = &ast.written_refs;
+    // WB2 (fix round 2): an alias is keyed by its re-declarations' representative, not by
+    // `ast.first` (Kiln chains no alias re-declarations; `AliasRedecls`).
+    let redecls = AliasRedecls::build(ast);
     let mut alias_parents: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
     let mut udir_refs_by_hi: HashMap<Loc, Vec<WrittenRefId>> = HashMap::new();
 
@@ -136,13 +142,13 @@ pub(super) fn collect(
                 if let Some(enc) = e.enclosing
                     && ast.decls.get(enc).kind() == DeclKind::NamespaceAlias
                 {
-                    let child = ast.first(enc);
+                    let child = redecls.canon(enc);
                     if let Some(ent) = e.entity
                         && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
                     {
-                        push_unique(&mut alias_parents, child, ast.first(ent));
+                        push_unique(&mut alias_parents, child, redecls.canon(ent));
                     }
-                    collect_qual_aliases(ast, id, &mut |parent_alias| {
+                    collect_qual_aliases(ast, &redecls, id, &mut |parent_alias| {
                         push_unique(&mut alias_parents, child, parent_alias);
                     });
                 }
@@ -163,7 +169,7 @@ pub(super) fn collect(
             && let Some(target) = ast.using_target(d)
             && ast.decls.get(target).kind() == DeclKind::NamespaceAlias
         {
-            push_unique(&mut alias_parents, ast.first(d), ast.first(target));
+            push_unique(&mut alias_parents, redecls.canon(d), redecls.canon(target));
         }
     }
 
@@ -200,7 +206,7 @@ pub(super) fn collect(
             reached_by_udir.entry(udir).or_default().record(unit_opt);
         }
         // Walk the qualifier link chain to see if this reference passed through any NamespaceAlias.
-        collect_qual_aliases(ast, r.id, &mut |q_alias| {
+        collect_qual_aliases(ast, &redecls, r.id, &mut |q_alias| {
             credit_alias_chain(q_alias, &alias_parents, &mut |a| {
                 reached_by_alias.entry(a).or_default().record(unit_opt);
             });
@@ -217,7 +223,7 @@ pub(super) fn collect(
         if let Some(udir) = inst.udir {
             reached_by_udir.entry(udir).or_default().record(unit_opt);
         }
-        collect_qual_aliases(ast, inst.entry, &mut |q_alias| {
+        collect_qual_aliases(ast, &redecls, inst.entry, &mut |q_alias| {
             credit_alias_chain(q_alias, &alias_parents, &mut |a| {
                 reached_by_alias.entry(a).or_default().record(unit_opt);
             });
@@ -245,11 +251,11 @@ pub(super) fn collect(
             if let Some(ent) = e.entity
                 && ast.decls.get(ent).kind() == DeclKind::NamespaceAlias
             {
-                credit_alias_chain(ast.first(ent), &alias_parents, &mut |a| {
+                credit_alias_chain(redecls.canon(ent), &alias_parents, &mut |a| {
                     reached_by_alias.entry(a).or_default().merge_from(udir_reach);
                 });
             }
-            collect_qual_aliases(ast, ref_id, &mut |q_alias| {
+            collect_qual_aliases(ast, &redecls, ref_id, &mut |q_alias| {
                 credit_alias_chain(q_alias, &alias_parents, &mut |a| {
                     reached_by_alias.entry(a).or_default().merge_from(udir_reach);
                 });
@@ -437,17 +443,28 @@ pub(super) fn collect(
         let target = if target.is_empty() { rule.from.clone() } else { target };
 
         let (lo, hi) = alias_span_offsets(ast, sm, d, name.len() as u64);
-        let first_d = ast.first(d);
-        let (reached, reached_unkeyed) = match reached_by_alias.get(&first_d) {
+        // WB2: every re-declaration of the alias carries the alias's reach.
+        let (reached, reached_unkeyed) = match reached_by_alias.get(&redecls.canon(d)) {
             Some(acc) => (acc.keys.iter().copied().collect(), acc.unkeyed),
             None => (Vec::new(), false),
         };
+
+        // WB2: the alias's identity with `name` (a fold joins re-declarations by it).
+        let context = alias_scope(ast, d).and_then(|sc| match ast.decls.get(sc).kind() {
+            DeclKind::TranslationUnit => Some(Vec::new()),
+            DeclKind::Namespace => Some(
+                ns_cache
+                    .canonical_path(ast, sc)
+                    .unwrap_or_else(|| ns_cache.path_with_anon(ast, sc)),
+            ),
+            _ => None,
+        });
 
         aliases_by_file
             .entry(file)
             .or_default()
             .entry((lo, hi, name.clone()))
-            .or_insert(AliasEntry { name, lo, hi, target, reached, reached_unkeyed });
+            .or_insert(AliasEntry { name, lo, hi, target, reached, reached_unkeyed, context });
     }
 
     let directives = dirs_by_file
@@ -503,9 +520,14 @@ fn record_earliest_loc(
         .or_insert(loc);
 }
 
-/// Walks the qualifier chain of `start_id` and invokes `on_alias(ast.first(alias))`
+/// Walks the qualifier chain of `start_id` and invokes `on_alias(redecls.canon(alias))`
 /// for every `NamespaceAlias` component on it.
-fn collect_qual_aliases(ast: &Ast, start_id: WrittenRefId, on_alias: &mut impl FnMut(DeclId)) {
+fn collect_qual_aliases(
+    ast: &Ast,
+    redecls: &AliasRedecls,
+    start_id: WrittenRefId,
+    on_alias: &mut impl FnMut(DeclId),
+) {
     let wr_table = &ast.written_refs;
     let mut cur_id = start_id;
     for _ in 0..64 {
@@ -515,7 +537,7 @@ fn collect_qual_aliases(ast: &Ast, start_id: WrittenRefId, on_alias: &mut impl F
                 if let Some(qent) = wr_table.get(qid).entity
                     && ast.decls.get(qent).kind() == DeclKind::NamespaceAlias
                 {
-                    on_alias(ast.first(qent));
+                    on_alias(redecls.canon(qent));
                 }
                 cur_id = qid;
             }

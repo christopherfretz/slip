@@ -3155,3 +3155,122 @@ fn fold_fr3_wa2_mfb_sfa_multi_observer_shapes() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// WP-192 fix round 2: WK2 alias ties (`spec/migrate.md` §2.2).
+
+const KEYLESS_RF: &str =
+    "template <class T> requires ([] { return true; }()) int rf(T) { return 3; }\n";
+
+/// The unit keys of the namespace aliases written in `rel` (every member, in any observer,
+/// whose span holds a `namespace NAME =` of `src`).
+fn alias_member_keys(fx: &Fixture, rel: &str, src: &str) -> Vec<Digest> {
+    let path = fx.path(rel);
+    let mut keys = Vec::new();
+    for (i, _) in src.match_indices("namespace ") {
+        if !src[i + 10..]
+            .split_once('=')
+            .is_some_and(|(a, _)| a.trim().chars().all(char::is_alphanumeric))
+        {
+            continue;
+        }
+        for obs in &fx.extracted {
+            for (blob, _) in obs.blobs.values() {
+                if blob.file != path {
+                    continue;
+                }
+                let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+                for op in MembersFact::from_bytes(pl).unwrap().openings {
+                    for m in &op.members {
+                        if m.lo <= i as u64 && (i as u64) < m.hi && !keys.contains(&m.key) {
+                            keys.push(m.key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    keys
+}
+
+/// The converged fold: each round pins the keys of the previous round's refusals (an
+/// `unkeyed_unit` refusal pins the keyless unit's root block), until a round refuses
+/// nothing (as `relocate_render`'s `converge`).
+fn fold_converged(fx: &Fixture) -> FoldOutput {
+    let mut pins: Vec<Digest> = Vec::new();
+    for _ in 0..4 {
+        let mut opts = FoldOptions::new(rule());
+        opts.pins.clone_from(&pins);
+        let out = fx.fold_with(&mut opts).expect("fold succeeds");
+        let mut fresh: Vec<Digest> = out
+            .file_parts
+            .values()
+            .flat_map(|p| &p.blocks)
+            .flat_map(|b| &b.refusals)
+            .flat_map(|r| r.pins.iter().copied())
+            .filter(|k| !pins.contains(k))
+            .collect();
+        if out.file_parts.values().flat_map(|p| &p.blocks).all(|b| b.refusals.is_empty()) {
+            return out;
+        }
+        assert!(!fresh.is_empty(), "refusals that pin nothing new");
+        fresh.sort();
+        fresh.dedup();
+        pins.extend(fresh);
+    }
+    panic!("no convergence in 4 rounds");
+}
+
+/// SF-B1 (kills R-WA4c): a use of the keyless `rf` qualified by `L2::`, where
+/// `namespace L2 = L;` and `L` is written in another header beside a mover `P`. WK2 follows
+/// the alias-of-alias chain: `L` stays with `rf` as `L2` does (moving it would leave
+/// `L2 = L` naming nothing), while `P` moves and `a.h`'s block is mixed.
+#[test]
+fn fold_wk2_alias_of_alias_chain_ties_every_alias() {
+    let x = format!("#pragma once\nnamespace legacy {{\nnamespace in {{\n{KEYLESS_RF}}}\n}}\n");
+    let a = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = in;\nstruct P { int v = 1; };\n}\n";
+    let c = "#include \"a.h\"\nnamespace legacy {\nnamespace L2 = L;\nint caller() { return L2::rf(0); }\n}\n\
+             int user() { return legacy::P{}.v; }\n";
+    let fx = Fixture::build(
+        "fr2_wk2_chain",
+        &[("x.h", &x), ("a.h", a), ("c.cpp", c)],
+        &[("c.cpp", &[])],
+    );
+    let out = fold_converged(&fx);
+    let l = alias_member_keys(&fx, "a.h", a);
+    let l2 = alias_member_keys(&fx, "c.cpp", c);
+    assert_eq!((l.len(), l2.len()), (1, 1), "one member each for L and L2");
+    assert!(out.stay_set.contains(&l2[0]), "L2 (the qualifier) stays with rf");
+    assert!(out.stay_set.contains(&l[0]), "L (L2's target) stays with rf (SF-B1, WA4)");
+    assert!(!out.stay_set.contains(&fx.key_named("legacy::P")), "P moves");
+    let part = out.file_parts.get(&fx.path("a.h")).expect("a.h part");
+    assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed);
+}
+
+/// WB2 (fix round 2): `namespace L = in;` written in two headers is one alias, and a use
+/// resolves to the later declaration only (Kiln chains no alias re-declarations). WK2 ties
+/// every re-declaration to the keyless `rf`: both stay, beside their movers `P` and `Q`.
+#[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, b and c")]
+fn fold_wk2_ties_every_alias_redeclaration() {
+    let x = format!("#pragma once\nnamespace legacy {{\nnamespace in {{\n{KEYLESS_RF}}}\n}}\n");
+    let a = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = in;\nstruct P { int v = 1; };\n}\n";
+    let b = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = in;\nstruct Q { int v = 2; };\n}\n";
+    let c = "#include \"a.h\"\n#include \"b.h\"\nnamespace legacy {\nint caller() { return L::rf(0); }\n}\n\
+             int user() { return legacy::P{}.v + legacy::Q{}.v; }\n";
+    let fx = Fixture::build(
+        "fr2_wk2_redecl",
+        &[("x.h", &x), ("a.h", a), ("b.h", b), ("c.cpp", c)],
+        &[("c.cpp", &[])],
+    );
+    let out = fold_converged(&fx);
+    for (rel, src) in [("a.h", a), ("b.h", b)] {
+        let l = alias_member_keys(&fx, rel, src);
+        assert_eq!(l.len(), 1, "{rel}: one alias member");
+        assert!(out.stay_set.contains(&l[0]), "{rel}'s L stays with rf (WB2)");
+        let part = out.file_parts.get(&fx.path(rel)).expect("part");
+        assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed, "{rel}");
+    }
+    assert!(!out.stay_set.contains(&fx.key_named("legacy::P")), "P moves");
+    assert!(!out.stay_set.contains(&fx.key_named("legacy::Q")), "Q moves");
+}

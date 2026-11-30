@@ -677,52 +677,62 @@ fn collect_adl_specs(
             continue;
         };
 
+        let kset = kset_opt.map(|k| AssocSet {
+            namespaces: k.namespaces().to_vec(),
+            classes: k.classes().to_vec(),
+            enums: k.enums().to_vec(),
+        });
         let (assoc_unknown, assoc_entities, assoc_namespaces) = if is_op_role {
+            // WB1 (fix round 2): this specialisation's own operator expression, matched on
+            // `op.spec == Some(inst.spec)` (a row keyed by the operator's range and callee
+            // alone collapsed two instantiations of one template into one row), and
+            // cross-checked against Kiln's set for this row. One token can be several
+            // expressions of one specialisation (a pack expansion: one Kiln row each), so
+            // the row takes the matched expression whose set is Kiln's; none agreeing is
+            // never a silent pick.
             let ops = walked_ops_lazy.get_or_insert_with(|| operator_exprs(unit));
-            let matched = ops.iter().find(|op| {
-                op.spec.is_some()
+            let mut agreed: Option<&AssocSet> = None;
+            let mut any_matched = false;
+            let mut any_unknown = false;
+            for op in ops.iter().filter(|op| {
+                op.spec == Some(inst.spec)
                     && op.op_range.lo == e.range.lo
                     && matches!(op.callee, OperatorCallee::Function { decl, .. } if decl == raw_callee)
-            });
-            match matched {
-                Some(op) => match &op.assoc {
+            }) {
+                any_matched = true;
+                match &op.assoc {
                     AssocSetResult::Known(set) => {
-                        let (ents, nss, _) = encode_assoc_set(
-                            ast, sm, set, rule, keys, params, ns_cache, file_cache,
-                        );
-                        (false, ents, nss)
+                        if kset.as_ref().is_none_or(|k| k.same_elements(set)) {
+                            agreed = Some(set);
+                            break;
+                        }
                     }
-                    AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new()),
-                },
-                None => match kset_opt {
-                    Some(kset) => {
-                        let set = AssocSet {
-                            namespaces: kset.namespaces().to_vec(),
-                            classes: kset.classes().to_vec(),
-                            enums: kset.enums().to_vec(),
-                        };
-                        let (ents, nss, _) = encode_assoc_set(
-                            ast, sm, &set, rule, keys, params, ns_cache, file_cache,
-                        );
-                        (false, ents, nss)
-                    }
-                    None => (true, Vec::new(), Vec::new()),
-                },
+                    AssocSetResult::Unknown(_) => any_unknown = true,
+                }
             }
-        } else {
-            match kset_opt {
-                Some(kset) => {
-                    let set = AssocSet {
-                        namespaces: kset.namespaces().to_vec(),
-                        classes: kset.classes().to_vec(),
-                        enums: kset.enums().to_vec(),
-                    };
+            match agreed {
+                Some(set) => {
                     let (ents, nss, _) =
-                        encode_assoc_set(ast, sm, &set, rule, keys, params, ns_cache, file_cache);
+                        encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
                     (false, ents, nss)
                 }
-                None => (false, Vec::new(), Vec::new()),
+                // `operator_exprs` already failed this expression closed.
+                None if any_unknown => (true, Vec::new(), Vec::new()),
+                None if any_matched => {
+                    debug_assert!(
+                        false,
+                        "WB1: no operator expression matched for specialisation {:?} at {:?} \
+                         has Kiln's associated set",
+                        inst.spec, e.range.lo
+                    );
+                    (true, Vec::new(), Vec::new())
+                }
+                None => {
+                    spec_row_assoc(ast, sm, kset.as_ref(), rule, keys, params, ns_cache, file_cache)
+                }
             }
+        } else {
+            spec_row_assoc(ast, sm, kset.as_ref(), rule, keys, params, ns_cache, file_cache)
         };
 
         let mut callee_name = slip_digest::display_name(ast, callee_ent);
@@ -750,6 +760,45 @@ fn collect_adl_specs(
             assoc_entities,
             assoc_namespaces,
         });
+    }
+}
+
+/// A per-specialisation row's associated set from Kiln's set: `assoc_unknown` when Kiln
+/// recorded none (N-B2: a named ADL call or an operator with no set fails closed, never
+/// `(false, [], [])`).
+#[allow(clippy::too_many_arguments, reason = "shared per-TU extraction caches")]
+fn spec_row_assoc(
+    ast: &Ast,
+    sm: &SourceManager,
+    kset: Option<&AssocSet>,
+    rule: &MigrateRule,
+    keys: &mut Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> AssocFields {
+    assoc_fields_or_unknown(kset, |set| {
+        let (ents, nss, _) =
+            encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
+        (ents, nss)
+    })
+}
+
+/// `(assoc_unknown, assoc_entities, assoc_namespaces)` of an `adl_uses` row.
+type AssocFields = (bool, Vec<Digest>, Vec<Vec<Vec<u8>>>);
+
+/// The row's fields from a set when there is one, else `assoc_unknown` with empty lists
+/// (N-B2).
+fn assoc_fields_or_unknown<S>(
+    set: Option<S>,
+    encode: impl FnOnce(S) -> (Vec<Digest>, Vec<Vec<Vec<u8>>>),
+) -> AssocFields {
+    match set {
+        Some(set) => {
+            let (ents, nss) = encode(set);
+            (false, ents, nss)
+        }
+        None => (true, Vec::new(), Vec::new()),
     }
 }
 
@@ -1279,4 +1328,23 @@ fn merge_sorted_paths(dst: &mut Vec<Vec<Vec<u8>>>, src: &[Vec<Vec<u8>>]) {
     let mut set: BTreeSet<Vec<Vec<u8>>> = dst.iter().cloned().collect();
     set.extend(src.iter().cloned());
     *dst = set.into_iter().collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::assoc_fields_or_unknown;
+
+    /// N-B2 (WP-192 fix round 2): a per-specialisation row (named ADL or operator) with no
+    /// Kiln associated set writes `assoc_unknown`, never `(false, [], [])` (which fails
+    /// open: an S4 reader would see an empty, known set). A valid translation unit gives
+    /// every such row a set (`kiln/spec/ast.md` §18.7.4: none only when overload
+    /// resolution failed), so the decision is tested here, not through a TU.
+    #[test]
+    fn spec_row_without_kiln_set_is_assoc_unknown() {
+        let none: Option<()> = None;
+        let got = assoc_fields_or_unknown(none, |()| panic!("no set to encode"));
+        assert_eq!(got, (true, Vec::new(), Vec::new()));
+        let some = assoc_fields_or_unknown(Some(()), |()| (Vec::new(), vec![vec![b"x".to_vec()]]));
+        assert_eq!(some, (false, Vec::new(), vec![vec![b"x".to_vec()]]));
+    }
 }

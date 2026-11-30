@@ -957,6 +957,248 @@ int use_k6() {
     );
 }
 
+/// One kind-17 operator row, reduced to what WB1 compares: `(assoc_unknown, assoc_entities,
+/// assoc_namespaces joined with `::`)`.
+type OpRow = (bool, BTreeSet<Digest>, Vec<String>);
+
+/// Every `op_spelling` operator row of `rel_file` in observer `obs_idx`.
+fn op_rows(
+    fx: &SurveyFixture,
+    obs_idx: usize,
+    rel_file: &str,
+    op_spelling: &str,
+) -> BTreeSet<OpRow> {
+    fx.adl_uses(obs_idx, rel_file)
+        .uses
+        .iter()
+        .filter(|u| u.is_operator && u.op_spelling == op_spelling)
+        .map(|u| {
+            let nss = u
+                .assoc_namespaces
+                .iter()
+                .map(|p| {
+                    p.iter()
+                        .map(|c| String::from_utf8_lossy(c).into_owned())
+                        .collect::<Vec<_>>()
+                        .join("::")
+                })
+                .collect();
+            (u.assoc_unknown, u.assoc_entities.iter().copied().collect(), nss)
+        })
+        .collect()
+}
+
+/// A known operator row whose set is `ents` and the namespace `legacy`.
+fn legacy_row(ents: &[Digest]) -> OpRow {
+    (false, ents.iter().copied().collect(), vec!["legacy".to_owned()])
+}
+
+/// Two `W`-like types that both reach `legacy::operator==(other::Base, other::Base)` only
+/// through a conversion: the associated set of `a == b` is the operand's class and `legacy`.
+const WB1_CONV_TYPES: &str = r"namespace other { struct Base {}; }
+namespace legacy {
+  struct W2 { operator other::Base() const { return {}; } };
+  struct W { operator other::Base() const { return {}; } };
+  bool operator==(other::Base, other::Base) { return true; }
+}
+";
+
+/// WB1 (fix round 2, class WA1: two instantiations collapsed into one kind-17 row). Each
+/// instantiation's operator row carries that instantiation's associated set (clang's answer,
+/// from `-ast-dump`: each instantiation's `CXXOperatorCallExpr` selects
+/// `legacy::operator==` with operands of that instantiation's type, so the set is
+/// `{T, legacy}` per `T`). Before the fix, every specialisation row took the first walked
+/// operator expression at the token, so `eq<W2>` and `eq<W>` wrote one row with the first
+/// one's set, in whichever order they were instantiated.
+#[test]
+#[allow(clippy::too_many_lines, reason = "the reviewer's three probes and six variants")]
+fn survey_kind_17_one_row_per_instantiation() {
+    // Reviewer's w8, in both orders: {W2, legacy} and {W, legacy}.
+    for (tag, call) in [("w8", "eq(p, q) + eq(x, y)"), ("w8r", "eq(x, y) + eq(p, q)")] {
+        let src = format!(
+            "{WB1_CONV_TYPES}template<class T> bool eq(const T& a, const T& b) {{ return a == b; }}\n\
+             int use() {{ legacy::W2 p, q; legacy::W x, y; return {call}; }}\n"
+        );
+        let files: &[(&str, &str)] = &[("w8.cpp", &src)];
+        let fx =
+            SurveyFixture::build(&format!("wp192-fr2-{tag}"), files, &[("w8.cpp", &[])], false);
+        let w = key_of_entity(&fx, 0, "w8.cpp", "legacy::W");
+        let w2 = key_of_entity(&fx, 0, "w8.cpp", "legacy::W2");
+        assert_eq!(
+            op_rows(&fx, 0, "w8.cpp", "operator=="),
+            BTreeSet::from([legacy_row(&[w]), legacy_row(&[w2])]),
+            "{tag}: one row per instantiation (WB1)"
+        );
+    }
+
+    // Reviewer's w5 and w5r: D1 : legacy::LB and other::D2 : legacy::LB. eq<D1> has
+    // {D1, LB} and {legacy}; eq<D2> has {D2, LB} and {legacy, other}.
+    for (tag, call) in [("w5", "eq(x, y) + eq(p, q)"), ("w5r", "eq(p, q) + eq(x, y)")] {
+        let src = format!(
+            "namespace legacy {{ struct LB {{}}; bool operator==(const LB&, const LB&) {{ return true; }} struct D1 : LB {{}}; }}\n\
+             namespace other {{ struct D2 : legacy::LB {{}}; }}\n\
+             template<class T> bool eq(const T& a, const T& b) {{ return a == b; }}\n\
+             int use() {{ legacy::D1 x, y; other::D2 p, q; return {call}; }}\n"
+        );
+        let files: &[(&str, &str)] = &[("w5.cpp", &src)];
+        let fx =
+            SurveyFixture::build(&format!("wp192-fr2-{tag}"), files, &[("w5.cpp", &[])], false);
+        let d1 = key_of_entity(&fx, 0, "w5.cpp", "legacy::D1");
+        let lb = key_of_entity(&fx, 0, "w5.cpp", "legacy::LB");
+        let rows = op_rows(&fx, 0, "w5.cpp", "operator==");
+        assert_eq!(rows.len(), 2, "{tag}: one row per instantiation (WB1): {rows:?}");
+        assert!(rows.contains(&legacy_row(&[d1, lb])), "{tag}: eq<D1> row is {{D1, LB}}: {rows:?}");
+        let d2_row = rows
+            .iter()
+            .find(|(_, _, nss)| nss == &["legacy".to_owned(), "other".to_owned()])
+            .unwrap_or_else(|| panic!("{tag}: eq<D2> row has {{legacy, other}}: {rows:?}"));
+        assert!(
+            !d2_row.0 && d2_row.1.len() == 2 && d2_row.1.contains(&lb) && !d2_row.1.contains(&d1)
+        );
+    }
+
+    // Variant: three instantiations, and the same type twice (one row for it).
+    let v1 = r"namespace other { struct Base {}; }
+namespace legacy {
+  struct W1 { operator other::Base() const { return {}; } };
+  struct W2 { operator other::Base() const { return {}; } };
+  struct W3 { operator other::Base() const { return {}; } };
+  bool operator==(other::Base, other::Base) { return true; }
+}
+template<class T> bool eq(const T& a, const T& b) { return a == b; }
+int use() { legacy::W1 a; legacy::W2 b; legacy::W3 c; return eq(a, a) + eq(b, b) + eq(c, c) + eq(b, b); }
+";
+    let fx = SurveyFixture::build("wp192-fr2-v1", &[("v1.cpp", v1)], &[("v1.cpp", &[])], false);
+    let k = |n: &str| key_of_entity(&fx, 0, "v1.cpp", n);
+    assert_eq!(
+        op_rows(&fx, 0, "v1.cpp", "operator=="),
+        BTreeSet::from([
+            legacy_row(&[k("legacy::W1")]),
+            legacy_row(&[k("legacy::W2")]),
+            legacy_row(&[k("legacy::W3")]),
+        ]),
+        "three instantiations, three rows; eq<W2> twice is one (WB1)"
+    );
+
+    // Variant: an explicit specialisation (its own body) next to an implicit instantiation.
+    let v3 = format!(
+        "{WB1_CONV_TYPES}template<class T> bool eq(const T& a, const T& b) {{ return a == b; }}\n\
+         template<> bool eq<legacy::W>(const legacy::W& a, const legacy::W& b) {{ return a == b; }}\n\
+         int use() {{ legacy::W x; legacy::W2 p; return eq(x, x) + eq(p, p); }}\n"
+    );
+    let fx = SurveyFixture::build("wp192-fr2-v3", &[("v3.cpp", &v3)], &[("v3.cpp", &[])], false);
+    let k = |n: &str| key_of_entity(&fx, 0, "v3.cpp", n);
+    assert_eq!(
+        op_rows(&fx, 0, "v3.cpp", "operator=="),
+        BTreeSet::from([legacy_row(&[k("legacy::W")]), legacy_row(&[k("legacy::W2")])]),
+        "explicit specialisation (WB1)"
+    );
+
+    // Variant: a member-template operator() whose body uses the operator.
+    let v4 = format!(
+        "{WB1_CONV_TYPES}struct Cmp {{ template<class T> bool operator()(const T& a, const T& b) const {{ return a == b; }} }};\n\
+         int use() {{ legacy::W x; legacy::W2 p; return Cmp{{}}(x, x) + Cmp{{}}(p, p); }}\n"
+    );
+    let fx = SurveyFixture::build("wp192-fr2-v4", &[("v4.cpp", &v4)], &[("v4.cpp", &[])], false);
+    let k = |n: &str| key_of_entity(&fx, 0, "v4.cpp", n);
+    assert_eq!(
+        op_rows(&fx, 0, "v4.cpp", "operator=="),
+        BTreeSet::from([legacy_row(&[k("legacy::W")]), legacy_row(&[k("legacy::W2")])]),
+        "member-template operator (WB1)"
+    );
+
+    // Variant: the operator is reached through a conversion in one instantiation only
+    // (eq<C> converts C to B; eq<B> is exact): {B, legacy} and {C, legacy}.
+    let v5 = r"namespace legacy {
+  struct B {};
+  bool operator==(const B&, const B&) { return true; }
+  struct C { operator B() const { return {}; } };
+}
+template<class T> bool eq(const T& a, const T& b) { return a == b; }
+int use() { legacy::B b; legacy::C c; return eq(b, b) + eq(c, c); }
+";
+    let fx = SurveyFixture::build("wp192-fr2-v5", &[("v5.cpp", v5)], &[("v5.cpp", &[])], false);
+    let k = |n: &str| key_of_entity(&fx, 0, "v5.cpp", n);
+    assert_eq!(
+        op_rows(&fx, 0, "v5.cpp", "operator=="),
+        BTreeSet::from([legacy_row(&[k("legacy::B")]), legacy_row(&[k("legacy::C")])]),
+        "conversion in one instantiation only (WB1)"
+    );
+
+    // Variant: the template is in a header that two observers see, each instantiating it
+    // for a different type. Each observer's row for the header carries its own set.
+    let v6_h = format!(
+        "#pragma once\n{WB1_CONV_TYPES}template<class T> bool eq(const T& a, const T& b) {{ return a == b; }}\n"
+    );
+    let files: &[(&str, &str)] = &[
+        ("h.h", &v6_h),
+        ("a.cpp", "#include \"h.h\"\nint ua() { legacy::W x; return eq(x, x); }\n"),
+        ("b.cpp", "#include \"h.h\"\nint ub() { legacy::W2 p; return eq(p, p); }\n"),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-v6", files, &[("a.cpp", &[]), ("b.cpp", &[])], false);
+    let w = key_of_entity(&fx, 0, "h.h", "legacy::W");
+    let w2 = key_of_entity(&fx, 1, "h.h", "legacy::W2");
+    assert_eq!(op_rows(&fx, 0, "h.h", "operator=="), BTreeSet::from([legacy_row(&[w])]));
+    assert_eq!(op_rows(&fx, 1, "h.h", "operator=="), BTreeSet::from([legacy_row(&[w2])]));
+
+    // Fail-closed: one token that is two expressions of one specialisation (a fold
+    // expression over a pack of W and W2). Kiln has one row per expansion; the walk pairs
+    // one expression per (specialisation, token) and fails the second closed, so the rows
+    // are {W, legacy} and unknown, never {W, legacy} twice.
+    let fold = format!(
+        "{WB1_CONV_TYPES}template<class... T> bool alleq(const T&... a) {{ return ((a == a) && ...); }}\n\
+         int use() {{ legacy::W x; legacy::W2 p; return alleq(x, p); }}\n"
+    );
+    let fx = SurveyFixture::build("wp192-fr2-fold", &[("f.cpp", &fold)], &[("f.cpp", &[])], false);
+    let w = key_of_entity(&fx, 0, "f.cpp", "legacy::W");
+    assert_eq!(
+        op_rows(&fx, 0, "f.cpp", "operator=="),
+        BTreeSet::from([legacy_row(&[w]), (true, BTreeSet::new(), Vec::new())]),
+        "pack expansion: the second expression fails closed (WB1)"
+    );
+}
+
+/// WB1 class, kinds 21, 24 and 27: these rows are unions over the instantiations' rows, so
+/// two instantiations that resolve one dependent call to two different functions contribute
+/// both (clang: `f<int>` calls `pick(int)`, `f<long>` calls `pick(long)`).
+#[test]
+fn survey_kinds_21_24_27_union_over_instantiations() {
+    let files: &[(&str, &str)] = &[
+        (
+            "p.h",
+            "#pragma once\nnamespace legacy { namespace in { int pick(int); int pick(long); } }\n",
+        ),
+        (
+            "a.cpp",
+            r#"#include "p.h"
+#include "dep/ro.h"
+namespace GL = legacy::in;
+template<class T> int viaalias(T t) { return GL::pick(t); }
+namespace u { using namespace legacy::in; template<class T> int viadir(T t) { return pick(t); } }
+int use() { return viaalias(1) + viaalias(1L) + u::viadir(1) + u::viadir(1L) + ro(1) + ro(1L); }
+"#,
+        ),
+        (
+            "dep/ro.h",
+            "#pragma once\ntemplate<class T> int ro(T t) { return legacy::in::pick(t); }\n",
+        ),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-union", files, &[("a.cpp", &[])], false);
+    let pi = key_of_entity(&fx, 0, "p.h", "legacy::in::pick(int)");
+    let pl = key_of_entity(&fx, 0, "p.h", "legacy::in::pick(long)");
+
+    let aliases = fx.aliases(0, "a.cpp");
+    let gl = aliases.aliases.iter().find(|a| a.name == b"GL").expect("GL row");
+    assert_eq!(gl.reached, vec![pi.min(pl), pi.max(pl)], "kind 24: both instantiations: {gl:?}");
+
+    let dirs = fx.directives(0, "a.cpp");
+    assert_eq!(dirs.entries.len(), 1, "{dirs:?}");
+    assert_eq!(dirs.entries[0].reached, vec![pi.min(pl), pi.max(pl)], "kind 21: {dirs:?}");
+
+    let ro: BTreeSet<Digest> = fx.readonly_refs(0, "dep/ro.h").refs.iter().map(|r| r.key).collect();
+    assert_eq!(ro, BTreeSet::from([pi, pl]), "kind 27: one row per instantiation's key");
+}
+
 /// Kinds 18 (`names`) & 20 (`shadows`) row-level tests and variant probes (WA2 parity, kills O5):
 /// - Kind 18: written first identifiers (local excluded), `dest_decls` (namespace, inline ns,
 ///   function, greedy template, var), `dest_closures` (inline + using-directive + extern "C++");
@@ -1375,6 +1617,180 @@ namespace uns_k { using namespace SUB; int viak() { return rf(0); } }
     let clean = find(b"CLEAN");
     assert_eq!(clean.reached, vec![key_k]);
     assert!(!clean.reached_unkeyed);
+}
+
+/// A kind-24 row reduced to `(context, reached)`.
+type AliasRow = (Option<Vec<Vec<u8>>>, Vec<Digest>);
+
+/// Every kind-24 row of `rel_file` named `name`, as `(context, reached)`, in file order.
+fn alias_rows(fx: &SurveyFixture, obs_idx: usize, rel_file: &str, name: &[u8]) -> Vec<AliasRow> {
+    fx.aliases(obs_idx, rel_file)
+        .aliases
+        .iter()
+        .filter(|a| a.name == name)
+        .map(|a| (a.context.clone(), a.reached.clone()))
+        .collect()
+}
+
+/// WB2 (fix round 2, class WA4: `Ast::first` does not chain namespace-alias
+/// re-declarations). Kiln gives every alias declaration its own identity (`kiln/spec/ast.md`
+/// §4.2: an alias's `prev` is not a re-declaration link), and a use resolves to the latest
+/// declaration, so crediting reach by `first()` left every earlier re-declaration with
+/// `reached = []`. Reach is now credited to every re-declaration (same declaring scope and
+/// name: clang's rule for a valid re-declaration, [namespace.alias]/[basic.def]), and each
+/// row carries its `context` so a fold can join re-declarations across files.
+#[test]
+#[allow(clippy::too_many_lines, reason = "the reviewer's two probes and six variants")]
+fn survey_kind_24_redeclared_aliases_share_reach() {
+    let p_h = "#pragma once\nnamespace legacy { namespace in { struct P { int v = 1; }; int f(); int g(); int h(); } }\n";
+    let global = Some(Vec::<Vec<u8>>::new());
+
+    // Reviewer's a2: `namespace GL = legacy::in;` twice, used once: both rows reach P.
+    let files: &[(&str, &str)] = &[
+        ("p.h", p_h),
+        (
+            "a2.cpp",
+            "#include \"p.h\"\nnamespace GL = legacy::in;\nnamespace GL = legacy::in;\nint u() { return GL::P{}.v; }\n",
+        ),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-a2", files, &[("a2.cpp", &[])], false);
+    let p = key_of_entity(&fx, 0, "p.h", "legacy::in::P");
+    let g = key_of_entity(&fx, 0, "p.h", "legacy::in::g()");
+    let f = key_of_entity(&fx, 0, "p.h", "legacy::in::f()");
+    assert_eq!(
+        alias_rows(&fx, 0, "a2.cpp", b"GL"),
+        vec![(global.clone(), vec![p]), (global.clone(), vec![p])],
+        "a2: both re-declarations reach P (WB2)"
+    );
+
+    // Reviewer's a1: the same next to an alias of a read-only alias and a block-scope alias.
+    let files: &[(&str, &str)] = &[
+        ("p.h", p_h),
+        ("dep/al.h", "#pragma once\n#include \"p.h\"\nnamespace DL = legacy::in;\n"),
+        (
+            "a1.cpp",
+            r#"#include "p.h"
+#include "dep/al.h"
+namespace OL = DL;
+namespace GL = legacy::in;
+namespace GL = legacy::in;
+int u1() { return OL::f(); }
+int u2() { return GL::g(); }
+int u3() { namespace BL = legacy::in; return BL::P{}.v; }
+"#,
+        ),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-a1", files, &[("a1.cpp", &[])], false);
+    assert_eq!(
+        alias_rows(&fx, 0, "a1.cpp", b"GL"),
+        vec![(global.clone(), vec![g]), (global.clone(), vec![g])],
+        "a1: both re-declarations reach g (WB2)"
+    );
+    assert_eq!(alias_rows(&fx, 0, "a1.cpp", b"OL"), vec![(global.clone(), vec![f])]);
+    assert_eq!(
+        alias_rows(&fx, 0, "a1.cpp", b"BL"),
+        vec![(None, vec![p])],
+        "block scope: no context"
+    );
+
+    // Variant: re-declarations in two headers, used in the main file (the use resolves to
+    // h2's); and a re-declaration only one observer sees (b.cpp includes h1.h alone).
+    let files: &[(&str, &str)] = &[
+        ("p.h", p_h),
+        ("h1.h", "#pragma once\n#include \"p.h\"\nnamespace GL = legacy::in;\n"),
+        ("h2.h", "#pragma once\n#include \"p.h\"\nnamespace GL = legacy::in;\n"),
+        ("a.cpp", "#include \"h1.h\"\n#include \"h2.h\"\nint u() { return GL::P{}.v; }\n"),
+        ("b.cpp", "#include \"h1.h\"\nint w() { return GL::h(); }\n"),
+    ];
+    let fx = SurveyFixture::build(
+        "wp192-fr2-two-headers",
+        files,
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        false,
+    );
+    let h = key_of_entity(&fx, 0, "p.h", "legacy::in::h()");
+    assert_eq!(alias_rows(&fx, 0, "h1.h", b"GL"), vec![(global.clone(), vec![p])], "h1 (WB2)");
+    assert_eq!(alias_rows(&fx, 0, "h2.h", b"GL"), vec![(global.clone(), vec![p])], "h2 (WB2)");
+    assert_eq!(alias_rows(&fx, 1, "h1.h", b"GL"), vec![(global.clone(), vec![h])], "b.cpp's h1");
+
+    // Variant: an alias of the same name in a nested namespace is a different alias: no
+    // shared reach, and a different context.
+    let files: &[(&str, &str)] = &[
+        ("p.h", p_h),
+        (
+            "n.cpp",
+            "#include \"p.h\"\nnamespace GL = legacy::in;\nnamespace N { namespace GL = legacy::in; int u() { return GL::P{}.v; } }\nint w() { return GL::g(); }\n",
+        ),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-nested", files, &[("n.cpp", &[])], false);
+    assert_eq!(
+        alias_rows(&fx, 0, "n.cpp", b"GL"),
+        vec![(global.clone(), vec![g]), (Some(vec![b"N".to_vec()]), vec![p])],
+        "nested namespace: a different alias (WB2)"
+    );
+
+    // Variant: a re-declaration after the use, and one inside `extern "C++"` (the same
+    // declaring scope).
+    let files: &[(&str, &str)] = &[
+        ("p.h", p_h),
+        (
+            "late.cpp",
+            "#include \"p.h\"\nextern \"C++\" { namespace GL = legacy::in; }\nint u() { return GL::P{}.v; }\nnamespace GL = legacy::in;\n",
+        ),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-late", files, &[("late.cpp", &[])], false);
+    assert_eq!(
+        alias_rows(&fx, 0, "late.cpp", b"GL"),
+        vec![(global.clone(), vec![p]), (global.clone(), vec![p])],
+        "re-declaration after the use, and in extern \"C++\" (WB2)"
+    );
+
+    // Variant: block scope. Kiln records no block, so re-declarations group by function:
+    // both of f's reach g; h's two sibling-block aliases are over-credited (never under).
+    let files: &[(&str, &str)] = &[
+        ("p.h", p_h),
+        (
+            "blk.cpp",
+            "#include \"p.h\"\nint f() { namespace B = legacy::in; namespace B = legacy::in; return B::g(); }\nint k() { { namespace B = legacy::in; } { namespace B = legacy::in; return B::h(); } }\n",
+        ),
+    ];
+    let fx = SurveyFixture::build("wp192-fr2-blk", files, &[("blk.cpp", &[])], false);
+    assert_eq!(
+        alias_rows(&fx, 0, "blk.cpp", b"B"),
+        vec![(None, vec![g]), (None, vec![g]), (None, vec![h]), (None, vec![h])],
+        "block scope (WB2)"
+    );
+}
+
+/// SF-B2 (fix round 2): a module partition's `export { using namespace …; }` is at the scope
+/// enclosing the export block (`Export` is transparent in `classify_directive_scope`), so the
+/// global one is `Namespace([])` and the one in `namespace E` is `Namespace([E])`.
+#[test]
+fn survey_kind_21_directive_in_export_block_of_module_partition() {
+    let files: &[(&str, &str)] = &[(
+        "part.cppm",
+        r"export module m:part;
+namespace legacy { namespace in { export int a(); int b(); } }
+export { namespace E { using namespace legacy::in; int u() { return b(); } } }
+export { using namespace legacy::in; }
+int after() { return b(); }
+",
+    )];
+    let fx = SurveyFixture::build(
+        "wp192-fr2-part",
+        files,
+        &[("part.cppm", &["-x", "c++-module"])],
+        false,
+    );
+    let b = key_of_entity(&fx, 0, "part.cppm", "legacy::in::b()");
+    let dirs = fx.directives(0, "part.cppm");
+    let scopes: Vec<&DirectiveScope> = dirs.entries.iter().map(|d| &d.scope).collect();
+    assert_eq!(
+        scopes,
+        vec![&DirectiveScope::Namespace(vec![b"E".to_vec()]), &DirectiveScope::Namespace(vec![])],
+        "export blocks are transparent (SF-B2): {dirs:#?}"
+    );
+    assert!(dirs.entries.iter().all(|d| d.reached == vec![b]), "{dirs:#?}");
 }
 
 /// Kind 25 (`uncovered`) row-level tests and variant probes (WA5 + SF3 + kills O4):

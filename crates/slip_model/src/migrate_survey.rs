@@ -1623,6 +1623,12 @@ pub struct AliasEntry {
     /// a using-directive written through it) has no unit key (WP-192 WA3/WA4, WP-175 WL1,
     /// `spec/migrate.md` §4.4; counts as a reached stayer in U3).
     pub reached_unkeyed: bool,
+    /// The scope declaring the alias (WP-192 fix round 2, WB2): its namespace path (empty
+    /// for the global namespace; a transparent linkage or `export` block is its enclosing
+    /// scope), or `None` at block scope. With `name` it is the alias's identity: every
+    /// re-declaration of the alias carries the same `(context, name)`, so a fold joins
+    /// them across files and observers.
+    pub context: Option<Vec<Vec<u8>>>,
 }
 
 /// Fact kind 24 (`FACT_KIND_ALIASES`).
@@ -1650,6 +1656,9 @@ impl AliasesFact {
             if !is_strictly_ascending(&a.reached) {
                 return Err("AliasEntry reached keys are not strictly ascending");
             }
+            if a.context.as_ref().is_some_and(|c| !valid_ns_path(c, true)) {
+                return Err("AliasEntry has an invalid context namespace path");
+            }
             if i > 0
                 && (self.aliases[i - 1].lo, self.aliases[i - 1].hi, &self.aliases[i - 1].name)
                     >= (a.lo, a.hi, &a.name)
@@ -1669,6 +1678,15 @@ impl AliasesFact {
             encode_ns_path(&mut enc, &a.target);
             encode_digests(&mut enc, &a.reached);
             encode_bool(&mut enc, a.reached_unkeyed);
+            match &a.context {
+                None => {
+                    enc.u8(0);
+                }
+                Some(c) => {
+                    enc.u8(1);
+                    encode_ns_path(&mut enc, c);
+                }
+            }
         }
         enc.into_bytes()
     }
@@ -1699,6 +1717,12 @@ impl AliasesFact {
                 "AliasEntry reached keys are not strictly ascending",
             )?;
             let reached_unkeyed = decode_bool(&mut d)?;
+            let ctx_at = d.offset();
+            let context = match d.u8()? {
+                0 => None,
+                1 => Some(decode_ns_path(&mut d, true)?),
+                _ => return Err(malformed(ctx_at, "optional tag is not 0 or 1")),
+            };
             if i > 0
                 && (aliases[i - 1].lo, aliases[i - 1].hi, &aliases[i - 1].name) >= (lo, hi, &name)
             {
@@ -1707,7 +1731,7 @@ impl AliasesFact {
                     "AliasesFact aliases are not strictly ascending by (lo, hi, name)",
                 ));
             }
-            aliases.push(AliasEntry { name, lo, hi, target, reached, reached_unkeyed });
+            aliases.push(AliasEntry { name, lo, hi, target, reached, reached_unkeyed, context });
         }
         d.finish()?;
         Ok(AliasesFact { aliases })

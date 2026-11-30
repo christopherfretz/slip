@@ -255,6 +255,7 @@ fn sample_aliases() -> AliasesFact {
             target: ns(&[b"legacy", b"sub"]),
             reached: vec![d(1), d(4)],
             reached_unkeyed: true,
+            context: Some(ns(&[b"legacy"])),
         }],
     }
 }
@@ -1121,6 +1122,38 @@ fn reader_guards_kind_24_aliases() {
     let mut enc = Encoder::new();
     enc.count(1).bytes(b"leg").uv(1).uv(5).count(1).bytes(b"legacy").count(0);
     assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Truncated);
+
+    // Truncated pre-FR2 encoding (missing context, WB2 reader guard).
+    let mut enc = Encoder::new();
+    enc.count(1).bytes(b"leg").uv(1).uv(5).count(1).bytes(b"legacy").count(0).u8(0);
+    assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Truncated);
+
+    // Invalid context tag.
+    let mut enc = Encoder::new();
+    enc.count(1).bytes(b"leg").uv(1).uv(5).count(1).bytes(b"legacy").count(0).u8(0).u8(2);
+    assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Context path with an empty component.
+    let mut enc = Encoder::new();
+    enc.count(1).bytes(b"leg").uv(1).uv(5).count(1).bytes(b"legacy").count(0).u8(0).u8(1);
+    enc.count(1).bytes(b"");
+    assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Global (empty context path) and block scope (no context) both decode.
+    for context in [Some(Vec::new()), None] {
+        let f = AliasesFact {
+            aliases: vec![AliasEntry {
+                name: b"leg".to_vec(),
+                lo: 1,
+                hi: 5,
+                target: ns(&[b"legacy"]),
+                reached: vec![],
+                reached_unkeyed: false,
+                context: context.clone(),
+            }],
+        };
+        assert_eq!(AliasesFact::from_bytes(&f.to_bytes()).unwrap(), f);
+    }
 
     let mut trailing = sample_aliases().to_bytes();
     trailing.push(0);
