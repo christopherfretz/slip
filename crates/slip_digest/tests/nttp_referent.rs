@@ -89,12 +89,7 @@ fn assert_unique_declared(rows: &[UnitRow], expected: &[&str]) {
     }
 }
 
-/// Every referent shape coexisting in a single translation unit must yield
-/// distinct keys AND distinct printed names in both `Output::names` and
-/// `display_name` (`spec/verify.md` §6.1, WP-212).
-#[test]
-fn in_tu_uniqueness_across_all_nttp_referent_shapes() {
-    let src = r#"
+const IN_TU_UNIQUENESS_SRC: &str = r"
 template <class U> void f(U) {}
 template <class U> int f(U) { return 0; }
 template <class U> void f(U*) {}
@@ -184,8 +179,14 @@ template int ei_pack<f<int>, g>();
 template int ei_pack<f, g>();
 template struct Cls<f<int>>;
 template struct Cls<f>;
-"#;
-    let (rows, disp) = digest_src(src, &[]);
+";
+
+/// Every referent shape coexisting in a single translation unit must yield
+/// distinct keys AND distinct printed names in both `Output::names` and
+/// `display_name` (`spec/verify.md` §6.1, WP-212).
+#[test]
+fn in_tu_uniqueness_across_all_nttp_referent_shapes() {
+    let (rows, disp) = digest_src(IN_TU_UNIQUENESS_SRC, &[]);
     let expected = [
         "ei_fp<&(void f<int>(int))>()",
         "ei_fp<&f(int)>()",
@@ -241,7 +242,7 @@ template struct Cls<f>;
 /// preserve their full walk-qualified names (`spec/verify.md` §6.1).
 #[test]
 fn inline_namespace_unnamed_class_and_enumerator_in_nttp() {
-    let src = r#"
+    let src = r"
 namespace legacy {
     inline namespace v2 {
         void fn(int) {}
@@ -260,7 +261,7 @@ template int ei_mp<&decltype(legacy::u1)::m>();
 template int ei_mp<&decltype(legacy::u2)::m>();
 template int ei_e<legacy::v2::X>();
 template int ei_f<legacy::v2::F::Y>();
-"#;
+";
     let (rows, _disp) = digest_src(src, &[]);
     assert_unique_declared(
         &rows,
@@ -279,7 +280,7 @@ template int ei_f<legacy::v2::F::Y>();
 /// while `<order>::<operands>` records the written-reference difference.
 #[test]
 fn constexpr_pointer_alias_shares_spec_key_digest_and_name() {
-    let src = r#"
+    let src = r"
 void f(int) {}
 constexpr void (*fp)(int) = &f;
 template <void (*p)(int)> int ei() { return 0; }
@@ -288,7 +289,7 @@ template int ei<fp>();
 #else
 template int ei<&f>();
 #endif
-"#;
+";
     let (a, _) = digest_src(src, &[]);
     let (b, _) = digest_src(src, &["B=1"]);
     let find = |rows: &[UnitRow], name: &str| -> (Digest, Digest) {
@@ -308,7 +309,7 @@ template int ei<&f>();
 /// NTTP function referents are preserved in printed names.
 #[test]
 fn explicit_object_and_trailing_requires_in_nttp() {
-    let src = r#"
+    let src = r"
 struct C {
     void f(this C&) {}
     void f(this const C&) {}
@@ -323,7 +324,7 @@ template int ei<static_cast<void (*)(C&)>(&C::f)>();
 template int ei<static_cast<void (*)(const C&)>(&C::f)>();
 template int ei_r<&R<char>::g>();
 template int ei_r<&R<int>::g>();
-"#;
+";
     let (rows, disp) = digest_src_std(src, "c++23", &[]);
     let expected = [
         "ei<&C::f(this C &)>()",
@@ -371,46 +372,37 @@ fn assert_ei_pair_differs(label: &str, src: &str, removed_name: &str, added_name
     assert_ne!(removed_name, added_name, "{label}: printed names must differ");
 }
 
-/// Moved from `tests/differ/` (WP-212 ruling, Option 2; `reach_net = false`):
-/// Kiln resolves the explicit-instantiation NTTP `UnresolvedLookupExpr` directly
-/// into `SpecInfo::args` without writing a referent node or `written_refs` entry
-/// at the lookup's location, so `reach_gate_all_pairs` flags that expression as
-/// unaccounted until the Kiln gap is fixed. Each shape also has a clean
-/// class-template-specialisation `tests/differ/_/wp212-*` fixture.
-#[test]
-fn explicit_instantiation_overload_pairs_differ_with_reach_net_off() {
+const EI_OVERLOAD_PAIRS: [(&str, &str, &str, &str); 7] = [
     // 1. W1: function pointer f<int> in A vs non-template f(int) in B.
-    assert_ei_pair_differs(
+    (
         "wp212-w1",
-        r#"
+        r"
 template <class U> void f(U) {}
 #ifdef B
 void f(int) {}
 #endif
 template <void (*p)(int)> int ei() { return 0; }
 template int ei<f>();
-"#,
+",
         "ei<&(void f<int>(int))>()",
         "ei<&f(int)>()",
-    );
-
+    ),
     // 2. Function reference NTTP: f<int> in A vs non-template f(int) in B.
-    assert_ei_pair_differs(
+    (
         "wp212-fn-ref",
-        r#"
+        r"
 template <class U> void f(U) {}
 #ifdef B
 void f(int) {}
 #endif
 template <void (&p)(int)> int ei() { return 0; }
 template int ei<f>();
-"#,
+",
         "ei<(void f<int>(int))>()",
         "ei<f(int)>()",
-    );
-
+    ),
     // 3. extern "C" function vs function template specialisation as NTTP.
-    assert_ei_pair_differs(
+    (
         "wp212-extern-c-vs-tmpl",
         r#"
 template <class U> void f(U) {}
@@ -422,12 +414,11 @@ template int ei<f>();
 "#,
         "ei<&(void f<int>(int))>()",
         "ei<&f(int)>()",
-    );
-
+    ),
     // 4. Pointer to overloaded member function: C::m<int> in A vs C::m(int) in B.
-    assert_ei_pair_differs(
+    (
         "wp212-member-fn-ptr",
-        r#"
+        r"
 struct C {
     template <class U> void m(U) {}
 #ifdef B
@@ -436,15 +427,14 @@ struct C {
 };
 template <void (C::*p)(int)> int ei() { return 0; }
 template int ei<&C::m>();
-"#,
+",
         "ei<&(void C::m<int>(int))>()",
         "ei<&C::m(int)>()",
-    );
-
+    ),
     // 5. Pointer to member function cv-overload: C::m() vs C::m() const.
-    assert_ei_pair_differs(
+    (
         "wp212-member-fn-cv",
-        r#"
+        r"
 struct C {
     void m() {}
     void m() const {}
@@ -455,15 +445,14 @@ template int ei<static_cast<void (C::*)() const>(&C::m)>();
 #else
 template int ei<static_cast<void (C::*)()>(&C::m)>();
 #endif
-"#,
+",
         "ei<&C::m()>()",
         "ei<&C::m() const>()",
-    );
-
+    ),
     // 6. auto NTTP with return-type-overloaded function templates.
-    assert_ei_pair_differs(
+    (
         "wp212-auto-ret-overload",
-        r#"
+        r"
 template <class U> void f(U) {}
 template <class U> int f(U) { return 0; }
 template <auto p> int ei() { return 0; }
@@ -472,15 +461,14 @@ template int ei<static_cast<int (*)(int)>(&f<int>)>();
 #else
 template int ei<static_cast<void (*)(int)>(&f<int>)>();
 #endif
-"#,
+",
         "ei<&(void f<int>(int))>()",
         "ei<&(int f<int>(int))>()",
-    );
-
+    ),
     // 7. Class-type NTTP holding a member function pointer: C::m<int> vs C::m(int).
-    assert_ei_pair_differs(
+    (
         "wp212-class-nttp-memptr",
-        r#"
+        r"
 struct C {
     template <class U> void m(U) {}
 #ifdef B
@@ -490,8 +478,21 @@ struct C {
 struct Box { void (C::*mp)(int); };
 template <Box b> int ei() { return 0; }
 template int ei<Box{&C::m}>();
-"#,
+",
         "ei<Box{&(void C::m<int>(int))}>()",
         "ei<Box{&C::m(int)}>()",
-    );
+    ),
+];
+
+/// Moved from `tests/differ/` (WP-212 ruling, Option 2; `reach_net = false`):
+/// Kiln resolves the explicit-instantiation NTTP `UnresolvedLookupExpr` directly
+/// into `SpecInfo::args` without writing a referent node or `written_refs` entry
+/// at the lookup's location, so `reach_gate_all_pairs` flags that expression as
+/// unaccounted until the Kiln gap is fixed. Each shape also has a clean
+/// class-template-specialisation `tests/differ/_/wp212-*` fixture.
+#[test]
+fn explicit_instantiation_overload_pairs_differ_with_reach_net_off() {
+    for (label, src, removed_name, added_name) in EI_OVERLOAD_PAIRS {
+        assert_ei_pair_differs(label, src, removed_name, added_name);
+    }
 }
