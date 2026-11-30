@@ -1565,7 +1565,7 @@ fn wc3_a_local_nested_opening_the_basis_does_not_refuse_fails_closed() {
     // an inline root to a multi-component tail.
     let src = "inline namespace legacy {\ninline int f() { return 1; }\n}\n";
     let err = plan_observer_with("wc3-fail-closed", &multi(), &[("a.cpp", src)], "a.cpp", |part| {
-        part.blocks[0].refusals.clear()
+        part.blocks[0].refusals.clear();
     })
     .unwrap_err();
     assert!(err.contains("nested_opening") && err.contains("a.cpp:1:1"), "{err}");

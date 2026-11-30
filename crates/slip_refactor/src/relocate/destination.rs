@@ -252,26 +252,20 @@ fn macro_component_at(
     best
 }
 
-pub(super) fn collect(
+/// The openings of `rule.from` in owned files that forbid a multi-component
+/// tail or have a `--to` component as an object-like macro at their name token
+/// (kind 32's `openings`; WP-193 fix round 3, WC1 and WC3), by file path and
+/// open offset.
+fn collect_openings(
     unit: &Unit<'_>,
     rule: &MigrateRule,
+    syms: &[Option<slip_kiln::kiln::lex::Symbol>],
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> Result<BTreeMap<Vec<u8>, DestinationFact>, String> {
+) -> Result<BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut out: BTreeMap<Vec<u8>, BTreeSet<DestinationDecl>> = BTreeMap::new();
     let mut openings: BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>> = BTreeMap::new();
-
-    // The interned symbol of each component of `--to`; a component that no
-    // identifier of the TU spells names nothing here.
-    let syms: Vec<_> = rule
-        .to
-        .iter()
-        .map(|c| std::str::from_utf8(c).ok().and_then(|s| ast.symbols().get(s)))
-        .collect();
-
-    // WC1 and WC3: the openings of `rule.from` in owned files.
     let pp = unit.pp_record().ok_or(
         "extract_facts requires the preprocessing record (ParseOptions::pp_record): \
          `to_is_macro` reads the macros defined at each opening",
@@ -295,7 +289,7 @@ pub(super) fn collect(
             && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, open_offset);
         let name_at = if ext.name.lo.is_valid() { ext.name.lo } else { ext.full.lo };
         let macro_depth = if syms.iter().any(Option::is_some) {
-            macro_component_at(pp, sm, main, &syms, rule.from.len() - 1, name_at)
+            macro_component_at(pp, sm, main, syms, rule.from.len() - 1, name_at)
         } else {
             0
         };
@@ -313,6 +307,30 @@ pub(super) fn collect(
             e.macro_depth = macro_depth;
         }
     }
+    Ok(openings)
+}
+
+/// The interned symbol of each component of `--to`; a component that no
+/// identifier of the TU spells names nothing here.
+fn to_symbols(unit: &Unit<'_>, rule: &MigrateRule) -> Vec<Option<slip_kiln::kiln::lex::Symbol>> {
+    let ast = unit.ast();
+    rule.to.iter().map(|c| std::str::from_utf8(c).ok().and_then(|s| ast.symbols().get(s))).collect()
+}
+
+pub(super) fn collect(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> Result<BTreeMap<Vec<u8>, DestinationFact>, String> {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut out: BTreeMap<Vec<u8>, BTreeSet<DestinationDecl>> = BTreeMap::new();
+
+    let syms = to_symbols(unit, rule);
+
+    // WC1 and WC3: the openings of `rule.from` in owned files.
+    let openings = collect_openings(unit, rule, &syms, ns_cache, file_cache)?;
 
     for d in ast.decls.ids() {
         if syms.iter().all(Option::is_none) {
