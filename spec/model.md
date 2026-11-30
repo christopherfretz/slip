@@ -689,7 +689,7 @@ byte of its payload, JSON path `sections.insertions`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42 and 43, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44 and 47, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`

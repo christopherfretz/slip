@@ -392,10 +392,17 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   outermost component (unresolved, a namespace strictly inside `from`, or a
   namespace alias declared under `from`; a leading `::`, a class or the
   `from` root itself finds the same entity from anywhere). Also: for
-  argument-dependent lookup, each associated class or enumeration under
-  `from` in the keyless unit's namespace (or an enclosing one); the
-  using-declaration (or using-enum) through which the name was found; the
-  using-directive ordinary lookup took. A reference that no declaration holds
+  argument-dependent lookup, the unit holding each associated class or
+  enumeration under `from` in the keyless unit's namespace (or an enclosing
+  one), where a closure type, which is no unit, is held by the declaration
+  owning its lambda (`inline auto mk = [] {...};`, `using L =
+  decltype([] {...});`: fix round 12, WK1), through closure owners as for a
+  reference's holder; every namespace alias declared under `from` that is a
+  component of a qualified reference's qualifier, outermost to innermost
+  (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
+  the tied user's spelling naming nothing); the using-declaration (or
+  using-enum) through which the name was found; the using-directive ordinary
+  lookup took. A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
   an `UnkeyedUnit` entry at the innermost member span holding its location.
 - **WJ3:** a friend function or function template first declared in a class
@@ -406,7 +413,13 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
 
 The extract fails closed (`unit_unknown`) when such a tie cannot be
 recorded: argument-dependent lookup found the keyless unit through no
-recorded associated class or enumeration in its namespace; a keyed partner
+recorded associated class or enumeration in its namespace (or an enclosing
+one; one in an inline namespace nested inside it, which
+[basic.lookup.argdep]/2 also makes associated, is not counted: a known
+over-refusal, fix round 12's SF-K3), or through a
+closure type (or a qualifying namespace alias) that no declaration holds (a
+lambda owned by a namespace's own text or by a parameter of no function);
+a keyed partner
 is written outside every opening (its text stays while its name would
 move); a content-keyed partner in an owned file, or a reference in an
 opening's own text, is at no member span.

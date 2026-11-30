@@ -5093,3 +5093,218 @@ fn render_fr11_using_enum_requalifies() {
         assert!(!ok, "the kept spelling `legacy::b` compiles:\n{}", r.summary());
     }
 }
+
+// ===================================================================================
+// WP-175 fix round 12. The bug class: a tie that lands on an entity that is not a unit
+// (so nothing is kept), or that keeps a user but not a declaration its spelling or
+// lookup depends on (so the user's post image no longer compiles).
+
+/// WK1: `rf` is found only by ADL through a closure type (`inline auto mk = [] {...};`,
+/// `using L = decltype([] {...});`). The closure is no unit: the declaration owning its
+/// lambda is tied to `rf` and stays with it. Before FR12 the tie landed on the closure,
+/// recorded nothing, and `mk` (or `L`) moved: `rf(acme::mk)` found no `rf`.
+#[test]
+fn render_fr12_keyless_adl_through_closure() {
+    let r = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
+    let m = "#include \"r.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let var = "#pragma once\nnamespace legacy {\ninline auto mk = [] { return 0; };\nstruct K { int v; };\n}\n";
+    let cvar = "#include \"r.h\"\nint caller() { return rf($(legacy::mk)); }\n";
+    let alias = "#pragma once\nnamespace legacy {\nusing L = decltype([] { return 0; });\nstruct K { int v; };\n}\n";
+    let calias = "#include \"r.h\"\nint caller() { return rf($(legacy::L){}); }\n";
+    for (t, x, c, owner) in
+        [("var", var, cvar, "legacy::mk"), ("alias", alias, calias, "legacy::L")]
+    {
+        fr11_case(
+            &format!("fr12_wk1_{t}"),
+            &[("x.h", x), ("r.h", &r), ("c.cpp", c), ("m.cpp", m)],
+            &["c.cpp", "m.cpp"],
+            &KL_POLS,
+            |pn, d| assert!(stays_either(d, owner), "{t} {pn}: {owner} moves:\n{}", d.summary()),
+        );
+    }
+}
+
+/// Whether the unit of the namespace alias written in `rel` (the member whose span
+/// holds `namespace <alias> =`) stays, in every observer that records it.
+fn alias_stays(r: &Done, rel: &str) -> bool {
+    let path = r.fx.path(rel);
+    let pre = &r.fx.sources.iter().find(|(p, _, _)| p == rel).expect("file").1;
+    let mut seen = false;
+    for (i, _) in pre.match_indices("namespace ") {
+        if !pre[i + 10..]
+            .split_once('=')
+            .is_some_and(|(a, _)| a.trim().chars().all(char::is_alphanumeric))
+        {
+            continue;
+        }
+        for obs in &r.fx.extracted {
+            for (blob, _) in obs.blobs.values() {
+                if blob.file != path {
+                    continue;
+                }
+                let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+                for op in MembersFact::from_bytes(pl).unwrap().openings {
+                    for m in &op.members {
+                        if m.lo <= i as u64 && (i as u64) < m.hi {
+                            seen = true;
+                            if !r.out.stay_set.contains(&m.key) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// WK2: a use of the keyless `rf` qualified by a namespace alias under `--from`
+/// (`L::rf`, `I::rf`): the alias stays with `rf` as its user does. Before FR12 the user
+/// was tied and stayed while the alias moved with its block: `L` named nothing. The
+/// alias in another header beside a mover `P` (whose block then splits around it), and
+/// the control: the alias in the keyless unit's own pinned opening.
+#[test]
+fn render_fr12_keyless_alias_qualifier() {
+    let x = format!("#pragma once\nnamespace legacy {{\n{RF}}}\n");
+    let y = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ninline int mv() { return 0; }\n}\n";
+    let m = "#include \"x.h\"\n#include \"y.h\"\nnamespace legacy { int caller(); int other(); }\nint main() { return \
+             $(legacy::caller)() == 3 && $(legacy::other)() == 1 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    // The caller stays, and so does the alias written in `rel` (a keyed unit with no
+    // display name: found by its member span); the images link only when both do.
+    let held = |rel: &'static str| {
+        move |pn: &str, d: &Done| {
+            assert!(stays_either(d, "legacy::caller"), "{pn}: the caller moves:\n{}", d.summary());
+            assert!(alias_stays(d, rel), "{pn}: the alias in {rel} moves:\n{}", d.summary());
+        }
+    };
+    // the alias in the caller's opening
+    let c = "#include \"x.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nint caller() { return L::rf(0); }\n\
+             int other() { return 1; }\n}\n";
+    fr11_case(
+        "fr12_wk2_same_opening",
+        &[("x.h", &x), ("y.h", y), ("c.cpp", c), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", "")],
+        held("c.cpp"),
+    );
+    // the alias in another header, beside a mover
+    let a = "#pragma once\n#include \"x.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nstruct P { int v = 1; };\n}\n";
+    let ca = "#include \"a.h\"\n#include \"y.h\"\nnamespace legacy {\nint caller() { return L::rf(0); }\nint other() \
+              { return $(P|legacy::P){}.v; }\n}\n";
+    let ma = "#include \"a.h\"\n#include \"y.h\"\nnamespace legacy { int caller(); int other(); }\nint main() { return \
+              $(legacy::caller)() == 3 && $(legacy::other)() == 1 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr12_wk2_other_header",
+        &[("x.h", &x), ("a.h", a), ("y.h", y), ("c.cpp", ca), ("m.cpp", ma)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_p", "stay legacy::P\n")],
+        |pn, d| {
+            assert!(stays_either(d, "legacy::caller"), "{pn}: the caller moves:\n{}", d.summary());
+            assert!(alias_stays(d, "a.h"), "{pn}: L moves:\n{}", d.summary());
+        },
+    );
+    // an alias of a nested namespace
+    let xn = format!("#pragma once\nnamespace legacy {{\nnamespace in {{\n{RF}}}\n}}\n");
+    let cn = "#include \"x.h\"\n#include \"y.h\"\nnamespace legacy {\nnamespace I = in;\nint caller() { return I::rf(0); }\n\
+              int other() { return 1; }\n}\n";
+    fr11_case(
+        "fr12_wk2_nested",
+        &[("x.h", &xn), ("y.h", y), ("c.cpp", cn), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", "")],
+        held("c.cpp"),
+    );
+    // control (SF-K1, KM2): the alias in the keyless unit's own opening, used from
+    // another `legacy` opening: the alias qualifier is relative, so the caller is tied
+    let xc = format!("#pragma once\nnamespace legacy {{\n{RF}namespace L = ::legacy;\n}}\n");
+    let cc = "#include \"x.h\"\n#include \"y.h\"\nnamespace legacy {\nint caller() { return L::rf(0); }\n\
+              int other() { return 1; }\n}\n";
+    fr11_case(
+        "fr12_wk2_own_opening",
+        &[("x.h", &xc), ("y.h", y), ("c.cpp", cc), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", "")],
+        held("x.h"),
+    );
+    // the alias in the middle of an absolute qualifier: `legacy::L::rf` (the holder is
+    // not tied by the spelling; the alias still is)
+    let cm = "#include \"x.h\"\n#include \"y.h\"\nnamespace legacy {\nnamespace L = ::legacy;\nint other() { return 1; }\n}\n\
+              namespace legacy {\nint caller() { return legacy::L::rf(0); }\n}\n";
+    fr11_case(
+        "fr12_wk2_inner_component",
+        &[("x.h", &x), ("y.h", y), ("c.cpp", cm), ("m.cpp", m)],
+        &["c.cpp", "m.cpp"],
+        &[("none", "")],
+        |pn, d| {
+            assert!(alias_stays(d, "c.cpp"), "{pn}: L moves:\n{}", d.summary());
+        },
+    );
+}
+
+/// SF-K1 (KM1, KM3, KM4) and SF-K2 (KM5): the holder ties re-check k's mutants showed
+/// untested. KM1: an ordinary-plus-ADL call (`rf(dep::D{})` from `legacy`: ADL finds
+/// nothing, ordinary lookup finds `rf`) ties its holder. KM3: a use in a lambda at
+/// namespace scope ties the variable owning the lambda. KM4: a dependent `rf(t)`
+/// instantiated in an observer, found by ADL through `K`: the instantiation's row ties
+/// `K` and the template. KM5: the same template instantiated by no observer: only the
+/// definition-time lookup's found row ties it.
+#[test]
+fn render_fr12_keyless_holder_rows() {
+    let stays = |names: &'static [&'static str]| {
+        move |pn: &str, d: &Done| {
+            for n in names {
+                assert!(stays_either(d, n), "{pn}: {n} moves:\n{}", d.summary());
+            }
+        }
+    };
+    // KM1
+    let x = rf_x(true, false);
+    let dep = "#pragma once\nnamespace dep { struct D {}; }\n";
+    let c1 = "#include \"x.h\"\n#include \"dep/d.h\"\nnamespace legacy {\nint dcall() { return rf(dep::D{}); }\n\
+              int other() { return 1; }\n}\n";
+    let m1 = "#include \"x.h\"\nnamespace legacy { int dcall(); int other(); }\nint main() { return \
+              $(legacy::dcall)() == 3 && $(legacy::other)() == 1 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr12_km1_both",
+        &[("x.h", &x), ("dep/d.h", dep), ("c.cpp", c1), ("m.cpp", m1)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_o", "stay legacy::other\n")],
+        stays(&["legacy::dcall"]),
+    );
+    // KM3
+    let y3 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ninline auto v = [] { return rf(0); };\nint g();\n}\n";
+    let d3 = "#include \"y.h\"\nnamespace legacy { int g() { return 0; } }\n";
+    let m3 = "#include \"y.h\"\nint main() { return $(legacy::v)() == 3 && $(legacy::g)() == 0 && \
+              $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr12_km3_lambda_var",
+        &[("x.h", &x), ("y.h", y3), ("d.cpp", d3), ("m.cpp", m3)],
+        &["d.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
+        stays(&["legacy::v"]),
+    );
+    // KM4: `call` is written before `rf`, so only the instantiation finds it
+    let x4 = "#pragma once\nnamespace legacy {\nstruct K { int v; };\ntemplate <class T> int call(T t) { return rf(t); }\n}\n";
+    let r4 = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
+    let m4 = "#include \"r.h\"\nint main() { return $(legacy::call)($(legacy::K){}) == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr12_km4_two_phase",
+        &[("x.h", x4), ("r.h", &r4), ("m.cpp", m4)],
+        &["m.cpp"],
+        &[("none", ""), ("stay_call", "stay legacy::call\n")],
+        stays(&["legacy::K", "legacy::call"]),
+    );
+    // KM5: no observer instantiates `tcall`
+    let t5 = "#pragma once\n#include \"x.h\"\nnamespace legacy {\ntemplate <class T> int tcall(T t) { return rf(t); }\n\
+              int g();\n}\n";
+    let d5 = "#include \"t.h\"\nnamespace legacy { int g() { return 0; } }\n";
+    let m5 = "#include \"t.h\"\nint main() { return $(legacy::g)() == 0 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    fr11_case(
+        "fr12_km5_uninstantiated",
+        &[("x.h", &x), ("t.h", t5), ("d.cpp", d5), ("m.cpp", m5)],
+        &["d.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
+        stays(&["legacy::tcall"]),
+    );
+}

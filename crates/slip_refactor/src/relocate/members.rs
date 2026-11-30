@@ -1502,6 +1502,12 @@ fn check_member_spans(
         if barriers.iter().any(|b| b.kind == BarrierKind::ForeignOpening) {
             barriers
                 .iter()
+                // N-K1 (FR12): `Include` is defence only, unreachable in practice: an
+                // `#include` directive's span holds no other member written in this file
+                // (its units are recorded at the directive itself), and the foreign
+                // opening's span holding the directive is exempt already, so no member
+                // overlaps the directive's span once the foreign span is left out
+                // (re-check k's mutant KM8 dropping it is equivalent).
                 .filter(|b| matches!(b.kind, BarrierKind::Include | BarrierKind::ForeignOpening))
                 .map(|b| (b.lo, b.hi))
                 .collect()
@@ -1826,12 +1832,14 @@ mod tests {
         }
     }
 
-    /// SF-J3 (FR11): with a `foreign_opening` barrier in the opening, members at an
-    /// `include` or `foreign_opening` barrier's span are exempt (re-check g's
-    /// `zzg_q1c_inc_close_open`: `Y` at the foreign home 40..95, `w` at the `#include`
-    /// 76..95); without one, or for a span at no such barrier, the rule holds.
+    /// SF-J3 (FR11): with a `foreign_opening` barrier in the opening, members at its span
+    /// are exempt (re-check g's `zzg_q1c_inc_close_open`: `Y` at the foreign home 40..95,
+    /// `w` at the `#include` 76..95, which then overlaps nothing that is checked);
+    /// without one, or for a span at no such barrier, the rule holds. N-K1 (FR12): this
+    /// does not cover the `Include` half of the exemption, which no tree reaches (see
+    /// `check_member_spans`).
     #[test]
-    fn member_spans_at_foreign_or_include_spans_of_a_foreign_opening_are_exempt() {
+    fn member_spans_at_a_foreign_openings_span_are_exempt() {
         let ns = [b"legacy".to_vec()];
         let b = |v: &[(u64, u64, BarrierKind)]| -> BTreeSet<MemberBarrier> {
             v.iter().map(|&(lo, hi, kind)| MemberBarrier { lo, hi, kind }).collect()
