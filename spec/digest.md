@@ -3025,7 +3025,15 @@ hole.
 Every field of the flat entity digest (§1–§9, `spec/digest-kinds.md`)
 attributes to an AST node; `own_spelling` facts produced while writing a
 node's types or qualifiers are drained via `own_spelling::write_unit_list`
-onto that node's own shallow stream.
+onto that node's own shallow stream. A fact lands in the node whose
+expansion read it, and in no other (WP-185 fix round 3 part b): a
+synthetic list node (`ParamList`, `CtorInitList`, `ArgList`, `Handlers`,
+an init run) takes no fact, and every sub-build a node runs before its own
+shallow digest is finished (a nested build of a child, a constructor
+initialiser) runs with the node's pending facts held aside. So a
+function's own type and exception specification are its declaration's
+node's, not its `ParamList`'s, and a hole over a child never hides a
+change to a fact of its parent.
 
 | Entity digest area | Fields attributed to shallow stream `s(n)` | Owning node `n` & children |
 |---|---|---|
@@ -3040,7 +3048,7 @@ onto that node's own shallow stream.
 | **Implicit conversions** (`ImplicitCastExpr`) | `CastKind`, target `QualType`, `ValueCategory`, `BasePath` steps, `own_spelling`; `L2R_SCALAR` flag set when `CastKind::LValueToRValue` on scalar type | `ImplicitCastExpr` node (implicit, `WRITTEN == 0`); child: operand `Expr` |
 | **Types & Qualifiers** (`types.rs`) | Canonical/sugar type stream written into the owning node's shallow stream (`write_type`), with any `own_spelling` facts drained into the same node | Owning `Decl`, `Stmt`, or `Expr` node |
 | **Local references** (`local.rs`, `refs.rs`) | `REF_LOCAL_PLACE` + `LocalPlace` (mapped written `(offset, len)` or implicit ordinal) | Referencing `DeclRefExpr`, `GotoStmt`, `AddrLabelExpr`, lambda capture, etc. |
-| **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node. The fact is held while the node's eager children (`ParamList`, `CtorInitList`) are finished and drained into the declaration's own list just before its shallow digest |
+| **Non-defining redeclarations' spellings** (`digest-kinds.md` §4.4 "Spellings" rule 13) | the `Redecl` entry `own_spelling::redecl_spellings` writes (each redeclaration whose own-spelling facts differ from the read declaration's), and the causes of its readings | The node of declaration `d` where the flat walk writes it (`decl_node(d, e)`): a template's node (the root of its tree; the pattern writes nothing), a member's or a variable's root, a block-scope declaration's own node (the eager children, `ParamList` and `CtorInitList`, take no fact of the node's: see above) |
 
 **Context facts and how verify covers them.** Five cross-declaration context
 facts are also checked by the flat entity digest and attributed onto the
