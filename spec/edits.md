@@ -751,8 +751,11 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   No plan records the last two, and Kiln reads neither: it parses the
   observer without the module, and a translation unit whose `import`
   needs a module does not compile without one, so Kiln reports errors
-  (a `diagnosed` shard) and the observer is unparsed, as for the PCH. With `--allow-unparsed`,
-  none of the three is guarded. `reduce` refuses the
+  (a `diagnosed` shard) and the observer is unparsed, as for the PCH.
+  This holds for a selected observer; one that is not selected is never
+  parsed, and the run is `partial`, acted on only with `--allow-partial`
+  (§8.5). With `--allow-unparsed` (or `--allow-partial`, for an observer
+  that is not selected), none of the three is guarded. `reduce` refuses the
   set (`slip_reduce::reduce_guarded`); `check` refuses a set given whole
   that G1 would refuse, as an input error (§10.2). G1 leaves with
   apply's lexing, not before. A directive ends before its line's line

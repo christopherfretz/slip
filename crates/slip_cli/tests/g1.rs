@@ -937,3 +937,30 @@ fn check_side_refuses_a_mixed_set() {
     assert!(why.contains("the argument `-fmodule-file=dq.pcm`"), "{why}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// Re-check p, SF-p1 (kills P2): `check`'s side of G1 refuses a set when
+/// the plan's only G1 hit is a module-unit main file (no argument).
+#[test]
+fn check_side_refuses_a_main_file_hit() {
+    let src = source("mid");
+    let ins = wa_n1_insertion(&src);
+    let (req, req_id) = script_request(b"/src");
+    let fref = FileRef {
+        path: b"/src/a.cc".to_vec(),
+        size: src.len() as u64,
+        content: content_digest(&src),
+    };
+    let p = plain_plan(vec![
+        plain_observer(&["clang++", "-std=c++20", "-c", "/src/a.cc"], "/src/a.cc"),
+        plain_observer(&["clang++", "-std=c++20", "-c", "/src/m.cppm"], "/src/m.cppm"),
+    ]);
+    let obs = p.observers[0].id;
+    let shard = map_shard(obs, req_id, fref, vec![], vec![ins]).to_bytes();
+    let dir = scratch("p-main");
+    let reduced =
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+    assert_eq!(reduced.edits.state, SetState::Accepted);
+    let why = guard::refuses_set(&p, &reduced.edits).expect("check lets a main-file hit pass");
+    assert!(why.contains("the main file `/src/m.cppm`"), "{why}");
+    let _ = fs::remove_dir_all(&dir);
+}

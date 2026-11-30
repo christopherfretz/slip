@@ -409,7 +409,10 @@ exactly one of these happens:
   declaration (`Parser.cpp:2575`): an error;
 - a module is known for the header: it compiles. A module is known for a
   header only through a module map or a header-unit module file, and those
-  reach clang only through the arguments G1 lists.
+  reach clang only through the arguments G1 lists. (Erratum, WP-174 I0
+  reviews o and p: not only. An implicit PCH, default configuration files
+  and the environment also reach clang; `spec/edits.md` §4.2 lists them and
+  why each is safe today.)
 
 So in a translation unit that clang compiles (the standing premise of every
 proof in reviews b to n: "sources clang rejects" are non-findings), without
