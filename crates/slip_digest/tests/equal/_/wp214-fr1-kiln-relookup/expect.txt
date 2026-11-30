@@ -1,0 +1,1 @@
+# Clang 19 gives the same result on both sides (P=1 T1=0). Kiln's instantiations are equal too (its class-scope step is ambiguous or finds no type, and ordinary lookup finds ::P).

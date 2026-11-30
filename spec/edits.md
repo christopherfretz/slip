@@ -656,16 +656,35 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   directive; Unicode white space ends an identifier and a pp-number; and
   an offset before the end of a BOM at the file's start is inside a
   token (text there would move the BOM off the start, where clang
-  rejects it) (fix round 10). No token or literal lies in it; neither
+  rejects it) (fix round 10). `at` never lies between the `\r` and the
+  `\n` of a `\r\n` line ending, in code or in a directive: text
+  written there splits the line ending in two (fix round 12, SF-l1).
+  No token or literal lies in it; neither
   end of it, and neither end of the bound token, lies inside a comment,
   a literal or a token; and no preprocessing directive lies in it or
-  strictly contains `at`. Tokens are read as the lexer reads them:
+  strictly contains `at`, other than, for an `after` insertion, the bound
+  token's own directive when `at` lies after that directive's end and,
+  under every reading of the directive (with and without header names,
+  raw strings and digit separators, below), only white space, comments
+  and splices
+  follow the bound token in it (`// c` in `#include <a.h> // c`; fix
+  round 11). Tokens are read as the lexer reads them:
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
   as `<` then `::` unless `:` or `>` follows), identifiers with their
   universal character names, a string or character literal with its
   encoding prefix (`L`, `u`, `U`, `u8`, and the raw prefixes) and its
   ud-suffix (`"ab"_s`), a pp-number through universal character names,
-  all through line splices and under both trigraph readings. Line
+  all through line splices and under both trigraph readings, both
+  raw-string readings and both digit-separator readings. Apply does not
+  know the dialect a file is compiled in. Raw strings are read in
+  gnu99 and later GNU C and in C++11 and later, and not in ISO C or
+  C++03: there `R"(` is the identifier `R` and an ordinary string, and
+  a `"` inside the raw string's body ends it. Digit separators are read
+  in C++14 and later and in C23, and not in C++11 or C before C23:
+  there `1'0 '` is the pp-number `1` and the character literal `'0 '`.
+  Each pair is a reading of its own, as trigraphs are, and a failure
+  under any combination of readings refuses the set, in code and in
+  directives alike (fix round 12, WA-l2 and WA-l3). Line
   splices are read as clang reads them: `\` or
   `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
   Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
@@ -680,6 +699,19 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   comment's closer (`*\`, NUL, `\n`, `/` closes it, as clang's
   `isEndOfBlockCommentWithEscapedNewLine` reads it); Kiln's does not, so
   a file holding a NUL is read under both readings too (fix round 10).
+  The narrow reading is Kiln's, not GCC's in every case: GCC also
+  splices `\`, NUL, newline (`#define X 1 \`, a NUL, then `+ 2` on the
+  next line is `1 + 2` to g++), which neither reading does. That needs
+  a NUL in a source file and is out of scope (fix round 11, SF-k3).
+  C89 and C90 are out of scope too: there `//` does not begin a comment
+  (`a //* c */ b` is `a / b`), and apply always reads it as one (fix
+  round 12, SF-l2).
+  A raw string's delimiter is at most 16 characters of `!` to `~` other
+  than `(`, `)` and `\`, as clang reads it; with no `(` after it, clang
+  reads one token from the delimiter to the next `"` (or the file's
+  end), and so does apply. A word that is an encoding or raw prefix
+  right before a quote, after a literal, begins a new literal, not a
+  ud-suffix (`"a"R"(b)"` is two literals) (fix round 11).
   One cut inside a punctuator is allowed here: right
   after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
   that closes a template argument list into two tokens (apply does not
@@ -688,14 +720,117 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   post-image still holds that punctuator (§7.1, *Context*). A
   directive is a logical line whose first token is `#`, `%:` or `??=`
   (trigraphs on), or an `import`, `export import`, `module` or
-  `export module` line ([cpp.pre]). It ends before its line's line
-  ending, `\n` or `\r\n` alike. An `after` insertion bound to a
+  `export module` line ([cpp.pre]). Clang 19 with C++20 modules also
+  reads a header name after an `import` that is not at a line start
+  (after `;` or `}` on the line, with the `<` on a later line, or from
+  a macro): its import sequence (`Preprocessor.cpp`,
+  `LexAfterModuleImport`). Apply does not; **guard G1** stands in for
+  it until apply stops lexing
+  (`docs/design/10-insertion-lexical-obligations.md` §3; WP-174 I0).
+  An edit set with at least one `insert` edit is refused, with
+  `header_units` (§6), before apply builds anything, when any observer
+  of the plan, selected or not, has a command-line argument that can
+  make a header unit or a module map known to clang: an argument that
+  starts with `-fmodule` (`-fmodules`, `-fmodules-ts`, `-fmodule-file`,
+  `-fmodule-map-file`, `-fmodule-header`, `-fmodule-name`, and
+  `-fmodules-cache-path` too), `-fimplicit-module`,
+  `-fprebuilt-module`, `-fprebuilt-implicit-modules`,
+  `-fbuiltin-module-map` or `-fcxx-modules`; or is `-Xclang` (or
+  `-Xclang=…`), `-cc1` or `-include-pch`; or is an unexpanded `@file` (anywhere, `argv[0]`
+  included); or starts with `--config` (`--config`, `--config=`,
+  `--config-user-dir=`, `--config-system-dir=`: a file of arguments,
+  or a directory clang reads one from); or `-x` (joined or separate, or its
+  alias `--language`) with a language that starts with `c++-module` or
+  `c++-header-unit`, or `c++-user-header` or `c++-system-header`; or
+  `/headerUnit…` or `/translateInclude…` (any case, with `/` or `-`);
+  any of these as a piece of `-Wp,` or after clang-cl's `/clang:`; or
+  whose main file (its real path,
+  or an input as spelled: an argument after `argv[0]` not starting
+  with `-`) ends in `.cppm`, `.ccm`, `.cxxm`, `.c++m` or `.ixx` (any
+  case). Why it is sound: after such an `import`, clang compiles the
+  translation unit only if a module is known for the header (else
+  "file not found", `err_header_import_not_header_unit`, or a
+  `header_name` the parser rejects outside an import declaration), and
+  of the ways a module becomes known to clang 19, those arguments are
+  the only ones a plan records in full. Three ways are not covered, and
+  each is safe today for a reason outside G1:
+  - an implicit PCH: the first `-include <h>` (or `--include`) with
+    `<h>.pch`, or a `<h>.gch` holding a PCH, next to `<h>`, which clang
+    loads as `-include-pch`. The `-include` is in the plan, the file
+    next to it is not. Kiln's driver makes the same probe and rejects
+    the observer (`drv_front_end_unsupported`), so it is unparsed and
+    the run `incomplete` unless `--allow-unparsed`;
+  - default configuration files (`clang++.cfg`, `<triple>-clang++.cfg`,
+    … in the compiler's directory or the configuration directories
+    clang was built with);
+  - the environment: `CCC_OVERRIDE_OPTIONS` edits the command line;
+    `CL` and `_CL_` do so for clang-cl only, which never reaches G1
+    (`unsupported_compiler`).
+
+  No plan records the last two, and Kiln reads neither: it parses the
+  observer without the module, and a translation unit whose `import`
+  needs a module does not compile without one, so Kiln reports errors
+  (a `diagnosed` shard) and the observer is unparsed, as for the PCH.
+  This holds for a selected observer; one that is not selected is never
+  parsed, and the run is `partial`, acted on only with `--allow-partial`
+  (§8.5). With `--allow-unparsed` (or `--allow-partial`, for an observer
+  that is not selected), none of the three is guarded. `reduce` refuses the
+  set (`slip_reduce::reduce_guarded`); `check` refuses a set given whole
+  that G1 would refuse, as an input error (§10.2). G1 leaves with
+  apply's lexing, not before. A directive ends before its line's line
+  ending, `\n`, `\r\n` or a lone `\r` (fix round 13: a lone `\r` ends a
+  line for clang and Kiln), and that end is found with the readers used
+  for the rest of the file: a line ending inside a comment, a literal
+  (raw strings with every prefix, under the reading that has them) or a
+  token does not end it. A directive is read in its reading's dialect
+  throughout, as the code around it is. Within one reading, clang may
+  still read a directive more than one way, by context apply does not
+  know, and the ways may end it apart. Apply follows each way as a
+  reading of the rest of the file of its own: it reads the file as a set
+  of states, a state being a position at which it reads code and whether
+  a line starts there. A directive forks the state, one per end of its
+  ways, and states alike are one, so they rejoin (in real code at the
+  next line ending outside a comment or literal). An offset is taken
+  only where every state reads it as code, at the same boundary and
+  outside every directive any of them reads: a failure under any state
+  refuses the set. One end for all is not conservative, the latest
+  either: clang reads the bytes between its own end and a later one as
+  code, where a comment or literal it opens can run past the later end
+  (fix round 13, WA-m1, which round 12's latest end missed). The ways
+  are:
+  - a `<` with a later `>` on its logical line is a header name to that
+    `>` or a punctuator. A header name (`<a'b.h>` is one token) is read
+    by clang after `#include`, `#include_next`, `#import`, `#embed`,
+    `#__include_macros`, `import` and `export import`, after
+    `__has_include`, `__has_include_next` and `__has_embed` or their `(`
+    in `#if` and `#elif`, after `#pragma GCC dependency`, and as either
+    argument of `#pragma include_alias` (fix round 11). Those names can
+    come from a macro (`#define HI __has_include` and `#if
+    HI(<a'b.h>)`, or `#include E <a'b.h>` with an `E` that expands to
+    nothing), and apply does not expand macros, so it reads every such
+    `<` both ways (fix round 12, WA-l1), except in a `#define`, whose
+    body clang lexes as tokens, never with a header name (fix round 13);
+  - the rest of an `#error`, `#warning` or `#pragma mark` line, after
+    its name (and `mark`), is read by clang raw to its line ending in a
+    group it takes (no comments and no literals: `#warning it's` is one
+    line, and `#warning w /* x` opens no comment), and as tokens in a
+    skipped group. Apply reads it both ways (fix round 13, WA-m2).
+
+  More than 16 states at once is not code apply is made for: every
+  offset from the earliest of them to the latest, once they are 16 or
+  fewer again, is refused, and past 64 the rest of the file is refused
+  and apply reads no further (fix round 13). A `<=>` with a `=` right
+  after it is read as one token with that `=` too: before C++20 it is
+  `<=` and `>=`, so no offset between the `<=>` and the `=` is taken
+  (fix round 13, Q4). An `after` insertion bound to a
+An `after` insertion bound to a
   directive's last token (the closing `>` of an `#include <…>` wrapped
   as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
   `at` at that line's end: the run would be written inside the
   directive, and apply refuses it (§7.1, *Context*). Producers bind such
   an insertion at the next line's start, `at` just after the line
-  ending, with the line ending in its gap. Pure `replace` groups
+  ending, with the line ending and any white space and comments after
+  the token (`#include <a.h> // c`) in its gap. Pure `replace` groups
   stay in `edits.groups`; groups containing at least one insertion are in
   `insertions.groups`.
 - `keep` claims have tiers 0, 1 and 2 only (tier 2 for owned macro-body
@@ -1364,12 +1499,17 @@ Cause := no_observer = 0 | no_subject = 1 | subject_read_only = 2 | subject_unsu
        | subject_unreachable = 4 | name_taken = 5 | mixed_follower = 6 | mixed_set = 7
        | site_refused = 8 | contested = 9 | divergent = 10 | overlap = 11 | file_differs = 12
        | cyclic = 13 | buried = 14 | rule_conflict = 15 | no_edit = 16 | with_group = 17
+       | header_units = 18
 ```
 
 The causes **of a site** are `mixed_set`, `site_refused`, `contested`,
 `divergent`, `overlap`, `file_differs`, `cyclic`, `buried` and
 `with_group` (§5.2, §5.4, §5.5). The others are of the set: the refusals of a subject (§5.2),
-`no_observer` (§5.1), `rule_conflict` (§6.2) and `no_edit` (§5.5).
+`no_observer` (§5.1), `rule_conflict` (§6.2), `no_edit` (§5.5) and
+`header_units` (§4.2, guard G1: the set would be accepted with an
+`insert` edit, and an observer of the plan could know a header unit;
+no `subject`; `observers` and `first` count those observers, in plan
+order, selected or not; a set with one is refused).
 `no_edit` stands only in a set with no edit and beside no refusal that
 needs a `replace` claim (`contested`, `divergent`, `overlap`,
 `file_differs`, `cyclic`, `buried`, `with_group`): it says no observer
@@ -1438,9 +1578,9 @@ row's rules and messages).
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
 | `changed`, `kept`, `unresolved`, `refusals`, `reports`, `failures` strictly ascending in their keys | that record | its path |
 | a refusal's `reason` is not `none` and not `outcome_only` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
-| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
+| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`, `header_units`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
-| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
+| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, `header_units`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
@@ -1594,8 +1734,15 @@ also with `\n\r` as the splice's line ending, as clang reads it (the
 wide reading; §4.2); when the file holds a NUL, the wide reading also
 takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
 lexes the file under each splice reading twice, once reading `??/` and
-`??=` as trigraphs and once not; a failure under any reading refuses the
-set, §4.2's rule on directives included. An insertion travels with every copy whose range
+`??=` as trigraphs and once not. When the file holds an `R` before a
+`"` (through splices), it also lexes it with raw strings off, and when
+it holds a `'` after an identifier character, `.`, `+`, `-`, `}` or a
+line ending, with digit separators off (§4.2; fix round 12). A failure
+under any reading refuses the set, §4.2's rule on directives included,
+and so does an offset between a `\r` and its `\n`. A directive's end
+is the latest over every reading, with every `<` that has a later `>`
+on its line read both as a header name and as a punctuator (§4.2; fix
+rounds 11 and 12). An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
@@ -3215,7 +3362,11 @@ The whole run of a script as one command is M3's
   derived again. It is `rename` from the apply step on, and it is how a
   test gives the trusted base an edit set that is wrong on purpose
   (`harness.md` §6.4). The edit set's `plan`, `round` and `transform` must
-  be those of the round's map shards. `--report <file>` writes the verify
+  be those of the round's map shards. An accepted set with an `insert`
+  edit, of a plan with an observer guard G1 names (§4.2), is an input
+  error before apply builds anything, naming the first
+  such observer, its main file and the argument or file G1 matched
+  (WP-174 I0; `reduce` refuses such a set itself). `--report <file>` writes the verify
   phase's report (`verify.md` §7.1, §9.4, §10.5); `--findings` and
   `--locate` are `verify`'s (`exec.md` §8.7).
 - `apply --result` performs §7.2 or §7.3 for a published result.
