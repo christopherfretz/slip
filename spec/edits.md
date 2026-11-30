@@ -637,14 +637,26 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   source bytes are read): the **gap** between `at` and the bound token
   (`[at, token.lo)` for `before`, `[token.hi, at)` for `after`) is white
   space only: spaces, tabs, form feeds, vertical tabs, line endings, line
-  splices and whole comments. No token or literal lies in it; neither
+  splices, whole comments and the other white space clang skips between
+  tokens: a NUL, a BOM at the start of the file, and Unicode white space
+  (clang 19's set: U+0085, U+00A0, U+1680, U+180E, U+2000 to U+200A,
+  U+2028, U+2029, U+202F, U+205F and U+3000), in UTF-8 or as a universal
+  character name (`\u00A0`, `\U000000A0`, `\u{A0}`, `\N{NO-BREAK
+  SPACE}`). A `#` behind such white space at a line start begins a
+  directive; Unicode white space ends an identifier and a pp-number; and
+  an offset before the end of a BOM at the file's start is inside a
+  token (text there would move the BOM off the start, where clang
+  rejects it) (fix round 10). No token or literal lies in it; neither
   end of it, and neither end of the bound token, lies inside a comment,
   a literal or a token; and no preprocessing directive lies in it or
   strictly contains `at`. Tokens are read as the lexer reads them:
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
   as `<` then `::` unless `:` or `>` follows), identifiers with their
-  universal character names, all through line splices and under both
-  trigraph readings. Line splices are read as clang reads them: `\` or
+  universal character names, a string or character literal with its
+  encoding prefix (`L`, `u`, `U`, `u8`, and the raw prefixes) and its
+  ud-suffix (`"ab"_s`), a pp-number through universal character names,
+  all through line splices and under both trigraph readings. Line
+  splices are read as clang reads them: `\` or
   `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
   Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
   line ending of its own; that narrow reading is checked too, and a
@@ -654,6 +666,10 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   reading does not (`*\`, `\n\r`, `/` closes a comment for clang only),
   and the narrow reading, Kiln's, one clang does not (after a `\r` that
   ends a splice's line) (fix round 9 of `spec/landed/edits/WP-174.md`).
+  Clang's reading also takes NULs in the splice white space of a block
+  comment's closer (`*\`, NUL, `\n`, `/` closes it, as clang's
+  `isEndOfBlockCommentWithEscapedNewLine` reads it); Kiln's does not, so
+  a file holding a NUL is read under both readings too (fix round 10).
   One cut inside a punctuator is allowed here: right
   after one of its leading `>`s, where Kiln splits a `>>`, `>=` or `>>=`
   that closes a template argument list into two tokens (apply does not
@@ -1556,12 +1572,16 @@ checks §4.2's map-side rule for every insertion (its gap, and no
 directive in it or around its offset) and the clamp rule below, refusing
 the set as `Invalid` if one fails. The check lexes the file: comments
 (their openers and closers read through splices), string, character and
-raw string literals (with their prefixes), pp-numbers (with digit
-separators) and other tokens. It reads a line splice as `\` or `??/`,
+raw string literals (with their encoding or raw prefixes and their
+ud-suffixes, so `L"x"` and `"ab"_s` are one literal each; fix round 10),
+pp-numbers (with digit separators and universal character names) and
+other tokens, with §4.2's white space between them (a NUL, a BOM at the
+file's start, Unicode white space). It reads a line splice as `\` or `??/`,
 then `[ \t\f\v]*`, then `\r\n`, `\n` or a lone `\r`, and a lone `\r` as
 a line ending (the narrow reading), and, when the file holds a `\n\r`,
 also with `\n\r` as the splice's line ending, as clang reads it (the
-wide reading; §4.2). Apply does not know whether trigraphs are on, so it
+wide reading; §4.2); when the file holds a NUL, the wide reading also
+takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
 lexes the file under each splice reading twice, once reading `??/` and
 `??=` as trigraphs and once not; a failure under any reading refuses the
 set, §4.2's rule on directives included. An insertion travels with every copy whose range
@@ -1602,13 +1622,14 @@ keeps both places.
 Apply lexes the post-image (and each insertion's own text, when a copy
 in it carries insertions) without its runs, under both trigraph
 readings and both splice readings (§4.2: the wide one only matters where
-the text holds a `\n\r`), and refuses the set as `Invalid` when, under
+the text holds a `\n\r` or a NUL), and refuses the set as `Invalid` when, under
 any reading, a run would land:
 
 - inside a preprocessing directive after its first byte, its
   continuation lines included;
 - strictly inside a comment, a literal (raw string literals and
-  prefixed literals included) or a token. There is no exception for
+  prefixed literals included, each with its prefix and its ud-suffix)
+  or a token. There is no exception for
   Kiln's `>` splits. A run right after one of the leading `>`s of a
   `>>`, `>=` or `>>=` of the post-image is refused with its own cause,
   whatever the source says there and wherever its bytes came from,
