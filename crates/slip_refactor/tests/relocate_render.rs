@@ -5520,8 +5520,7 @@ const RFC: &str =
 /// `rf`'s span) and stays, and `g` beside it moves unless pinned (a use attributed to the
 /// opening's text instead would pin `y.h`'s root). The function template is keyless
 /// itself (a lambda in its requires-clause, so its use is not marked): `y.h` stays
-/// whole. The plain form
-/// `requires (T t) { rf(t); }` is unchanged.
+/// whole. The plain form `requires (T t) { rf(t); }` is unchanged.
 #[test]
 fn render_nl3_requires_expression_lambda() {
     let cases = [
@@ -5545,6 +5544,26 @@ fn render_nl3_requires_expression_lambda() {
             "template <class T> concept Cn = requires { requires requires { [] { return rf(T{}); }; }; };\n",
             "($(legacy::Cn)<int> ? 3 : 0)",
             Some("legacy::Cn"),
+        ),
+        (
+            // SF-F1 (review of the follow-ups, mutants R2, R3): a requires-expression in
+            // a lambda in a requires-expression (the walk past the outer body is longer)
+            "nested_in_lambda",
+            RFC,
+            "template <class T> concept C1 = requires { requires [] { return requires { requires [] \
+             { return rf(T{}) == 3; }(); }; }(); };\n",
+            "($(legacy::C1)<int> ? 3 : 0)",
+            Some("legacy::C1"),
+        ),
+        (
+            // SF-F1 (R2): a lambda in a default argument of a lambda in a
+            // requires-expression: the step is taken again after the owner hop
+            "lambda_default_in_req",
+            RFC,
+            "template <class T> concept C2 = requires { requires [](int a = [] { return rf(T{}); }()) \
+             { return a == 3; }(); };\n",
+            "($(legacy::C2)<int> ? 3 : 0)",
+            Some("legacy::C2"),
         ),
         (
             "fn_requires_clause",
@@ -5574,25 +5593,68 @@ fn render_nl3_requires_expression_lambda() {
         });
     }
     // The same step in `block_scope_ties` (MF-H1): a function declared at block scope in
-    // a lambda in a concept's requires-expression is tied to the concept, its writer:
-    // the two are on one side under every policy. Before, the writer was the body,
-    // which has no key, and the extract failed closed.
-    let xb = "#pragma once\nnamespace legacy {\ntemplate <class T> concept Cb = requires { [] { int bx(); \
-              return bx(); }; };\nstruct K { int v; };\n}\n";
-    let mb = "#include \"x.h\"\nint main() { return $(legacy::Cb)<int> && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
-    fr11_case(
-        "nl3_block_scope_writer",
-        &[("x.h", xb), ("m.cpp", mb)],
-        &["m.cpp"],
-        &[("none", ""), P_K, ("stay_cb", "stay legacy::Cb\n")],
-        |pn, r| {
-            let s = r.summary();
-            let cb = stays_either(r, "legacy::Cb");
-            assert_eq!(cb, stays_either(r, "legacy::bx"), "{pn}: Cb and bx split:\n{s}");
-            // `bx` is declared only (S2): it stays, and holds `Cb` through the tie.
-            assert!(cb, "{pn}: Cb moves:\n{s}");
-        },
-    );
+    // a lambda in a concept's requires-expression is recorded at the concept's span (its
+    // writer) and the two are on one side under every policy. Before, the writer was
+    // the body, which has no key, and the extract failed closed. SF-F1 (review of the
+    // follow-ups, mutants R3, R4): the lambda in a default argument of a lambda in the
+    // requires-expression (the step after the owner hop), and a requires-expression in
+    // a lambda in a requires-expression (a longer walk).
+    let bss = [
+        ("direct", "[] { int bx(); return bx(); };"),
+        ("dfl", "requires [](int a = [] { int bx(); return 0; }()) { return a == 0; }();"),
+        (
+            "nested",
+            "requires [] { return requires { requires [] { int bx(); return true; }(); }; }();",
+        ),
+    ];
+    for (t, req) in bss {
+        let xb = format!(
+            "#pragma once\nnamespace legacy {{\ntemplate <class T> concept Cb = requires {{ {req} }};\n\
+             struct K {{ int v; }};\n}}\n"
+        );
+        let mb = "#include \"x.h\"\nint main() { return $(legacy::Cb)<int> && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+        fr11_case(
+            &format!("nl3_block_scope_{t}"),
+            &[("x.h", &xb), ("m.cpp", mb)],
+            &["m.cpp"],
+            &[("none", ""), P_K, ("stay_cb", "stay legacy::Cb\n")],
+            |pn, r| {
+                let s = r.summary();
+                assert!(
+                    recorded_with(r, "x.h", "legacy::Cb", "legacy::bx"),
+                    "{t} {pn}: no tie:\n{s}"
+                );
+                let cb = stays_either(r, "legacy::Cb");
+                assert_eq!(cb, stays_either(r, "legacy::bx"), "{t} {pn}: Cb and bx split:\n{s}");
+                // `bx` is declared only (S2): it stays, and holds `Cb` through the tie.
+                assert!(cb, "{t} {pn}: Cb moves:\n{s}");
+            },
+        );
+    }
+}
+
+/// Whether some observer records the unit displayed as `entity` as a member at a span of
+/// `rel` where the unit displayed as `writer` is a member: MF-H1's tie of a block-scope
+/// declaration to the unit whose text writes it (`spec/migrate.md` §2.2, kind 3).
+fn recorded_with(r: &Done, rel: &str, writer: &str, entity: &str) -> bool {
+    let path = r.fx.path(rel);
+    let (wk, ek) = (key_either(r, writer), key_either(r, entity));
+    r.fx.extracted.iter().any(|obs| {
+        obs.blobs.values().any(|(blob, _)| {
+            blob.file == path
+                && blob.row(FACT_KIND_MEMBERS).is_some_and(|pl| {
+                    MembersFact::from_bytes(pl).unwrap().openings.iter().any(|op| {
+                        op.members.iter().any(|w| {
+                            w.key == wk
+                                && op
+                                    .members
+                                    .iter()
+                                    .any(|e| e.key == ek && (e.lo, e.hi) == (w.lo, w.hi))
+                        })
+                    })
+                })
+        })
+    })
 }
 
 /// The owners of a closure in other declaration parts (the follow-ups' variants of
