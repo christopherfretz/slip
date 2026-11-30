@@ -1,0 +1,16 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
+indeterminate Outer
+indeterminate Outer::A
+indeterminate Outer::A::A<V>(type-parameter-1-0)
+indeterminate Outer<_Atomic(int)>
+indeterminate Outer<_Atomic(int)>::<definition>
+indeterminate Outer<_Atomic(int)>::A
+indeterminate clean_outer
+indeterminate template <class> void caller_f(type-parameter-0-0)
+indeterminate template <class> void caller_g(type-parameter-0-0)
+indeterminate template <class> void f(type-parameter-0-0) requires (sizeof (Outer<_Atomic(int)>::<dependent type>(t)) > 0)
+indeterminate template <class> void g(type-parameter-0-0) requires (sizeof (Outer<typeof_unqual(_Atomic(int))>::<dependent type>(t)) > 0)

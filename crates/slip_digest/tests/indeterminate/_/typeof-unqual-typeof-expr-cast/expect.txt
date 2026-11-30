@@ -1,0 +1,2 @@
+indeterminate template <class> typeof (static_cast<T>(t)) g(type-parameter-0-0)
+indeterminate template <class> typeof (static_cast<T>(t)) g(type-parameter-0-0)::<operands>
