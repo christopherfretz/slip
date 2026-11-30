@@ -6653,6 +6653,9 @@ fn fr13_each_directive_end_is_a_state_of_its_own() {
         ("def-sq", format!("#define X <a'> /* x\n{hide}")),
         ("def-raw", format!("#define X <R\"q(> /* x\n{hide}")),
         ("if-dq", "#if 1 <a\"> /* x\nconst char *s = \"*/\"; /*\nint ins_t; */\n#endif\n".into()),
+        ("undef-dq", format!("#undef X <a\"> /* x\n{hide}")),
+        ("dial-raw-sep", format!("#define X 1'0 R\"a(\n{hide}")),
+        ("raw-two", "#define X R\"a(\")a\" \" /* \"\nint ins_t; // */\n".into()),
     ];
     for (name, pre) in &cases {
         fr13_refused_before_ins_t(name, pre);
@@ -6693,7 +6696,17 @@ fn fr13_paths_rejoin_and_read_one_dialect() {
     fr13_accepted_before_ins_t(
         "dialects",
         "#define X 1'2 3'4 '/*'\nint ins_t; // */\n",
-        &[cxx17, cxx11, &["-x", "c", "-std=c23"]],
+        &[cxx17, cxx11, &["-x", "c", "-std=c23"], c17],
+    );
+    fr13_accepted_before_ins_t(
+        "def-tpl",
+        "#define X a<b'c> /* x\nint ins_t; // */\nint z;\n",
+        &[cxx17, c17],
+    );
+    fr13_accepted_before_ins_t(
+        "hn-ok",
+        "#if __has_include(<q//x.h>) || 1\nint ins_t;\n#endif\n",
+        &[cxx17, c17],
     );
 }
 
@@ -6720,16 +6733,27 @@ fn fr13_lines_read_raw_and_as_tokens() {
         ("error", format!("#error w /* x\n{hide}")),
         ("pmark", format!("#pragma mark w /* x\n{hide}")),
         ("pmark-cm", format!("#pragma /* c */ mark w /* x\n{hide}")),
+        ("warn-sk", format!("#if 0\n#warning w /* x\n#endif\n{hide}")),
+        ("err-sk", format!("#if 0\n#error w /* x\n#endif\n{hide}")),
+        ("warn-lt", format!("#warning <a /* >\n{hide}")),
+        ("pgcc-warn", format!("#pragma GCC warning \"w /* x\"\n{hide}")),
+        (
+            "hn-then-warn",
+            format!("#if __has_include(<q/*.h>) || 1\n#warning */ w /* x\n#endif\n{hide}"),
+        ),
     ] {
         fr13_refused_before_ins_t(name, &pre);
     }
     let cxx17: &[&str] = &["-std=c++17"];
+    let c17: &[&str] = &["-x", "c", "-std=c17"];
     for (name, pre) in [
         ("warn-1line", "#warning a /* b */ c\nint ins_t;\nint z;\n"),
         ("warn-apos", "#warning don't /* x\nint ins_t;\nint z;\n"),
+        ("warn-it", "#warning it's /* x\nint ins_t;\nint z;\n"),
+        ("warn-raw-ok", "#warning R\"x( /* )x\" */\nint ins_t;\n"),
         ("pmark-1line", "#pragma mark - a /* b */\nint ins_t;\n"),
     ] {
-        fr13_accepted_before_ins_t(name, pre, &[cxx17]);
+        fr13_accepted_before_ins_t(name, pre, &[cxx17, c17]);
     }
 }
 
@@ -6767,6 +6791,11 @@ fn fr13_spaceship_then_equals_refused() {
         let ie = ins(s + 3, Side::Before, 0, (s + 3, s + 4), lit(text));
         fr9_refused(&format!("before {text}"), f, vec![], vec![ie], &[FR4_INSIDE]);
     }
+    // The same through a splice between the `<=>` and the `=`.
+    let pre = pre.replace("<=>=", "<=>\\\n=");
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let ie = ins(s + 3, Side::After, 0, (s, s + 3), lit("/*INS*/"));
+    fr9_refused("after, spliced", f, vec![], vec![ie], &[FR4_INSIDE, FR4_TOKEN]);
     let pre = "#include <compare>\nauto c = (1 <=> 2);\n";
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
     let s = fr3_find(pre, "<=>");
@@ -6790,6 +6819,11 @@ fn fr13_lone_cr_ends_a_directive() {
         "cr",
         "#define X 1\r#warning w /* x\nconst char *s = \"*/\"; /*\nint ins_t; */\nint z;\n",
     );
+    fr13_refused_before_ins_t(
+        "cr-inc",
+        "#define X 1\r#if __has_include(<q/*.h>) || 1\n#endif\nconst char *s = \"*/\"; /*\nint \
+         ins_t; */\nint z;\n",
+    );
     let path: &[u8] = b"/src/a.cc";
     let pre = "#define X 1 // c\rint ins_t = X;\n";
     let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
@@ -6808,6 +6842,16 @@ fn fr13_lone_cr_ends_a_directive() {
     let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
     assert_eq!(String::from_utf8_lossy(&img), "#warning w\r\nint INSM = 7;\nint ins_t = 1;\n");
     fr3_clang("fr13-lone-cr-warning", &[("a.cc", &img)], &["-std=c++17"]);
+    let pre = "#include <stddef.h> /* c */\rint ins_t = 1;\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(pre, "int ins_t");
+    let ie = ins(t, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(
+        String::from_utf8_lossy(&img),
+        "#include <stddef.h> /* c */\r\nint INSM = 7;\nint ins_t = 1;\n"
+    );
+    fr3_clang("fr13-lone-cr-include", &[("a.cc", &img)], &["-std=c++17"]);
 }
 
 /// Fix round 13: where more than 16 readings of a file are live at once,
@@ -6838,4 +6882,44 @@ fn fr13_offsets_while_many_readings_are_live_refused() {
     let t = fr3_find(&pre, "int ins_t");
     let ie = ins(t - 1, Side::Before, 0, (t, t + 3), lit("int INSM = 7;"));
     fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("fifteen: {e:?}"));
+}
+
+/// Re-check m, OR-m1 (recorded, not fixed): in `#if 1 < 2 // x >` the
+/// header-name way reads `< 2 // x >` as the directive's last element, so
+/// an `after` insertion bound to the `2` at the next line's start is
+/// refused, though clang reads no header name after a pp-number there. A
+/// pin of the over-refusal: a fix flips it to an accept with clang's
+/// proof.
+#[test]
+fn fr13_header_name_after_a_number_still_refused() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "#if 1 < 2 // x >\nint a = 1;\n#endif\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let two = fr3_find(pre, "2 //");
+    let at = fr3_find(pre, "int a");
+    let ie = ins(at, Side::After, 0, (two, two + 1), lit("int INSM = 7;"));
+    fr9_refused("or-m1", f, vec![], vec![ie], &FR13_CAUSES);
+}
+
+/// Re-check m, SF-m1: round 12 read a header name from every `<` of a
+/// directive to its far `>`, so a directive of many `<` cost its length
+/// squared (2.57 s for 10,000 characters in a debug build). Header-name
+/// scans are now shared, and 40,000 characters of `<1` (a header name
+/// from each `<` to the `>`), and of `<'"` in a `#define`, take well under
+/// the bound here (about 0.3 s; squared, about 40 s).
+#[test]
+fn fr13_many_angles_in_a_directive_cost_linear_time() {
+    let path: &[u8] = b"/src/a.cc";
+    let lt_many = format!("#if 1{} > 0\nint a = 1;\n#endif\nint z = 0;\n", "<1".repeat(20_000));
+    let lt_quotes = format!("#define X {}>\nint a = 1;\nint z = 0;\n", "<'\"".repeat(13_334));
+    for (name, pre) in [("lt-many", lt_many), ("lt-quotes", lt_quotes)] {
+        let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+        let z = fr3_find(&pre, "int z");
+        let ie = ins(z, Side::Before, 0, (z, z + 3), lit("int INSM = 7;"));
+        let t0 = std::time::Instant::now();
+        let r = fr3_image(f, vec![], vec![ie], 0);
+        let dt = t0.elapsed();
+        assert!(r.is_ok(), "{name}: {:?}", r.err());
+        assert!(dt < std::time::Duration::from_secs(10), "{name}: {dt:?}");
+    }
 }
