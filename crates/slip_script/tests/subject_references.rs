@@ -1597,21 +1597,28 @@ fn s6_6_rule1_a_declaration_named_through_a_macro_argument() {
     });
 }
 
-/// §5.4, §7.3 rule 2 (A3): a parameter's name, and a function type's
-/// parameter's, are no range the subject gives (parameters are not
-/// declarations, §6.4 rule 3): `tiers` is `None` for them.
+/// §5.4, §7.3 rule 2 (A3) & WP-181 SF4: a written function parameter is a
+/// declaration (`declarations_of` round-trips, so its `name_range` has tier 0),
+/// whereas a function-pointer type's parameter (`fparam`) is not a declaration
+/// and has `tiers == None`.
 #[test]
 fn s5_4_no_tiers_for_parameter_names() {
     let src = "void h(int param);\nvoid (*fp)(int fparam);\n";
     main_only(src, |_, s| {
         let file =
             s.name_range(Value::Declaration(first_decl(s, one(s, "h")))).unwrap().unwrap().file;
-        for word in ["param", "fparam"] {
+        let range_of = |word: &str| {
             let lo = src.find(&format!("int {word}")).unwrap() as u32 + 4;
             let r = Range { file, lo, hi: lo + word.len() as u32 };
             assert_eq!(s.text(r), word.as_bytes());
-            assert_eq!(s.tiers(r), None, "{word}");
-        }
+            r
+        };
+        let p_range = range_of("param");
+        let p_ent = s.parameters(Value::Entity(one(s, "h"))).unwrap()[0];
+        let p_decl = s.declarations(p_ent).unwrap()[0];
+        assert_eq!(s.name_range(Value::Declaration(p_decl)).unwrap(), Some(p_range));
+        assert_eq!(s.tiers(p_range), Some([true, false]), "written function parameter");
+        assert_eq!(s.tiers(range_of("fparam")), None, "function-pointer type parameter");
     });
 }
 

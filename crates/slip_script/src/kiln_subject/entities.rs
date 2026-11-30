@@ -145,7 +145,20 @@ impl<'u> KilnSubject<'u> {
     /// round-trips (WP-181 SF4).
     pub(super) fn is_declaration(&self, d: DeclId) -> bool {
         let k = self.kind(d);
-        if k == DeclKind::ParmVar || template_parm_kind(k) {
+        if k == DeclKind::ParmVar {
+            return !self.instantiated_or_implicit(d)
+                && self.ast.decls.get(d).ctx().is_some_and(|c| {
+                    let ck = self.kind(c);
+                    let owns_params = function_kind(ck)
+                        || ck == DeclKind::CXXDeductionGuide
+                        || ck == DeclKind::RequiresExprBody;
+                    owns_params
+                        && !self.instantiated(c)
+                        && (self.ast.call_op_lambda(c).is_some()
+                            || !self.ast.decls.get(c).has(DeclFlags::IMPLICIT))
+                });
+        }
+        if template_parm_kind(k) {
             return !self.instantiated_or_implicit(d)
                 && self.ast.decls.get(d).ctx().is_none_or(|c| {
                     c == self.ast.tu
