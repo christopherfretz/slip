@@ -134,10 +134,13 @@ fn collect_macro_names(
         let def_ix = pp.exp(exp).def;
         defs_with_refs.insert(def_ix);
         let qualified = r.first != r.name.lo || r.global;
-        let ctx_unit = r.enclosing.and_then(|enc| match unit_holding(ast, keys, &mut params_cache, enc) {
-            Holder::Unit(u) if ns_cache.under_from(ast, u) => unit_key(ast, sm, keys, file_cache, u),
-            _ => None,
-        });
+        let ctx_unit =
+            r.enclosing.and_then(|enc| match unit_holding(ast, keys, &mut params_cache, enc) {
+                Holder::Unit(u) if ns_cache.under_from(ast, u) => {
+                    unit_key(ast, sm, keys, file_cache, u)
+                }
+                _ => None,
+            });
         let acc = by_exp.entry(exp).or_insert_with(|| ExpAcc {
             referents: BTreeSet::new(),
             context_unit: ctx_unit,
@@ -558,9 +561,7 @@ fn collect_unsubstituted_args(
             if survives_here {
                 direct_surviving.insert((exp_ix, p));
                 for &tok_loc in arg.toks {
-                    if !tok_loc.is_macro()
-                        && eaten_by_child.is_some_and(|s| s.contains(&tok_loc))
-                    {
+                    if !tok_loc.is_macro() && eaten_by_child.is_some_and(|s| s.contains(&tok_loc)) {
                         continue;
                     }
                     if let Some(floc) = trace_to_file_loc(pp, sm, tok_loc) {

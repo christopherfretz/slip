@@ -627,6 +627,10 @@ TU's canonical main file blob.
 
 Owned non-member functions (and function templates) under `from` with their
 parameter types' associated classes, enumerations and namespaces (`09` §3.3, §4 S4).
+Emits one row per function template (skipping implicit and explicit
+instantiations; MF1). A dependent parameter type contributes nothing to
+`assoc_entities` or `assoc_namespaces` and does not set `assoc_unknown`;
+`assoc_unknown` is set only by K6 `Unknown` kinds (U1–U7).
 
 ```
 SignaturesFact := entries: list<SignatureEntry>  non-empty; strictly ascending by `key`
@@ -643,7 +647,11 @@ SignatureEntry := key:              digest
 #### Kind 17 — `adl_uses` (`FACT_KIND_ADL_USES`)
 
 ADL-only calls and non-member operator uses in an owned file with their
-associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges).
+associated sets (`09` §3.3, §4 S4(b), §11.1 operator bridges). For operator uses,
+the associated set is computed from the expression's **operand types** per use
+(`09` §6.2 R6b; WA1), memoised by the operand-type tuple, walking only rows whose
+callee or associated set touches `from`; a K6 `Unknown` entry sets
+`assoc_unknown = 1`.
 
 ```
 AdlUsesFact := uses: list<AdlUseEntry>  non-empty; strictly ascending
@@ -679,7 +687,8 @@ DestClosureEdge := from_ns: list<bytes>, to_ns: list<bytes>   from_ns != to_ns
 
 Entities declared under `from` in this file and first identifiers written in a
 context whose chain already holds `to` (`09` §3.3, S5, R11, §11.1). At least
-one list is non-empty.
+one list is non-empty. `is_defined` is true for both function definitions and
+variable definitions (non-`extern` or initialised; SF1).
 
 ```
 RootEntitiesFact := entities:          list<RootEntityEntry>  strictly ascending by (key, unit, ident)
@@ -704,23 +713,38 @@ ShadowScopeKind := namespace = 1 | class = 2 | function = 3 | other = 4
 #### Kind 21 — `directives` (`FACT_KIND_DIRECTIVES`)
 
 Owned `using namespace` directives nominating a namespace under `from` (`09`
-§3.3, §7 U1).
+§3.3, §7 U1). A directive written inside `extern "C"`, `extern "C++"`, or
+`export` belongs to its enclosing namespace or block scope (walking
+transparently through `LinkageSpec` and `Export` declarations; WA2).
+`before_sample` and `before_unkeyed` scan direct members of the nominated
+namespace declared before the directive (excluding nested namespaces,
+conservative under R5; N3). `reached_unkeyed` and `before_unkeyed` are set by
+reach as specified in §2.2 ("Aliases and directives that reach a keyless unit";
+WA3).
 
 ```
 DirectivesFact := entries: list<DirectiveEntry>  non-empty; strictly ascending by (file_offset, unit_pos)
 DirectiveEntry := file_offset: uv, unit_pos: uv, scope: DirectiveScope,
                   nominated: list<bytes>, reached: list<digest>,
-                  before_sample: list<digest> (<= 8), has_more_before: bool
+                  reached_unkeyed: bool,
+                  before_sample: list<digest> (<= 8), has_more_before: bool,
+                  before_unkeyed: bool
 DirectiveScope := namespace(list<bytes>) = 1 | block(end_unit_pos: uv >= unit_pos) = 2
 ```
 
 `has_more_before == 1` requires `before_sample.len() == 8`.
+
+*Version rule (WP-192 fix round 1).* `reached_unkeyed` and `before_unkeyed`
+are added inside `FACT_BLOB_FORMAT` 1 without bumping the format number
+(WP-192 is unreleased; blobs written without these fields fail closed on decode).
 
 #### Kind 22 — `directive_table` (`FACT_KIND_DIRECTIVE_TABLE`)
 
 One per translation unit (stored in the TU's canonical main file blob,
 referenced by shard section 40), built in **one single pass** over the TU's
 tokens regardless of the number of directives (`m4.s0.directive_table_passes == 1`).
+Omitted when no destination-closure identifier occurs in the translation unit
+(U1 reads "no table" as "no capture"; N2).
 
 ```
 DirectiveTableFact  := files:   list<path>                 non-empty; each is_file_path
@@ -753,17 +777,30 @@ MacroExpansionObs := referents: list<digest>, context_unit: opt<digest>, qualifi
 #### Kind 24 — `aliases` (`FACT_KIND_ALIASES`)
 
 Owned namespace aliases targeting a namespace under `from` (`09` §3.3, §7 U3).
+Reach is credited transitively to every alias along an alias-of-alias or
+qualified-alias chain, and to any alias through which a `using namespace`
+directive's nominated name is written (WA4). `reached_unkeyed` is set when any
+unit reached through the alias (or its chain) has no unit key (§2.2; WA3).
 
 ```
 AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
-AliasEntry  := name: bytes, lo: uv, hi: uv (lo < hi), target: list<bytes>, reached: list<digest>
+AliasEntry  := name: bytes, lo: uv, hi: uv (lo < hi), target: list<bytes>,
+               reached: list<digest>, reached_unkeyed: bool
 ```
+
+*Version rule (WP-192 fix round 1).* `reached_unkeyed` is added inside
+unreleased `FACT_BLOB_FORMAT` 1 without bumping the format number.
 
 #### Kind 25 — `uncovered` (`FACT_KIND_UNCOVERED`)
 
 Emitted for **every** owned file read by an observer — even with an empty
-`ranges` list — so the fold's per-file intersection drops any byte range that
-at least one observer parsed (`09` §3.3, §9.4, §11.1).
+`ranges` list (SF3) — so the fold's per-file intersection drops any byte range
+that at least one observer parsed (`09` §3.3, §9.4, §11.1). `unsubstituted_arg`
+records macro arguments dropped at **any nesting depth**, including inside an
+outer macro expansion (e.g. `LLVM_DEBUG(...)` under `NDEBUG`) and inner dropped
+arguments pre-expanded inside a surviving outer argument (WA5). `unexpanded_macro`
+spans the full `#define` directive (`hash..end`) so macro body identifiers are
+collected.
 
 ```
 UncoveredFact  := entered_only_via_readonly: bool
@@ -1315,7 +1352,9 @@ slip migrate survey (--db <path> | --db <name>=<path>)… | --plan <id-or-path>
    matching WP-166), folds raw facts with `SurveyCollector` into `<store>/basis.0`
    (failing with status 3 and `slip: policy: <directive> <target> names no entity`
    if any policy entry matches nothing), scans owned roots on disk for C/C++
-   files no observer read, and prints the 12-section report to stdout.
+   files no observer read, and prints the 12-section report to stdout. A
+   non-clean census (indeterminate keys or unparsed observers) still prints the
+   diagnostic report and exits 0 (N6).
 
 ### 8.2 Report sections and JSON format (`slip.survey.v1`)
 
@@ -1324,17 +1363,17 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 | # | Heading | JSON key | Status in M4-S0 |
 |---|---|---|---|
 | 1 | `## 1. closure` | `closure` | complete (read-only users of movers + owned files entered only via read-only) |
-| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S6, S7 complete; S4 prints `pending M4-R2`, S5 prints `pending WP-196` |
+| 2 | `## 2. stay set` | `stay_set` | S1, S2, S3, S6, S7 complete; S4 prints `pending M4-R2` (JSON includes `s4_list`), S5 prints `pending WP-196` (JSON includes `s5_list`; SF4) |
 | 3 | `## 3. declared, never defined` | `declared_never_defined` | complete (S2 functions/variables + unimplemented classes) |
 | 4 | `## 4. collisions` | `collisions` | `pending M4-R1b` |
-| 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with vote status, crossing macros, read-only macros naming owned entities) |
+| 5 | `## 5. macro audit` | `macro_audit` | complete (owned macros with `estimated_vote` status in text and JSON — SF5, crossing macros, read-only macros naming owned entities) |
 | 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files) |
 | 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
 | 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
 | 9 | `## 9. operator bridges` | `operator_bridges` | complete (moving owned enums used with staying dependency operators + suggested `using` bridge) |
 | 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
-| 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.*` totals) |
-| 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, expected edits, expected refusals) |
+| 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
+| 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
 
 `--format json` emits a single deterministic JSON object with `"format": "slip.survey.v1"`,
 `"from"`, `"to"`, `"basis"` (64-hex root digest), `"observers"`, and the 12 section
@@ -1361,9 +1400,12 @@ and `-j N`.
 - `crates/slip_refactor/tests/relocate_fold.rs` — end-to-end multi-observer C++
   parsing, raw fact extraction, blob deduplication (`facts-blob-written-once`)
   and fold tests covering every named test of WP-175.
-- `crates/slip_refactor/tests/relocate_survey.rs` — raw-fact invariance across
-  all 13 survey fact kinds (`16..=28`) under differing policies/stay sets and
-  `survey_directive_table_one_pass` (`m4.s0.directive_table_passes == 1`).
+- `crates/slip_refactor/tests/relocate_survey.rs` — 13 tests covering raw-fact
+  invariance across all 13 survey fact kinds (`16..=28`) under differing
+  policies/stay sets, `survey_directive_table_one_pass`
+  (`m4.s0.directive_table_passes == 1`), row-level checks for every kind
+  `16..=28` (WA1–WA5, MF1–MF3, SF1–SF3, O1–O6), and variant probes with every
+  C++20 TU checked by `clang++-19 -std=c++20 -fsyntax-only`.
 - `crates/slip_cli/tests/migrate_survey.rs` — end-to-end CLI tests for `basis.0`,
   `census.json`, shard section 40 and `m4.s0.*` counters, round-0 shard reuse on
   policy change, `--format json`, and both policy errors (exit status 3).

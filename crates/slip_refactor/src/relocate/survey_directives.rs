@@ -175,9 +175,9 @@ pub(super) fn collect(
 
     // Helper: resolve a non-namespace/non-alias referent to `Some(key)` or `None` (unkeyed).
     let resolve_reached = |keys: &mut Keys<'_>,
-                               params: &mut Option<HashMap<DeclId, DeclId>>,
-                               file_cache: &mut FileCache<'_>,
-                               referent: DeclId|
+                           params: &mut Option<HashMap<DeclId, DeclId>>,
+                           file_cache: &mut FileCache<'_>,
+                           referent: DeclId|
      -> Option<Option<Digest>> {
         if matches!(
             ast.decls.get(referent).kind(),

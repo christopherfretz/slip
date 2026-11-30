@@ -193,11 +193,8 @@ pub(super) fn collect(
             let is_hidden_friend = node.misc().friend() == FriendKind::Undeclared
                 && ast.decls.lexical_ctx(d).is_some_and(|c| ast.decls.record(c).is_some());
             let e = keys.entity(d);
-            let unit_target = if is_hidden_friend {
-                ast.decls.lexical_ctx(d).unwrap_or(d)
-            } else {
-                d
-            };
+            let unit_target =
+                if is_hidden_friend { ast.decls.lexical_ctx(d).unwrap_or(d) } else { d };
             let unit_k_opt = match unit_holding(ast, keys, &mut params, unit_target) {
                 Holder::Unit(u) => unit_key(ast, sm, keys, file_cache, u),
                 Holder::Text | Holder::Outside => None,

@@ -478,48 +478,49 @@ fn record_operator_use(
             .map(|(_, ops)| ops.as_slice())
     });
 
-    let (assoc_unknown, assoc_entities, assoc_namespaces, assoc_touches) =
-        if let Some(operands) = matched_operands {
-            // If any operand directly references a K6 CTAD variable, fail closed (`assoc_unknown`).
-            let k6_tainted = !synth_k6_sites.is_empty()
-                && operands.iter().any(|&op| expr_refs_k6_site(ast, op, synth_k6_sites));
-            if k6_tainted {
-                (true, Vec::new(), Vec::new(), true)
-            } else {
-                eval_operands_assoc(
-                    ast,
-                    sm,
-                    operands,
-                    r.adl.as_ref(),
-                    rule,
-                    keys,
-                    params,
-                    ns_cache,
-                    file_cache,
-                    op_assoc_cache,
-                )
-            }
+    let (assoc_unknown, assoc_entities, assoc_namespaces, assoc_touches) = if let Some(operands) =
+        matched_operands
+    {
+        // If any operand directly references a K6 CTAD variable, fail closed (`assoc_unknown`).
+        let k6_tainted = !synth_k6_sites.is_empty()
+            && operands.iter().any(|&op| expr_refs_k6_site(ast, op, synth_k6_sites));
+        if k6_tainted {
+            (true, Vec::new(), Vec::new(), true)
         } else {
-            // Fallback for forms whose AST node loc differs from `r.name.lo` (e.g. comma operator):
-            // compute lazily via `slip_kiln::written::operator_exprs`.
-            let ops = walked_ops_lazy.get_or_insert_with(|| operator_exprs(unit));
-            let matched = ops.iter().find(|op| {
-                op.spec.is_none()
-                    && op.op_range.lo == r.name.lo
-                    && matches!(op.callee, OperatorCallee::Function { decl: d, .. } if d == decl)
-            });
-            match matched {
-                Some(op) => match &op.assoc {
-                    AssocSetResult::Known(set) => {
-                        let (ents, nss, touches) =
-                            encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
-                        (false, ents, nss, touches)
-                    }
-                    AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new(), false),
-                },
-                None => (true, Vec::new(), Vec::new(), false),
-            }
-        };
+            eval_operands_assoc(
+                ast,
+                sm,
+                operands,
+                r.adl.as_ref(),
+                rule,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                op_assoc_cache,
+            )
+        }
+    } else {
+        // Fallback for forms whose AST node loc differs from `r.name.lo` (e.g. comma operator):
+        // compute lazily via `slip_kiln::written::operator_exprs`.
+        let ops = walked_ops_lazy.get_or_insert_with(|| operator_exprs(unit));
+        let matched = ops.iter().find(|op| {
+            op.spec.is_none()
+                && op.op_range.lo == r.name.lo
+                && matches!(op.callee, OperatorCallee::Function { decl: d, .. } if d == decl)
+        });
+        match matched {
+            Some(op) => match &op.assoc {
+                AssocSetResult::Known(set) => {
+                    let (ents, nss, touches) =
+                        encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
+                    (false, ents, nss, touches)
+                }
+                AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new(), false),
+            },
+            None => (true, Vec::new(), Vec::new(), false),
+        }
+    };
 
     if !callee_under_from && !shadow_under_from && !assoc_touches {
         return;
@@ -680,8 +681,9 @@ fn collect_adl_specs(
             match matched {
                 Some(op) => match &op.assoc {
                     AssocSetResult::Known(set) => {
-                        let (ents, nss, _) =
-                            encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
+                        let (ents, nss, _) = encode_assoc_set(
+                            ast, sm, set, rule, keys, params, ns_cache, file_cache,
+                        );
                         (false, ents, nss)
                     }
                     AssocSetResult::Unknown(_) => (true, Vec::new(), Vec::new()),
@@ -845,10 +847,32 @@ fn expand_sig_type(
         | TypeView::DependentVector { elem: inner, .. }
         | TypeView::DependentAddrSpace { pointee: inner, .. }
         | TypeView::PackExpansion { pattern: inner, .. } => {
-            expand_sig_type(ast, sm, inner, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+            expand_sig_type(
+                ast,
+                sm,
+                inner,
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                unknown,
+                out,
+            );
         }
         TypeView::ConstantArray(a) => {
-            expand_sig_type(ast, sm, a.elem, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+            expand_sig_type(
+                ast,
+                sm,
+                a.elem,
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                unknown,
+                out,
+            );
         }
         TypeView::Function(proto) => {
             let fn_params: Vec<QualType> = ast.types.params(&proto).to_vec();
@@ -892,11 +916,43 @@ fn expand_sig_type(
                 unknown,
                 (out.0, out.1),
             );
-            expand_sig_type(ast, sm, pointee, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+            expand_sig_type(
+                ast,
+                sm,
+                pointee,
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                unknown,
+                out,
+            );
         }
         TypeView::TemplateSpecialization { name, args, .. } => {
-            add_template_name_assoc(ast, sm, name, depth + 1, keys, params, ns_cache, file_cache, (out.0, out.1));
-            expand_sig_args(ast, sm, args, depth + 1, keys, params, ns_cache, file_cache, unknown, out);
+            add_template_name_assoc(
+                ast,
+                sm,
+                name,
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                (out.0, out.1),
+            );
+            expand_sig_args(
+                ast,
+                sm,
+                args,
+                depth + 1,
+                keys,
+                params,
+                ns_cache,
+                file_cache,
+                unknown,
+                out,
+            );
         }
         TypeView::Invalid => {
             *unknown = true;
@@ -977,7 +1033,10 @@ fn expand_sig_args(
     }
 }
 
-#[allow(clippy::too_many_arguments, reason = "template name associated entity/namespace extraction")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "template name associated entity/namespace extraction"
+)]
 fn add_template_name_assoc(
     ast: &Ast,
     sm: &SourceManager,
@@ -1048,7 +1107,8 @@ fn add_enclosing_ns_with_inlines(
         if !visited.insert(ns) || ast.decls.get(ns).kind() != DeclKind::Namespace {
             continue;
         }
-        let p = ns_cache.canonical_path(ast, ns).unwrap_or_else(|| ns_cache.path_with_anon(ast, ns));
+        let p =
+            ns_cache.canonical_path(ast, ns).unwrap_or_else(|| ns_cache.path_with_anon(ast, ns));
         if !p.is_empty() {
             ns_paths.insert(p);
         }

@@ -23,13 +23,13 @@ use slip_kiln::tree::Tree;
 use slip_model::hash::content_digest;
 use slip_model::migrate::{
     AdlUseHow, AdlUsesFact, AliasesFact, DestClosureEdge, DestDeclKind, DirectiveScope,
-    DirectiveTableFact, DirectiveTokenClass, DirectivesFact, FACT_KIND_ADL_USES,
-    FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED,
-    FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES,
-    FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED,
-    GeneratedFact, MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact,
-    RootEntitiesFact, ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StringsRttiFact,
-    StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    DirectiveTableFact, DirectiveTokenClass, DirectivesFact, FACT_KIND_ADL_USES, FACT_KIND_ALIASES,
+    FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES, FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES,
+    FACT_KIND_NAMES, FACT_KIND_READONLY_REFS, FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS,
+    FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI, FACT_KIND_UNCOVERED, GeneratedFact,
+    MacroNamesFact, MigrateRule, NamesFact, Policy, ReadOnlyRefsFact, RootEntitiesFact,
+    ShadowEntry, ShadowScopeKind, ShadowsFact, SignaturesFact, StringsRttiFact, StringsRttiKind,
+    TokenTier, UncoveredCause, UncoveredFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Shard};
@@ -857,7 +857,9 @@ int use() {
     let eq_base = adl
         .uses
         .iter()
-        .find(|u| u.is_operator && u.op_spelling == "operator==" && u.assoc_entities.contains(&key_d))
+        .find(|u| {
+            u.is_operator && u.op_spelling == "operator==" && u.assoc_entities.contains(&key_d)
+        })
         .expect("d1 == d2 must include derived operand `legacy::D` in assoc_entities (WA1)");
     assert!(!eq_base.assoc_unknown);
     assert_eq!(eq_base.assoc_entities.len(), 2, "expected [D, Base]: {eq_base:?}");
@@ -867,7 +869,9 @@ int use() {
     let eq_ob = adl
         .uses
         .iter()
-        .find(|u| u.is_operator && u.op_spelling == "operator==" && u.assoc_entities.contains(&key_ob))
+        .find(|u| {
+            u.is_operator && u.op_spelling == "operator==" && u.assoc_entities.contains(&key_ob)
+        })
         .expect("a == b must include `legacy::OB` and `other::OD` (WA1)");
     assert!(!eq_ob.assoc_unknown);
     assert_eq!(eq_ob.assoc_entities.len(), 2, "expected [OB, OD]: {eq_ob:?}");
@@ -985,9 +989,24 @@ namespace legacy { int z() { return x; } }
     assert!(names.written.iter().any(|w| w.ident == b"x"));
     assert!(!names.written.iter().any(|w| w.ident == b"local"), "local var must not be in written");
 
-    assert!(names.dest_decls.iter().any(|d| d.ident == b"v1" && d.kind == DestDeclKind::Namespace && d.is_inline));
-    assert!(names.dest_decls.iter().any(|d| d.ident == b"greedy" && matches!(d.kind, DestDeclKind::GreedyTemplate(_))));
-    assert!(names.dest_decls.iter().any(|d| d.ident == b"fn" && matches!(d.kind, DestDeclKind::Function(_))));
+    assert!(
+        names
+            .dest_decls
+            .iter()
+            .any(|d| d.ident == b"v1" && d.kind == DestDeclKind::Namespace && d.is_inline)
+    );
+    assert!(
+        names
+            .dest_decls
+            .iter()
+            .any(|d| d.ident == b"greedy" && matches!(d.kind, DestDeclKind::GreedyTemplate(_)))
+    );
+    assert!(
+        names
+            .dest_decls
+            .iter()
+            .any(|d| d.ident == b"fn" && matches!(d.kind, DestDeclKind::Function(_)))
+    );
     assert!(names.dest_decls.iter().any(|d| d.ident == b"d" && d.kind == DestDeclKind::Other));
 
     let acme = vec![b"acme".to_vec()];
@@ -995,15 +1014,15 @@ namespace legacy { int z() { return x; } }
         from_ns: acme.clone(),
         to_ns: vec![b"acme".to_vec(), b"v1".to_vec()],
     }));
-    assert!(names.dest_closures.contains(&DestClosureEdge {
-        from_ns: acme.clone(),
-        to_ns: vec![b"acme2".to_vec()],
-    }));
     assert!(
-        names.dest_closures.contains(&DestClosureEdge {
-            from_ns: acme,
-            to_ns: vec![b"acme3".to_vec()],
-        }),
+        names
+            .dest_closures
+            .contains(&DestClosureEdge { from_ns: acme.clone(), to_ns: vec![b"acme2".to_vec()] })
+    );
+    assert!(
+        names
+            .dest_closures
+            .contains(&DestClosureEdge { from_ns: acme, to_ns: vec![b"acme3".to_vec()] }),
         "using namespace inside extern \"C++\" must contribute to dest_closures (WA2 parity)"
     );
 
@@ -1013,10 +1032,12 @@ namespace legacy { int z() { return x; } }
         ident: b"acme".to_vec(),
         scope_kind: ShadowScopeKind::Namespace,
     }));
-    assert!(shadows.entries.contains(&ShadowEntry {
-        ident: b"legacy".to_vec(),
-        scope_kind: ShadowScopeKind::Class,
-    }));
+    assert!(
+        shadows.entries.contains(&ShadowEntry {
+            ident: b"legacy".to_vec(),
+            scope_kind: ShadowScopeKind::Class,
+        })
+    );
     assert!(
         shadows.entries.contains(&ShadowEntry {
             ident: b"legacy".to_vec(),
@@ -1082,11 +1103,8 @@ int use() { return legacy::x + legacy::vv.v + legacy::lam() + legacy::vt<int>; }
 
     // SF2: closure's `operator()` must have `unit == lam.key`, NOT its own closure type!
     let lam_key = find("legacy::lam").key;
-    let op_call = re
-        .entities
-        .iter()
-        .find(|e| e.ident == b"operator()")
-        .expect("closure operator() row");
+    let op_call =
+        re.entities.iter().find(|e| e.ident == b"operator()").expect("closure operator() row");
     assert_eq!(
         op_call.unit, lam_key,
         "closure operator() unit must be `legacy::lam` (SF2), got {op_call:?}"
@@ -1163,7 +1181,11 @@ template<class T> int dep_use(T t) { return t.z() + a(t); }
     //    reached=[P, b] (kills O2), reached_unkeyed=true (WA3), before_unkeyed=true (WA3),
     //    before_sample includes extern "C" member c_mem (WA2 parity)!
     let d0 = &dirs.entries[0];
-    assert_eq!(d0.scope, DirectiveScope::Namespace(vec![]), "extern \"C\" must be global scope (WA2)");
+    assert_eq!(
+        d0.scope,
+        DirectiveScope::Namespace(vec![]),
+        "extern \"C\" must be global scope (WA2)"
+    );
     assert!(d0.reached.contains(&key_p), "directive must reach P (kills O2): {d0:?}");
     assert!(d0.reached.contains(&key_b), "directive must reach b (kills O2): {d0:?}");
     assert!(d0.reached_unkeyed, "directive reaching keyless rf must set reached_unkeyed (WA3)");
@@ -1307,11 +1329,9 @@ namespace uns_k { using namespace SUB; int viak() { return rf(0); } }
     let key_k = key_of_entity(&fx, 0, "p.h", "legacy::clean::k()");
 
     let find = |nm: &[u8]| {
-        aliases
-            .aliases
-            .iter()
-            .find(|a| a.name == nm)
-            .unwrap_or_else(|| panic!("missing alias `{}` in {aliases:#?}", String::from_utf8_lossy(nm)))
+        aliases.aliases.iter().find(|a| a.name == nm).unwrap_or_else(|| {
+            panic!("missing alias `{}` in {aliases:#?}", String::from_utf8_lossy(nm))
+        })
     };
 
     // GL must be credited with direct P (kills O3), 2-hop GL2::rf (WA3+WA4), 3-hop GL3::h (WA4),
@@ -1461,8 +1481,9 @@ int dead = legacy::dbgs();
         "`KEEP_M(ID_M(legacy::kept_id()))` survived so must NOT be uncovered (WA5): {unsub:#?}"
     );
     assert!(
-        a_uncov.ranges.iter().any(|r| r.cause == UncoveredCause::SkippedGroup
-            && r.tokens.contains(&b"dead".to_vec())),
+        a_uncov.ranges.iter().any(
+            |r| r.cause == UncoveredCause::SkippedGroup && r.tokens.contains(&b"dead".to_vec())
+        ),
         "missing SkippedGroup for #if 0: {a_uncov:#?}"
     );
 }
@@ -1502,7 +1523,11 @@ const char* probe(void* h) {
 
     let lits: Vec<_> =
         sr.entries.iter().filter(|e| e.kind == StringsRttiKind::StringLiteral).collect();
-    assert_eq!(lits.len(), 2, "expected 2 root-spelling string literals (no unrelated/synthetic): {lits:?}");
+    assert_eq!(
+        lits.len(),
+        2,
+        "expected 2 root-spelling string literals (no unrelated/synthetic): {lits:?}"
+    );
     assert!(lits.iter().any(|e| e.text == "legacy::Foo"));
     assert!(lits.iter().any(|e| e.text == "namespace legacy"));
     assert_eq!(sr.entries.iter().filter(|e| e.kind == StringsRttiKind::PrettyFunction).count(), 1);
@@ -1542,20 +1567,41 @@ int hook2(decltype(lam)) { return 2; }
 "#;
     let files: &[(&str, &str)] = &[
         ("src/api.h", api_h),
-        ("dep/u_using.h", "#pragma once\nnamespace ro { using legacy::f; }\ninline int ro_using() { return ro::f(); }\n"),
+        (
+            "dep/u_using.h",
+            "#pragma once\nnamespace ro { using legacy::f; }\ninline int ro_using() { return ro::f(); }\n",
+        ),
         ("dep/u_using_only.h", "#pragma once\nnamespace ro2 { using legacy::g; }\n"),
-        ("dep/u_alias.h", "#pragma once\nnamespace ROL = legacy;\ninline int ro_alias() { return ROL::g(); }\n"),
+        (
+            "dep/u_alias.h",
+            "#pragma once\nnamespace ROL = legacy;\ninline int ro_alias() { return ROL::g(); }\n",
+        ),
         ("dep/u_adl.h", "#pragma once\ntemplate<class T> int ro_adl(T t) { return hook(t); }\n"),
-        ("dep/u_targ.h", "#pragma once\ntemplate<class T> struct RoBox { T t; };\ninline int ro_targ() { RoBox<legacy::Tpl<int>> b; return sizeof(b); }\n"),
-        ("dep/u_macro.h", "#pragma once\n#define RO_M legacy::m()\ninline int ro_macro() { return RO_M; }\n"),
-        ("dep/u_friend.h", "#pragma once\nclass RoF { friend struct legacy::Fr; friend int legacy::ff(); };\n"),
+        (
+            "dep/u_targ.h",
+            "#pragma once\ntemplate<class T> struct RoBox { T t; };\ninline int ro_targ() { RoBox<legacy::Tpl<int>> b; return sizeof(b); }\n",
+        ),
+        (
+            "dep/u_macro.h",
+            "#pragma once\n#define RO_M legacy::m()\ninline int ro_macro() { return RO_M; }\n",
+        ),
+        (
+            "dep/u_friend.h",
+            "#pragma once\nclass RoF { friend struct legacy::Fr; friend int legacy::ff(); };\n",
+        ),
         ("dep/u_ownmacro.h", "#pragma once\ninline int ro_ownm() { return OWN_M; }\n"),
         ("dep/u_dep.h", "#pragma once\ntemplate<class T> int ro_dep() { return T::sf(); }\n"),
         ("dep/u_base.h", "#pragma once\nstruct RoD : legacy::Base {};\n"),
         ("dep/u_member.h", "#pragma once\ninline int ro_mem(legacy::S &s) { return s.mem(); }\n"),
         ("dep/u_enum.h", "#pragma once\ninline int ro_enum() { return legacy::e0; }\n"),
-        ("dep/u_decltype.h", "#pragma once\ntemplate<class T> auto ro_dt(T t) -> decltype(hook(t)) { return 0; }\n"),
-        ("dep/u_closure.h", "#pragma once\ntemplate<class T> int ro_lam(T t) { return hook2(t); }\n"),
+        (
+            "dep/u_decltype.h",
+            "#pragma once\ntemplate<class T> auto ro_dt(T t) -> decltype(hook(t)) { return 0; }\n",
+        ),
+        (
+            "dep/u_closure.h",
+            "#pragma once\ntemplate<class T> int ro_lam(T t) { return hook2(t); }\n",
+        ),
         (
             "a.cpp",
             r#"#include "src/api.h"
@@ -1605,7 +1651,10 @@ int use() { legacy::S s{1}; return ro_adl(s) + ro_dep<legacy::S>() + ro_dt(s) + 
     // O1 killers: per-specialisation rows in read-only templates!
     assert!(has_key("dep/u_adl.h", key_hook), "per-spec ADL in dep/u_adl.h missing (kills O1)");
     assert!(has_key("dep/u_dep.h", key_s), "per-spec T::sf() in dep/u_dep.h missing (kills O1)");
-    assert!(has_key("dep/u_decltype.h", key_hook), "per-spec decltype in dep/u_decltype.h missing (kills O1)");
+    assert!(
+        has_key("dep/u_decltype.h", key_hook),
+        "per-spec decltype in dep/u_decltype.h missing (kills O1)"
+    );
     assert!(
         !fx.readonly_refs(0, "dep/u_closure.h").refs.is_empty(),
         "per-spec closure ADL in dep/u_closure.h missing (kills O1)"
@@ -1621,7 +1670,10 @@ fn survey_kind_28_generated_variants() {
     let files: &[(&str, &str)] = &[
         ("gen/frag.inc", "inline int frag_fn() { return 1; }\n"),
         ("gen/req.h", "#pragma once\ninline int req_fn() { return legacy::core(); }\n"),
-        ("gen/opens.h", "#pragma once\nnamespace legacy { inline int opened_fn() { return 3; } }\n"),
+        (
+            "gen/opens.h",
+            "#pragma once\nnamespace legacy { inline int opened_fn() { return 3; } }\n",
+        ),
         (
             "a.cpp",
             r#"

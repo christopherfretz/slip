@@ -426,18 +426,29 @@ fn uncovered_range_parsed_by_one_observer_is_not_reported() {
     );
     let b1 = put_blob(&mut blobs, b"/proj/src/shared.h", r1);
 
-    // Observer 2 parses [100, 150), only skips [220, 260).
+    // Observer 2 parses [100, 150), skips [220, 260) and [300, 350) (which observer 1 parsed).
+    // Giving each observer an uncovered range the other parsed guarantees that neither observer's
+    // raw list equals the intersection `[220, 260)`, regardless of content-digest sort order.
     let mut r2 = base_rows();
     r2.push(
         UncoveredFact {
             entered_only_via_readonly: false,
-            ranges: vec![UncoveredRange {
-                lo: 220,
-                hi: 260,
-                cause: UncoveredCause::SkippedGroup,
-                context_unit: None,
-                tokens: vec![b"Foo".to_vec()],
-            }],
+            ranges: vec![
+                UncoveredRange {
+                    lo: 220,
+                    hi: 260,
+                    cause: UncoveredCause::SkippedGroup,
+                    context_unit: None,
+                    tokens: vec![b"Foo".to_vec()],
+                },
+                UncoveredRange {
+                    lo: 300,
+                    hi: 350,
+                    cause: UncoveredCause::SkippedGroup,
+                    context_unit: None,
+                    tokens: vec![b"Baz".to_vec()],
+                },
+            ],
         }
         .into_row(),
     );
@@ -828,11 +839,9 @@ fn full_12_section_report_text_and_json() {
     assert_eq!(stay_json.get("s4_list").and_then(|v| v.as_str()), Some("pending M4-R2"));
     assert_eq!(stay_json.get("s5_list").and_then(|v| v.as_str()), Some("pending WP-196"));
     // SF5: JSON macro_audit.owned uses estimated_vote.
-    let owned_macros_json = val.get("macro_audit").unwrap().get("owned").unwrap().as_array().unwrap();
-    assert_eq!(
-        owned_macros_json[0].get("estimated_vote").and_then(|v| v.as_str()),
-        Some("agree")
-    );
+    let owned_macros_json =
+        val.get("macro_audit").unwrap().get("owned").unwrap().as_array().unwrap();
+    assert_eq!(owned_macros_json[0].get("estimated_vote").and_then(|v| v.as_str()), Some("agree"));
     for key in [
         "closure",
         "stay_set",
