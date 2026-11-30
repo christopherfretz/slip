@@ -400,7 +400,8 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   reference's holder; every namespace alias declared under `from` that is a
   component of a qualified reference's qualifier, outermost to innermost
   (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
-  the tied user's spelling naming nothing); the using-declaration (or
+  the tied user's spelling naming nothing; an alias so tied also keeps the
+  stayers' view as its target, below); the using-declaration (or
   using-enum) through which the name was found; the using-directive ordinary
   lookup took. A reference that no declaration holds
   (an opening's own text, such as an explicit instantiation of a function) is
@@ -410,6 +411,21 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   key no namespace-scope declaration shares; every namespace-scope function
   and function template of its name in its namespace is tied to the class
   (WB4, both ways; to a keyless class as a partner).
+
+**An alias tied to a keyless unit keeps the stayers' view (WP-175 re-check
+l, WL1).** A namespace alias that WK2 ties to a keyless unit reaches that
+unit, which has no key, so a list of the keys reached through the alias
+cannot show it. `09` §7 U3 counts that unit as a **reached stayer**: its
+root is pinned and nothing respells a keyless name. U3's decision for the
+alias is then "both" or "all stay", which gives the stayers' view, and R3
+replaces the alias component for the keyed movers reached through it. So
+the `aliases` fact (kind 24, WP-192) **must** carry, per alias, an
+*unkeyed reached* flag, set in an observer when that observer's WK2 tie
+ties the alias to a keyless unit, and the fold sets it for the alias when
+any observer does. U3 decided from the reached keys alone is wrong here:
+`namespace L = ::legacy::in;` reaching the keyless `rf` and a moving `P`
+would be retargeted to `::acme::in`, and `L::rf(0)` would name nothing, or,
+with a dependency declaring `acme::in::rf`, call that function instead.
 
 The extract fails closed (`unit_unknown`) when such a tie cannot be
 recorded: argument-dependent lookup found the keyless unit through no
