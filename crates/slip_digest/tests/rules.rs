@@ -6017,6 +6017,11 @@ const ITEM9_FIXTURE_CODES: &[(&str, &str)] = &[
     ("local-entry-wrong-file", "local-entry-wrong-file"),
     ("local-redecl-two-files", "deliberately-wrong"),
     ("moved-listed-by-mistake", "moved-listed-by-mistake"),
+    ("new-psms-local-simple", "produced-space-member-stays"),
+    ("new-psms-mixed", "produced-space-member-stays"),
+    ("new-psms-moved-twin", "produced-space-member-stays"),
+    ("new-psms-nested-whole", "produced-space-member-stays"),
+    ("new-psms-unnamed-ns", "produced-space-member-stays"),
     ("out-of-line-existing-class-lexical-change", "hand-lists-unmoved-space"),
     ("out-of-line-lexical-existing-class-moves", "no-namespace-rule"),
     ("probe-abort-dep-opened-no-existing-in-ns", "dummy-entry"),
@@ -6026,6 +6031,17 @@ const ITEM9_FIXTURE_CODES: &[(&str, &str)] = &[
     ("probe-abort-holds0-clean-r2", "produced-space-member-stays"),
     ("probe-abort-holds0-r2", "dummy-entry"),
     ("probe-abort-stays-only", "dummy-entry"),
+    ("psms-whole-acme-receives", "produced-space-member-stays"),
+    ("psms-whole-chained-receives", "produced-space-member-stays"),
+    ("psms-whole-deep-post-desc-receives", "produced-space-member-stays"),
+    ("psms-whole-desc-receives", "produced-space-member-stays"),
+    ("psms-whole-empty-sub", "whole-namespace-empty"),
+    ("psms-whole-entity-into-sub", "produced-space-member-stays"),
+    ("psms-whole-flatten-into-desc", "produced-space-member-stays"),
+    ("psms-whole-reset-desc", "produced-space-member-stays"),
+    ("psms-whole-sibling-receives", "produced-space-member-stays"),
+    ("psms-whole-strict-desc-receives", "produced-space-member-stays"),
+    ("psms-whole-sub-receives-moved", "produced-space-member-stays"),
     ("r2-part-on-staying-namespace", "hand-lists-unmoved-space"),
     ("rebuilt-existing-left", "produced-space-member-stays"),
     ("static-one-name-two-observers-moved", "mock-other-observer"),
@@ -6051,6 +6067,7 @@ fn item9_table_code(rel: &str) -> Option<&'static str> {
 /// targets, pre-image candidates, `m(n)` and `matched(n)` as
 /// `slip_reduce::existing` computes them, and the produced keys of the table
 /// (`docs/wp/WP-172.md` item 7; WP-172 Stage 2 follow-ups round 3, SF1).
+#[derive(Clone)]
 struct Item9Spaces {
     pre_spaces: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
     all_keys: std::collections::HashMap<slip_model::Digest, slip_model::keys::Key>,
@@ -6059,6 +6076,10 @@ struct Item9Spaces {
     post_moved_from: std::collections::HashSet<slip_model::Digest>,
     pre_candidates: std::collections::HashMap<slip_model::Digest, slip_model::Digest>,
     space_candidates: std::collections::HashMap<slip_model::Digest, Vec<slip_model::Digest>>,
+    local_cand_files: std::collections::HashMap<
+        (slip_model::Digest, slip_model::Digest),
+        std::collections::HashSet<Vec<u8>>,
+    >,
     pre_list_files: std::collections::HashSet<Vec<u8>>,
     produced: std::collections::HashSet<slip_model::Digest>,
     hand_empty: bool,
@@ -6082,6 +6103,10 @@ impl Item9Spaces {
         let mut space_candidates: std::collections::HashMap<
             slip_model::Digest,
             Vec<slip_model::Digest>,
+        > = std::collections::HashMap::new();
+        let mut local_cand_files: std::collections::HashMap<
+            (slip_model::Digest, slip_model::Digest),
+            std::collections::HashSet<Vec<u8>>,
         > = std::collections::HashMap::new();
         let mut pre_list_files = std::collections::HashSet::new();
 
@@ -6111,6 +6136,9 @@ impl Item9Spaces {
                         space_candidates.entry(sid).or_default().push(e.key);
                     }
                 }
+                for e in &sp.local {
+                    local_cand_files.entry((sid, e.key)).or_default().insert(list.file.clone());
+                }
             }
         }
         let produced = table
@@ -6129,6 +6157,7 @@ impl Item9Spaces {
             post_moved_from: std::collections::HashSet::new(),
             pre_candidates,
             space_candidates,
+            local_cand_files,
             pre_list_files,
             produced,
             hand_empty,
@@ -6195,6 +6224,77 @@ impl Item9Spaces {
     /// a distinct moved post-image entity; SF1(b)).
     fn member_stays(&self, key: slip_model::Digest) -> bool {
         self.post_keys.contains(&key) && !self.post_moved_from.contains(&key)
+    }
+
+    /// Every `(space_id, candidate_key)` in `root` or any descendant space
+    /// beneath `root` (WP-172 Stage 2 follow-ups round 4, SF1).
+    fn subtree_candidates(
+        &self,
+        root: slip_model::Digest,
+    ) -> Vec<(slip_model::Digest, slip_model::Digest)> {
+        let mut out = Vec::new();
+        for (&sid, cands) in &self.space_candidates {
+            if self.is_in_subtree(sid, root) {
+                for &c in cands {
+                    out.push((sid, c));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `cur` is `root` or lies strictly beneath `root` in the key
+    /// parent chain across both pre-image and post-image keys.
+    fn is_in_subtree(&self, mut cur: slip_model::Digest, root: slip_model::Digest) -> bool {
+        use slip_model::keys::Parent;
+        for _ in 0..4096 {
+            if cur == root {
+                return true;
+            }
+            match self.all_keys.get(&cur).map(|k| k.parent) {
+                Some(Parent::Unit(p)) => cur = p,
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether space `sid` (pre-image or post-image) receives a moved space
+    /// (`m(sid) != sid` and `m(sid)` is a pre-image space; W3).
+    fn space_receives_moved(&self, sid: slip_model::Digest) -> bool {
+        self.map_key(sid).is_some_and(|(m, _)| m != sid && self.pre_spaces.contains_key(&m))
+    }
+
+    /// Every strict descendant namespace (`sid != root`) under `root` across
+    /// both pre-image and post-image keys.
+    fn strict_descendant_spaces(&self, root: slip_model::Digest) -> Vec<slip_model::Digest> {
+        use slip_model::keys::KeyKind;
+        self.all_keys
+            .iter()
+            .filter(|&(&sid, k)| {
+                sid != root && k.kind == KeyKind::Namespace && self.is_in_subtree(sid, root)
+            })
+            .map(|(&sid, _)| sid)
+            .collect()
+    }
+
+    /// Whether any non-namespace rule targets a space `d` in `root`'s subtree
+    /// (`root` included), i.e., a moved entity arrives inside `root` (W4).
+    fn subtree_receives_moved_entity_rule(&self, root: slip_model::Digest) -> bool {
+        use slip_model::keys::{KeyKind, Parent};
+        let mut subtree_targets = std::collections::HashSet::new();
+        let mut spaces = self.strict_descendant_spaces(root);
+        spaces.push(root);
+        for sid in spaces {
+            subtree_targets.insert(sid);
+            if let Some((m, _)) = self.map_key(sid) {
+                subtree_targets.insert(m);
+            }
+        }
+        self.table.rules().iter().any(|r| {
+            r.kind != KeyKind::Namespace
+                && matches!(r.parent, Parent::Unit(p) if subtree_targets.contains(&p))
+        })
     }
 }
 
@@ -6290,22 +6390,109 @@ fn item9_code_semantics(
             )
         }
         "produced-space-member-stays" => all(
-            "every entry a staying hand-only member of a moved space in a produced space's scope",
-            &|d| {
-                if !matches!(kind(d).as_str(), "-wide" | "-local") {
-                    return Err("is not a hand-only member entry".to_owned());
+            "every entry a staying hand-only member (or whole staying space) of a moved space in a produced space's scope",
+            &|d| match kind(d).as_str() {
+                "-wide" | "-local" => {
+                    let n = space(d)?;
+                    if sp.moved(n) != Some(true) {
+                        return Err("is in a space n with m(n) = n".to_owned());
+                    }
+                    if sp.produced_scope(n) != Some(true) {
+                        return Err("is in a space no rule produces (nor one above it)".to_owned());
+                    }
+                    if !sp.member_stays(d.key) {
+                        return Err(
+                            "does not stay at its pre-image key in the post-image".to_owned()
+                        );
+                    }
+                    if kind(d) == "-local" && !sp.local_cand_files.contains_key(&(n, d.key)) {
+                        return Err("is not a local candidate of its space".to_owned());
+                    }
+                    Ok(())
                 }
-                let n = space(d)?;
-                if sp.moved(n) != Some(true) {
-                    return Err("is in a space n with m(n) = n".to_owned());
+                "-extra-local" => {
+                    let n = space(d)?;
+                    if !diffs
+                        .iter()
+                        .any(|o| kind(o) == "-local" && o.key == d.key && o.space == Some(n))
+                    {
+                        return Err(
+                            "is a hand `-extra-local` without a paired `-local` of the same space"
+                                .to_owned(),
+                        );
+                    }
+                    let Some(files) = sp.local_cand_files.get(&(n, d.key)) else {
+                        return Err("is not a local candidate of its space".to_owned());
+                    };
+                    if !d.text.rsplit_once(" @ ").is_some_and(|(_, f)| files.contains(f.as_bytes()))
+                    {
+                        return Err(
+                            "names a file where the local candidate is not declared".to_owned()
+                        );
+                    }
+                    if sp.moved(n) != Some(true) {
+                        return Err("is in a space n with m(n) = n".to_owned());
+                    }
+                    if sp.produced_scope(n) != Some(true) {
+                        return Err("is in a space no rule produces (nor one above it)".to_owned());
+                    }
+                    if !sp.member_stays(d.key) {
+                        return Err(
+                            "does not stay at its pre-image key in the post-image".to_owned()
+                        );
+                    }
+                    Ok(())
                 }
-                if sp.produced_scope(n) != Some(true) {
-                    return Err("is in a space no rule produces (nor one above it)".to_owned());
+                "-whole" => {
+                    let s = d.key;
+                    if d.space != Some(s) {
+                        return Err("has a mismatched whole-space key".to_owned());
+                    }
+                    if !sp
+                        .pre_spaces
+                        .get(&s)
+                        .is_some_and(|k| k.kind == KeyKind::Namespace && k.name != Name::Anonymous)
+                    {
+                        return Err("is not a named pre-image namespace".to_owned());
+                    }
+                    if sp.moved(s) != Some(true) {
+                        return Err("is a space s with m(s) = s".to_owned());
+                    }
+                    if sp.produced_scope(s) != Some(true) {
+                        return Err("is a space no rule produces (nor one above it)".to_owned());
+                    }
+                    let cands = sp.subtree_candidates(s);
+                    if cands.is_empty() {
+                        return Err("is a space with no pre-image candidates".to_owned());
+                    }
+                    if !cands.iter().all(|&(sid, _)| sp.produced_scope(sid) == Some(true)) {
+                        return Err(
+                            "encloses a space outside the produced space's scope".to_owned()
+                        );
+                    }
+                    if !cands.iter().all(|&(_, c)| sp.member_stays(c)) {
+                        return Err(
+                            "is a space with a candidate that does not stay at its pre-image key in the post-image"
+                                .to_owned(),
+                        );
+                    }
+                    if sp.space_receives_moved(s) {
+                        return Err("receives a moved space (W3)".to_owned());
+                    }
+                    if sp
+                        .strict_descendant_spaces(s)
+                        .into_iter()
+                        .any(|sid| sp.space_receives_moved(sid))
+                    {
+                        return Err("encloses a descendant space that receives a moved space (W3)"
+                            .to_owned());
+                    }
+                    if sp.subtree_receives_moved_entity_rule(s) {
+                        return Err("receives a moved entity into its subtree (W4)".to_owned());
+                    }
+                    Ok(())
                 }
-                if !sp.member_stays(d.key) {
-                    return Err("does not stay at its pre-image key in the post-image".to_owned());
-                }
-                Ok(())
+                _ => Err("is not a hand-only member or staying whole-space entry".to_owned()),
             },
         ),
         "dummy-entry" => {
@@ -6694,22 +6881,202 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
         item9_code_semantics("produced-space-member-stays", &[moved_z_diff], &psms_sp).unwrap_err();
     assert!(err.contains("does not stay"), "{err}");
 
-    // SF1(c) — kill Q2b: `produced-space-member-stays` MUST reject any diff
-    // kind other than `-wide` / `-local`, even when the key stays in a moved
-    // space inside a produced space's scope.
-    for bad_text in [
-        "+wide acme::y()",
-        "+local acme::y()",
-        "-extra-key acme::y()",
-        "-extra-local acme::y() @ main.cpp",
-        "-whole acme",
-        "-space acme",
+    // SF1(c) / Round 4 SF1 — kill Q2b: `produced-space-member-stays` MUST
+    // reject disallowed diff kinds (`+wide`, `+local`, `-extra-key`, `-space`),
+    // MUST reject `-extra-local` for a wide key (both standalone and paired
+    // with a fake `-local`), and MUST reject `-whole acme` when any candidate
+    // of `acme` moves (`acme::z()`).
+    for (bad_text, want_err) in [
+        ("+wide acme::y()", "hand-only member or staying whole-space entry"),
+        ("+local acme::y()", "hand-only member or staying whole-space entry"),
+        ("-extra-key acme::y()", "hand-only member or staying whole-space entry"),
+        ("-space acme", "hand-only member or staying whole-space entry"),
+        ("-extra-local acme::y() @ main.cpp", "without a paired `-local`"),
+        ("-whole acme", "does not stay"),
     ] {
         let bad_key = if bad_text.ends_with(" acme") { acme_sid } else { y_key };
         let bad = CoverageDiff { text: bad_text.to_owned(), key: bad_key, space: Some(acme_sid) };
         let err =
             item9_code_semantics("produced-space-member-stays", &[bad], &psms_sp).unwrap_err();
-        assert!(err.contains("hand-only member entry"), "{bad_text}: {err}");
+        assert!(err.contains(want_err), "{bad_text}: {err}");
+    }
+    // Q2b strengthened: both a standalone `-local` for a wide key AND pairing
+    // a wide key with a synthetic `-local` + `-extra-local` MUST be rejected
+    // (wide key is not a local candidate).
+    {
+        let fake_local =
+            CoverageDiff { text: "-local acme::y()".to_owned(), key: y_key, space: Some(acme_sid) };
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            std::slice::from_ref(&fake_local),
+            &psms_sp,
+        )
+        .unwrap_err();
+        assert!(err.contains("not a local candidate"), "{err}");
+        let fake_pair = [
+            fake_local,
+            CoverageDiff {
+                text: "-extra-local acme::y() @ main.cpp".to_owned(),
+                key: y_key,
+                space: Some(acme_sid),
+            },
+        ];
+        let err =
+            item9_code_semantics("produced-space-member-stays", &fake_pair, &psms_sp).unwrap_err();
+        assert!(err.contains("not a local candidate"), "{err}");
+    }
+
+    // Round 4 SF1: all four relaxed `produced-space-member-stays` shapes
+    // (`-local`+`-extra-local`, unnamed ns, mixed wide+local+unnamed, and
+    // `-whole s` on a staying nested produced-scope space) pass their own
+    // semantic check AND reject adversarial variants.
+    {
+        for shape in [
+            "new-psms-local-simple",
+            "new-psms-unnamed-ns",
+            "new-psms-mixed",
+            "new-psms-nested-whole",
+        ] {
+            let (s_diffs, s_sp) = item9_fixture_coverage(&dir_of(shape)).unwrap();
+            item9_code_semantics("produced-space-member-stays", &s_diffs, &s_sp)
+                .unwrap_or_else(|e| panic!("{shape}: {e}"));
+        }
+
+        // Adversarial variants on `new-psms-mixed` (has staying local `acme::s()`
+        // in `acme` and staying local `acme::(anonymous namespace)::h()` in anon):
+        let (mix_diffs, mix_sp) = item9_fixture_coverage(&dir_of("new-psms-mixed")).unwrap();
+        let loc_s = mix_diffs.iter().find(|d| d.text == "-local acme::s()").unwrap().clone();
+        let ext_s = mix_diffs
+            .iter()
+            .find(|d| d.text == "-extra-local acme::s() @ main.cpp")
+            .unwrap()
+            .clone();
+        let loc_h = mix_diffs
+            .iter()
+            .find(|d| d.text == "-local acme::(anonymous namespace)::h()")
+            .unwrap()
+            .clone();
+        let ext_h = mix_diffs
+            .iter()
+            .find(|d| d.text == "-extra-local acme::(anonymous namespace)::h() @ main.cpp")
+            .unwrap()
+            .clone();
+        assert_ne!(loc_s.space, loc_h.space, "s and h live in different spaces");
+
+        // 1. Standalone `-extra-local` for a real staying local key (no paired `-local`) -> rejected.
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            std::slice::from_ref(&ext_s),
+            &mix_sp,
+        )
+        .unwrap_err();
+        assert!(err.contains("without a paired `-local`"), "{err}");
+
+        // 2. `-extra-local` whose space differs from its paired `-local` -> rejected.
+        let wrong_space_ext = CoverageDiff { space: loc_h.space, ..ext_s.clone() };
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            &[loc_s.clone(), wrong_space_ext],
+            &mix_sp,
+        )
+        .unwrap_err();
+        assert!(err.contains("without a paired `-local`"), "{err}");
+
+        // 3. `-extra-local` paired only with a DIFFERENT key's `-local` -> rejected.
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            &[loc_s.clone(), ext_h.clone()],
+            &mix_sp,
+        )
+        .unwrap_err();
+        assert!(err.contains("without a paired `-local`"), "{err}");
+
+        // 4. `-extra-local` naming a wrong file even beside a valid `-local` -> rejected.
+        let wrong_file_ext =
+            CoverageDiff { text: "-extra-local acme::s() @ wrong.cpp".to_owned(), ..ext_s.clone() };
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            &[loc_s.clone(), wrong_file_ext],
+            &mix_sp,
+        )
+        .unwrap_err();
+        assert!(err.contains("file where the local candidate is not declared"), "{err}");
+
+        // 5. `-whole` on an unnamed namespace in produced scope -> rejected.
+        let anon_sid = loc_h.space.unwrap();
+        let whole_anon = CoverageDiff {
+            text: "-whole acme::(anonymous namespace)".to_owned(),
+            key: anon_sid,
+            space: Some(anon_sid),
+        };
+        let err = item9_code_semantics("produced-space-member-stays", &[whole_anon], &mix_sp)
+            .unwrap_err();
+        assert!(err.contains("named pre-image namespace"), "{err}");
+
+        // 6. `-whole acme` on `new-psms-nested-whole` -> rejected because
+        // `acme::z()` moved (even though `acme::sub` and `acme::sub::deep` stayed).
+        let (nw_diffs, nw_sp) = item9_fixture_coverage(&dir_of("new-psms-nested-whole")).unwrap();
+        assert!(nw_diffs.iter().any(|d| d.text == "-whole acme::sub"));
+        let nw_acme = *nw_sp
+            .pre_spaces
+            .iter()
+            .find(|(_, k)| matches!(&k.name, slip_model::keys::Name::Identifier(b) if b == b"acme"))
+            .unwrap()
+            .0;
+        let whole_nw_acme =
+            CoverageDiff { text: "-whole acme".to_owned(), key: nw_acme, space: Some(nw_acme) };
+        let err = item9_code_semantics("produced-space-member-stays", &[whole_nw_acme], &nw_sp)
+            .unwrap_err();
+        assert!(err.contains("does not stay"), "{err}");
+    }
+
+    // Round 4 N1 — kill mutant `R1` (`member_stays` dropping `!post_moved_from`):
+    // In `new-psms-moved-twin`, `legacy::z()` moved to `acme::z()` (so `acme::z()`
+    // IS present in `post_keys`) while `acme::z()` moved to `modern::z()` (so
+    // `acme::z()` IS ALSO in `post_moved_from`). `member_stays(acme::z())` MUST
+    // return `false` ONLY because of `!post_moved_from`, rejecting both `-wide
+    // acme::z()` and `-whole acme`.
+    {
+        let (twin_diffs, twin_sp) = item9_fixture_coverage(&dir_of("new-psms-moved-twin")).unwrap();
+        assert_eq!(
+            twin_diffs.iter().map(|d| d.text.as_str()).collect::<Vec<_>>(),
+            ["-wide acme::y()"]
+        );
+        item9_code_semantics("produced-space-member-stays", &twin_diffs, &twin_sp).unwrap();
+        let twin_acme = twin_diffs[0].space.unwrap();
+        let twin_y = twin_diffs[0].key;
+        let twin_z = *twin_sp
+            .space_candidates
+            .get(&twin_acme)
+            .unwrap()
+            .iter()
+            .find(|&&k| k != twin_y)
+            .expect("new-psms-moved-twin has moving candidate acme::z()");
+        assert!(
+            twin_sp.post_keys.contains(&twin_z),
+            "post-image acme::z() (from legacy::z()) must occupy acme::z()'s key in post_keys"
+        );
+        assert!(
+            twin_sp.post_moved_from.contains(&twin_z),
+            "post-image modern::z() must map to acme::z() in post_moved_from"
+        );
+        assert!(
+            !twin_sp.member_stays(twin_z),
+            "acme::z() has a moved post-image twin and must NOT count as staying (kills R1)"
+        );
+        let twin_z_diff = CoverageDiff {
+            text: "-wide acme::z()".to_owned(),
+            key: twin_z,
+            space: Some(twin_acme),
+        };
+        let err = item9_code_semantics("produced-space-member-stays", &[twin_z_diff], &twin_sp)
+            .unwrap_err();
+        assert!(err.contains("does not stay"), "{err}");
+        let twin_whole_acme =
+            CoverageDiff { text: "-whole acme".to_owned(), key: twin_acme, space: Some(twin_acme) };
+        let err = item9_code_semantics("produced-space-member-stays", &[twin_whole_acme], &twin_sp)
+            .unwrap_err();
+        assert!(err.contains("does not stay"), "{err}");
     }
 
     // SF1(c) — kill Q2a: on a real fixture with a matched descendant beneath a
@@ -6745,6 +7112,14 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
                 CoverageDiff { text: format!("-wide {label}"), key: member_key, space: Some(sid) };
             let err =
                 item9_code_semantics("produced-space-member-stays", &[syn], &reset_sp).unwrap_err();
+            assert!(err.contains("no rule produces"), "{label}: {err}");
+        }
+        // `-whole` on a reset descendant (outside produced scope) MUST also be rejected.
+        for (sid, label) in [(sub_id, "acme::sub"), (deep_id, "acme::sub::deep")] {
+            let syn_whole =
+                CoverageDiff { text: format!("-whole {label}"), key: sid, space: Some(sid) };
+            let err = item9_code_semantics("produced-space-member-stays", &[syn_whole], &reset_sp)
+                .unwrap_err();
             assert!(err.contains("no rule produces"), "{label}: {err}");
         }
     }
@@ -6821,6 +7196,173 @@ fn wp172_item9_fixture_code_tie_rejects_wrong_codes() {
         "key-entry-does-not-cover-local",
     ] {
         item9_code_semantics(wrong_form, &unlisted_diffs, &unlisted_sp).unwrap_err();
+    }
+
+    // PR #70 Fix Round 1 — WA1 (W3 on `-whole`), SF1 (R5), SF2 (R6), and
+    // adversarial variants of "validator relaxed beyond its documented claim".
+    let find_space_path = |sp: &Item9Spaces, segs: &[&str]| -> slip_model::Digest {
+        use slip_model::keys::{Name, Parent};
+        let mut parent = Parent::Root;
+        let mut cur = None;
+        for &seg in segs {
+            let found = sp
+                .pre_spaces
+                .iter()
+                .find(|(_, k)| {
+                    k.parent == parent
+                        && matches!(&k.name, Name::Identifier(b) if b == seg.as_bytes())
+                })
+                .unwrap_or_else(|| panic!("missing pre-image space segment `{seg}` in {segs:?}"))
+                .0;
+            cur = Some(*found);
+            parent = Parent::Unit(*found);
+        }
+        cur.expect("non-empty path")
+    };
+
+    // WA1: `-whole` MUST be rejected at depth 0 (`acme`), depth 1 (`acme::sub`),
+    // and depth 2 (`acme::mid`) whenever `s` or a descendant receives a moved
+    // space (W3), while each fixture's valid member-wise list passes.
+    for (fx, segs, label, want_err) in [
+        ("psms-whole-acme-receives", &["acme"][..], "acme", "receives a moved space (W3)"),
+        (
+            "psms-whole-sub-receives-moved",
+            &["acme", "sub"][..],
+            "acme::sub",
+            "receives a moved space (W3)",
+        ),
+        (
+            "psms-whole-desc-receives",
+            &["acme", "mid"][..],
+            "acme::mid",
+            "receives a moved space (W3)",
+        ),
+        // WA1-V8: 3-step chain (`old => mid_ns => acme => modern`) receiving `mid_ns::sub`.
+        (
+            "psms-whole-chained-receives",
+            &["acme", "sub"][..],
+            "acme::sub",
+            "receives a moved space (W3)",
+        ),
+    ] {
+        let (fx_diffs, fx_sp) = item9_fixture_coverage(&dir_of(fx)).unwrap();
+        item9_code_semantics("produced-space-member-stays", &fx_diffs, &fx_sp)
+            .unwrap_or_else(|e| panic!("{fx} valid hand list: {e}"));
+        let sid = find_space_path(&fx_sp, segs);
+        let syn_whole =
+            CoverageDiff { text: format!("-whole {label}"), key: sid, space: Some(sid) };
+        let err =
+            item9_code_semantics("produced-space-member-stays", &[syn_whole], &fx_sp).unwrap_err();
+        assert!(err.contains(want_err), "{fx} -whole {label}: {err}");
+    }
+
+    // WA1 strict-descendant W3 (kills `WA1-M2` via Err -> Ok flip): `s` itself
+    // receives NO moved space (`!space_receives_moved(s)`), while a strict
+    // descendant (empty in pre-image, depth-3 post-image-only, or flattened
+    // target) receives a moved space -> `-whole s` MUST be rejected.
+    for (fx, segs, label) in [
+        ("psms-whole-strict-desc-receives", &["acme", "mid"][..], "acme::mid"),
+        ("psms-whole-deep-post-desc-receives", &["acme", "mid"][..], "acme::mid"),
+        ("psms-whole-deep-post-desc-receives", &["acme", "mid", "sub"][..], "acme::mid::sub"),
+        ("psms-whole-flatten-into-desc", &["acme", "mid"][..], "acme::mid"),
+    ] {
+        let (fx_diffs, fx_sp) = item9_fixture_coverage(&dir_of(fx)).unwrap();
+        item9_code_semantics("produced-space-member-stays", &fx_diffs, &fx_sp)
+            .unwrap_or_else(|e| panic!("{fx} valid hand list: {e}"));
+        let sid = find_space_path(&fx_sp, segs);
+        assert!(
+            !fx_sp.space_receives_moved(sid),
+            "{fx}: {label} itself must NOT receive a moved space so WA1-M2 is cleanly exercised"
+        );
+        let syn_whole =
+            CoverageDiff { text: format!("-whole {label}"), key: sid, space: Some(sid) };
+        let err =
+            item9_code_semantics("produced-space-member-stays", &[syn_whole], &fx_sp).unwrap_err();
+        assert!(
+            err.contains("encloses a descendant space that receives a moved space (W3)"),
+            "{fx} -whole {label}: {err}"
+        );
+    }
+
+    // WA1 positive control: sibling receives moved space (`acme::sib` receives
+    // `legacy::sib`) while `acme::sub`'s subtree receives nothing -> `-whole acme::sub`
+    // MUST still be accepted.
+    {
+        let (sib_diffs, sib_sp) =
+            item9_fixture_coverage(&dir_of("psms-whole-sibling-receives")).unwrap();
+        assert!(
+            sib_diffs.iter().any(|d| d.text == "-whole acme::sub"),
+            "psms-whole-sibling-receives must emit -whole acme::sub: {sib_diffs:?}"
+        );
+        item9_code_semantics("produced-space-member-stays", &sib_diffs, &sib_sp).unwrap();
+    }
+
+    // WA1-V9: single-entity arrival into `s` (`relocate other::q() => acme::sub :: q`)
+    // without any moved space -> `-whole acme::sub` MUST be rejected (W4).
+    {
+        let (ent_diffs, ent_sp) =
+            item9_fixture_coverage(&dir_of("psms-whole-entity-into-sub")).unwrap();
+        item9_code_semantics("produced-space-member-stays", &ent_diffs, &ent_sp).unwrap();
+        let sub_id = find_space_path(&ent_sp, &["acme", "sub"]);
+        assert!(!ent_sp.space_receives_moved(sub_id));
+        let syn_whole =
+            CoverageDiff { text: "-whole acme::sub".to_owned(), key: sub_id, space: Some(sub_id) };
+        let err =
+            item9_code_semantics("produced-space-member-stays", &[syn_whole], &ent_sp).unwrap_err();
+        assert!(err.contains("receives a moved entity into its subtree (W4)"), "{err}");
+    }
+
+    // SF1 (kills `R5`): reset descendant *below* a whole-listed `s` (`acme::mid`
+    // in produced scope, `acme::mid::sub` reset by `relocate legacy2 => acme::mid :: sub`).
+    // Tested both on the real fixture AND on a null-move observer clone (with
+    // `legacy2` absent from `pre_spaces` so W3 does NOT fire), ensuring turning
+    // off the subtree produced-scope check flips Err -> Ok(()).
+    {
+        let (rd_diffs, rd_sp) = item9_fixture_coverage(&dir_of("psms-whole-reset-desc")).unwrap();
+        item9_code_semantics("produced-space-member-stays", &rd_diffs, &rd_sp).unwrap();
+        let mid_id = find_space_path(&rd_sp, &["acme", "mid"]);
+        let sub_id = find_space_path(&rd_sp, &["acme", "mid", "sub"]);
+        let legacy2_id = find_space_path(&rd_sp, &["legacy2"]);
+        assert_eq!(rd_sp.produced_scope(mid_id), Some(true));
+        assert_eq!(rd_sp.produced_scope(sub_id), Some(false));
+        let syn_whole =
+            CoverageDiff { text: "-whole acme::mid".to_owned(), key: mid_id, space: Some(mid_id) };
+        let err = item9_code_semantics(
+            "produced-space-member-stays",
+            std::slice::from_ref(&syn_whole),
+            &rd_sp,
+        )
+        .unwrap_err();
+        assert!(err.contains("outside the produced space's scope"), "{err}");
+
+        // Null-move observer clone: `legacy2` is absent from `pre_spaces`, so
+        // W3 is false on both `acme::mid` and `acme::mid::sub`; ONLY R5's
+        // subtree produced-scope check rejects `-whole acme::mid`.
+        let mut no_src_sp = rd_sp.clone();
+        no_src_sp.pre_spaces.remove(&legacy2_id);
+        assert!(!no_src_sp.space_receives_moved(mid_id));
+        assert!(!no_src_sp.space_receives_moved(sub_id));
+        let err = item9_code_semantics("produced-space-member-stays", &[syn_whole], &no_src_sp)
+            .unwrap_err();
+        assert!(err.contains("outside the produced space's scope"), "{err}");
+    }
+
+    // SF2 (kills `R6`): synthetic `-whole` on an empty, named, moved space in
+    // produced scope (`acme::sub {}` in `psms-whole-empty-sub`) MUST be
+    // rejected by the `cands.is_empty()` guard.
+    {
+        let (emp_diffs, emp_sp) = item9_fixture_coverage(&dir_of("psms-whole-empty-sub")).unwrap();
+        item9_code_semantics("whole-namespace-empty", &emp_diffs, &emp_sp).unwrap();
+        let sub_id = find_space_path(&emp_sp, &["acme", "sub"]);
+        assert_eq!(emp_sp.moved(sub_id), Some(true));
+        assert_eq!(emp_sp.produced_scope(sub_id), Some(true));
+        assert!(emp_sp.subtree_candidates(sub_id).is_empty());
+        assert!(!emp_sp.space_receives_moved(sub_id));
+        let syn_whole =
+            CoverageDiff { text: "-whole acme::sub".to_owned(), key: sub_id, space: Some(sub_id) };
+        let err =
+            item9_code_semantics("produced-space-member-stays", &[syn_whole], &emp_sp).unwrap_err();
+        assert!(err.contains("no pre-image candidates"), "{err}");
     }
 }
 

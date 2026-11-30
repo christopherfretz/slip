@@ -1,0 +1,3 @@
+differs: produced-space-member-stays acme is moved (m(acme) = legacy) and produced by relocate acme => :: modern, so enumerate lists none of its members; hand-written existing.txt lists staying local acme::s() in main.cpp
+-extra-local acme::s() @ main.cpp
+-local acme::s()
