@@ -230,7 +230,10 @@ fn facts(w: &World) -> Facts {
     let sections: Vec<_> = w.truths.iter().map(section_of).collect();
     let kept = sections
         .iter()
-        .map(|s| s.as_ref().map_or_else(BTreeSet::new, |s| s.cuts.iter().map(|c| c.file.clone()).collect()))
+        .map(|s| {
+            s.as_ref()
+                .map_or_else(BTreeSet::new, |s| s.cuts.iter().map(|c| c.file.clone()).collect())
+        })
         .collect();
     let cuts_more = sections.iter().map(|s| s.as_ref().map_or(0, |s| s.cuts_more)).collect();
     Facts { kept, cuts_more, sections }
@@ -262,7 +265,11 @@ fn expected_text(w: &World, f: &Facts) -> Vec<String> {
         let open = droppers.iter().any(|(i, _, last)| !f.kept[*i].contains(c) && c > last);
         // Truth: the observer count.
         if open {
-            assert!(holders >= listers.len(), "observers: at least {} but {holders}", listers.len());
+            assert!(
+                holders >= listers.len(),
+                "observers: at least {} but {holders}",
+                listers.len()
+            );
         } else {
             assert_eq!(holders, listers.len(), "observers exact");
         }
