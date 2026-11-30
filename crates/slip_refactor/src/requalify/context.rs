@@ -77,6 +77,9 @@ pub(crate) struct CtxInfo {
     pub post_ns: Vec<NsSegment>,
 }
 
+/// Names declared directly in each pre-image namespace path.
+type NsNameIndex = HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>>;
+
 /// Extracted target metadata of a `UsingDirective`, `NamespaceAlias`, or
 /// `Using` declaration for WA3 / SF6 reliability checks.
 struct DeclTargetRef {
@@ -136,7 +139,7 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     ns_paths: Option<HashSet<Vec<Vec<u8>>>>,
     /// Lazily-built names declared directly in each pre-image namespace
     /// path (directives that reach a merged namespace, WB3).
-    ns_member_names: Option<HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>>>,
+    ns_member_names: Option<NsNameIndex>,
     /// Lazily-built index of Kiln's per-specialisation rows by pattern entry
     /// (Kiln's `specs_of` scans the whole table on every call).
     specs_by_entry: Option<Vec<(WrittenRefId, SpecRefId)>>,
@@ -526,21 +529,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         }
         let ast = self.unit.ast();
         let sm = self.unit.sm();
-        // Walk up to the root opening (`path_with_anon == rule.from`).
-        let mut root = None;
-        let mut cur = Some(ns_decl);
-        for _ in 0..256 {
-            let Some(x) = cur else { break };
-            let node = ast.decls.get(x);
-            if node.kind() == DeclKind::Namespace
-                && !is_synthetic_or_invalid(ast, x)
-                && self.ns_cache.path_with_anon(ast, x) == self.rule.from
-            {
-                root = Some(x);
-                break;
-            }
-            cur = node.ctx();
-        }
+        let root = self.root_opening(ns_decl);
         let moves = if let Some(r) = root
             && let Some(ext) = ast.decl_extents.get(r)
             && ext.full.lo.is_valid()
@@ -568,6 +557,124 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         };
         self.block_moves_cache.insert(ns_decl, moves);
         Ok(moves)
+    }
+
+    /// The root opening (`path_with_anon == rule.from`) of the namespace
+    /// block that holds `ns_decl`, if it is under `from`.
+    fn root_opening(&mut self, ns_decl: DeclId) -> Option<DeclId> {
+        let ast = self.unit.ast();
+        let mut cur = Some(ns_decl);
+        for _ in 0..256 {
+            let x = cur?;
+            let node = ast.decls.get(x);
+            if node.kind() == DeclKind::Namespace
+                && !is_synthetic_or_invalid(ast, x)
+                && self.ns_cache.path_with_anon(ast, x) == self.rule.from
+            {
+                return Some(x);
+            }
+            cur = node.ctx();
+        }
+        None
+    }
+
+    /// The moving units declared at namespace scope inside the block whose
+    /// root opening holds `decl` (a namespace-scope using-directive, which
+    /// has no unit of its own and goes where its block goes): staying them
+    /// keeps the block, and the directive, where it was.
+    pub(crate) fn block_mover_pins(&mut self, decl: DeclId) -> Vec<(Digest, String)> {
+        let ast = self.unit.ast();
+        let Some(root) = ast.decls.get(decl).ctx().and_then(|ns| self.root_opening(ns)) else {
+            return Vec::new();
+        };
+        let members: Vec<(DeclId, DeclId)> = ast
+            .decls
+            .ids()
+            .filter_map(|d| {
+                let c = ast.decls.get(d).ctx()?;
+                (ast.decls.get(d).kind() != DeclKind::Namespace
+                    && ast.decls.get(c).kind() == DeclKind::Namespace)
+                    .then_some((d, c))
+            })
+            .collect();
+        let mut pins = std::collections::BTreeMap::new();
+        let mut roots: HashMap<DeclId, bool> = HashMap::new();
+        for (d, c) in members {
+            let in_block = if let Some(&b) = roots.get(&c) {
+                b
+            } else {
+                let b = self.root_opening(c) == Some(root);
+                roots.insert(c, b);
+                b
+            };
+            if !in_block {
+                continue;
+            }
+            // A namespace-scope declaration with no unit of its own (a
+            // directive, `static_assert`) has nothing to pin.
+            let Ok(ei) = self.entity_info(d) else { continue };
+            if ei.moves
+                && let Some(k) = ei.unit_key
+            {
+                pins.entry(k).or_insert(ei.unit_display);
+            }
+        }
+        pins.into_iter().collect()
+    }
+
+    /// The using-directives and namespace aliases through which `decl`'s
+    /// target was found (recursively, as `compute_decl_target_reliable`
+    /// walks them) that move: the declarations whose staying keeps the
+    /// target's lookup as it was (WP-195 FR2, ruling 0's curing pins).
+    pub(crate) fn moved_target_holders(&mut self, decl: DeclId) -> Result<Vec<DeclId>, String> {
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        self.collect_moved_holders(decl, &mut seen, &mut out)?;
+        Ok(out)
+    }
+
+    fn collect_moved_holders(
+        &mut self,
+        decl: DeclId,
+        seen: &mut HashSet<DeclId>,
+        out: &mut Vec<DeclId>,
+    ) -> Result<(), String> {
+        if !seen.insert(decl) {
+            return Ok(());
+        }
+        for target in self.collect_decl_target_refs(decl) {
+            let mut via: Vec<DeclId> = Vec::new();
+            if let Some(u) = target.comps.first().and_then(|&(_, u)| u).or(target.ref_udir)
+                && !is_synthetic_or_invalid(self.unit.ast(), u)
+            {
+                via.push(u);
+            }
+            for (e, _) in &target.comps {
+                if let Some(e) = *e
+                    && self.unit.ast().decls.get(e).kind() == DeclKind::NamespaceAlias
+                {
+                    via.push(e);
+                }
+            }
+            if let Some(e) = target.entity
+                && self.unit.ast().decls.get(e).kind() == DeclKind::NamespaceAlias
+            {
+                via.push(e);
+            }
+            for v in via {
+                let moves = if self.unit.ast().decls.get(v).kind() == DeclKind::NamespaceAlias {
+                    self.entity_info(v)?.moves
+                } else {
+                    let parent = self.unit.ast().decls.get(v).ctx();
+                    self.ctx_info(parent)?.moves
+                };
+                if moves {
+                    out.push(v);
+                }
+                self.collect_moved_holders(v, seen, out)?;
+            }
+        }
+        Ok(())
     }
 
     /// Decomposes the immediate namespace qualifier chain of entry `id`
@@ -970,7 +1077,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         self.ns_names_index().get(path).is_some_and(|s| s.iter().any(|k| pred(k)))
     }
 
-    fn ns_names_index(&mut self) -> &HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>> {
+    fn ns_names_index(&mut self) -> &NsNameIndex {
         if self.ns_member_names.is_none() {
             let ast = self.unit.ast();
             let pairs: Vec<(DeclId, DeclId)> = ast

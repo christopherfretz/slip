@@ -271,8 +271,13 @@ fn verdict_qualified<L: BasisPartLoader>(
     }
     // Ruling 5: a reference that touches nothing under `from` (its entity,
     // its scope, its context and every component of its qualifier stay
-    // where they are) is never respelled.
-    if !ent.under_from
+    // where they are) is never respelled, unless its first identifier is
+    // captured: a mover arriving on the unchanged chain (R11, `c21`: code in
+    // a resident `acme` naming `other2::f` while `legacy::other2` arrives)
+    // or a new directive (U1) changes what it finds. Capture is per file, so
+    // this over-qualifies (`::other2::f`) and never under-qualifies.
+    if !first_captured
+        && !ent.under_from
         && !scope_under_from
         && !cinfo.moves
         && !qualifier_touches_from(ctx, &rd.qual)
@@ -797,6 +802,25 @@ fn verdict_ns_target<L: BasisPartLoader>(
         if pins.is_empty() {
             pins = ctx_movers(&cinfo);
         }
+    }
+    if pins.is_empty()
+        && let Some(d) = decl
+    {
+        // Untouched holder: what changed is a directive or alias its target
+        // was found through, which moved (c16). Staying it (a directive goes
+        // with its block's units) cures it.
+        let mut cure: BTreeMap<Digest, String> = BTreeMap::new();
+        for h in ctx.moved_target_holders(d)? {
+            if ctx.ast().decls.get(h).kind() == DeclKind::NamespaceAlias {
+                let hi = ctx.entity_info(h)?;
+                if let Some(k) = hi.unit_key {
+                    cure.entry(k).or_insert(hi.unit_display);
+                }
+            } else {
+                cure.extend(ctx.block_mover_pins(h));
+            }
+        }
+        pins = cure.into_iter().collect();
     }
     let subjects = if pins.is_empty() {
         let ti = ctx.entity_info(target)?;

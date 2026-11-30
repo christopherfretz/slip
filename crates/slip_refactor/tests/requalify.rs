@@ -3192,7 +3192,7 @@ fn assert_clang_runs_post(res: &CaseResult) {
         .expect("create clang run tree");
     let root = tree.root();
     for (tu, text) in &res.actual_post {
-        if !tu.ends_with(".cpp")
+        if Path::new(tu).extension().is_none_or(|e| e != "cpp")
             || tu.starts_with("dep/")
             || !text.windows(8).any(|w| w == b"int main")
         {
@@ -3556,6 +3556,155 @@ fn fr2_declarator_outside_main_file_refused_crossing() {
     fr2_run("c07-inc-reference-not-decl");
 }
 
+/// The votes the re-check's surviving mutants X2 and X6 removed, where they
+/// matter: a macro body expanded both in a moving function, whose `val()`
+/// needs `legacy::val()`, and in staying code where the same token keeps:
+/// found through a using-directive (c11, R2(c)) or a name a dependent base's
+/// using-declaration brings in (c12, no found set, ruling 5). Without the
+/// keep's vote the edit lands and the staying expansion calls
+/// `legacy::val()` (7, not 1): it must contest.
+#[test]
+fn fr2_keeps_in_shared_macro_bodies_contest() {
+    fr2_run("c11-r2c-keep-in-shared-macro-body");
+    fr2_run("c12-no-found-set-keep-in-shared-macro-body");
+}
+
+/// Ruling 1 on a using-declaration's snapshot. c14: `using legacy::f;` would
+/// become `using acme::f;`, which also snapshots the dependency's
+/// `acme::f(double)` (`f(1.0)` would give 2, not 1): refused, `f` pinned.
+/// c13: a split (`f(double)` moves, `f(int)` stays) keeps the
+/// using-declaration, whose qualifier still names `f(int)`, and the use
+/// that found the mover is respelled by its own row (2 as before).
+#[test]
+fn fr2_using_declaration_merge_refused_split_judged_by_uses() {
+    fr2_run("c14-using-decl-merge");
+    fr2_cured("c14-using-decl-merge", "stay legacy::f(int)");
+    fr2_correct("c13-using-decl-split");
+}
+
+/// Ruling 2 with no ADL mover: `helper(t)` in a moving template has an empty
+/// definition-context set and ADL only through `other::K`, but from `acme`
+/// ordinary lookup would find the dependency's better `acme::helper(T &)`
+/// (99, not 1): refused, the context pinned.
+#[test]
+fn fr2_dependent_empty_set_moved_context_gain() {
+    fr2_run("c15-dep-empty-set-moved-ctx-gain");
+}
+
+/// Ruling 6 through a chain, and ruling 0's curing pins. c16: a staying
+/// `using namespace sub2;` found `sub2` through a directive whose block
+/// moves; post-image it would nominate `::sub2` (99, not 6). It is refused
+/// pinning that block's mover `legacy::m` (it was `pin none`), which cures
+/// it. c17 (kills X3): the alias `S = A1::in` is untouched, but `A1` was
+/// found through that moving directive, so `S` is not reliable and `S::y`
+/// is respelled from the root.
+#[test]
+fn fr2_directive_and_alias_chains() {
+    fr2_run("c16-directive-chain");
+    fr2_cured("c16-directive-chain", "stay legacy::m");
+    fr2_correct("c17-alias-chain");
+}
+
+/// Ruling 5. c18: untouched code naming `other2::f`, found through
+/// `other2`'s using-directives (resolved and dependent), is neither
+/// respelled nor refused; c19 is the same beside a dependency's
+/// `acme::other2`. c20: a qualifier under `from` (`legacy::sub2::f()`,
+/// found through `sub2`'s directive to `::other`) is respelled by its
+/// referent.
+#[test]
+fn fr2_qualified_names_found_through_directives() {
+    fr2_correct("c18-untouched-qualified-through-directive");
+    fr2_correct("c19-untouched-qualified-captured-identifier");
+    fr2_correct("c20-moved-qualifier-through-directive");
+}
+
+/// The claims inside `lo..hi`: the `Replace` texts and the `Refuse` reasons.
+fn r5_claims_in(
+    edits: &slip_model::edits::Edits,
+    lo: u64,
+    hi: u64,
+) -> (Vec<String>, Vec<slip_model::edits::Reason>) {
+    let inside: Vec<_> =
+        edits.claims.iter().filter(|c| c.lo >= lo && c.hi <= hi).cloned().collect();
+    let reps = replaced_spelled_texts(&slip_model::edits::Edits {
+        claims: inside.clone(),
+        ..edits.clone()
+    });
+    let refused = inside
+        .iter()
+        .filter(|c| c.stance == slip_model::edits::Stance::Refuse)
+        .map(|c| c.reason)
+        .collect();
+    (reps, refused)
+}
+
+fn r5_run(tag: &str, files: &[(&str, &str)], captured: &[u8]) -> slip_model::edits::Edits {
+    let mut status = HashMap::new();
+    status.insert(captured.to_vec(), CaptureStatus::Captured);
+    run_engine_on_tu(
+        tag,
+        rule(),
+        "",
+        files,
+        "a.cpp",
+        MapCapture { status, ..Default::default() },
+        DirectiveDecision::Untouched,
+        None,
+    )
+    .0
+}
+
+/// Ruling 5 with capture (c19; kills R5e, R5f): capture is per file, so a
+/// moving context in `a.cpp` (beside a dependency's `acme::other2`) makes
+/// `other2` captured for the untouched code too. Its resolved names are
+/// respelled by their referents (R3: `other::f`, `other3::f`, the entities
+/// the directives found) and its dependent name is
+/// refused `dependent` (`09` §11.3: no pin cures capture); none is kept with
+/// the bare spelling.
+#[test]
+fn fr2_untouched_code_with_a_captured_first_identifier() {
+    let p = FR2_PROBES
+        .iter()
+        .find(|p| p.name == "c19-untouched-qualified-captured-identifier")
+        .unwrap();
+    let a = p.files.iter().find(|f| f.0 == "a.cpp").unwrap().1;
+    let edits = r5_run("fr2-r5-captured-untouched", p.files, b"other2");
+    let lo = u64::try_from(a.find("namespace stays").unwrap()).unwrap();
+    let hi = u64::try_from(a.find("static_assert(stays").unwrap()).unwrap();
+    let (reps, refused) = r5_claims_in(&edits, lo, hi);
+    assert_eq!(reps, ["other::f", "other3::f"], "resolved names respelled by referent (R3)");
+    assert_eq!(refused, [slip_model::edits::Reason::Dependent], "the dependent name refused");
+}
+
+/// R11 through a qualifier (c21; kills R5e, R5f): code in a resident `acme`
+/// names `other2::f`; `legacy::other2` arrives as `acme::other2`, so the
+/// unchanged chain finds the arrival post-image (a silent `1 -> 2`). Nothing
+/// it names is under `from` and its context does not move, yet the captured
+/// first identifier is respelled (`::other2::f`) or, dependent, refused.
+#[test]
+fn fr2_arrival_captures_an_untouched_qualified_name() {
+    let a = "namespace other2 {\n\
+             constexpr int f() { return 1; }\n\
+             template <class T> constexpr int g(T) { return 1; }\n\
+             }\n\
+             namespace legacy { namespace other2 {\n\
+             constexpr int f() { return 2; }\n\
+             template <class T> constexpr int g(T) { return 2; }\n\
+             } }\n\
+             namespace acme {\n\
+             constexpr int h() { return other2::f(); }\n\
+             template <class T> constexpr int d(T t) { return other2::g(t); }\n\
+             }\n\
+             static_assert(acme::h() == 1);\n\
+             static_assert(acme::d(0) == 1);\n";
+    let edits = r5_run("fr2-r11-arrival-qualified", &[("a.cpp", a)], b"other2");
+    let lo = u64::try_from(a.find("namespace acme").unwrap()).unwrap();
+    let hi = u64::try_from(a.find("static_assert(acme").unwrap()).unwrap();
+    let (reps, refused) = r5_claims_in(&edits, lo, hi);
+    assert_eq!(reps, ["::other2::f"], "the arrival's capture is respelled away");
+    assert_eq!(refused, [slip_model::edits::Reason::Dependent], "the dependent name refused");
+}
+
 /// The remaining round-2 probes, which were already right: they stay right.
 #[test]
 fn fr2_other_probes_stay_right() {
@@ -3595,6 +3744,188 @@ struct Fr2Probe {
 }
 
 const FR2_PROBES: &[Fr2Probe] = &[
+    Fr2Probe {
+        name: "c19-untouched-qualified-captured-identifier",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                r"#pragma once
+namespace acme { constexpr int other2 = 0; }
+",
+            ),
+            (
+                "a.cpp",
+                r#"#include "dep/d.h"
+namespace other { constexpr int f(int) { return 1; } }
+namespace other3 { constexpr int f(double) { return 2; } }
+namespace other2 { using namespace other; using namespace other3; }
+namespace legacy { constexpr int m() { return 3 + acme::other2; } }
+namespace stays {
+constexpr int h() { return other2::f(1) + other2::f(1.0); }
+template <class T> constexpr int d(T t) { return other2::f(t); }
+}
+static_assert(stays::h() == 3);
+static_assert(stays::d(0) == 1);
+static_assert(legacy::m() == 3);
+"#,
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c18-untouched-qualified-through-directive",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            r"namespace other { constexpr int f(int) { return 1; } }
+namespace other3 { constexpr int f(double) { return 2; } }
+namespace other2 { using namespace other; using namespace other3; }
+namespace legacy { constexpr int m() { return 3; } }
+namespace stays {
+constexpr int h() { return other2::f(1) + other2::f(1.0); }
+template <class T> constexpr int d(T t) { return other2::f(t); }
+}
+static_assert(stays::h() == 3);
+static_assert(stays::d(0) == 1);
+static_assert(legacy::m() == 3);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c20-moved-qualifier-through-directive",
+        policy: "",
+        files: &[(
+            "a.cpp",
+            r"namespace other { constexpr int f() { return 1; } }
+namespace legacy { namespace sub2 { using namespace ::other; } constexpr int k() { return 0; } }
+constexpr int h() { return legacy::sub2::f(); }
+static_assert(h() == 1);
+static_assert(legacy::k() == 0);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c11-r2c-keep-in-shared-macro-body",
+        policy: "stay legacy::val()",
+        files: &[(
+            "a.cpp",
+            r"#define CALLV() val()
+namespace util { constexpr int val() { return 1; } }
+namespace legacy { constexpr int val() { return 7; } }
+namespace stays { using namespace util; constexpr int b() { return CALLV(); } }
+namespace legacy { constexpr int a() { return CALLV(); } }
+static_assert(stays::b() == 1);
+static_assert(legacy::a() == 7);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c12-no-found-set-keep-in-shared-macro-body",
+        policy: "stay legacy::val()",
+        files: &[(
+            "a.cpp",
+            r"#define CALLV() val()
+namespace legacy { constexpr int val() { return 7; } }
+namespace stays {
+struct B { static constexpr int val() { return 1; } };
+template <class T> struct D : T { using T::val; static constexpr int g() { return CALLV(); } };
+}
+namespace legacy { constexpr int a() { return CALLV(); } }
+static_assert(stays::D<stays::B>::g() == 1);
+static_assert(legacy::a() == 7);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c13-using-decl-split",
+        policy: "stay legacy::f(int)",
+        files: &[(
+            "a.cpp",
+            r"namespace legacy { constexpr int f(int) { return 1; } }
+namespace legacy { constexpr int f(double) { return 2; } }
+namespace stays { using legacy::f; constexpr int g() { return f(1.0); } }
+static_assert(stays::g() == 2);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c14-using-decl-merge",
+        policy: "",
+        files: &[
+            (
+                "dep/d.h",
+                r"#pragma once
+namespace acme { constexpr int f(double) { return 2; } }
+",
+            ),
+            (
+                "a.cpp",
+                r#"#include "dep/d.h"
+namespace legacy { constexpr int f(int) { return 1; } }
+namespace stays { using legacy::f; constexpr int g() { return f(1.0); } }
+static_assert(stays::g() == 1);
+"#,
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c15-dep-empty-set-moved-ctx-gain",
+        policy: "",
+        files: &[
+            (
+                "dep/a.h",
+                r"#pragma once
+namespace acme { template <class T> constexpr int helper(T &) { return 99; } }
+",
+            ),
+            (
+                "a.cpp",
+                r#"#include "dep/a.h"
+namespace other { struct K { int v = 1; }; constexpr int helper(const K &k) { return k.v; } }
+namespace legacy { template <class T> constexpr int call(T t) { return helper(t); } }
+static_assert(legacy::call(other::K{}) == 1);
+"#,
+            ),
+        ],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c16-directive-chain",
+        policy: "stay legacy::k\nstay legacy::f()\nstay legacy::det::sub2::in::y",
+        files: &[(
+            "a.cpp",
+            r"namespace sub2 { namespace in { constexpr int y = 99; } }
+namespace legacy { namespace det { namespace sub2 { namespace in { constexpr int y = 6; } } } }
+namespace legacy { using namespace ::legacy::det; constexpr int m = 1; }
+namespace legacy { using namespace sub2; constexpr int k = 0; }
+namespace legacy { constexpr int f() { namespace S = in; return S::y; } }
+static_assert(legacy::f() == 6);
+",
+        )],
+        observers: None,
+    },
+    Fr2Probe {
+        name: "c17-alias-chain",
+        policy: "stay legacy::A1\nstay legacy::k\nstay legacy::f()\nstay legacy::det::sub2::in::y",
+        files: &[(
+            "a.cpp",
+            r"namespace sub2 { namespace in { constexpr int y = 99; } }
+namespace legacy { namespace det { namespace sub2 { namespace in { constexpr int y = 6; } } } }
+namespace legacy { using namespace ::legacy::det; constexpr int m = 1; }
+namespace legacy { namespace A1 = sub2; constexpr int k = 0; }
+namespace legacy { constexpr int f() { namespace S = A1::in; return S::y; } }
+static_assert(legacy::f() == 6);
+",
+        )],
+        observers: None,
+    },
     Fr2Probe {
         name: "c09-dep-operator-moved-ctx-gain",
         policy: "",
@@ -4396,6 +4727,114 @@ static_assert(legacy::D<legacy::K>::w == 1);\n",
 #[allow(clippy::type_complexity)]
 const FR2_EXPECT: &[(&str, &str, &[&str], &[(&str, &str)])] = &[
     (
+        "c19-untouched-qualified-captured-identifier",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r#"#include "dep/d.h"
+namespace other { constexpr int f(int) { return 1; } }
+namespace other3 { constexpr int f(double) { return 2; } }
+namespace other2 { using namespace other; using namespace other3; }
+namespace acme { constexpr int m() { return 3 + acme::other2; } }
+namespace stays {
+constexpr int h() { return other2::f(1) + other2::f(1.0); }
+template <class T> constexpr int d(T t) { return other2::f(t); }
+}
+static_assert(stays::h() == 3);
+static_assert(stays::d(0) == 1);
+static_assert(acme::m() == 3);
+"#,
+        )],
+    ),
+    (
+        "c18-untouched-qualified-through-directive",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"namespace other { constexpr int f(int) { return 1; } }
+namespace other3 { constexpr int f(double) { return 2; } }
+namespace other2 { using namespace other; using namespace other3; }
+namespace acme { constexpr int m() { return 3; } }
+namespace stays {
+constexpr int h() { return other2::f(1) + other2::f(1.0); }
+template <class T> constexpr int d(T t) { return other2::f(t); }
+}
+static_assert(stays::h() == 3);
+static_assert(stays::d(0) == 1);
+static_assert(acme::m() == 3);
+",
+        )],
+    ),
+    (
+        "c20-moved-qualifier-through-directive",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"namespace other { constexpr int f() { return 1; } }
+namespace acme { namespace sub2 { using namespace ::other; } constexpr int k() { return 0; } }
+constexpr int h() { return other::f(); }
+static_assert(h() == 1);
+static_assert(acme::k() == 0);
+",
+        )],
+    ),
+    (
+        "c11-r2c-keep-in-shared-macro-body",
+        "refused",
+        &["refuse(contested) a.cpp:1:17 pin legacy::a()"],
+        &[],
+    ),
+    (
+        "c12-no-found-set-keep-in-shared-macro-body",
+        "refused",
+        &["refuse(contested) a.cpp:1:17 pin legacy::a()"],
+        &[],
+    ),
+    (
+        "c13-using-decl-split",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"namespace legacy { constexpr int f(int) { return 1; } }
+namespace acme { constexpr int f(double) { return 2; } }
+namespace stays { using legacy::f; constexpr int g() { return acme::f(1.0); } }
+static_assert(stays::g() == 2);
+",
+        )],
+    ),
+    (
+        "c14-using-decl-merge",
+        "refused",
+        &["refuse(unsupported_role) a.cpp:3:25 pin legacy::f(int)"],
+        &[],
+    ),
+    (
+        "c15-dep-empty-set-moved-ctx-gain",
+        "refused",
+        &["refuse(dependent) a.cpp:3:72 pin legacy::call"],
+        &[],
+    ),
+    ("c16-directive-chain", "refused", &["refuse(unsupported_role) a.cpp:4:36 pin legacy::m"], &[]),
+    (
+        "c17-alias-chain",
+        "verified",
+        &[],
+        &[(
+            "a.cpp",
+            r"namespace sub2 { namespace in { constexpr int y = 99; } }
+namespace legacy { namespace det { namespace sub2 { namespace in { constexpr int y = 6; } } } }
+namespace acme { using namespace ::legacy::det; constexpr int m = 1; }
+namespace legacy { namespace A1 = sub2; constexpr int k = 0; }
+namespace legacy { constexpr int f() { namespace S = A1::in; return legacy::det::sub2::in::y; } }
+static_assert(legacy::f() == 6);
+",
+        )],
+    ),
+    (
         "c09-dep-operator-moved-ctx-gain",
         "refused",
         &["refuse(dependent) a.cpp:5:60 pin legacy::operator==(const util::V &, long), legacy::eq"],
@@ -4433,9 +4872,9 @@ int acme::sys::g() { return 2; }
             ),
             (
                 "h.h",
-                r#"#pragma once
+                r"#pragma once
 namespace acme { namespace sys { int f(); int g(); } }
-"#,
+",
             ),
         ],
     ),
@@ -4476,14 +4915,14 @@ static_assert(util::D<acme::K>::w == 1);
         &[
             (
                 "h.h",
-                r#"#pragma once
+                r"#pragma once
 namespace acme { namespace sys { constexpr int f() { return 1; } } }
-"#,
+",
             ),
             (
                 "x.inc",
-                r#"constexpr int h() { return acme::sys::f(); }
-"#,
+                r"constexpr int h() { return acme::sys::f(); }
+",
             ),
         ],
     ),
@@ -4507,12 +4946,12 @@ namespace acme { namespace sys { constexpr int f() { return 1; } } }
         &[],
         &[(
             "a.cpp",
-            r#"namespace sub2 { constexpr int y = 99; }
+            r"namespace sub2 { constexpr int y = 99; }
 namespace legacy { namespace det { namespace sub2 { constexpr int y = 6; } } }
 namespace acme { using namespace ::legacy::det; constexpr int m = 1; }
 namespace legacy { constexpr int f() { namespace S = sub2; return legacy::det::sub2::y; } }
 static_assert(legacy::f() == 6);
-"#,
+",
         )],
     ),
     (
@@ -4521,12 +4960,12 @@ static_assert(legacy::f() == 6);
         &[],
         &[(
             "a.cpp",
-            r#"namespace sub2 { constexpr int y = 99; }
+            r"namespace sub2 { constexpr int y = 99; }
 namespace legacy { namespace det { namespace sub2 { constexpr int y = 6; } } }
 namespace acme { using namespace ::legacy::det; constexpr int m = 1; }
 namespace legacy { namespace S = sub2; constexpr int f() { return legacy::det::sub2::y; } }
 static_assert(legacy::f() == 6);
-"#,
+",
         )],
     ),
     (
@@ -4549,12 +4988,12 @@ static_assert(acme::C::m() == 6);
         &[],
         &[(
             "a.cpp",
-            r#"namespace A { constexpr int y = 99; }
+            r"namespace A { constexpr int y = 99; }
 namespace legacy { namespace sub { constexpr int y = 6; } }
 namespace acme { namespace A = sub; constexpr int m = 1; }
 namespace legacy { constexpr int f() { namespace B = A; return legacy::sub::y; } }
 static_assert(legacy::f() == 6);
-"#,
+",
         )],
     ),
     (
@@ -4596,10 +5035,10 @@ static_assert(acme::f() == 6);
         &[],
         &[(
             "a.cpp",
-            r#"namespace other { struct O {}; constexpr int adl(O) { return 2; } }
+            r"namespace other { struct O {}; constexpr int adl(O) { return 2; } }
 namespace acme { constexpr int f() { return adl(other::O{}); } }
 static_assert(acme::f() == 2);
-"#,
+",
         )],
     ),
     (
@@ -4608,13 +5047,13 @@ static_assert(acme::f() == 2);
         &[],
         &[(
             "a.cpp",
-            r#"namespace legacy { constexpr int g() { return 1; } }
+            r"namespace legacy { constexpr int g() { return 1; } }
 namespace acme {
 template <class T> struct B { constexpr int g() const { return 5; } };
 template <class T> struct D : B<T> { using B<T>::g; constexpr int h() const { return g() + legacy::g(); } };
 }
 static_assert(acme::D<int>{}.h() == 6);
-"#,
+",
         )],
     ),
     (
@@ -4623,11 +5062,11 @@ static_assert(acme::D<int>{}.h() == 6);
         &[],
         &[(
             "a.cpp",
-            r#"namespace other { struct K {}; }
+            r"namespace other { struct K {}; }
 namespace legacy { namespace det { constexpr int s(other::K) { return 1; } } }
 namespace acme { using namespace det; constexpr int f() { return legacy::det::s(other::K{}); } }
 static_assert(acme::f() == 1);
-"#,
+",
         )],
     ),
     (
@@ -4636,11 +5075,11 @@ static_assert(acme::f() == 1);
         &[],
         &[(
             "a.cpp",
-            r#"namespace acme { struct Mine { static constexpr int v = 3; }; }
+            r"namespace acme { struct Mine { static constexpr int v = 3; }; }
 namespace legacy { struct H { template <class T> constexpr int get() const { return T::v; } template <class T> static constexpr int sget() { return T::v; } }; }
 namespace legacy { constexpr int g() { return H{}.get<acme::Mine>() + H::sget<acme::Mine>() + H{}.template get<acme::Mine>(); } }
 static_assert(legacy::g() == 9);
-"#,
+",
         )],
     ),
     ("b26-pasted-name-needs-edit", "refused", &["refuse(pasted) a.cpp:4:47 pin legacy::f()"], &[]),
@@ -4650,12 +5089,12 @@ static_assert(legacy::g() == 9);
         &[],
         &[(
             "a.cpp",
-            r#"namespace acme { namespace details {
+            r"namespace acme { namespace details {
 template <class T> struct Q { int v; friend constexpr Q operator-(Q a, Q b) { return {a.v - b.v}; } };
 } }
 constexpr int k() { return (acme::details::Q<int>{3} - acme::details::Q<int>{1}).v; }
 static_assert(k() == 2);
-"#,
+",
         )],
     ),
     (
@@ -4664,12 +5103,12 @@ static_assert(k() == 2);
         &[],
         &[(
             "a.cpp",
-            r#"namespace acme { namespace details {
+            r"namespace acme { namespace details {
 struct Q { int v; friend constexpr Q operator-(Q a, Q b) { return {a.v - b.v}; } };
 } }
 constexpr int k() { return (acme::details::Q{3} - acme::details::Q{1}).v; }
 static_assert(k() == 2);
-"#,
+",
         )],
     ),
     (
@@ -4678,7 +5117,7 @@ static_assert(k() == 2);
         &[],
         &[(
             "a.cpp",
-            r#"namespace acme { namespace details {
+            r"namespace acme { namespace details {
 template <class L, class V> class B { protected: V q; public: constexpr B(V x) : q(x) {}
 friend constexpr L operator-(const L &a, const L &b) { return L(a.q - b.q); }
 template <class U = V> friend constexpr L operator-(const L &a) { return L(-a.q); }
@@ -4688,7 +5127,7 @@ struct E : details::B<E, int> { constexpr E(int x) : B(x) {} };
 }
 constexpr int k() { return (-(acme::E(3) - acme::E(1))).get(); }
 static_assert(k() == -2);
-"#,
+",
         )],
     ),
     (
@@ -4697,13 +5136,13 @@ static_assert(k() == -2);
         &[],
         &[(
             "a.cpp",
-            r#"#include <cstdlib>
+            r"#include <cstdlib>
 #include <cstring>
 #include <cstddef>
 namespace acme { inline void *f(unsigned long n) { void *p = std::malloc(n); std::memcpy(p, p, 0); return p; } }
 namespace acme { constexpr unsigned long a = alignof(std::max_align_t); }
 int main() { std::free(acme::f(4)); return acme::a == 0; }
-"#,
+",
         )],
     ),
     (
@@ -4712,13 +5151,13 @@ int main() { std::free(acme::f(4)); return acme::a == 0; }
         &[],
         &[(
             "a.cpp",
-            r#"#include <stdlib.h>
+            r"#include <stdlib.h>
 #include <string.h>
 #include <cstdlib>
 #include <cstring>
 namespace acme { inline void *f(unsigned long n) { void *p = std::malloc(n); std::memcpy(p, p, 0); return p; } }
 int main() { std::free(acme::f(4)); return 0; }
-"#,
+",
         )],
     ),
     (
@@ -4727,10 +5166,10 @@ int main() { std::free(acme::f(4)); return 0; }
         &[],
         &[(
             "a.cpp",
-            r#"namespace legacy { template <class T> struct Box { T v; }; }
+            r"namespace legacy { template <class T> struct Box { T v; }; }
 namespace acme { template <class D> constexpr D get(const legacy::Box<D> &b) { return legacy::Box<D>(b).v; } }
 static_assert(acme::get(legacy::Box<int>{3}) == 3);
-"#,
+",
         )],
     ),
     (
@@ -4739,14 +5178,14 @@ static_assert(acme::get(legacy::Box<int>{3}) == 3);
         &[],
         &[(
             "a.cpp",
-            r#"namespace other { constexpr int f(int) { return 1; } }
+            r"namespace other { constexpr int f(int) { return 1; } }
 namespace other2 { using other::f; }
 namespace other { constexpr int f(double) { return 2; } }
 namespace acme { constexpr int g() { return other2::f(1.0); } }
 namespace stays { constexpr int h() { return other2::f(1.0); } }
 static_assert(acme::g() == 1);
 static_assert(stays::h() == 1);
-"#,
+",
         )],
     ),
     (
@@ -4770,11 +5209,11 @@ static_assert(acme::f() == 99);
         &[],
         &[(
             "a.cpp",
-            r#"namespace acme { inline namespace v1 { namespace sub { constexpr int y = 6; } } }
+            r"namespace acme { inline namespace v1 { namespace sub { constexpr int y = 6; } } }
 namespace sub { constexpr int y = 99; }
 namespace legacy { inline namespace v1 { constexpr int f() { namespace S = sub; return acme::sub::y; } } }
 static_assert(legacy::f() == 6);
-"#,
+",
         )],
     ),
     (
@@ -4797,11 +5236,11 @@ static_assert(acme::f() == 11);
         &[],
         &[(
             "a.cpp",
-            r#"namespace legacy { template <class T> struct Base { constexpr int h() const { return 1; } template <class U> static constexpr int k() { return 2; } }; }
+            r"namespace legacy { template <class T> struct Base { constexpr int h() const { return 1; } template <class U> static constexpr int k() { return 2; } }; }
 namespace acme { template <class T> struct D : legacy::Base<T> { constexpr int f() const { return this->h() + legacy::Base<T>::template k<int>() + T::template k<int>(); } }; }
 struct P { template <class U> static constexpr int k() { return 4; } };
 static_assert(acme::D<P>{}.f() == 7);
-"#,
+",
         )],
     ),
     (

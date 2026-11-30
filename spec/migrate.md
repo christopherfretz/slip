@@ -1751,7 +1751,10 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   when its post-image resolution is exactly its pre-image target, or nothing
   it involves is under `from`. Otherwise an alias, and an untouched directive
   or alias whose target is reliable, refuses `unsupported_role` pinning the
-  context's (or the alias's) movers. A directive that now also reaches a
+  context's (or the alias's) movers; when neither moves, it pins what its
+  target was found through and that moves (recursively): a moving alias, or
+  the moving units of the block holding a moving using-directive, which
+  goes where its block goes (`c16`; never `pin none` when a stay cures it). A directive that now also reaches a
   namespace a dependency declares refuses only if a declared name there is
   spelled by an unqualified name of the unit that does not denote a
   declaration of the directive's own target (b15; names found in the target
@@ -1766,8 +1769,12 @@ with one `Piece::Spelled { key, text }` (R12), or refuse it with a reason and
   property of identifiers and is not consulted for them.
 - **Untouched code (ruling 5)**: a qualified name whose entity, scope and
   context are not under `from` and none of whose qualifier components is
-  (or is an alias) keeps without a test; code outside the migrating set is
-  never respelled.
+  (or is an alias) keeps without a test unless its first identifier is
+  captured (R5): an arrival on its unchanged chain (R11, `c21`) or a new
+  directive changes what it finds, so it is then respelled by its referent
+  (R3) or, dependent, refused. Capture is per file, so code beside a moving
+  context is over-qualified there (`c19`), never under-qualified; otherwise
+  code outside the migrating set is never respelled.
 - **Reliability (ruling 6)**: an untouched directive or alias is reliable
   only if the directives and aliases its target was found through still apply
   from the post-image placement, recursively (`directive_scope_applies` on

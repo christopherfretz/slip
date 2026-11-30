@@ -96,7 +96,12 @@ pub fn plan_requalify<L: BasisPartLoader>(
     let mut decided_keys: HashSet<(written::Role, u32, u32, Option<u32>)> = HashSet::new();
     let key_of = |id: slip_kiln::kiln::ast::written_refs::WrittenRefId| {
         let e = table.get(id);
-        (e.role, e.range.lo.to_raw(), e.range.hi.to_raw(), e.entity.map(|d| d.index()))
+        (
+            e.role,
+            e.range.lo.to_raw(),
+            e.range.hi.to_raw(),
+            e.entity.map(slip_kiln::kiln::ast::ids::DeclId::index),
+        )
     };
 
     // 1. Resolved written references (every role; WP-176's `all_written_refs`).
