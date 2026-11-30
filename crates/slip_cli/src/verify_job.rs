@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{Spelling, check_pre_string_claims, check_spellings};
 use slip_digest::{
-    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxSide,
-    RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
+    Detail, MarkableEdit, NamesUnit, Options, Output, ReadOnly, ReadOnlyFiles, Relax, RelaxScope,
+    RelaxSide, RelaxTables, digest, digest_kept, digest_relaxed, markable_edits_from_overlay,
 };
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
@@ -260,6 +260,7 @@ pub fn verify_caching<S: BuildHasher>(
         &g,
         &post.digests,
         &post.relaxed_units,
+        post.relax_scope.as_ref(),
         ns_used,
         &edits,
         &post_held,
@@ -449,7 +450,12 @@ fn post_walk(
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
                     match tables {
-                        Some(t) => digest_relaxed(input, &options, kept, Relax::production(t)),
+                        Some(t) => digest_relaxed(
+                            input,
+                            &options,
+                            kept,
+                            Relax::production(t).with_main(unit.private_main_file()),
+                        ),
                         None => digest_kept(input, &options, kept),
                     }
                 });
@@ -612,7 +618,8 @@ fn overlay_walk<'o>(
                             input,
                             &options,
                             kept,
-                            Relax::for_strings(t, RelaxSide::Post, &edits),
+                            Relax::for_strings(t, RelaxSide::Post, &edits)
+                                .with_main(unit.private_main_file()),
                         ),
                         None => digest_kept(input, &options, kept),
                     };
@@ -804,6 +811,7 @@ fn pre_image(
     g: &[(GroupClass, Vec<u8>)],
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
+    post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
     post_held: &HashSet<u64>,
@@ -843,14 +851,38 @@ fn pre_image(
                 (unit.errors() == 0).then(|| {
                     let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                     with_input(unit, subject, |input| {
-                        let out = match tables {
-                            Some(t) => digest_relaxed(
+                        let out = match (tables, post_relax_scope) {
+                            (Some(t), Some(scope)) => {
+                                // Classify every pre-image buffer against the run's ownership so
+                                // G-pat's post-walk `scoped_of_entity` distinguishes owned movers
+                                // from read-only source members (WP-189 FR1 MF1 / WA1). Strict
+                                // digests remain invariant because `rules` is empty and
+                                // `owned_lists` is false.
+                                let classify_path =
+                                    |file| unit.real_path(file).map(subject).unwrap_or_default();
+                                let ro_files = ReadOnlyFiles::new(
+                                    params.declared.files(),
+                                    input.sm,
+                                    &classify_path,
+                                );
+                                let pre_opts =
+                                    Options { read_only: ReadOnly::files(&ro_files), ..options };
+                                digest_relaxed(
+                                    input,
+                                    &pre_opts,
+                                    &[],
+                                    Relax::for_pre(t, scope, edits)
+                                        .with_main(unit.private_main_file()),
+                                )
+                            }
+                            (Some(t), None) => digest_relaxed(
                                 input,
                                 &options,
                                 &[],
-                                Relax::for_strings(t, RelaxSide::Pre, edits),
+                                Relax::for_strings(t, RelaxSide::Pre, edits)
+                                    .with_main(unit.private_main_file()),
                             ),
-                            None => digest(input, &options),
+                            (None, _) => digest(input, &options),
                         };
                         let pre_g: Vec<&Group> = out.digests.groups.iter().filter(in_g).collect();
                         let post_alts =
@@ -968,7 +1000,9 @@ struct Post {
     ownership: Option<(Vec<Digest>, Vec<Counter>)>,
     /// Post-image relaxed units from step 1 (`spec/digest.md` §8, WP-187).
     relaxed_units: Vec<RelaxedUnit>,
-    /// Section 42 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
+    relax_scope: Option<RelaxScope>,
+    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
@@ -1034,6 +1068,7 @@ impl Post {
             existing_use,
             ownership: None,
             relaxed_units: output.relaxed,
+            relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             relaxed_stats: RelaxedStats::default(),
             ownership_pending,
@@ -1079,6 +1114,7 @@ impl Post {
             existing_use,
             ownership,
             relaxed_units: _,
+            relax_scope: _,
             relaxed,
             relaxed_stats,
             ownership_pending,
