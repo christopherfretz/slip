@@ -705,7 +705,12 @@ fn run_pipeline(
     }
 
     // Reduce round-1 shards into EditSet (checks EDTS section 3 round-trip!).
-    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}", std::process::id()));
+    // One directory per call: tests of one binary run the same case on
+    // several threads at once, and a name of only the case and the process
+    // let one call remove another's directory mid-reduce.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch = work_root().join(format!("drv-reduce-{case_name}-{}-{call}", std::process::id()));
     let _ = fs::remove_dir_all(&scratch);
     fs::create_dir_all(&scratch).map_err(|e| format!("mkdir scratch: {e}"))?;
     let plan_id = content_digest(case_name.as_bytes());
