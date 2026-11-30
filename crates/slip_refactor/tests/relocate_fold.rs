@@ -1061,7 +1061,7 @@ fn fold_wp217_incomplete_record_not_attributed() {
 /// emulates nothing (`new M[2]`), which is attributed to the main file. None refuses.
 /// `(tag, h.h, u.cpp, where the uses are recorded, attributed)`.
 #[test]
-#[allow(clippy::type_complexity, reason = "a table of cases")]
+#[allow(clippy::type_complexity, clippy::too_many_lines, reason = "a table of cases")]
 fn fold_wp217_fr1_implicit_use_variants() {
     let md = M_DTOR_DECLARED;
     let mc = "namespace legacy { struct M { M(); ~M() {} }; }\n";

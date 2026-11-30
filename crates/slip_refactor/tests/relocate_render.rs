@@ -5696,6 +5696,7 @@ fn render_wp217_adl_using_declaration_in_associated_namespace() {
 /// lookup found (`legacy::rf` itself) nor the entity is in a namespace of the set
 /// `{other}`, so the use is `Unreached` and the extract refuses.
 #[test]
+#[allow(clippy::many_single_char_names, reason = "the files are named x, a, c and m")]
 fn render_wp217_n3_using_directive_and_declaration_refuses() {
     let x = rf_x(true, false);
     let a = "#pragma once\nnamespace other { struct Z { int v; }; using ::legacy::rf; }\nusing namespace legacy;\n";
