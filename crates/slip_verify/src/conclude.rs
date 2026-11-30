@@ -23,7 +23,7 @@ use slip_model::edits::Severity;
 use slip_model::editset::{EditSet, SetState};
 use slip_model::result::{
     Category, FailedSpelling, Residue, RunVerdict, Spellings, Stale, State, Tally, TransformResult,
-    Why,
+    UnwitnessedPattern, Why,
 };
 use slip_model::{Overlay, formats};
 
@@ -167,7 +167,8 @@ fn state_with(facts: &Facts<'_>, report: Option<&Report>) -> State {
         return State::Incomplete;
     }
     // Row 4.
-    let residue = facts.scan.residue().iter().any(|r| r.category != Category::Mention);
+    let residue = facts.scan.residue().iter().any(|r| r.category != Category::Mention)
+        || report.has_unwitnessed_patterns();
     if residue || set.has_refusals() || failed_runs(set) != 0 || error_reports(set) != 0 {
         return State::VerifiedWithResidue;
     }
@@ -206,6 +207,9 @@ pub struct Concluded {
     pub agreement: Vec<Stale>,
     pub unused: Vec<u64>,
     pub spellings: Spellings,
+    /// Unwitnessed G-pat changed set sites (`pattern_unwitnessed` residue,
+    /// `spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3; WP-189).
+    pub unwitnessed_patterns: Vec<UnwitnessedPattern>,
 }
 
 /// The report's stale pairs in the result's order, `(rule, observer)`.
@@ -278,6 +282,7 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
             agreement: agreement(r),
             unused: r.unused(),
             spellings: spellings(r),
+            unwitnessed_patterns: r.unwitnessed_patterns(),
         };
     }
     let refused = facts.set.state == SetState::Refused;
@@ -288,7 +293,15 @@ pub fn conclude(facts: &Facts<'_>, overlay: Option<&Overlay>) -> Concluded {
         }
         _ => Spellings::default(),
     };
-    Concluded { state, verdict: None, tally, agreement: Vec::new(), unused: Vec::new(), spellings }
+    Concluded {
+        state,
+        verdict: None,
+        tally,
+        agreement: Vec::new(),
+        unused: Vec::new(),
+        spellings,
+        unwitnessed_patterns: Vec::new(),
+    }
 }
 
 /// What the person running the command permits beyond `verified`
@@ -354,8 +367,9 @@ pub fn permits(result: &TransformResult, set: &EditSet, allow: Allow) -> bool {
     if !verified {
         return false;
     }
-    let residue =
-        result.residue.iter().any(|r| r.category != Category::Mention) || set.has_refusals();
+    let residue = result.residue.iter().any(|r| r.category != Category::Mention)
+        || !result.unwitnessed_patterns.is_empty()
+        || set.has_refusals();
     let errors = t.failed_runs != 0 || t.error_reports != 0;
     match result.state {
         State::Verified => !residue && !errors,

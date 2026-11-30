@@ -1,11 +1,12 @@
-//! Section 42 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
-//! WP-187).
+//! Section 45 (`relaxed`) of a verify shard (`spec/model.md` §8; work package
+//! WP-187). WP-189 FR2 gave `ChangedSite` its `flags` and moved the section
+//! from id 42, now retired, to 45 (44 is `ownership_pending`).
 //!
 //! Present only when `phase == Verify`, `status == Ok`, `verdict.kind` is
 //! `Verified` or `Mismatch`, and at least one pair was accepted by step 2r.
 
 use crate::json::Value;
-use crate::relaxed::{Accepted, ChangedSite};
+use crate::relaxed::{Accepted, CHANGED_FLAGS, ChangedSite};
 use crate::verdict::VerdictKind;
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
@@ -16,10 +17,10 @@ use super::common::{
 };
 use super::{At, MESSAGE_MAX};
 
-/// Section 42 (`spec/model.md` §8).
-pub(super) const ID: u64 = 42;
+/// Section 45 (`spec/model.md` §8); 42 is retired (WP-189 FR2).
+pub(super) const ID: u64 = 45;
 
-/// Where a section 42 invariant is violated.
+/// Where a section 45 invariant is violated.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Loc {
     Section,
@@ -40,7 +41,7 @@ impl Loc {
     }
 }
 
-/// Context from the enclosing shard for section 42's placement invariants.
+/// Context from the enclosing shard for section 45's placement invariants.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Context {
     pub phase: Phase,
@@ -48,12 +49,13 @@ pub(super) struct Context {
     pub verdict_kind: Option<VerdictKind>,
 }
 
-/// Section 42's invariants (`spec/model.md` §8):
+/// Section 45's invariants (`spec/model.md` §8):
 /// - phase `verify`, status `ok`, verdict `verified` or `mismatch`;
 /// - non-empty;
 /// - strictly ascending by `(class, key)`;
 /// - each entry has `!changed.is_empty() || strings > 0`;
 /// - each entry's `changed` is strictly ascending by `index`;
+/// - each changed site's `flags` has no bit outside [`CHANGED_FLAGS`];
 /// - each entry's `name` is at most [`MESSAGE_MAX`] bytes.
 pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'static str)> {
     if cx.phase != Phase::Verify {
@@ -92,6 +94,9 @@ pub(super) fn violation(entries: &[Accepted], cx: Context) -> Option<(Loc, &'sta
                 "changed set sites are not strictly ascending by index",
             ));
         }
+        if let Some(j) = e.changed.iter().position(|c| c.flags & !CHANGED_FLAGS != 0) {
+            return Some((Loc::Changed(i, j), "a changed set site has an unknown flag"));
+        }
         if e.name.len() > MESSAGE_MAX {
             return Some((Loc::Name(i), "relaxed entry name is longer than 4096 bytes"));
         }
@@ -106,7 +111,7 @@ pub(super) fn encode(e: &mut Encoder, entries: &[Accepted]) {
         e.digest(&a.key).digest(&a.relaxed).digest(&a.pattern);
         e.count(a.changed.len());
         for c in &a.changed {
-            e.uv(c.index).uv(c.rows);
+            e.uv(c.index).uv(c.rows).uv(c.flags);
         }
         e.uv(a.strings).bytes(&a.file).str(&a.name);
     }
@@ -120,7 +125,7 @@ struct EntryOffsets {
     name: usize,
 }
 
-/// File offsets of what a section 42 invariant can name.
+/// File offsets of what a section 45 invariant can name.
 #[derive(Debug, Default)]
 pub(super) struct Offsets {
     section: usize,
@@ -149,7 +154,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<Accepted>, Offsets)> {
         let pattern = d.digest()?;
         let mut changed_offsets = Vec::new();
         let changed = dec_list(d, Some(&mut changed_offsets), |d| {
-            Ok(ChangedSite { index: d.uv()?, rows: d.uv()? })
+            Ok(ChangedSite { index: d.uv()?, rows: d.uv()?, flags: d.uv()? })
         })?;
         let strings = d.uv()?;
         let file = d.bytes()?.to_vec();
@@ -168,7 +173,13 @@ pub(super) fn render(entries: &[Accepted]) -> Value {
             let changed = a
                 .changed
                 .iter()
-                .map(|c| object(vec![("index", json_uv(c.index)), ("rows", json_uv(c.rows))]))
+                .map(|c| {
+                    object(vec![
+                        ("index", json_uv(c.index)),
+                        ("rows", json_uv(c.rows)),
+                        ("flags", json_uv(c.flags)),
+                    ])
+                })
                 .collect();
             object(vec![
                 ("class", json_enum(a.class)),
@@ -193,10 +204,11 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<Accepted>> {
             ["class", "key", "relaxed", "pattern", "changed", "strings", "file", "name"],
         )?;
         let changed = read_list(changed, &at.key("changed"), |v, at| {
-            let [index, rows] = read_record(v, at, ["index", "rows"])?;
+            let [index, rows, flags] = read_record(v, at, ["index", "rows", "flags"])?;
             Ok(ChangedSite {
                 index: read_uv(index, &at.key("index"))?,
                 rows: read_uv(rows, &at.key("rows"))?,
+                flags: read_uv(flags, &at.key("flags"))?,
             })
         })?;
         Ok(Accepted {

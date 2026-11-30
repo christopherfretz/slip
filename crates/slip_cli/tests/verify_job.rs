@@ -4992,12 +4992,12 @@ fn wp187_step4_parse_options_and_production_invariance() {
     };
     let cls_decl = Declared::new(vec![cls_rule], vec![], vec![], vec![]).unwrap();
 
-    // WP-188: G-str is on (`string_sites_enabled() == true`), G-pat/G-dep stay
-    // off (`set_sites_enabled() == false`). With no site kind enabled
+    // WP-188 and WP-189: G-str and G-pat are on (`string_sites_enabled()` and
+    // `set_sites_enabled()` are `true`). With no site kind enabled
     // (`sites_enabled == false`, e.g. tree form), `job_parse_options_for` leaves
     // `written` and `pp_record` off (SF5 / S2, kills B6).
     assert!(slip_digest::Relax::string_sites_enabled());
-    assert!(!slip_digest::Relax::set_sites_enabled());
+    assert!(slip_digest::Relax::set_sites_enabled());
     assert!(slip_digest::Relax::any_site_enabled());
     for decl in [&empty, &ns_decl, &cls_decl] {
         assert!(
@@ -5040,10 +5040,19 @@ fn wp187_step4_parse_options_and_production_invariance() {
     );
     assert!(!e_cls.written && !e_cls.pp_record);
 
+    // Production (`set_sites_enabled() == true`, WP-189): step 4 records iff a
+    // namespace rule is present.
+    let p_none = slip_cli::verify_job::step4_parse_options(&empty);
+    assert!(!p_none.written && !p_none.pp_record);
+    let p_ns = slip_cli::verify_job::step4_parse_options(&ns_decl);
+    assert!(p_ns.written && p_ns.pp_record);
+    let p_cls = slip_cli::verify_job::step4_parse_options(&cls_decl);
+    assert!(!p_cls.written && !p_cls.pp_record);
+
     // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
     // `digest.relax.no_tables.pp_record`), and a genuine mismatch (entering
-    // step 4): production Relax admits no sites, writes no section 42, emits
+    // step 4): production Relax admits no sites, writes no section 45, emits
     // no relax/relaxed counters, and keeps the verdict.
     let pre = "namespace old { void f(int); }\n\
                void sink(const char*);\n\
@@ -5062,7 +5071,7 @@ fn wp187_step4_parse_options_and_production_invariance() {
     let v = tree.verify_with(&o, &params).unwrap();
     v.validate().unwrap();
     assert_eq!(kind(&v), VerdictKind::Mismatch);
-    assert!(v.relaxed.is_none(), "production Relax must not write section 42");
+    assert!(v.relaxed.is_none(), "production Relax must not write section 45");
     assert!(
         v.counters
             .iter()
@@ -5070,4 +5079,913 @@ fn wp187_step4_parse_options_and_production_invariance() {
         "production Relax must not emit relax counters: {:?}",
         v.counters
     );
+}
+
+// WP-189 end-to-end `slip_cli::verify_job::verify` test:
+// - Observer 1 does not instantiate `pat` -> verify shard is `Verified` with section 45
+//   `relaxed` carrying `rows == 0`, so `Report` alone reports 1 unwitnessed site!
+// - Observer 2 instantiates `pat(adl::S{})` -> verify shard is `Verified` with section 45
+//   carrying `rows >= 1`, and folding BOTH observers covers the header pattern!
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end two-observer verify_job, cross-observer witness fold, and conclude test"
+)]
+fn wp189_verify_job_gpat_end_to_end_and_cross_observer_witness() {
+    let dep = "namespace adl { struct S {}; int f(S) { return 7; } }\n\
+               namespace acme { struct D {}; int f(D) { return 9; } }\n";
+    let hdr_pre = "#include \"dep.h\"\n\
+                   namespace legacy {\n\
+                     template <class T> int pat(T x) { return f(x); }\n\
+                   }\n";
+    let hdr_post = "#include \"dep.h\"\n\
+                    namespace acme {\n\
+                      template <class T> int pat(T x) { return f(x); }\n\
+                    }\n";
+    let obs1_pre = "#include \"hdr.h\"\nint a() { return 1; }\n";
+    let obs1_post = obs1_pre;
+    let obs2_pre = "#include \"hdr.h\"\nint b() { return legacy::pat(adl::S{}); }\n";
+    let obs2_post = "#include \"hdr.h\"\nint b() { return acme::pat(adl::S{}); }\n";
+
+    let tree = Tree::new(
+        "wp189_e2e",
+        &[("dep.h", dep), ("hdr.h", hdr_pre), ("a.cpp", obs1_pre), ("b.cpp", obs2_pre)],
+    );
+    write(&tree.post.join("hdr.h"), hdr_post);
+    write(&tree.post.join("a.cpp"), obs1_post);
+    write(&tree.post.join("b.cpp"), obs2_post);
+
+    let o1 = tree.observer_of("a.cpp", &[]);
+    let o2 = tree.observer_of("b.cpp", &[]);
+    let m1 = tree.map(&o1);
+    let m2 = tree.map(&o2);
+    let m1_id = content_id(&m1.to_bytes()).unwrap();
+    let m2_id = content_id(&m2.to_bytes()).unwrap();
+
+    let owned_files = Ownership {
+        owned: vec![
+            tree.subject.join("hdr.h").to_str().unwrap().as_bytes().to_vec(),
+            tree.subject.join("a.cpp").to_str().unwrap().as_bytes().to_vec(),
+            tree.subject.join("b.cpp").to_str().unwrap().as_bytes().to_vec(),
+        ],
+        readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned_files));
+    let params = tree.params(declared.clone());
+    let v1 = tree.verify_with(&o1, &params).unwrap();
+    let v2 = tree.verify_with(&o2, &params).unwrap();
+    v1.validate().unwrap();
+    v2.validate().unwrap();
+
+    assert_eq!(kind(&v1), VerdictKind::Verified, "uninstantiated observer verifies via step 2r");
+    assert_eq!(kind(&v2), VerdictKind::Verified, "instantiated observer verifies via step 2r");
+    let r1 = v1.relaxed.as_ref().expect("v1 has section 45 relaxed");
+    let r2 = v2.relaxed.as_ref().expect("v2 has section 45 relaxed");
+    assert_eq!(r1.len(), 1);
+    assert_eq!(r2.len(), 1);
+    assert_eq!(r1[0].changed[0].rows, 0, "observer 1 did not instantiate pat");
+    assert!(r2[0].changed[0].rows >= 1, "observer 2 instantiated pat");
+    assert_eq!(r1[0].pattern, r2[0].pattern, "same header pattern digest across observers");
+
+    // Fold observer 1 alone -> unwitnessed == 1.
+    let header1 = slip_verify::run::Header {
+        plan: Digest([0; 32]),
+        round: 1,
+        declared: params.declared_id,
+        rules: declared.rules_id(),
+        image: vec![],
+        limit: params.limit as u64,
+        locate: params.locate as u64,
+        plan_observers: 1,
+        run: b"/run".to_vec(),
+    };
+    let mut rep1 = slip_verify::run::Report::new(header1, &declared);
+    rep1.add_at(
+        0,
+        &v1.observer,
+        &o1.main.path,
+        Some(&v1),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+    );
+    assert!(rep1.has_unwitnessed_patterns());
+    assert_eq!(rep1.patterns().unwitnessed.len(), 1);
+
+    // Fold BOTH observers -> unwitnessed == 0!
+    let header2 = slip_verify::run::Header {
+        plan: Digest([0; 32]),
+        round: 1,
+        declared: params.declared_id,
+        rules: declared.rules_id(),
+        image: vec![],
+        limit: params.limit as u64,
+        locate: params.locate as u64,
+        plan_observers: 2,
+        run: b"/run".to_vec(),
+    };
+    let mut rep2 = slip_verify::run::Report::new(header2, &declared);
+    rep2.add_at(
+        0,
+        &v1.observer,
+        &o1.main.path,
+        Some(&v1),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+    );
+    rep2.add_at(
+        1,
+        &v2.observer,
+        &o2.main.path,
+        Some(&v2),
+        Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m2_id }),
+    );
+    assert!(!rep2.has_unwitnessed_patterns(), "observer 2 witnesses observer 1's header pattern");
+    assert_eq!(rep2.patterns().accepted, 1);
+    assert_eq!(rep2.patterns().observers, 2);
+    // SF4: end-to-end verify_job report emits per-key `pattern_accepted` note.
+    assert_eq!(rep2.patterns().notes.len(), 1);
+    assert_eq!(rep2.patterns().notes[0].observers, 2);
+    let txt2 = rep2.to_text();
+    assert!(
+        txt2.contains("note: pattern_accepted:"),
+        "SF4 per-key note missing in e2e report:\n{txt2}"
+    );
+}
+
+/// WP-189 FR1 MF1 (WA1) end-to-end `verify_job` test:
+/// 1. Read-only `dep.h` declares `legacy::f(int)` + global `::f(long)` while
+///    owned `hdr.h` moves `g(T)` from `legacy` to `acme` -> `VerdictKind::Mismatch`.
+/// 2. Owned-but-pinned `pin.h` keeps `legacy::f(int)` in `legacy` while owned
+///    `hdr.h` moves `g(T)` to `acme` -> `VerdictKind::Mismatch`.
+/// 3. A read-only stayer in `dep.h` loses a mover (`own.h` moves
+///    `legacy::f(M)` -> `acme::f(M)`): FR1 accepted it, WP-189 FR2 MF2 (WA-S)
+///    refuses it, since the stayer's context did not move and an instantiation
+///    outside the run (a `T` convertible to `M`) would lose `f(M)` ->
+///    `VerdictKind::Mismatch`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end WA1 read-only, owned-pinned, and stayer-loses-mover verify_job cases"
+)]
+fn wp189_fr1_wa1_non_moving_source_members_refused_e2e() {
+    // (1) Read-only source member (WA1 `a2.cpp` shape) -> Mismatch.
+    {
+        let dep = "namespace legacy { inline int f(int) { return 1; } }\n\
+                   inline int f(long) { return 2; }\n\
+                   namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+        let hdr_pre = "#include \"dep.h\"\n\
+                       namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+        let hdr_post = "#include \"dep.h\"\n\
+                        namespace acme { template <class T> int g(T t) { return f(t); } }\n";
+        let main_pre = "#include \"hdr.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+        let main_post = "#include \"hdr.h\"\nint u() { return acme::g(adl::S{}); }\n";
+        let tree = Tree::new(
+            "wp189_fr1_wa1_ro",
+            &[("dep.h", dep), ("hdr.h", hdr_pre), ("main.cpp", main_pre)],
+        );
+        write(&tree.post.join("hdr.h"), hdr_post);
+        write(&tree.post.join("main.cpp"), main_post);
+        let obs = tree.observer_of("main.cpp", &[]);
+        let _ = tree.map(&obs);
+        let owned = Ownership {
+            owned: vec![
+                tree.subject.join("hdr.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
+            ],
+            readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(
+            kind(&v),
+            VerdictKind::Mismatch,
+            "WA1 read-only source member must be Mismatch end-to-end"
+        );
+    }
+
+    // (2) Owned-but-pinned source member -> Mismatch.
+    {
+        let dep = "inline int f(long) { return 2; }\n\
+                   namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+        let pin = "namespace legacy { inline int f(int) { return 1; } }\n";
+        let hdr_pre = "#include \"dep.h\"\n#include \"pin.h\"\n\
+                       namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+        let hdr_post = "#include \"dep.h\"\n#include \"pin.h\"\n\
+                        namespace acme { template <class T> int g(T t) { return f(t); } }\n";
+        let main_pre = "#include \"hdr.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+        let main_post = "#include \"hdr.h\"\nint u() { return acme::g(adl::S{}); }\n";
+        let tree = Tree::new(
+            "wp189_fr1_wa1_pin",
+            &[("dep.h", dep), ("pin.h", pin), ("hdr.h", hdr_pre), ("main.cpp", main_pre)],
+        );
+        write(&tree.post.join("hdr.h"), hdr_post);
+        write(&tree.post.join("main.cpp"), main_post);
+        let obs = tree.observer_of("main.cpp", &[]);
+        let _ = tree.map(&obs);
+        let owned = Ownership {
+            owned: vec![
+                tree.subject.join("pin.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("hdr.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
+            ],
+            readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(
+            kind(&v),
+            VerdictKind::Mismatch,
+            "WA1 owned-but-pinned source member must be Mismatch end-to-end"
+        );
+    }
+
+    // (3) Stayer loses a mover -> Mismatch (WP-189 FR2 MF2).
+    {
+        let dep = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n\
+                   namespace legacy { template <class T> int stayer(T t) { return f(t); } }\n";
+        let own_pre = "namespace legacy { struct M {}; inline int f(M) { return 1; } }\n";
+        let own_post = "namespace acme { struct M {}; inline int f(M) { return 1; } }\n";
+        let main_pre = "#include \"own.h\"\n#include \"dep.h\"\n\
+                        int u(legacy::M m) { return legacy::stayer(adl::S{}) + legacy::f(m); }\n";
+        let main_post = "#include \"own.h\"\n#include \"dep.h\"\n\
+                         int u(acme::M m) { return legacy::stayer(adl::S{}) + acme::f(m); }\n";
+        let tree = Tree::new(
+            "wp189_fr1_wa1_mover",
+            &[("dep.h", dep), ("own.h", own_pre), ("main.cpp", main_pre)],
+        );
+        write(&tree.post.join("own.h"), own_post);
+        write(&tree.post.join("main.cpp"), main_post);
+        let obs = tree.observer_of("main.cpp", &[]);
+        let _ = tree.map(&obs);
+        let owned = Ownership {
+            owned: vec![
+                tree.subject.join("own.h").to_str().unwrap().as_bytes().to_vec(),
+                tree.subject.join("main.cpp").to_str().unwrap().as_bytes().to_vec(),
+            ],
+            readonly: vec![tree.subject.join("dep.h").to_str().unwrap().as_bytes().to_vec()],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(
+            kind(&v),
+            VerdictKind::Mismatch,
+            "a stayer that loses a mover must be refused end-to-end (MF2)"
+        );
+    }
+}
+
+/// WP-189 FR2 N-a end-to-end (re-check b's Y2 shape through `verify_job`). A read-only
+/// `legacy::f(int)` in `dep.h` is held by the pre-image set of a moved
+/// template; the edit drops that include and declares an owned `acme::f(int)`
+/// (the same mapped key, so in `moved_keys`) after the template. The member
+/// is read-only in the pre-image, so it is `scoped` 3 and the pair is
+/// refused (in a header); were the pre-image to treat `dep.h` as owned, the
+/// lost element would be `scoped` 2 and accepted. Out of the run `g(1)` binds
+/// `legacy::f(int)` before and finds no `f` after.
+#[test]
+fn wp189_fr2_n_a_read_only_member_with_moved_key_refused_e2e() {
+    let dep = "namespace legacy { inline int f(int) { return 1; } }\n";
+    let adl = "namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let tpl_pre = "#include \"dep.h\"\n#include \"adl.h\"\n\
+                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let tpl_post = "#include \"adl.h\"\n\
+                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                    namespace acme { inline int f(int) { return 1; } }\n";
+    let main_pre = "#include \"tpl.h\"\nint u() { return legacy::g(adl::S{}); }\n";
+    let main_post = "#include \"tpl.h\"\nint u() { return acme::g(adl::S{}); }\n";
+    let tree = Tree::new(
+        "wp189_fr2_n_a",
+        &[("dep.h", dep), ("adl.h", adl), ("tpl.h", tpl_pre), ("main.cpp", main_pre)],
+    );
+    write(&tree.post.join("tpl.h"), tpl_post);
+    write(&tree.post.join("main.cpp"), main_post);
+    let obs = tree.observer_of("main.cpp", &[]);
+    let _ = tree.map(&obs);
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: vec![path("tpl.h"), path("main.cpp")],
+        readonly: vec![path("dep.h"), path("adl.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    let v = tree.verify_with(&obs, &params).unwrap();
+    v.validate().unwrap();
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "N-a end-to-end: {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+        "the template's changed finding: {findings:?}"
+    );
+    assert!(
+        !v.relaxed.as_ref().is_some_and(|r| r.iter().any(|a| a.name.contains("g("))),
+        "the template is not accepted: {:?}",
+        v.relaxed
+    );
+}
+
+/// One `verify_job` run of `files` (pre) against `post` (the files that
+/// change), observer `main.cpp`; `w.h` read-only, the rest owned.
+fn wp189_fr3_run(name: &str, files: &[(&str, &str)], post: &[(&str, &str)]) -> Shard {
+    let tree = Tree::new(name, files);
+    for (f, text) in post {
+        write(&tree.post.join(f), text);
+    }
+    let obs = tree.observer_of("main.cpp", &[]);
+    let _ = tree.map(&obs);
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: files.iter().filter(|(f, _)| *f != "w.h").map(|(f, _)| path(f)).collect(),
+        readonly: vec![path("w.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    let v = tree.verify_with(&obs, &params).unwrap();
+    v.validate().unwrap();
+    v
+}
+
+/// WP-189 FR3: the pre-image ownership `verify_job` passes to G-pat (kills
+/// re-check b's Y3, `ReadOnlyFiles` not passed to the pre-image digest), and
+/// the reorder case end to end.
+///
+/// FR3 makes a lost class-2 element (a mover, pre-image ownership known) pass
+/// exactly where a lost class-3 one (a non-moving member) does: in the main
+/// file only. So a lost element at a moved context no longer tells Y3 apart.
+/// The kill is at a stayer instead: there pre-image ownership decides between
+/// class 4 (an owned mover lost at a stayer: never passes) and class 3 (what
+/// Y3 makes of it, every pre-image file read-only: passes in the main file).
+/// 1. A stayer template in `main.cpp` (it stays in `legacy`) loses the owned
+///    mover `f(int)` from `own.h`: out of the run `g(1)` binds `f(int)` 1
+///    before and `::f(long)` 2 after -> `Mismatch`. Under Y3 it is accepted
+///    by the main-file exemption -> `Verified`.
+/// 2. The reorder shape (`.build/impl-189-fr2/cxx/reorder_mover.cpp`): the
+///    template moves and the owned mover is declared after it instead of
+///    before. In an owned header -> `Mismatch` (FR3 fails closed); in the main
+///    file -> `Verified`, the changed site flagged `CHANGED_MAIN_FILE`.
+#[test]
+fn wp189_fr3_lost_mover_needs_pre_ownership_and_main_file_e2e() {
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+    let w = "inline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let not_accepted =
+        |v: &Shard| !v.relaxed.as_ref().is_some_and(|r| r.iter().any(|a| a.name.contains("g(")));
+
+    // (1) A stayer in the main file loses an owned mover.
+    let stay = "#include \"own.h\"\n#include \"w.h\"\n\
+                namespace legacy { template <class T> int g(T t) { return f(t); } }\n\
+                int u() { return legacy::g(adl::S{}); }\n";
+    let v = wp189_fr3_run(
+        "wp189_fr3_stayer",
+        &[
+            ("w.h", w),
+            ("own.h", "namespace legacy { inline int f(int) { return 1; } }\n"),
+            ("main.cpp", stay),
+        ],
+        &[("own.h", "namespace acme { inline int f(int) { return 1; } }\n")],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "stayer losing a mover: {findings:?}");
+    assert!(not_accepted(&v), "the stayer is not accepted: {:?}", v.relaxed);
+
+    // (2) The reorder shape, in an owned header and in the main file.
+    let tpl_pre = "#include \"w.h\"\n\
+                   namespace legacy { inline int f(int) { return 1; } }\n\
+                   namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let tpl_post = "#include \"w.h\"\n\
+                    namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                    namespace acme { inline int f(int) { return 1; } }\n";
+    let use_pre = "int u() { return legacy::g(adl::S{}); }\n";
+    let use_post = "int u() { return acme::g(adl::S{}); }\n";
+    let (hdr_pre, hdr_post) =
+        (format!("#include \"own.h\"\n{use_pre}"), format!("#include \"own.h\"\n{use_post}"));
+    let v = wp189_fr3_run(
+        "wp189_fr3_reorder_header",
+        &[("w.h", w), ("own.h", tpl_pre), ("main.cpp", &hdr_pre)],
+        &[("own.h", tpl_post), ("main.cpp", &hdr_post)],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Mismatch, "reorder in a header: {findings:?}");
+    assert!(
+        findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+        "the template's changed finding: {findings:?}"
+    );
+    assert!(not_accepted(&v), "the header template is not accepted: {:?}", v.relaxed);
+
+    let (main_pre, main_post) = (format!("{tpl_pre}{use_pre}"), format!("{tpl_post}{use_post}"));
+    let v = wp189_fr3_run(
+        "wp189_fr3_reorder_main",
+        &[("w.h", w), ("main.cpp", &main_pre)],
+        &[("main.cpp", &main_post)],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Verified, "reorder in the main file: {findings:?}");
+    let r = v.relaxed.as_ref().expect("the relaxed section");
+    assert!(
+        r.iter()
+            .any(|a| a.name.contains("g(")
+                && a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0)),
+        "accepted by the main-file exemption: {r:?}"
+    );
+}
+
+/// One `verify_job` run of `files` (pre) against `post` (the files that
+/// change), observer `main` compiled with `flags` (`-x`, `-include`, ...);
+/// `w.h` read-only, the rest owned. `links`: `(link, target)` symbolic links
+/// made in both trees.
+fn wp189_fr4_run(
+    name: &str,
+    files: &[(&str, &str)],
+    post: &[(&str, &str)],
+    links: &[(&str, &str)],
+    main: &str,
+    flags: &[&str],
+) -> Shard {
+    let tree = Tree::new(name, files);
+    for (f, text) in post {
+        write(&tree.post.join(f), text);
+    }
+    for (link, target) in links {
+        std::os::unix::fs::symlink(target, tree.subject.join(link)).unwrap();
+        std::os::unix::fs::symlink(target, tree.post.join(link)).unwrap();
+    }
+    let flags: Vec<String> = flags
+        .iter()
+        .map(|f| {
+            f.strip_prefix('@').map_or_else(
+                || (*f).to_owned(),
+                |rel| tree.subject.join(rel).to_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+    let obs = tree.observer_of(main, &flags);
+    let _ = tree.map(&obs);
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: files.iter().filter(|(f, _)| *f != "w.h").map(|(f, _)| path(f)).collect(),
+        readonly: vec![path("w.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    let v = tree.verify_with(&obs, &params).unwrap();
+    v.validate().unwrap();
+    v
+}
+
+/// WP-189 FR4 ruling 1 end-to-end: the bug class "an exemption that rests on
+/// who can see the main file", by build shape. The reorder shape (a lost
+/// mover) is written in one owned file; each row is the observer that
+/// compiles it, and the verdict. Clang proofs:
+/// `.build/impl-189-fr2/cxx/fr4/run_fr4.log` (every out-of-run `g(1)` binds
+/// 1 before, 2 after).
+/// - `lib.cpp` compiled alone: `Verified` (the exemption; control).
+/// - `all.cpp`, a database TU that `#include`s `lib.cpp` (V1): `Mismatch`.
+/// - `main2.cpp` with `-include lib.cpp` (V2): `Mismatch`.
+/// - `r.h` with `-x c++-header`, `-xc++-header`, `-x c++` (WA-c1), and with
+///   `-x c++-header ... -o r.h.pch`: `Mismatch`.
+/// - `link.cpp`, a symbolic link to `r.h` (V5): `Mismatch` (real path).
+/// - `m.cppm` (module interface, WA-c2; the importer `-fmodule-file=m=` is
+///   V4), `-x c++-module mi.cpp`: `Mismatch`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "one row per build shape")]
+fn wp189_fr4_main_file_exposure_by_build_shape_e2e() {
+    use std::fmt::Write as _;
+
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+
+    type Row<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], bool);
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let pre = "namespace legacy { inline int f(int) { return 1; } }\n\
+               namespace legacy { template <class T> int g(T t) { return f(t); } }\n";
+    let post = "namespace acme { template <class T> int g(T t) { return f(t); } }\n\
+                namespace acme { inline int f(int) { return 1; } }\n";
+    let src = |body: &str, ns: &str| {
+        format!("#include \"w.h\"\n{body}inline int in_run() {{ return {ns}::g(adl::S{{}}); }}\n")
+    };
+    let hdr = |body: &str, ns: &str| format!("#pragma once\n{}", src(body, ns));
+    let module = |body: &str, ns: &str| {
+        format!(
+            "module;\n#include \"w.h\"\nexport module m;\n{}export int in_run() {{ return {ns}::g(adl::S{{}}); }}\n",
+            body.replace("namespace ", "export namespace ")
+        )
+    };
+    let (lp, lq) = (src(pre, "legacy"), src(post, "acme"));
+    let (hp, hq) = (hdr(pre, "legacy"), hdr(post, "acme"));
+    let (mp, mq) = (module(pre, "legacy"), module(post, "acme"));
+    let all = "#include \"lib.cpp\"\nint all() { return 0; }\n";
+    let main2 = "int main2() { return 0; }\n";
+    let rows: [Row<'_>; 10] = [
+        ("lib-alone", "lib", "lib.cpp", &[], true),
+        ("v1-included", "lib", "all.cpp", &[], false),
+        ("v2-forced", "lib", "main2.cpp", &["-include", "@lib.cpp"], false),
+        ("c1-xheader", "hdr", "r.h", &["-x", "c++-header"], false),
+        ("c1-xheader-joined", "hdr", "r.h", &["-xc++-header"], false),
+        ("c1-xcxx", "hdr", "r.h", &["-x", "c++"], false),
+        ("c1-pch", "hdr", "r.h", &["-x", "c++-header", "-o", "@r.h.pch"], false),
+        ("v5-symlink", "hdr", "link.cpp", &[], false),
+        ("c2-module", "mod", "m.cppm", &[], false),
+        ("c2-xmodule", "mod", "mi.cpp", &["-x", "c++-module"], false),
+    ];
+    let mut table = String::new();
+    for (label, shape, main, flags, verified) in rows {
+        let (file, p, q): (&str, &str, &str) = match shape {
+            "lib" => ("lib.cpp", &lp, &lq),
+            "hdr" => ("r.h", &hp, &hq),
+            _ => (main, &mp, &mq),
+        };
+        let mut files = vec![("w.h", w), (file, p), ("all.cpp", all), ("main2.cpp", main2)];
+        files.dedup_by(|a, b| a.0 == b.0);
+        let links: &[(&str, &str)] = if main == "link.cpp" { &[("link.cpp", "r.h")] } else { &[] };
+        let v =
+            wp189_fr4_run(&format!("wp189_fr4_{label}"), &files, &[(file, q)], links, main, flags);
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        let by_main = v.relaxed.as_ref().is_some_and(|r| {
+            r.iter().any(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0))
+        });
+        writeln!(table, "{label}\t{main} {flags:?}\t{:?}\tby_main={by_main}", kind(&v)).unwrap();
+        if verified {
+            assert_eq!(kind(&v), VerdictKind::Verified, "{label}: {findings:?}");
+            assert!(by_main, "{label}: accepted by the main-file exemption: {:?}", v.relaxed);
+        } else {
+            assert_eq!(kind(&v), VerdictKind::Mismatch, "{label}: {findings:?}\n{table}");
+            assert!(
+                findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+                "{label}: the template's changed finding: {findings:?}"
+            );
+            assert!(!by_main, "{label}: no exemption: {:?}", v.relaxed);
+        }
+    }
+    println!("{table}");
+}
+
+/// WP-189 FR5 ruling 1 end-to-end (re-check d WA-d1, its shape): an owned
+/// `extern "C"` mover declared after the template in the pre-image and
+/// before it in the post-image. Its key does not change under the rule (C
+/// linkage), yet it is a mover. Clang (`.build/review-189/d/cxx/q2c_use.cpp`):
+/// out of the run `g(1)` binds 2 before and 1 after.
+/// - In an owned header `tpl.h`: `Mismatch` (was `Verified`, class 5).
+/// - In the main file: `Verified` by the main-file exemption.
+/// - Control, the same with C++ linkage in the header: `Mismatch`.
+#[test]
+fn wp189_fr5_extern_c_gained_mover_e2e() {
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let tpl = |ns: &str, c: &str, gained: bool| {
+        let t = format!("namespace {ns} {{ template <class T> int g(T t) {{ return f(t); }} }}\n");
+        let m = format!("namespace {ns} {{ {c}inline int f(int) {{ return 1; }} }}\n");
+        if gained { format!("{m}{t}") } else { format!("{t}{m}") }
+    };
+    let call = |ns: &str| format!("int in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+    let by_main = |v: &Shard| {
+        v.relaxed.as_ref().is_some_and(|r| {
+            r.iter().any(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0))
+        })
+    };
+    for (label, c) in [("c", "extern \"C\" "), ("cxx", "")] {
+        let hp = format!("#pragma once\n#include \"w.h\"\n{}", tpl("legacy", c, false));
+        let hq = format!("#pragma once\n#include \"w.h\"\n{}", tpl("acme", c, true));
+        let (mp, mq) = (
+            format!("#include \"tpl.h\"\n{}", call("legacy")),
+            format!("#include \"tpl.h\"\n{}", call("acme")),
+        );
+        let v = wp189_fr4_run(
+            &format!("wp189_fr5_{label}_header"),
+            &[("w.h", w), ("tpl.h", &hp), ("main.cpp", &mp)],
+            &[("tpl.h", &hq), ("main.cpp", &mq)],
+            &[],
+            "main.cpp",
+            &[],
+        );
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        assert_eq!(kind(&v), VerdictKind::Mismatch, "{label} header: {findings:?} {:?}", v.relaxed);
+        assert!(
+            findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+            "{label} header: the template's changed finding: {findings:?}"
+        );
+    }
+    let c = "extern \"C\" ";
+    let ap = format!("#include \"w.h\"\n{}{}", tpl("legacy", c, false), call("legacy"));
+    let aq = format!("#include \"w.h\"\n{}{}", tpl("acme", c, true), call("acme"));
+    let v = wp189_fr4_run(
+        "wp189_fr5_c_main",
+        &[("w.h", w), ("main.cpp", &ap)],
+        &[("main.cpp", &aq)],
+        &[],
+        "main.cpp",
+        &[],
+    );
+    let findings = &v.verdict.as_ref().expect("a verdict").findings;
+    assert_eq!(kind(&v), VerdictKind::Verified, "c main: {findings:?}");
+    assert!(by_main(&v), "c main: accepted by the main-file exemption: {:?}", v.relaxed);
+}
+
+/// WP-189 FR5 (WA-fr5-u) end-to-end, a hider in one observer only: the
+/// edit moves `using ::f;` in front of the template in the owned `tpl.h`;
+/// `hide.h` (owned) declares the hider `NS::f(double)` and only `a.cpp`
+/// includes it, before `tpl.h`.
+/// - `a.cpp`: the pre-image's hider hides the globals, and the post-image
+///   gains `::f(long)` and `::f(int)` through the moved using-declaration,
+///   so the image that has them is not `clear`: `Mismatch`. Clang
+///   (`.build/impl-189-fr5/cxxh/one-observer-a/`): out of the run `g(1)`
+///   is 4 before and 1 after.
+/// - `b.cpp`: no hider; both images find the globals: `Verified`
+///   (`cxxh/one-observer-b/`: 1 and 1).
+#[test]
+fn wp189_fr5_hider_in_one_observer_e2e() {
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let gl = "#pragma once\ninline int f(int) { return 1; }\n";
+    let hide = |ns: &str| {
+        format!("#pragma once\nnamespace {ns} {{ inline int f(double) {{ return 4; }} }}\n")
+    };
+    let tpl = |ns: &str, using_first: bool| {
+        let t = format!("namespace {ns} {{ template <class T> int g(T t) {{ return f(t); }} }}\n");
+        let u = format!("namespace {ns} {{ using ::f; }}\n");
+        let body = if using_first { format!("{u}{t}") } else { format!("{t}{u}") };
+        format!("#pragma once\n#include \"w.h\"\n#include \"gl.h\"\n{body}")
+    };
+    let call = |ns: &str| format!("int in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+    let a = |ns: &str| format!("#include \"hide.h\"\n#include \"tpl.h\"\n{}", call(ns));
+    let b = |ns: &str| format!("#include \"tpl.h\"\n{}", call(ns));
+    let tree = Tree::new(
+        "wp189_fr5_hider_one_observer",
+        &[
+            ("w.h", w),
+            ("gl.h", gl),
+            ("hide.h", &hide("legacy")),
+            ("tpl.h", &tpl("legacy", false)),
+            ("a.cpp", &a("legacy")),
+            ("b.cpp", &b("legacy")),
+        ],
+    );
+    write(&tree.post.join("hide.h"), &hide("acme"));
+    write(&tree.post.join("tpl.h"), &tpl("acme", true));
+    write(&tree.post.join("a.cpp"), &a("acme"));
+    write(&tree.post.join("b.cpp"), &b("acme"));
+    let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+    let owned = Ownership {
+        owned: ["hide.h", "tpl.h", "a.cpp", "b.cpp"].iter().map(|f| path(f)).collect(),
+        readonly: vec![path("w.h"), path("gl.h")],
+        rebuilt: vec![],
+    };
+    let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+        .unwrap()
+        .with_files(Some(owned));
+    let params = tree.params(declared);
+    for (main, want) in [("a.cpp", VerdictKind::Mismatch), ("b.cpp", VerdictKind::Verified)] {
+        let obs = tree.observer_of(main, &[]);
+        let _ = tree.map(&obs);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        assert_eq!(kind(&v), want, "{main}: {findings:?} {:?}", v.relaxed);
+        if want == VerdictKind::Mismatch {
+            assert!(
+                findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+                "{main}: the template's changed finding: {findings:?}"
+            );
+        }
+    }
+}
+
+/// WP-189 FR6 (re-check e WE1, N-E1) end-to-end: the moved template in an
+/// owned header `tpl.h`, with a read-only `dep.h`. The image that has the
+/// differing globals (`scoped` 1) reaches the other image's hider through
+/// the global scope, so a differing `scoped` 1 element must not pass:
+/// `Mismatch`. Clang++-19 (`.build/impl-189-fr6/cxx/<label>/`, in-run
+/// `g(adl::S{})` and out-of-run `g(1)`, before -> after):
+/// - `dir`, `udecl` (`we1-dir`, `we1-udecl`): `legacy::f(double)` and a
+///   global `using namespace legacy;` or `using legacy::f;`: 3, 4 -> 3, 1;
+/// - `transitive`, `inline-ns`: the directive through `zz2` or an inline
+///   namespace: 3, 4 -> 3, 1;
+/// - `owned-kept`, `owned-added`: the directive in `tpl.h`, kept by the edit
+///   or added by it: 3, 4 -> 3, 1;
+/// - `ne1` (`ne1-dest-hider-global-dir`): `acme::f(double)` and a global
+///   `using namespace acme;`: 3, 1 -> 3, 4.
+///
+/// Control (`ctl-dest-hider-unrelated-dir`): `acme::f(double)` with a global
+/// directive that does not reach it (3, 1 -> 3, 4, the §8 limit): `Verified`.
+#[test]
+fn wp189_fr6_global_using_keeps_the_hider_e2e() {
+    let w = "#pragma once\ninline int f(long) { return 2; }\n\
+             namespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let gl = "#pragma once\ninline int f(int) { return 1; }\n";
+    let l = "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\n";
+    let a = "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\n";
+    let od = "using namespace ::legacy;\n";
+    let dir = format!("{l}using namespace legacy;\n");
+    let udecl = format!("{l}using legacy::f;\n");
+    let trans = format!("{l}namespace zz2 {{ using namespace legacy; }}\nusing namespace zz2;\n");
+    let inl = format!("{l}inline namespace compat {{ using namespace legacy; }}\n");
+    let ne1 = format!("{a}using namespace acme;\n");
+    let ctl = format!(
+        "{a}namespace zz3 {{ inline int other(int) {{ return 9; }} }}\nusing namespace zz3;\n"
+    );
+    // (label, dep.h, the directive in tpl.h before / after, the verdict)
+    let rows: [(&str, &str, &str, &str, VerdictKind); 8] = [
+        ("dir", &dir, "", "", VerdictKind::Mismatch),
+        ("udecl", &udecl, "", "", VerdictKind::Mismatch),
+        ("transitive", &trans, "", "", VerdictKind::Mismatch),
+        ("inline-ns", &inl, "", "", VerdictKind::Mismatch),
+        ("owned-kept", l, od, od, VerdictKind::Mismatch),
+        ("owned-added", l, "", od, VerdictKind::Mismatch),
+        ("ne1", &ne1, "", "", VerdictKind::Mismatch),
+        ("ctl", &ctl, "", "", VerdictKind::Verified),
+    ];
+    let tpl = |ns: &str, pre: &str| {
+        format!(
+            "#pragma once\n#include \"w.h\"\n#include \"gl.h\"\n#include \"dep.h\"\n{pre}\
+             namespace {ns} {{ template <class T> int g(T t) {{ return f(t); }} }}\n"
+        )
+    };
+    let call =
+        |ns: &str| format!("#include \"tpl.h\"\nint in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+    for (label, dep, before, after, want) in rows {
+        let tree = Tree::new(
+            &format!("wp189_fr6_we1_{label}"),
+            &[
+                ("w.h", w),
+                ("gl.h", gl),
+                ("dep.h", dep),
+                ("tpl.h", &tpl("legacy", before)),
+                ("a.cpp", &call("legacy")),
+            ],
+        );
+        write(&tree.post.join("tpl.h"), &tpl("acme", after));
+        write(&tree.post.join("a.cpp"), &call("acme"));
+        let path = |f: &str| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec();
+        let owned = Ownership {
+            owned: ["tpl.h", "a.cpp"].iter().map(|f| path(f)).collect(),
+            readonly: vec![path("w.h"), path("gl.h"), path("dep.h")],
+            rebuilt: vec![],
+        };
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned));
+        let params = tree.params(declared);
+        let obs = tree.observer_of("a.cpp", &[]);
+        let _ = tree.map(&obs);
+        let v = tree.verify_with(&obs, &params).unwrap();
+        v.validate().unwrap();
+        let findings = &v.verdict.as_ref().expect("a verdict").findings;
+        assert_eq!(kind(&v), want, "{label}: {findings:?} {:?}", v.relaxed);
+        if want == VerdictKind::Mismatch {
+            assert!(
+                findings.iter().any(|f| f.kind == FindingKind::Changed && f.name.contains("g(")),
+                "{label}: the template's changed finding: {findings:?}"
+            );
+        }
+    }
+}
+
+/// WP-189 FR2 MF3 end-to-end (probe R1): `w == 0` in a moved `ELFT` template
+/// whose found set loses a read-only `legacy::operator==`.
+/// 1. The template is written in `a.cpp`, the observer's main file, and no
+///    other observer includes it -> `Verified`, the changed site flagged
+///    `CHANGED_MAIN_FILE`; a run of that observer alone is verified.
+/// 2. The same template in an owned header `isz.h` -> `Mismatch`.
+/// 3. A second observer `b.cpp` that `#include`s `a.cpp` -> `Mismatch` for it,
+///    and the run of both is not verified.
+#[test]
+#[allow(clippy::too_many_lines, reason = "three end-to-end MF3 cases and a two-observer run")]
+fn wp189_fr2_mf3_main_file_pattern_e2e() {
+    use slip_model::relaxed::CHANGED_MAIN_FILE;
+    let adt = "namespace legacy { struct StringRef {}; \
+               inline bool operator==(StringRef, StringRef) { return true; } }\n\
+               struct ELF32 { using Word = unsigned; };\n";
+    let body = |ns: &str| {
+        format!(
+            "namespace {ns} {{ namespace objcopy {{ template <class ELFT> bool \
+             isz(typename ELFT::Word w) {{ return w == 0; }} \
+             template bool isz<ELF32>(unsigned); }} }}\n"
+        )
+    };
+    let owned_of = |tree: &Tree, owned: &[&str]| Ownership {
+        owned: owned
+            .iter()
+            .map(|f| tree.subject.join(f).to_str().unwrap().as_bytes().to_vec())
+            .collect(),
+        readonly: vec![tree.subject.join("adt.h").to_str().unwrap().as_bytes().to_vec()],
+        rebuilt: vec![],
+    };
+
+    // (1) and (3): `a.cpp` holds the template; `b.cpp` includes `a.cpp`.
+    {
+        let a = |ns: &str| format!("#include \"adt.h\"\n{}", body(ns));
+        let b = "#include \"a.cpp\"\nint b() { return 0; }\n";
+        let tree = Tree::new(
+            "wp189_fr2_mf3_main",
+            &[("adt.h", adt), ("a.cpp", &a("legacy")), ("b.cpp", b)],
+        );
+        write(&tree.post.join("a.cpp"), &a("acme"));
+        let o1 = tree.observer_of("a.cpp", &[]);
+        let o2 = tree.observer_of("b.cpp", &[]);
+        let m1 = tree.map(&o1);
+        let m2 = tree.map(&o2);
+        let m1_id = content_id(&m1.to_bytes()).unwrap();
+        let m2_id = content_id(&m2.to_bytes()).unwrap();
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned_of(&tree, &["a.cpp", "b.cpp"])));
+        let params = tree.params(declared.clone());
+        let v1 = tree.verify_with(&o1, &params).unwrap();
+        let v2 = tree.verify_with(&o2, &params).unwrap();
+        v1.validate().unwrap();
+        v2.validate().unwrap();
+        assert_eq!(kind(&v1), VerdictKind::Verified, "R1 in the main file verifies");
+        let r1 = v1.relaxed.as_ref().expect("v1 has the relaxed section");
+        assert!(
+            r1.iter().any(|a| a.changed.iter().any(|c| c.flags & CHANGED_MAIN_FILE != 0)),
+            "the accept used the main-file exemption: {r1:?}"
+        );
+        assert_eq!(
+            kind(&v2),
+            VerdictKind::Mismatch,
+            "an observer that includes the .cpp sees the pattern in an inclusion: refused"
+        );
+        let run_header = |n: u64| slip_verify::run::Header {
+            plan: Digest([0; 32]),
+            round: 1,
+            declared: params.declared_id,
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: params.limit as u64,
+            locate: params.locate as u64,
+            plan_observers: n,
+            run: b"/run".to_vec(),
+        };
+        let mut alone = slip_verify::run::Report::new(run_header(1), &declared);
+        alone.add_at(
+            0,
+            &v1.observer,
+            &o1.main.path,
+            Some(&v1),
+            Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+        );
+        assert_eq!(alone.verdict(), slip_verify::run::RunVerdict::Verified);
+        assert_eq!(alone.patterns().notes.len(), 1, "a main-file accept still gets its note");
+        let mut both = slip_verify::run::Report::new(run_header(2), &declared);
+        both.add_at(
+            0,
+            &v1.observer,
+            &o1.main.path,
+            Some(&v1),
+            Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m1_id }),
+        );
+        both.add_at(
+            1,
+            &v2.observer,
+            &o2.main.path,
+            Some(&v2),
+            Some(slip_verify::run::MapShard::Read { status: Status::Ok, id: m2_id }),
+        );
+        assert_eq!(both.verdict(), slip_verify::run::RunVerdict::NotVerified);
+    }
+
+    // (2): the template in an owned header.
+    {
+        let h = |ns: &str| format!("#include \"adt.h\"\n{}", body(ns));
+        let main = "#include \"isz.h\"\nint m() { return 0; }\n";
+        let tree = Tree::new(
+            "wp189_fr2_mf3_header",
+            &[("adt.h", adt), ("isz.h", &h("legacy")), ("m.cpp", main)],
+        );
+        write(&tree.post.join("isz.h"), &h("acme"));
+        let o = tree.observer_of("m.cpp", &[]);
+        let _ = tree.map(&o);
+        let declared = Declared::new(vec![rename_ns("acme", "legacy")], vec![], vec![], vec![])
+            .unwrap()
+            .with_files(Some(owned_of(&tree, &["isz.h", "m.cpp"])));
+        let params = tree.params(declared);
+        let v = tree.verify_with(&o, &params).unwrap();
+        v.validate().unwrap();
+        assert_eq!(kind(&v), VerdictKind::Mismatch, "R1 in a header is refused");
+    }
 }

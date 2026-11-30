@@ -38,6 +38,8 @@ fn map_shard(found: Option<Found>) -> Shard {
         ownership: None,
         token_use: None,
         watched_rows: None,
+        facts: None,
+        consulted: None,
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,

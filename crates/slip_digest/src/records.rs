@@ -668,6 +668,7 @@ mod tests {
             skipped_group_opener: None,
             relaxed: Vec::new(),
             relax_missing: Vec::new(),
+            relax_scope: None,
             owned_lists: Vec::new(),
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
@@ -766,6 +767,7 @@ mod tests {
                     skipped_group_opener: None,
                     relaxed: Vec::new(),
                     relax_missing: Vec::new(),
+                    relax_scope: None,
                 };
                 let recs = collect(&mut w, &written, &output).expect("records");
                 assert_eq!(recs.len(), 2, "{recs:#?}");

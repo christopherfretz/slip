@@ -1,0 +1,551 @@
+//! Defined / declared-only (`FACT_KIND_DEFINED`) and used-declared-only
+//! (`FACT_KIND_USED_DECLARED_ONLY`) raw fact writers (`09` §4 S2, SF1 & SF2).
+//!
+//! - SF1: records ONLY declarations in owned (non-read-only) files.
+//! - SF2 (`7b130c29`, `09` §4 S2): a class member is not a unit; declared-only
+//!   class members are recorded in `DefinedFact::declared_only_members` with
+//!   their enclosing namespace-scope class unit and `is_virtual`, while
+//!   `UsedDeclaredOnlyFact` records declared-only class members used in this
+//!   translation unit (explicit reference, call, address-of, or implicit call
+//!   such as copy/move ctor, conversion, destructor, new/delete, static data
+//!   member, plus incomplete use records).
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use slip_digest::query::Keys;
+use slip_kiln::Unit;
+use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::QualType;
+use slip_kiln::kiln::ast::decl::{
+    DeclFlags, DeclKind, Defaulted, FriendKind, TemplLinkKind, VarStorage,
+};
+use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId, ListId};
+use slip_kiln::kiln::ast::linkage::Linkage;
+use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
+use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
+use slip_model::Digest;
+use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, MigrateRule, UsedDeclaredOnlyFact};
+use slip_model::transform::FileClass;
+
+use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit};
+
+#[derive(Default)]
+struct PerFileDefined {
+    defined: BTreeSet<Digest>,
+    declared_only: BTreeSet<Digest>,
+    declared_only_members: BTreeMap<Digest, DeclaredOnlyMember>,
+}
+
+#[derive(Default)]
+struct PerFileUsed {
+    used: BTreeSet<Digest>,
+    incomplete: bool,
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "collects owned defined/declared-only declarations and declared-only member uses"
+)]
+pub(super) fn collect(
+    unit: &Unit<'_>,
+    _rule: &MigrateRule,
+    pp_complete: bool,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+) -> (BTreeMap<Vec<u8>, DefinedFact>, BTreeMap<Vec<u8>, UsedDeclaredOnlyFact>) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let mut per_file: BTreeMap<Vec<u8>, PerFileDefined> = BTreeMap::new();
+
+    // TU-wide index of declared-only class members (used only if non-empty, keeping
+    // overhead zero when a TU has no declared-only members under `--from`).
+    let mut member_entity_to_key: HashMap<DeclId, Digest> = HashMap::new();
+    // Enclosing class entity -> declared-only destructor key (for implicit dtor calls).
+    let mut class_to_dtor_key: HashMap<DeclId, Digest> = HashMap::new();
+    // Unqualified member name bytes -> keys of declared-only members with that name
+    // (for dependent member accesses whose use record is incomplete).
+    let mut name_to_member_keys: HashMap<String, Vec<Digest>> = HashMap::new();
+    // Set of member keys defined in this TU (no need to emit as used-declared-only if defined here).
+    let mut defined_in_tu: HashSet<Digest> = HashSet::new();
+    let mut any_invalid_owned_decl = false;
+
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if node.has(DeclFlags::INVALID) {
+            if let Some((_, class)) = file_cache.loc_file(sm, node.loc())
+                && class != FileClass::ReadOnly
+            {
+                any_invalid_owned_decl = true;
+            }
+            continue;
+        }
+        if is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        // Skip template patterns and declarations in dependent template contexts, except
+        // (WP-175 FR9 item 8) the pattern of a namespace-scope function or variable
+        // template: it is the template's declaration, so a template declared only (its
+        // definition and explicit instantiations in a library not rebuilt) is declared
+        // only whether or not an observer instantiates it (`09` §4 S2).
+        let pattern = matches!(ast.templ_link(d).get(), Some((TemplLinkKind::Pattern, _)));
+        if pattern && !is_namespace_template_pattern(ast, keys, d) {
+            continue;
+        }
+        if node.has(DeclFlags::DEPENDENT_CTX) && !pattern {
+            continue;
+        }
+        let kind = node.kind();
+        let is_func = matches!(
+            kind,
+            DeclKind::Function
+                | DeclKind::CXXMethod
+                | DeclKind::CXXConstructor
+                | DeclKind::CXXDestructor
+                | DeclKind::CXXConversion
+        );
+        let is_var = matches!(kind, DeclKind::Var | DeclKind::VarTemplateSpecialization);
+        if !is_func && !is_var {
+            continue;
+        }
+        if !ns_cache.under_from(ast, d) {
+            continue;
+        }
+        // Only external linkage entities under `--from` (09 §4 S2).
+        if ast.linkage(d) != Linkage::External {
+            continue;
+        }
+        if ast.decls.builtin_id(d).is_some() {
+            continue;
+        }
+        // SF1: record ONLY declarations in owned (non-read-only) files.
+        let Some((file, class)) = file_cache.loc_file(sm, node.loc()) else { continue };
+        if class == FileClass::ReadOnly {
+            continue;
+        }
+
+        let e = keys.entity(d);
+        let Ok(key_id) = keys.key_id(e) else { continue };
+
+        let is_def =
+            if is_func { is_func_defined_here(ast, d, e) } else { is_var_definition(ast, d) };
+
+        let entry = per_file.entry(file).or_default();
+        if is_def {
+            entry.defined.insert(key_id);
+            defined_in_tu.insert(key_id);
+            continue;
+        }
+
+        // SF2 & WA5: distinguish namespace-scope units from class members, template
+        // instantiations (WA3), and declared-only hidden friends (`09` §2 & §4 S2/S4, WA5).
+        // A hidden friend (declared only inside a class with `FriendKind::Undeclared` on
+        // every redeclaration) belongs to its lexical class's namespace-scope unit.
+        let mut unit_decl = if is_func && is_hidden_friend(ast, d, e) {
+            let lex = ast.decls.lexical_ctx(d).expect("hidden friend has lexical record");
+            namespace_scope_unit(ast, keys, lex)
+        } else {
+            namespace_scope_unit(ast, keys, d)
+        };
+        // MF3 (FR4): an instantiation of a hidden friend function template maps to the
+        // template, which is itself a hidden friend: its unit is its lexical class's (WA5).
+        if is_func
+            && unit_decl != e
+            && let Some(class) = hidden_friend_template_class(ast, unit_decl)
+        {
+            unit_decl = namespace_scope_unit(ast, keys, class);
+        }
+        if unit_decl == e {
+            entry.declared_only.insert(key_id);
+        } else if let Ok(unit_key) = keys.key_id(unit_decl)
+            && unit_key != key_id
+        {
+            let is_virtual = is_func
+                && (ast.decls.function(d).is_some_and(|f| f.spec.is_virtual())
+                    || ast.decls.function(e).is_some_and(|f| f.spec.is_virtual()));
+            entry
+                .declared_only_members
+                .entry(key_id)
+                .and_modify(|cur| {
+                    cur.is_virtual |= is_virtual;
+                })
+                .or_insert(DeclaredOnlyMember { member: key_id, unit: unit_key, is_virtual });
+            member_entity_to_key.insert(e, key_id);
+            if kind == DeclKind::CXXDestructor
+                && let Some(class_ctx) = ast.decls.get(e).ctx()
+            {
+                let class_ent = keys.entity(class_ctx);
+                class_to_dtor_key.insert(class_ent, key_id);
+            }
+            let mut mname = String::new();
+            ast.write_decl_name(e, false, &mut mname);
+            if !mname.is_empty() {
+                name_to_member_keys.entry(mname).or_default().push(key_id);
+            }
+        }
+    }
+
+    // Remove members that were defined elsewhere in this same TU from the use-watch map.
+    member_entity_to_key.retain(|_, k| !defined_in_tu.contains(k));
+    class_to_dtor_key.retain(|_, k| !defined_in_tu.contains(k));
+
+    // Build `DefinedFact` per file (within one file, a definition dominates a forward declaration).
+    let mut def_out = BTreeMap::new();
+    for (file, mut acc) in per_file {
+        for k in &acc.defined {
+            acc.declared_only.remove(k);
+            acc.declared_only_members.remove(k);
+        }
+        for k in &acc.declared_only {
+            acc.declared_only_members.remove(k);
+        }
+        if !acc.defined.is_empty()
+            || !acc.declared_only.is_empty()
+            || !acc.declared_only_members.is_empty()
+        {
+            def_out.insert(
+                file,
+                DefinedFact {
+                    defined: acc.defined.into_iter().collect(),
+                    declared_only: acc.declared_only.into_iter().collect(),
+                    declared_only_members: acc.declared_only_members.into_values().collect(),
+                },
+            );
+        }
+    }
+
+    // SF2: collect `UsedDeclaredOnlyFact` (explicit + implicit uses & incomplete use records).
+    let mut used_by_file: BTreeMap<Vec<u8>, PerFileUsed> = BTreeMap::new();
+    let main_file = unit.main_file().and_then(|f| file_cache.path(f).map(<[u8]>::to_vec));
+
+    if (!pp_complete || unit.errors() > 0 || any_invalid_owned_decl)
+        && let Some(mf) = &main_file
+    {
+        used_by_file.entry(mf.clone()).or_default().incomplete = true;
+    }
+
+    if !member_entity_to_key.is_empty() {
+        let record_use = |used_by_file: &mut BTreeMap<Vec<u8>, PerFileUsed>,
+                          loc: slip_kiln::kiln::source::Loc,
+                          key: Digest,
+                          fc: &mut FileCache<'_>| {
+            let file = fc.loc_file(sm, loc).map(|(p, _)| p).or_else(|| main_file.clone());
+            if let Some(f) = file {
+                used_by_file.entry(f).or_default().used.insert(key);
+            }
+        };
+
+        // 1. Scan all expressions once for explicit references, calls, address-of,
+        //    ctor/copy/move/conversion calls, temporaries, new/delete, throw and unresolved uses.
+        for raw_idx in 1..=ast.exprs.len() {
+            let Some(eid) = ExprId::try_new(u32::try_from(raw_idx).unwrap_or(0)) else { continue };
+            let en = ast.exprs.get(eid);
+            let loc = en.loc();
+            match en.kind() {
+                ExprKind::DeclRefExpr
+                | ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    if let Some(raw_d) = DeclId::try_new(en.a()) {
+                        let target = keys.entity(ast.strip_shadow(raw_d));
+                        if let Some(&mk) = member_entity_to_key.get(&target) {
+                            record_use(&mut used_by_file, loc, mk, file_cache);
+                        }
+                    }
+                }
+                ExprKind::MemberExpr | ExprKind::CXXBindTemporaryExpr => {
+                    if let Some(raw_d) = DeclId::try_new(en.b()) {
+                        let target = keys.entity(ast.strip_shadow(raw_d));
+                        if let Some(&mk) = member_entity_to_key.get(&target) {
+                            record_use(&mut used_by_file, loc, mk, file_cache);
+                        }
+                    }
+                }
+                ExprKind::CXXNewExpr => {
+                    let nx = ast.exprs.new_extra(eid);
+                    for raw_d in [nx.operator_new, nx.operator_delete].into_iter().flatten() {
+                        let target = keys.entity(ast.strip_shadow(raw_d));
+                        if let Some(&mk) = member_entity_to_key.get(&target) {
+                            record_use(&mut used_by_file, loc, mk, file_cache);
+                        }
+                    }
+                }
+                ExprKind::CXXDeleteExpr => {
+                    if let Some(raw_d) = DeclId::try_new(en.b()) {
+                        let target = keys.entity(ast.strip_shadow(raw_d));
+                        if let Some(&mk) = member_entity_to_key.get(&target) {
+                            record_use(&mut used_by_file, loc, mk, file_cache);
+                        }
+                    }
+                    // `delete p;` implicitly invokes `~C()` on the pointee class `C`.
+                    if !class_to_dtor_key.is_empty()
+                        && let Some(op_e) = ExprId::try_new(en.a())
+                        && let Some(rec) = pointee_record(ast, ast.exprs.get(op_e).ty())
+                    {
+                        let rec_ent = keys.entity(rec);
+                        if let Some(&dk) = class_to_dtor_key.get(&rec_ent) {
+                            record_use(&mut used_by_file, loc, dk, file_cache);
+                        }
+                    }
+                }
+                ExprKind::CXXThrowExpr => {
+                    if !class_to_dtor_key.is_empty()
+                        && let Some(op_e) = ExprId::try_new(en.a())
+                        && let Some(rec) = held_record(ast, ast.exprs.get(op_e).ty())
+                    {
+                        let rec_ent = keys.entity(rec);
+                        if let Some(&dk) = class_to_dtor_key.get(&rec_ent) {
+                            record_use(&mut used_by_file, loc, dk, file_cache);
+                        }
+                    }
+                }
+                ExprKind::UnresolvedLookupExpr => {
+                    if let Some(list) = ListId::try_new(en.b()) {
+                        for raw_d in ast.lists.iter::<DeclId>(list) {
+                            let target = keys.entity(ast.strip_shadow(raw_d));
+                            if let Some(&mk) = member_entity_to_key.get(&target) {
+                                record_use(&mut used_by_file, loc, mk, file_cache);
+                            }
+                        }
+                    }
+                }
+                ExprKind::UnresolvedMemberExpr => {
+                    // Unsupported/unresolved member access in owned code -> incomplete use record.
+                    if let Some((f, class)) = file_cache.loc_file(sm, loc)
+                        && class != FileClass::ReadOnly
+                    {
+                        used_by_file.entry(f).or_default().incomplete = true;
+                    }
+                }
+                ExprKind::CXXDependentScopeMemberExpr => {
+                    // Dependent member access in owned code: if its name matches a declared-only
+                    // member, conservatively count that member as used.
+                    if let Some((f, class)) = file_cache.loc_file(sm, loc)
+                        && class != FileClass::ReadOnly
+                        && let Some(raw_name) = DeclName::from_raw(en.b())
+                    {
+                        match ast.names.view(raw_name) {
+                            DeclNameView::Identifier(sym) => {
+                                let name = ast.symbols().as_str(sym);
+                                if let Some(mkeys) = name_to_member_keys.get(name) {
+                                    let entry = used_by_file.entry(f).or_default();
+                                    for &mk in mkeys {
+                                        entry.used.insert(mk);
+                                    }
+                                }
+                            }
+                            _ => {
+                                used_by_file.entry(f).or_default().incomplete = true;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // 2. Implicit destructor invocations on variables, by-value parameters of defined
+        //    functions, and bases/fields of classes with destructors.
+        if !class_to_dtor_key.is_empty() {
+            for d in ast.decls.ids() {
+                let node = ast.decls.get(d);
+                if node.has(DeclFlags::INVALID) || node.has(DeclFlags::DEPENDENT_CTX) {
+                    continue;
+                }
+                match node.kind() {
+                    DeclKind::Var => {
+                        if is_var_definition(ast, d)
+                            && let Some(ty) = node.ty()
+                            && let Some(rec) = held_record(ast, ty)
+                        {
+                            let rec_ent = keys.entity(rec);
+                            if let Some(&dk) = class_to_dtor_key.get(&rec_ent) {
+                                record_use(&mut used_by_file, node.loc(), dk, file_cache);
+                            }
+                        }
+                    }
+                    DeclKind::ParmVar => {
+                        if let Some(fn_ctx) = node.ctx()
+                            && ast.decls.function(fn_ctx).is_some_and(|f| f.body.is_some())
+                            && let Some(ty) = node.ty()
+                            && let Some(rec) = held_record(ast, ty)
+                        {
+                            let rec_ent = keys.entity(rec);
+                            if let Some(&dk) = class_to_dtor_key.get(&rec_ent) {
+                                record_use(&mut used_by_file, node.loc(), dk, file_cache);
+                            }
+                        }
+                    }
+                    DeclKind::Field => {
+                        if let Some(ty) = node.ty()
+                            && let Some(rec) = held_record(ast, ty)
+                        {
+                            let rec_ent = keys.entity(rec);
+                            if let Some(&dk) = class_to_dtor_key.get(&rec_ent)
+                                && let Some(owner_cls) = node.ctx()
+                                && class_destroys_subobjects(ast, owner_cls)
+                            {
+                                record_use(&mut used_by_file, node.loc(), dk, file_cache);
+                            }
+                        }
+                    }
+                    DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
+                        if ast.definition(d) == Some(d) && class_destroys_subobjects(ast, d) {
+                            for base in ast.decls.bases(d, &ast.lists) {
+                                if let Some(rec) = held_record(ast, base.ty) {
+                                    let rec_ent = keys.entity(rec);
+                                    if let Some(&dk) = class_to_dtor_key.get(&rec_ent) {
+                                        record_use(&mut used_by_file, node.loc(), dk, file_cache);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let mut used_out = BTreeMap::new();
+    for (file, acc) in used_by_file {
+        if !acc.used.is_empty() || acc.incomplete {
+            used_out.insert(
+                file,
+                UsedDeclaredOnlyFact {
+                    used: acc.used.into_iter().collect(),
+                    incomplete: acc.incomplete,
+                },
+            );
+        }
+    }
+
+    (def_out, used_out)
+}
+
+/// Unwraps array types (NOT references or pointers) to find an owned value record `DeclId`.
+fn held_record(ast: &Ast, q: QualType) -> Option<DeclId> {
+    let types = &ast.types;
+    let mut cur = q;
+    for _ in 0..64 {
+        cur = match types.canonical_view(cur) {
+            TypeView::ConstantArray(a) => a.elem,
+            TypeView::IncompleteArray(x)
+            | TypeView::VariableArray { elem: x, .. }
+            | TypeView::DependentSizedArray { elem: x, .. } => x,
+            _ => return types.as_record(cur),
+        };
+    }
+    None
+}
+
+/// Unwraps one pointer level (for `delete p`) and any nested arrays to a record `DeclId`.
+fn pointee_record(ast: &Ast, q: QualType) -> Option<DeclId> {
+    match ast.types.canonical_view(q) {
+        TypeView::Pointer(pointee) => held_record(ast, pointee),
+        _ => None,
+    }
+}
+
+/// True if `cls` has a defined destructor (user-provided body or defaulted) that
+/// will invoke subobject destructors.
+fn class_destroys_subobjects(ast: &Ast, cls: DeclId) -> bool {
+    for m in ast.decls.members(cls) {
+        if ast.decls.get(m).kind() == DeclKind::CXXDestructor
+            && let Some(f) = ast.decls.function(m)
+            && !f.spec.is_deleted()
+            && (f.body.is_some() || f.spec.defaulted() != Defaulted::No)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_func_defined_here(ast: &Ast, d: DeclId, e: DeclId) -> bool {
+    if ast.definition(e) == Some(d) {
+        return true;
+    }
+    let Some(f) = ast.decls.function(d) else { return false };
+    f.body.is_some()
+        || f.spec.is_deleted()
+        || f.spec.defaulted() != Defaulted::No
+        || f.spec.is_pure()
+}
+
+/// WP-175 FR9 item 8: `d` is the pattern of a namespace-scope function template or
+/// variable template (not a member's, not a hidden friend's), whose template is its own
+/// namespace-scope unit.
+fn is_namespace_template_pattern(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> bool {
+    if !matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::Var) {
+        return false;
+    }
+    let t = keys.entity(d);
+    if !matches!(ast.decls.get(t).kind(), DeclKind::FunctionTemplate | DeclKind::VarTemplate) {
+        return false;
+    }
+    if ast.decls.get(d).misc().friend() != FriendKind::None
+        || hidden_friend_template_class(ast, t).is_some()
+    {
+        return false;
+    }
+    namespace_scope_unit(ast, keys, d) == t
+}
+
+/// True iff `d` is a hidden friend function declared only inside a class
+/// (`FriendKind::Undeclared` on `d` and every redeclaration of `e`, with a
+/// class lexical context; `09` §4 S4, WA5).
+fn is_hidden_friend(ast: &Ast, d: DeclId, e: DeclId) -> bool {
+    if ast.decls.get(d).misc().friend() != FriendKind::Undeclared {
+        return false;
+    }
+    let Some(lex) = ast.decls.lexical_ctx(d) else {
+        return false;
+    };
+    if ast.decls.record(lex).is_none() {
+        return false;
+    }
+    ast.redecls_of(e).all(|x| ast.decls.get(x).misc().friend() == FriendKind::Undeclared)
+}
+
+/// For a function template `t` declared only by friend declarations (every
+/// redeclaration, or its pattern, `FriendKind::Undeclared`) in a class, that class.
+fn hidden_friend_template_class(ast: &Ast, t: DeclId) -> Option<DeclId> {
+    if ast.decls.get(t).kind() != DeclKind::FunctionTemplate {
+        return None;
+    }
+    let friend_of = |x: DeclId| {
+        let undeclared = |y: DeclId| ast.decls.get(y).misc().friend() == FriendKind::Undeclared;
+        let pattern = ast.template_info(x).and_then(|i| i.pattern);
+        undeclared(x) || pattern.is_some_and(undeclared)
+    };
+    if !ast.redecls_of(t).all(friend_of) {
+        return None;
+    }
+    let lexical_record =
+        |x: DeclId| ast.decls.lexical_ctx(x).filter(|&c| ast.decls.record(c).is_some());
+    let pattern = ast.template_info(t).and_then(|i| i.pattern);
+    lexical_record(t).or_else(|| pattern.and_then(lexical_record))
+}
+
+/// Mirrors `slip_digest/src/units.rs` `is_var_definition` ([basic.def]/2),
+/// also treating `extern template` explicit instantiation declarations as
+/// non-defining declarations (WA3).
+fn is_var_definition(ast: &Ast, d: DeclId) -> bool {
+    if ast.governing_explicit_inst_kind(d) == Some(SpecKind::ExplicitInstantiationDeclaration) {
+        return false;
+    }
+    let Some(v) = ast.decls.var(d) else { return false };
+    let in_class = ast.decls.lexical_ctx(d).is_some_and(|c| ast.decls.record(c).is_some());
+    if in_class {
+        return v.spec.is_inline();
+    }
+    if ast.is_member_spec_declaration(d) {
+        return false;
+    }
+    let is_extern = (ast.decls.is_single_line_linkage(d) || v.spec.storage() == VarStorage::Extern)
+        && !ast.has_own_selectany(d);
+    v.init.is_some() || !is_extern
+}
