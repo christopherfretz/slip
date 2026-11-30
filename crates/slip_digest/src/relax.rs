@@ -1252,8 +1252,8 @@ pub(crate) fn collect_relaxed(
         .iter()
         .enumerate()
         .filter_map(|(i, u)| {
-            (u.cause.is_none()
-                && u.relaxed.is_some()
+            (u.cause().is_none()
+                && u.relaxed().is_some()
                 && digests
                     .groups
                     .binary_search_by(|g| (g.class, g.file.as_slice()).cmp(&(u.class, &u.file)))
@@ -1264,7 +1264,7 @@ pub(crate) fn collect_relaxed(
         .collect();
 
     let has_pending =
-        candidates.iter().any(|&i| matches!(written[i].relaxed, Some(UnitRelaxOut::Pending(_))));
+        candidates.iter().any(|&i| matches!(written[i].relaxed(), Some(UnitRelaxOut::Pending(_))));
     let specs_by_entry: Option<HashMap<WrittenRefId, Vec<SpecRefId>>> =
         if has_pending && rule_scope.as_ref().is_some_and(RuleScope::has_used_ns_rule) {
             Some(w.ast.written_refs.specs_by_entry())
@@ -1274,7 +1274,7 @@ pub(crate) fn collect_relaxed(
 
     let mut finalized: Vec<(usize, RelaxedDraft)> = Vec::new();
     for i in candidates {
-        match written[i].relaxed.as_ref() {
+        match written[i].relaxed() {
             Some(UnitRelaxOut::Ready(draft)) => {
                 finalized.push((i, draft.clone()));
             }

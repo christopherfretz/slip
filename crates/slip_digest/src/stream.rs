@@ -120,6 +120,13 @@ const OFF: u8 = 0;
 const ARMED: u8 = 1;
 const BUSY: u8 = 2;
 
+/// Maximum buffers kept in the thread-local stream pool and maximum capacity
+/// per pooled buffer (WP-210): avoids ~250k `Vec<u8>` allocs per TU while
+/// bounding retained pool memory to <= 256 KiB per worker thread.
+const STREAM_POOL_MAX: usize = 16;
+const STREAM_BUF_CAP_MAX: usize = 16 * 1024;
+const STREAM_BUF_INIT_CAP: usize = 256;
+
 thread_local! {
     /// The identity the next stream of this thread takes. A walk runs on
     /// one thread and its memo of back-references lives no longer than
@@ -130,6 +137,39 @@ thread_local! {
     static ARMING: std::cell::Cell<u8> = const { std::cell::Cell::new(OFF) };
     /// The traced streams an armed module hashed as units, in order.
     static KEPT: std::cell::RefCell<Vec<Recording>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Reusable backing buffers for [`Stream`] (WP-210).
+    static STREAM_POOL: std::cell::RefCell<Vec<Vec<u8>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[inline]
+fn take_stream_enc() -> Encoder {
+    let buf = STREAM_POOL.with(|p| p.borrow_mut().pop());
+    match buf {
+        Some(v) => Encoder::from_vec(v),
+        None => Encoder::with_capacity(STREAM_BUF_INIT_CAP),
+    }
+}
+
+#[inline]
+fn return_stream_enc(enc: Encoder) {
+    let mut v = enc.into_bytes();
+    if v.capacity() > 0 && v.capacity() <= STREAM_BUF_CAP_MAX {
+        v.clear();
+        STREAM_POOL.with(|p| {
+            let mut pool = p.borrow_mut();
+            if pool.len() < STREAM_POOL_MAX {
+                pool.push(v);
+            }
+        });
+    }
+}
+
+impl Drop for Stream {
+    #[inline]
+    fn drop(&mut self) {
+        let enc = std::mem::take(&mut self.enc);
+        return_stream_enc(enc);
+    }
 }
 
 #[cfg(test)]
@@ -150,19 +190,24 @@ pub(crate) fn at_rest() -> bool {
         && LIVE.with(std::cell::Cell::get) == 0
 }
 
+/// A new stream identity ([`NEXT_ID`]).
+fn next_id() -> u64 {
+    NEXT_ID.with(|n| {
+        let id = n.get();
+        n.set(id + 1);
+        id
+    })
+}
+
 impl Default for Stream {
     fn default() -> Stream {
-        let id = NEXT_ID.with(|n| {
-            let id = n.get();
-            n.set(id + 1);
-            id
-        });
+        let id = next_id();
         let rec = if ARMING.with(std::cell::Cell::get) == ARMED {
             Some(Box::new(armed_recorder()))
         } else {
             None
         };
-        Stream { enc: Encoder::default(), cause: None, id, nodes: 0, rec }
+        Stream { enc: take_stream_enc(), cause: None, id, nodes: 0, rec }
     }
 }
 
@@ -230,6 +275,15 @@ impl Stream {
         Stream::default()
     }
 
+    /// Debug builds: a stream that never records, whatever the module's
+    /// arming ([`Armed`]): what a check of a fast path writes its slow
+    /// path into (`walk::same_as_slow`), so the check cannot take the
+    /// recorder a unit's stream would.
+    #[cfg(debug_assertions)]
+    pub(crate) fn scratch() -> Stream {
+        Stream { enc: take_stream_enc(), cause: None, id: next_id(), nodes: 0, rec: None }
+    }
+
     /// A stream that records (WP-054, "The recorder" above): for the
     /// second writing of a unit only.
     pub(crate) fn traced() -> Stream {
@@ -286,8 +340,9 @@ impl Stream {
     }
 
     /// The bytes of a traced stream and what it recorded, not hashed.
-    pub(crate) fn into_recording(self) -> Recording {
-        let Stream { enc, rec, .. } = self;
+    pub(crate) fn into_recording(mut self) -> Recording {
+        let enc = std::mem::take(&mut self.enc);
+        let rec = self.rec.take();
         let (marks, digests) = rec.map_or_else(Default::default, |mut r| {
             (std::mem::take(&mut r.marks), std::mem::take(&mut r.digests))
         });
@@ -295,12 +350,14 @@ impl Stream {
     }
 
     /// `uv`.
+    #[inline]
     pub(crate) fn uv(&mut self, v: u64) -> &mut Self {
         self.enc.uv(v);
         self
     }
 
     /// `sv`.
+    #[inline]
     #[allow(dead_code, reason = "the interface of an area that lands later (lib.rs)")]
     pub(crate) fn sv(&mut self, v: i64) -> &mut Self {
         self.enc.sv(v);
@@ -308,18 +365,21 @@ impl Stream {
     }
 
     /// `bool`.
+    #[inline]
     pub(crate) fn bool(&mut self, v: bool) -> &mut Self {
         self.enc.bool(v);
         self
     }
 
     /// `bytes`.
+    #[inline]
     pub(crate) fn bytes(&mut self, v: &[u8]) -> &mut Self {
         self.enc.bytes(v);
         self
     }
 
     /// `digest`.
+    #[inline]
     pub(crate) fn digest(&mut self, v: &Digest) -> &mut Self {
         if let Some(r) = &mut self.rec {
             r.digests.push(self.enc.as_bytes().len() as u64);
@@ -329,6 +389,7 @@ impl Stream {
     }
 
     /// A `Name` (`spec/digest-kinds.md` §3.2), as `slip_model` encodes it.
+    #[inline]
     #[allow(dead_code, reason = "the interface of an area that lands later (lib.rs)")]
     pub(crate) fn name(&mut self, n: &slip_model::keys::Name) -> &mut Self {
         n.encode(&mut self.enc);
@@ -336,32 +397,35 @@ impl Stream {
     }
 
     /// Bytes another stream encoded (the elements of `*sorted`).
+    #[inline]
     pub(crate) fn raw(&mut self, v: &[u8]) -> &mut Self {
-        for &b in v {
-            self.enc.u8(b);
-        }
+        self.enc.raw(v);
         self
     }
 
     /// The count of a list (`*`, `spec/digest-kinds.md` §1.3).
+    #[inline]
     pub(crate) fn count(&mut self, n: usize) -> &mut Self {
         self.enc.count(n);
         self
     }
 
     /// The presence byte of an optional (`?`).
+    #[inline]
     pub(crate) fn opt(&mut self, present: bool) -> &mut Self {
         self.enc.bool(present);
         self
     }
 
     /// `tag N` of a variant row whose decision the caller has checked.
+    #[inline]
     pub(crate) fn tag(&mut self, row: Row) -> &mut Self {
         self.enc.uv(u64::from(row.tag));
         self
     }
 
     /// A record's flag word (`spec/digest-kinds.md` §2.1), as `uv`.
+    #[inline]
     pub(crate) fn flags(&mut self, word: FlagWord) -> &mut Self {
         self.enc.uv(word.bits);
         if word.n > 64 {
@@ -416,8 +480,25 @@ impl Stream {
     }
 
     /// The bytes written so far.
+    #[inline]
     pub(crate) fn as_bytes(&self) -> &[u8] {
         self.enc.as_bytes()
+    }
+
+    /// Resets encoded bytes, cause and node count so a scratch `Stream` can
+    /// be reused across entries without returning to `STREAM_POOL` (WP-210),
+    /// and takes a new identity: the walk's memo of back-references is per
+    /// stream (`Walk::back_ref`), so a node an earlier entry wrote is not a
+    /// back-reference in the next, as with a fresh stream (WP-210 fix round
+    /// 2, SF-C). A recorder is kept: the one scratch reused
+    /// (`operands::finish`) is made after its unit's stream, which takes an
+    /// armed recorder first ([`Armed`]), so it has none.
+    #[inline]
+    pub(crate) fn clear_reuse(&mut self) {
+        self.enc.clear();
+        self.cause = None;
+        self.nodes = 0;
+        self.id = next_id();
     }
 
     /// `H(tag, bytes)`. A traced stream an armed module made is kept

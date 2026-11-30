@@ -493,7 +493,7 @@ fn merged_default(w: &Walk<'_>, f: DeclId, index: u16) -> Option<slip_kiln::kiln
 /// declaration in its block, `local::write_decl`). Default arguments
 /// also leave out instantiated declarations (`merged_default`);
 /// attributes and annotations do not (`attrs::decl_attrs`).
-pub(crate) fn param_decls(w: &Walk<'_>, f: DeclId) -> Vec<DeclId> {
+pub(crate) fn param_decls(w: &Walk<'_>, f: DeclId) -> crate::units::SmallDecls {
     let mut chain = w.redecls(w.ast.first(f));
     chain.reverse();
     chain.retain(|&x| !w.is_local_extern(x));

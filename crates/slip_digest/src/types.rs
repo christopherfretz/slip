@@ -1324,6 +1324,12 @@ impl Walk<'_> {
     pub(crate) fn holds_addr_space(&self) -> bool {
         *self.addr_space.get_or_init(|| arena_holds_addr_space(self.ast))
     }
+
+    /// `slip_kiln::written::k6_tu_refused` (Kiln K6 and K-e1; WP-191 fix
+    /// round 5), once per walk: the gate of `walk::refuse_k6_tu`.
+    pub(crate) fn holds_k6(&self) -> bool {
+        *self.k6.get_or_init(|| slip_kiln::written::k6_tu_refused(self.ast))
+    }
 }
 
 /// Whether argument `v` is or may hold a written expression, which a
@@ -2571,7 +2577,7 @@ mod tests {
                             let _ = &options;
                             written
                                 .into_iter()
-                                .map(|u| (u.key, (u.digest, u.cause)))
+                                .map(|u| (u.key, (u.digest, u.cause())))
                                 .collect::<BTreeMap<_, _>>()
                         };
                         (collect(false), collect(true))

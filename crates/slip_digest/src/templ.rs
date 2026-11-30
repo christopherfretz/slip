@@ -522,6 +522,28 @@ fn is_pattern_local(w: &Walk<'_>, p: DeclId) -> bool {
 /// map has no entry: they close every expression's stream (§2.1 step 3).
 #[allow(dead_code, reason = "called by the expression area (expr.rs)")]
 pub(crate) fn expr_maps(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
+    let tables = &w.ast.templates;
+    if (w.expr_flags_of(e) & crate::walk::EXPR_TEMPL) == 0
+        && (tables.oper_lookups.is_empty() || tables.oper_lookups.of(e).is_none())
+    {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D; `expr::check_fast_rows` checks the walk's own fast
+        // path).
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            quick.raw(&[0u8; 8]);
+            expr_map_rows(w, &mut slow, e);
+            crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
+        }
+        s.raw(&[0u8; 8]);
+        return;
+    }
+    expr_map_rows(w, s, e);
+}
+
+/// [`expr_maps`]' rows, each read from its map: the slow path.
+pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let ast = w.ast;
     let tables = &ast.templates;
     // expr_targs: enum ArgView*?
@@ -639,6 +661,36 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     unkept_args(w, s);
     let ast = w.ast;
     let templates = &ast.templates;
+    if ((w.decl_flags_of(d) | w.decl_flags_of(ast.first(d))) & crate::walk::DECL_TEMPL_MAPS) == 0 {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D), so a map missing from the presence lists
+        // (`walk::build_decl_presence`) fails every fixture that has a
+        // row of it.
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            quick.raw(&[0u8; 4]);
+            decl_map_rows(w, &mut slow, d);
+            crate::walk::same_as_slow("templ::decl_maps", &quick, &slow);
+        }
+        // defaults=None, trailing_requires=None, ttp_owner=None, member_like_friend=None
+        s.raw(&[0u8; 4]);
+    } else {
+        decl_map_rows(w, s, d);
+    }
+    // instantiated_from: ref (a pattern); absent when an instantiation
+    // set it on a written declaration (WP-032 rule 1).
+    let from = templates
+        .instantiated_from_map(d)
+        .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
+    write_pattern_ref_opt(w, s, from);
+}
+
+/// [`decl_maps`]' rows before `instantiated_from`, each read from its
+/// map: the slow path.
+fn decl_map_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    let ast = w.ast;
+    let templates = &ast.templates;
     // defaults: enum ArgView?
     let default = default_of(w, d);
     s.opt(default.is_some());
@@ -705,12 +757,6 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .or_else(|| templates.member_like_friend.get(ast.first(d)))
         .copied();
     w.write_ref_opt(s, friend_of);
-    // instantiated_from: ref (a pattern); absent when an instantiation
-    // set it on a written declaration (WP-032 rule 1).
-    let from = templates
-        .instantiated_from_map(d)
-        .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
-    write_pattern_ref_opt(w, s, from);
 }
 
 /// The cause of a declaration whose arguments as written Kiln may not
