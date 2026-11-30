@@ -1,0 +1,2 @@
+removed ei<Box{&A::x} [0: via B1 -> D]>()
+added ei<Box{&A::x} [0: via B2 -> D]>()

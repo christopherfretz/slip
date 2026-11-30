@@ -1,0 +1,8 @@
+changed <order>
+removed x
+removed f(int)
+added (anonymous namespace)
+added (anonymous namespace)::x
+added (anonymous namespace)::f(int)
+removed ei<x, &f(int)>()
+added ei<(anonymous namespace)::x, &(anonymous namespace)::f(int)>()

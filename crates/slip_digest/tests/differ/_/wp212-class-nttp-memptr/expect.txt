@@ -1,0 +1,4 @@
+changed C
+added C::m(int)
+removed ei<Box{&(void C::m<int>(int))}>()
+added ei<Box{&C::m(int)}>()

@@ -48,14 +48,16 @@ use std::collections::BTreeMap;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::RawId;
-use slip_kiln::kiln::ast::consts::Scalar;
+use slip_kiln::kiln::ast::consts::{
+    ConstValue, IntBits, PrintEnv, PrintOptions as ValueOptions, PrintStyle, Scalar, Shape,
+};
 use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::expr::ExprKind;
-use slip_kiln::kiln::ast::ids::{ArgListId, ConstValueId, ExprId, QualType};
+use slip_kiln::kiln::ast::ids::{ArgListId, ConstValueId, ExprId, QualType, ReflectionId};
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::templates::TtpKind;
-use slip_kiln::kiln::ast::types::{BuiltinType, RefQual, TypeNames, TypeView};
+use slip_kiln::kiln::ast::types::{BuiltinType, ExcSpec, RefQual, TypeNames, TypeView};
 use slip_kiln::kiln::ast::types::{
     PrintOptions, print_type, write_arg_list_scoped, write_nns, write_template_arg,
 };
@@ -163,10 +165,9 @@ pub fn display_name(ast: &Ast, e: DeclId) -> String {
 /// qualified form, without what needs the walk (the names of unnamed
 /// classes).
 pub(crate) fn entity_name(ast: &Ast, e: DeclId, kind: KeyKind) -> String {
-    let names = scoped_names(ast);
     let mut out = String::new();
-    names.write_qualified_spec_name(e, &mut out);
     let printer = TypedNull::plain(ast);
+    printer.write_qualified_decl(e, &mut out);
     spec_args(ast, &printer, e, &mut out);
     if kind != KeyKind::FunctionTemplate && info(ast.decls.get(e).kind()).function {
         function_suffix(ast, &printer, e, &mut out);
@@ -493,7 +494,7 @@ impl<'n, 'w> Names<'n, 'w> {
     /// argument or a parameter type is named as [`Self::qualified`]
     /// names it (inline namespaces, unnamed classes by their keys).
     fn printer(&self) -> TypedNull<'_> {
-        TypedNull { ast: self.ast, walk: Some(self) }
+        TypedNull { ast: self.ast, walk: Some(self), depth: 0 }
     }
 
     /// The qualified name of `d` (without its own arguments): its scopes
@@ -700,18 +701,26 @@ fn spec_args(ast: &Ast, names: &TypedNull<'_>, d: DeclId, out: &mut String) {
     }
 }
 
-/// The AST's names, except that a null pointer argument whose type is not
-/// `std::nullptr_t` prints with it (`(int *)nullptr`): Kiln's argument
-/// printer writes every null pointer `nullptr`, and two such arguments of
-/// different types are different specialisations (`N<nullptr>` against
-/// `N<(int *)nullptr>`).
+/// The AST's names, except that:
 ///
-/// With the walk's names (`walk`), an entity an argument or a type names
-/// is written as [`Names::qualified`] writes it: an inline namespace and
-/// an unnamed class's key are in it (`spec/verify.md` §6.1).
+/// - a null pointer argument whose type is not `std::nullptr_t` prints with
+///   it (`(int *)nullptr`): Kiln's argument printer writes every null
+///   pointer `nullptr`, and two such arguments of different types are
+///   different specialisations (`N<nullptr>` against `N<(int *)nullptr>`);
+/// - a non-type template argument value naming a function, a variable
+///   template specialisation, a member pointer (including any non-empty
+///   base conversion path) or a template parameter object prints the
+///   referent's full identity — qualified name, specialisation arguments,
+///   function signature (with return type for function template
+///   specialisations), and `noexcept` when canonical — recursively through
+///   class-type NTTP aggregates (WP-212);
+/// - with the walk's names (`walk`), an entity an argument or a type names
+///   is written as [`Names::qualified`] writes it: an inline namespace and
+///   an unnamed class's key are in it (`spec/verify.md` §6.1).
 struct TypedNull<'a> {
     ast: &'a Ast,
     walk: Option<&'a dyn Qualify>,
+    depth: u32,
 }
 
 /// How the walk's names qualify an entity ([`Names::qualified`]).
@@ -728,7 +737,70 @@ impl Qualify for Names<'_, '_> {
 impl<'a> TypedNull<'a> {
     /// The AST's names alone.
     fn plain(ast: &'a Ast) -> Self {
-        TypedNull { ast, walk: None }
+        TypedNull { ast, walk: None, depth: 0 }
+    }
+
+    fn deeper(&self) -> Self {
+        TypedNull { ast: self.ast, walk: self.walk, depth: self.depth.saturating_add(1) }
+    }
+
+    /// Writes `d`'s qualified name (without `d`'s own template arguments or
+    /// function suffix), using `walk` when present and walking enclosing
+    /// specialisations through `self` otherwise so scope arguments also
+    /// print their referents.
+    fn write_qualified_decl(&self, d: DeclId, out: &mut String) {
+        if let Some(q) = self.walk {
+            q.qualify(d, out);
+            return;
+        }
+        let ast = self.ast;
+        let kiln = scoped_names(ast);
+        if self.depth >= DEPTH {
+            kiln.write_qualified_spec_name(d, out);
+            return;
+        }
+        if let Some(ctx) = ast.decls.get(d).ctx()
+            && !ast.decls.get(ctx).kind().is_function()
+        {
+            self.write_plain_chain(ctx, &kiln, out, self.depth + 1);
+        }
+        let mut full = String::new();
+        kiln.write_qualified_name(d, &mut full);
+        let mut prefix = String::new();
+        kiln.write_scope_prefix(d, false, &mut prefix);
+        out.push_str(full.strip_prefix(prefix.as_str()).unwrap_or(&full));
+    }
+
+    fn write_plain_chain(&self, ctx: DeclId, kiln: &AstNames<'_>, out: &mut String, depth: u32) {
+        let ast = self.ast;
+        let n = ast.decls.get(ctx);
+        let kind = n.kind();
+        if kind == DeclKind::TranslationUnit {
+            return;
+        }
+        if depth >= DEPTH {
+            out.push_str("...::");
+            return;
+        }
+        if let Some(parent) = n.ctx() {
+            self.write_plain_chain(parent, kiln, out, depth + 1);
+        }
+        let skip = match kind {
+            DeclKind::LinkageSpec | DeclKind::Export => true,
+            DeclKind::Enum => ast.is_transparent(ctx),
+            _ => false,
+        };
+        if skip {
+            return;
+        }
+        let mut full = String::new();
+        kiln.write_qualified_name(ctx, &mut full);
+        let mut prefix = String::new();
+        kiln.write_scope_prefix(ctx, false, &mut prefix);
+        out.push_str(full.strip_prefix(prefix.as_str()).unwrap_or(&full));
+        let deeper = TypedNull { ast, walk: None, depth };
+        spec_args(ast, &deeper, ctx, out);
+        out.push_str("::");
     }
 
     /// Writes `value` as a typed null pointer, if it is one whose type is
@@ -745,6 +817,183 @@ impl<'a> TypedNull<'a> {
         out.push_str(")nullptr");
         true
     }
+
+    /// Writes a non-empty base-class conversion path on a member pointer.
+    fn write_member_path(&self, path: &[DeclId], out: &mut String) {
+        out.push_str(" via ");
+        for (i, &c) in path.iter().enumerate() {
+            if i > 0 {
+                out.push_str(" -> ");
+            }
+            self.write_decl_name(c, true, out);
+        }
+    }
+
+    /// Writes constant value `value`, naming every function, variable
+    /// template specialisation, member pointer (with base path) and
+    /// template parameter object by its referent (WP-212).
+    fn write_const(&self, value: ConstValueId, include_type: bool, out: &mut String) {
+        if self.typed_null(value, out) {
+            return;
+        }
+        let ast = self.ast;
+        let printer = ValuePrinter { names: self, kiln: scoped_names(ast) };
+        if let Some(Scalar::MemberPtr { member, path, .. }) = ast.consts.scalar(value)
+            && !path.is_empty()
+        {
+            out.push('&');
+            printer.decl_name(member, out);
+            self.write_member_path(path, out);
+            return;
+        }
+        let opts =
+            ValueOptions { include_type, ..ValueOptions::with_style(PrintStyle::TemplateArg) };
+        ast.consts.print(value, &ast.strings, &printer, &opts, out);
+        // Append disambiguating base-conversion paths for any member pointer
+        // relocations inside a class-type NTTP aggregate.
+        if let ConstValue::Aggregate(img) = ast.consts.get(value) {
+            let mut first = true;
+            for r in img.relocs {
+                if let Some(Scalar::MemberPtr { path, .. }) = ast.consts.scalar(r.value)
+                    && !path.is_empty()
+                {
+                    if first {
+                        out.push_str(" [");
+                        first = false;
+                    } else {
+                        out.push_str(", ");
+                    }
+                    out.push_str(&r.at.to_string());
+                    out.push(':');
+                    self.write_member_path(path, out);
+                }
+            }
+            if !first {
+                out.push(']');
+            }
+        }
+    }
+}
+
+/// [`PrintEnv`] that prints every declaration referent (functions with
+/// signatures and specialisation arguments, variable template
+/// specialisations with arguments, template parameter objects by value,
+/// inline namespaces and unnamed classes) and every type through
+/// [`TypedNull`].
+struct ValuePrinter<'a> {
+    names: &'a TypedNull<'a>,
+    kiln: AstNames<'a>,
+}
+
+impl PrintEnv for ValuePrinter<'_> {
+    fn shape(&self, ty: QualType) -> Shape {
+        self.kiln.shape(ty)
+    }
+
+    fn decl_name(&self, decl: DeclId, out: &mut String) {
+        let ast = self.names.ast;
+        let decl = ast.holding_object_binding(decl).unwrap_or(decl);
+        let decl = ast.first(ast.strip_shadow(decl));
+        let k = ast.decls.get(decl).kind();
+        if k == DeclKind::TemplateParamObject {
+            if self.names.depth < DEPTH
+                && let Some(val) = ast.templates.param_object_value(decl)
+            {
+                let next = self.names.deeper();
+                next.write_const(val, false, out);
+            } else {
+                out.push_str("<template_param_object>");
+            }
+            return;
+        }
+        let is_fn = info(k).function || k == DeclKind::CXXDeductionGuide;
+        // A function template specialisation's identity includes its return
+        // type (digest §3.2: two function templates can overload on return
+        // type alone), matching Itanium ABI demangling (`void f<int>(int)`).
+        let ret = if is_fn
+            && ast.spec_info(decl).is_some()
+            && !matches!(
+                k,
+                DeclKind::CXXConstructor | DeclKind::CXXDestructor | DeclKind::CXXConversion
+            ) {
+            ast.decls
+                .get(decl)
+                .ty()
+                .and_then(|q| ast.types.proto(ast.types.canonical(q)))
+                .map(slip_kiln::kiln::ast::types::FuncProto::ret)
+        } else {
+            None
+        };
+        let next = self.names.deeper();
+        if let Some(r) = ret {
+            out.push('(');
+            out.push_str(&print_type(&ast.types, &next, r, PrintOptions::CANONICAL));
+            out.push(' ');
+        }
+        next.write_qualified_decl(decl, out);
+        if next.depth <= DEPTH {
+            spec_args(ast, &next, decl, out);
+        }
+        if is_fn {
+            function_suffix(ast, &next, decl, out);
+            if let Some(q) = ast.decls.get(decl).ty()
+                && let Some(p) = ast.types.proto(ast.types.canonical(q))
+                && ast.types.exc_spec(p) == ExcSpec::Nothrow
+            {
+                out.push_str(" noexcept");
+            }
+        }
+        if ret.is_some() {
+            out.push(')');
+        }
+    }
+
+    fn decl_type(&self, decl: DeclId) -> Option<QualType> {
+        self.kiln.decl_type(decl)
+    }
+
+    fn names_temporary(&self, decl: DeclId) -> bool {
+        self.kiln.names_temporary(decl)
+    }
+
+    fn same_unqualified(&self, a: QualType, b: QualType) -> bool {
+        self.kiln.same_unqualified(a, b)
+    }
+
+    fn type_name(&self, ty: QualType, out: &mut String) {
+        out.push_str(&print_type(&self.names.ast.types, self.names, ty, PrintOptions::CANONICAL));
+    }
+
+    fn arg_type_name(&self, ty: QualType, out: &mut String) {
+        out.push_str(&print_type(&self.names.ast.types, self.names, ty, PrintOptions::CANONICAL));
+    }
+
+    fn enumerator(&self, ty: QualType, bits: &IntBits<'_>, out: &mut String) -> bool {
+        let ast = self.names.ast;
+        let Some(e) = ast.types.as_enum(ty) else { return false };
+        let e = ast.definition(e).unwrap_or(e);
+        for m in ast.members(e) {
+            let Some(v) = ast.decls.enumerator(m).and_then(|d| d.value) else { continue };
+            let same = match ast.consts.scalar(v) {
+                Some(Scalar::Int { bits: b, .. }) => b == *bits,
+                Some(Scalar::Bool { value, .. }) => bits.to_u128() == Some(u128::from(value)),
+                _ => false,
+            };
+            if same {
+                self.names.write_qualified_decl(m, out);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn reflection(&self, id: ReflectionId, out: &mut String) {
+        self.kiln.reflection(id, out);
+    }
+
+    fn float_suffix(&self, ty: QualType) -> &'static str {
+        self.kiln.float_suffix(ty)
+    }
 }
 
 impl TypeNames for TypedNull<'_> {
@@ -754,6 +1003,7 @@ impl TypeNames for TypedNull<'_> {
         let closure = self.ast.decls.record(decl).is_some_and(|r| r.lambda.is_some());
         match self.walk {
             Some(q) if scoped && !closure => q.qualify(decl, out),
+            None if scoped && !closure => self.write_qualified_decl(decl, out),
             _ => self.ast.write_decl_name(decl, scoped, out),
         }
     }
@@ -787,15 +1037,11 @@ impl TypeNames for TypedNull<'_> {
     fn write_expr(&self, expr: ExprId, out: &mut String) {
         self.ast.write_expr(expr, out);
     }
-    fn write_value(&self, ty: QualType, value: ConstValueId, out: &mut String) {
-        if !self.typed_null(value, out) {
-            self.ast.write_value(ty, value, out);
-        }
+    fn write_value(&self, _ty: QualType, value: ConstValueId, out: &mut String) {
+        self.write_const(value, false, out);
     }
-    fn write_value_typed(&self, ty: QualType, value: ConstValueId, out: &mut String) {
-        if !self.typed_null(value, out) {
-            self.ast.write_value_typed(ty, value, out);
-        }
+    fn write_value_typed(&self, _ty: QualType, value: ConstValueId, out: &mut String) {
+        self.write_const(value, true, out);
     }
     fn arg_includes_type(&self, template: DeclId, index: usize) -> bool {
         self.ast.arg_includes_type(template, index)
@@ -927,12 +1173,12 @@ mod tests {
                 "legacy::store<other::Mine>",
                 "legacy::store<legacy::store<other::Mine>>",
                 "legacy::tt<legacy::store>",
-                "legacy::fp<&legacy::fn>",
+                "legacy::fp<&legacy::fn()>",
                 "legacy::vp<&legacy::var>",
                 "legacy::ep<legacy::X>",
                 "legacy::fq<legacy::F::Y>",
                 "legacy::mp<&legacy::S::m>",
-                "legacy::mfp<&legacy::S::mf>",
+                "legacy::mfp<&legacy::S::mf()>",
                 "legacy::pack<legacy::Mine, other::Mine, legacy::store<legacy::F>>",
                 "legacy::store<legacy::(lambda)>",
                 "legacy::store<other::Mine>::put()",
