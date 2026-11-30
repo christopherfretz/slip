@@ -637,13 +637,17 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   directive; Unicode white space ends an identifier and a pp-number; and
   an offset before the end of a BOM at the file's start is inside a
   token (text there would move the BOM off the start, where clang
-  rejects it) (fix round 10). No token or literal lies in it; neither
+  rejects it) (fix round 10). `at` never lies between the `\r` and the
+  `\n` of a `\r\n` line ending, in code or in a directive: text
+  written there splits the line ending in two (fix round 12, SF-l1).
+  No token or literal lies in it; neither
   end of it, and neither end of the bound token, lies inside a comment,
   a literal or a token; and no preprocessing directive lies in it or
   strictly contains `at`, other than, for an `after` insertion, the bound
   token's own directive when `at` lies after that directive's end and,
-  under every reading of the directive (with and without header names
-  and digit separators, below), only white space, comments and splices
+  under every reading of the directive (with and without header names,
+  raw strings and digit separators, below), only white space, comments
+  and splices
   follow the bound token in it (`// c` in `#include <a.h> // c`; fix
   round 11). Tokens are read as the lexer reads them:
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
@@ -651,7 +655,17 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   universal character names, a string or character literal with its
   encoding prefix (`L`, `u`, `U`, `u8`, and the raw prefixes) and its
   ud-suffix (`"ab"_s`), a pp-number through universal character names,
-  all through line splices and under both trigraph readings. Line
+  all through line splices and under both trigraph readings, both
+  raw-string readings and both digit-separator readings. Apply does not
+  know the dialect a file is compiled in. Raw strings are read in
+  gnu99 and later GNU C and in C++11 and later, and not in ISO C or
+  C++03: there `R"(` is the identifier `R` and an ordinary string, and
+  a `"` inside the raw string's body ends it. Digit separators are read
+  in C++14 and later and in C23, and not in C++11 or C before C23:
+  there `1'0 '` is the pp-number `1` and the character literal `'0 '`.
+  Each pair is a reading of its own, as trigraphs are, and a failure
+  under any combination of readings refuses the set, in code and in
+  directives alike (fix round 12, WA-l2 and WA-l3). Line
   splices are read as clang reads them: `\` or
   `??/`, then `[ \t\f\v]*`, then `\n`, `\r\n`, `\n\r` or a lone `\r`.
   Kiln and GCC end a splice at the `\n` of `\n\r` and read the `\r` as a
@@ -670,6 +684,9 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   splices `\`, NUL, newline (`#define X 1 \`, a NUL, then `+ 2` on the
   next line is `1 + 2` to g++), which neither reading does. That needs
   a NUL in a source file and is out of scope (fix round 11, SF-k3).
+  C89 and C90 are out of scope too: there `//` does not begin a comment
+  (`a //* c */ b` is `a / b`), and apply always reads it as one (fix
+  round 12, SF-l2).
   A raw string's delimiter is at most 16 characters of `!` to `~` other
   than `(`, `)` and `\`, as clang reads it; with no `(` after it, clang
   reads one token from the delimiter to the next `"` (or the file's
@@ -687,16 +704,23 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   `export module` line ([cpp.pre]). It ends before its line's line
   ending, `\n` or `\r\n` alike, and that end is found with the readers
   used for the rest of the file: a line ending inside a comment, a
-  literal (raw strings with every prefix) or a token does not end it.
-  Two of clang's readings differ inside a directive, and apply takes the
-  later end of each pair: a header name (`<a'b.h>` is one token after
-  `#include`, `#include_next`, `#import`, `#embed`,
-  `#__include_macros`, `import` and `export import`, after
-  `__has_include`, `__has_include_next` and `__has_embed` or their `(`
-  in `#if` and `#elif`, after `#pragma GCC dependency`, and as either
-  argument of `#pragma include_alias`), or `<` as a punctuator; and a
-  pp-number with digit separators (C++14 and later, C23) or without
-  them, where `'` begins a character literal (fix round 11). A
+  literal (raw strings with every prefix, under the reading that has
+  them) or a token does not end it. Clang's readings differ inside a
+  directive, and apply takes the latest end over all of them, element
+  by element: at each element any reading may be in force, so a
+  directive's end is the latest end of every path through those
+  choices. They are: a header name or `<` as a punctuator; raw strings
+  or none; and digit separators or none (above). A header name
+  (`<a'b.h>` is one token) is read by clang after `#include`,
+  `#include_next`, `#import`, `#embed`, `#__include_macros`, `import`
+  and `export import`, after `__has_include`, `__has_include_next` and
+  `__has_embed` or their `(` in `#if` and `#elif`, after `#pragma GCC
+  dependency`, and as either argument of `#pragma include_alias` (fix
+  round 11). Those names can come from a macro (`#define HI
+  __has_include` and `#if HI(<a'b.h>)`, or `#include E <a'b.h>` with an
+  `E` that expands to nothing), and apply does not expand macros, so it
+  reads every `<` with a later `>` on its logical line both ways, as a
+  header name to that `>` and as a punctuator (fix round 12, WA-l1). A
   later end than clang's only refuses more. An `after` insertion bound to a
   directive's last token (the closing `>` of an `#include <…>` wrapped
   as a unit, `docs/design/09-namespace-migration.md` §5.3) cannot have
@@ -1598,10 +1622,15 @@ also with `\n\r` as the splice's line ending, as clang reads it (the
 wide reading; §4.2); when the file holds a NUL, the wide reading also
 takes NULs in the white space of a block comment closer's splices. Apply does not know whether trigraphs are on, so it
 lexes the file under each splice reading twice, once reading `??/` and
-`??=` as trigraphs and once not; a failure under any reading refuses the
-set, §4.2's rule on directives included. A directive's end is found
-with the same readers, header names and both digit-separator readings
-included (§4.2; fix round 11). An insertion travels with every copy whose range
+`??=` as trigraphs and once not. When the file holds an `R` before a
+`"` (through splices), it also lexes it with raw strings off, and when
+it holds a `'` after an identifier character, `.`, `+`, `-`, `}` or a
+line ending, with digit separators off (§4.2; fix round 12). A failure
+under any reading refuses the set, §4.2's rule on directives included,
+and so does an offset between a `\r` and its `\n`. A directive's end
+is the latest over every reading, with every `<` that has a later `>`
+on its line read both as a header name and as a punctuator (§4.2; fix
+rounds 11 and 12). An insertion travels with every copy whose range
 contains its bound token (unless a replace edit properly inside that copy
 strictly contains its offset, or a replace edit properly inside that copy
 covers the bound token and has a copy of its own within its range that
