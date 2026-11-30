@@ -552,7 +552,13 @@ pub(super) fn collect(
                 match unit_key_why(ast, sm, keys, file_cache, unit_ent) {
                     Ok(key) => {
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
-                        if mk == DeclKind::CXXRecord && unit_ent == m && !m_ext.body.lo.is_valid() {
+                        // WP-192 review C1: a redeclaration too (`friend struct MB;` in
+                        // `A`, then `struct MB` in a parameter in `A`'s text): the row is
+                        // the unit's own declaration whichever declaration came first.
+                        if mk == DeclKind::CXXRecord
+                            && unit_ent == keys.entity(m)
+                            && !m_ext.body.lo.is_valid()
+                        {
                             st.elaborated.push((mlo, mhi, key));
                         }
                         if is_macro {

@@ -28,6 +28,7 @@ impl Walk<'_> {
             s.uv(0).indeterminate(TOO_DEEP);
             return;
         }
+        let prev_decl = self.unit.current_decl.replace(d);
         crate::operands::decl(self, d);
         self.decl_node(s, d, e);
         s.mark_decls(e);
@@ -35,6 +36,7 @@ impl Walk<'_> {
         crate::attrs::decl_attrs(self, s, d);
         crate::templ::decl_maps(self, s, d);
         crate::other::module_rows(self, s, d);
+        self.unit.current_decl = prev_decl;
         self.leave();
     }
 

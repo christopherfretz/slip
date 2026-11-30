@@ -1014,6 +1014,7 @@ fn result() -> TransformResult {
         ],
         exempt: vec![d(0x20), d(0x21)],
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1217,6 +1218,7 @@ fn small_result() -> TransformResult {
         residue: Vec::new(),
         exempt: Vec::new(),
         tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: Vec::new(),
     }
 }
 
@@ -1471,7 +1473,7 @@ fn result_v3() -> TransformResult {
 }
 
 // spec/edits.md §8.5 (WP-111, WP-154): `RSLT` reads versions 2 and 3;
-// version 1 and version 4 are refused, from bytes (`UnsupportedVersion` at
+// version 1 and version 5 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1479,7 +1481,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 4] {
+    for v in [1u32, 5] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1489,12 +1491,62 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 4] {
+    for v in [1i128, 5] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
         assert_eq!(e.path, "version", "{e}");
     }
+}
+
+#[test]
+fn result_v4_unwitnessed_patterns_round_trip_and_invariants() {
+    use slip_model::result::UnwitnessedPattern;
+    let mut x = result_in(State::VerifiedWithResidue);
+    x.residue.clear();
+    x.tally.failed_runs = 0;
+    x.tally.error_reports = 0;
+    x.unwitnessed_patterns = vec![
+        UnwitnessedPattern {
+            key: d(0x10),
+            file: b"/a.h".to_vec(),
+            name: "acme::pat".to_owned(),
+            index: 0,
+        },
+        UnwitnessedPattern {
+            key: d(0x10),
+            file: b"/a.h".to_vec(),
+            name: "acme::pat".to_owned(),
+            index: 2,
+        },
+    ];
+    x.validate().unwrap();
+    let bytes = x.to_bytes();
+    assert_eq!(&bytes[12..16], &4u32.to_le_bytes());
+    assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), x);
+    let text = dump(&bytes).unwrap();
+    let parsed = parse(&text);
+    assert_eq!(TransformResult::from_json(&parsed).unwrap(), x);
+    assert_eq!(undump(&parsed).unwrap(), bytes);
+
+    // Verified with unwitnessed_patterns is refused.
+    let mut bad_state = x.clone();
+    bad_state.state = State::Verified;
+    assert!(bad_state.validate().is_err());
+
+    // Unsorted unwitnessed_patterns is refused.
+    let mut bad_order = x.clone();
+    bad_order.unwitnessed_patterns.swap(0, 1);
+    assert!(bad_order.validate().is_err());
+
+    // v4 with empty unwitnessed_patterns is refused.
+    let mut j_empty = x.to_json();
+    set(&mut j_empty, &["sections", "result", "unwitnessed_patterns"], Value::Array(Vec::new()));
+    let je = TransformResult::from_json(&j_empty).unwrap_err();
+    assert_eq!(
+        (je.path.as_str(), je.message.as_str()),
+        ("sections.result.unwitnessed_patterns", "a version 4 result has no unwitnessed pattern")
+    );
 }
 
 // spec/model.md §5.4: dump, undump and content_id know the four kinds; an

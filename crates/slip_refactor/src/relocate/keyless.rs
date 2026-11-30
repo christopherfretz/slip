@@ -36,7 +36,7 @@ use slip_kiln::kiln::source::Loc;
 
 use super::{
     FileCache, FriendTies, NsCache, closure_text_owner, deduction_guide_template,
-    is_synthetic_or_invalid, namespace_scope_unit, unit_key_why,
+    is_synthetic_or_invalid, namespace_scope_unit, past_requires_body, unit_key_why,
 };
 
 /// WJ1: ties the keyed primary of every keyless explicit specialisation, partial
@@ -128,7 +128,9 @@ fn unit_holding(
     params: &mut Option<HashMap<DeclId, DeclId>>,
     d: DeclId,
 ) -> Holder {
-    let mut w = namespace_scope_unit(ast, keys, d);
+    // N-L3: a requires-expression's body at namespace scope is looked past, to the
+    // closure whose owner holds the requires-expression.
+    let mut w = past_requires_body(ast, keys, d, namespace_scope_unit(ast, keys, d));
     for _ in 0..64 {
         let Some(owner) = ast.closure_owner(w) else { return Holder::Unit(w) };
         match ast.decls.get(owner).kind() {
@@ -139,7 +141,7 @@ fn unit_holding(
             _ => {}
         }
         let Some(t) = closure_text_owner(ast, params, owner) else { return Holder::Text };
-        w = namespace_scope_unit(ast, keys, t);
+        w = past_requires_body(ast, keys, t, namespace_scope_unit(ast, keys, t));
     }
     // A closure chain this deep is no shape a front end writes: its holder is unknown.
     Holder::Text

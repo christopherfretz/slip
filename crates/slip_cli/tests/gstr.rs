@@ -468,7 +468,7 @@ void check() {
     let decl = ns_declared("acme", "legacy", vec![]);
     let (shard, decl_id) = fx.verify_overlay(&o, ov_id, &ov, decl.clone());
     assert_eq!(shard.verdict.as_ref().unwrap().kind, VerdictKind::Verified);
-    let relaxed = shard.relaxed.as_ref().expect("section 42 present");
+    let relaxed = shard.relaxed.as_ref().expect("section 45 present");
     assert_eq!(relaxed.len(), 1);
     assert_eq!(relaxed[0].strings, 1);
 
