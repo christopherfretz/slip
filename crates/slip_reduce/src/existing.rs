@@ -50,10 +50,11 @@ pub struct Amend<'a> {
     /// Local entities from `existing` lines.
     pub given_local: &'a [ExistingLocal],
     /// Namespaces from `members` lines (never listed whole; their members are).
-    /// An explicit `members` line on a produced space (a space whose own key
-    /// a rule produces, or one beneath it) overrides `produced`: the space's
-    /// own members are enumerated and the override is reported
-    /// ([`ReviewLine::Members`]; WP-172 Stage 2 follow-ups round 2, S2).
+    /// An explicit `members` line in a produced space's scope (a produced space
+    /// or a descendant whose scope has not been reset at a matched target)
+    /// overrides `produced`: the space's own members are enumerated and the
+    /// override is reported ([`ReviewLine::Members`]; WP-172 Stage 2 follow-ups
+    /// round 2, S2; round 3, N1).
     pub members: &'a [Digest],
     /// Entities or namespaces from `unlisted` lines (`enumerate` does not list them).
     pub unlisted: &'a [Digest],
@@ -93,8 +94,9 @@ pub enum ReviewLine {
     /// the enumeration did not list itself (whether or not a list holds it).
     Given { key: Digest, name: String, file: Option<Vec<u8>> },
     /// `members <key, 16 hex> <name> <entries>` for each explicit `members`
-    /// line that overrode a produced space; `entries` counts the entries it
-    /// gave from that space itself (WP-172 Stage 2 follow-ups round 2, S2).
+    /// line in a produced space's scope; `entries` counts the entries it gave
+    /// from that space itself, and is `0` when the space is not moved or is
+    /// `unlisted` (WP-172 Stage 2 follow-ups round 2, S2; round 3, N1).
     Members { key: Digest, name: String, entries: u64 },
 }
 
