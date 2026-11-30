@@ -641,9 +641,11 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   end of it, and neither end of the bound token, lies inside a comment,
   a literal or a token; and no preprocessing directive lies in it or
   strictly contains `at`, other than, for an `after` insertion, the bound
-  token's own directive when `at` lies after that directive's end (its
-  tail in the gap, such as `// c` in `#include <a.h> // c`, is then
-  white space and comments, as the gap rule requires; fix round 11). Tokens are read as the lexer reads them:
+  token's own directive when `at` lies after that directive's end and,
+  under every reading of the directive (with and without header names
+  and digit separators, below), only white space, comments and splices
+  follow the bound token in it (`// c` in `#include <a.h> // c`; fix
+  round 11). Tokens are read as the lexer reads them:
   punctuators maximally (`<<=`, `->*`, `...`, `%:%:`, with `<::` read
   as `<` then `::` unless `:` or `>` follows), identifiers with their
   universal character names, a string or character literal with its
