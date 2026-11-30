@@ -11,6 +11,12 @@
 //! the spec's formula AND against the uncapped truth (exact, or a bound in
 //! the stated direction), and every shard order gives the same report.
 
+#![allow(
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    reason = "the checker mirrors the spec's formula letters (n, s, l, h, k, m) and lists each line's rule together"
+)]
+
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
