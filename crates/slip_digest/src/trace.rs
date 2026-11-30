@@ -287,7 +287,7 @@ fn content_again(w: &mut Walk<'_>, e: DeclId, operands: bool) -> Recording {
     w.restore_types(types);
     w.unit = saved;
     if fresh {
-        w.content_in_progress.remove(&e);
+        w.content_in_progress.remove(e);
     }
     if let Some(h) = memo {
         w.content.insert(e, h);

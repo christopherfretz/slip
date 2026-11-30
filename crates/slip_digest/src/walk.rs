@@ -64,8 +64,12 @@ pub(crate) struct UnitState {
     /// this unit: a type digest that did is memoised for this unit only
     /// (§4.2).
     pub local_uses: u64,
-    /// Type digests that hold a reference to a local entity of this unit.
-    pub types: FastMap<u64, TypeRef>,
+    /// Type digests that hold a reference to a local entity of this unit,
+    /// paired with their intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub types: FastMap<u64, (TypeRef, u32)>,
+    /// Depth-aborted type digests that referenced a local entity of this unit,
+    /// keyed by `(raw, no_exc, entry_depth)` (WP-208 FR1).
+    pub abort_types: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     /// The expression walk's state.
     pub expr: ExprState,
     /// The left-out facts of the unit's own spellings, in walk order
@@ -255,6 +259,7 @@ impl UnitState {
             next_local,
             local_uses,
             types,
+            abort_types,
             expr,
             facts,
             facts_due,
@@ -282,6 +287,11 @@ impl UnitState {
             *types = FastMap::default();
         } else {
             types.clear();
+        }
+        if abort_types.capacity() > 256 {
+            *abort_types = FastMap::default();
+        } else {
+            abort_types.clear();
         }
         let ExprState { opaques, next_opaque, dependent, imms, profile, nodes } = expr;
         if opaques.capacity() > 64 {
@@ -389,29 +399,56 @@ pub(crate) struct Walk<'a> {
     /// namespaces are written by their dependency-view key without R1, R2,
     /// or `ns_table`, using the separate probe memos.
     pub probe: u32,
+    /// Memoised computations open (`pure::Walk::pure_start`).
+    pub(crate) pure_open: u32,
     /// Separate memos swapped into `Walk` while `probe > 0`.
     pub probe_memos: ProbeMemos,
     /// References to namespaces under rules (`ns_refs.rs`, WP-141).
     pub ns_refs: crate::ns_refs::NsRefState,
-    /// Type digests by the raw canonical `QualType`.
-    pub type_memo: FastMap<u32, TypeRef>,
+    /// Type digests by the raw canonical `QualType`, paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub type_memo: FastMap<u32, (TypeRef, u32)>,
     /// Digests of function types written without their exception
-    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`.
-    pub type_memo_no_exc: FastMap<u32, TypeRef>,
+    /// specification (`DeclNode` `ty-type`), by raw canonical `QualType`,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub type_memo_no_exc: FastMap<u32, (TypeRef, u32)>,
     /// The typedefs carrying an alignment that layout reads through a
     /// sugared type (digest-kinds §4.2 rule 9), by raw `QualType`;
     /// `None` past the bound of the walk.
     pub aligned_sugar: FastMap<u32, Option<Box<[DeclId]>>>,
-    /// Keys by entity (its first declaration).
-    pub keys: FastMap<DeclId, KeyRes>,
+    /// Keys by entity (its first declaration), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub keys: FastMap<DeclId, (KeyRes, u32)>,
+    /// Per-walk depth-aborted keys and namespace views, keyed by
+    /// `(entity, view, entry_depth)` (WP-208 FR1). Filled only on pure
+    /// `DEPTH_LIMIT` aborts (`cycle_aborts`, `node_aborts`, and `self_rooted`
+    /// unchanged); swapped with [`ProbeMemos`] in probe mode.
+    pub key_abort_memo: FastMap<(DeclId, Option<bool>, u32), (KeyRes, crate::pure::Filter)>,
+    /// Namespaces whose key computation in `view` already hit `TOO_DEEP` from
+    /// `self.depth == 0` (intrinsic parent-chain height > `DEPTH_LIMIT`):
+    /// every subsequent lookup at any depth returns `KeyRes::None(Some(TOO_DEEP))`
+    /// in O(1) time and O(1) stack without altering `Walk::keys` (WP-208).
+    /// Keyed by `(entity, view)` and swapped with [`ProbeMemos`] (WP-208 FR1).
+    pub depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
     /// Entities whose key is being computed: a cycle is `Unaccounted`.
-    pub keys_in_progress: FastSet<DeclId>,
-    /// The unit digests of content-keyed entities, needed by their keys.
-    pub content: FastMap<DeclId, Hashed>,
-    pub content_in_progress: FastSet<DeclId>,
+    pub keys_in_progress: crate::pure::InProgress,
+    /// The unit digests of content-keyed entities, needed by their keys,
+    /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
+    pub content: FastMap<DeclId, (Hashed, u32)>,
+    /// Per-walk depth-aborted content digests, keyed by `(entity, entry_depth)`
+    /// (WP-208 FR1). Swapped with [`ProbeMemos`].
+    pub content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    pub content_in_progress: crate::pure::InProgress,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
-    /// by `ConstValueId` index (`value::const_digest`).
-    pub const_memo: FastMap<u32, Hashed>,
+    /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
+    /// `DEPTH_LIMIT` height (WP-208).
+    pub const_memo: FastMap<u32, (Hashed, u32)>,
+    /// Per-walk depth-aborted constant digests (`by_value == 0`), keyed by
+    /// `(const_id, entry_depth)` and paired with their names digest (WP-208 FR1).
+    pub const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
+    /// Per-walk depth-aborted constant digests (`by_value > 0`), keyed by
+    /// `(const_id, entry_depth)` (WP-208 FR1).
+    pub const_abort_memo_by_value: FastMap<(u32, u32), (Hashed, crate::pure::Filter)>,
     /// The scopes whose unnamed types and fields have been numbered
     /// (`spec/digest.md` §3.3), and each one's ordinal.
     pub ordinal_scopes: FastSet<DeclId>,
@@ -458,6 +495,9 @@ pub(crate) struct Walk<'a> {
     /// expression walk does (`operands::mark`).
     pub head_claims: bool,
     pub depth: u32,
+    /// Deepest `depth` reached (including through warm memo hits) since the
+    /// enclosing memoised computation called [`Walk::start_height`] (WP-208).
+    pub max_depth: u32,
     /// The levels of statement and expression recursion entered
     /// ([`Walk::enter_node`]).
     pub node_depth: u32,
@@ -466,19 +506,25 @@ pub(crate) struct Walk<'a> {
     /// result computed below such a hit (its cause depends on the path
     /// that reached it).
     pub aborts: u64,
+    /// Subset of [`Walk::aborts`] caused by cycles (`KEY_CYCLE`,
+    /// `CONTENT_CYCLE`, or `listed`/`existing` in-progress cycles): used so
+    /// per-walk depth abort memos only cache pure `DEPTH_LIMIT` aborts
+    /// (WP-208 FR1).
+    pub cycle_aborts: u64,
+    /// Subset of [`Walk::aborts`] caused by [`NODE_LIMIT`] in
+    /// [`Walk::enter_node`]: excluded from depth-only abort memos (WP-208 FR1).
+    pub node_aborts: u64,
     /// How many facts a profile walk left out that its spelling holds
     /// (`expr_profile.rs`): a type digest whose stream raised it is
     /// marked (`TypeRef::spelling`).
     pub left_out: u64,
     /// How many `type_digest` calls are under way.
     pub type_nesting: u32,
-    /// Type digests computed below a depth-limit hit or a cycle, by raw
-    /// canonical `QualType` and whether the exception specification was
-    /// left out, with whether they used a local entity: kept only for the
-    /// outermost `type_digest` call (their cause depends on the path that
-    /// reached them, which within one call is the same), so a type met
-    /// again at the limit is not walked again (WP-036, F4).
-    pub abort_memo: FastMap<(u32, bool), (TypeRef, bool)>,
+    /// Per-walk depth-aborted non-local type digests, keyed by `(raw, no_exc,
+    /// entry_depth)` (WP-036 F4; per-walk and swapped with [`ProbeMemos`] in
+    /// WP-208 FR1). Not discarded at key boundaries or when `type_nesting == 0`,
+    /// preventing exponential re-walks on shared DAGs past `DEPTH_LIMIT`.
+    pub abort_memo: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     /// `digest.bytes` (`spec/digest.md` §12).
     pub bytes: u64,
     /// Whether the own spelling of a typedef-name holds a left-out fact
@@ -573,8 +619,8 @@ pub(crate) struct Walk<'a> {
     /// so each default is walked once (`expr_misc::reach_default`).
     pub default_reach: FastMap<slip_kiln::kiln::ast::ExprId, crate::expr_misc::Reached>,
     /// [`Walk::const_memo`] for the content digests computed with
-    /// [`Walk::by_value`] above 0.
-    pub const_memo_by_value: FastMap<u32, Hashed>,
+    /// [`Walk::by_value`] above 0, paired with intrinsic `DEPTH_LIMIT` height.
+    pub const_memo_by_value: FastMap<u32, (Hashed, u32)>,
     /// How each rule was used (`rule_use.rs`): `None` unless asked for
     /// under a table that is not empty.
     pub rule_use: Option<crate::rule_use::Counting>,
@@ -656,6 +702,7 @@ pub(crate) const NAMES_TAG: &str = "slip.names.v1";
 pub(crate) const NAMES_KEY_TAG: &str = "slip.names.key.v1";
 
 /// What [`Walk::take_types`] puts aside.
+#[derive(Clone, Copy)]
 pub(crate) struct TypeState {
     left_out: u64,
     type_nesting: u32,
@@ -663,7 +710,6 @@ pub(crate) struct TypeState {
     head_key_mode: u32,
     head_depth_base: Option<u32>,
     head_claims: bool,
-    abort_memo: FastMap<(u32, bool), (TypeRef, bool)>,
 }
 
 /// Separate memos swapped into [`Walk`] during probe writing (WP-144
@@ -671,19 +717,25 @@ pub(crate) struct TypeState {
 /// `ns_table`-dependent entries from them.
 #[derive(Default)]
 pub(crate) struct ProbeMemos {
-    type_memo: FastMap<u32, TypeRef>,
-    type_memo_no_exc: FastMap<u32, TypeRef>,
-    keys: FastMap<DeclId, KeyRes>,
-    keys_in_progress: FastSet<DeclId>,
-    views: HashMap<(DeclId, bool), KeyRes>,
-    content: FastMap<DeclId, Hashed>,
-    content_in_progress: FastSet<DeclId>,
+    type_memo: FastMap<u32, (TypeRef, u32)>,
+    type_memo_no_exc: FastMap<u32, (TypeRef, u32)>,
+    abort_memo: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
+    keys: FastMap<DeclId, (KeyRes, u32)>,
+    key_abort_memo: FastMap<(DeclId, Option<bool>, u32), (KeyRes, crate::pure::Filter)>,
+    depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
+    keys_in_progress: crate::pure::InProgress,
+    views: HashMap<(DeclId, bool), (KeyRes, u32)>,
+    content: FastMap<DeclId, (Hashed, u32)>,
+    content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    content_in_progress: crate::pure::InProgress,
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_relaxed: FastMap<DeclId, crate::relax::UnitRelaxOut>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: FastMap<DeclId, Option<Hashed>>,
-    const_memo: FastMap<u32, Hashed>,
-    const_memo_by_value: FastMap<u32, Hashed>,
+    const_memo: FastMap<u32, (Hashed, u32)>,
+    const_memo_by_value: FastMap<u32, (Hashed, u32)>,
+    const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
+    const_abort_memo_by_value: FastMap<(u32, u32), (Hashed, crate::pure::Filter)>,
 }
 
 /// Saved walk state while an outermost probe call is active.
@@ -714,16 +766,22 @@ impl<'a> Walk<'a> {
             owned_state: crate::owned::OwnedState::default(),
             existing_state: crate::owned::ExistingState::default(),
             probe: 0,
+            pure_open: 0,
             probe_memos: ProbeMemos::default(),
             ns_refs: crate::ns_refs::NsRefState::default(),
             type_memo: FastMap::default(),
             type_memo_no_exc: FastMap::default(),
             aligned_sugar: FastMap::default(),
             keys: FastMap::default(),
-            keys_in_progress: FastSet::default(),
+            key_abort_memo: FastMap::default(),
+            depth_aborted_ns: FastMap::default(),
+            keys_in_progress: crate::pure::InProgress::default(),
             content: FastMap::default(),
-            content_in_progress: FastSet::default(),
+            content_abort_memo: FastMap::default(),
+            content_in_progress: crate::pure::InProgress::default(),
             const_memo: FastMap::default(),
+            const_abort_memo: FastMap::default(),
+            const_abort_memo_by_value: FastMap::default(),
             ordinal_scopes: FastSet::default(),
             ordinal_of: FastMap::default(),
             taints: Vec::new(),
@@ -739,8 +797,11 @@ impl<'a> Walk<'a> {
             head_depth_base: None,
             head_claims: false,
             depth: 0,
+            max_depth: 0,
             node_depth: 0,
             aborts: 0,
+            cycle_aborts: 0,
+            node_aborts: 0,
             left_out: 0,
             type_nesting: 0,
             abort_memo: FastMap::default(),
@@ -862,6 +923,10 @@ impl<'a> Walk<'a> {
     pub(crate) fn enter_probe(&mut self) -> Option<ProbeSaved> {
         let saved = if self.probe == 0 {
             self.swap_probe_memos();
+            // Probe keys and contents are in progress only inside probe
+            // writing: the sets start empty, so what a probe checks in them
+            // does not depend on the context (`pure.rs`).
+            debug_assert!(self.keys_in_progress.is_empty() && self.content_in_progress.is_empty());
             self.dropped += 1;
             let rule_use = self.rule_use.take();
             let bytes = self.bytes;
@@ -886,6 +951,8 @@ impl<'a> Walk<'a> {
             self.bytes = s.bytes;
             self.rule_use = s.rule_use;
             self.dropped -= 1;
+            self.keys_in_progress.clear_log();
+            self.content_in_progress.clear_log();
             self.swap_probe_memos();
         }
     }
@@ -893,16 +960,25 @@ impl<'a> Walk<'a> {
     fn swap_probe_memos(&mut self) {
         std::mem::swap(&mut self.type_memo, &mut self.probe_memos.type_memo);
         std::mem::swap(&mut self.type_memo_no_exc, &mut self.probe_memos.type_memo_no_exc);
+        std::mem::swap(&mut self.abort_memo, &mut self.probe_memos.abort_memo);
         std::mem::swap(&mut self.keys, &mut self.probe_memos.keys);
+        std::mem::swap(&mut self.key_abort_memo, &mut self.probe_memos.key_abort_memo);
+        std::mem::swap(&mut self.depth_aborted_ns, &mut self.probe_memos.depth_aborted_ns);
         std::mem::swap(&mut self.keys_in_progress, &mut self.probe_memos.keys_in_progress);
         std::mem::swap(&mut self.owned_state.views, &mut self.probe_memos.views);
         std::mem::swap(&mut self.content, &mut self.probe_memos.content);
+        std::mem::swap(&mut self.content_abort_memo, &mut self.probe_memos.content_abort_memo);
         std::mem::swap(&mut self.content_in_progress, &mut self.probe_memos.content_in_progress);
         std::mem::swap(&mut self.content_emits, &mut self.probe_memos.content_emits);
         std::mem::swap(&mut self.content_relaxed, &mut self.probe_memos.content_relaxed);
         std::mem::swap(&mut self.content_operands, &mut self.probe_memos.content_operands);
         std::mem::swap(&mut self.const_memo, &mut self.probe_memos.const_memo);
         std::mem::swap(&mut self.const_memo_by_value, &mut self.probe_memos.const_memo_by_value);
+        std::mem::swap(&mut self.const_abort_memo, &mut self.probe_memos.const_abort_memo);
+        std::mem::swap(
+            &mut self.const_abort_memo_by_value,
+            &mut self.probe_memos.const_abort_memo_by_value,
+        );
     }
 
     /// Starts collecting a names digest, and returns what was being
@@ -930,17 +1006,71 @@ impl<'a> Walk<'a> {
     /// entered) past [`DEPTH_LIMIT`].
     pub(crate) fn enter(&mut self) -> bool {
         stack_probe();
+        debug_assert!(
+            self.max_depth >= self.depth,
+            "max_depth {} < depth {} on enter",
+            self.max_depth,
+            self.depth
+        );
         if self.depth >= DEPTH_LIMIT {
             self.aborts += 1;
             return false;
         }
         self.depth += 1;
+        if self.depth > self.max_depth {
+            self.max_depth = self.depth;
+        }
         true
     }
 
     pub(crate) fn leave(&mut self) {
         debug_assert!(self.depth > 0, "leave without enter");
         self.depth -= 1;
+    }
+
+    /// Checks whether a memoised entry of intrinsic `DEPTH_LIMIT` height
+    /// `height` fits under [`DEPTH_LIMIT`] from the current `self.depth`
+    /// (WP-208). When it fits, records the virtual peak `self.depth + height`
+    /// in `self.max_depth` and returns `true`; otherwise returns `false` so
+    /// the caller falls through to a cold walk that reproduces the exact
+    /// `walk/depth` outcome regardless of memo warmth.
+    #[inline]
+    pub(crate) fn fits_depth(&mut self, height: u32) -> bool {
+        if self.depth.saturating_add(height) <= DEPTH_LIMIT {
+            let peak = self.depth + height;
+            if peak > self.max_depth {
+                self.max_depth = peak;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Begins tracking the intrinsic `DEPTH_LIMIT` height of a memoised
+    /// computation starting at `self.depth`. Pair with [`Walk::finish_height`].
+    #[inline]
+    pub(crate) fn start_height(&mut self) -> (u32, u32) {
+        let saved = self.max_depth;
+        let start = self.depth;
+        self.max_depth = start;
+        (saved, start)
+    }
+
+    /// Finishes tracking the intrinsic height started by
+    /// [`Walk::start_height`], propagating the inner peak into the enclosing
+    /// `self.max_depth` and returning `peak - start`.
+    #[inline]
+    pub(crate) fn finish_height(&mut self, (saved_max, start): (u32, u32)) -> u32 {
+        debug_assert!(
+            self.max_depth >= self.depth,
+            "max_depth {} < depth {} on finish_height",
+            self.max_depth,
+            self.depth
+        );
+        let peak = self.max_depth;
+        self.max_depth = saved_max.max(peak);
+        peak.saturating_sub(start)
     }
 
     /// Enters one level of statement or expression recursion; `false`
@@ -951,6 +1081,7 @@ impl<'a> Walk<'a> {
         stack_probe();
         if self.node_depth >= NODE_LIMIT {
             self.aborts += 1;
+            self.node_aborts += 1;
             return false;
         }
         self.node_depth += 1;
@@ -1029,7 +1160,6 @@ impl<'a> Walk<'a> {
             head_key_mode: std::mem::take(&mut self.head_key_mode),
             head_depth_base: self.head_depth_base.take(),
             head_claims: std::mem::take(&mut self.head_claims),
-            abort_memo: std::mem::take(&mut self.abort_memo),
         }
     }
 
@@ -1041,7 +1171,6 @@ impl<'a> Walk<'a> {
         self.head_key_mode = t.head_key_mode;
         self.head_depth_base = t.head_depth_base;
         self.head_claims = t.head_claims;
-        self.abort_memo = t.abort_memo;
     }
 
     /// The expression walk's state alone, put aside for a type digest
