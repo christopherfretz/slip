@@ -2062,7 +2062,7 @@ pub(super) fn render(x: &EditSet, extras: &[Extra<'_>]) -> Value {
     if !x.pins.is_empty() {
         sections.push(("pins", pins::render(&x.pins)));
     }
-    render_container(EditSet::KIND, version, sections, extras)
+    render_container(EditSet::KIND, version, &NAMES, sections, extras)
 }
 
 fn render_insertions(ins: &SetInsertions) -> Value {

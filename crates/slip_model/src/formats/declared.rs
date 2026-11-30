@@ -734,7 +734,7 @@ pub(super) fn render_as(x: &Declared, extras: &[Extra<'_>], version: u32) -> Val
             declared.push(("tokens", Value::Array(x.tokens().iter().map(json_token).collect())));
         }
     }
-    render_container(Declared::KIND, version, vec![("declared", object(declared))], extras)
+    render_container(Declared::KIND, version, &NAMES, vec![("declared", object(declared))], extras)
 }
 
 /// The declared changes and the unknown ignorable sections of a JSON

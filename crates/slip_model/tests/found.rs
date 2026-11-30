@@ -45,6 +45,7 @@ fn map_shard(found: Option<Found>) -> Shard {
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     }
 }
 

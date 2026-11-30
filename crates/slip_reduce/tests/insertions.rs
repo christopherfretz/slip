@@ -157,6 +157,7 @@ fn make_shard(
         ownership_pending: None,
         pins: None,
         cmdline_skipped: None,
+        read_only_cuts: None,
     };
     shard.validate().unwrap();
     (obs, shard.to_bytes())

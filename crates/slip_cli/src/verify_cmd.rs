@@ -473,6 +473,7 @@ mod tests {
             ownership_pending: None,
             pins: None,
             cmdline_skipped: None,
+            read_only_cuts: None,
         }
         .to_bytes()
     }
