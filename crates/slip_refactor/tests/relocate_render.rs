@@ -1201,6 +1201,174 @@ fn render_wb4_variants() {
 }
 
 // ===================================================================================
+// WP-192 review blockers C1 and C2 (WP-175 code).
+
+/// C1: `LLVM`'s `Alignment.h` shape. `MB` is first declared by `friend struct MB;` in `A`,
+/// then redeclared by the elaborated type specifier in `enc`'s parameter, inside `A`'s
+/// text. That row is no namespace member at its own span: `MB` is written by `A`'s text
+/// and its namespace-scope definition, and `A`, `MB` and `enc` keep one side. A fallback
+/// template at file scope would win if ADL lost `legacy::enc`.
+#[test]
+fn render_c1_friend_then_elaborated_parameter() {
+    let h = "namespace legacy {\nstruct A { friend struct MB; friend constexpr unsigned enc(struct MB a); };\n\
+             struct MB { unsigned v = 4; };\nconstexpr unsigned enc(MB a) { return a.v; }\nstruct Other {};\n}\n";
+    let c = "#include \"h.h\"\ntemplate <class T> constexpr unsigned enc(T) { return 9; }\n\
+             static_assert(enc($(legacy::MB){}) == 4);\n$(legacy::A) ga;\n$(legacy::Other) go;\n";
+    for (tag, policy) in [
+        ("c1_none", ""),
+        ("c1_stay_mb", "stay legacy::MB\n"),
+        ("c1_stay_a", "stay legacy::A\n"),
+        ("c1_stay_enc", "stay legacy::enc(legacy::MB)\n"),
+    ] {
+        let r = run(tag, &[("h.h", h), ("c.cpp", c)], &one("c.cpp"), policy);
+        let s = r.stays("legacy::MB");
+        assert_eq!(s, !policy.is_empty(), "{tag}: {}", r.summary());
+        assert!(r.stays("legacy::A") == s && r.stays("legacy::enc") == s, "{tag}: {}", r.summary());
+        assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+    }
+}
+
+/// C1's class (a fact assumes a declaration's semantic owner and its lexical place are the
+/// same): a class first declared by a friend declaration, then redeclared by an
+/// elaborated type specifier inside another declaration's text (a friend function's
+/// return type, a template argument, a `typedef`, a member function's parameter, a friend
+/// function template's, a friend specialisation's, a base specifier), and friends in a
+/// local class and in an `extern "C"` block. None fails closed; `MB` keeps `A`'s side.
+#[test]
+fn render_c1_variants() {
+    let tail = "struct Other {};\n}\n";
+    let shapes: [(&str, String, &str); 14] = [
+        (
+            "c1v_ret",
+            "struct A { friend struct MB; friend struct MB *mk(A); };\n\
+             struct MB { int v = 5; };\nMB *mk(A) { static MB m; return &m; }\n"
+                .to_owned(),
+            "int r = mk($(legacy::A){})->v;\n$(legacy::MB) gm;\n",
+        ),
+        (
+            "c1v_targ",
+            "template <class T> struct Box { T *p = nullptr; };\n\
+             struct A { friend struct MB; $(Box|legacy::Box)<struct MB> b; };\nstruct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nbool r = $(legacy::A){}.b.p == nullptr;\n",
+        ),
+        (
+            "c1v_typedef",
+            "struct A { friend struct MB; typedef struct MB MBT; MBT *p = nullptr; };\n\
+             struct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nbool r = $(legacy::A){}.p == nullptr;\n",
+        ),
+        (
+            "c1v_member_param",
+            "struct A { friend struct MB; int f(struct MB *p); };\nstruct MB { int v = 5; };\n\
+             inline int A::f(MB *p) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = $(legacy::A){}.f(&gm);\n",
+        ),
+        (
+            "c1v_fn_template",
+            "struct A { friend struct MB; template <class T> friend int ft(struct MB *, T); };\n\
+             struct MB { int v = 5; };\ntemplate <class T> int ft(MB *p, T) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = ft(&gm, 1);\n",
+        ),
+        (
+            "c1v_friend_spec",
+            "template <class T> int fs(T *) { return 1; }\n\
+             struct A { friend struct MB; friend int $(fs|legacy::fs)<>(struct MB *); };\n\
+             struct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = $(legacy::fs)(&gm);\n",
+        ),
+        (
+            "c1v_base",
+            "template <class T> struct Box { T *p = nullptr; };\nstruct A { friend struct MB; };\n\
+             struct D : $(Box|legacy::Box)<struct MB> {};\nstruct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\n$(legacy::D) gd;\n",
+        ),
+        (
+            "c1v_hidden_def",
+            "struct A { friend struct MB; friend int hd(A, struct MB *p) { return p != nullptr; } };\n\
+             struct MB { int v = 5; };\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = hd($(legacy::A){}, &gm);\n",
+        ),
+        (
+            "c1v_second_class",
+            "struct A { friend struct MB; };\nstruct Z { friend int zf(Z, struct MB *); };\n\
+             struct MB { int v = 5; };\nint zf(Z, MB *p) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = zf($(legacy::Z){}, &gm);\n",
+        ),
+        (
+            "c1v_ns_fn_param",
+            "struct A { friend struct MB; };\nint nf(struct MB *);\nstruct MB { int v = 5; };\n\
+             int nf(MB *p) { return p->v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = $(legacy::nf)(&gm);\n",
+        ),
+        (
+            "c1v_value_second_class",
+            "struct A { friend struct MB; };\nstruct Z { friend int zv(Z, struct MB m); };\n\
+             struct MB { int v = 5; };\nint zv(Z, MB m) { return m.v; }\n"
+                .to_owned(),
+            "$(legacy::MB) gm;\nint r = zv($(legacy::Z){}, gm);\n",
+        ),
+        (
+            "c1v_value_ret",
+            "struct A { friend struct MB; friend struct MB mv(A); };\nstruct MB { int v = 5; };\n\
+             MB mv(A) { return {}; }\n"
+                .to_owned(),
+            "int r = mv($(legacy::A){}).v;\n$(legacy::MB) gm;\n",
+        ),
+        (
+            "c1v_local_class",
+            "inline int lf() { int lg(); struct L { friend int lg(); friend struct LM; }; return lg(); }\n\
+             int lg() { return 1; }\nstruct A {};\n"
+                .to_owned(),
+            "int r = $(legacy::lf)();\n",
+        ),
+        (
+            "c1v_extern_c",
+            "extern \"C\" { struct CA { friend int slip_c1v_cfa(CA *); }; }\n\
+             extern \"C\" int slip_c1v_cfa(CA *) { return 1; }\nstruct A {};\n"
+                .to_owned(),
+            "$(legacy::CA) gc;\nint r = slip_c1v_cfa(&gc);\n",
+        ),
+    ];
+    for (tag, body, uses) in &shapes {
+        let h = format!("namespace legacy {{\n{body}{tail}");
+        let c = format!("#include \"h.h\"\n$(legacy::A) ga;\n$(legacy::Other) go;\n{uses}");
+        for (sfx, policy) in [("none", ""), ("stay_a", "stay legacy::A\n")] {
+            let tag = format!("{tag}_{sfx}");
+            let r = run(&tag, &[("h.h", &h), ("c.cpp", &c)], &one("c.cpp"), policy);
+            assert_eq!(r.stays("legacy::A"), !policy.is_empty(), "{tag}: {}", r.summary());
+            if body.contains("struct MB") {
+                assert_eq!(r.stays("legacy::MB"), !policy.is_empty(), "{tag}: {}", r.summary());
+            }
+            assert!(!r.stays("legacy::Other"), "{tag}: {}", r.summary());
+        }
+    }
+}
+
+/// C2: a hidden friend of a read-only class template. The friend in the pattern is an
+/// entity of its own (WJ3), tied to `R`; `R` stays (S1), so the friend does, and it is a
+/// dependency: it needs no member span. `fa` moves.
+#[test]
+fn render_c2_readonly_template_hidden_friend() {
+    let e = "namespace legacy { template<class T> struct R { friend constexpr int get(const R&) { return 0; } }; }\n";
+    let r = run(
+        "c2_base",
+        &[("dep/e.h", e), ("a.cpp", "#include \"dep/e.h\"\nnamespace legacy { int fa() { return 0; } }\n")],
+        &one("a.cpp"),
+        "",
+    );
+    assert!(!r.stays("legacy::fa"), "{}", r.summary());
+}
+
+// ===================================================================================
 // SF1: the reviewer's D7 and D8 survivors as tests with clang checks.
 
 /// An explicit instantiation of a member written with a declaration by one macro
