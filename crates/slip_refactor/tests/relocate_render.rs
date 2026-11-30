@@ -5325,6 +5325,38 @@ fn render_fr12_keyless_holder_rows() {
         &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
         stays(&["legacy::tcall"]),
     );
+    // SF-L2 (re-check l, mutant LM7): ordinary lookup (through a using-directive at file
+    // scope, which ties nothing) and ADL (through `mk`'s closure type, in `rf`'s
+    // namespace) both find `rf`: `RefLookup::Both`. The association row ties `mk` to `rf`
+    // (recorded at `rf`'s span), so `mk` stays. The `_dep` variant shows the tie is not
+    // redundant for the pinned callee: a dependency declares `acme::rf(F &)`, so `mk`
+    // moved would make `rf(acme::mk)` ambiguous.
+    let xb = "#pragma once\nnamespace legacy {\ninline auto mk = [] { return 0; };\nstruct K { int v; };\n}\n";
+    let rb = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{RF}}}\n");
+    let cb =
+        "#include \"r.h\"\nusing namespace legacy;\nint caller() { return rf($(legacy::mk)); }\n";
+    let mb = "#include \"r.h\"\nint caller();\nint main() { return caller() == 3 && $(legacy::K){}.v == 0 ? 0 : 1; }\n";
+    let dep = "#pragma once\nnamespace acme {\ntemplate <class F> int rf(F &) { return 7; }\n}\n";
+    let cbd = format!("#include \"dep/acme.h\"\n{cb}");
+    let both = |pn: &str, d: &Done| {
+        let s = d.summary();
+        assert!(tied_at(d, "r.h", "legacy::rf", "legacy::mk"), "{pn}: mk not tied:\n{s}");
+        assert!(stays_either(d, "legacy::mk"), "{pn}: mk moves:\n{s}");
+    };
+    fr11_case(
+        "sfl2_both_closure",
+        &[("x.h", xb), ("r.h", &rb), ("c.cpp", cb), ("m.cpp", mb)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K],
+        both,
+    );
+    fr11_case(
+        "sfl2_both_closure_dep",
+        &[("x.h", xb), ("r.h", &rb), ("dep/acme.h", dep), ("c.cpp", &cbd), ("m.cpp", mb)],
+        &["c.cpp", "m.cpp"],
+        &[("none", ""), P_K],
+        both,
+    );
 }
 
 /// WK1 and WK2 fail closed when the declaration the tie needs is held by no unit: ADL
