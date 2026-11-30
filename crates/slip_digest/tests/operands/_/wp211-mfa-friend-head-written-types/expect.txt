@@ -1,0 +1,4 @@
+operands N::X
+operands N::S::<friend N::X>
+count digest.operands.site.1 2
+count digest.operands.site.4 2
