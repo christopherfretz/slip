@@ -1228,10 +1228,11 @@ combines their pin sets per site as a commutative, associative join:
   in the join: `Some([]) ⊕ Some(x) = Some([])` and `Some(x) ⊕ Some([]) = Some([])`.
   Block-level and block-name refusals never emit an empty pin set (when an
   observer sees no local movers at an uneditable block name, or at an opening
-  refused `nested_opening` or `inline_mismatch`, it writes `keep`, §9); empty
+  refused `inline_mismatch`, it writes `keep`, §9); empty
   pin sets are reserved for genuinely incurable refusals (such as
   `operator_unknown`, or R5). (`nested_opening` wrote `pin none` until WP-193
-  fix round 2, WB3.)
+  fix round 2, WB3; from fix round 3 it is the fold's, with the block's movers
+  across every observer, §4.6.)
 - Two non-empty pin sets union: `Some(a) ⊕ Some(b) = Some(a ∪ b)`.
 - The reasons of a site always union, whatever the pin sets (WP-193 fix round
   2, N-B2): the run report renders one line per reason at the site, each with
@@ -1365,7 +1366,7 @@ here per `spec/model.md` §8):
 |---|---|
 | `m4.m1a.openings` | Owned root namespace openings (`path_with_anon == rule.from`) inspected by `plan_blocks` in this observer |
 | `m4.m1a.renamed` | Tier-0 `replace` claims emitted for root namespace openings |
-| `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, empty-local-mover uneditable block names, and empty-local-mover openings refused `nested_opening` or `inline_mismatch` elsewhere) |
+| `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, empty-local-mover uneditable block names, and empty-local-mover openings refused `inline_mismatch` here, voted at the name token or owned macro body token) |
 | `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
 | `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals at root and nested openings, unrecorded `include_split`, `nested_opening`, `inline_mismatch`, and read-only/crossing block-name refusals) |
 
