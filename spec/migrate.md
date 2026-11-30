@@ -219,8 +219,12 @@ it is; WP-175 fix round 9, MF-I1: for a closure owned by a template
 parameter, a default template argument of a type, non-type or template template
 parameter, the template it parameterises, walked out through a template
 template parameter's own parameters; for one owned by a function parameter, its
-function), and tied to that unit (kind 4). A block-scope declaration in a lambda
-owned by no declaration (a `static_assert`'s) fails the extract closed
+function; WP-175 re-check l, N-L3: for a closure in a requires-expression
+whose body is at namespace scope, `concept C = requires { [] {...}; };` or a
+template's requires-clause, the walk does not stop at the body, which is no
+declaration and has no key, but takes the outermost closure below it, whose
+owner is the concept or template), and tied to that unit (kind 4). A block-scope
+declaration in a lambda owned by no declaration (a `static_assert`'s) fails the extract closed
 (`unit_unknown: … is declared at block scope in a lambda owned by no
 declaration …`), and so does every case where the target is known and the tie
 cannot be recorded (fix round 9): the unit whose text writes the declaration is
@@ -397,7 +401,8 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   one), where a closure type, which is no unit, is held by the declaration
   owning its lambda (`inline auto mk = [] {...};`, `using L =
   decltype([] {...});`: fix round 12, WK1), through closure owners as for a
-  reference's holder; every namespace alias declared under `from` that is a
+  reference's holder (past a requires-expression's body at namespace scope,
+  as for a block-scope declaration above: re-check l, N-L3); every namespace alias declared under `from` that is a
   component of a qualified reference's qualifier, outermost to innermost
   (`L::rf`, `legacy::L::rf`; fix round 12, WK2: the alias moving would leave
   the tied user's spelling naming nothing; an alias so tied also keeps the
