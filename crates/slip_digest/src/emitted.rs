@@ -59,7 +59,7 @@ const PLAIN_LIMIT: usize = 64;
 /// `demand::resolved_units` just wrote for `own`), else `own`, when the
 /// entity is emitted unreferenced ([`emits`]).
 pub(crate) fn mark(w: &mut Walk<'_>, e: DeclId, own: &mut Written, resolved: &mut [Written]) {
-    if own.entity != Some(e) || own.resolved.is_some() || own.default_argument.is_some() {
+    if own.entity != Some(e) || own.resolved().is_some() || own.default_argument().is_some() {
         return;
     }
     let ast = w.ast;
@@ -73,9 +73,9 @@ pub(crate) fn mark(w: &mut Walk<'_>, e: DeclId, own: &mut Written, resolved: &mu
         return;
     }
     let at = resolved.iter().position(|u| {
-        u.default_argument.is_none()
+        u.default_argument().is_none()
             && u.operands.is_none()
-            && u.resolved.is_some_and(|r| r.property == Property::Definition)
+            && u.resolved().is_some_and(|r| r.property == Property::Definition)
     });
     let def = match at {
         Some(_) => crate::demand::defining_declaration(w, e),
