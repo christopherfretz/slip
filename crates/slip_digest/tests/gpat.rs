@@ -6143,8 +6143,7 @@ fn fr6_c_linkage_split_redecl_limit_refuses() {
         &[],
         true,
     );
-    for (limit, class, main_ok) in [(None, SCOPED_RULE, true), (Some(1), SCOPED_UNRELATED, false)]
-    {
+    for (limit, class, main_ok) in [(None, SCOPED_RULE, true), (Some(1), SCOPED_UNRELATED, false)] {
         for place in ["header", "main"] {
             let label = format!("limit {limit:?}/{place}");
             let (res, key) = fr5_run_limited(&case, place, limit);
@@ -6318,7 +6317,8 @@ type Fr6Row<'a> =
 /// from `.build/impl-189-fr6/cxx/<label>/use.cpp` (log `cxx/run.log`).
 fn fr6_rows() -> Vec<Fr6Row<'static>> {
     let t = FR5H_T;
-    let ti = "namespace NS { inline namespace in { template <class T> int g(T t) { return f(t); } } }\n";
+    let ti =
+        "namespace NS { inline namespace in { template <class T> int g(T t) { return f(t); } } }\n";
     let gl = FR5H_GLOBAL;
     let l = "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\n";
     let lr: (&str, &str, bool) = ("lr.h", l, true);
@@ -6334,32 +6334,81 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "we1-dir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("legdir.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nusing namespace legacy;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "legdir.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nusing namespace legacy;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         (
             "we1-udecl",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("legud.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nusing legacy::f;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "legud.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nusing legacy::f;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         // Re-check e's four variants. Clang: 3, 4 -> 3, 1 each.
         (
             "we1-transitive",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("tr.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace zz2 { using namespace legacy; }\nusing namespace zz2;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "tr.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace zz2 { using namespace legacy; }\nusing namespace zz2;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         (
             "we1-global-inline-ns",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("in.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\ninline namespace compat { using namespace legacy; }\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "in.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\ninline namespace compat { using namespace legacy; }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
-        ("we1-owned-directive-kept", cat(&[od, t]), cat(&[od, t]), vec![gl, lr], s, false, false, false),
+        (
+            "we1-owned-directive-kept",
+            cat(&[od, t]),
+            cat(&[od, t]),
+            vec![gl, lr],
+            s,
+            false,
+            false,
+            false,
+        ),
         ("we1-directive-added", cat(&[t]), cat(&[od, t]), vec![gl, lr], s, false, false, false),
         // N-E1 (`dest-hider-global-dir`): a read-only `acme::f(double)` and
         // a global `using namespace acme;`. The post-image's hider is in the
@@ -6368,8 +6417,18 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "ne1-dest-hider-global-dir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("acmedir.h", "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nusing namespace acme;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "acmedir.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nusing namespace acme;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         // The brief's variants.
         // A using-directive in an enclosing namespace that is not the global
@@ -6379,7 +6438,10 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             cat(&[ti]),
             cat(&["namespace NS { using namespace ::legacy; }\n", ti]),
             vec![gl, lr],
-            s, false, false, false,
+            s,
+            false,
+            false,
+            false,
         ),
         // A using-declaration of the hider in an enclosing namespace that is
         // not the global one: lookup stops there in both images, and the
@@ -6389,7 +6451,10 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             cat(&[ti]),
             cat(&["namespace NS { using ::legacy::f; }\n", ti]),
             vec![gl, lr],
-            s, false, false, false,
+            s,
+            false,
+            false,
+            false,
         ),
         // A directive written after the site (two-phase lookup does not see
         // it): the post set lacks the hider, which is lost as `scoped` 3 and
@@ -6401,8 +6466,18 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "v4-nested-inline-ns-dir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("inl2.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\ninline namespace a { inline namespace b { using namespace legacy; } }\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "inl2.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\ninline namespace a { inline namespace b { using namespace legacy; } }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         // A namespace alias whose target holds the hider, then a global
         // directive or using-declaration through it. 3, 4 -> 3, 1.
@@ -6410,15 +6485,35 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "v5-alias-dir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("al.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace LA = legacy;\nusing namespace LA;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "al.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace LA = legacy;\nusing namespace LA;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         (
             "v5-alias-udecl",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("al2.h", "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace LA = legacy;\nusing LA::f;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "al2.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace LA = legacy;\nusing LA::f;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         // The hider reached by ADL in the post-image, through the run's
         // template argument (`box::B<legacy::X>`) or argument
@@ -6431,15 +6526,35 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "v6-adl-targ",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("box.h", "#pragma once\nnamespace box { template <class T> struct B {}; }\nnamespace legacy { struct X {}; inline int f(double) { return 4; } template <class T> int f(box::B<T>) { return 5; } }\n", true)],
-            "NS::g(box::B<legacy::X>{})", false, true, true,
+            vec![
+                gl,
+                (
+                    "box.h",
+                    "#pragma once\nnamespace box { template <class T> struct B {}; }\nnamespace legacy { struct X {}; inline int f(double) { return 4; } template <class T> int f(box::B<T>) { return 5; } }\n",
+                    true,
+                ),
+            ],
+            "NS::g(box::B<legacy::X>{})",
+            false,
+            true,
+            true,
         ),
         (
             "v6-adl-direct",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("x.h", "#pragma once\nnamespace legacy { struct X {}; inline int f(double) { return 4; } inline int f(X) { return 5; } }\n", true)],
-            "NS::g(legacy::X{})", false, true, true,
+            vec![
+                gl,
+                (
+                    "x.h",
+                    "#pragma once\nnamespace legacy { struct X {}; inline int f(double) { return 4; } inline int f(X) { return 5; } }\n",
+                    true,
+                ),
+            ],
+            "NS::g(legacy::X{})",
+            false,
+            true,
+            true,
         ),
         // A C-linkage hider declared in `legacy` and in another namespace:
         // the global one, or one a global directive nominates (one entity,
@@ -6449,22 +6564,52 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "v7-c-global-and-legacy",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("c2.h", "#pragma once\nextern \"C\" inline int f(double) { return 4; }\nnamespace legacy { extern \"C\" int f(double); }\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "c2.h",
+                    "#pragma once\nextern \"C\" inline int f(double) { return 4; }\nnamespace legacy { extern \"C\" int f(double); }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         (
             "v7-c-other-and-legacy-dir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("c3.h", "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\nusing namespace other;\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "c3.h",
+                    "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\nusing namespace other;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         (
             "v7-c-other-and-legacy-nodir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("c4.h", "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\n", true)],
-            s, false, false, false,
+            vec![
+                gl,
+                (
+                    "c4.h",
+                    "#pragma once\nnamespace other { extern \"C\" inline int f(double) { return 4; } }\nnamespace legacy { extern \"C\" int f(double); }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
         ),
         // FR5's recorded over-refusal, kept: a using-declaration of the global
         // `f` on the chain in one image, the hider `NS::f(double)` in the
@@ -6472,8 +6617,26 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
         // not in its set), so they are refused in the main file too; the
         // main file does not excuse `clear`. Clang
         // (`.build/impl-189-fr5/cxxh/<label>/`): 3, 1 -> 3, 4 and 3, 4 -> 3, 1.
-        ("fr5-using-g-vs-decl", cat(&[FR5H_U, t]), cat(&[FR5H_H, t]), vec![gl], s, false, false, false),
-        ("fr5-decl-vs-using-g", cat(&[FR5H_H, t]), cat(&[FR5H_U, t]), vec![gl], s, false, false, false),
+        (
+            "fr5-using-g-vs-decl",
+            cat(&[FR5H_U, t]),
+            cat(&[FR5H_H, t]),
+            vec![gl],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "fr5-decl-vs-using-g",
+            cat(&[FR5H_H, t]),
+            cat(&[FR5H_U, t]),
+            vec![gl],
+            s,
+            false,
+            false,
+            false,
+        ),
         // Controls. The hider truly gone from the other image: the source
         // hider is lost as `scoped` 3 (refused in a header, accepted in the
         // main file with the flag; 3, 4 -> 3, 1); an existing destination
@@ -6484,8 +6647,18 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             "ctl-dest-hider-unrelated-dir",
             cat(&[t]),
             cat(&[t]),
-            vec![gl, ("dest.h", "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nnamespace zz3 { inline int other(int) { return 9; } }\nusing namespace zz3;\n", true)],
-            s, true, true, false,
+            vec![
+                gl,
+                (
+                    "dest.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nnamespace zz3 { inline int other(int) { return 9; } }\nusing namespace zz3;\n",
+                    true,
+                ),
+            ],
+            s,
+            true,
+            true,
+            false,
         ),
     ]
 }

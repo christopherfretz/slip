@@ -1681,12 +1681,10 @@ fn site_chain(
     site_name: Option<slip_kiln::kiln::ast::names::DeclName>,
 ) -> (bool, bool, Vec<Vec<u8>>) {
     match (chain, site_name) {
-        (crate::gpat::Chain::Hider(ns), Some(name)) => {
-            match RuleScope::hider_refs(w, ns, name) {
-                Some(refs) if !refs.is_empty() => (true, false, refs),
-                _ => (false, false, Vec::new()),
-            }
-        }
+        (crate::gpat::Chain::Hider(ns), Some(name)) => match RuleScope::hider_refs(w, ns, name) {
+            Some(refs) if !refs.is_empty() => (true, false, refs),
+            _ => (false, false, Vec::new()),
+        },
         (crate::gpat::Chain::Clear, _) => (false, true, Vec::new()),
         _ => (false, false, Vec::new()),
     }

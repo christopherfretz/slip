@@ -5817,7 +5817,8 @@ fn wp189_fr6_global_using_keeps_the_hider_e2e() {
              namespace {ns} {{ template <class T> int g(T t) {{ return f(t); }} }}\n"
         )
     };
-    let call = |ns: &str| format!("#include \"tpl.h\"\nint in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+    let call =
+        |ns: &str| format!("#include \"tpl.h\"\nint in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
     for (label, dep, before, after, want) in rows {
         let tree = Tree::new(
             &format!("wp189_fr6_we1_{label}"),
