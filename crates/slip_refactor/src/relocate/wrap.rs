@@ -44,9 +44,9 @@ use slip_model::transform::Ownership;
 use slip_model::{Digest, FileRef};
 
 use super::blocks::{
-    MigrateClaimBuilder, collect_block_movers, collect_block_sides, invocation_macro_site, invocation_range,
-    opening_anchor, opening_file_span, opening_forbids_multi_component_tail, opening_start,
-    owned_macro_body_token, rule_new_tail,
+    MigrateClaimBuilder, collect_block_movers, collect_block_sides, invocation_macro_site,
+    invocation_range, opening_anchor, opening_file_span, opening_forbids_multi_component_tail,
+    opening_start, owned_macro_body_token, rule_new_tail,
 };
 use super::opening::{
     HeaderTok, OpeningWriter, header_has_directive, name_copy_range, opening_writer,
@@ -440,7 +440,11 @@ pub fn build_header_copy_pieces(
                         format!("root name token of {name_decl:?} has no file range")
                     })?;
                     if opening.open_offset < nlo {
-                        pieces.push(Piece::Copy(Place { file: 0, lo: opening.open_offset, hi: nlo }));
+                        pieces.push(Piece::Copy(Place {
+                            file: 0,
+                            lo: opening.open_offset,
+                            hi: nlo,
+                        }));
                     }
                     for p in name_component_pieces(comps) {
                         push_piece(&mut pieces, p);
@@ -502,10 +506,12 @@ fn synth_header_pieces(toks: &[HeaderTok], name_override: Option<&[NameComponent
                             push_piece(&mut pieces, p);
                         }
                     }
-                    _ => push_piece(
-                        &mut pieces,
-                        Piece::Identifier { text: text.clone(), key: None },
-                    ),
+                    _ => {
+                        push_piece(
+                            &mut pieces,
+                            Piece::Identifier { text: text.clone(), key: None },
+                        );
+                    }
                 }
                 push_piece(&mut pieces, Piece::Literal(b" ".to_vec()));
             }
@@ -517,7 +523,8 @@ fn synth_header_pieces(toks: &[HeaderTok], name_override: Option<&[NameComponent
 /// `true` iff nothing but white space and comments lies in `bytes[lo..hi)`, and
 /// `lo` and `hi` are in one conditional group.
 fn only_ws_between(bytes: &[u8], cond_map: &FileCondMap, lo: u64, hi: u64) -> bool {
-    let (l, h) = (usize::try_from(lo).unwrap_or(usize::MAX), usize::try_from(hi).unwrap_or(usize::MAX));
+    let (l, h) =
+        (usize::try_from(lo).unwrap_or(usize::MAX), usize::try_from(hi).unwrap_or(usize::MAX));
     l <= h
         && h <= bytes.len()
         && is_only_ws_and_comments(&bytes[l..h])
@@ -873,7 +880,8 @@ pub fn plan_wrap_member(
             continue;
         }
         if !file_cache.is_owned(file) {
-            let hi = first_token_hi(sm.text(file), open_offset, close_offset).unwrap_or(close_offset);
+            let hi =
+                first_token_hi(sm.text(file), open_offset, close_offset).unwrap_or(close_offset);
             return Ok(WrapPlan::Refuse {
                 file,
                 lo: open_offset,
@@ -1225,9 +1233,8 @@ pub fn plan_wraps<L: BasisPartLoader>(
         // namespace's, shared by every redeclaration once one is inline.
         let wrote_inline = |d: DeclId| {
             ast.decl_extents.get(d).is_some_and(|ext| {
-                opening_start(sm, ext.full).is_some_and(|(of, oo)| {
-                    opening_wrote_inline_keyword(sm, ast, d, ext, of, oo)
-                })
+                opening_start(sm, ext.full)
+                    .is_some_and(|(of, oo)| opening_wrote_inline_keyword(sm, ast, d, ext, of, oo))
             })
         };
         let inline_count = openings.iter().filter(|&&d| wrote_inline(d)).count();
@@ -1487,23 +1494,22 @@ pub fn plan_wraps<L: BasisPartLoader>(
                         && !member_refused_spans.contains(&(dm.lo, dm.hi))
                         && crossing_refused_spans.insert((dm.lo, dm.hi))
                     {
-                        let pins = match &block_pins {
-                            Some(p) => p.clone(),
-                            None => {
-                                let p = block_refusal_pins(
-                                    ast,
-                                    sm,
-                                    rec.chain_op.decl,
-                                    root_rec.chain_op.decl,
-                                    macro_movers,
-                                    keys,
-                                    &mut file_cache,
-                                    &ties,
-                                    basis,
-                                )?;
-                                block_pins = Some(p.clone());
-                                p
-                            }
+                        let pins = if let Some(p) = &block_pins {
+                            p.clone()
+                        } else {
+                            let p = block_refusal_pins(
+                                ast,
+                                sm,
+                                rec.chain_op.decl,
+                                root_rec.chain_op.decl,
+                                macro_movers,
+                                keys,
+                                &mut file_cache,
+                                &ties,
+                                basis,
+                            )?;
+                            block_pins = Some(p.clone());
+                            p
                         };
                         if pins.is_empty() {
                             // `09` §5.3: a refusal pins something; with no mover the
@@ -1583,23 +1589,22 @@ pub fn plan_wraps<L: BasisPartLoader>(
                         stage.ops.push(Staged::Wrap { leading, trailing, subjects });
                     }
                     WrapPlan::Refuse { file: rf, lo, hi, reason, tiers: rtier, macro_site } => {
-                        let pins = match &block_pins {
-                            Some(p) => p.clone(),
-                            None => {
-                                let p = block_refusal_pins(
-                                    ast,
-                                    sm,
-                                    rec.chain_op.decl,
-                                    root_rec.chain_op.decl,
-                                    macro_movers,
-                                    keys,
-                                    &mut file_cache,
-                                    &ties,
-                                    basis,
-                                )?;
-                                block_pins = Some(p.clone());
-                                p
-                            }
+                        let pins = if let Some(p) = &block_pins {
+                            p.clone()
+                        } else {
+                            let p = block_refusal_pins(
+                                ast,
+                                sm,
+                                rec.chain_op.decl,
+                                root_rec.chain_op.decl,
+                                macro_movers,
+                                keys,
+                                &mut file_cache,
+                                &ties,
+                                basis,
+                            )?;
+                            block_pins = Some(p.clone());
+                            p
                         };
                         if pins.is_empty() {
                             stage.keep_whole = true;

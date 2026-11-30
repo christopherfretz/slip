@@ -110,7 +110,11 @@ fn observers(corpus: &std::path::Path, only: &str) -> Vec<(Observer, String)> {
     let mut out = Vec::new();
     for (idx, item) in arr.iter().enumerate() {
         let file = str_of(item.get("file"));
-        if !file.contains(only) || !file.ends_with(".cpp") {
+        if !file.contains(only)
+            || !std::path::Path::new(&file)
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("cpp"))
+        {
             continue;
         }
         let dir = str_of(item.get("directory"));
@@ -239,7 +243,8 @@ fn migrate_map_cost_on_lib_support() {
     let store = store.into_inner().unwrap();
     let mut fo = FoldOptions::new(rule.clone());
     fo.policy = Policy::parse("").unwrap();
-    let out = fold(&Table { items }, &store, &Disk, &mut fo).unwrap_or_else(|e| panic!("fold: {e}"));
+    let out =
+        fold(&Table { items }, &store, &Disk, &mut fo).unwrap_or_else(|e| panic!("fold: {e}"));
     let folded = t1.elapsed();
     let mut parts = Store::default();
     for (id, bytes) in &out.parts_bytes {

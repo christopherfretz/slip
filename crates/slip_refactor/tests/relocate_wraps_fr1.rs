@@ -79,7 +79,12 @@ struct Variant {
 
 /// `clang++-19 -std=c++20 -fsyntax-only` on a check TU over `files`: `Ok` or the
 /// first error line.
-fn clang_check(tag: &str, files: &BTreeMap<String, Vec<u8>>, flags: &[&str], check: &str) -> String {
+fn clang_check(
+    tag: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+    flags: &[&str],
+    check: &str,
+) -> String {
     let mut pairs: Vec<(String, Vec<u8>)> =
         files.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     pairs.push(("zz_check.cpp".to_owned(), check.as_bytes().to_vec()));
@@ -168,7 +173,11 @@ fn run_variant(v: &Variant) -> Vec<CaseResult> {
         let r = run(&format!("fr1-{}-r{round}", v.name), &policy, v.files, v.views);
         if v.pre_ill_formed {
             // Slip refuses to run on an observer with errors; nothing is written.
-            assert!(r.fold_error.as_deref().is_some_and(|e| e.contains("has errors")), "{}", v.name);
+            assert!(
+                r.fold_error.as_deref().is_some_and(|e| e.contains("has errors")),
+                "{}",
+                v.name
+            );
             let pre: BTreeMap<String, Vec<u8>> =
                 v.files.iter().map(|&(k, s)| (k.to_owned(), s.as_bytes().to_vec())).collect();
             assert_eq!(r.actual_post, pre, "{}", v.name);
@@ -221,7 +230,11 @@ fn run_variant(v: &Variant) -> Vec<CaseResult> {
         rounds.len(),
         rounds
             .iter()
-            .map(|r| format!("{:?} {:?}", r.edit_set.as_ref().map(|e| e.state), r.rendered_refusals))
+            .map(|r| format!(
+                "{:?} {:?}",
+                r.edit_set.as_ref().map(|e| e.state),
+                r.rendered_refusals
+            ))
             .collect::<Vec<_>>()
             .join(" | ")
     );
@@ -272,20 +285,20 @@ fn run_variant(v: &Variant) -> Vec<CaseResult> {
             post_res,
             summary.join(" => ")
         );
-        if !v.pre_ill_formed {
+        if v.pre_ill_formed {
+            assert_eq!(last.actual_post, pre, "{}: an ill-formed pre-image was changed", v.name);
+        } else {
             assert_eq!(pre_res, "ok", "{}: pre-image check fails in view {fl:?}", v.name);
             assert_eq!(
                 post_res,
                 "ok",
                 "{}: post-image check fails in view {fl:?}:\n{}",
                 v.name,
-                last.actual_post
-                    .iter()
-                    .map(|(k, b)| format!("--- {k}\n{}", String::from_utf8_lossy(b)))
-                    .collect::<String>()
+                last.actual_post.iter().fold(String::new(), |mut acc, (k, b)| {
+                    let _ = write!(acc, "--- {k}\n{}", String::from_utf8_lossy(b));
+                    acc
+                })
             );
-        } else {
-            assert_eq!(last.actual_post, pre, "{}: an ill-formed pre-image was changed", v.name);
         }
     }
     rounds
@@ -403,7 +416,10 @@ const A_VARIANTS: &[Variant] = &[
         name: "a6-ro-inline-macro-one-view",
         policy: "stay legacy::s()\n",
         files: &[
-            ("dep/cfg.h", "#pragma once\n#ifdef A\n#define INL inline\n#else\n#define INL\n#endif\n"),
+            (
+                "dep/cfg.h",
+                "#pragma once\n#ifdef A\n#define INL inline\n#else\n#define INL\n#endif\n",
+            ),
             (
                 "h.h",
                 "#pragma once\n#include <cfg.h>\nINL namespace legacy {\ninline int s() { return 0; }\ninline int m() { return 0; }\n}\n",
@@ -457,6 +473,28 @@ const A_VARIANTS: &[Variant] = &[
         include: &["a.h"],
         checks: &[f("legacy::m()", "m")],
         first: &[],
+        pre_ill_formed: false,
+    },
+    // Ruling 1, the invocation half of the chain: an owned macro invoked from a
+    // read-only macro's body. Every token is spelled in an owned file, but the
+    // opening is written through a read-only body, so it is not owned: the fold
+    // refuses `macro_body` (a wrap could not be written there).
+    Variant {
+        class: "A",
+        name: "a9-owned-macro-invoked-by-read-only-macro",
+        policy: "stay legacy::s()\n",
+        files: &[
+            ("dep/ro.h", "#pragma once\n#define RO_OPEN BEGIN_NS\n"),
+            (
+                "a.h",
+                "#pragma once\n#include <ro.h>\n#define BEGIN_NS namespace legacy {\nRO_OPEN\ninline int s() { return 0; }\ninline int m() { return 0; }\n}\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m")],
+        first: &["refuse(macro_body) a.h:4:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
 ];
@@ -588,11 +626,7 @@ const B_VARIANTS: &[Variant] = &[
         ],
         views: Some(&[("a.cpp", &["-DA"]), ("b.cpp", &[])]),
         include: &["h.h"],
-        checks: &[
-            f("legacy::s1()", "s1"),
-            f_if("legacy::s2()", "s2", "A"),
-            f("legacy::m()", "m"),
-        ],
+        checks: &[f("legacy::s1()", "s1"), f_if("legacy::s2()", "s2", "A"), f("legacy::m()", "m")],
         first: &[],
         pre_ill_formed: false,
     },
@@ -656,7 +690,11 @@ const C_VARIANTS: &[Variant] = &[
         ],
         views: None,
         include: &["a.h"],
-        checks: &[f("legacy::in::s()", "in::s"), f("legacy::in::t()", "in::t"), f("legacy::m()", "m")],
+        checks: &[
+            f("legacy::in::s()", "in::s"),
+            f("legacy::in::t()", "in::t"),
+            f("legacy::m()", "m"),
+        ],
         first: &["refuse(crossing)"],
         pre_ill_formed: false,
     },
@@ -703,7 +741,10 @@ const C_VARIANTS: &[Variant] = &[
         files: &[
             ("ns.h", "#pragma once\n#define BEGIN_NS namespace legacy {\n#define END_NS }\n"),
             ("a.cpp", "#include \"ns.h\"\nBEGIN_NS\nint m() { return 1; }\nEND_NS\n"),
-            ("c.cpp", "#include \"ns.h\"\nBEGIN_NS\nint m3() { return 1; }\nint s3() { return 3; }\nEND_NS\n"),
+            (
+                "c.cpp",
+                "#include \"ns.h\"\nBEGIN_NS\nint m3() { return 1; }\nint s3() { return 3; }\nEND_NS\n",
+            ),
             (
                 "b.cpp",
                 "#include \"ns.h\"\nBEGIN_NS\n#if 1\nint s() {\n#else\nint other() {\n#endif\n  return 2;\n}\nEND_NS\n",
@@ -711,8 +752,38 @@ const C_VARIANTS: &[Variant] = &[
         ],
         views: None,
         include: &["a.cpp", "c.cpp", "b.cpp"],
-        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m"), f("legacy::m3()", "m3"), f("legacy::s3()", "s3")],
+        checks: &[
+            f("legacy::s()", "s"),
+            f("legacy::m()", "m"),
+            f("legacy::m3()", "m3"),
+            f("legacy::s3()", "s3"),
+        ],
         first: &["refuse(conditional_split) b.cpp:4:1 pin legacy::m(), legacy::m3()"],
+        pre_ill_formed: false,
+    },
+    // Ruling 3 in the fold: an inexact owned macro with one expansion of movers
+    // (it renames) and one of stayers, mixed only for a skipped group (no mover to
+    // pin). That root is kept whole, and the basis holds no refusal that pins
+    // nothing (the driver checks every basis refusal).
+    Variant {
+        class: "C",
+        name: "c6-inexact-macro-no-mover-expansion",
+        policy: "stay legacy::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define BEGIN_NS namespace __attribute__((visibility(\"default\"))) legacy {\n#define END_NS }\nBEGIN_NS\ninline int m() { return 1; }\nEND_NS\n",
+            ),
+            (
+                "b.h",
+                "#pragma once\n#include \"a.h\"\nBEGIN_NS\ninline int s() { return 2; }\n#ifdef NEVER\ninline int t() { return 3; }\n#endif\nEND_NS\n",
+            ),
+            ("a.cpp", "#include \"b.h\"\n"),
+        ],
+        views: None,
+        include: &["b.h"],
+        checks: &[f("legacy::s()", "s"), f("legacy::m()", "m")],
+        first: &["refuse(macro_body) a.h:4:1 pin legacy::m()"],
         pre_ill_formed: false,
     },
 ];
@@ -862,7 +933,11 @@ const D_VARIANTS: &[Variant] = &[
         ],
         views: None,
         include: &["a.h"],
-        checks: &[f("legacy::in::s()", "in::s"), f("legacy::in::m()", "in::m"), f("legacy::m0()", "m0")],
+        checks: &[
+            f("legacy::in::s()", "in::s"),
+            f("legacy::in::m()", "in::m"),
+            f("legacy::m0()", "m0"),
+        ],
         first: &["refuse(directive) a.h:4:1"],
         pre_ill_formed: false,
     },
@@ -959,6 +1034,27 @@ const D_VARIANTS: &[Variant] = &[
         first: &["refuse(macro_body)"],
         pre_ill_formed: false,
     },
+    // Ruling 4, a header token that is a macro: `SEP` expands to `::`, so the
+    // owned macro writes `namespace legacy::v1 {` through a second macro. The
+    // header is not exactly `[inline] namespace name {` as the macro spells it
+    // (respelling it without `SEP` would write `namespace acme v1 {`): refused.
+    Variant {
+        class: "D",
+        name: "d12-owned-macro-header-through-a-separator-macro",
+        policy: "stay legacy::v1::s()\n",
+        files: &[
+            (
+                "a.h",
+                "#pragma once\n#define SEP ::\n#define BEGIN_NS namespace legacy SEP v1 {\n#define END_NS }\nBEGIN_NS\ninline int s() { return 1; }\ninline int m() { return 2; }\nEND_NS\n",
+            ),
+            ("a.cpp", "#include \"a.h\"\n"),
+        ],
+        views: None,
+        include: &["a.h"],
+        checks: &[f("legacy::v1::s()", "v1::s"), f("legacy::v1::m()", "v1::m")],
+        first: &["refuse(macro_body) a.h:5:1 pin legacy::v1::m()"],
+        pre_ill_formed: false,
+    },
 ];
 
 #[test]
@@ -1017,7 +1113,10 @@ const F6_VARIANTS: &[Variant] = &[
         name: "f6a-inline-owned-stays",
         policy: "stay legacy::v1::s()\n",
         files: &[
-            ("a.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n"),
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int s() { return 1; }\n} }\n",
+            ),
             (
                 "b.h",
                 "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
@@ -1036,7 +1135,10 @@ const F6_VARIANTS: &[Variant] = &[
         name: "f6b-inline-readonly",
         policy: "",
         files: &[
-            ("dep/a.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int d() { return 1; }\n} }\n"),
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int d() { return 1; }\n} }\n",
+            ),
             (
                 "b.h",
                 "#pragma once\n#include <a.h>\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
@@ -1056,7 +1158,10 @@ const F6_VARIANTS: &[Variant] = &[
         name: "f6c-inline-in-dependency-tree",
         policy: "",
         files: &[
-            ("dep/lib/v.h", "#pragma once\nnamespace legacy { inline namespace v1 { struct D {}; } }\n"),
+            (
+                "dep/lib/v.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 { struct D {}; } }\n",
+            ),
             (
                 "b.h",
                 "#pragma once\n#include <lib/v.h>\nnamespace legacy { namespace v1 {\ninline int m() { return 2; }\n} }\n",
@@ -1097,7 +1202,10 @@ const F6_VARIANTS: &[Variant] = &[
         name: "f6e-inline-moves-plain-stays",
         policy: "stay legacy::v1::s()\n",
         files: &[
-            ("a.h", "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m() { return 1; }\n} }\n"),
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { inline namespace v1 {\ninline int m() { return 1; }\n} }\n",
+            ),
             (
                 "b.h",
                 "#pragma once\n#include \"a.h\"\nnamespace legacy { namespace v1 {\ninline int s() { return 2; }\n} }\n",
@@ -1116,7 +1224,10 @@ const F6_VARIANTS: &[Variant] = &[
         name: "f6f-inline-after-plain",
         policy: "stay legacy::v1::s()\n",
         files: &[
-            ("a.h", "#pragma once\nnamespace legacy { namespace v1 {\ninline int s() { return 1; }\n} }\n"),
+            (
+                "a.h",
+                "#pragma once\nnamespace legacy { namespace v1 {\ninline int s() { return 1; }\n} }\n",
+            ),
             (
                 "b.h",
                 "#pragma once\n#include \"a.h\"\nnamespace legacy { inline namespace v1 {\ninline int m() { return 2; }\n} }\n",
@@ -1238,7 +1349,7 @@ fn routine(
     files: &[(&str, &str)],
     main: &str,
     member: &str,
-    outer: Vec<NameComponent>,
+    outer: &[NameComponent],
     empty_blocks: EmptyBlocks,
 ) -> (WrapPlan, String) {
     let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
@@ -1275,7 +1386,7 @@ fn routine(
             root_ns,
             &own,
             &sp,
-            &outer,
+            outer,
             &nm(b"legacy"),
             vec![Digest([0xAA; 32])],
             empty_blocks,
@@ -1319,7 +1430,7 @@ fn routine_rule4_read_only_macro_refuses_owned_exact_wraps_inexact_refuses() {
         ],
         "a.cpp",
         "legacy::stayer()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     assert!(matches!(plan, WrapPlan::Refuse { reason: Reason::MacroBody, .. }), "{shown}");
@@ -1327,10 +1438,13 @@ fn routine_rule4_read_only_macro_refuses_owned_exact_wraps_inexact_refuses() {
     // An owned definition with the exact header: the header is respelled.
     let (plan, shown) = routine(
         "fr1-routine-owned-exact",
-        &[("a.cpp", &format!("#define BEGIN_NS inline namespace legacy {{\n#define END_NS }}\n{body}"))],
+        &[(
+            "a.cpp",
+            &format!("#define BEGIN_NS inline namespace legacy {{\n#define END_NS }}\n{body}"),
+        )],
         "a.cpp",
         "legacy::stayer()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     match &plan {
@@ -1356,7 +1470,7 @@ fn routine_rule4_read_only_macro_refuses_owned_exact_wraps_inexact_refuses() {
         )],
         "a.cpp",
         "legacy::stayer()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     assert!(matches!(plan, WrapPlan::Refuse { reason: Reason::MacroBody, .. }), "{shown}");
@@ -1370,7 +1484,7 @@ fn routine_rule4_read_only_macro_refuses_owned_exact_wraps_inexact_refuses() {
         ],
         "a.cpp",
         "legacy::stayer()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     assert!(matches!(plan, WrapPlan::Refuse { reason: Reason::NotOwned, .. }), "{shown}");
@@ -1386,7 +1500,7 @@ fn routine_rule1_avoids_empty_blocks_at_any_depth() {
         &[("a.cpp", src)],
         "a.cpp",
         "legacy::in::s()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     let at_in = src.find("namespace in").unwrap() as u64;
@@ -1403,7 +1517,7 @@ fn routine_rule1_avoids_empty_blocks_at_any_depth() {
         &[("a.cpp", src)],
         "a.cpp",
         "legacy::in::s()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::RootOnly,
     );
     assert!(shown.contains("\"} } namespace legacy { namespace in {\""), "{shown}");
@@ -1416,7 +1530,7 @@ fn routine_rule1_avoids_empty_blocks_at_any_depth() {
         &[("a.cpp", src2)],
         "a.cpp",
         "legacy::in::s()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     assert!(shown.starts_with("lead=None"), "{shown}");
@@ -1429,10 +1543,41 @@ fn routine_rule1_avoids_empty_blocks_at_any_depth() {
         &[("a.cpp", src3)],
         "a.cpp",
         "legacy::in::s()",
-        nm(b"acme"),
+        &nm(b"acme"),
         EmptyBlocks::Avoid,
     );
     assert!(shown.ends_with("trail=None"), "{shown}");
+
+    // `s` first in `in`, whose opening an owned macro writes: that level keeps its
+    // half (only file-written openings are moved past), so the leading half is at
+    // `s`, closing and reopening both levels.
+    let src4 = "#define BEGIN_IN namespace in {\nnamespace legacy {\nint m0();\nBEGIN_IN\nint s();\nint m();\n}\n}\n";
+    let (_, shown) = routine(
+        "fr1-routine-avoid-4",
+        &[("a.cpp", src4)],
+        "a.cpp",
+        "legacy::in::s()",
+        &nm(b"acme"),
+        EmptyBlocks::Avoid,
+    );
+    let at_s = src4.find("int s()").unwrap() as u64;
+    assert!(shown.starts_with(&format!("lead=Some(({at_s}, ")), "{shown}");
+
+    // The same with a file brace: `INL namespace in {`, an owned `INL`. The level
+    // is written by a macro (ruling 1's one predicate), so it keeps its half too,
+    // copied with `INL`.
+    let src5 = "#define INL inline\nnamespace legacy {\nint m0();\nINL namespace in {\nint s();\nint m();\n}\n}\n";
+    let (_, shown) = routine(
+        "fr1-routine-avoid-5",
+        &[("a.cpp", src5)],
+        "a.cpp",
+        "legacy::s()",
+        &nm(b"acme"),
+        EmptyBlocks::Avoid,
+    );
+    let at_s = src5.find("int s()").unwrap() as u64;
+    assert!(shown.starts_with(&format!("lead=Some(({at_s}, ")), "{shown}");
+    assert!(shown.contains("INL namespace in {"), "{shown}");
 }
 
 #[test]
@@ -1443,7 +1588,7 @@ fn routine_rule2_names_carry_their_keys() {
         &[("a.cpp", "namespace legacy {\nint m1();\nint s();\nint m2();\n}\n")],
         "a.cpp",
         "legacy::s()",
-        vec![NameComponent { text: b"acme".to_vec(), key: Some(key) }],
+        &[NameComponent { text: b"acme".to_vec(), key: Some(key) }],
         EmptyBlocks::Avoid,
     );
     let WrapPlan::Wrap { trailing: Some(t), leading: Some(l), .. } = plan else {
@@ -1457,11 +1602,10 @@ fn routine_rule2_names_carry_their_keys() {
         t.pieces
     );
     assert!(
-        l.pieces.iter().any(
-            |p| matches!(p, Piece::Identifier { text, key: None } if text == b"legacy")
-        ),
+        l.pieces
+            .iter()
+            .any(|p| matches!(p, Piece::Identifier { text, key: None } if text == b"legacy")),
         "{:?}",
         l.pieces
     );
 }
-

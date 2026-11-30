@@ -519,7 +519,7 @@ fn run_pipeline(
                     rendered_refusals: BTreeSet::new(),
                     expected_refusals: expected_refusals.clone(),
                     claim_notes: BTreeSet::new(),
-                elapsed: t0.elapsed(),
+                    elapsed: t0.elapsed(),
                 });
             }
             None => return Err(format!("observer {tu_rel} produced no unit")),
@@ -582,6 +582,22 @@ fn run_pipeline(
             });
         }
     };
+    // `spec/migrate.md` §4.4, "Empty pin sets": every refusal of the basis pins at
+    // least one key (WP-194 fix round 1, ruling 3).
+    for (file, part) in &fold_out.file_parts {
+        for b in &part.blocks {
+            for r in &b.refusals {
+                assert!(
+                    !r.pins.is_empty(),
+                    "{case_name}: basis refusal {:?} at {}@{}..{} pins nothing",
+                    r.kind,
+                    String::from_utf8_lossy(file),
+                    r.lo,
+                    r.hi
+                );
+            }
+        }
+    }
     let mut part_store = MemStore::default();
     for (id, bytes) in &fold_out.parts_bytes {
         part_store.blobs.insert(*id, bytes.clone());

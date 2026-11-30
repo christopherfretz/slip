@@ -3082,7 +3082,12 @@ impl NsWrapMetaBasis {
     }
 
     /// The renaming owned macro whose definition token is `(def_file, def_lo, def_hi)`.
-    pub fn renaming_macro(&self, def_file: &[u8], def_lo: u64, def_hi: u64) -> Option<&RenamingMacro> {
+    pub fn renaming_macro(
+        &self,
+        def_file: &[u8],
+        def_lo: u64,
+        def_hi: u64,
+    ) -> Option<&RenamingMacro> {
         self.renaming_macros
             .binary_search_by(|m| {
                 m.def

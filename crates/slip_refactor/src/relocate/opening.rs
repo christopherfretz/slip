@@ -157,9 +157,8 @@ pub(crate) fn owned_macro_header(
     // body may sit in two entries).
     let e_first = sm.expansion_info(first)?;
     let e_brace = sm.expansion_info(brace)?;
-    let same_expansion = |e: &ExpansionInfo| {
-        e.expansion == e_first.expansion && e.kind == e_first.kind
-    };
+    let same_expansion =
+        |e: &ExpansionInfo| e.expansion == e_first.expansion && e.kind == e_first.kind;
     if !same_expansion(&e_brace) || !matches!(e_first.kind, ExpansionKind::Macro { .. }) {
         return None;
     }
@@ -360,7 +359,9 @@ pub(crate) fn header_has_directive(text: &str, open_offset: u64, body_lo: u64) -
     let Some(slice) = text.get(open_offset as usize..body_lo as usize) else {
         return true;
     };
-    if !slice.contains('#') && !slice.contains("%:") && !slice.contains("_Pragma")
+    if !slice.contains('#')
+        && !slice.contains("%:")
+        && !slice.contains("_Pragma")
         && !slice.contains("__pragma")
     {
         return false;

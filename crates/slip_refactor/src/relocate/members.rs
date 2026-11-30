@@ -23,11 +23,11 @@ use slip_model::migrate::{
 };
 use slip_model::transform::FileClass;
 
+use super::opening::opening_writer;
 use super::{
     FileCache, FriendTies, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key,
     unit_key_why,
 };
-use super::opening::opening_writer;
 
 /// One view of an opening in a file: `(open_offset, namespace_path, in_included_root)` (MF1).
 type ViewKey = (u64, Vec<Vec<u8>>, bool);

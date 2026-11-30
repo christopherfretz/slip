@@ -533,7 +533,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
         // §5.3; WP-194 fix round 1, ruling 3) is not renamed: M2.
         let keep_whole = kept_whole.contains(&(open_file, open_offset));
         let needs_rename = !keep_whole
-            && matches!(decision.disposition, BlockDisposition::AllMovers | BlockDisposition::Mixed);
+            && matches!(
+                decision.disposition,
+                BlockDisposition::AllMovers | BlockDisposition::Mixed
+            );
 
         // W1: when the opening needs rename, honour every block-level refusal recorded in
         // `decision.refusals` (`lo == open_offset`), writing `refuse` with its basis pins
@@ -1106,7 +1109,9 @@ pub(super) fn owned_macro_body_token(
     // A macro body's token: not a file token, and not a macro argument
     // (`NS_SUB(legacy)` is tier 1, `09` §5.1 M1).
     if !name.lo.is_macro()
-        || !sm.expansion_info(name.lo).is_some_and(|e| matches!(e.kind, ExpansionKind::Macro { .. }))
+        || !sm
+            .expansion_info(name.lo)
+            .is_some_and(|e| matches!(e.kind, ExpansionKind::Macro { .. }))
     {
         return None;
     }

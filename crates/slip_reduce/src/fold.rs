@@ -20,11 +20,11 @@ use slip_model::migrate::{
     FACT_KIND_NS_WRAP_META, FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_USED_DECLARED_ONLY,
     FactBlob, FactRow, FileBasisPart, LocalResident, MemberBarrier, MemberUnit, MembersFact,
     MigrateRule, NsInlineBasisEntry, NsWrapMetaBasis, NsWrapMetaFact, OwnershipFact, PinsPart,
-    Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart, StayEntry,
-    StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact, consult_block_key,
-    consult_file_ext_key, consult_pin_key, consult_resident_key, consult_resident_local_key,
-    consult_root_ext_key, consult_stay_key, local_unit_key, normalise_signature,
-    parse_namespace_path,
+    Policy, PolicyEntry, PolicyKind, PrimariesFact, RenamingMacro, RenamingMacroDef, ResidentsPart,
+    StayEntry, StayReason, StaySetPart, StayerRun, UnkeyedUnit, UsedDeclaredOnlyFact,
+    consult_block_key, consult_file_ext_key, consult_pin_key, consult_resident_key,
+    consult_resident_local_key, consult_root_ext_key, consult_stay_key, local_unit_key,
+    normalise_signature, parse_namespace_path,
 };
 use slip_model::{Phase, Shard, Status};
 
@@ -846,8 +846,7 @@ fn fold_from_summary(
                             def_lo: site.def_lo,
                             def_hi: site.def_hi,
                         };
-                        *macro_header_exact.entry(def.clone()).or_insert(true) &=
-                            site.header_exact;
+                        *macro_header_exact.entry(def.clone()).or_insert(true) &= site.header_exact;
                         owned_macro_blocks
                             .entry((blob.file.clone(), site.open_offset))
                             .or_default()
