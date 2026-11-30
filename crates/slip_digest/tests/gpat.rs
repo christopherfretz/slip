@@ -2200,7 +2200,8 @@ struct NTask { struct promise_type {
 
 /// The cause of a pattern's `co_await` / `co_yield` without a set
 /// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 1).
-const COAWAIT_NO_SET: slip_digest::Cause = slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
+const COAWAIT_NO_SET: slip_digest::Cause =
+    slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
 
 /// A pair whose two sides differ only in where `lib::operator
 /// co_await(Aw&&)` is declared: after the coroutine template `body` (pre)
@@ -2288,7 +2289,11 @@ fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
             "template <class T> Task<T> aw(T a) { int r = co_await a; (void)r; }",
             "Aw{}",
         ),
-        ("yield-t-template-yield-value", "template <class T> NTask aw(T t) { int r = co_yield t; (void)r; }", "0"),
+        (
+            "yield-t-template-yield-value",
+            "template <class T> NTask aw(T t) { int r = co_yield t; (void)r; }",
+            "0",
+        ),
     ];
     for (tag, body, arg) in controls {
         let res = wc1_order_pair(body, arg);
