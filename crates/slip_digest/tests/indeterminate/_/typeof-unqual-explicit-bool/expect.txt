@@ -1,0 +1,2 @@
+indeterminate U
+indeterminate template <class> S::S(type-parameter-0-0)

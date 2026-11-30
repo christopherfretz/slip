@@ -33,6 +33,15 @@ struct Entry {
 pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Totals) {
     let mut by_group: BTreeMap<(GroupClass, Vec<u8>), Vec<Entry>> = BTreeMap::new();
     for u in written {
+        // The rule of `ns_refs::alternates` (WP-106 fix round 5, SF-B):
+        // every refusal, the whole-TU ones too (`walk::refuse_k1_tu`,
+        // `walk::refuse_k9_tu`), runs before the alternates, so an
+        // indeterminate unit never has one.
+        debug_assert!(
+            u.cause.is_none() || u.alternates.is_empty(),
+            "an indeterminate unit has alternates (cause {:?})",
+            u.cause
+        );
         let flags = if u.cause.is_some() { Unit::INDETERMINATE } else { 0 };
         // The mark (`emitted.rs`, WP-155): part of no digest.
         let flags = if u.emitted { flags | Unit::EMITTED } else { flags };

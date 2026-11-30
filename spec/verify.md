@@ -989,13 +989,23 @@ moves a key away from the pre-image's (a finding):
      verification (the keys remain a function of the post-image and the
      `DECL`, identical in every observer, and a stale list is caught by
      `<store>/existing/<declared id>` before verify starts and still fails
-     closed if run); it does not weaken limits 1–6 or 8; and an observer
+     closed if run); it does not weaken limits 1–6, 8, or 9; and an observer
      without an `ok` map shard contributes nothing (counted in `skipped` and
      reported on stdout and in `--existing-list`).
 8. A local existing entity whose file is renamed in the same run: its
    `Declared.existing_local` entry carries the pre-image subject path, so
    the post-image's new path does not match and the entity is keyed as
    moved (fails closed).
+9. A member of a **produced space** (a namespace whose own key a rule
+   produces — a chained source namespace such as `acme` in
+   `relocate legacy => :: acme`, `relocate acme => :: modern`, or a
+   partially flattened source such as `llvm::cl` in
+   `relocate llvm::cl => :: llvm` — or a non-target namespace beneath one)
+   that **stays** behind rather than moving: `enumerate` cannot know which
+   members stay, so it leaves the produced space unlisted by default (fails
+   closed). List staying members by hand with `existing`, or opt in for the
+   space with an explicit `members <namespace>` line (and `unlisted` for
+   its moving members), together with `kept` (§2.3).
 
 A pre-existing entity that a rule would capture is caught by the same
 comparison: if the pre-image already had an entity with the key a rule
@@ -1123,13 +1133,29 @@ Line order between `existing` and `relocate` does not matter.
   whole-namespace entry) **before** resolving `created` and `kept` in
   post-images. A space whose own key a rule produces (`(to_parent, kind,
   to_name, disc)`), and every space and entity beneath it, is not listed by
-  `enumerate` (chained and flattening namespace rules).
+  `enumerate` (chained and flattening namespace rules) — **except** a
+  descendant that is itself a rule's target (`matched` and not itself
+  produced), which resets the produced scope so expanding moves (such as
+  `relocate outer => outer :: inner`) and nested targets beneath a chained
+  source (such as `relocate legacy2 => acme :: sub` beneath chained `acme`)
+  still enumerate pre-existing members and born-new descendants under that
+  target. Members of a chained source or partially flattened namespace that
+  stay behind rather than moving are not listed by default (§2.1 limit 9):
+  list them by hand with `existing`, or opt in for that space with an
+  explicit `members` line (and `unlisted` for moving members), together
+  with `kept`.
 - `members <entity>` names a namespace (resolved in the pre-images with no
   rules) that `enumerate` must not list whole (W5), enumerating its members
-  instead. Without `enumerate` it is `Syntax` (`members without enumerate`);
-  naming a non-namespace, or a namespace listed whole by (or beneath) an
-  explicit `existing` namespace, is `Refused`; a second line for one
-  namespace is `Duplicate`.
+  instead. On a produced space (or a space beneath one), an explicit
+  `members <entity>` line overrides `Produced` for that space alone (its
+  descendants stay produced), enumerates its own non-produced, non-unlisted
+  members, and is reported both in `--existing-list` and on standard output
+  (`members <key, 16 hex> <name> <entries>`, `spec/exec.md` §8.8); the
+  implicit parent expansion of a non-namespace `unlisted` entity never
+  overrides `Produced`. Without `enumerate` it is `Syntax` (`members
+  without enumerate`); naming a non-namespace, or a namespace listed whole
+  by (or beneath) an explicit `existing` namespace, is `Refused`; a second
+  line for one namespace is `Duplicate`.
 - `unlisted <entity>` names a namespace or a direct member of a namespace
   (resolved in the pre-images with no rules) that `enumerate` omits (for a
   namespace, climbing to all spaces and entries beneath it; for a

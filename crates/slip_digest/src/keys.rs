@@ -512,7 +512,7 @@ impl Walk<'_> {
             }
             Some((TemplLinkKind::PartialSpecialization, _)) => {
                 if let Some((_, pi)) = ast.partial_spec_info(e) {
-                    let (template, params, args) = (pi.template, pi.params, pi.canonical);
+                    let (template, params, args) = (pi.template, pi.params, pi.args);
                     return self.spec_key(template, Some(params), args);
                 }
             }
@@ -715,8 +715,7 @@ impl Walk<'_> {
         } else {
             KeyKind::Specialisation
         };
-        let canonical = self.ast.types.canonical_args(args);
-        self.write_args(&mut s, canonical);
+        self.write_args(&mut s, args);
         let h = s.finish(DISC_TAG);
         let h = self.hashed(h);
         cause = merge(cause, h.cause);
@@ -1542,6 +1541,11 @@ impl Walk<'_> {
                             ast.types.proto(q).map(slip_kiln::kiln::ast::types::FuncProto::ret)
                         });
                         self.write_type_opt(s, ret);
+                        for r in ast.redecls_of(p) {
+                            if let Some(wp) = written_func_proto(ast, r) {
+                                s.absorb(self.lost_sugar(wp.ret()));
+                            }
+                        }
                     }
                     None => {
                         s.indeterminate(Cause::Unaccounted("key/function-template"));
@@ -1751,6 +1755,25 @@ impl Walk<'_> {
         };
         let params = ast.types.params(&p).to_vec();
         self.write_types(s, &params);
+        for r in ast.redecls_of(f) {
+            if let Some(wp) = written_func_proto(ast, r) {
+                for &pt in ast.types.params(&wp) {
+                    s.absorb(self.lost_sugar(pt));
+                }
+            }
+            if let Some(fd) = ast.decls.function(r) {
+                for param in ast.lists.iter::<DeclId>(fd.params) {
+                    if let Some(pt) = ast.decls.get(param).ty() {
+                        s.absorb(self.lost_sugar(pt));
+                    }
+                    if let Some(pd) = ast.decls.param(param)
+                        && let Some(orig) = pd.original_ty
+                    {
+                        s.absorb(self.lost_sugar(orig));
+                    }
+                }
+            }
+        }
         let fi = p.info();
         s.bool(fi.variadic());
         let q = fi.this_quals();
@@ -1767,6 +1790,26 @@ impl Walk<'_> {
             s.uv(1);
         }
     }
+}
+
+/// First written `FuncProto` of declaration `d` (desugaring outer sugar
+/// without jumping straight to `TypeContext::canonical`, WP-106).
+fn written_func_proto(
+    ast: &slip_kiln::kiln::ast::Ast,
+    d: DeclId,
+) -> Option<slip_kiln::kiln::ast::types::FuncProto> {
+    let mut cur = ast.decls.get(d).ty()?;
+    for _ in 0..256 {
+        if let Some(w) = ast.types.proto_of(cur.ty()) {
+            return Some(*w);
+        }
+        let next = ast.types.desugar_once(cur);
+        if next.ty() == cur.ty() {
+            break;
+        }
+        cur = next;
+    }
+    None
 }
 
 /// Collisions that the rules make among keys no unit has, or between such
