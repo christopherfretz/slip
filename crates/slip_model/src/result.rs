@@ -11,6 +11,7 @@
 
 use crate::Digest;
 use crate::edits::KeyId;
+pub use crate::relaxed::UnwitnessedPattern;
 
 /// The scheme of the result this crate reads and writes (§8.5).
 pub const SCHEME: u64 = 1;
@@ -218,4 +219,8 @@ pub struct TransformResult {
     /// Folded dependent-token results (WP-154); written in version 3 when
     /// non-empty or when any residue carries a non-zero `reasons`.
     pub tokens: Tokens,
+    /// Folded unwitnessed pattern sites (`spec/verify.md` §9.3, WP-189);
+    /// strictly ascending by `(key, index, file, name)`; written in version 4
+    /// when non-empty.
+    pub unwitnessed_patterns: Vec<UnwitnessedPattern>,
 }

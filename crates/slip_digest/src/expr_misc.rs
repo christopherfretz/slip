@@ -600,7 +600,9 @@ fn source_loc_expr_of(s: &mut Stream, n: &Node) {
 pub(crate) fn cxx_noexcept_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     let n = node(w, e);
     check_bits(s, &n, 0, Cause::Unaccounted("ExprNode/CXXNoexceptExpr.bits"));
+    w.unit.s6_unevaluated += 1;
     child_word(w, s, n.a, Cause::Unaccounted("ExprNode/CXXNoexceptExpr.a"));
+    w.unit.s6_unevaluated -= 1;
     bool_word(s, n.b, Cause::Unaccounted("ExprNode/CXXNoexceptExpr.b"));
 }
 
@@ -626,7 +628,11 @@ pub(crate) fn cxx_typeid_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
             s.tag(typeid_operand::row(&op));
             match op {
                 TypeidOperand::Type(ty) => w.write_type(s, ty),
-                TypeidOperand::Expr(operand) => child(w, s, operand),
+                TypeidOperand::Expr(operand) => {
+                    w.unit.s6_unevaluated += 1;
+                    child(w, s, operand);
+                    w.unit.s6_unevaluated -= 1;
+                }
             }
             let ty = match op {
                 TypeidOperand::Type(ty) => ty,
@@ -663,7 +669,9 @@ pub(crate) fn unary_expr_or_type_trait_expr(w: &mut Walk<'_>, s: &mut Stream, e:
     if is_type {
         type_word(w, s, n.a, Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.a-type"));
     } else {
+        w.unit.s6_unevaluated += 1;
         child_word(w, s, n.a, Cause::Unaccounted("ExprNode/UnaryExprOrTypeTraitExpr.a-expr"));
+        w.unit.s6_unevaluated -= 1;
     }
 }
 

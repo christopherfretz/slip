@@ -1,6 +1,8 @@
 //! Tests for step 2r (`spec/verify.md` §4 step 2r) and the fold's checks for
-//! section 42 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
+//! section 45 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
 //! §1.2, §1.3, §5.1; work package WP-187).
+
+mod common;
 
 use slip_model::agreement::{Binding, RuleUse, Use};
 use slip_model::declared::Declared;
@@ -10,8 +12,9 @@ use slip_model::digests::{
 use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, ChangedSite, RelaxedSite, RelaxedUnit, SetElem, SiteKind, frame_digest,
-    pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, ChangedSite, RelaxedSite, RelaxedUnit,
+    SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SetElem, SiteKind,
+    frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -44,7 +47,13 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         keep,
         rows,
         hider,
+        clear: !hider,
+        // The hider's declarations (WP-189 FR6): one that no set holds.
+        hider_refs: if hider { vec![b"hider-decl".to_vec()] } else { Vec::new() },
         elems,
+        non_overloadable: false,
+        constraint_spine: false,
+        main: false,
         marks: Vec::new(),
     }
 }
@@ -56,7 +65,12 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         keep: false,
         rows: 0,
         hider: false,
+        clear: false,
+        hider_refs: Vec::new(),
         elems: Vec::new(),
+        non_overloadable: false,
+        constraint_spine: false,
+        main: false,
         marks,
     }
 }
@@ -89,7 +103,10 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     let post_v = group(GroupClass::Derived, b"/a.h", vec![u(2, 0x21)]);
 
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
 
     let ru_pre = vec![
         relaxed_unit(
@@ -97,7 +114,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             1,
             0x10,
             b"sp-set",
-            vec![set_site(false, 3, false, vec![e_pre])],
+            vec![set_site(false, 3, false, vec![e_pre.clone()])],
         ),
         relaxed_unit(
             GroupClass::Derived,
@@ -113,7 +130,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             1,
             0x11,
             b"sp-set",
-            vec![set_site(false, 4, false, vec![e_post])],
+            vec![set_site(false, 4, false, vec![e_pre, e_post])],
         ),
         relaxed_unit(
             GroupClass::Derived,
@@ -149,7 +166,10 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
     );
     assert_eq!(cmp.accepted[0].class, GroupClass::Declared);
     assert_eq!(cmp.accepted[0].key, d(1));
-    assert_eq!(cmp.accepted[0].changed, vec![ChangedSite { index: 0, rows: 4 }]);
+    assert_eq!(
+        cmp.accepted[0].changed,
+        vec![ChangedSite { index: 0, rows: 4, flags: CHANGED_EXPOSED }]
+    );
     assert_eq!(cmp.accepted[0].strings, 0);
     assert_eq!(cmp.accepted[0].name, "unit_1");
     assert_eq!(cmp.accepted[1].class, GroupClass::Derived);
@@ -168,7 +188,10 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
 #[test]
 fn step_2r_rejects_multiplicity_two() {
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -181,7 +204,7 @@ fn step_2r_rejects_multiplicity_two() {
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post.clone()])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -192,6 +215,13 @@ fn step_2r_rejects_multiplicity_two() {
         namespace_rule_used: true,
         claim_holds: &holds,
     };
+
+    // Control: multiplicity 1 on both sides is accepted.
+    let pre1 = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post1 = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let ok = compare_groups_relaxed(&[&pre1], &[&post1], &Exemptions::none(), Some(&cx))
+        .expect("compare");
+    assert_eq!(ok.accepted.len(), 1, "control: multiplicity 1 accepted: {:?}", ok.findings);
 
     // Case A: key 1 has 2 units on pre ([0x10, 0x99]) and 2 units on post ([0x11, 0x99]),
     // so R(1) = [0x10] (len 1) and A(1) = [0x11] (len 1), YET multiplicity is 2!
@@ -219,14 +249,14 @@ fn step_2r_rejects_multiplicity_two() {
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post_v = vec![relaxed_unit(
         GroupClass::Derived,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     )];
     let cx_v = RelaxedContext { pre: &ru_pre_v, post: &ru_post_v, ..cx };
     let cmp_v = compare_groups_relaxed(&[&pre_v], &[&post_v], &Exemptions::none(), Some(&cx_v))
@@ -274,20 +304,20 @@ fn step_2r_no_site_diff_and_keep_refusal() {
 
     // 2) `keep` site with differing payload -> refused.
     let e_a = SetElem { ref_bytes: b"a".to_vec(), key: Some(d(0x51)), scoped: 2 };
-    let e_b = SetElem { ref_bytes: b"b".to_vec(), key: Some(d(0x52)), scoped: 2 };
+    let e_b = SetElem { ref_bytes: b"b".to_vec(), key: Some(d(0x52)), scoped: SCOPED_EXISTING };
     let ru_pre_k = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(true, 1, false, vec![e_a])],
+        vec![set_site(true, 1, false, vec![e_a.clone()])],
     )];
     let ru_post_k = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(true, 1, false, vec![e_b])],
+        vec![set_site(true, 1, false, vec![e_a, e_b])],
     )];
     let cmp_k = compare_groups_relaxed(
         &[&pre],
@@ -297,10 +327,82 @@ fn step_2r_no_site_diff_and_keep_refusal() {
     )
     .unwrap();
     assert!(cmp_k.accepted.is_empty());
+    // Control: the same pair without `keep` is accepted.
+    let unkeep = |units: &[RelaxedUnit]| -> Vec<RelaxedUnit> {
+        let mut v = units.to_vec();
+        for s in &mut v[0].sites {
+            s.keep = false;
+        }
+        v
+    };
+    let (pre_nk, post_nk) = (unkeep(&ru_pre_k), unkeep(&ru_post_k));
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &pre_nk, post: &post_nk, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: without keep accepted: {:?}", ok.findings);
     assert_eq!(cmp_k.relaxed_stats.refused, 1);
 }
 
+/// WP-189 FR6 (re-check e WE1, N-E1): a differing `scoped` 1 element passes
+/// only when none of the lacking image's hider's declarations (`hider_refs`)
+/// is in the set of the image that has the element, lost or gained. A hider
+/// with no declarations recorded never passes (fail closed). Control: the
+/// hider's declaration only in the lacking image (gained there as `scoped`
+/// 5, the §8 limit) passes.
 #[test]
+fn step_2r_fr6_hider_in_the_having_set_refuses() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let holds = |_: u64| true;
+    let g1 = SetElem { ref_bytes: b"g".to_vec(), key: Some(d(0x60)), scoped: 1 };
+    let h = SetElem { ref_bytes: b"h".to_vec(), key: Some(d(0x61)), scoped: SCOPED_EXISTING };
+    let hider = |elems: Vec<SetElem>, refs: Vec<Vec<u8>>| {
+        let mut s = set_site(false, 1, true, elems);
+        s.hider_refs = refs;
+        s
+    };
+    let unit = |dig: u8, site: RelaxedSite| {
+        vec![relaxed_unit(GroupClass::Declared, 1, dig, b"sp", vec![site])]
+    };
+    let run = |pre_u: &[RelaxedUnit], post_u: &[RelaxedUnit]| {
+        let cx = RelaxedContext {
+            pre: pre_u,
+            post: post_u,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        };
+        compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
+    };
+    // Lost: the pre-image has `g` and the post-image's hider `h` (N-E1).
+    let having = unit(0x10, set_site(false, 1, false, vec![g1.clone(), h.clone()]));
+    let lacking = unit(0x11, hider(vec![h.clone()], vec![b"h".to_vec()]));
+    assert!(run(&having, &lacking).accepted.is_empty(), "lost: the hider in the having set");
+    // Gained: the post-image has `g` and the pre-image's hider `h` (WE1).
+    let lacking = unit(0x10, hider(vec![h.clone()], vec![b"h".to_vec()]));
+    let having = unit(0x11, set_site(false, 1, false, vec![g1.clone(), h.clone()]));
+    assert!(run(&lacking, &having).accepted.is_empty(), "gained: the hider in the having set");
+    // Any one of the hider's declarations in the having set refuses.
+    let lacking = unit(0x10, hider(vec![h.clone()], vec![b"a".to_vec(), b"h".to_vec()]));
+    assert!(run(&lacking, &having).accepted.is_empty(), "gained: one of two declarations");
+    // A hider without declarations never passes.
+    let having = unit(0x10, set_site(false, 1, false, vec![g1.clone()]));
+    let lacking = unit(0x11, hider(vec![], vec![]));
+    assert!(run(&having, &lacking).accepted.is_empty(), "a hider with no declarations");
+    // Control: the hider only in the lacking image, gained there as `scoped` 5.
+    let having = unit(0x10, set_site(false, 1, false, vec![g1]));
+    let lacking = unit(0x11, hider(vec![h], vec![b"h".to_vec()]));
+    let ok = run(&having, &lacking);
+    assert_eq!(ok.accepted.len(), 1, "control: the hider gone from the having image");
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one loop per scoped class, lost and gained")]
 fn step_2r_hider_and_created_refusal() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
@@ -313,7 +415,7 @@ fn step_2r_hider_and_created_refusal() {
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, true, vec![elem])], // hider on HAVING side
+        vec![set_site(false, 1, true, vec![elem.clone()])], // hider on HAVING side
     )];
     let ru_post_h = vec![relaxed_unit(
         GroupClass::Declared,
@@ -334,7 +436,7 @@ fn step_2r_hider_and_created_refusal() {
     assert!(cmp_h.accepted.is_empty(), "hider on having side must not pass");
     assert_eq!(cmp_h.relaxed_stats.refused, 1);
 
-    // Flip hider to lacking side (post) -> passes!
+    // Flip hider to lacking side (post), the having side clear -> passes!
     let ru_post_h2 = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -342,17 +444,135 @@ fn step_2r_hider_and_created_refusal() {
         b"sp",
         vec![set_site(false, 1, true, vec![])],
     )];
+    let ru_pre_c = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![elem.clone()])],
+    )];
     let cmp_h2 = compare_groups_relaxed(
         &[&pre],
         &[&post],
         &Exemptions::none(),
-        Some(&RelaxedContext { pre: &ru_pre_h, post: &ru_post_h2, ..cx }),
+        Some(&RelaxedContext { pre: &ru_pre_c, post: &ru_post_h2, ..cx }),
     )
     .unwrap();
     assert_eq!(cmp_h2.accepted.len(), 1);
 
-    // 4) Differing element in `created` -> refused even with `scoped == 2`.
-    let created_elem = SetElem { ref_bytes: b"c".to_vec(), key: Some(d(0x77)), scoped: 2 };
+    // WP-189 FR5 (WA-fr5-u): the hider decides only when the image that has
+    // the element is `clear`. A having side with a hider too, or with a
+    // using on its chain (`hider` and `clear` both false), refuses, lost or
+    // gained: the hider did not make the difference.
+    for (label, hider, clear) in [("having hider", true, false), ("having using", false, false)] {
+        let mut having = set_site(false, 1, hider, vec![elem.clone()]);
+        having.clear = clear;
+        let ru_has = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![having.clone()])];
+        let lost = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &ru_has, post: &ru_post_h2, ..cx }),
+        )
+        .unwrap();
+        assert!(lost.accepted.is_empty(), "{label}: a lost scoped 1 is refused");
+        let ru_has_post = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![having])];
+        let ru_lacks_pre = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, true, vec![])],
+        )];
+        let gained = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &ru_lacks_pre, post: &ru_has_post, ..cx }),
+        )
+        .unwrap();
+        assert!(gained.accepted.is_empty(), "{label}: a gained scoped 1 is refused");
+    }
+    let ru_has_post = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![elem.clone()])],
+    )];
+    let ru_lacks_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, true, vec![])],
+    )];
+    let gained_ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ru_lacks_pre, post: &ru_has_post, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(gained_ok.accepted.len(), 1, "control: a gained scoped 1, pre hider, post clear");
+
+    // 3b) WP-189 FR2 MF1/MF2: `scoped` 3 (a non-moving source member) and 4 (a
+    // destination member at a stayer) never pass, even with `hider` true on the
+    // lacking side, lost or gained.
+    for scoped in [SCOPED_NON_MOVING, SCOPED_STAYER] {
+        let elem = SetElem { ref_bytes: b"g".to_vec(), key: Some(d(0x60)), scoped };
+        let having = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, true, vec![elem.clone()])],
+        )];
+        let lacking = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x11,
+            b"sp",
+            vec![set_site(false, 1, true, vec![])],
+        )];
+        let lost = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &having, post: &lacking, ..cx }),
+        )
+        .unwrap();
+        assert!(lost.accepted.is_empty(), "lost scoped {scoped} with a hider must be refused");
+        assert_eq!(lost.relaxed_stats.refused, 1);
+        let having_post = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x11,
+            b"sp",
+            vec![set_site(false, 1, true, vec![elem])],
+        )];
+        let lacking_pre = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, true, vec![])],
+        )];
+        let gained = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &lacking_pre, post: &having_post, ..cx }),
+        )
+        .unwrap();
+        assert!(gained.accepted.is_empty(), "gained scoped {scoped} with a hider must be refused");
+        assert_eq!(gained.relaxed_stats.refused, 1);
+    }
+
+    // 4) Differing element in `created` -> refused even with `scoped == 5` (a
+    // gained existing destination member, which passes otherwise).
+    let created_elem =
+        SetElem { ref_bytes: b"c".to_vec(), key: Some(d(0x77)), scoped: SCOPED_EXISTING };
     let ru_pre_c = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -390,20 +610,23 @@ fn zz_step_2r_with_alternate_for_key() {
     let pre = group(GroupClass::Tu, b"", vec![u(k, 0x10)]);
     let post = group(GroupClass::Tu, b"", vec![u(k, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Tu,
         k,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Tu,
         k,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre, e_post])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -463,20 +686,23 @@ fn step_2r_derived_key_named_by_alternate_refused() {
     let pre = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x10)]);
     let post = group(GroupClass::Derived, b"/a.h", vec![u(k, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Derived,
         k,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Derived,
         k,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre, e_post])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -532,7 +758,10 @@ fn step_2r_derived_key_named_by_alternate_refused() {
 fn step_2r_pre_image_alternate_refused() {
     let k = 0x44;
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
 
     let alt_written = Alternate {
@@ -570,7 +799,7 @@ fn step_2r_pre_image_alternate_refused() {
             k,
             0x11,
             b"sp",
-            vec![set_site(false, 1, false, vec![e_post.clone()])],
+            vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
         )];
 
         // Baseline without pre alternates: accepted.
@@ -599,13 +828,81 @@ fn step_2r_pre_image_alternate_refused() {
     }
 }
 
+/// **WP-189 FR3, FR4**: a class-2 element (`SCOPED_RULE`: a mover) that
+/// differs, lost (in the pre-image only: the post-image's found set no longer
+/// holds it, FR3) or gained (in the post-image only: the edit declared it
+/// before the template, FR4), passes only when the site is written in the
+/// observer's main file in both images (MF3), and never by the lacking
+/// image's hider; a gained class-5 element (`SCOPED_EXISTING`: an existing
+/// destination member, the §8 limit) passes anywhere, without the main-file
+/// flag, and a lost one never (the pre-image has no class 5).
+#[test]
+fn step_2r_mover_passes_only_in_the_main_file() {
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let holds = |_: u64| true;
+    // (class, lost, pre main, post main) -> accepted flags.
+    let cases: [(u64, bool, bool, bool, Option<u64>); 12] = [
+        (SCOPED_RULE, true, false, false, None),
+        (SCOPED_RULE, true, true, false, None),
+        (SCOPED_RULE, true, false, true, None),
+        (SCOPED_RULE, true, true, true, Some(CHANGED_EXPOSED | CHANGED_MAIN_FILE)),
+        (SCOPED_RULE, false, false, false, None),
+        (SCOPED_RULE, false, true, false, None),
+        (SCOPED_RULE, false, false, true, None),
+        (SCOPED_RULE, false, true, true, Some(CHANGED_EXPOSED | CHANGED_MAIN_FILE)),
+        (SCOPED_EXISTING, false, false, false, Some(CHANGED_EXPOSED)),
+        (SCOPED_EXISTING, false, true, true, Some(CHANGED_EXPOSED)),
+        (SCOPED_EXISTING, true, false, false, None),
+        (SCOPED_EXISTING, true, true, true, None),
+    ];
+    for (scoped, lost, pre_main, post_main, want) in cases {
+        let elem = SetElem { ref_bytes: b"mover".to_vec(), key: Some(d(0x50)), scoped };
+        let (pe, qe) =
+            if lost { (vec![elem.clone()], Vec::new()) } else { (Vec::new(), vec![elem.clone()]) };
+        // The lacking image has a hider: it never helps a mover.
+        let mut ps = set_site(false, 1, !lost, pe);
+        ps.main = pre_main;
+        let mut qs = set_site(false, 1, lost, qe);
+        qs.main = post_main;
+        let ru_pre = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![ps])];
+        let ru_post = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![qs])];
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        };
+        let cmp =
+            compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+        let label = format!("scoped {scoped}, lost {lost}, main {pre_main}/{post_main}");
+        match want {
+            None => {
+                assert!(cmp.accepted.is_empty(), "{label}: refused: {:?}", cmp.accepted);
+                assert_eq!(cmp.findings.len(), 1, "{label}");
+                assert_eq!(cmp.findings[0].kind, FindingKind::Changed, "{label}");
+            }
+            Some(flags) => {
+                assert!(cmp.findings.is_empty(), "{label}: {:?}", cmp.findings);
+                assert_eq!(
+                    cmp.accepted[0].changed,
+                    vec![ChangedSite { index: 0, rows: 1, flags }],
+                    "{label}"
+                );
+            }
+        }
+    }
+}
+
 /// **MF2** (`compare.rs:881`): a keyless (`key: None`) differing element MUST
 /// refuse, never be treated as "not in created".
 #[test]
 fn step_2r_refuses_keyless_differing_element() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
-    let keyless = SetElem { ref_bytes: b"local-ref".to_vec(), key: None, scoped: 2 };
+    let keyless = SetElem { ref_bytes: b"local-ref".to_vec(), key: None, scoped: SCOPED_EXISTING };
     let ru_pre = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -643,7 +940,10 @@ fn step_2r_refuses_set_site_payload_mismatch() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
 
     // 1) Tampered pre payload (elems claims `[e_pre]`, payload hashes bogus bytes).
@@ -655,7 +955,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post.clone()])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
     )];
     let cx = RelaxedContext {
         pre: &ru_pre,
@@ -669,15 +969,32 @@ fn step_2r_refuses_set_site_payload_mismatch() {
     assert!(cmp1.accepted.is_empty(), "tampered pre set payload must refuse (SF1)");
     assert_eq!(cmp1.relaxed_stats.refused, 1);
 
+    // Control: untampered payloads are accepted.
+    let ok_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
+    )];
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ok_pre, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: untampered accepted: {:?}", ok.findings);
+
     // 2) Tampered post payload.
     let ru_pre_ok = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
-    let mut bad_post_site = set_site(false, 1, false, vec![e_post.clone()]);
+    let mut bad_post_site = set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()]);
     bad_post_site.payload = payload_digest(b"tampered-post");
     let ru_post_bad = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![bad_post_site])];
     let cmp2 = compare_groups_relaxed(
@@ -697,7 +1014,12 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         keep: false,
         rows: 1,
         hider: false,
+        clear: false,
+        hider_refs: Vec::new(),
         elems: vec![e_post.clone(), e_post],
+        non_overloadable: false,
+        constraint_spine: false,
+        main: false,
         marks: Vec::new(),
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
@@ -720,7 +1042,10 @@ fn step_2r_kills_m6_class_mismatch() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Tu, b"", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     // Put `(Declared, 1, 0x11)` in `cx.post` so dropping `pk[0].class != qk[0].class`
     // would match `find_relaxed(cx.post, pk[0].class, ...)` and wrongly accept!
     let ru_pre = vec![relaxed_unit(
@@ -728,14 +1053,14 @@ fn step_2r_kills_m6_class_mismatch() {
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     )];
     let holds = |_: u64| true;
     let cx = RelaxedContext {
@@ -746,6 +1071,10 @@ fn step_2r_kills_m6_class_mismatch() {
         namespace_rule_used: true,
         claim_holds: &holds,
     };
+    // Control: the same class on both sides is accepted.
+    let post_d = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let ok = compare_groups_relaxed(&[&pre], &[&post_d], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: same class accepted: {:?}", ok.findings);
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp.accepted.is_empty(), "class mismatch Declared vs Tu must refuse (kills M6)");
     assert_eq!(cmp.findings.len(), 1);
@@ -799,20 +1128,23 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let ru_pre = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     )];
     let ru_post = vec![relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     )];
     let holds = |_: u64| true;
 
@@ -825,6 +1157,15 @@ fn step_2r_kills_m8_namespace_rule_not_used() {
         namespace_rule_used: false,
         claim_holds: &holds,
     };
+    // Control: a used namespace rule accepts.
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { namespace_rule_used: true, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: used rule accepted: {:?}", ok.findings);
     let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
     assert!(cmp.accepted.is_empty(), "unused namespace rule must refuse set site (kills M8)");
     assert_eq!(cmp.relaxed_stats.refused, 1);
@@ -848,22 +1189,43 @@ fn step_2r_kills_m14_duplicate_find_relaxed() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let u_pre = relaxed_unit(
         GroupClass::Declared,
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_pre])],
+        vec![set_site(false, 1, false, vec![e_pre.clone()])],
     );
     let u_post = relaxed_unit(
         GroupClass::Declared,
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post])],
     );
     let holds = |_: u64| true;
+
+    // Control: one unit on each side is accepted.
+    let (pre_1, post_1) = (vec![u_pre.clone()], vec![u_post.clone()]);
+    let ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext {
+            pre: &pre_1,
+            post: &post_1,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            claim_holds: &holds,
+        }),
+    )
+    .unwrap();
+    assert_eq!(ok.accepted.len(), 1, "control: one unit each accepted: {:?}", ok.findings);
 
     // Duplicate in `pre`:
     let dup_pre = vec![u_pre.clone(), u_pre.clone()];
@@ -896,7 +1258,10 @@ fn step_2r_populates_and_clips_accepted_name() {
     let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
     let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
     let e_pre = SetElem { ref_bytes: b"old".to_vec(), key: Some(d(0x50)), scoped: 2 };
-    let e_post = SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: 2 };
+    let e_post =
+        SetElem { ref_bytes: b"new".to_vec(), key: Some(d(0x51)), scoped: SCOPED_EXISTING };
+    // The post-image keeps `e_pre` and gains the mover `e_post`: a lost
+    // class-2 element passes only in the main file (WP-189 FR3).
     let holds = |_: u64| true;
 
     // 1) Empty pre name falls back to post name.
@@ -913,7 +1278,7 @@ fn step_2r_populates_and_clips_accepted_name() {
         1,
         0x11,
         b"sp",
-        vec![set_site(false, 1, false, vec![e_post.clone()])],
+        vec![set_site(false, 1, false, vec![e_pre.clone(), e_post.clone()])],
     );
     u_post.name = "ns::pat<T>(T)".to_owned();
     let pre_v = vec![u_pre.clone()];
@@ -1136,7 +1501,8 @@ fn fold_refuses_strings_without_namespace_rule_or_overlay_spans() {
 /// namespace rule is used.
 #[test]
 fn fold_checks_changed_set_sites_against_used_namespace_rule() {
-    let entry_set = accepted_entry(vec![ChangedSite { index: 0, rows: 2 }], 0);
+    let entry_set =
+        accepted_entry(vec![ChangedSite { index: 0, rows: 2, flags: CHANGED_EXPOSED }], 0);
 
     // 1) Class rule only (no namespace rule) -> refused.
     let decl_cls = make_declared(vec![class_rule()]);
@@ -1194,6 +1560,343 @@ fn fold_checks_changed_set_sites_against_used_namespace_rule() {
     );
     assert_eq!(rep3.verdict(), RunVerdict::Verified);
     assert_eq!(state_count(&rep3, State::Verified), 1);
+}
+
+/// WP-189: cross-observer witness fold is per changed site `(pattern, index)`
+/// and over the run, independent of observer order. Kills mutations:
+/// "witness per unit", "witness per observer", and "`pattern` holding `sel`".
+#[test]
+fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let pat_digest = pattern_digest(
+        GroupClass::Declared,
+        &d(0x10),
+        &d(0x20),
+        &[(d(0x30), d(0x31)), (d(0x32), d(0x33))],
+    );
+    let make_acc = |rows0: u64, rows1: u64| Accepted {
+        class: GroupClass::Declared,
+        key: d(0x10),
+        file: b"/src/hdr.h".to_vec(),
+        name: "acme::pat".to_owned(),
+        relaxed: d(0x21),
+        pattern: pat_digest,
+        changed: vec![
+            ChangedSite { index: 0, rows: rows0, flags: CHANGED_EXPOSED },
+            ChangedSite { index: 1, rows: rows1, flags: CHANGED_EXPOSED },
+        ],
+        strings: 0,
+    };
+
+    // Observer 0 witnesses site 0 only; observer 1 witnesses site 1 only.
+    let (mut h, mut s0, p0) =
+        verify_shard_with_relaxed(&decl, ns_use.clone(), Some(vec![make_acc(1, 0)]));
+    let (_, mut s1, p1) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![make_acc(0, 2)]));
+    h.plan_observers = 2;
+    s0.observer = d(0xA0);
+    s1.observer = d(0xA1);
+
+    for order in [[0u64, 1], [1, 0]] {
+        let mut rep = Report::new(h.clone(), &decl);
+        for pos in order {
+            if pos == 0 {
+                rep.add_at(
+                    0,
+                    &s0.observer,
+                    b"/src/a.cpp",
+                    Some(&s0),
+                    Some(MapShard::Read { status: Status::Ok, id: p0 }),
+                );
+            } else {
+                rep.add_at(
+                    1,
+                    &s1.observer,
+                    b"/src/b.cpp",
+                    Some(&s1),
+                    Some(MapShard::Read { status: Status::Ok, id: p1 }),
+                );
+            }
+        }
+        assert_eq!(rep.verdict(), RunVerdict::Verified);
+        let p = rep.patterns();
+        assert_eq!(p.accepted, 1);
+        assert_eq!(p.observers, 2);
+        assert_eq!(p.pairs, 2);
+        assert_eq!(p.sites, 4);
+        assert!(p.unwitnessed.is_empty(), "both sites covered across the run: {p:?}");
+        assert!(!rep.has_unwitnessed_patterns());
+        // SF4: per-key `pattern_accepted` note emitted in structured report, JSON, and text.
+        assert_eq!(p.notes.len(), 1, "expected 1 per-key pattern_accepted note: {p:?}");
+        assert_eq!(p.notes[0].key, d(0x10));
+        assert_eq!(p.notes[0].file, b"/src/hdr.h");
+        assert_eq!(p.notes[0].name, "acme::pat");
+        assert_eq!(p.notes[0].observers, 2);
+        assert_eq!(p.notes[0].sites, 2);
+        let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+        assert!(json.contains("\"notes\""), "{json}");
+        assert!(json.contains("\"acme::pat\""), "{json}");
+        assert!(!json.contains("adl_closed"), "G-pat note MUST NOT be labeled adl_closed: {json}");
+        let txt = rep.to_text();
+        assert!(
+            txt.contains("pattern differences accepted 1 in 2 observers, sites 4, unwitnessed 0"),
+            "{txt}"
+        );
+        assert!(
+            txt.contains(
+                "note: pattern_accepted: acme::pat @ /src/hdr.h (2 observer(s), 2 site(s))"
+            ),
+            "SF4 per-key note missing from text report:\n{txt}"
+        );
+        assert!(!txt.contains("adl_closed"), "G-pat text MUST NOT label note adl_closed:\n{txt}");
+    }
+}
+
+/// WP-189: unwitnessed changed set site (e.g., site 1 of 3 with `rows == 0`
+/// while sites 0 and 2 have `rows >= 1`) produces `pattern_unwitnessed` residue,
+/// reports `"patterns"` JSON + text line, drives `conclude` to
+/// `VerifiedWithResidue`, and requires `--allow-residue` in `permits`.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies per-site unwitnessed residue, JSON/text report, conclude state, and --allow-residue gating"
+)]
+fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
+    use slip_model::formats::content_id;
+    use slip_model::overlay::Overlay;
+    use slip_model::result::{State as ResultState, TransformResult};
+    use slip_verify::conclude::{Allow, Facts, Scan, conclude, permits};
+
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let acc = Accepted {
+        class: GroupClass::Declared,
+        key: d(0x42),
+        file: b"/src/pat.h".to_vec(),
+        name: "acme::three_sites".to_owned(),
+        relaxed: d(0x98),
+        pattern: d(0x99),
+        changed: vec![
+            ChangedSite { index: 0, rows: 2, flags: CHANGED_EXPOSED },
+            ChangedSite { index: 1, rows: 0, flags: CHANGED_EXPOSED },
+            ChangedSite { index: 2, rows: 3, flags: CHANGED_EXPOSED },
+        ],
+        strings: 0,
+    };
+
+    let mut set = common::set(common::SetFacts::default());
+    let (mut h, mut s, pre_id) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![acc]));
+    set.plan = h.plan;
+    set.round = h.round;
+    let set_id = content_id(&set.to_bytes()).expect("set id");
+    let overlay = Overlay {
+        edits: set_id,
+        files: vec![slip_model::overlay::OverlayFile {
+            path: b"/src/pat.h".to_vec(),
+            pre: slip_model::overlay::Content { size: 1, content: d(0x51) },
+            post: slip_model::overlay::Content { size: 1, content: d(0x52) },
+            spans: Vec::new(),
+        }],
+        spellings: Vec::new(),
+    };
+    let overlay_id = content_id(&overlay.to_bytes()).expect("overlay id");
+    h.image.clear();
+    s.binding = Some(Binding { declared: h.declared, pre: 0, overlay: Some(overlay_id) });
+    let mut rep = Report::new(h, &decl);
+    rep.overlay(overlay_id, &overlay);
+    rep.add(
+        &s.observer,
+        b"/src/main.cpp",
+        Some(&s),
+        Some(MapShard::Read { status: Status::Ok, id: pre_id }),
+    );
+    assert_eq!(rep.verdict(), RunVerdict::Verified);
+    assert!(rep.has_unwitnessed_patterns());
+    let p = rep.patterns();
+    assert_eq!(p.accepted, 1);
+    assert_eq!(p.observers, 1);
+    assert_eq!(p.pairs, 1);
+    assert_eq!(p.sites, 3);
+    assert_eq!(p.unwitnessed.len(), 1, "only middle site 1 is unwitnessed");
+    assert_eq!(p.unwitnessed[0].index, 1);
+    assert_eq!(p.unwitnessed[0].key, d(0x42));
+    assert_eq!(p.unwitnessed[0].file, b"/src/pat.h");
+    assert_eq!(p.unwitnessed[0].name, "acme::three_sites");
+
+    // Verify JSON and text format (§3.3, SF4).
+    assert_eq!(p.notes.len(), 1);
+    assert_eq!(p.notes[0].key, d(0x42));
+    assert_eq!(p.notes[0].observers, 1);
+    assert_eq!(p.notes[0].sites, 3);
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(json.contains("\"patterns\""), "{json}");
+    assert!(json.contains("\"notes\""), "{json}");
+    assert!(json.contains("\"unwitnessed\""), "{json}");
+    assert!(json.contains("\"acme::three_sites\""), "{json}");
+    let txt = rep.to_text();
+    assert!(
+        txt.contains("pattern differences accepted 1 in 1 observers, sites 3, unwitnessed 1"),
+        "{txt}"
+    );
+    assert!(
+        txt.contains(
+            "note: pattern_accepted: acme::three_sites @ /src/pat.h (1 observer(s), 3 site(s))"
+        ),
+        "{txt}"
+    );
+    assert!(txt.contains("unwitnessed pattern: acme::three_sites #1 @ /src/pat.h"), "{txt}");
+
+    // Conclude -> VerifiedWithResidue, gated by `--allow-residue`.
+    let facts = Facts {
+        set: &set,
+        selected: 1,
+        report: Some(&rep),
+        allow_unparsed: false,
+        scan: Scan::NotApplicable,
+    };
+    let c = conclude(&facts, Some(&overlay));
+    assert_eq!(c.state, ResultState::VerifiedWithResidue);
+    assert_eq!(c.unwitnessed_patterns, p.unwitnessed);
+
+    let res = TransformResult {
+        scheme: 1,
+        plan: set.plan,
+        round: set.round,
+        transform: set.transform,
+        edits: set_id,
+        declared: Some(d(2)),
+        overlay: Some(overlay_id),
+        state: c.state,
+        partial: false,
+        allow_unparsed: false,
+        verdict: c.verdict,
+        tally: c.tally,
+        agreement: c.agreement.clone(),
+        unused: c.unused.clone(),
+        spellings: c.spellings.clone(),
+        residue: Vec::new(),
+        exempt: Vec::new(),
+        tokens: slip_model::result::Tokens::default(),
+        unwitnessed_patterns: c.unwitnessed_patterns.clone(),
+    };
+    res.validate().expect("v4 result with unwitnessed_patterns validates");
+    assert!(
+        !permits(&res, &set, Allow::default()),
+        "unwitnessed pattern must NOT permit without --allow-residue"
+    );
+    assert!(
+        permits(&res, &set, Allow { residue: true, ..Allow::default() }),
+        "unwitnessed pattern MUST permit with --allow-residue"
+    );
+
+    // Tampering `state = Verified` with non-empty `unwitnessed_patterns` fails both validate & permits.
+    let mut tampered = res.clone();
+    tampered.state = ResultState::Verified;
+    assert!(tampered.validate().is_err());
+    assert!(!permits(&tampered, &set, Allow { residue: true, ..Allow::default() }));
+}
+
+/// WP-189: an `Unverifiable` shard's relaxed section is checked, NOT folded
+/// into the run's witness table (matches `rule_use` and `spellings`).
+#[test]
+fn wp189_unverifiable_shard_does_not_witness_pattern() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let acc0 = Accepted {
+        class: GroupClass::Declared,
+        key: d(0x10),
+        file: b"/src/hdr.h".to_vec(),
+        name: "acme::pat".to_owned(),
+        relaxed: d(0x76),
+        pattern: d(0x77),
+        changed: vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_EXPOSED }],
+        strings: 0,
+    };
+    let acc1 = Accepted {
+        changed: vec![ChangedSite { index: 0, rows: 5, flags: CHANGED_EXPOSED }],
+        ..acc0.clone()
+    };
+
+    let (mut h, mut s0, p0) = verify_shard_with_relaxed(&decl, ns_use.clone(), Some(vec![acc0]));
+    let (_, mut s1, p1) = verify_shard_with_relaxed(&decl, ns_use, Some(vec![acc1]));
+    h.plan_observers = 2;
+    s0.observer = d(0xB0);
+    s1.observer = d(0xB1);
+    s1.verdict.as_mut().unwrap().kind = VerdictKind::Unverifiable;
+    s1.verdict.as_mut().unwrap().reason = "test unverifiable".to_owned();
+
+    let mut rep = Report::new(h, &decl);
+    rep.add_at(
+        0,
+        &s0.observer,
+        b"/src/a.cpp",
+        Some(&s0),
+        Some(MapShard::Read { status: Status::Ok, id: p0 }),
+    );
+    rep.add_at(
+        1,
+        &s1.observer,
+        b"/src/b.cpp",
+        Some(&s1),
+        Some(MapShard::Read { status: Status::Ok, id: p1 }),
+    );
+    assert!(rep.has_unwitnessed_patterns(), "Unverifiable shard must not witness site");
+    assert_eq!(rep.patterns().unwitnessed.len(), 1);
+}
+
+/// WP-189 SF4: every accepted G-pat pattern key emits a per-key `pattern_accepted`
+/// note — all keys appear in JSON `"patterns"."notes"`, while text prints at
+/// most 100 `note: pattern_accepted:` lines followed by `... more (see the report)`.
+#[test]
+fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
+    let decl = make_declared(vec![ns_rule()]);
+    let ns_use = vec![Use { rule: 0, via: 1, direct: 0, kept_via: 0 }];
+    let mut accepted = Vec::new();
+    for i in 0u8..105 {
+        let mut key_bytes = [0u8; 32];
+        key_bytes[0] = 0x50;
+        key_bytes[31] = i;
+        let mut pat_bytes = [0u8; 32];
+        pat_bytes[0] = 0x60;
+        pat_bytes[31] = i;
+        accepted.push(Accepted {
+            class: GroupClass::Declared,
+            key: Digest(key_bytes),
+            file: format!("/src/hdr_{i:03}.h").into_bytes(),
+            name: format!("acme::pat_{i:03}"),
+            relaxed: Digest(pat_bytes),
+            pattern: Digest(pat_bytes),
+            changed: vec![ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED }],
+            strings: 0,
+        });
+    }
+    let (h, s, pre_id) = verify_shard_with_relaxed(&decl, ns_use, Some(accepted));
+    let mut rep = Report::new(h, &decl);
+    rep.add(
+        &s.observer,
+        b"/src/a.cpp",
+        Some(&s),
+        Some(MapShard::Read { status: Status::Ok, id: pre_id }),
+    );
+    assert_eq!(rep.verdict(), RunVerdict::Verified);
+    let p = rep.patterns();
+    assert_eq!(p.accepted, 105);
+    assert_eq!(p.notes.len(), 105);
+    let json = slip_model::json::write_pretty(&rep.to_json()).expect("json");
+    assert!(json.contains("\"acme::pat_000\""), "{json}");
+    assert!(json.contains("\"acme::pat_104\""), "all 105 notes must be in JSON: {json}");
+    let txt = rep.to_text();
+    let note_lines = txt
+        .lines()
+        .filter(|l| {
+            l.starts_with("note: pattern_accepted:") && !l.contains("more (see the report)")
+        })
+        .count();
+    assert_eq!(note_lines, 100, "text must cap per-key pattern_accepted notes at 100:\n{txt}");
+    assert!(
+        txt.contains("note: pattern_accepted: 5 more (see the report)"),
+        "overflow line missing:\n{txt}"
+    );
 }
 
 #[test]

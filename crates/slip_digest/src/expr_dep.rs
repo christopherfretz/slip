@@ -171,6 +171,7 @@ pub(crate) fn unresolved_lookup_expr(w: &mut Walk<'_>, s: &mut Stream, e: ExprId
         s,
         crate::relax::CandidateKind::UnresolvedLookup,
         e,
+        &ds,
         start,
         end,
         &encoded,
@@ -334,6 +335,7 @@ fn requires_data(
     }
     let reqs = ast.templates.requirements(data);
     s.count(reqs.len());
+    w.unit.s6_unevaluated += 1;
     for &r in reqs {
         s.tag(requirement::row(&r));
         match r {
@@ -346,6 +348,7 @@ fn requires_data(
             }
         }
     }
+    w.unit.s6_unevaluated -= 1;
 }
 
 /// `ConceptSpecializationExpr`: `aux` the stored result, `a` the concept,
