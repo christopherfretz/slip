@@ -888,3 +888,68 @@ double use() { return sto<double>(cv, 1); }
     })
     .expect("parses");
 }
+
+#[test]
+fn q2_local_static_referents_unique() {
+    let src = r"
+template <int* p> struct S { static int v() { return 0; } };
+inline int f1() { static int s; return S<&s>::v(); }
+inline int f2() { static int s; return S<&s>::v(); }
+struct L1 { static void k(int) {} };
+template <void (*p)(int)> struct T { static int v() { return 0; } };
+inline int g1() { struct L { static void k(int) {} }; return T<&L::k>::v(); }
+inline int g2() { struct L { static void k(int) {} }; return T<&L::k>::v(); }
+int a = f1() + f2() + g1() + g2();
+";
+    let files = [("main.cpp", src)];
+    let snippet =
+        slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    let extra = slip_kiln::snippet::Extra::default();
+    let disp = slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+        assert_eq!(p.errors, 0, "{}", p.diagnostics);
+        let mut disp: Vec<String> = p
+            .ast
+            .decls
+            .ids()
+            .filter(|&d| p.ast.spec_info(d).is_some())
+            .map(|d| slip_digest::display_name(p.ast, d))
+            .collect();
+        disp.sort();
+        eprintln!("DISPLAY specs {disp:#?}");
+        disp
+    })
+    .expect("parses");
+    let rows = one(src, "c++20");
+    let mut all: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
+    all.sort();
+    all.dedup();
+    eprintln!("WALK {all:#?}");
+    assert!(collisions(&rows).is_empty(), "walk: {:?}", collisions(&rows));
+    let mut d2 = disp.clone();
+    d2.dedup();
+    assert_eq!(d2.len(), disp.len(), "display_name collision among specialisations: {disp:?}");
+}
+
+#[test]
+fn q1_local_static_referent_keys() {
+    let src = r"
+template <int* p> struct S { static int v() { return 0; } };
+inline int f1() { static int s; static int t; (void)t; (void)s;
+#ifdef B
+return S<&t>::v();
+#else
+return S<&s>::v();
+#endif
+}
+inline int f2() { static int s; return S<&s>::v(); }
+int a = f1() + f2();
+";
+    for defs in [&[][..], &["B=1"][..]] {
+        let rows = side(src, "c++20", defs, false);
+        for r in rows.iter().filter(|r| r.name.starts_with("S<") || r.name.starts_with("f1") || r.name == "a") {
+            eprintln!("{defs:?} {} key {:?} flags {}", r.name, r.key, r.flags);
+        }
+    }
+    let d = diff(src);
+    show("local-static", &d);
+}
