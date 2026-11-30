@@ -130,7 +130,7 @@ pub fn extract_facts_from_digest(
     let mut ns_cache = NsCache::new(rule);
     let mut file_cache = FileCache::new(ownership, subject_path);
 
-    let own_rows =
+    let mut own_rows =
         ownership::collect(unit, digest_out, rule, &mut keys, &mut ns_cache, &mut file_cache);
     let (def_rows, used_rows) =
         defined::collect(unit, rule, pp_complete, &mut keys, &mut ns_cache, &mut file_cache);
@@ -141,6 +141,15 @@ pub fn extract_facts_from_digest(
     let mem_rows =
         members::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut ties)?;
     let pri_rows = primaries::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &ties);
+    ownership::add_link_endpoints(
+        unit,
+        rule,
+        &mut keys,
+        &mut ns_cache,
+        &mut file_cache,
+        &ties,
+        &mut own_rows,
+    );
     let ex_rows = existing::collect(unit, rule, &mut keys, &mut ns_cache, &mut file_cache);
 
     // Group rows by canonical file path.
@@ -608,6 +617,10 @@ pub(super) struct FriendTies {
     pub unkeyed_at: Vec<keyless::TextUse>,
     /// FR11: each keyless unit's `(name, cause)`.
     pub keyless_label: HashMap<DeclId, (String, String)>,
+    /// WP-192 review C2: each unit key a friend tie's link names -> its unit entity, so
+    /// every such key has an ownership entry (`ownership::add_link_endpoints`). A
+    /// block-scope tie's ends are entities the digest lists already.
+    pub endpoints: BTreeMap<Digest, DeclId>,
 }
 
 impl FriendTies {
@@ -727,6 +740,8 @@ fn friend_tie(
     let Some((file, _)) = file_cache.loc_file(sm, loc) else { return };
     out.by_class.entry(ck).or_default().insert(fk);
     out.links.insert((fk, ck, file));
+    out.endpoints.entry(fk).or_insert(friend_ent);
+    out.endpoints.entry(ck).or_insert(class_ent);
 }
 
 /// WJ3: whether `class` is a class template's pattern or partial specialisation, or a

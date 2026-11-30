@@ -85,7 +85,24 @@ Records entities under `from` observed in `file`, read from `slip_digest`'s
   from `made`/`fixed`), stored separately in `local` under the entity's first
   declaring file so unrelated translation units defining the same local name
   stay independent (`local_unit_key(key, file) = H("slip.migrate.local_unit.v1",
-  key ‖ bytes(file))`; `09` §8).
+  key ‖ bytes(file))`; `09` §8), and
+- every program-wide unit a friend tie (kind 4, WB4 and WJ3) names that no
+  list above gives (a TU-local one is in
+  `local` by the item above, a pattern's friend included), filed under the
+  file of its declaration, `dependency` iff it is not owned (`Keys::owned`), as for any
+  other entity (WP-175, WP-192 review C2). The case known to arise is a friend
+  first declared in a class template's pattern, a partial specialisation's, or
+  a class nested in one (WJ3, §2.2 kind 3): an entity of its own that the
+  digest lists nowhere, since it is a pattern member. Its link to its class
+  carries it into the stay set by S7 whenever the class stays; without an
+  entry the fold reads it as owned (no observer says it is a dependency), so
+  a hidden friend in a read-only class template (every std-like library has
+  one) failed the WA3 guard below although it is read-only and stays with the
+  rest of its class's text. With the entry it is a dependency, exempt from
+  that guard; an owned one is recorded at its class's spans (kind 3, WB4) and
+  meets it. Its display name is the pattern's (`legacy::get(const
+  legacy::R<type-parameter-0-0> &)`), so a policy naming the function by its
+  base name names it too, and pins its class.
 
 ```
 OwnershipFact  := entities: list<OwnershipEntry>   program-wide; strictly ascending by `key`
@@ -243,7 +260,16 @@ of the enclosing namespace whose text lies inside that declaration: it is
 recorded at the enclosing unit's spans, never at its own, and tied to that unit
 both ways (kind 4), as a friend-first class is (`09` §7 U4). `typedef struct F
 *FP;`, `typedef struct F F;` and a return type (`struct F *get();`) share their
-declaration's span already and are unchanged. Every friend-first and
+declaration's span already and are unchanged. The rule is the same when the
+elaborated-type-specifier is a **redeclaration** (WP-175, WP-192 review C1): a
+class first declared by a friend declaration (`struct A { friend struct MB;
+friend unsigned enc(struct MB a); };`, LLVM's `Alignment.h`) is invisible to
+ordinary lookup, so `struct MB` in `enc`'s parameter redeclares it, lexically in
+the namespace but written by `A`'s text. Such a row is recorded at `A`'s spans and
+tied to `A`, never at its own span. A friend declaration itself is no member of
+the namespace (its lexical context is its class); the name it introduces enters
+the members fact only through its class's spans (`09` §7 U4) and the
+declarations of it written at namespace scope. Every friend-first and
 elaborated tie is expanded to a fixed point (a hidden friend's block-scope
 declaration reaches the class through the friend; fix round 9, SF-I1). The
 extract then checks each opening's member spans: two that overlap without being
@@ -921,7 +947,10 @@ not excluded as an all-observer dependency) MUST appear as a `MemberUnit` or in
 `outside` (status `outside_opening`) in at least one `MembersFact`; otherwise
 the fold fails closed with
 `FoldError::UnitUnknown` (`unit_unknown`), never silently moving a staying
-entity.
+entity. A key no ownership entry names is not known to be a dependency, so
+it is checked as owned; the extract gives every key a friend tie names an
+entry (kind 1; a block-scope tie's ends are listed by the digest already), so a read-only one is exempt by its entry, never by a weaker
+guard (WP-192 review C2).
 
 **The mirror (WP-175 fix round 6).** Every owned **moving** key (an entity
 with `ever_owned == true` outside the stay set) MUST likewise appear as a

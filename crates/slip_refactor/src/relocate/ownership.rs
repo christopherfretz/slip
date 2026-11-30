@@ -26,8 +26,8 @@ use slip_model::migrate::{MigrateRule, OwnershipEntry, OwnershipFact};
 use slip_model::transform::{FileClass, is_file_path};
 
 use super::{
-    FileCache, NsCache, deduction_guide_template, is_internal_linkage, is_synthetic_or_invalid,
-    namespace_scope_unit, unit_key,
+    FileCache, FriendTies, NsCache, deduction_guide_template, is_internal_linkage,
+    is_synthetic_or_invalid, namespace_scope_unit, unit_key,
 };
 
 type LocKey = (Vec<u8>, u64, u64);
@@ -442,6 +442,74 @@ pub(super) fn collect(
         }
     }
     result
+}
+
+/// WP-192 review C2: every unit key a friend tie names (`FriendTies::endpoints`) gets an
+/// ownership entry when no list of the digest gave it one, so the fold knows its side.
+/// The one known case: a friend first declared in a class template's pattern (or in a
+/// class nested in one) is an entity of its own (WJ3), a pattern member the digest lists
+/// nowhere; its link to its class carries it into the stay set (S7) whenever the class
+/// stays. Without an entry the fold cannot tell a read-only one (a hidden friend in a
+/// dependency's class template, which stays with its class like the rest of its text)
+/// from an owned one, and its WA3 guard fails the plan closed. The entry is a
+/// dependency iff the entity is not owned (`Keys::owned`), as for any other entity, and
+/// is filed under the file of its declaration.
+pub(super) fn add_link_endpoints(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    ties: &FriendTies,
+    rows: &mut BTreeMap<Vec<u8>, OwnershipFact>,
+) {
+    if ties.endpoints.is_empty() {
+        return;
+    }
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let present: HashSet<Digest> =
+        rows.values().flat_map(|fact| fact.entities.iter().map(|e| e.key)).collect();
+    let mut added: BTreeMap<Vec<u8>, Vec<OwnershipEntry>> = BTreeMap::new();
+    for (&tie_key, &e) in &ties.endpoints {
+        // A TU-local unit is in `local` already (W3 lists every one under `--from`, a
+        // pattern's friend included); were one missing, WA3 would fail the fold closed.
+        if present.contains(&tie_key) || is_internal_linkage(ast, e) || !ns_cache.under_from(ast, e)
+        {
+            continue;
+        }
+        let Ok(key) = keys.key(e) else { continue };
+        let (id, kind) = (key.id(), key.kind);
+        // The entry must name the key the link carries.
+        if id != tie_key {
+            continue;
+        }
+        let Some((file, _)) = file_cache.loc_file(sm, ast.decls.get(e).loc()) else { continue };
+        let ns = ns_cache.canonical_path(ast, e).unwrap_or_else(|| ns_cache.path_with_anon(ast, e));
+        let ns = if ns.is_empty() { rule.from.clone() } else { ns };
+        let mut name = slip_digest::display_name(ast, e);
+        if name.is_empty() {
+            name = format!("{id}");
+        }
+        let (is_unit, unit_of) = unit_of(ast, sm, keys, file_cache, e, e);
+        let entry = OwnershipEntry {
+            key: id,
+            kind,
+            dependency: !keys.owned(e),
+            is_unit,
+            unit: unit_of,
+            name,
+            namespace_path: ns,
+        };
+        added.entry(file).or_default().push(entry);
+    }
+    for (file, entries) in added {
+        let fact = rows
+            .entry(file)
+            .or_insert_with(|| OwnershipFact { entities: Vec::new(), local: Vec::new() });
+        fact.entities.extend(entries);
+        fact.entities.sort_by_key(|e| e.key);
+    }
 }
 
 /// SF-I2 (FR9): whether `e` (seen at declaration `d`) is its own namespace-scope unit,
