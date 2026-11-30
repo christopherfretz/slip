@@ -5402,3 +5402,75 @@ fn render_fr12_keyless_unheld_fails_closed() {
         }
     }
 }
+
+// ===================================================================================
+// WP-175 follow-ups from re-check l (SF-L1, SF-L2, N-L3).
+
+/// Whether some observer records the unit displayed as `partner` as a member at the span
+/// of `rel`'s keyless unit named `unit` (its `unkeyed` entry): the WJ2 tie of `partner`
+/// to the keyless unit (`spec/migrate.md` §4.4: a keyed partner is recorded at each span
+/// of the keyless unit, whose root pin pins it; the fold joins the observers' rows).
+fn tied_at(r: &Done, rel: &str, unit: &str, partner: &str) -> bool {
+    let path = r.fx.path(rel);
+    let key = key_either(r, partner);
+    for obs in &r.fx.extracted {
+        for (blob, _) in obs.blobs.values() {
+            if blob.file != path {
+                continue;
+            }
+            let Some(pl) = blob.row(FACT_KIND_MEMBERS) else { continue };
+            for op in MembersFact::from_bytes(pl).unwrap().openings {
+                for u in op.unkeyed.iter().filter(|u| u.name.starts_with(unit)) {
+                    if op.members.iter().any(|m| (m.lo, m.hi) == (u.lo, u.hi) && m.key == key) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// x.h: the keyless `rf` (as `rf` writes it) and `K`; y.h: `unit` and `int g();`; d.cpp
+/// defines `g`; m.cpp
+/// checks that `use` is 3. Under `none`, `stay legacy::K` and `stay legacy::g`, both
+/// observer orders, each image compiled, linked and run; then `check`.
+fn rl_case(tag: &str, rf: &str, unit: &str, use_: &str, check: impl Fn(&str, &Done)) {
+    let x = format!("#pragma once\nnamespace legacy {{\n{rf}struct K {{ int v; }};\n}}\n");
+    let y = format!("#pragma once\n#include \"x.h\"\nnamespace legacy {{\n{unit}int g();\n}}\n");
+    let d = "#include \"y.h\"\nnamespace legacy { int g() { return 0; } }\n";
+    let m = format!(
+        "#include \"y.h\"\nint main() {{ return ({use_}) == 3 && $(legacy::g)() == 0 && \
+         $(legacy::K){{}}.v == 0 ? 0 : 1; }}\n"
+    );
+    fr11_case(
+        tag,
+        &[("x.h", &x), ("y.h", &y), ("d.cpp", d), ("m.cpp", &m)],
+        &["d.cpp", "m.cpp"],
+        &[("none", ""), P_K, ("stay_g", "stay legacy::g\n")],
+        check,
+    );
+}
+
+/// SF-L1 (re-check l, mutant LM1): a closure-owner chain of three and four links, a
+/// lambda in a default argument of a lambda's parameter, nested. The use of the keyless
+/// `rf` is held by the variable owning the outermost lambda: it is tied to `rf` (recorded
+/// at `rf`'s span) and stays, while `g` beside it moves unless pinned. A walk that stops
+/// after two links ties a closure, which records nothing: `f3` moved and its post image
+/// called an `rf` that `acme` does not declare.
+#[test]
+fn render_sfl1_closure_owner_chains() {
+    let f3 = "inline auto f3 = [](int a = [](int b = [](int c = rf(0)) { return c; }()) \
+              { return b; }()) { return a; };\n";
+    let f4 = "inline auto f4 = [](int a = [](int b = [](int c = [](int d = rf(0)) { return d; }()) \
+              { return c; }()) { return b; }()) { return a; };\n";
+    for (n, unit) in [("f3", f3), ("f4", f4)] {
+        let owner = format!("legacy::{n}");
+        rl_case(&format!("sfl1_{n}"), RF, unit, &format!("$({owner})()"), |pn, r| {
+            let s = r.summary();
+            assert!(tied_at(r, "x.h", "legacy::rf", &owner), "{pn}: {owner} not tied:\n{s}");
+            assert!(stays_either(r, &owner), "{pn}: {owner} moves:\n{s}");
+            assert!(pn == "stay_g" || !stays_either(r, "legacy::g"), "{pn}: g held:\n{s}");
+        });
+    }
+}
