@@ -528,3 +528,28 @@ fn zz_k_bom_controls() {
         one(&format!("k7-{m}-at-line-start"), "ANY", &src, vec![before(ls, (h, dh), "int b;")]);
     }
 }
+
+const PRE_STD: &str = "using sz = decltype(sizeof 0);\nconstexpr int operator\"\"s(const char*, sz) { return 1; }\nconstexpr int operator\"\"sv(const char*, sz) { return 2; }\nconstexpr int operator\"\"s(const char8_t*, sz) { return 3; }\nconstexpr int operator\"\"x(char) { return 4; }\n";
+
+/// MK1's shape: suffixes that start with an ASCII letter (the standard ones,
+/// `"x"s`, `"x"sv`), which clang lexes as part of the literal.
+#[test]
+fn zz_k_std_suffix() {
+    for (m, lit_, cut) in [
+        ("str-s", "\"a\"s", 3usize),
+        ("str-sv", "\"a\"sv", 3),
+        ("str-sv-mid", "\"a\"sv", 4),
+        ("u8-s", "u8\"a\"s", 5),
+        ("raw-s", "R\"(a)\"s", 6),
+        ("chr-x", "'a'x", 3),
+    ] {
+        let src = format!("{PRE_STD}auto v = {lit_};\nint q = 0;\n");
+        let b = src.as_bytes();
+        let l = pos(b, b"auto v = ") + 9;
+        let e = l + lit_.len() as u64;
+        let c = l + cut as u64;
+        one(&format!("k8-{m}-cut"), "REFUSE", b, vec![after((l, c), "/*INS*/")]);
+        one(&format!("k8-{m}-bef"), "REFUSE", b, vec![before(c, (c, e), "/*INS*/")]);
+        one(&format!("k8-{m}-whole"), "ACCEPT", b, vec![after((l, e), "/*INS*/")]);
+    }
+}
