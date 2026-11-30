@@ -63,10 +63,6 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     {
         return Ok(Decision::NotApplicable);
     }
-    // ADL-only calls belong to M4-R2 (R6a).
-    if input.how == Lookup::Adl {
-        return Ok(Decision::NotApplicable);
-    }
 
     let qual = ctx.ns_qualifier_chain(input.id);
     let whole_span = whole_name_span(ctx, &qual, input.name);
@@ -91,7 +87,9 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
             return Ok(ro_keep_or_skip(ctx, &qual, input.name));
         }
         let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        let pins = unit_singleton(&ent);
+        // Without M4-R2's associated-entity set, we cannot prove pinning `ent`
+        // alone cures an ADL-only call (`09` §11.3, SF2/SF4).
+        let pins = if input.how == Lookup::Adl { Vec::new() } else { unit_singleton(&ent) };
         return Ok(Decision::Refuse(Refusal {
             file,
             lo,
@@ -108,9 +106,14 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     // R2(0): Local scope exemption FIRST — NO capture test, NO side test
     // (`09` §6.2 R2(0); review 1 MF1 / s11). Every keep casts a vote
     // whatever its interest (WA1/WA2; `09` §3.4, `spec/edits.md` §4.3).
+    // Exception (SF7): a conversion-function member name (`operator T`)
+    // spans its nested type `T`, which has its own written-ref entry and
+    // votes independently; omitting the outer span keep avoids over-refusing
+    // `operator acme::T` as `contested`.
     // ------------------------------------------------------------------
     if input.found_in.is_local() {
-        let vote = keep_vote_site(ctx, &qual, input.name);
+        let is_conv = ctx.ast().decls.get(input.referent).kind() == DeclKind::CXXConversion;
+        let vote = if is_conv { None } else { keep_vote_site(ctx, &qual, input.name) };
         let macro_keeps = if qual.components.is_empty() {
             Vec::new()
         } else {
@@ -124,13 +127,33 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     // `found_in.is_local()` above; `Builtin` has namespace `tu`).
     // ------------------------------------------------------------------
     if matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin) {
-        let vote = keep_vote_site(ctx, &qual, input.name);
+        let is_conv = ctx.ast().decls.get(input.referent).kind() == DeclKind::CXXConversion;
+        let vote = if is_conv { None } else { keep_vote_site(ctx, &qual, input.name) };
         let macro_keeps = if qual.components.is_empty() {
             Vec::new()
         } else {
             macro_body_qualifier_keeps(ctx, &qual)
         };
         return Ok(Decision::Keep { vote, macro_keeps });
+    }
+
+    // ------------------------------------------------------------------
+    // SF2: ADL-only calls belong to M4-R2 (R6a). Fail closed with a named
+    // refusal (`unsupported_role`, `pin none`) instead of silent
+    // `NotApplicable` until M4-R2 lands.
+    // ------------------------------------------------------------------
+    if input.how == Lookup::Adl {
+        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
+        return Ok(Decision::Refuse(Refusal {
+            file,
+            lo,
+            hi,
+            reason: Reason::UnsupportedRole,
+            subjects: Vec::new(),
+            pins: Vec::new(),
+            tier,
+            macro_site,
+        }));
     }
 
     let ent = ctx.entity_info(input.referent)?;
@@ -262,12 +285,30 @@ fn eval_unqualified<L: BasisPartLoader>(
                 let vote = keep_vote_site(ctx, qual, input.name);
                 return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
             }
-            // For `Lookup::Both`, if ordinary lookup failed, ADL might still
-            // find `E` — owned by M4-R2 (R6a).
-            if input.how == Lookup::Both {
-                return Ok(Decision::NotApplicable);
-            }
         }
+    }
+
+    // SF2: A `Lookup::Both` that did not stay kept under R2(b)/R2(c)/using-shadow
+    // (or was captured) belongs to M4-R2 (R6a: qualifying suppresses ADL). Fail
+    // closed with a named refusal (`unsupported_role`) instead of silent
+    // `NotApplicable` until M4-R2 lands. When uncaptured and failing R2(b),
+    // pinning the moving side among `{E, ctx(p)}` restores R2(b) and cures it;
+    // when captured, emit `pin none` (`09` §11.3, SF4).
+    if input.how == Lookup::Both {
+        let whole_span = whole_name_span(ctx, qual, input.name);
+        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
+        let pins =
+            if first_captured { Vec::new() } else { ordinary_pin_set(ent, cinfo, false) };
+        return Ok(Decision::Refuse(Refusal {
+            file,
+            lo,
+            hi,
+            reason: Reason::UnsupportedRole,
+            subjects: pins.clone(),
+            pins,
+            tier,
+            macro_site,
+        }));
     }
 
     // R4: always from the root, named non-inline namespaces only (never relative).
@@ -290,12 +331,31 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     aliases: &mut dyn AliasSource,
     input: &DependentRefInput<'_>,
 ) -> Result<Decision, String> {
-    if is_other_package_role(input.role) || input.unresolved {
+    if is_other_package_role(input.role) {
         return Ok(Decision::NotApplicable);
     }
     let qual = ctx.ns_qualifier_chain(input.id);
     let whole_span = whole_name_span(ctx, &qual, input.name);
     let is_ro = ctx.is_read_only_loc(whole_span.lo);
+    if input.unresolved {
+        // SF3: `REF_UNRESOLVED`, and an entity of `None` that is not
+        // dependent, get a named refusal (`not_plain`, `pin none`), not a
+        // silent drop.
+        if is_ro {
+            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
+        }
+        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
+        return Ok(Decision::Refuse(Refusal {
+            file,
+            lo,
+            hi,
+            reason: Reason::NotPlain,
+            subjects: Vec::new(),
+            pins: Vec::new(),
+            tier,
+            macro_site,
+        }));
+    }
     let cinfo = ctx.ctx_info(input.enclosing)?;
 
     let Some(found_set) = input.found_at_def else {

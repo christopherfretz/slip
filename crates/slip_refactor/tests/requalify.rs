@@ -2423,6 +2423,325 @@ fn fr1_sf4_and_ne2_pins_must_cure() {
 }
 
 // ---------------------------------------------------------------------------
+// 2e. Fix Round 1: SF2 (`Lookup::Both` failing R2(b), `Lookup::Adl`), SF3
+//     (`REF_UNRESOLVED` and non-dependent entity `None`), m19 (dependent macro
+//     keep with found-set-only interest), and SF7 (p19 conversion-function name)
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr1_sf2_sf3_m19_and_sf7() {
+    // SF2-1: `Lookup::Adl` in an owned file gets a named refusal (`unsupported_role`,
+    // `pin none`), never silent `NotApplicable`!
+    let res_adl = run_inline_case(
+        "sf2-adl-named-refusal",
+        rule(),
+        "",
+        &[(
+            "a.cpp",
+            "namespace legacy {\n\
+             struct S { int v; };\n\
+             constexpr int adl_fn(S s) { return s.v; }\n\
+             }\n\
+             constexpr int call_adl() { return adl_fn(legacy::S{7}); }\n\
+             static_assert(call_adl() == 7);\n",
+        )],
+        &[],
+        "refused",
+        &["refuse(unsupported_role) a.cpp:5:35 pin none"],
+        None,
+    )
+    .unwrap();
+    assert!(res_adl.passed, "{}", res_adl.summary());
+
+    // SF2-2: `Lookup::Both` failing R2(b) (ordinary lookup split, ADL might still find)
+    // gets a named refusal (`unsupported_role`) pinning the moving side (which cures it!),
+    // never silent `NotApplicable`!
+    let res_both = run_inline_case(
+        "sf2-both-failing-r2b-refused",
+        rule(),
+        "stay legacy::hook(legacy::S)",
+        &[(
+            "a.cpp",
+            "namespace legacy {\n\
+             struct S { int v; };\n\
+             constexpr int hook(S s) { return s.v; }\n\
+             }\n\
+             namespace legacy {\n\
+             constexpr int caller() { return hook(S{9}); }\n\
+             }\n\
+             static_assert(legacy::caller() == 9);\n",
+        )],
+        &[],
+        "refused",
+        &["refuse(unsupported_role) a.cpp:6:33 pin legacy::caller()"],
+        None,
+    )
+    .unwrap();
+    assert!(res_both.passed, "{}", res_both.summary());
+
+    // SF2-2 cure round: staying `legacy::caller()` restores R2(b) -> Accepted!
+    let res_both_cured = run_inline_case(
+        "sf2-both-cured",
+        rule(),
+        "stay legacy::hook(legacy::S)\nstay legacy::caller()",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct S { int v; }; }\n\
+             namespace legacy { constexpr int hook(S s) { return s.v; } }\n\
+             namespace legacy { constexpr int caller() { return hook(S{9}); } }\n\
+             static_assert(legacy::caller() == 9);\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace acme { struct S { int v; }; }\n\
+             namespace legacy { constexpr int hook(acme::S s) { return s.v; } }\n\
+             namespace legacy { constexpr int caller() { return hook(acme::S{9}); } }\n\
+             static_assert(legacy::caller() == 9);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_both_cured.passed, "{}", res_both_cured.summary());
+    assert_clang_compiles_post(&res_both_cured, "c++20");
+
+    // SF3: `REF_UNRESOLVED`, and an entity of `None` without `REF_DEPENDENT`,
+    // MUST produce a `Refuse(Reason::NotPlain)` with `pin none` (never a silent drop!).
+    let files_sf3 = [(
+        "a.cpp",
+        b"namespace legacy { int ok() { return 1; } }\nint u() { return legacy::ok(); }\n".as_slice(),
+    )];
+    let tree = Tree::new(&common::work_root(), "sf3-unresolved", &files_sf3).unwrap();
+    let root_str = tree.root().to_string_lossy().into_owned();
+    let ownership = Ownership {
+        owned: vec![root_str.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let obs = tree.observer("a.cpp", "c++20", &[&format!("-I{root_str}")]);
+    let mut store = TestStore::default();
+    let (obs_c, own_c, r) = (obs.clone(), ownership.clone(), rule());
+    let (mut shard0, facts) = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            slip_kiln::parse_observer_with(&obs_c, Phase::Map, 0, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                extract_facts(unit, &r, &own_c, &sp)
+            })
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    shard0.facts = Some(publish_facts(&facts.unwrap().unwrap(), &mut store).unwrap());
+    let mem_files = TestFiles(BTreeMap::from([(
+        format!("{root_str}/a.cpp").into_bytes(),
+        files_sf3[0].1.to_vec(),
+    )]));
+    let folded = fold(
+        &TestShards(vec![(obs.id, shard0.to_bytes())]),
+        &store,
+        &mem_files,
+        &mut FoldOptions::new(rule()),
+    )
+    .unwrap();
+    let parts = TestStore(folded.parts_bytes.clone());
+    let basis_root = folded.basis.clone();
+    let (obs_c, own_c, r) = (obs.clone(), ownership.clone(), rule());
+    let sf3_dec = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            let (_, d) = slip_kiln::parse_observer_with(&obs_c, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &sp,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let mut basis = BasisLookup::new(&basis_root, &parts);
+                let mut cap = TestEmptyCapture;
+                let mut dirs = UntouchedDirectives;
+                let mut als = UntouchedAliases;
+                let mut engine = RequalifyEngine::new(
+                    unit, &r, &own_c, &mut keys, &mut basis, &sp, &mut cap, &mut dirs, &mut als,
+                )
+                .unwrap();
+                let (wid, entry) = unit
+                    .ast()
+                    .written_refs
+                    .iter()
+                    .next()
+                    .expect("unit has at least one written ref");
+                // Direct engine check for `unresolved: true` (covers both `REF_UNRESOLVED`
+                // and entity `None` without `REF_DEPENDENT` in `writer.rs`).
+                let inp = slip_refactor::requalify::DependentRefInput {
+                    id: wid,
+                    role: written::Role::Expr,
+                    name: entry.range,
+                    enclosing: None,
+                    unresolved: true,
+                    found_at_def: None,
+                };
+                engine.decide_dependent(&inp).unwrap()
+            })
+            .unwrap();
+            d.unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    match sf3_dec {
+        Decision::Refuse(refuse) => {
+            assert_eq!(refuse.reason, slip_model::edits::Reason::NotPlain);
+            assert!(refuse.pins.is_empty(), "unresolved refusal must have pin none: {refuse:?}");
+        }
+        other => panic!("SF3 violation: expected Refuse(NotPlain) for unresolved ref, got {other:?}"),
+    }
+
+    // Also test SF3 end-to-end through `plan_requalify` on a TU containing a
+    // real Kiln `REF_UNRESOLVED` entry (`unknown_ident` in a broken function).
+    let files_unres = [(
+        "a.cpp",
+        b"namespace legacy { int f() { return unknown_ident; } }\n".as_slice(),
+    )];
+    let tree_u = Tree::new(&common::work_root(), "sf3-plan-unresolved", &files_unres).unwrap();
+    let root_u = tree_u.root().to_string_lossy().into_owned();
+    let own_u = Ownership {
+        owned: vec![root_u.as_bytes().to_vec()],
+        readonly: Vec::new(),
+        rebuilt: Vec::new(),
+    };
+    let obs_u = tree_u.observer("a.cpp", "c++20", &[&format!("-I{root_u}")]);
+    let parts_u = TestStore(folded.parts_bytes.clone());
+    let basis_u = folded.basis.clone();
+    let r = rule();
+    let unres_refusals = std::thread::Builder::new()
+        .stack_size(slip_digest::STACK_SIZE)
+        .spawn(move || {
+            let mut opts = ParseOptions::default();
+            opts.pp_record = true;
+            opts.written = true;
+            let (_, cnt) = slip_kiln::parse_observer_with(&obs_u, Phase::Map, 1, opts, |unit| {
+                let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
+                let input = slip_digest::Input {
+                    ast: unit.ast(),
+                    sm: unit.sm(),
+                    subject_path: &sp,
+                    inclusions: unit.inclusions(),
+                };
+                let mut keys = Keys::new(&input);
+                let mut basis = BasisLookup::new(&basis_u, &parts_u);
+                let sites = Sites::new(unit, &own_u);
+                let fref = |f: FileId| sites.file_ref(f);
+                let mut cap = TestEmptyCapture;
+                let mut dirs = UntouchedDirectives;
+                let mut als = UntouchedAliases;
+                let mut builder = MigrateClaimBuilder::new();
+                plan_requalify(
+                    unit,
+                    &r,
+                    &own_u,
+                    &mut keys,
+                    &mut basis,
+                    &fref,
+                    &sp,
+                    &mut cap,
+                    &mut dirs,
+                    &mut als,
+                    &mut builder,
+                )
+                .unwrap();
+                let (edits, _, _) = builder.finish(content_digest(b"sf3"));
+                edits
+                    .claims
+                    .into_iter()
+                    .filter(|c| c.reason == slip_model::edits::Reason::NotPlain)
+                    .count()
+            })
+            .unwrap();
+            cnt.unwrap()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(
+        unres_refusals >= 1,
+        "SF3 violation: plan_requalify silently dropped REF_UNRESOLVED entry"
+    );
+
+    // m19 killer: a dependent name in a macro body whose interest comes ONLY
+    // from the found set (`user::dep_stay` is NOT under `legacy`, while its
+    // found set holds staying `legacy::helper`), contesting a moved non-template
+    // expansion of the same macro!
+    let res_m19 = run_inline_case(
+        "m19-dep-macro-found-set-interest",
+        rule(),
+        "stay legacy::helper(int)",
+        &[
+            ("m.h", "#pragma once\n#define CALL_H(x) helper(x)\n"),
+            (
+                "a.cpp",
+                "#include \"m.h\"\n\
+                 namespace legacy { constexpr int helper(int x) { return x + 1; } }\n\
+                 namespace user {\n\
+                 using namespace legacy;\n\
+                 template <class T> constexpr int dep_stay(T x) { return CALL_H(x); }\n\
+                 }\n\
+                 namespace legacy {\n\
+                 constexpr int mover() { return CALL_H(5); }\n\
+                 }\n\
+                 static_assert(user::dep_stay(1) == 2);\n\
+                 static_assert(legacy::mover() == 6);\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(contested) m.h:2:19 pin legacy::mover()"],
+        None,
+    )
+    .unwrap();
+    assert!(res_m19.passed, "{}", res_m19.summary());
+
+    // SF7 (p19): `H{}.operator Mine().v` in a stayer where `Mine` moves — must
+    // rewrite cleanly to `H{}.operator acme::Mine().v` instead of over-refusing
+    // as `contested`!
+    let res_p19 = run_inline_case(
+        "sf7-p19-conversion-name",
+        rule(),
+        "stay legacy::H\nstay legacy::g()",
+        &[(
+            "a.cpp",
+            "namespace legacy { struct Mine { int v = 3; }; }\n\
+             namespace legacy { struct H { constexpr operator Mine() const { return {}; } }; }\n\
+             namespace legacy { constexpr int g() { return H{}.operator Mine().v; } }\n\
+             static_assert(legacy::g() == 3);\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace acme { struct Mine { int v = 3; }; }\n\
+             namespace legacy { struct H { constexpr operator acme::Mine() const { return {}; } }; }\n\
+             namespace legacy { constexpr int g() { return H{}.operator acme::Mine().v; } }\n\
+             static_assert(legacy::g() == 3);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_p19.passed, "{}", res_p19.summary());
+    assert_clang_compiles_post(&res_p19, "c++20");
+}
+
+// ---------------------------------------------------------------------------
 // 3. Cost Guide Benchmark: 300,000 references in < 1 s (09 §17.4, WP-195.md)
 
 #[test]

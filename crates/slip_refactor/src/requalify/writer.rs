@@ -89,17 +89,19 @@ pub fn plan_requalify<L: BasisPartLoader>(
         emit_decision(decision, builder, files, &mut counters)?;
     }
 
-    // 2. Dependent written names (with definition-context found sets, Kiln §18.12).
+    // 2. Dependent written names (with definition-context found sets, Kiln §18.12)
+    //    and unresolved / entity-less entries (SF3: never silently drop).
     let table = &unit.ast().written_refs;
     let mut seen_dep = std::collections::HashSet::new();
     for (id, e) in table.iter() {
-        if e.entity.is_some() || is_other_package_role(e.role) {
+        let is_unresolved = e.flags & REF_UNRESOLVED != 0;
+        if (e.entity.is_some() && !is_unresolved) || is_other_package_role(e.role) {
             continue;
         }
         if e.flags & REF_BUILTIN != 0 {
             continue;
         }
-        let unresolved = (e.flags & REF_UNRESOLVED != 0) || (e.flags & REF_DEPENDENT == 0);
+        let unresolved = is_unresolved || (e.flags & REF_DEPENDENT == 0);
         if !seen_dep.insert((e.role, e.range.lo.to_raw(), e.range.hi.to_raw(), unresolved)) {
             continue;
         }
@@ -114,7 +116,9 @@ pub fn plan_requalify<L: BasisPartLoader>(
         let decision = engine.decide_dependent(&input)?;
         if !matches!(decision, Decision::NotApplicable) {
             counters.references_examined += 1;
-            counters.dependents_examined += 1;
+            if !unresolved {
+                counters.dependents_examined += 1;
+            }
         }
         emit_decision(decision, builder, files, &mut counters)?;
     }
