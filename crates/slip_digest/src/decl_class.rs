@@ -16,12 +16,10 @@ use slip_kiln::kiln::ast::decl::{
     EnumeratorData, FieldData, RecordData, TagKind, TypedefData,
 };
 use slip_kiln::kiln::ast::ids::TypeId;
-use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::templates::{
     PatternMemInit, PatternMemInitArgs, PatternMemInitId, PatternMemInits, SpecKind,
 };
 use slip_kiln::kiln::ast::{DeclId, QualType};
-use slip_kiln::kiln::source::symbol::Symbol;
 use slip_model::Digest;
 
 use crate::Cause;
@@ -403,7 +401,7 @@ fn ctor_inits_with(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, rec: Option<&Pat
         s.indeterminate(crate::units::invalid_cause(w.ast, d).unwrap_or(Cause::Error));
     }
     match rec {
-        Some(rec) => pattern_mem_inits(w, s, d, rec),
+        Some(rec) => pattern_mem_inits(w, s, rec),
         None => {
             s.count(0).indeterminate(PATTERN_MISSING);
         }
@@ -413,21 +411,20 @@ fn ctor_inits_with(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, rec: Option<&Pat
 /// `record PatternMemInits` (§9.5): `colon` is out, `failed` is
 /// unsupported, then `inits`, each `record PatternMemInit` in written
 /// order.
-fn pattern_mem_inits(w: &mut Walk<'_>, s: &mut Stream, ctor: DeclId, rec: &PatternMemInits) {
+fn pattern_mem_inits(w: &mut Walk<'_>, s: &mut Stream, rec: &PatternMemInits) {
     let PatternMemInits { colon: _, failed, inits } = rec;
     if *failed {
         s.indeterminate(PATTERN_FAILED);
     }
     s.count(inits.len());
     for init in inits {
-        pattern_mem_init(w, s, ctor, init);
+        pattern_mem_init(w, s, init);
     }
 }
 
 /// `record PatternMemInit` (§9.5): `id`, `pack_expansion`, `init`; `loc`
-/// and `end` are out. `ctor` is the constructor, whose class decides
-/// whether `Type.ident` is written ([`relookup_is_bound`]).
-fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, ctor: DeclId, init: &PatternMemInit) {
+/// and `end` are out, and so is `Type.ident` (below).
+fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, init: &PatternMemInit) {
     let PatternMemInit { id, loc: _, end: _, pack_expansion, init } = init;
     s.tag(pattern_mem_init_id::row(id));
     match *id {
@@ -440,17 +437,15 @@ fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, ctor: DeclId, init: &Patte
                     .indeterminate(Cause::Unaccounted("PatternMemInitId/Member.0"));
             }
         }
-        PatternMemInitId::Type { ty, ident } => {
+        PatternMemInitId::Type { ty, ident: _ } => {
+            // `ident` is out: the mem-initializer-id is a non-dependent
+            // name, bound at the definition ([temp.res.general]), and
+            // `ty` is what it found. That Kiln looks the identifier up
+            // again on each instantiation is a Kiln defect, not a
+            // meaning (spec/digest-kinds.md §9.5 `Type.ident`, WP-214
+            // fix round 2).
             crate::operands::written_type(w, ty);
             w.write_type(s, ty);
-            // Only an identifier that an instantiation can resolve to
-            // something else is a meaning; the others write as a bound
-            // id (spec/digest-kinds.md §9.5 `Type.ident`).
-            let relooked = ident.filter(|&n| !relookup_is_bound(w, ctor, n));
-            s.opt(relooked.is_some());
-            if let Some(n) = relooked {
-                w.write_sym(s, n);
-            }
         }
         PatternMemInitId::Ident(_) => {
             s.indeterminate(PATTERN_IDENT);
@@ -464,114 +459,6 @@ fn pattern_mem_init(w: &mut Walk<'_>, s: &mut Stream, ctor: DeclId, init: &Patte
         }
         PatternMemInitArgs::List(e) => crate::expr::child(w, s, *e),
     }
-}
-
-/// Whether each instantiation of the constructor `ctor` that looks up
-/// the mem-initializer-id `name` again (Kiln `Sema::mem_init_named`; the
-/// definition resolved it in `pattern_mem_init_id`) is bound to find
-/// what the definition found, so that `Type.ty` says it all
-/// (`spec/digest-kinds.md` §9.5 `Type.ident`, WP-214 fix round 1).
-///
-/// The instantiation's lookup takes, in order: a data member of the
-/// class (then the id is a `Member`, not a `Type`), the class-scope step
-/// (`mem_init_class_member_type`: class member lookup in the class and
-/// its bases, used when it finds one type declaration), then ordinary
-/// lookup from the scope Kiln instantiates in (`classify_name`). The
-/// class-scope step finds at an instantiation what it found at the
-/// definition when no class in the hierarchy is dependent: the members
-/// of a dependent base, unknown at the definition, can hide the name or
-/// make it ambiguous (`differ/_/wp214-fr1-relookup-virtual-dominance`).
-/// The last step can find another declaration: one of a dependent base
-/// of an enclosing class (`differ/_/wp214-fr1-relookup-enclosing-dependent-base`),
-/// or one declared after the definition
-/// (`differ/_/wp214-fr1-relookup-later-namespace-typedef`). Clang binds
-/// all of these at the definition; Kiln does not (a Kiln defect).
-///
-/// So the lookup is bound when the class-scope step, done here as Kiln
-/// does it, searches no dependent class and finds only typedefs, aliases
-/// and classes that designate one class: the class's own members
-/// (whatever its bases), else its injected-class-name, else what its
-/// bases find (the first class on each path that declares the name).
-/// Anything else (a dependent base searched, a hidden using-declaration,
-/// two classes, none, a non-type) is not bound, on the safe side.
-fn relookup_is_bound(w: &Walk<'_>, ctor: DeclId, name: Symbol) -> bool {
-    let ast = w.ast;
-    let Some(class) = ast.decls.get(ctor).ctx() else { return false };
-    let Some(def) = ast.definition(class) else { return false };
-    let mut found = Vec::new();
-    if !class_scope_hits(w, def, DeclName::ident(name), 0, &mut found) {
-        return false;
-    }
-    // Kiln merges the paths by the type each declaration designates
-    // (`Sema::class_hit`, [class.member.lookup]/3), and
-    // `mem_init_class_member_type` takes a typedef, an alias or a class.
-    // A typedef of a dependent type (`using A = B<T>;`) designates its
-    // canonical type; one of a class, and a class, the class.
-    let designated = |d: DeclId| -> Option<Result<DeclId, QualType>> {
-        match ast.decls.get(d).kind() {
-            DeclKind::Typedef | DeclKind::TypeAlias => {
-                let t = ast.types.canonical(ast.decls.get(d).ty()?);
-                Some(ast.types.as_record(t).map(|r| ast.first(r)).ok_or(t))
-            }
-            DeclKind::CXXRecord => Some(Ok(ast.first(d))),
-            _ => None,
-        }
-    };
-    let mut class = None;
-    for &d in &found {
-        let Some(c) = designated(d) else { return false };
-        if class.replace(c).is_some_and(|prev| prev != c) {
-            return false;
-        }
-    }
-    class.is_some()
-}
-
-/// Kiln's class member lookup of `name` in `def` (`Sema::class_leaves`),
-/// pushing what each path finds: the class's own members, else its
-/// injected-class-name, else what each direct base finds. `false` when a
-/// base it searches is dependent (or incomplete, or the hierarchy is too
-/// deep), where an instantiation can find something else.
-fn class_scope_hits(
-    w: &Walk<'_>,
-    def: DeclId,
-    name: DeclName,
-    depth: u32,
-    found: &mut Vec<DeclId>,
-) -> bool {
-    let ast = w.ast;
-    if depth > 64 {
-        return false;
-    }
-    let own: Vec<DeclId> = ast.lookup_local(def, name).iter_ordinary().collect();
-    if !own.is_empty() {
-        for d in own {
-            if ast.decls.hidden_shadow(d).is_some() {
-                return false;
-            }
-            found.push(ast.strip_shadow(d));
-        }
-        return true;
-    }
-    if ast.decls.get(def).name() == name {
-        // The injected-class-name ([class.pre]/2).
-        found.push(def);
-        return true;
-    }
-    for spec in ast.decls.bases(def, &ast.lists) {
-        let b = match ast.types.as_record(spec.ty) {
-            Some(b) if !spec.pack_expansion && !ast.types.is_dependent(spec.ty) => b,
-            _ => return false,
-        };
-        if ast.decls.get(b).has(DeclFlags::DEPENDENT_CTX) {
-            return false;
-        }
-        let Some(bdef) = ast.definition(b) else { return false };
-        if !class_scope_hits(w, bdef, name, depth + 1, found) {
-            return false;
-        }
-    }
-    true
 }
 
 /// `record CtorInit` (§5.5): one constructor initialiser, for

@@ -1,3 +1,0 @@
-# The instantiation S<T1>::S() initialises P on both sides: the identifier X is bound to the typedef at the definition, as clang does (a run of the pair prints T1() P(int) on both sides).
-exact derived
-changed S::S<T>()

@@ -1,3 +1,0 @@
-# Kiln looks N::XX up again from the instantiation and may find a later declaration (wp214-fr1-relookup-later-namespace-typedef), so `Type.ident` is written; here nothing later is declared and both instantiations are the same: changed on the safe side.
-exact derived
-changed N::M::M<T>()

@@ -1,3 +1,0 @@
-# Kiln resolves P in S<T1> as clang does (its class-scope step is ambiguous or finds no type, and ordinary lookup finds ::P), so the instantiations are equal; S has the dependent base T, so `Type.ident` is written and the pattern differs.
-exact derived
-changed S::S<T>()

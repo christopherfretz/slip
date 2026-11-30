@@ -1,4 +1,3 @@
-# Kiln looks XX up again from the instantiation and finds N::XX, declared after the definition: its instantiation initialises Y on side A, X on side B. Clang 19 binds XX at the definition (X=1 Y=0 on both sides): a Kiln defect, which `Type.ident` keeps visible in the pattern, though M has no dependent base.
+# Clang 19 gives the same result on both sides (X=1 Y=0): XX is bound at the definition, so the patterns are equal (`Type.ident` is out). Kiln's instantiation initialises Y on side A, X on side B (Kiln defect 1, reported: Kiln looks a non-dependent mem-initializer-id up again on each instantiation); that is all that differs. When Kiln binds the name at the definition, this pair moves to equal/.
 exact derived
-changed N::M::M<T>()
 derived-changed N::M<int>::M()::<definition>

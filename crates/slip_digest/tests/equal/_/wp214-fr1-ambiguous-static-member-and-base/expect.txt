@@ -1,0 +1,1 @@
+# Clang 19 rejects side A ("member 'X' found in multiple base classes of different types") and accepts side B, so this is no finding. Kiln accepts A (Kiln defect 2, reported); the digest writes both patterns and both instantiations equal.
