@@ -1994,7 +1994,10 @@ no `RelaxedUnit` is emitted.
         namespace counts as one), or
       - it is not owned, yet has a declaration whose expansion location is
         in a file that is not read-only by its own path, or
-      - its redeclaration chain is longer than the redeclaration limit.
+      - its redeclaration chain is longer than the redeclaration limit
+        (production: `REDECL_LIMIT`; a test lowers it with
+        `Relax::with_c_linkage_redecl_limit`,
+        `gpat::fr6_c_linkage_split_redecl_limit_refuses`, WP-189 FR6).
 
       Such an entity is one entity whatever namespace declares it, and a
       member of every namespace one of its declarations is in. Its key
@@ -2027,7 +2030,9 @@ no `RelaxedUnit` is emitted.
     - Condition 2 (`spec/verify.md` §4 step 2r) passes `5` when gained (in
       the post-image only); `2`, lost or gained, only under the main-file
       exemption (WP-189 FR3, FR4); `1` only with `hider` in the lacking
-      image and `clear` in the image that has it (WP-189 FR5); `3` only when lost, under the main-file exemption; never `0` or
+      image, `clear` in the image that has it (WP-189 FR5), and none of the
+      lacking image's `hider_refs` in the set of the image that has it
+      (WP-189 FR6); `3` only when lost, under the main-file exemption; never `0` or
       `4`.
   - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
     the observer's main file's own buffer range (`SourceManager::include_loc`
@@ -2066,6 +2071,39 @@ no `RelaxedUnit` is emitted.
     the members is not `clear`, so the members are refused in a header and
     in the main file. Clang shows `g(1)` outside the run binding 4 before
     and 1 after, and 1 and 4 for the loss (`gpat::fr5_scoped_1_passes_only_by_the_hider_alone`).
+  - `hider_refs` (WP-189 FR6, re-check e WE1), with `hider`: the reference
+    bytes of every member of the hiding namespace (its redeclarations and
+    inline namespaces included) named as the site is, other than a
+    using-shadow or a declaration that is only an undeclared friend, in
+    either order with the site, ascending; empty without `hider`. A hider
+    whose members cannot all be written as references, or that has none,
+    is no hider (fail closed). Like `clear`, it is kept in memory and in no
+    shard section. **The hider-alone rule:** a differing `1` element passes
+    only when none of the lacking image's `hider_refs` is in the set of the
+    image that has it. `clear` reads only the lexical chain; the image that
+    has the element may still reach the hider by another path, and then the
+    hider did not alone make the difference. Clang (`g(1)` outside the run,
+    before and after):
+    - a read-only `legacy::f(double)` with a global `using namespace
+      legacy;` or `using legacy::f;`: the post-image is `clear`, gains
+      `::f(int)` and `::f(long)`, and keeps the hider in its set. 4, 1.
+      The same through a transitive directive, an inline namespace (nested
+      or not), a namespace alias, the owned header's own directive kept or
+      added by the edit, or a C-linkage hider declared also in the global
+      namespace or in one a global directive nominates;
+    - a read-only `acme::f(double)` with a global `using namespace acme;`
+      (the pre-image reaches the hider): 1, 4.
+
+    Each is refused in a header and in the main file. Without a global
+    path the hider is a differing element itself and passes only by its
+    own class: a lost read-only source hider (`3`) only under the
+    main-file exemption, a gained existing destination hider (`5`)
+    anywhere (§8's limit). ADL does not count here, since the
+    definition-context set holds no ADL result: a hider the post-image
+    reaches only by ADL at the run's instantiation is lost (`3`). Tests:
+    `gpat::fr6_hider_reached_off_chain_never_passes`,
+    `verify_job::wp189_fr6_global_using_keeps_the_hider_e2e`,
+    `relaxed::step_2r_fr6_hider_in_the_having_set_refuses`.
 - **Strict-walk invariance.** Set-site joins during the walk are strictly
   read-only; `sel`, `scoped`, `hider`, `stream'`, `list'`, `frame`, and
   `relaxed` are finalized only after all strict outputs (`digests`, `counters`,

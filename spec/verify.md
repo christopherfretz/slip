@@ -1553,8 +1553,14 @@ and every differing element carrying a mapped key outside `created` and having
 gained existing destination member: a gain the edit did not create, §8's
 limit), or (`scoped == 1` with `hider` true on the lacking image's
 lexical chain, failing closed on any `using namespace` directive on that chain,
-and `clear` true on the chain of the image that has it: the hider alone made
-the difference, `digest.md` §8.1, WP-189 FR5 WA-fr5-u);
+`clear` true on the chain of the image that has it, and none of the hider's
+declarations (`hider_refs`: the hiding namespace's members with the site's
+name) in the set of the image that has it: the hider alone made the
+difference, and the hider's own declarations, which then differ, are judged
+by their own `scoped`; `digest.md` §8.1, WP-189 FR5 WA-fr5-u, FR6 WE1: a
+using-directive or using-declaration in the global namespace, which the
+chain walk does not read, lets the image that has the element reach the
+hider too);
 `scoped == 2` (a **mover**, `digest.md` §8.1) as an element the pre-image has
 and the post-image lacks (a **lost mover**: the mover is in the post-image but
 its set no longer holds it, WP-189 FR3) or as one the post-image has and the
@@ -3356,7 +3362,19 @@ empty message.
   destination namespace becomes a better match (a gained element the edit
   did not create, `scoped = 5`: e.g. an existing destination overload
   beating the old callee, `notes/m4-trusted-base-gaps.md` §3.4 "Limit of
-  condition 2") would bind identically. A **gained mover** is not inside this
+  condition 2") would bind identically. The hiding form of that limit
+  (an existing destination member that hides an enclosing namespace's
+  members after the move, `scoped = 1` lost) is inside it only when the
+  hider itself is gained, `scoped = 5`: a differing `scoped = 1` element
+  passes only when none of the hider's declarations is in the set of the
+  image that has the element (WP-189 FR6). So an existing destination
+  hider that the pre-image already reaches, through a global
+  `using namespace acme;` say, is refused (`changed`): nothing is gained,
+  and an instantiation outside the run would bind to the hider after the
+  move and to the global before (re-check e N-E1, `dest-hider-global-dir`:
+  `g(1)` 1 before, 4 after). Likewise a source hider the post-image still
+  reaches through a global using-directive or using-declaration (WE1:
+  `g(1)` 4 before, 1 after) is refused, in the main file too. A **gained mover** is not inside this
   limit (WP-189 FR4): a mover the post-image's set holds and the pre-image's
   lacks, at a site whose context moved (the edit declares the mover before
   the template instead of after, or adds it), is `scoped = 2` in the
