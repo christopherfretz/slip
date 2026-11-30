@@ -2034,6 +2034,36 @@ int use() {
     );
 }
 
+/// N-c1 (re-check c of fix round 2): an operator Kiln records for a specialisation but the
+/// walk has no expression for fails closed (`assoc_unknown`), and does not assert. Found in
+/// fix round 3 on LLVM `lib/Support` (3 TUs panicked under a debug assertion): libstdc++'s
+/// `std::__optional_eq_t<llvm::MemoryBufferRef, …>`, an alias template whose
+/// `decltype(declval<const T&>() == declval<const U&>())` Kiln instantiates with a row,
+/// while `operator_exprs` walks no alias template's specialisation. The same operator in a
+/// function template's instantiation keeps its known set.
+#[test]
+fn survey_kind_17_operator_in_alias_template_decltype_fails_closed() {
+    let src = r"namespace legacy { struct M { int v; }; bool operator==(const M&, const M&) { return true; } }
+template<class T> T&& dv();
+template<class T, class U> using eq_t = decltype(dv<const T&>() == dv<const U&>());
+template<class T> eq_t<T, T> cmp(const T& a, const T& b) { return a == b; }
+int use() { legacy::M m{1}; return cmp(m, m) ? 1 : 0; }
+";
+    let fx = SurveyFixture::build(
+        "wp192-fr3-alias-decltype",
+        &[("ad.cpp", src)],
+        &[("ad.cpp", &[])],
+        false,
+    );
+    let uses = fx.adl_uses(0, "ad.cpp").uses;
+    let eq: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator==").collect();
+    assert!(eq.iter().any(|u| u.assoc_unknown), "the alias template's row is unknown: {uses:#?}");
+    assert!(
+        eq.iter().any(|u| !u.assoc_unknown && !u.assoc_entities.is_empty()),
+        "cmp<M>'s row keeps its known set: {uses:#?}"
+    );
+}
+
 /// Kind 25 (`uncovered`) row-level tests and variant probes (WA5 + SF3 + kills O4):
 /// - Single-level drop `RO_ASSERT(legacy::dbgs())` (kills O4!);
 /// - 2-level nested drop `LLVM_DEBUG` under `NDEBUG` (read-only `dep/Debug.h` AND owned `src/OwnDebug.h`, WA5);

@@ -706,13 +706,20 @@ fn collect_adl_specs(
                     (false, ents, nss)
                 }
                 SpecOperatorSet::Unknown(why) => {
-                    // `operator_exprs` failing an expression closed (a pack expansion's
-                    // second expression) is expected; the other two are not.
+                    // Expected: `operator_exprs` failing an expression closed (a pack
+                    // expansion's second expression), and Kiln's row for an operator the
+                    // walk has no expression for (N-c1: an operator in a `decltype` of an
+                    // alias template's specialisation, libstdc++'s `__optional_eq_t`).
+                    // Not expected: Known sets that all differ from Kiln's.
                     debug_assert!(
-                        why == SpecOperatorUnknown::WalkUnknown,
-                        "WB1/N-c1: operator row of specialisation {:?} at {:?}: {why:?}",
+                        why != SpecOperatorUnknown::Disagree,
+                        "WB1: operator row of specialisation {:?} ({}) at {}:{:?}, callee {}: \
+                         no matched expression has Kiln's set",
                         inst.spec,
-                        e.range.lo
+                        slip_digest::display_name(ast, inst.spec),
+                        String::from_utf8_lossy(&file),
+                        super::survey_names::loc_line_col(sm, e.range.lo),
+                        slip_digest::display_name(ast, raw_callee)
                     );
                     (true, Vec::new(), Vec::new())
                 }
@@ -759,9 +766,11 @@ enum SpecOperatorUnknown {
     /// debug build).
     Disagree,
     /// Kiln has an operator row and the walk no expression for it (N-c1, WP-192 fix
-    /// round 3; asserts in a debug build). Kiln's set is not taken in place of the
-    /// walk's: an operator's set is the walked operands' (R6b), and a row the walk
-    /// cannot see is not one it has checked.
+    /// round 3). Kiln's set is not taken in place of the walk's: an operator's set is
+    /// the walked operands' (R6b), and a row the walk cannot see is not one it has
+    /// checked. Real code reaches it: an operator in a `decltype` of an alias template's
+    /// specialisation (libstdc++'s `std::__optional_eq_t<llvm::MemoryBufferRef, …>`), which
+    /// `operator_exprs` does not walk; so it does not assert.
     NoExpression,
 }
 
@@ -1404,11 +1413,11 @@ mod tests {
     }
 
     /// N-c1 (WP-192 fix round 3): a Kiln operator row of a specialisation for which the walk
-    /// has no expression fails closed (`assoc_unknown`; a debug build asserts in the
-    /// caller). It never takes Kiln's set in place of the walk's. No translation unit
-    /// reached that branch in re-check c (range-for, `co_await` and user-defined literals
-    /// have no such row), so the decision is tested here on synthetic sets: `DeclId`s
-    /// built with `DeclId::try_new`, no AST.
+    /// has no expression fails closed (`assoc_unknown`). It never takes Kiln's set in place
+    /// of the walk's. The decision is tested here on synthetic sets (`DeclId`s built with
+    /// `DeclId::try_new`, no AST); the translation unit that reaches it (an operator in an
+    /// alias template's `decltype`) is
+    /// `relocate_survey::survey_kind_17_operator_in_alias_template_decltype_fails_closed`.
     #[test]
     fn spec_operator_row_with_no_walked_expression_is_assoc_unknown() {
         let kiln = set(&[1], &[2]);
