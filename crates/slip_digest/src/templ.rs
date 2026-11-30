@@ -315,7 +315,15 @@ pub(crate) fn templ_link(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, l: TemplLi
     match kind {
         TemplLinkKind::Pattern => {}
         TemplLinkKind::Specialization => match templates.spec(index).copied() {
-            Some(info) => spec_info(w, s, &info),
+            Some(info) => {
+                spec_info(w, s, &info);
+                // The arguments as written (MF1, WP-106 fix round 3): the
+                // canonical list Kiln matched may have lost sugar that
+                // changes the specialisation (K1).
+                if let Some(l) = w.ast.templates.args_as_written(d) {
+                    s.absorb(w.lost_sugar_args(l));
+                }
+            }
             None => {
                 s.uv(0).indeterminate(Cause::Unaccounted("TemplLink/Specialization.0-index"));
             }
@@ -447,6 +455,9 @@ fn partial_spec_info(w: &mut Walk<'_>, s: &mut Stream, x: &PartialSpecInfo) {
     // WP-3016/3142 keeps it for a partial specialisation of a class and of
     // a variable template.
     let written = w.ast.templates.args_as_written(x.partial).map(|l| (l, x.canonical));
+    if let Some((l, _)) = written {
+        s.absorb(w.lost_sugar_args(l));
+    }
     crate::own_spelling::left_out_of_args(w, s, x.args, written, marked);
 }
 
@@ -606,6 +617,7 @@ pub(crate) fn param_object(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// form), `trailing_requires`, `ttp_owner`, `member_like_friend`,
 /// `instantiated_from`.
 pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    unkept_args(w, s);
     let ast = w.ast;
     let templates = &ast.templates;
     // defaults: enum ArgView?
@@ -621,6 +633,7 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
             }
             (_, ArgView::Expr { expr, profile: _ }) => {
                 s.tag(arg_view::PROFILE);
+                s.absorb(w.lost_sugar_arg(a));
                 crate::expr_dep::profile_expr(w, s, expr);
             }
             (
@@ -634,7 +647,9 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                 | ArgView::Pack(_)),
             ) => {
                 // The canonical form's bytes; the left-out facts of the
-                // default as written (digest-kinds §4.4 "Spellings").
+                // default as written (digest-kinds §4.4 "Spellings"), plus any
+                // lost sugar Kiln's `canonical_arg` dropped (WP-106).
+                s.absorb(w.lost_sugar_arg(a));
                 let unit = w.unit_level();
                 let left_out = w.left_out;
                 w.spelling_off += 1;
@@ -670,6 +685,42 @@ pub(crate) fn decl_maps(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         .instantiated_from_map(d)
         .filter(|&p| !crate::units::instantiated_friend_link(w, d, p));
     write_pattern_ref_opt(w, s, from);
+}
+
+/// The cause of a declaration whose arguments as written Kiln may not
+/// keep, where they hold a qualifier its `typeof_unqual` does not strip
+/// (WP-106 fix round 3, MF2; `spec/landed/digest/WP-106.md` "Fix round
+/// 3").
+pub(crate) const UNKEPT_ARGS: Cause = Cause::Unaccounted("SpecInfo/args-unkept");
+
+/// Fails closed where the lost-sugar scan cannot see what was written
+/// (MF2): Kiln K1 reads `__typeof_unqual__(_Atomic int)` as `_Atomic int`
+/// (clang: `int`), and keeps no written form of
+/// - a later declaration's arguments of a class explicit specialisation
+///   or instantiation (`args_as_written` holds the first's, and the
+///   declarations share one `DeclId`, K4);
+/// - the qualifier of a declarator that names a member of a
+///   specialisation (`template <> int X<...>::s = 5;`, an out-of-line
+///   definition, K5);
+/// - the written arguments of a friend naming a specialisation or a
+///   member of one (`own_spelling::FRIEND_NAME`);
+/// - the written parameter types of a function template's explicit
+///   instantiation whose arguments are deduced;
+/// - the arguments, as written at their use, of an implicit
+///   instantiation, whose members are units of their own;
+/// - a constant Kiln folds: a `_BitInt` width, a `vector_size` or
+///   `ext_vector_type` size, an `address_space` number (K8).
+///
+/// So, whenever the type arena holds a `__typeof_unqual__` the scan does
+/// not prove harmless and an `_Atomic` or address space
+/// ([`Walk::holds_unqual_typeof`]), every declaration is `UNKEPT_ARGS`,
+/// wherever it is and whatever its arguments; `walk::refuse_k1_tu` gives
+/// every other unit of the TU [`crate::walk::K1_TU`] (WP-106 fix round 4,
+/// MF, the interim until the pin has Kiln WP-3735).
+fn unkept_args(w: &Walk<'_>, s: &mut Stream) {
+    if w.holds_unqual_typeof() {
+        s.absorb(Some(UNKEPT_ARGS));
+    }
 }
 
 #[cfg(test)]

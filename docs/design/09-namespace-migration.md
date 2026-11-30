@@ -420,7 +420,8 @@ any directive does. What the included file declares there:
 - a **read-only** file (`namespace legacy {` / `#include <dep/list.def>`
   / `}`): its declarations are dependency entities (S1) and stay. The
   `#include` line is wrapped as a unit, at tier 0 in the owned file,
-  exactly like a run of one stayer.
+  exactly like a run of one stayer. Its trailing half is bound at the
+  next line's start (§5.4).
 - an **owned or rebuilt** file whose declarations there all move in
   every observer: nothing; they move with the block around the
   directive.
@@ -455,6 +456,12 @@ insert := at:    Place       lo = hi, a file offset at tier 0
   *replaces* is `contested`.
 - An insertion whose offset has a preprocessing directive between it
   and the token it binds to is refused in map (`directive`).
+- A trailing half after a directive (the `#include` line wrapped as a
+  unit, §5.3) is an `after` insertion bound to the directive's last
+  token (the `>` or the closing `"`), with its offset at the **next
+  line's start**, just after the line ending (`\n` or `\r\n`). At the
+  line's end the run would be written inside the directive, and apply
+  refuses the set (`spec/edits.md` §4.2, §7.1 *Context*).
 - Ranks used by M4: 0 for a wrap's closing half at an offset, 1 for a
   reopening half, 2 for a paired directive. A trailing half of one run
   and the leading half of the next never share an offset (they would be

@@ -1,0 +1,2 @@
+changed template <class..., class...> void f(void (*)(type-parameter-0-0...), void (*)(type-parameter-0-1...))
+changed f<int, long, int, long>(void (*)(int, long), void (*)(int, long))

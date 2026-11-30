@@ -413,6 +413,7 @@ fn wp172_item7_given_normal_form() {
             given_local: &[ExistingLocal { key: k_loc, file: b"/src/a.cpp".to_vec() }],
             members: &[],
             unlisted: &[],
+            unlisted_parents: &[],
             members_only: true,
         },
     );
@@ -677,7 +678,8 @@ fn wp172_item7_deep_chain_climbing_and_sorted_outputs() {
             | ReviewLine::Entity { key, name, .. }
             | ReviewLine::Local { key, name, .. }
             | ReviewLine::Unlisted { key, name }
-            | ReviewLine::Given { key, name, .. } => (name.as_str(), *key),
+            | ReviewLine::Given { key, name, .. }
+            | ReviewLine::Members { key, name, .. } => (name.as_str(), *key),
         })
         .collect();
     assert!(
@@ -1170,4 +1172,450 @@ fn wp172_followup_silent_amendments_refused_in_decide() {
         &Amend { given: &[inner.id()], unlisted: &[newlib.id()], ..Amend::default() },
     );
     assert_eq!(ok.existing, vec![inner.id()]);
+}
+
+/// The `members` review lines of `res`, as `(name, entries)`.
+fn members_lines(res: &Enumerated) -> Vec<(String, u64)> {
+    res.review
+        .iter()
+        .filter_map(|r| match r {
+            ReviewLine::Members { name, entries, .. } => Some((name.clone(), *entries)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (S2): an explicit `members` line on a
+/// produced space overrides `produced` for that space alone, and is reported
+/// (`ReviewLine::Members`, with the entries it gave); the parents of
+/// `unlisted` entities never override; no `members` on or beneath a produced
+/// space is silently ignored.
+#[allow(clippy::too_many_lines, reason = "sweeps the override's variants")]
+#[test]
+fn wp172_round2_members_overrides_produced() {
+    // P1: `relocate legacy => :: acme`, `relocate acme => :: modern`;
+    // pre `legacy::g`, `acme::{y,z}`, `acme::sub::w`.
+    let legacy = ns(Parent::Root, "legacy");
+    let acme = ns(Parent::Root, "acme");
+    let acme_sub = ns(Parent::Unit(acme.id()), "sub");
+    let acme_inl = ns(Parent::Unit(acme.id()), "v1");
+    let acme_anon = anon_ns(Parent::Unit(acme.id()));
+    let k_g = fn_key(&legacy, "g", 1).id();
+    let k_y = fn_key(&acme, "y", 2).id();
+    let k_z = fn_key(&acme, "z", 3).id();
+    let k_w = fn_key(&acme_sub, "w", 4).id();
+    let k_v = fn_key(&acme_inl, "v", 5).id();
+    let k_s = fn_key(&acme_anon, "s", 6).id();
+    let list = make_list(
+        "/src/p1.cpp",
+        vec![
+            Space {
+                space: legacy.clone(),
+                opened: true,
+                wide: vec![entry(k_g, 1, 1, "legacy::g()")],
+                local: vec![],
+            },
+            Space {
+                space: acme.clone(),
+                opened: true,
+                wide: vec![entry(k_y, 2, 1, "acme::y()"), entry(k_z, 3, 1, "acme::z()")],
+                local: vec![],
+            },
+            Space {
+                space: acme_sub.clone(),
+                opened: true,
+                wide: vec![entry(k_w, 4, 1, "acme::sub::w()")],
+                local: vec![],
+            },
+            Space {
+                space: acme_inl.clone(),
+                opened: true,
+                wide: vec![entry(k_v, 5, 1, "acme::v1::v()")],
+                local: vec![],
+            },
+            Space {
+                space: acme_anon.clone(),
+                opened: true,
+                wide: vec![],
+                local: vec![entry(k_s, 6, 1, "acme::(anonymous)::s()")],
+            },
+        ],
+    );
+    let rules = RuleTable::new(vec![
+        relocate_ns(Parent::Root, "legacy", Parent::Root, "acme"),
+        relocate_ns(Parent::Root, "acme", Parent::Root, "modern"),
+    ])
+    .unwrap();
+    let sorted = |mut v: Vec<Digest>| {
+        v.sort();
+        v
+    };
+
+    // Default: `acme` and all beneath it is produced; nothing listed, no line.
+    let res = run_enum(std::slice::from_ref(&list), &rules, &Amend::default());
+    assert!(res.existing.is_empty() && res.existing_local.is_empty(), "{res:?}");
+    assert!(members_lines(&res).is_empty());
+
+    // P1 + `members acme`: acme's own members are listed (not those of the
+    // spaces beneath it, which stay produced), and the override is said.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme.id()], ..Amend::default() },
+    );
+    assert_eq!(res.existing, sorted(vec![k_y, k_z]));
+    assert!(res.existing_local.is_empty());
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 2)]);
+
+    // P1 + `members acme` + `unlisted acme::z()`: only the staying y.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend {
+            members: &[acme.id()],
+            unlisted: &[k_z],
+            unlisted_parents: &[acme.id()],
+            ..Amend::default()
+        },
+    );
+    assert_eq!(res.existing, vec![k_y]);
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 1)]);
+    assert!(
+        res.review.iter().any(|r| matches!(r, ReviewLine::Unlisted { key, .. } if *key == k_z))
+    );
+
+    // `unlisted acme::z()` alone: its parent never overrides `produced`.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { unlisted: &[k_z], unlisted_parents: &[acme.id()], ..Amend::default() },
+    );
+    assert!(res.existing.is_empty(), "{res:?}");
+    assert!(members_lines(&res).is_empty());
+
+    // Beneath a produced space: `members acme::sub` lists `acme::sub::w()`
+    // only; `acme` itself stays produced.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme_sub.id()], ..Amend::default() },
+    );
+    assert_eq!(res.existing, vec![k_w]);
+    assert_eq!(members_lines(&res), [("acme::sub".to_owned(), 1)]);
+
+    // Both, in either order of the `members` list: one answer.
+    let both_ab = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme.id(), acme_sub.id()], ..Amend::default() },
+    );
+    let both_ba = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme_sub.id(), acme.id()], ..Amend::default() },
+    );
+    assert_eq!(both_ab, both_ba);
+    assert_eq!(both_ab.existing, sorted(vec![k_y, k_z, k_w]));
+    assert_eq!(members_lines(&both_ab), [("acme".to_owned(), 2), ("acme::sub".to_owned(), 1)]);
+
+    // An inline namespace and an unnamed namespace under a produced space.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme_inl.id(), acme_anon.id()], ..Amend::default() },
+    );
+    assert_eq!(res.existing, vec![k_v]);
+    assert_eq!(res.existing_local, vec![ExistingLocal { key: k_s, file: b"/src/p1.cpp".to_vec() }]);
+    assert_eq!(
+        members_lines(&res),
+        [("acme::(anonymous)".to_owned(), 1), ("acme::v1".to_owned(), 1)]
+    );
+
+    // `members` with `--members-only`: the same.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme.id()], members_only: true, ..Amend::default() },
+    );
+    assert_eq!(res.existing, sorted(vec![k_y, k_z]));
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 2)]);
+
+    // A produced space no rule moves (`legacy`, the chain's first source):
+    // nothing to list, and the line still says so (0 entries).
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[legacy.id()], ..Amend::default() },
+    );
+    assert!(res.existing.is_empty(), "{res:?}");
+    assert_eq!(members_lines(&res), [("legacy".to_owned(), 0)]);
+
+    // Under an `unlisted` produced ancestor: nothing listed, line with 0.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[acme_sub.id()], unlisted: &[acme.id()], ..Amend::default() },
+    );
+    assert!(res.existing.is_empty(), "{res:?}");
+    assert_eq!(members_lines(&res), [("acme::sub".to_owned(), 0)]);
+
+    // A produced entity key under the overridden space is still not listed
+    // (limit 1): `relocate acme::z() => :: zz` produces `acme::z()`.
+    let z_key = fn_key(&acme, "z", 3);
+    let r_z = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Function,
+        name: ident("zz"),
+        disc: z_key.disc,
+        to_parent: z_key.parent,
+        to_name: z_key.name.clone(),
+    };
+    let rules_z = RuleTable::new(vec![
+        relocate_ns(Parent::Root, "legacy", Parent::Root, "acme"),
+        relocate_ns(Parent::Root, "acme", Parent::Root, "modern"),
+        r_z,
+    ])
+    .unwrap();
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules_z,
+        &Amend { members: &[acme.id()], ..Amend::default() },
+    );
+    assert_eq!(res.existing, vec![k_y]);
+    assert_eq!(members_lines(&res), [("acme".to_owned(), 1)]);
+
+    // `members` on a space outside any produced scope: no override line.
+    let modern = ns(Parent::Root, "modern");
+    let k_m = fn_key(&modern, "m", 7).id();
+    let list_m = make_list(
+        "/src/m.cpp",
+        vec![Space {
+            space: modern.clone(),
+            opened: true,
+            wide: vec![entry(k_m, 1, 1, "modern::m()")],
+            local: vec![],
+        }],
+    );
+    let res = run_enum(&[list_m], &rules, &Amend { members: &[modern.id()], ..Amend::default() });
+    assert_eq!(res.existing, vec![k_m]);
+    assert!(members_lines(&res).is_empty());
+
+    // Multi-part parallel `Selected::merge` with duplicate wide key and
+    // per-file local keys: counts deduplicate wide keys and distinguish files.
+    let k_loc = fn_key(&acme, "loc", 8).id();
+    let l_a = make_list(
+        "/src/a.cpp",
+        vec![Space {
+            space: acme.clone(),
+            opened: true,
+            wide: vec![entry(k_y, 1, 1, "acme::y()")],
+            local: vec![entry(k_loc, 2, 1, "acme::loc()")],
+        }],
+    );
+    let l_b = make_list(
+        "/src/b.cpp",
+        vec![Space {
+            space: acme.clone(),
+            opened: true,
+            wide: vec![entry(k_y, 1, 1, "acme::y()"), entry(k_z, 3, 1, "acme::z()")],
+            local: vec![entry(k_loc, 2, 1, "acme::loc()")],
+        }],
+    );
+    let mut sp2 = Spaces::new();
+    sp2.add(&l_a.0, &l_a.1).unwrap();
+    sp2.add(&l_b.0, &l_b.1).unwrap();
+    let dec2 = sp2.decide(&rules, &Amend { members: &[acme.id()], ..Amend::default() }).unwrap();
+    let (mut p_a, mut p_b) = (Selected::new(), Selected::new());
+    dec2.select(&l_a.1, &mut p_a);
+    dec2.select(&l_b.1, &mut p_b);
+    let r_ab = dec2.clone().finish(vec![p_a.clone(), p_b.clone()]);
+    let r_ba = dec2.finish(vec![p_b, p_a]);
+    assert_eq!(r_ab, r_ba);
+    // 2 wide (`y`, `z`) + 2 local (`loc` in a.cpp and b.cpp) = 4 entries.
+    assert_eq!(members_lines(&r_ab), [("acme".to_owned(), 4)]);
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (S2, partial flatten FL2p): `relocate
+/// llvm::cl => :: llvm` produces `llvm::cl`; `members llvm::cl` lists its own
+/// members (the staying ones are then right, the moving ones `unlisted`),
+/// while `llvm::cl::detail` stays produced.
+#[test]
+fn wp172_round2_members_on_partial_flatten() {
+    let llvm = ns(Parent::Root, "llvm");
+    let cl = ns(Parent::Unit(llvm.id()), "cl");
+    let detail = ns(Parent::Unit(cl.id()), "detail");
+    let k_x = fn_key(&llvm, "x", 1).id();
+    let k_y = fn_key(&cl, "y", 2).id();
+    let k_z = fn_key(&cl, "z", 3).id();
+    let k_d = fn_key(&detail, "d", 4).id();
+    let list = make_list(
+        "/src/fl.cpp",
+        vec![
+            Space {
+                space: llvm.clone(),
+                opened: true,
+                wide: vec![entry(k_x, 1, 1, "llvm::x()")],
+                local: vec![],
+            },
+            Space {
+                space: cl.clone(),
+                opened: true,
+                wide: vec![entry(k_y, 2, 1, "llvm::cl::y()"), entry(k_z, 3, 1, "llvm::cl::z()")],
+                local: vec![],
+            },
+            Space {
+                space: detail.clone(),
+                opened: true,
+                wide: vec![entry(k_d, 4, 1, "llvm::cl::detail::d()")],
+                local: vec![],
+            },
+        ],
+    );
+    let rules =
+        RuleTable::new(vec![relocate_ns(Parent::Unit(llvm.id()), "cl", Parent::Root, "llvm")])
+            .unwrap();
+    let res = run_enum(std::slice::from_ref(&list), &rules, &Amend::default());
+    assert_eq!(res.existing, vec![k_x]);
+    assert!(members_lines(&res).is_empty());
+
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend {
+            members: &[cl.id()],
+            unlisted: &[k_y],
+            unlisted_parents: &[cl.id()],
+            ..Amend::default()
+        },
+    );
+    let mut want = vec![k_x, k_z];
+    want.sort();
+    assert_eq!(res.existing, want);
+    assert_eq!(members_lines(&res), [("llvm::cl".to_owned(), 1)]);
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (S3): the reset. A space beneath a
+/// produced space that is itself a rule's target (`matched`, and not itself
+/// produced) is out of the produced scope: its members are listed as any
+/// target's are, and a `members` line on it is no override.
+#[test]
+fn wp172_round2_reset_at_matched_descendant() {
+    // R3c: `relocate legacy => :: acme`, `relocate acme => :: modern`,
+    // `relocate legacy2 => acme :: sub`: `acme` is produced, `acme::sub` is
+    // the third rule's target (m(acme::sub) = legacy2).
+    let acme = ns(Parent::Root, "acme");
+    let sub = ns(Parent::Unit(acme.id()), "sub");
+    let sub_deep = ns(Parent::Unit(sub.id()), "deep");
+    let k_k = fn_key(&acme, "k", 1).id();
+    let k_y = fn_key(&sub, "y", 2).id();
+    let k_d = fn_key(&sub_deep, "d", 3).id();
+    let list = make_list(
+        "/src/r3c.cpp",
+        vec![
+            Space {
+                space: acme.clone(),
+                opened: true,
+                wide: vec![entry(k_k, 1, 1, "acme::k()")],
+                local: vec![],
+            },
+            Space {
+                space: sub.clone(),
+                opened: true,
+                wide: vec![entry(k_y, 2, 1, "acme::sub::y()")],
+                local: vec![],
+            },
+            Space {
+                space: sub_deep.clone(),
+                opened: true,
+                wide: vec![entry(k_d, 3, 1, "acme::sub::deep::d()")],
+                local: vec![],
+            },
+        ],
+    );
+    let legacy = ns(Parent::Root, "legacy");
+    let rules = RuleTable::new(vec![
+        relocate_ns(Parent::Root, "legacy", Parent::Root, "acme"),
+        relocate_ns(Parent::Root, "acme", Parent::Root, "modern"),
+        // The target parent is written mapped: m(acme) = legacy.
+        relocate_ns(Parent::Root, "legacy2", Parent::Unit(legacy.id()), "sub"),
+    ])
+    .unwrap();
+    let res = run_enum(std::slice::from_ref(&list), &rules, &Amend::default());
+    // acme::k() is produced (not listed); acme::sub is reset (its member y
+    // is listed, and acme::sub::deep, a born-new space under it, whole).
+    let mut want = vec![k_y, sub_deep.id()];
+    want.sort();
+    assert_eq!(res.existing, want);
+    assert!(members_lines(&res).is_empty());
+
+    // `members acme::sub` on the reset descendant: honoured as for any
+    // target, no override line.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[sub.id()], ..Amend::default() },
+    );
+    assert_eq!(res.existing, want);
+    assert!(members_lines(&res).is_empty());
+
+    // `members acme::sub::deep` beneath it: expands deep to its members.
+    let res = run_enum(
+        std::slice::from_ref(&list),
+        &rules,
+        &Amend { members: &[sub_deep.id()], ..Amend::default() },
+    );
+    let mut want_deep = vec![k_y, k_d];
+    want_deep.sort();
+    assert_eq!(res.existing, want_deep);
+    assert!(members_lines(&res).is_empty());
+}
+
+/// WP-172 Stage 2 follow-ups round 2 (review note): `Spaces::decide` refuses
+/// F3 itself, given the parents of `unlisted` entities apart from `members`.
+#[test]
+fn wp172_round2_f3_refused_in_decide() {
+    let acme = ns(Parent::Root, "acme");
+    let newlib = ns(Parent::Unit(acme.id()), "newlib");
+    let inner = ns(Parent::Unit(newlib.id()), "inner");
+    let k_q = fn_key(&newlib, "q", 1).id();
+    let k_i = fn_key(&inner, "i", 2).id();
+    let list = make_list(
+        "/src/f3.cpp",
+        vec![
+            Space { space: acme.clone(), opened: true, wide: vec![], local: vec![] },
+            Space {
+                space: newlib.clone(),
+                opened: true,
+                wide: vec![entry(k_q, 1, 1, "acme::newlib::q()")],
+                local: vec![],
+            },
+            Space {
+                space: inner.clone(),
+                opened: true,
+                wide: vec![entry(k_i, 2, 1, "acme::newlib::inner::i()")],
+                local: vec![],
+            },
+        ],
+    );
+    let rules =
+        RuleTable::new(vec![relocate_ns(Parent::Root, "legacy", Parent::Root, "acme")]).unwrap();
+    for (unlisted, parent) in [(k_q, newlib.id()), (k_i, inner.id())] {
+        let mut sp = Spaces::new();
+        sp.add(&list.0, &list.1).unwrap();
+        let err = sp
+            .decide(
+                &rules,
+                &Amend {
+                    given: &[newlib.id()],
+                    unlisted: &[unlisted],
+                    unlisted_parents: &[parent],
+                    ..Amend::default()
+                },
+            )
+            .unwrap_err();
+        assert!(
+            err.message.contains("`unlisted` entity") && err.message.contains("acme::newlib"),
+            "{err}"
+        );
+    }
 }

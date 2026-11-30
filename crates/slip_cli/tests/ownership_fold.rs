@@ -901,6 +901,7 @@ fn synthetic_shard_with(
         relaxed: None,
         owned_lists: None,
         ownership_pending: None,
+        cmdline_skipped: None,
     };
     if status == Status::Ok {
         shard.validate().expect("synthetic ok shard must be valid");

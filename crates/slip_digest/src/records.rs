@@ -672,6 +672,7 @@ mod tests {
             owned_unkeyed: 0,
             owned_causes: Vec::new(),
             ownership_pending: None,
+            cmdline_skipped_groups: Vec::new(),
         }
     }
 
@@ -752,6 +753,7 @@ mod tests {
                     owned_unkeyed: 0,
                     owned_causes: Vec::new(),
                     ownership_pending: None,
+                    cmdline_skipped_groups: Vec::new(),
                     kept: Vec::new(),
                     name_strings: Vec::new(),
                     namespace_parts: Vec::new(),
