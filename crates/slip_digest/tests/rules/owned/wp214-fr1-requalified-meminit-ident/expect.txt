@@ -1,0 +1,1 @@
+# WP-214 fix round 1 (review SF1): equal. X(1) and legacy::X(1) both name legacy::X, and Mine has no dependent base, so the class-scope step binds X and `Type.ident` is not written.

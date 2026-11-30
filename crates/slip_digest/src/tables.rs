@@ -4716,8 +4716,8 @@ pub(crate) mod pattern_mem_inits {
 
     pub(crate) const ROWS: &[(&str, Decision)] = &[
         ("colon", Decision::Out),
-        ("failed", Decision::Out),
-        ("inits", Decision::Out),
+        ("failed", Decision::Unsupported),
+        ("inits", Decision::In),
     ];
 }
 
@@ -4726,11 +4726,11 @@ pub(crate) mod pattern_mem_init {
     use super::Decision;
 
     pub(crate) const ROWS: &[(&str, Decision)] = &[
-        ("id", Decision::Out),
+        ("id", Decision::In),
         ("loc", Decision::Out),
         ("end", Decision::Out),
-        ("pack_expansion", Decision::Out),
-        ("init", Decision::Out),
+        ("pack_expansion", Decision::In),
+        ("init", Decision::In),
     ];
 }
 
@@ -4738,9 +4738,9 @@ pub(crate) mod pattern_mem_init {
 pub(crate) mod pattern_mem_init_id {
     use super::{Decision, Row, kiln};
 
-    pub(crate) const MEMBER: Row = Row { tag: 1, decision: Decision::Out };
-    pub(crate) const TYPE: Row = Row { tag: 2, decision: Decision::Out };
-    pub(crate) const IDENT: Row = Row { tag: 3, decision: Decision::Out };
+    pub(crate) const MEMBER: Row = Row { tag: 1, decision: Decision::In };
+    pub(crate) const TYPE: Row = Row { tag: 2, decision: Decision::In };
+    pub(crate) const IDENT: Row = Row { tag: 3, decision: Decision::Unsupported };
 
     pub(crate) fn row(v: &kiln::ast::templates::PatternMemInitId) -> Row {
         match v {
@@ -4755,8 +4755,8 @@ pub(crate) mod pattern_mem_init_id {
 pub(crate) mod pattern_mem_init_args {
     use super::{Decision, Row, kiln};
 
-    pub(crate) const PAREN: Row = Row { tag: 1, decision: Decision::Out };
-    pub(crate) const LIST: Row = Row { tag: 2, decision: Decision::Out };
+    pub(crate) const PAREN: Row = Row { tag: 1, decision: Decision::In };
+    pub(crate) const LIST: Row = Row { tag: 2, decision: Decision::In };
 
     pub(crate) fn row(v: &kiln::ast::templates::PatternMemInitArgs) -> Row {
         match v {
@@ -4779,7 +4779,7 @@ pub(crate) mod template_tables {
         ("defaults", Decision::In),
         ("inherited_defaults", Decision::Out),
         ("trailing_requires", Decision::In),
-        ("pattern_mem_inits", Decision::Unsupported),
+        ("pattern_mem_inits", Decision::In),
         ("expr_targs", Decision::In),
         ("expr_nns", Decision::In),
         ("oper_lookups", Decision::In),
