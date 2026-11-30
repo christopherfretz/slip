@@ -1522,7 +1522,10 @@ impl Near<'_> {
 /// element is read with and without both, whatever the reading
 /// ([`directive_reach`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(clippy::struct_excessive_bools, reason = "four independent lexer switches, one per reading dimension")]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent lexer switches, one per reading dimension"
+)]
 struct Reading {
     trigraphs: bool,
     /// Clang's reading. `\n\r` after a backslash is one splice (fix round

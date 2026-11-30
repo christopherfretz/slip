@@ -2920,7 +2920,8 @@ fn fr3_copy_cut_mid_crlf_at_both_ends() {
     let f: &[(&[u8], &[u8])] = &[(b"/src/a.cc", pre.as_bytes())];
     let ie = ins(semi + 2, Side::After, 0, (semi, semi + 1), lit("int t = 0;"));
     fr9_refused("mid-crlf-at", f, vec![], vec![ie], &[FR12_CRLF]);
-    for at_after in [semi + 1] {
+    {
+        let at_after = semi + 1;
         let inss = vec![
             ins(tok, Side::Before, 0, (tok, tok + 3), fr3_sp(0xd1, "#define G 2")),
             ins(at_after, Side::After, 0, (semi, semi + 1), fr3_sp(0xd2, "int t = 0;")),
@@ -6561,7 +6562,7 @@ fn fr12_offset_inside_a_crlf_refused() {
             let ie = ins(at + 1, Side::After, 0, (t, t + 1), lit("int ins;"));
             let (img, _) =
                 fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{pre:?}: {e:?}"));
-            let line = &pre[..at as usize + 1];
+            let line = &pre[..=(at as usize)];
             assert_eq!(
                 String::from_utf8_lossy(&img),
                 format!("{line}int ins;\r\n{}", &pre[line.len()..])
