@@ -900,6 +900,10 @@ fn find_relaxed(
 /// hider; `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass. A keyless
 /// differing element (`None`) refuses. `Some(true)` when some element passed
 /// by the main-file exemption alone.
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "four independent facts of one site pair: the lacking hider, the having clear, lost, main"
+)]
 fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],

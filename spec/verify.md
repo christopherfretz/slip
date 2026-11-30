@@ -1548,7 +1548,9 @@ and every differing element carrying a mapped key outside `created` and having
 `scoped == 5` as an element the post-image has and the pre-image lacks (a
 gained existing destination member: a gain the edit did not create, §8's
 limit), or (`scoped == 1` with `hider` true on the lacking image's
-lexical chain, failing closed on any `using namespace` directive on that chain);
+lexical chain, failing closed on any `using namespace` directive on that chain,
+and `clear` true on the chain of the image that has it: the hider alone made
+the difference, `digest.md` §8.1, WP-189 FR5 WA-fr5-u);
 `scoped == 2` (a **mover**, `digest.md` §8.1) as an element the pre-image has
 and the post-image lacks (a **lost mover**: the mover is in the post-image but
 its set no longer holds it, WP-189 FR3) or as one the post-image has and the
@@ -3398,7 +3400,19 @@ empty message.
   name: the check reads paths, not file identity, so a hard link `hl.cpp`
   to a header `foo.h`, compiled as `hl.cpp`, keeps the exemption, and a
   unit that includes `foo.h` is the same residual (refused when it is in
-  the run; re-check d N-d1).
+  the run; re-check d N-d1). A run's claim covers only the translation
+  units in the run, so an includer outside the run is outside the claim:
+  the residual is that claim's edge, not a gap in it (WP-189 FR5).
+  Over-refusals, which fail closed (WP-189 FR5):
+  - An owned C-linkage member that is already declared in the destination
+    is never `existing`, because its key has no namespace. It is a mover
+    (`scoped = 2`), so its gain is refused outside the main file. This is
+    rare in migration-shaped code: it needs an `extern "C"` function of the
+    old root that is also declared in the destination namespace (OR-fr5).
+  - An enclosing namespace's member (`scoped = 1`) whose image that has it
+    is not `clear` is refused in the main file too. That covers a
+    using-declaration on the chain, or a hider in both images. The main-file
+    exemption is only for movers and lost non-moving members.
   Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d);
   a key whose changed sites are all `non_overloadable` or
   `constraint_spine` carries no exposure. For

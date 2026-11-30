@@ -6178,6 +6178,8 @@ fn fr5h_run(case: &Fr5hCase<'_>, place: &str) -> (PairResult, Digest) {
 #[test]
 #[allow(clippy::too_many_lines, reason = "one row per variant of the class")]
 fn fr5_scoped_1_passes_only_by_the_hider_alone() {
+    // (label, pre, post, extra, header accepted, main accepted, main flag)
+    type Row<'a> = (&'a str, String, String, Vec<(&'a str, &'a str, bool)>, bool, bool, bool);
     let (t, h, u) = (FR5H_T, FR5H_H, FR5H_U);
     let gl = FR5H_GLOBAL;
     let glc: (&str, &str, bool) =
@@ -6187,8 +6189,6 @@ fn fr5_scoped_1_passes_only_by_the_hider_alone() {
     let dest: (&str, &str, bool) =
         ("dest.h", "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\n", true);
     let cat = |v: &[&str]| v.concat();
-    // (label, pre, post, extra, header accepted, main accepted, main flag)
-    type Row<'a> = (&'a str, String, String, Vec<(&'a str, &'a str, bool)>, bool, bool, bool);
     let rows: Vec<Row<'_>> = vec![
         ("wa-u-cxx", cat(&[h, t, u]), cat(&[h, u, t]), vec![gl], false, false, false),
         ("wa-u-c", cat(&[h, t, u]), cat(&[h, u, t]), vec![glc], false, false, false),

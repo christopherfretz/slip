@@ -1985,19 +1985,47 @@ no `RelaxedUnit` is emitted.
       member OR owned-but-pinned/unmoved), and a destination member present
       in pre, gets `3`. Outside target namespaces, `1` for an enclosing
       namespace (including the global namespace) and `0` otherwise.
-    - In either image, before the rules above (WP-189 FR5): `0` for an
-      entity with C language linkage (`c_linkage`, §3) whose declarations
-      lie in more than one namespace (the global namespace counts as one),
-      or that is not owned yet has a declaration whose expansion location
-      is in a file that is not read-only by its own path, or whose chain is
-      longer than the redeclaration limit. Such an entity is a member of
-      every namespace one of its declarations is in, and its key does not
-      change under the rule, so neither its first declaration's namespace
-      nor its key tells whether the edit moved it (fail closed).
+    - **The C-linkage split rule** (WP-189 FR5), in either image and
+      before the rules above: an element is `0` when it is an entity with
+      C language linkage (`c_linkage`, §3) and
+      - its declarations lie in more than one namespace (the global
+        namespace counts as one), or
+      - it is not owned, yet has a declaration whose expansion location is
+        in a file that is not read-only by its own path, or
+      - its redeclaration chain is longer than the redeclaration limit.
+
+      Such an entity is one entity whatever namespace declares it, and a
+      member of every namespace one of its declarations is in. Its key
+      does not change under the rule, so neither its first declaration's
+      namespace nor its key tells whether the edit moved it, and a class
+      read from either can pass a change that binds an instantiation
+      outside the run differently. Fail closed.
+
+      The shapes, each a template `g` calling `f(t)` in the moved
+      namespace, with `::f(long)` and `adl::f(S)` in a read-only header,
+      the run calling `g(adl::S{})`. Each was accepted before the rule; the
+      binding of `g(1)` outside the run (clang++ 19, `-std=c++20`) is
+      given before and after the edit:
+      - `c-redecl-ro-global`: a read-only global C definition `f(int)`,
+        and an owned redeclaration moved in front of the template. `g(1)`
+        is 2 before, 1 after.
+      - `c-redecl-owned-global`: the same, with the global definition
+        owned. 2 before, 1 after.
+      - `c-redecl-ro-dest`: a read-only declaration in the destination,
+        and the owned definition moved. 2 before, 1 after.
+      - `c-hider-ro-global-mv` and `c-hider-owned-global-mv`: a global C
+        definition first, `NS::f(double)` in front of the template, and an
+        owned redeclaration moved in front. 4 before, 1 after.
+      - `y4-collide-c`: an owned redeclaration left in the source
+        namespace next to the moved definition. 2 before, 1 after.
+
+      Tests: `gpat::fr5_c_linkage_split_never_passes`. An owned C-linkage
+      entity with all its declarations in the one moved namespace is not
+      split, and is a mover like any other (`2`).
     - Condition 2 (`spec/verify.md` §4 step 2r) passes `5` when gained (in
       the post-image only); `2`, lost or gained, only under the main-file
       exemption (WP-189 FR3, FR4); `1` only with `hider` in the lacking
-      image; `3` only when lost, under the main-file exemption; never `0` or
+      image and `clear` in the image that has it (WP-189 FR5); `3` only when lost, under the main-file exemption; never `0` or
       `4`.
   - `main` (WP-189 FR2 MF3, FR3): `true` when the site's expansion location is in
     the observer's main file's own buffer range (`SourceManager::include_loc`
@@ -2016,6 +2044,26 @@ no `RelaxedUnit` is emitted.
     directive (other than Kiln's compiler-synthesized implicit directive for an
     unnamed namespace, whose own explicit usings propagate to its parent) on
     the traversed lexical chain before the site fails closed (`hider = false`).
+  - `clear` (WP-189 FR5, WA-fr5-u) is `true` iff ordinary lookup from the
+    site reaches the global namespace with nothing on the site's lexical
+    chain to stop or widen it. The chain is walked from the site up to the
+    global namespace, which is not checked, by the same walk as `hider`.
+    `clear` is `false` when any scope on the chain has, before the site:
+    - a using-directive;
+    - a using-declaration of the site's name, including one in an inline or
+      unnamed namespace of that scope; or
+    - a used rule's namespace that declares the name, which is a hider.
+
+    It is also `false` when the site's chain cannot be named. A hider in
+    the image that lacks an enclosing namespace's member (`1`) explains the
+    difference only when the image that has the member reached it plainly,
+    which is what `clear` says. A using-declaration that the edit moves in
+    front of the template, past a hider that both images keep, gains the
+    enclosing members in the post-image (`wa-u-cxx`, `wa-u-c`). Moved behind
+    the template, it loses them (`wa-u-lost`). In both, the image that has
+    the members is not `clear`, so the members are refused in a header and
+    in the main file. Clang shows `g(1)` outside the run binding 4 before
+    and 1 after, and 1 and 4 for the loss (`gpat::fr5_scoped_1_passes_only_by_the_hider_alone`).
 - **Strict-walk invariance.** Set-site joins during the walk are strictly
   read-only; `sel`, `scoped`, `hider`, `stream'`, `list'`, `frame`, and
   `relaxed` are finalized only after all strict outputs (`digests`, `counters`,
