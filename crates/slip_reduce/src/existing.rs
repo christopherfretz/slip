@@ -396,7 +396,7 @@ impl Spaces {
             let info = &self.spaces[&sid];
             let own = match &info.key.name {
                 Name::Identifier(b) => String::from_utf8_lossy(b).into_owned(),
-                Name::Anonymous => "(anonymous)".to_owned(),
+                Name::Anonymous => "(anonymous namespace)".to_owned(),
                 _ => unreachable!("validated in add"),
             };
             let full_name = match info.key.parent {

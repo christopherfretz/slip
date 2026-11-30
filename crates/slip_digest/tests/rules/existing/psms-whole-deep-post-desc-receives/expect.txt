@@ -1,0 +1,6 @@
+# Depth-3 post-image target acme::mid::sub::deep (from other) opens moved views legacy::mid and legacy::mid::sub.
+added legacy::mid (the moved part of acme::mid)
+added legacy::mid::sub (the moved part of acme::mid::sub)
+use 1 via 1 direct 0
+use 2 via 1 direct 2
+use 3 via 1 direct 0

@@ -1328,7 +1328,7 @@ fn wp172_round2_members_overrides_produced() {
     assert_eq!(res.existing_local, vec![ExistingLocal { key: k_s, file: b"/src/p1.cpp".to_vec() }]);
     assert_eq!(
         members_lines(&res),
-        [("acme::(anonymous)".to_owned(), 1), ("acme::v1".to_owned(), 1)]
+        [("acme::(anonymous namespace)".to_owned(), 1), ("acme::v1".to_owned(), 1)]
     );
 
     // `members` with `--members-only`: the same.
