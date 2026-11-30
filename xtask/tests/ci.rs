@@ -178,6 +178,17 @@ impl FakeEnv {
         env.test_root = Some(self.f.root().to_path_buf());
         env.cargo_target_dir = Some(self.target_dir.clone());
         env.cargo_home = Some(self.cargo_home.clone());
+        // `transform` and `clang-lint` run xtask through the wrapper
+        // (`wrapped` rewrites it), so the log reads `xtask transform …`.
+        env.xtask = vec![self.f.path("bin/wrap").into_os_string(), OsString::from("xtask")];
+        env
+    }
+
+    /// [`FakeEnv::step_env`] with `cargo` as the program `transform` and
+    /// `clang-lint` run (`cargo xtask …`, as the scripts expect).
+    fn step_env_with(&self, cargo: &Path) -> ci::StepEnv {
+        let mut env = self.step_env();
+        env.xtask = vec![cargo.as_os_str().to_os_string(), OsString::from("xtask")];
         env
     }
 
@@ -385,7 +396,7 @@ fn s2_failure_stops_the_gate() {
 #[test]
 fn s2_keep_going() {
     let (code, out, _) = run_binary(
-        &["--keep-going", "--step", "fmt", "--step", "test", "--step", "transform"],
+        &["--keep-going", "--step", "fmt", "--step", "test", "--step", "release"],
         "--check",
         "keep",
     );
@@ -397,8 +408,8 @@ fn s2_keep_going() {
             "fmt: FAILED",
             "==> test",
             "test: ok (Ts; 1 binary, longest alpha Ts)",
-            "==> transform",
-            "transform: ok (Ts)",
+            "==> release",
+            "release: ok (Ts)",
             "ci: FAILED (fmt)",
         ]
     );
@@ -585,6 +596,50 @@ fn s2_clang_lint_step() {
         normalise_gate_lines(&String::from_utf8(out).unwrap()),
         ["==> clang-lint", "clang-lint: FAILED", "ci: FAILED (clang-lint)"]
     );
+}
+
+// WP-213 fix round 2 (WB1): `transform` and `clang-lint` run the gate's
+// own executable (`StepEnv::xtask`, this process's), pointed at the root,
+// and never cargo: `cargo xtask` would build the xtask of the tree under
+// test. Without an executable the steps fail.
+#[test]
+fn wp213_fr2_transform_steps_run_the_gates_own_executable() {
+    let from_process = ci::StepEnv::from_process();
+    assert_eq!(from_process.xtask, vec![std::env::current_exe().unwrap().into_os_string()]);
+
+    let env = FakeEnv::new("fr2-own-xtask", &[("alpha", "echo ok")]);
+    env.f.write("tests/transform/rename/one/test.txt", "spec: edits §9\n");
+    let log = env.f.path("own-xtask.log");
+    let own = write_script(
+        &env.f,
+        "bin/own-xtask",
+        &format!("echo \"$* dir=$CARGO_MANIFEST_DIR cwd=$(pwd)\" >> '{}'\n", log.display()),
+    );
+    let mut step_env = env.step_env();
+    step_env.xtask = vec![own.into_os_string()];
+    let opts = Options { steps: vec!["transform", "clang-lint"], ..Options::default() };
+    let mut out = Vec::new();
+    let ok = ci::run(&opts, env.f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out);
+    let out = String::from_utf8(out).unwrap();
+    assert!(ok, "{out}");
+    let root = env.f.root().display().to_string();
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        format!(
+            "transform dir={root}/xtask cwd={root}\n\
+             transform --clang-lint dir={root}/xtask cwd={root}\n"
+        )
+    );
+    assert!(!env.log.exists(), "cargo ran");
+
+    step_env.xtask = Vec::new();
+    for step in ["transform", "clang-lint"] {
+        let opts = Options { steps: vec![step], ..Options::default() };
+        let mut out = Vec::new();
+        assert!(!ci::run(&opts, env.f.root(), "/nonexistent/cargo".as_ref(), &step_env, &mut out));
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.contains(": no xtask executable"), "{out}");
+    }
 }
 
 // MF3: 0 binaries emitted by cargo test --no-run MUST fail both `test` and `kiln`.
@@ -1131,7 +1186,7 @@ fn wp213_parallel_steps_default_off_is_sequential() {
         &opts_seq,
         env_seq.f.root(),
         custom_cargo.as_os_str(),
-        &env_seq.step_env(),
+        &env_seq.step_env_with(&custom_cargo),
         &mut out_seq
     ));
     let events: Vec<String> =
@@ -1211,7 +1266,7 @@ fn wp213_parallel_steps_overlaps_transform_with_test() {
         &opts_par,
         env_par.f.root(),
         par_cargo.as_os_str(),
-        &env_par.step_env(),
+        &env_par.step_env_with(&par_cargo),
         &mut out_par,
     );
     let text = String::from_utf8(out_par).unwrap();
@@ -1388,28 +1443,23 @@ fn wp213_fr1_parallel_steps_failure_in_each_lane() {
     ]))
     .unwrap();
 
-    // Lane B fails (clang-lint), through the binary: exit 1.
-    let out = env
-        .xtask_cmd(
-            &[
-                "--parallel-steps",
-                "--step",
-                "test",
-                "--step",
-                "transform",
-                "--step",
-                "clang-lint",
-                "--step",
-                "release",
-            ],
-            "",
-        )
-        .env("CARGO", &par_cargo)
-        .env("CLANG_RC", "1")
-        .output()
-        .unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(out.status.code(), Some(1), "{text}");
+    // Lane B fails (clang-lint). (In process: `transform` and `clang-lint`
+    // run the gate's own executable, here the script.)
+    let clang_fails = write_script(
+        &env.f,
+        "bin/par-clang-fails",
+        &format!("CLANG_RC=1 exec '{}' \"$@\"\n", par_cargo.display()),
+    );
+    let mut buf = Vec::new();
+    let ok = ci::run(
+        &opts,
+        env.f.root(),
+        clang_fails.as_os_str(),
+        &env.step_env_with(&clang_fails),
+        &mut buf,
+    );
+    let text = String::from_utf8(buf).unwrap();
+    assert!(!ok, "{text}");
     assert_eq!(
         normalise_gate_lines(&text),
         [
@@ -1433,7 +1483,8 @@ fn wp213_fr1_parallel_steps_failure_in_each_lane() {
     let _ = write_script(&env.f, "bins/alpha", "echo alpha-boom >&2\nexit 1\n");
     let mut buf = Vec::new();
     // (Lane B may not have started when the failure stops it.)
-    let ok = ci::run(&opts, env.f.root(), par_cargo.as_os_str(), &env.step_env(), &mut buf);
+    let step_env = env.step_env_with(&par_cargo);
+    let ok = ci::run(&opts, env.f.root(), par_cargo.as_os_str(), &step_env, &mut buf);
     let text = String::from_utf8(buf).unwrap();
     assert!(!ok, "{text}");
     assert!(text.contains("test: FAILED\n"), "{text}");
@@ -1491,7 +1542,7 @@ fn wp213_fr1_parallel_steps_takes_a_token_for_the_second_lane() {
         "clang-lint",
     ]))
     .unwrap();
-    let mut step_env = env.step_env();
+    let mut step_env = env.step_env_with(&par_cargo);
     step_env.makeflags = Some(format!("-j2 --jobserver-auth=fifo:{}", fifo.display()));
     let held_while_both_ran = std::thread::scope(|s| {
         let run = s.spawn(|| {
@@ -1602,11 +1653,6 @@ const GATE_FILE_EXAMPLES: &[&str] = &[
     "crates/slip_cdb/.rustfmt.toml",
     "clippy.toml",
     "docs/.clippy.toml",
-    "crates/slip_exec/src/lib.rs",
-    "crates/slip_exec/Cargo.toml",
-    "crates/slip_exec/build.rs",
-    "crates/slip_model/src/json.rs",
-    "crates/slip_model/src/json/read.rs",
 ];
 
 // WP-213 fix round 1 (W1/MF1, W2/MF2): `--gate-files-unchanged <base>` judges
@@ -1739,9 +1785,9 @@ fn wp213_fr1_gate_files_dirty_tree_is_refused() {
             git_ok(f.root(), &["add", "xtask/src/test_runner.rs"]);
             f.write("xtask/src/test_runner.rs", "// runner\n");
         }),
-        ("crates/slip_exec/src/lib.rs", &|f| {
+        ("xtask/src/ci.rs", &|f| {
             std::fs::set_permissions(
-                f.path("crates/slip_exec/src/lib.rs"),
+                f.path("xtask/src/ci.rs"),
                 std::fs::Permissions::from_mode(0o755),
             )
             .unwrap();
@@ -1815,16 +1861,16 @@ fn wp213_fr1_gate_files_head_names_the_commit() {
 }
 
 // WP-213 fix round 1 (W2/MF2): the gate-file set and its boundaries. The W2
-// probes: a `.cargo/config.toml` runner (any file under `.cargo/`) is a gate
-// file; the `#[path]` redirect of slip_model's JSON reader is the
-// `gate-modules` lint (xtask/tests/lint.rs).
+// probe: a `.cargo/config.toml` runner (any file under `.cargo/`) is a gate
+// file. Fix round 2 (WB1): xtask's dependencies are not (the judge on
+// Actions is built from the base commit).
 #[test]
 fn wp213_fr1_gate_file_set() {
     for path in GATE_FILE_EXAMPLES {
         assert!(ci::is_gate_file(path), "{path} must be a gate file");
         assert!(ci::is_gate_file(&format!("./{path}")), "./{path} must be a gate file");
     }
-    for dir in [".github", ".cargo", "xtask", "crates/slip_exec"] {
+    for dir in [".github", ".cargo", "xtask"] {
         assert!(ci::is_gate_file(dir), "{dir}");
     }
     for path in [
@@ -1838,10 +1884,11 @@ fn wp213_fr1_gate_file_set() {
         "docs/rustfmt.toml.md",
         "docs/my-rustfmt.toml",
         "docs/xclippy.toml",
-        "crates/slip_exec_other/src/lib.rs",
-        "crates/slip_model/src/jso.rs",
+        "crates/slip_exec/src/lib.rs",
+        "crates/slip_exec/build.rs",
+        "crates/slip_model/src/json.rs",
         "crates/slip_model/src/lib.rs",
-        "crates/slip_model/json.rs",
+        "crates/slip_verify/build.rs",
         "docs/ci.md",
         "Cargo.lock",
     ] {
@@ -1930,9 +1977,7 @@ fn wp213_workflow_yaml_sha_pinning_and_shards_toml_invariants() {
     assert!(text.contains("unset MAKEFLAGS"), "must leave MAKEFLAGS unset on hosted runners");
 
     // The gate-files job judges the commit against main (MF1).
-    assert!(
-        text.contains("cargo xtask ci --gate-files-unchanged origin/main --head \"$HEAD_SHA\"")
-    );
+    assert!(text.contains("\"$JUDGE\" ci --gate-files-unchanged origin/main --head \"$HEAD_SHA\""));
     assert!(
         text.contains("needs: [gate-files, quick, test, kiln, transform, clang-lint, release]"),
         "gate job must require every upstream gate job"
@@ -1941,6 +1986,123 @@ fn wp213_workflow_yaml_sha_pinning_and_shards_toml_invariants() {
         text.contains("if: always()"),
         "gate job must evaluate even on upstream failure/cancel"
     );
+}
+
+/// The workflow's jobs: (id, lines), by the two-space indentation of a
+/// job's key under `jobs:`.
+fn workflow_jobs(text: &str) -> Vec<(String, Vec<String>)> {
+    let body = &text[text.find("\njobs:\n").expect("a `jobs:` key") + 7..];
+    let mut jobs: Vec<(String, Vec<String>)> = Vec::new();
+    for line in body.lines() {
+        if let Some(id) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+            && !id.starts_with(' ')
+        {
+            jobs.push((id.to_owned(), Vec::new()));
+        } else if let Some((_, lines)) = jobs.last_mut() {
+            lines.push(line.to_owned());
+        }
+    }
+    jobs
+}
+
+/// A job's steps, each the text of its `- name:` item.
+fn workflow_steps(job: &[String]) -> Vec<String> {
+    let mut steps: Vec<String> = Vec::new();
+    for line in job {
+        if line.starts_with("      - ") {
+            steps.push(String::new());
+        } else if !line.starts_with("       ") && !steps.is_empty() && !line.trim().is_empty() {
+            panic!("a line outside the step list after it began: {line}");
+        }
+        if let Some(step) = steps.last_mut() {
+            step.push_str(line);
+            step.push('\n');
+        }
+    }
+    steps
+}
+
+// WP-213 fix round 2 (WB1): every job but `gate` judges with `xtask` built
+// from the base commit: two sibling checkouts (`pr/`, the commit judged;
+// `judge/`, the base), the judge built in `judge/` with `judge/`'s manifest
+// and target directory before anything runs in `pr/`, every `ci` run by
+// that binary (never `cargo xtask`, which builds `pr/`'s xtask), and
+// nothing after it in the job (so `$GITHUB_ENV` and `$GITHUB_PATH`
+// written by code under test reach no gate step).
+#[test]
+fn wp213_fr2_workflow_judge_is_built_from_the_base() {
+    let text =
+        std::fs::read_to_string(xtask::repo_root().join(".github/workflows/ci.yml")).unwrap();
+    assert!(!text.contains("cargo xtask"), "`cargo xtask` would build the xtask under test");
+    assert!(text.contains("  JUDGE: ${{ github.workspace }}/judge/target/debug/xtask\n"));
+    let jobs = workflow_jobs(&text);
+    let ids: Vec<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["gate-files", "quick", "test", "kiln", "transform", "clang-lint", "release", "gate"]
+    );
+    for (id, lines) in &jobs {
+        let steps = workflow_steps(lines);
+        if id == "gate" {
+            assert_eq!(steps.len(), 1, "{id}");
+            assert!(!steps[0].contains("uses:") && !steps[0].contains("JUDGE"), "{id}");
+            continue;
+        }
+        let pr = steps
+            .iter()
+            .position(|s| s.contains("uses: actions/checkout@") && s.contains("path: pr\n"))
+            .unwrap_or_else(|| panic!("{id}: no checkout into pr/"));
+        let judge = steps
+            .iter()
+            .position(|s| s.contains("uses: actions/checkout@") && s.contains("path: judge\n"))
+            .unwrap_or_else(|| panic!("{id}: no checkout into judge/"));
+        assert!(
+            steps[pr].contains("ref: ${{ github.event.pull_request.head.sha || github.sha }}\n"),
+            "{id}"
+        );
+        assert!(
+            steps[judge].contains(
+                "ref: ${{ github.event.pull_request.base.sha || \
+                 (github.ref == 'refs/heads/main' && github.sha) || 'main' }}\n"
+            ),
+            "{id}: the judge's checkout is the base"
+        );
+        assert_eq!(steps.iter().filter(|s| s.contains("uses: actions/checkout@")).count(), 2);
+        let build = steps
+            .iter()
+            .position(|s| s.contains("cargo build"))
+            .unwrap_or_else(|| panic!("{id}: no judge build"));
+        let b = &steps[build];
+        assert!(b.contains("        working-directory: judge\n"), "{id}: {b}");
+        assert!(
+            b.contains(
+                "cargo build --locked -p xtask --bin xtask \
+                 --manifest-path \"$GITHUB_WORKSPACE/judge/Cargo.toml\" \
+                 --target-dir \"$GITHUB_WORKSPACE/judge/target\"\n"
+            ),
+            "{id}: {b}"
+        );
+        assert!(!b.contains("pr/") && !b.contains("working-directory: pr"), "{id}: {b}");
+        assert!(judge < build && pr < build, "{id}: checkouts come first");
+        // Nothing runs cargo or the judge in pr/ before the judge is built,
+        // and the judge's run is the job's last step.
+        for (i, s) in steps.iter().enumerate() {
+            let in_pr = s.contains("working-directory: pr\n");
+            assert!(!in_pr || i > build, "{id}: step {i} runs in pr/ before the judge is built");
+            if s.contains("\"$JUDGE\" ci ") {
+                assert!(in_pr, "{id}: the judge runs over pr/");
+                assert!(
+                    s.contains("CARGO_MANIFEST_DIR=\"$GITHUB_WORKSPACE/pr/xtask\" \"$JUDGE\" ci "),
+                    "{id}: {s}"
+                );
+                assert_eq!(i, steps.len() - 1, "{id}: a step follows the judge's run");
+            }
+        }
+        assert!(
+            steps.last().is_some_and(|s| s.contains("\"$JUDGE\" ci ")),
+            "{id}: the last step is the judge's run"
+        );
+    }
 }
 
 // WP-213 fix round 1: every job of the workflow judges one commit with no
@@ -1953,11 +2115,11 @@ fn wp213_fr1_workflow_one_commit_main_caches_derived_shards_tools() {
         std::fs::read_to_string(xtask::repo_root().join(".github/workflows/ci.yml")).unwrap();
     // Every checkout judges the same commit and keeps no credentials (SF5).
     let checkouts = text.matches("uses: actions/checkout@").count();
-    assert_eq!(checkouts, 7, "one checkout per job but `gate`");
+    assert_eq!(checkouts, 14, "two checkouts (pr/, judge/) per job but `gate`");
     assert_eq!(text.matches("persist-credentials: false").count(), checkouts);
     assert_eq!(
         text.matches("ref: ${{ github.event.pull_request.head.sha || github.sha }}").count(),
-        checkouts
+        checkouts / 2
     );
     // Every cache saves from main only (SF4).
     let caches = text.matches("uses: Swatinem/rust-cache@").count();
@@ -1966,8 +2128,8 @@ fn wp213_fr1_workflow_one_commit_main_caches_derived_shards_tools() {
     assert_eq!(main_only, caches, "every cache needs a main-only save-if");
     // Shards come from the job's place in the matrix (SF6).
     assert!(!text.contains("--shard ${{ matrix.shard }}"), "shard must not be typed by hand");
-    assert_eq!(text.matches("cargo xtask ci --step test --shard \"$index/$JOB_TOTAL\"").count(), 1);
-    assert_eq!(text.matches("cargo xtask ci --step kiln --shard \"$index/$JOB_TOTAL\"").count(), 1);
+    assert_eq!(text.matches("\"$JUDGE\" ci --step test --shard \"$index/$JOB_TOTAL\"").count(), 1);
+    assert_eq!(text.matches("\"$JUDGE\" ci --step kiln --shard \"$index/$JOB_TOTAL\"").count(), 1);
     assert_eq!(text.matches("JOB_INDEX: ${{ strategy.job-index }}").count(), 2);
     assert_eq!(text.matches("JOB_TOTAL: ${{ strategy.job-total }}").count(), 2);
     // clang and libc++ where tests need them (MF3), from a pinned key.

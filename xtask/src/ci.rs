@@ -69,11 +69,10 @@ pub const GATE_FILES: &[&str] = &[
     "**/.rustfmt.toml",
     "**/clippy.toml",
     "**/.clippy.toml",
-    // Process spawn, wait and kill, the jobserver, signals: every verdict
-    // passes through it.
-    "crates/slip_exec/",
-    // The JSON reader `xtask` parses cargo's messages and metadata with.
-    "crates/slip_model/src/json*",
+    // Not `xtask`'s dependencies (`slip_model`, `slip_exec`, `slip_verify`):
+    // on Actions the judge is built from the base commit (`docs/ci.md`), so
+    // the tree under test's copies of them are code under test, never the
+    // judge's.
 ];
 
 /// Returns whether a repository-relative path belongs to [`GATE_FILES`].
@@ -290,6 +289,12 @@ pub struct StepEnv {
     /// Environment entries consulted by runner resolution (`CARGO_TARGET_*_RUNNER`,
     /// `CARGO_BUILD_TARGET`, `RUSTC`, `PATH`).
     pub runner_env: Vec<(OsString, OsString)>,
+    /// The command (program, then leading arguments) the `transform` and
+    /// `clang-lint` steps run `transform` with: this process's own
+    /// executable, so the judge that runs the gate is the judge that runs
+    /// them, never an `xtask` built from the tree under test (`docs/ci.md`,
+    /// the judge). Empty: those steps fail.
+    pub xtask: Vec<OsString>,
 }
 
 impl StepEnv {
@@ -320,6 +325,7 @@ impl StepEnv {
                 .map(PathBuf::from),
             cargo_home,
             runner_env: std::env::vars_os().collect(),
+            xtask: std::env::current_exe().map(|p| vec![p.into_os_string()]).unwrap_or_default(),
         }
     }
 
@@ -865,19 +871,15 @@ fn run_step(
                 let _ = writeln!(out, "transform: no transform tests yet (spec/harness.md §6)");
                 true
             }
-            Ok(_) => cargo_run(cargo, root, &["xtask", "transform"], children, out),
+            Ok(_) => xtask_run(env, root, &["transform"], children, out),
             Err(e) => {
                 let _ = writeln!(out, "transform: {e}");
                 false
             }
         }),
-        "clang-lint" => StepOutcome::plain(cargo_run(
-            cargo,
-            root,
-            &["xtask", "transform", "--clang-lint"],
-            children,
-            out,
-        )),
+        "clang-lint" => {
+            StepOutcome::plain(xtask_run(env, root, &["transform", "--clang-lint"], children, out))
+        }
         "release" => StepOutcome::plain(cargo_ok(
             cargo,
             root,
@@ -1222,23 +1224,37 @@ fn cargo_command(cargo: &OsStr, root: &Path, args: &[&str]) -> Command {
     cmd
 }
 
-fn cargo_run(
-    cargo: &OsStr,
+/// Runs `xtask <args>` with [`StepEnv::xtask`] (this process's executable)
+/// in `root`, pointed at `root` (`CARGO_MANIFEST_DIR`, which
+/// [`crate::repo_root`] reads).
+fn xtask_run(
+    env: &StepEnv,
     root: &Path,
     args: &[&str],
     children: Children,
     out: &mut dyn Write,
 ) -> bool {
+    let Some((program, lead)) = env.xtask.split_first() else {
+        let _ = writeln!(out, "cannot run `xtask {}`: no xtask executable", args.join(" "));
+        return false;
+    };
+    let mut cmd = cargo_command(program, root, &[]);
+    cmd.args(lead).args(args).env("CARGO_MANIFEST_DIR", root.join("xtask"));
+    let shown: Vec<String> = lead
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .chain(args.iter().map(|a| (*a).to_owned()))
+        .collect();
+    let what = format!("{} {}", program.to_string_lossy(), shown.join(" "));
     match children {
-        Children::Inherit => cargo_ok(cargo, root, args, out),
-        Children::Capture => cargo_captured(cargo, root, args, out),
+        Children::Inherit => command_ok(&cmd, &what, out),
+        Children::Capture => command_captured(&cmd, &what, out),
     }
 }
 
-/// [`cargo_ok`] with the child's stdout and stderr captured together (one
+/// Runs `cmd` with the child's stdout and stderr captured together (one
 /// pipe, so their order is kept) and written to `out` when it ends.
-fn cargo_captured(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
-    let what = format!("{} {}", cargo.to_string_lossy(), args.join(" "));
+fn command_captured(cmd: &Command, what: &str, out: &mut dyn Write) -> bool {
     let pipe = std::io::pipe().and_then(|(r, w)| {
         let w2 = w.try_clone()?;
         Ok((r, w, w2))
@@ -1250,9 +1266,8 @@ fn cargo_captured(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write
             return false;
         }
     };
-    let cmd = cargo_command(cargo, root, args);
     let io = Io { stdin: Stdio::null(), stdout: Stdio::from(w_out), stderr: Stdio::from(w_err) };
-    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+    let mut child = match Child::spawn(cmd, io, &Limits::default()) {
         Ok(c) => c,
         Err(e) => {
             let _ = writeln!(out, "cannot run `{what}`: {e}");
@@ -1280,26 +1295,26 @@ fn cargo_captured(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write
 }
 
 fn cargo_ok(cargo: &OsStr, root: &Path, args: &[&str], out: &mut dyn Write) -> bool {
+    let what = format!("{} {}", cargo.to_string_lossy(), args.join(" "));
+    command_ok(&cargo_command(cargo, root, args), &what, out)
+}
+
+/// Runs `cmd` with inherited stdin, stdout and stderr; `what` names it in
+/// messages.
+fn command_ok(cmd: &Command, what: &str, out: &mut dyn Write) -> bool {
     let _ = out.flush();
-    let cmd = cargo_command(cargo, root, args);
     let io = Io { stdin: Stdio::inherit(), stdout: Stdio::inherit(), stderr: Stdio::inherit() };
-    let mut child = match Child::spawn(&cmd, io, &Limits::default()) {
+    let mut child = match Child::spawn(cmd, io, &Limits::default()) {
         Ok(c) => c,
         Err(e) => {
-            let _ =
-                writeln!(out, "cannot run `{} {}`: {e}", cargo.to_string_lossy(), args.join(" "));
+            let _ = writeln!(out, "cannot run `{what}`: {e}");
             return false;
         }
     };
     match child.wait() {
         Ok(status) => status.success(),
         Err(e) => {
-            let _ = writeln!(
-                out,
-                "cannot wait for `{} {}`: {e}",
-                cargo.to_string_lossy(),
-                args.join(" ")
-            );
+            let _ = writeln!(out, "cannot wait for `{what}`: {e}");
             false
         }
     }

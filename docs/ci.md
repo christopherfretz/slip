@@ -1,6 +1,6 @@
 # CI and Sharded Gate (`cargo xtask ci`)
 
-Slip has **one definition of the gate**: `cargo xtask ci` ([`spec/harness.md`](../spec/harness.md) §2). Both local runs and GitHub Actions invoke the same subcommand; the workflow only chooses slices and aggregates their verdicts into a single `gate` job.
+Slip has **one definition of the gate**: `xtask ci` ([`spec/harness.md`](../spec/harness.md) §2). Both local runs and GitHub Actions invoke the same subcommand; the workflow only chooses slices and aggregates their verdicts into a single `gate` job. Locally it is `cargo xtask ci`, the `xtask` of the checkout; on Actions it is **the judge**, `xtask` built from the base commit (below), run over the commit under test.
 
 ## What runs where
 
@@ -8,18 +8,24 @@ The full gate has eight steps (`lint`, `fmt`, `clippy`, `test`, `kiln`, `transfo
 
 | Job | Command | Matrix | Notes |
 |---|---|---|---|
-| `quick` | `cargo xtask ci --step lint --step fmt --step clippy` | 1 | Kiln-free lints, formatting, and default-member clippy |
-| `test` | `cargo xtask ci --step test --shard <i>/3` | 3 shards | 84 default-member test binaries partitioned by duration; doc tests on shard 1 only |
-| `kiln` | `cargo xtask ci --step kiln --shard <i>/4` | 4 shards | 91 Kiln-linking test binaries (`slip_kiln::test::ranges` split 4 ways, `slip_script::test::subject_calls` split 2 ways); `KILN_CRATES` clippy and doc tests on shard 1 only |
-| `transform` | `cargo xtask ci --step transform` | 1 | Transform fixture suite and oracles |
-| `clang-lint` | `cargo xtask ci --step clang-lint` | 1 | Clang-19 pre/post syntax lint over `migrate` fixtures |
-| `release` | `cargo xtask ci --step release` | 1 | `cargo check --workspace --release --all-targets` |
-| `gate-files` | `cargo xtask ci --gate-files-unchanged origin/main --head <commit>` | 1 | On pull requests only (on `main` it says `main` defines the gate and passes) |
+| `quick` | `ci --step lint --step fmt --step clippy` | 1 | Kiln-free lints, formatting, and default-member clippy |
+| `test` | `ci --step test --shard <i>/3` | 3 shards | 84 default-member test binaries partitioned by duration; doc tests on shard 1 only |
+| `kiln` | `ci --step kiln --shard <i>/4` | 4 shards | 91 Kiln-linking test binaries (`slip_kiln::test::ranges` split 4 ways, `slip_script::test::subject_calls` split 2 ways); `KILN_CRATES` clippy and doc tests on shard 1 only |
+| `transform` | `ci --step transform` | 1 | Transform fixture suite and oracles |
+| `clang-lint` | `ci --step clang-lint` | 1 | Clang-19 pre/post syntax lint over `migrate` fixtures |
+| `release` | `ci --step release` | 1 | `cargo check --workspace --release --all-targets` |
+| `gate-files` | `ci --gate-files-unchanged origin/main --head <commit>` | 1 | On pull requests only (on `main` it says `main` defines the gate and passes) |
 | `gate` | — | 1 | `needs: [gate-files, quick, test, kiln, transform, clang-lint, release]`, `if: always()`; passes **only** if every upstream job concluded `success` |
 
-**Which commit.** Every job checks out the same commit, `${{ github.event.pull_request.head.sha || github.sha }}`: the pull request's head commit for `pull_request` (not the merge commit GitHub would make), else the pushed or dispatched commit. The `gate` job prints it; its verdict is about that commit and no other. A pull request's head that is behind `main` is gated as it is, so merge `main` into the branch first when `main` has moved (the coordinator's rule: one gate per code merge).
+Every command in the table is run by the judge, `"$JUDGE" ci …` in `pr/`.
+
+**Which commit.** Every job checks out the same commit into `pr/`, `${{ github.event.pull_request.head.sha || github.sha }}`: the pull request's head commit for `pull_request` (not the merge commit GitHub would make), else the pushed or dispatched commit. The `gate` job prints it; its verdict is about that commit and no other. A pull request's head that is behind `main` is gated as it is, so merge `main` into the branch first when `main` has moved (the coordinator's rule: one gate per code merge).
 
 Triggers: `pull_request` to `main`, `push` to `main`, and `workflow_dispatch`. `concurrency` allows one active run per ref and cancels superseded runs, except on `main` (`cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`), where every merge keeps its own verdict.
+
+**The judge.** Every job but `gate` also checks out the base commit into `judge/`, a sibling of `pr/` (`github.event.pull_request.base.sha`; on `main` the pushed commit; otherwise `main`), and builds `xtask` there before anything runs in `pr/`: `cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"`, with `judge/` as the working directory, so `judge/`'s `rust-toolchain.toml`, `.cargo/config.toml` and `Cargo.lock` apply and none of `pr/`'s do (`pr/` is not an ancestor of `judge/`). The job's last step runs that binary over `pr/` (`CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci …`); its `transform` and `clang-lint` steps run `transform` with the same binary, never `cargo xtask`. So a pull request cannot change the judge by changing `xtask/`, `xtask`'s dependencies (`slip_model`, `slip_exec`, `slip_verify`), their build scripts or `Cargo.lock`: on Actions, those are code under test. A pull request that changes `xtask/` fails `gate-files` (judged by the base's `xtask`) and is gated locally; until it is merged, the base's `xtask` may not know the flags the new workflow passes, so its other jobs may fail too.
+
+**No step after the judge.** The judge's run is the last step of its job, so whatever code under test writes to `$GITHUB_ENV` or `$GITHUB_PATH` reaches no step that decides the verdict. It must stay so.
 
 The shard of a matrix job is its place in the matrix: `--shard $((strategy.job-index + 1))/${{ strategy.job-total }}`, checked against `matrix.shard`, so a matrix and its shard count cannot disagree. The union of a step's shards is the unsharded step's binaries and tests (spec/harness.md §2), so adding a shard is a one-line matrix change and `xtask/ci-shards.toml` only moves work between them.
 
@@ -33,10 +39,10 @@ Hosted `ubuntu-24.04` runners (pinned: `ubuntu-latest` moved to 26.04, which apt
 - **No per-binary RSS cap.** The local `SLIP_TEST_RSS_CAP_KB` is enforced by `scripts/capped-run.sh`, the cargo runner of the development host (`scripts/env.sh`); Actions runs no such wrapper, so the variable would only change how many binaries run at once. A runaway test on Actions is stopped by the job's `timeout-minutes` and the runner's memory, not by a cap.
 - `SLIP_TEST_ROOT` and `CARGO_TARGET_DIR` are not set: cargo's target directory is `target/` in the checkout, and test scratch directories fall back to it (`crates/slip_cli/src/ownership_fold.rs` reads `SLIP_TEST_ROOT`, then `CARGO_TARGET_DIR`, at run time, then the workspace's `target/`; nothing goes to `/tmp`).
 - `CARGO_INCREMENTAL=0`: matches the local gate and keeps target caches compact.
-- `MAKEFLAGS` is explicitly unset before every `cargo xtask ci` invocation.
-- Rust toolchain version is parsed directly from [`rust-toolchain.toml`](../rust-toolchain.toml) (`1.95.0` with `rustfmt` and `clippy`); `latest` is never used.
+- `MAKEFLAGS` is explicitly unset before the judge's build and its run.
+- Rust toolchain version is parsed directly from [`rust-toolchain.toml`](../rust-toolchain.toml) (`1.95.0` with `rustfmt` and `clippy`) of `pr/`, and the judge's from `judge/`'s; `latest` is never used.
 - Every GitHub Action is pinned by full 40-hex commit SHA with a version comment. Every checkout sets `persist-credentials: false`: no step needs the token after checkout.
-- Cargo caching uses `Swatinem/rust-cache` keyed on the Kiln submodule commit (`git -C kiln rev-parse HEAD`), `Cargo.lock`, and `rust-toolchain.toml`. Caches are saved only from `main` (`save-if: ${{ github.ref == 'refs/heads/main' }}`, and only by the first job of a matrix), so a pull request reads `main`'s caches and never writes one another run would restore.
+- Cargo caching uses `Swatinem/rust-cache` over both workspaces (`pr/target`, `judge/target`), keyed on the Kiln submodule commit (`git -C pr/kiln rev-parse HEAD`) and both checkouts' `Cargo.lock` and `rust-toolchain.toml`. Caches are saved only from `main` (`save-if: ${{ github.ref == 'refs/heads/main' }}`, and only by the first job of a matrix), so a pull request reads `main`'s caches and never writes one another run would restore.
 
 ### Compiler and standard library availability
 
@@ -89,10 +95,8 @@ cargo xtask ci --step test --step kiln --record-durations xtask/ci-shards.toml
   - the root `Cargo.toml` (workspace members, lints, profiles, `[patch]`)
   - `rust-toolchain.toml`
   - `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml` at any depth
-  - `crates/slip_exec/` (the process and jobserver code `xtask` runs its children with)
-  - `crates/slip_model/src/json*` (the JSON reader `xtask` reads cargo's output with)
 
-  Member manifests are not gate files, but the `test-targets` lint ([`spec/harness.md`](../spec/harness.md) §3) refuses one that drops the workspace's lints or takes a target out of `cargo test` (`test`, `doctest`, `harness`, `autotests`, `autobins`, `autolib` = `false`, or `required-features`) outside its allow list, which is in `xtask/`. The `gate-modules` lint refuses an attribute (`#[path]`, `#[cfg]`) on `pub mod json;` in `crates/slip_model/src/lib.rs`, which would move the JSON reader out of the gate files.
+  `xtask`'s dependencies (`slip_model`, `slip_exec`, `slip_verify`) are not gate files: on Actions the judge is built from the base commit, so the pull request's copies of them are code under test. Member manifests are not gate files, but the `test-targets` lint ([`spec/harness.md`](../spec/harness.md) §3) refuses one that drops the workspace's lints or takes a target out of `cargo test` (`test`, `doctest`, `harness`, `autotests`, `autobins`, `autolib` = `false`, or `required-features`) outside its allow list, which is in `xtask/`.
 
 The check:
 
@@ -102,9 +106,15 @@ cargo xtask ci --gate-files-unchanged origin/main --head <commit>
 
 It judges the commit `<commit>` (default `HEAD`), not the working tree: it prints the commit ids of the base and the head, and exits `0` (`gate-files-unchanged: ok (head <sha> against base origin/main)`) only when `git diff --no-renames origin/main <commit>` names no gate file (content, mode, addition, deletion; a rename is a deletion and an addition); else it exits `1` naming each changed path. When the commits agree but the index or working tree differs from `<commit>` under the gate files (staged, unstaged, untracked or ignored files), it is an error, exit `1`: the tree on disk would not be the commit judged.
 
-The `gate-files` job runs it on every pull request, and `gate` fails when it does: such a pull request changes what the gate is, so its Actions verdict does not count and it is gated locally. The job runs the pull request's own `xtask`, which a pull request can change, so **the coordinator's check is the one that counts**: run it with `main`'s `xtask`, from a clean checkout of `main` with the pull request's head fetched, naming that head (`--head <sha>`, the commit the `gate` job printed). A head whose gate files differ is then reported as changed or, if only the tree differs, refused.
+The `gate-files` job runs it on every pull request, and `gate` fails when it does: such a pull request changes what the gate is, so its Actions verdict does not count and it is gated locally. On `pull_request`, the workflow that runs is the pull request's own (`.github/` is a gate file), so a pull request that changes it can make every job say anything: **the coordinator's check is the one that counts**.
 
-What the gate files do not cover (checked by review, not by the tool): code under test (a build script, a proc-macro, a test) can write files, gate files included, while the gate runs; and `Cargo.lock` can move a dependency of `xtask` (`signal-hook`).
+### The merge procedure (coordinator)
+
+1. Run the check with `main`'s `xtask`, from a clean checkout of `main` with the pull request's head fetched, naming that head (`--head <sha>`, the commit the `gate` job printed). A head whose gate files differ is reported as changed or, if only the tree differs, refused. It also prints whether `main` is an ancestor of the head.
+2. Unchanged gate files: the Actions `gate` verdict on that head counts.
+3. Changed gate files: gate the head locally (`cargo xtask ci`) and review it as trusted base.
+4. **The local gate runs the pull request's own `xtask`**, built with the pull request's `slip_model`, `slip_exec`, `slip_verify` and `Cargo.lock`. So whatever the gate files say, a change to `xtask/`, to any `build.rs`, or to `crates/slip_model/`, `crates/slip_exec/` or `crates/slip_verify/` is read by the coordinator before a local verdict on it is trusted.
+5. Code under test is adversarial only through review: a test or a build script can do anything the job's user can, and no in-job check stops all of it (what the gate does check is below, *Inputs pinned before the build*). Review is where a test that writes outside its scratch directory, or reads `GITHUB_*`, `RUNNER_*` or `CI`, is refused.
 
 ## Timings
 

@@ -40,7 +40,6 @@ pub const LINTS: &[&str] = &[
     "real-path",
     "swallowed-result",
     "test-targets",
-    "gate-modules",
 ];
 
 /// One violation of one lint.
@@ -97,7 +96,6 @@ pub fn check(repo: &Repo) -> Vec<Violation> {
         real_path::check(repo),
         swallowed_result::check(repo),
         crates::test_targets(repo),
-        crates::gate_modules(repo),
     ];
     let mut all = Vec::new();
     for mut group in groups {

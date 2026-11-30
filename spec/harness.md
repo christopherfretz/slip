@@ -82,11 +82,12 @@ exit status 2, nothing runs.
 - `kiln` runs the same clippy and test with
   `-p slip_kiln -p slip_digest -p slip_script -p slip_refactor -p slip_cli`,
   the test only if clippy passed.
-- `transform` runs `cargo xtask transform` (§6.3) over every transform
+- `transform` runs `xtask transform` (§6.3; the gate's own executable,
+  below) over every transform
   test and fails if any outcome is `FAIL`, `XPASS`, `ERROR` or `KILLED`.
   Until the runner exists it prints
   `transform: no transform tests yet (spec/harness.md §6)` and passes.
-- `clang-lint` runs `cargo xtask transform --clang-lint` (§6.3, §6.4)
+- `clang-lint` runs `xtask transform --clang-lint` (§6.3, §6.4)
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
   rejected or uncompiled.
@@ -154,8 +155,13 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   gate files (staged, unstaged, untracked or ignored), since the tree on
   disk would not be the commit judged. Gate files: `.github/`, `.cargo/`,
   `xtask/`, the root `Cargo.toml`, `rust-toolchain.toml`, any
-  `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` or `.clippy.toml`,
-  `crates/slip_exec/`, and `crates/slip_model/src/json*` (`docs/ci.md`).
+  `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` or `.clippy.toml`
+  (`docs/ci.md`). `xtask`'s own dependencies are not gate files: on
+  Actions the judge is built from the base commit.
+- The `transform` and `clang-lint` steps run `transform` with the gate's
+  own executable, pointed at the root (`CARGO_MANIFEST_DIR=<root>/xtask`),
+  never `cargo xtask`, which would build the `xtask` of the tree under
+  test.
 The gate's exit status is 0 only if every step that ran passed, else
 1; the last line is `ci: ok` or `ci: FAILED (<steps>)`, the failed steps
 joined by `, ` in gate order.
@@ -192,7 +198,6 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `test-targets` | Every workspace member's manifest has `[lints] workspace = true`, and none sets `test`, `doctest`, `harness`, `autotests`, `autobins` or `autolib` to `false`, or `required-features`, outside the allow list in `xtask/src/lint/crates.rs`. |
-| `gate-modules` | `crates/slip_model/src/lib.rs` has exactly one line `pub mod json;`, with no attribute above it. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -325,14 +330,6 @@ in both places.
   workspace = true`: the workspace's lints would not apply`` (no line) and
   `` `<key> = <value>` (<target>) leaves tests out of the gate; only
   TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may`` (at the key's line).
-- **`gate-modules`.** The gate's JSON reader lives in the gate files
-  (`crates/slip_model/src/json*`) only while `slip_model` declares it
-  plainly; `#[path]` or `#[cfg]` on the declaration would move or drop it
-  without touching a gate file. The lines above the declaration, up to a
-  blank line or one ending `;` or `}`, must not start with `#[`. No such
-  file (a fixture tree) is no violation. Messages: ``expected exactly one
-  line `pub mod json;`, found <n>`` and `` `pub mod json;` carries an
-  attribute; the gate reads this module as it is``.
 
 ## 4. Work packages
 

@@ -1,8 +1,10 @@
 name: ci
 
-# The gate (`cargo xtask ci`, spec/harness.md §2) on hosted runners; see
+# The gate (`xtask ci`, spec/harness.md §2) on hosted runners; see
 # docs/ci.md. The `gate` job's verdict is about the commit every job checks
-# out: the pull request's head commit for `pull_request`, else `github.sha`.
+# out into `pr/`: the pull request's head commit for `pull_request`, else
+# `github.sha`. What judges it is `xtask` built from the base commit in
+# `judge/` (never from `pr/`), and nothing runs in a job after it.
 on:
   pull_request:
     branches: [main]
@@ -28,6 +30,8 @@ env:
   SLIP_CI: "1"
   # apt.llvm.org's signing key (docs/ci.md).
   LLVM_KEY_FPR: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+  # The judge: `xtask` built from the base commit in judge/ (docs/ci.md).
+  JUDGE: ${{ github.workspace }}/judge/target/debug/xtask
 
 jobs:
   gate-files:
@@ -35,35 +39,58 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
           # Every branch, so origin/main is here without a credentialed fetch.
           fetch-depth: 0
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: false
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
+        run: |
+          unset MAKEFLAGS
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
       - name: Gate files unchanged against main
+        working-directory: pr
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
@@ -72,43 +99,66 @@ jobs:
             echo "gate-files: $HEAD_SHA is on main, which defines the gate"
             exit 0
           fi
-          cargo xtask ci --gate-files-unchanged origin/main --head "$HEAD_SHA"
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --gate-files-unchanged origin/main --head "$HEAD_SHA"
 
   quick:
     name: quick
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run lint, fmt, clippy
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
         run: |
           unset MAKEFLAGS
-          cargo xtask ci --step lint --step fmt --step clippy
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
+      - name: Run lint, fmt, clippy
+        working-directory: pr
+        run: |
+          unset MAKEFLAGS
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --step lint --step fmt --step clippy
 
   test:
     name: test (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -119,26 +169,36 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
@@ -164,9 +224,22 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: test-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: test-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
+        run: |
+          unset MAKEFLAGS
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
       - name: Run test shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        working-directory: pr
         env:
           JOB_INDEX: ${{ strategy.job-index }}
           JOB_TOTAL: ${{ strategy.job-total }}
@@ -180,7 +253,7 @@ jobs:
             echo "matrix shard $MATRIX_SHARD is job $index of $JOB_TOTAL" >&2
             exit 1
           fi
-          cargo xtask ci --step test --shard "$index/$JOB_TOTAL"
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --step test --shard "$index/$JOB_TOTAL"
 
   kiln:
     name: kiln (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -191,26 +264,36 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
@@ -236,9 +319,22 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: kiln-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: kiln-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
+        run: |
+          unset MAKEFLAGS
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
       - name: Run kiln shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        working-directory: pr
         env:
           JOB_INDEX: ${{ strategy.job-index }}
           JOB_TOTAL: ${{ strategy.job-total }}
@@ -252,33 +348,43 @@ jobs:
             echo "matrix shard $MATRIX_SHARD is job $index of $JOB_TOTAL" >&2
             exit 1
           fi
-          cargo xtask ci --step kiln --shard "$index/$JOB_TOTAL"
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --step kiln --shard "$index/$JOB_TOTAL"
 
   transform:
     name: transform
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
@@ -304,38 +410,61 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: transform-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: transform-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run transform
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
         run: |
           unset MAKEFLAGS
-          cargo xtask ci --step transform
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
+      - name: Run transform
+        working-directory: pr
+        run: |
+          unset MAKEFLAGS
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --step transform
 
   clang-lint:
     name: clang-lint
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Install clang-19 and libc++ 19 from apt.llvm.org (key fingerprint pinned)
         run: |
@@ -361,48 +490,84 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: clang-lint-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: clang-lint-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run clang-lint
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
         run: |
           unset MAKEFLAGS
-          cargo xtask ci --step clang-lint
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
+      - name: Run clang-lint
+        working-directory: pr
+        run: |
+          unset MAKEFLAGS
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --step clang-lint
 
   release:
     name: release
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - name: Checkout the judged commit (recursive submodules over HTTPS)
+      - name: Checkout the judged commit into pr/ (recursive submodules over HTTPS)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: pr
           submodules: recursive
           persist-credentials: false
-      - name: Read toolchain and Kiln revision
+      - name: Checkout the base commit into judge/ (the judge's sources)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.sha) || 'main' }}
+          path: judge
+          submodules: recursive
+          persist-credentials: false
+      - name: Read toolchains and Kiln revision
         id: meta
         run: |
-          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
-          if [ -z "$channel" ]; then
-            echo "failed to parse channel from rust-toolchain.toml" >&2
-            exit 1
-          fi
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Install Rust toolchain from rust-toolchain.toml
+          for side in pr judge; do
+            channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$side/rust-toolchain.toml")
+            if [ -z "$channel" ]; then
+              echo "failed to parse channel from $side/rust-toolchain.toml" >&2
+              exit 1
+            fi
+            echo "${side}_channel=$channel" >> "$GITHUB_OUTPUT"
+          done
+          echo "kiln_rev=$(git -C pr/kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from pr/rust-toolchain.toml
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
         with:
-          toolchain: ${{ steps.meta.outputs.channel }}
+          toolchain: ${{ steps.meta.outputs.pr_channel }}
           components: rustfmt, clippy
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: release-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          shared-key: release-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('pr/Cargo.lock', 'pr/rust-toolchain.toml', 'judge/Cargo.lock', 'judge/rust-toolchain.toml') }}
+          workspaces: |
+            pr -> target
+            judge -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Run release check
+      - name: Build the judge in judge/ from the base commit
+        working-directory: judge
+        env:
+          JUDGE_CHANNEL: ${{ steps.meta.outputs.judge_channel }}
         run: |
           unset MAKEFLAGS
-          cargo xtask ci --step release
+          rustup toolchain install "$JUDGE_CHANNEL" --profile minimal
+          cargo build --locked -p xtask --bin xtask --manifest-path "$GITHUB_WORKSPACE/judge/Cargo.toml" --target-dir "$GITHUB_WORKSPACE/judge/target"
+          test -x "$JUDGE"
+      - name: Run release check
+        working-directory: pr
+        run: |
+          unset MAKEFLAGS
+          CARGO_MANIFEST_DIR="$GITHUB_WORKSPACE/pr/xtask" "$JUDGE" ci --step release
 
   gate:
     name: gate

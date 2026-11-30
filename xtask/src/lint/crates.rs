@@ -498,50 +498,6 @@ fn target_name(headers: &[manifest::Header], entries: &[Entry], e: &Entry) -> St
         .unwrap_or_else(|| e.table.clone())
 }
 
-/// `gate-modules`: the gate's JSON reader is `crates/slip_model/src/json*`
-/// (a gate file, `docs/ci.md`), reached through `pub mod json;` in
-/// `crates/slip_model/src/lib.rs`. An attribute on that line (`#[path]`)
-/// would move the module out of the gate files without touching them.
-pub const GATE_MODULES: &[(&str, &str)] = &[("crates/slip_model/src/lib.rs", "pub mod json;")];
-
-/// `gate-modules`.
-pub fn gate_modules(repo: &Repo) -> Vec<Violation> {
-    let mut out = Vec::new();
-    for (path, decl) in GATE_MODULES {
-        let Some(text) = repo.read(path) else {
-            // No such crate (a fixture tree): nothing to check.
-            continue;
-        };
-        let lines: Vec<&str> = text.lines().collect();
-        let found: Vec<usize> =
-            lines.iter().enumerate().filter(|(_, l)| l.trim() == *decl).map(|(i, _)| i).collect();
-        let [at] = found.as_slice() else {
-            out.push(Violation::new(
-                *path,
-                None,
-                "gate-modules",
-                format!("expected exactly one line `{decl}`, found {}", found.len()),
-            ));
-            continue;
-        };
-        let attributed = lines[..*at]
-            .iter()
-            .rev()
-            .map(|l| l.trim())
-            .take_while(|l| !l.is_empty() && !l.ends_with(';') && !l.ends_with('}'))
-            .any(|l| l.starts_with("#["));
-        if attributed {
-            out.push(Violation::new(
-                *path,
-                Some(at + 1),
-                "gate-modules",
-                format!("`{decl}` carries an attribute; the gate reads this module as it is"),
-            ));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
