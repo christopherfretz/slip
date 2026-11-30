@@ -2674,7 +2674,12 @@ fn kiln_sides(dir: &std::path::Path, std: &str) -> Vec<(String, Vec<Side>)> {
 #[test]
 fn review086_differential_on_the_review_programs() {
     if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        assert!(
+            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
+            "no {CLANG}"
+        );
         eprintln!(
             "SKIP subject_calls.rs review086_differential_on_the_review_programs: no {CLANG}"
         );
@@ -2752,7 +2757,12 @@ fn review086_differential_refuses_an_oversized_dump() {
     });
     assert_eq!(calls, Ok(0));
     if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        assert!(
+            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
+            "no {CLANG}"
+        );
         eprintln!(
             "SKIP subject_calls.rs review086_differential_refuses_an_oversized_dump: no {CLANG}"
         );
@@ -2784,7 +2794,9 @@ fn item7_differential_against_clang() {
     let Ok(version) = version.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()) else {
         let reason = format!("no {CLANG} on PATH");
         assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
+            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
             "SLIP_REQUIRE_ALL=1 and {reason}"
         );
         eprintln!("SKIP subject_calls.rs item7_differential_against_clang: {reason}");
@@ -3025,7 +3037,12 @@ fn run_isolated_child_test(child_name: &str, scratch_tag: &str) -> Vec<std::ffi:
 #[test]
 fn wp167_clang_dump_crash_leaves_no_tmp_files() {
     if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        assert!(
+            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
+            "no {CLANG}"
+        );
         eprintln!("SKIP subject_calls.rs wp167_clang_dump_crash_leaves_no_tmp_files: no {CLANG}");
         return;
     }
@@ -3100,7 +3117,12 @@ fn wp171_clang_crash_classification_and_allowlist() {
 #[test]
 fn wp171_differential_records_clang_crash_separately_from_errors() {
     if std::process::Command::new(CLANG).arg("--version").output().is_err() {
-        assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"), "no {CLANG}");
+        assert!(
+            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
+            "no {CLANG}"
+        );
         eprintln!(
             "SKIP subject_calls.rs wp171_differential_records_clang_crash_separately_from_errors: no {CLANG}"
         );

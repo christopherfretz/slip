@@ -321,6 +321,7 @@ fn round_trip(tool: &str, alphabet: &[u8], cases: usize, seed: u64) -> usize {
 #[test]
 fn s7_2_patch_applies_with_patch_1() {
     if !have("patch") {
+        assert!(std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"), "SLIP_CI=1 and no patch(1)");
         eprintln!("skipped 1: no patch(1)");
         return;
     }
@@ -331,6 +332,7 @@ fn s7_2_patch_applies_with_patch_1() {
 #[test]
 fn s7_2_patch_applies_with_git_apply() {
     if !have("git") {
+        assert!(std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"), "SLIP_CI=1 and no git");
         eprintln!("skipped 1: no git");
         return;
     }
@@ -349,6 +351,10 @@ fn s7_2_nul_and_invalid_utf8() {
     assert!(d.windows(4).any(|w| w == b"-a\0b"));
     for tool in ["patch", "git"] {
         if !have(tool) {
+            assert!(
+                std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"),
+                "SLIP_CI=1 and no {tool}"
+            );
             eprintln!("skipped 1: no {tool}");
             continue;
         }

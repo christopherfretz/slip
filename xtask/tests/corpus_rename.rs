@@ -769,6 +769,10 @@ fn tools_present() -> bool {
     let ok = ["patch", "df"].iter().all(|t| corpus::find_tool(t, path.as_deref()).is_ok());
     if !ok {
         assert!(std::env::var_os("SLIP_REQUIRE_ALL").is_none(), "patch or df is not on PATH");
+        assert!(
+            std::env::var_os("SLIP_CI").is_none_or(|v| v != "1"),
+            "SLIP_CI=1 and patch or df is not on PATH"
+        );
         eprintln!("skipped: patch or df is not on PATH");
     }
     ok

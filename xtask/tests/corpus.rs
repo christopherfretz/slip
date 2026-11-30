@@ -475,7 +475,9 @@ fn real_tools() -> Result<(String, String), String> {
 
 fn skip(test: &str, reason: &str) {
     assert!(
-        std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
+        ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+            .iter()
+            .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
         "{test}: required by SLIP_REQUIRE_ALL=1 but cannot run: {reason}"
     );
     eprintln!("SKIP {test}: {reason}");

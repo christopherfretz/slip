@@ -307,7 +307,9 @@ fn s2_1_6_examples_under_another_compiler() {
     if compilers.is_empty() {
         let reason = format!("no C++26 compiler among {COMPILERS:?} on PATH");
         assert!(
-            std::env::var_os("SLIP_REQUIRE_ALL").is_none_or(|v| v != "1"),
+            ["SLIP_REQUIRE_ALL", "SLIP_CI"]
+                .iter()
+                .all(|k| std::env::var_os(k).is_none_or(|v| v != "1")),
             "SLIP_REQUIRE_ALL=1 and {reason}"
         );
         say(&format!("SKIP header.rs s2_1_6_examples_under_another_compiler: {reason}"));
