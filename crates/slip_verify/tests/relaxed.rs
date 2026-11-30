@@ -51,8 +51,6 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         // The hider's declarations (WP-189 FR6): one that no set holds.
         hider_refs: if hider { vec![b"hider-decl".to_vec()] } else { Vec::new() },
         elems,
-        non_overloadable: false,
-        constraint_spine: false,
         main: false,
         marks: Vec::new(),
     }
@@ -68,8 +66,6 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         clear: false,
         hider_refs: Vec::new(),
         elems: Vec::new(),
-        non_overloadable: false,
-        constraint_spine: false,
         main: false,
         marks,
     }
@@ -1017,8 +1013,6 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         clear: false,
         hider_refs: Vec::new(),
         elems: vec![e_post.clone(), e_post],
-        non_overloadable: false,
-        constraint_spine: false,
         main: false,
         marks: Vec::new(),
     };

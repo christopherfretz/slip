@@ -229,41 +229,10 @@ pub(crate) fn child_opt(w: &mut Walk<'_>, s: &mut Stream, e: Option<ExprId>) {
     }
 }
 
-/// A requires-clause (a template head's, a function's trailing one) or a
-/// `concept` definition's constraint-expression, as the `child` its row names.
-///
-/// Under `Relax` (WP-189 Option A), collects the unparenthesized top-level
-/// `BinaryOp::LAnd` / `LOr` spine nodes (`[temp.constr.normal]/1`,
-/// `[temp.constr.op]`) for the duration of this expression walk, clearing them
-/// on exit. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
-/// `RequiresExpr`, etc.) stops spine traversal immediately.
+/// A requires-clause (a template head's, a function's trailing one), as
+/// the `child` its row names.
 pub(crate) fn requires_clause(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
-    let added = if w.relax.is_some() {
-        let spine = crate::gpat::collect_constraint_spine(w.ast, e);
-        let mut inserted = Vec::new();
-        for id in spine {
-            if w.unit.constraint_spine.insert(id) {
-                inserted.push(id);
-            }
-        }
-        inserted
-    } else {
-        Vec::new()
-    };
     child(w, s, e);
-    for id in added {
-        w.unit.constraint_spine.remove(&id);
-    }
-}
-
-/// Optional `concept` definition constraint-expression (`templ::template_info`).
-/// Writes the exact same strict bytes as `child_opt`, while marking the
-/// unparenthesized top-level `LAnd`/`LOr` spine under `Relax`.
-pub(crate) fn concept_constraint_opt(w: &mut Walk<'_>, s: &mut Stream, e: Option<ExprId>) {
-    s.opt(e.is_some());
-    if let Some(e) = e {
-        requires_clause(w, s, e);
-    }
 }
 
 /// The walk of one expression ("The walk" above).

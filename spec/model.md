@@ -1509,7 +1509,9 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
                                     rows is the post-image's selection row count (kind 1 or 2);
-                                    flags bit 0 exposed (neither non_overloadable nor constraint_spine),
+                                    flags bit 0 exposed (always set since Kiln pin fba458ceb retired
+                                    WP-189's non_overloadable and constraint_spine sites; a reader
+                                    honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r); no other bit (WP-189 FR2)
 ```

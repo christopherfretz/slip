@@ -1886,7 +1886,7 @@ and taints) with at least one site produces a `RelaxedUnit { class, key,
 digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
 order), returned for the groups the walk gives detail for.
 
-#### G-pat set sites, the operator join, Option 2 (`non_overloadable`), and Option A (`constraint_spine`) (WP-189)
+#### G-pat set sites and the operator join (WP-189)
 
 In production (`Relax::production` for step 1 post-image, `Relax::for_pre` for
 step 4 pre-image carrying step 1's used-namespace-rule `RelaxScope`), G-pat set
@@ -1911,45 +1911,20 @@ no `RelaxedUnit` is emitted.
   operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
   `requires`-expression, `decltype`, `typeof(expr)`) in a generic lambda's body.
   Candidates there stay strict and increment `digest.relax.sites.not_admitted`.
-- **Option 2 — `non_overloadable` operator expressions (KG2 interim).**
-  An `oper_lookups` candidate (`BinaryOperator`, `CompoundAssignOperator`,
-  `UnaryOperator`, or `CXXFoldExpr`; never `DependentCoawaitExpr`) with no
-  `PatternNode::Oper` is admitted with flag `non_overloadable` (counted
-  separately in `digest.relax.sites.non_overloadable`) iff every operand's
-  type, as written at the definition (unwrapping `ImplicitCastExpr`), after
-  stripping references and cv-qualifiers and desugaring type sugar (unwrapping
-  `Decltype`/`TypeOf` to their underlying type when non-dependent), has a
-  canonical form in the positive allowlist: concrete scalar `Builtin` (NOT
-  `Enum`, NOT `Dependent`, NOT `Void`/`Overload`/`BoundMember`/`Error`),
-  `Pointer`, `MemberPointer`, array (`ConstantArray`, `IncompleteArray`,
-  `VariableArray`, `DependentSizedArray`), or `Function`, whatever the template
-  arguments are (`[over.match.oper]/1`).
-  - Qualify: `T*`, `typename T::type*`, `T*&`, `decltype(sizeof(T))`.
-  - Do NOT qualify (stay strict): `T`, `typename T::type`, `decltype(expr)` of
-    a dependent expression, a placeholder (`auto` / `decltype(auto)` / CTAD),
-    an `Enum`, a class/record (`Record`), and any `Dependent` or unknown type.
-  - For a `CXXFoldExpr`, every written operand (the pattern operand, and the
-    init operand for a binary fold) must qualify.
-  - Admitted `non_overloadable` sites carry an empty `sel`, `rows = 1`
-    (vacuously witnessed), and **still go through conditions 1 and 2 on `elems`**
-    (`verify.md` §4 step 2r).
-- **Option A — `constraint_spine` logical operators (C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).**
-  A `BinaryOperator` with `BinaryOp::LAnd` or `BinaryOp::LOr` is admitted with
-  flag `constraint_spine` (counted separately in
-  `digest.relax.sites.constraint_spine`, distinct from `non_overloadable`) when
-  it lies on the unparenthesized top-level constraint spine — i.e., reached
-  from the root of a non-lambda `requires`-clause (template-head or trailing)
-  or a `concept` definition's `constraint-expression` through `LAnd`/`LOr`
-  nodes only. Any other node (`ParenExpr`, `CXXFoldExpr`, `!`, calls, casts,
-  `RequiresExpr`) clears/stops the spine immediately. Note on `ParenExpr`
-  (N3): by `[temp.constr.normal]/1`, the normal form of `(E)` is the normal
-  form of `E` (parentheses do not make a conjunction atomic); Option A stops at
-  `ParenExpr` as a conservative syntactic boundary, whereas `!`, calls, casts,
-  and fold expressions `(T::v && ...)` genuinely enter atomic constraints where
-  user-defined `operator&&`/`operator||` can be selected (a fold stays strict
-  for pre-P2963 soundness as well, N2). A lambda's `requires`-clause stays
-  excluded by S6. Admitted `constraint_spine` sites carry an empty `sel`,
-  `rows = 1`, and **still go through conditions 1 and 2 on `elems`**.
+- **No set where no operator can be selected (Kiln pin `fba458ceb`).** Kiln
+  records no `oper_lookups` entry for an operator expression none of whose
+  operands can select a user-defined operator (`[over.match.oper]/1`: every
+  operand of a non-dependent, non-class, non-enumeration type, such as
+  `T* != T*`, `T* += n` or a fold over `bool`), and none for a `&&` / `||` on
+  the constraint normalization spine of a `requires`-clause or a `concept`
+  definition, parenthesised or not, including a nested requirement and a
+  lambda's `requires`-clause (`[temp.constr.op]`; Kiln `spec/ast.md` §8.5).
+  Such an expression is not a candidate: it has no set site and stays in the
+  strict digest, where it is equal when the operands are. WP-189's two
+  interims for these shapes (Option 2 `non_overloadable` and Option A
+  `constraint_spine`) were retired at that pin (`docs/wp/WP-189.md`, "Retired
+  at pin fba458ceb"): a candidate with no `PatternNode::Oper` is refused
+  (`not_admitted`).
 - **`sel`, `rows`, `scoped`, and `hider`.**
   - For each `SpecRef` row of a joined pattern site's `(slot, entry)` pairs
     (`slot = 0` for `PatternNode::Expr` and `PatternNode::Oper(_, 0)`, `slot = 1`
@@ -3088,7 +3063,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.role.<role>`, `digest.operands.names.holder.<kind>` | site-9 entries by the entry's role and by its holder's declaration kind (`none`: no holder), each as a word (`ud_suffix`, `cxx_record`) |
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
-| `digest.relax.sites.sets`, `.non_overloadable`, `.constraint_spine`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted (total), subset admitted via Option 2 `non_overloadable`, subset admitted via Option A `constraint_spine`, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
+| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it; `digest.indeterminate` counts units, so the

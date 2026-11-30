@@ -96,10 +96,6 @@ pub(crate) struct UnitState {
     /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
     /// `Walk::relax` is active and a unit's own stream is being written.
     pub relax: Option<crate::relax::UnitRelax>,
-    /// Innermost declaration whose stream is currently being written
-    /// (`decl::decl_stream`), used to locate enclosing lexical scopes for
-    /// non-overloadable G-pat sites without a written-reference entry.
-    pub current_decl: Option<DeclId>,
     /// S6 exclusion counters (`m4-trusted-base-gaps.md` §3.1, WP-189):
     /// non-zero inside a lambda's `requires`-clause.
     pub s6_lambda_requires: u32,
@@ -108,10 +104,6 @@ pub(crate) struct UnitState {
     /// Non-zero inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
     /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
     pub s6_unevaluated: u32,
-    /// `BinaryOp::LAnd` / `LOr` nodes on the unparenthesized top-level
-    /// constraint spine of a `requires`-clause or `concept` definition
-    /// (WP-189 Option A; C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).
-    pub constraint_spine: std::collections::BTreeSet<slip_kiln::kiln::ast::ExprId>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -265,11 +257,9 @@ impl UnitState {
             has_templated_stream,
             operands,
             relax,
-            current_decl,
             s6_lambda_requires,
             s6_generic_lambda_body,
             s6_unevaluated,
-            constraint_spine,
         } = self;
         if locals.capacity() > 256 {
             *locals = FastMap::default();
@@ -311,12 +301,10 @@ impl UnitState {
         *has_templated_stream = false;
         operands.clear_for_pool();
         *relax = None;
-        // WP-189's G-pat state (S6 exclusions, constraint spine).
-        *current_decl = None;
+        // WP-189's G-pat state (S6 exclusions).
         *s6_lambda_requires = 0;
         *s6_generic_lambda_body = 0;
         *s6_unevaluated = 0;
-        constraint_spine.clear();
     }
 }
 
@@ -1108,12 +1096,6 @@ impl<'a> Walk<'a> {
     pub(crate) const fn is_s6_excluded(&self) -> bool {
         self.unit.s6_lambda_requires > 0
             || (self.unit.s6_generic_lambda_body > 0 && self.unit.s6_unevaluated > 0)
-    }
-
-    /// Whether `expr` lies on the unparenthesized top-level `&&`/`||` spine of
-    /// a `requires`-clause or `concept` definition (WP-189 Option A).
-    pub(crate) fn is_on_constraint_spine(&self, expr: slip_kiln::kiln::ast::ExprId) -> bool {
-        self.unit.constraint_spine.contains(&expr)
     }
 
     /// Whether what is written now goes into the own stream of the unit

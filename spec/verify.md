@@ -1552,8 +1552,9 @@ neither image has an alternate for `k`, both units have a `RelaxedUnit`
 equal, and every site passes, then the pair is an **accepted difference**
 recorded in `Comparison::accepted` (and no `changed` or `derived_changed`
 finding is emitted). Each changed set site records `flags` (`model.md`
-§8.11): `exposed` (bit 0) unless the site is `non_overloadable` or
-`constraint_spine` on either side, and `main_file` (bit 1) when some element
+§8.11): `exposed` (bit 0), always set since WP-189's `non_overloadable` and
+`constraint_spine` interims were retired at Kiln pin `fba458ceb` (a reader
+honours a record without it), and `main_file` (bit 1) when some element
 passed by the main-file exemption alone. A site passes when its strict payloads are equal; or it is
 a set site (`keep == false`) accepted under **condition 1** (a namespace rule
 with non-zero `rule_use` in this observer) and **condition 2** (each side's
@@ -1599,8 +1600,7 @@ its real path, lacks a source extension (`.cpp .cc .cxx .c++ .cp .C`, case
 as written: so `.h .hh .hpp .hxx .inc .ipp .tcc`, module-interface
 extensions and an extensionless file are refused, even with `-x c++`).
 `scoped == 4` (a mover or destination member at a site whose context did
-not move), a gained `scoped == 3`, and `scoped == 0` never pass; this applies identically to
-`non_overloadable` and `constraint_spine` sites, `digest.md` §8.1); or it is a string site accepted with a namespace rule in
+not move), a gained `scoped == 3`, and `scoped == 0` never pass); or it is a string site accepted with a namespace rule in
 the declaration, equal non-empty `marks`, and every claim holding in both
 parses of this observer. If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
@@ -3445,13 +3445,12 @@ empty message.
     is not `clear` is refused in the main file too. That covers a
     using-declaration on the chain, or a hider in both images. The main-file
     exemption is only for movers and lost non-moving members.
-  Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d);
-  a key whose changed sites are all `non_overloadable` or
-  `constraint_spine` carries no exposure. For
-  `non_overloadable` and `constraint_spine` sites (`digest.md` §8.1), ISO C++
-  (`[over.match.oper]/1`, `[temp.constr.op]/1`) guarantees no user-defined
-  operator can be selected for any template arguments, while condition 2 still
-  guards against non-rule-scoped set changes.
+  Only keys with an `exposed` changed site get the note (WP-189 FR2 N-d).
+  Every changed set site is exposed: an operator expression where ISO C++
+  (`[over.match.oper]/1`, `[temp.constr.op]`) guarantees no user-defined
+  operator can be selected has no set site at all (`digest.md` §8.1; WP-189's
+  `non_overloadable` and `constraint_spine` interims, which carried no
+  exposure, were retired at Kiln pin `fba458ceb`).
 - **Dependent tokens not witnessed in a matched unit** (WP-154). A
   declared `Token` (§2) excuses only the spelling of the dependent name
   at that post-image byte range, and is vouched in an observer only when

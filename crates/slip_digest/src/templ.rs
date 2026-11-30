@@ -301,11 +301,7 @@ pub(crate) fn template_info(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         let read = crate::units::defining_decl(w, p).unwrap_or(p);
         w.decl_stream(s, read, p);
     }
-    if ast.decls.get(d).kind() == DeclKind::Concept {
-        crate::expr::concept_constraint_opt(w, s, constraint);
-    } else {
-        crate::expr::child_opt(w, s, constraint);
-    }
+    crate::expr::child_opt(w, s, constraint);
 }
 
 /// `record TemplLink` (§9.1): the `templ` row of the payload record of
