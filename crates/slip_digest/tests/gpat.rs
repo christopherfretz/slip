@@ -6030,8 +6030,11 @@ fn fr5_extern_c_mover_is_a_mover() {
 /// - `c-hider-ro-global-mv`, `c-hider-owned-global-mv` (a global first
 ///   declaration, an owned redeclaration moves in front of the template
 ///   past `f(double)`; was `scoped` 1 passing by the pre-image's hider): 4 -> 1;
-/// - `c-redecl-owned-global` (owned global definition; was 2, accepted in
-///   the main file): 2 -> 1, now refused in the main file too (fail closed).
+/// - `c-redecl-owned-global` (owned global definition; was 5 at round 4,
+///   2 under ruling 1 alone): 2 -> 1, now refused in the main file too
+///   (fail closed);
+/// - `y4-collide-c` (an owned `legacy` redeclaration left in post next to
+///   the moved definition; was 5, accepted anywhere): 2 -> 1.
 #[test]
 fn fr5_c_linkage_split_never_passes() {
     let c_def = "#pragma once\nextern \"C\" inline int f(int) { return 1; }\n";
@@ -6045,6 +6048,14 @@ fn fr5_c_linkage_split_never_passes() {
             "",
             FR5_C_FN,
             &[("dest.h", "#pragma once\nnamespace acme { extern \"C\" int f(int); }\n", true)],
+            &[],
+            true,
+        ),
+        (
+            "y4-collide-c",
+            "",
+            FR5_C_FN,
+            &[("leg.h", "#pragma once\nnamespace legacy { extern \"C\" int f(int); }\n", false)],
             &[],
             true,
         ),
@@ -6067,6 +6078,27 @@ fn fr5_c_linkage_split_never_passes() {
                 res.accepted()
             );
         }
+    }
+
+    // Y4 (the "unmoved in a source namespace" exclusion of `moved_keys`) is
+    // equivalent: with C++ linkage an owned `legacy::f(int)` left in post
+    // and the moved `acme::f(int)` share a key, the gained element is
+    // `scoped` 5, and the observer has a strict `Indeterminate` finding.
+    let collide: Fr5Case<'_> = (
+        "y4-collide",
+        "",
+        "inline int f(int) { return 1; }",
+        &[("leg.h", "#pragma once\nnamespace legacy { int f(int); }\n", false)],
+        &[],
+        true,
+    );
+    for place in ["header", "main"] {
+        let (res, _) = fr5_run(&collide, place);
+        assert!(
+            res.has_finding(FindingKind::Indeterminate),
+            "y4-collide/{place}: the split key is indeterminate: {:?}",
+            res.findings()
+        );
     }
 }
 
