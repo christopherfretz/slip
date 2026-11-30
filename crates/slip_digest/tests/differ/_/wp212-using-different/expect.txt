@@ -1,0 +1,6 @@
+removed <using n1::x>
+removed <shadow n1::x>
+added <using n2::x>
+added <shadow n2::x>
+removed ei<n1::x>()
+added ei<n2::x>()

@@ -1,0 +1,4 @@
+changed D
+added D::x
+removed ei<Base::x>()
+added ei<D::x>()

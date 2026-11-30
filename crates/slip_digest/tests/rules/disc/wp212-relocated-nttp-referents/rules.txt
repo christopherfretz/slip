@@ -1,0 +1,3 @@
+# WP-212: relocated function, function template spec, variable, variable template spec,
+# member function, data member, and class-type NTTP all map to the same specialisation keys.
+relocate acme => :: legacy

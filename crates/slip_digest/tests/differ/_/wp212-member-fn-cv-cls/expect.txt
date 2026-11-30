@@ -1,0 +1,2 @@
+removed use(S<&C::m()>)
+added use(S<&C::m() const>)

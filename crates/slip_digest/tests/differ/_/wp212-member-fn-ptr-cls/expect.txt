@@ -1,0 +1,4 @@
+changed C
+added C::m(int)
+removed use(S<&(void C::m<int>(int))>)
+added use(S<&C::m(int)>)

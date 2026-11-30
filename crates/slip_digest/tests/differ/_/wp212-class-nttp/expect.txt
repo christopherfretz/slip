@@ -1,0 +1,3 @@
+added f(int)
+removed ei<Box{&(void f<int>(int))}>()
+added ei<Box{&f(int)}>()

@@ -1,0 +1,3 @@
+added f(int)
+removed use(S<&(void f<int>(int))>)
+added use(S<&f(int)>)

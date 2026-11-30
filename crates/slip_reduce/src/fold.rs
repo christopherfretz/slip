@@ -1635,7 +1635,9 @@ fn resolve_policy(
         let norm = normalise_signature(&info.name);
         // SF-H3 (WP-175 FR8): an entity first declared at block scope (`extern int x;`,
         // `int h();` in a function body) displays unqualified, as clang's qualified name
-        // does (`slip_digest::display_name`, which digests depend on, is unchanged), and the
+        // does (`slip_digest::display_name` is never hashed and keeps block-scope-first
+        // entities unqualified; WP-212 aligned its scope specialisations and NTTP
+        // referents with `Output::names`), and the
         // merged name is the least observed: index it under its enclosing-namespace-
         // qualified name instead, so `stay legacy::x` names it. SF-I3 (WP-175 FR9): only
         // that name: a bare `stay x` or `moves x` names nothing, even when no other entity

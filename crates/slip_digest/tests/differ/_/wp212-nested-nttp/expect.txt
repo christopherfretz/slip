@@ -1,0 +1,3 @@
+added f(int)
+removed ei<&Holder<&(void f<int>(int))>::g(int)>()
+added ei<&Holder<&f(int)>::g(int)>()
