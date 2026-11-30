@@ -306,9 +306,10 @@ fn migrate_map_cost_on_lib_support() {
 /// WP-194 fix round 2, ruling 7 (class D): how often the copied-header rule
 /// refuses on real code. Over the units of `SLIP_COST_ONLY` (default
 /// `/llvm/lib/Support/`), every namespace opening written in an owned file:
-/// how many headers hold an expansion, and how many of those a copy at the
-/// opening's closing brace (the farthest copy point) would refuse. Each opening
-/// counts once over every unit (refused if any unit refuses).
+/// how many headers hold an expansion, and how many headers (with or without an
+/// expansion, since fix round 3, ruling 1) a copy of the header's bytes at the
+/// opening's `{` and at its closing brace (the farthest copy point) would refuse.
+/// Each opening counts once over every unit (refused if any unit refuses).
 #[test]
 #[ignore = "by hand, in release mode: needs the LLVM corpus (SLIP_CORPUS_DIR)"]
 #[allow(clippy::too_many_lines)]
@@ -375,8 +376,11 @@ fn class_d_over_refusal_on_corpus() {
                 };
                 let map = maps.entry(f).or_insert_with(|| FileCondMap::build(unit, f));
                 let has = map.header_expansions(unit, &op).is_some_and(|(_, e)| !e.is_empty());
-                let at_lo = has && map.header_macros_change(unit, &op, op.body_lo);
-                let at_hi = has && map.header_macros_change(unit, &op, op.body_hi);
+                // Fix round 3 (ruling 1): any copied header is checked, with or
+                // without an expansion in it (a header identifier may become a
+                // macro); copied bytes, no new name written.
+                let at_lo = map.header_macros_change(unit, &op, op.body_lo, true, &[]);
+                let at_hi = map.header_macros_change(unit, &op, op.body_hi, true, &[]);
                 rows.push(((path.to_vec(), op.open_offset), (has, at_lo, at_hi)));
             }
             if rows.is_empty() {
@@ -407,10 +411,11 @@ fn class_d_over_refusal_on_corpus() {
         obs.len(),
         all.len()
     );
-    for ((path, off), v) in all.iter().filter(|(_, v)| v.0).take(40) {
+    for ((path, off), v) in all.iter().filter(|(_, v)| v.1 || v.2).take(40) {
         eprintln!(
-            "CLASS_D_ROW|{}:{off}|refused_lo={}|refused_close={}",
+            "CLASS_D_ROW|{}:{off}|expansion={}|refused_lo={}|refused_close={}",
             String::from_utf8_lossy(path),
+            v.0,
             v.1,
             v.2
         );

@@ -24,9 +24,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::attr::AttrNode;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
-use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Std, TokKind};
+use slip_kiln::kiln::ast::ids::{AnnId, AttrId, DeclId};
+use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, Symbol, TokKind};
 use slip_kiln::kiln::pp::{CondIx, CondKind, CondOutcome, DefSource, IncContext, StackKind};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
@@ -49,8 +50,8 @@ use super::blocks::{
     owned_macro_body_token, rule_new_tail,
 };
 use super::opening::{
-    HeaderTok, OpeningWriter, header_has_directive, name_copy_range, opening_writer,
-    opening_writes_inline, owned_macro_header,
+    HeaderTok, OpeningWriter, WroteInline, header_bytes_plain, header_has_directive,
+    name_copy_range, opening_writer, opening_writes_inline, owned_macro_header,
 };
 use super::{
     FileCache, FriendTies, NsCache, friend_ties, is_synthetic_or_invalid, namespace_scope_unit,
@@ -230,7 +231,17 @@ pub struct FileCondMap {
     /// `(inclusion base, offset, ExpIx)` sorted, made on first use (class D,
     /// [`FileCondMap::header_macros_change`]).
     macro_rows: std::cell::OnceCell<Vec<(u32, u64, u32)>>,
+    /// Every `#define`, `#undef` and `pop_macro` of a file, placed in this map's file:
+    /// `(inclusion base, offset, name)` sorted, at each inclusion of the file it
+    /// happens in or under; and the names of those Kiln's record places nowhere,
+    /// which count in every window. Made on first use (class D,
+    /// [`FileCondMap::header_macros_change`]).
+    event_rows: std::cell::OnceCell<EventRows>,
 }
+
+/// A file's macro events placed in a [`FileCondMap`]'s file, and those placed
+/// nowhere (see `FileCondMap::event_rows`).
+type EventRows = (Vec<(u32, u64, Symbol)>, Vec<Symbol>);
 
 impl FileCondMap {
     /// Builds the conditional map for `file` from `unit.pp_record()`.
@@ -306,6 +317,7 @@ impl FileCondMap {
             directive_ranges,
             skipped_spans,
             macro_rows: std::cell::OnceCell::new(),
+            event_rows: std::cell::OnceCell::new(),
         }
     }
 
@@ -370,63 +382,301 @@ impl FileCondMap {
         Some((hb, exps))
     }
 
-    /// Class D (WP-194 fix round 2, ruling 7): whether a copy at byte `at` of the
-    /// header of `op` (in this map's file, `op.open_offset..op.body_lo`) would not
-    /// mean what the header means. Read from Kiln's preprocessing record alone,
-    /// never by lexing: every expansion whose outermost invocation is written in
-    /// the header (and every expansion nested in it) must
-    ///
-    /// - not be a builtin's (`_Pragma`, `__LINE__`, `__COUNTER__`, ...: R-D2), and
-    /// - expand a definition still in effect at `at`: no `#define`, `#undef` or
-    ///   `pop_macro` of its name lies between the header's end and `at`, in this
-    ///   inclusion of the file or in one it includes there (R-D1).
-    ///
-    /// `true` (refuse) also when the unit has no record, or a record with gaps
-    /// while the header holds an expansion.
-    pub fn header_macros_change(&self, unit: &Unit<'_>, op: &ChainOpening, at: u64) -> bool {
-        let Some(pp) = unit.pp_record() else { return true };
+    /// The names of the `#define`, `#undef` and `pop_macro` events that happen in
+    /// bytes `lo..at` of the inclusion of `file` based at `hb`, or in a file that
+    /// inclusion includes there, with the names of the events Kiln's record places
+    /// in no file: from Kiln's preprocessing record (class D).
+    fn window_events(
+        &self,
+        unit: &Unit<'_>,
+        pp: &slip_kiln::kiln::pp::PpRecord,
+        file: FileId,
+        hb: u32,
+        lo: u64,
+        at: u64,
+    ) -> Vec<Symbol> {
         let sm = unit.sm();
-        let Some((hb, exps)) = self.header_expansions(unit, op) else { return true };
-        let mut names = BTreeSet::new();
-        for &e in &exps {
-            let def = pp.def(pp.exp(e).def);
-            if def.source == DefSource::Builtin {
-                return true;
+        let (rows, unplaced) = self.event_rows.get_or_init(|| {
+            let mut rows: Vec<(u32, u64, Symbol)> = Vec::new();
+            let mut unplaced: Vec<Symbol> = Vec::new();
+            // An event at `l`, walked out through the inclusions holding it: a row at
+            // every level that is `file`.
+            let mut place = |mut l: Loc, name: Symbol| {
+                for _ in 0..4096 {
+                    let fl = sm.expansion_loc(l);
+                    let Some((f, off)) = sm.offset_of(fl) else {
+                        unplaced.push(name);
+                        return;
+                    };
+                    if f == file {
+                        rows.push((fl.to_raw() - off, u64::from(off), name));
+                    }
+                    match pp.inclusion_of(sm, fl) {
+                        IncContext::Inclusion(i) => l = pp.inc(i).hash,
+                        _ => return,
+                    }
+                }
+                unplaced.push(name);
+            };
+            for d in pp.defs() {
+                if d.source == DefSource::File {
+                    place(d.hash, d.def.name());
+                }
             }
-            names.insert(def.def.name());
+            for u in pp.undefs() {
+                if u.source == DefSource::File {
+                    place(u.hash, u.name);
+                }
+            }
+            for ev in pp.stack_events() {
+                if ev.kind() == StackKind::Pop {
+                    place(ev.at, ev.name);
+                }
+            }
+            rows.sort_unstable();
+            unplaced.sort_unstable();
+            unplaced.dedup();
+            (rows, unplaced)
+        });
+        let start = rows.partition_point(|&(b, off, _)| (b, off) < (hb, lo));
+        let mut out: Vec<Symbol> = rows[start..]
+            .iter()
+            .take_while(|&&(b, off, _)| b == hb && off < at)
+            .map(|&(_, _, n)| n)
+            .collect();
+        out.extend(unplaced.iter().copied());
+        out
+    }
+
+    /// What the header of `op` spells, from Kiln's records (class D): the names of
+    /// the namespaces it opens (the AST: `op.decl` and the enclosing namespaces that
+    /// share its declaration, `namespace a::b {`), the keywords a header holds
+    /// (`namespace`, `inline`, `export`), the names a wrap writes in its place
+    /// (`new_names`), and, when the header's bytes are copied (`copy`), the names and
+    /// replacement lists (Kiln's `MacroDef::body` tokens) of every expansion it
+    /// holds, nested ones included. [`HeaderIdents::Unknown`] where the records do
+    /// not give every identifier: an expansion with argument tokens (Kiln records
+    /// their locations, not what they spell), a replacement list that pastes (`##`),
+    /// or an attribute the AST records in the header (its tokens are not recorded).
+    /// The second value is whether the header expands a builtin; `None` when the
+    /// unit has no record or the opening no location.
+    fn header_idents(
+        &self,
+        unit: &Unit<'_>,
+        op: &ChainOpening,
+        copy: bool,
+        new_names: &[&[NameComponent]],
+    ) -> Option<(HeaderIdents, bool, u32)> {
+        let pp = unit.pp_record()?;
+        let ast = unit.ast();
+        let sm = unit.sm();
+        let interner = unit.interner();
+        let (hb, exps) = self.header_expansions(unit, op)?;
+        let mut ids: BTreeSet<Symbol> = BTreeSet::new();
+        let mut known = true;
+        let mut builtin = false;
+        for kw in ["namespace", "inline", "export"] {
+            ids.extend(interner.get(kw));
         }
-        if exps.is_empty() {
+        for c in new_names.iter().flat_map(|n| n.iter()) {
+            ids.extend(std::str::from_utf8(&c.text).ok().and_then(|t| interner.get(t)));
+        }
+        let ext0 = ast.decl_extents.get(op.decl)?;
+        let mut cur = Some(op.decl);
+        while let Some(d) = cur {
+            if ast.decls.get(d).kind() != DeclKind::Namespace
+                || ast.decl_extents.get(d).is_none_or(|e| e.full != ext0.full)
+            {
+                break;
+            }
+            ids.extend(ast.decls.get(d).name().as_ident());
+            let in_header = |l: Loc| {
+                l.is_valid()
+                    && sm.offset_of(sm.expansion_loc(l)).is_some_and(|(f, off)| {
+                        f == op.file
+                            && op.open_offset <= u64::from(off)
+                            && u64::from(off) < op.body_lo
+                    })
+            };
+            if ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).any(|a| {
+                let node = ast.attrs.get(a);
+                node.flags & (AttrNode::IMPLICIT | AttrNode::INHERITED) == 0
+                    && in_header(node.loc)
+                    && !attr_from_whole_expansion(pp, sm, interner, &exps, node.loc)
+            }) || ast
+                .lists
+                .iter::<AnnId>(ast.annots.of_decl(d))
+                .any(|a| in_header(ast.annots.get(a).loc))
+            {
+                known = false;
+            }
+            cur = ast.decls.lexical_ctx(d);
+        }
+        if copy {
+            // Kiln drops an attribute it does not know (`unknown attribute ignored`)
+            // with no record of its tokens: only header bytes of identifier
+            // characters, colons and blanks show that every token is one the
+            // records name (fail closed; ledger row 3).
+            let text = sm.text(op.file).as_bytes();
+            let header = usize::try_from(op.open_offset)
+                .ok()
+                .zip(usize::try_from(op.body_lo).ok())
+                .and_then(|(lo, hi)| text.get(lo..hi));
+            if !header.is_some_and(header_bytes_plain) {
+                known = false;
+            }
+            for &e in &exps {
+                let x = pp.exp(e);
+                let def = pp.def(x.def);
+                if def.source == DefSource::Builtin {
+                    builtin = true;
+                }
+                ids.insert(def.def.name());
+                for tok in def.def.body() {
+                    match tok.kind {
+                        TokKind::Identifier(s) => {
+                            ids.insert(s);
+                        }
+                        TokKind::Punct(Punct::HashHash) => known = false,
+                        _ => {}
+                    }
+                }
+                if pp.args(e).any(|arg| !arg.toks.is_empty()) {
+                    known = false;
+                }
+            }
+        }
+        let idents = if known { HeaderIdents::Known(ids) } else { HeaderIdents::Unknown };
+        Some((idents, builtin, hb))
+    }
+
+    /// Class D (WP-194 fix rounds 2 and 3; `spec/migrate.md` `directive`): whether a
+    /// copy at byte `at` of the header of `op` (in this map's file,
+    /// `op.open_offset..op.body_lo`), its bytes (`copy`) or its respelling, with the
+    /// names `new_names` written in it, would not mean what the header means where
+    /// it is written. Read from Kiln's records alone, never by lexing
+    /// ([`FileCondMap::header_idents`], [`FileCondMap::window_events`]); decided by
+    /// [`class_d_refuses`].
+    pub fn header_macros_change(
+        &self,
+        unit: &Unit<'_>,
+        op: &ChainOpening,
+        at: u64,
+        copy: bool,
+        new_names: &[&[NameComponent]],
+    ) -> bool {
+        let Some(pp) = unit.pp_record() else {
+            return class_d_refuses(&ClassDFacts::no_record());
+        };
+        let Some((idents, builtin, hb)) = self.header_idents(unit, op, copy, new_names) else {
+            return class_d_refuses(&ClassDFacts::no_record());
+        };
+        let window_events = self.window_events(unit, pp, op.file, hb, op.open_offset, at);
+        class_d_refuses(&ClassDFacts {
+            record_complete: pp.is_complete(),
+            builtin,
+            idents,
+            window_events,
+        })
+    }
+}
+
+/// Whether the attribute whose attribute-token is at `loc` comes from one of the
+/// header's top-level expansions `exps` whose replacement list is whole
+/// attribute-specifiers (`__attribute__((...))`, `[[...]]`, `__declspec(...)`,
+/// `alignas(...)`, brackets balanced, nothing else) and which takes no argument
+/// tokens: then every token of the attribute is a token of that replacement list,
+/// which Kiln's definition record gives (`LLVM_LIBRARY_VISIBILITY`). Read from
+/// Kiln's records: the expansion's name location and the definition's tokens.
+fn attr_from_whole_expansion(
+    pp: &slip_kiln::kiln::pp::PpRecord,
+    sm: &SourceManager,
+    interner: &Interner,
+    exps: &[slip_kiln::kiln::pp::ExpIx],
+    loc: Loc,
+) -> bool {
+    if !loc.is_macro() {
+        return false;
+    }
+    let at = sm.expansion_loc(loc);
+    let specs = ["__attribute__", "__declspec", "alignas"].map(|k| interner.get(k));
+    exps.iter().any(|&e| {
+        let x = pp.exp(e);
+        if pp.parent(e).is_some() || x.name != at || pp.args(e).any(|arg| !arg.toks.is_empty()) {
             return false;
         }
-        if !pp.is_complete() {
-            return true;
-        }
-        // Whether the event at `l` happens between the header's end and `at` in this
-        // inclusion: walked out through the inclusions holding it to this one.
-        let between = |mut l: Loc| -> bool {
-            for _ in 0..4096 {
-                let fl = sm.expansion_loc(l);
-                let Some((f, off)) = sm.offset_of(fl) else { return true };
-                if f == op.file && fl.to_raw() - off == hb {
-                    return op.body_lo <= u64::from(off) && u64::from(off) < at;
-                }
-                match pp.inclusion_of(sm, fl) {
-                    IncContext::Inclusion(i) => l = pp.inc(i).hash,
-                    _ => return false,
-                }
+        let mut depth = 0u32;
+        let mut after_spec = false;
+        let mut any = false;
+        for tok in pp.def(x.def).def.body() {
+            any = true;
+            match tok.kind {
+                TokKind::Punct(Punct::LSquare) => depth += 1,
+                TokKind::Punct(Punct::LParen) if depth > 0 || after_spec => depth += 1,
+                TokKind::Punct(Punct::RSquare | Punct::RParen) if depth > 0 => depth -= 1,
+                TokKind::Identifier(s) if depth == 0 && specs.contains(&Some(s)) => {}
+                _ if depth > 0 => {}
+                _ => return false,
             }
-            true
-        };
-        pp.defs().iter().any(|d| {
-            d.source == DefSource::File && names.contains(&d.def.name()) && between(d.hash)
-        }) || pp
-            .undefs()
-            .iter()
-            .any(|u| u.source == DefSource::File && names.contains(&u.name) && between(u.hash))
-            || pp
-                .stack_events()
-                .iter()
-                .any(|ev| ev.kind() == StackKind::Pop && names.contains(&ev.name) && between(ev.at))
+            after_spec = depth == 0 && matches!(tok.kind, TokKind::Identifier(_));
+        }
+        any && depth == 0
+    })
+}
+
+/// What a copied header spells, as Kiln's records give it (class D; WP-194 fix
+/// round 3, ruling 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeaderIdents {
+    /// Every identifier the header spells, directly or through the expansions it
+    /// holds (their names and replacement lists, transitively).
+    Known(BTreeSet<Symbol>),
+    /// Kiln's records do not give every identifier the header spells.
+    Unknown,
+}
+
+/// The inputs of class D's decision for one copy of a header, every one from
+/// Kiln's records ([`FileCondMap::header_macros_change`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassDFacts {
+    /// The unit has a preprocessing record and it has no gap (`PpRecord::is_complete`).
+    pub record_complete: bool,
+    /// The header expands a builtin (`__LINE__`, `__COUNTER__`, `_Pragma`, ...).
+    pub builtin: bool,
+    /// What the header spells.
+    pub idents: HeaderIdents,
+    /// The names of the `#define`, `#undef` and `pop_macro` events between the
+    /// header and the copy point (the window).
+    pub window_events: Vec<Symbol>,
+}
+
+impl ClassDFacts {
+    /// The facts of a unit with no record (or an opening with no location).
+    pub fn no_record() -> Self {
+        ClassDFacts {
+            record_complete: false,
+            builtin: false,
+            idents: HeaderIdents::Unknown,
+            window_events: Vec::new(),
+        }
+    }
+}
+
+/// Class D's rule (WP-194 fix round 3, ruling 1): a copy of a header means what the
+/// header meant unless
+///
+/// - the record is missing or has a gap (an event may be missing): refuse;
+/// - the header expands a builtin (its value depends on where it expands): refuse;
+/// - a `#define`, `#undef` or `pop_macro` in the window names an identifier the
+///   header spells: refuse; where the records do not give every identifier
+///   ([`HeaderIdents::Unknown`]), any such event in the window refuses.
+pub fn class_d_refuses(f: &ClassDFacts) -> bool {
+    if !f.record_complete || f.builtin {
+        return true;
+    }
+    match &f.idents {
+        HeaderIdents::Unknown => !f.window_events.is_empty(),
+        HeaderIdents::Known(ids) => f.window_events.iter().any(|n| ids.contains(n)),
     }
 }
 
@@ -838,11 +1088,13 @@ pub fn plan_wrap(
 
     // Class D (WP-194 fix round 2, ruling 7): a header copied from the file at an
     // insertion point must mean there what it meant where it is written.
-    for (levels, at) in [(lead_levels, lead_at), (trail_levels, trail_at)] {
+    // Fix round 3 (ruling 1): a respelled header too, over the names it writes.
+    for (levels, at, names) in
+        [(lead_levels, lead_at, reopen_name), (trail_levels, trail_at, outer_name)]
+    {
         for (idx, op) in chain[..levels].iter().enumerate() {
-            if matches!(header_source(unit, op, idx == 0), Some(HeaderSource::Copy))
-                && cond_map.header_macros_change(unit, op, at)
-            {
+            let copy = matches!(header_source(unit, op, idx == 0), Some(HeaderSource::Copy));
+            if cond_map.header_macros_change(unit, op, at, copy, &[names]) {
                 let hi = first_token_hi(text, op.open_offset, op.body_lo).unwrap_or(op.body_lo);
                 return Ok(WrapPlan::Refuse {
                     file,
@@ -1209,10 +1461,17 @@ pub fn plan_wraps<L: BasisPartLoader>(
             let dest_has_inline = meta.is_some_and(|m| m.dest_has_inline);
             let dest_has_non_inline = meta.is_some_and(|m| m.dest_has_non_inline);
 
-            let is_mismatch =
-                (from_is_inline && dest_has_non_inline) || (!from_is_inline && dest_has_inline);
-            let is_reopening =
-                from_is_inline && from_first_readonly && !opening_writes_inline(unit, d);
+            // WP-194 fix round 3 (ruling 2): an opening whose written `inline` Kiln's
+            // records do not give refuses `inline_mismatch` where the rule needs it.
+            let wrote = if from_is_inline && from_first_readonly {
+                opening_writes_inline(unit, d)
+            } else {
+                WroteInline::Yes
+            };
+            let is_mismatch = (from_is_inline && dest_has_non_inline)
+                || (!from_is_inline && dest_has_inline)
+                || wrote == WroteInline::Unclear;
+            let is_reopening = wrote == WroteInline::No;
 
             if is_mismatch || is_reopening {
                 let movers = collect_block_movers(ast, sm, d, keys, &mut file_cache, &ties, basis)?;
@@ -1348,47 +1607,55 @@ pub fn plan_wraps<L: BasisPartLoader>(
     // that lands there must write `inline`. Each unit checks its own order, so the
     // rule holds in every observer's order.
     for openings in openings_of.values() {
-        let wrote: Vec<bool> = openings.iter().map(|&d| opening_writes_inline(unit, d)).collect();
-        if !wrote.contains(&true) || !wrote.contains(&false) {
+        // WP-194 fix round 3 (ruling 2): each opening's written `inline` is WP-193
+        // fix round 7's reading ([`opening_writes_inline`]). Where it is
+        // [`WroteInline::Unclear`] on the entity's first declaration in this unit,
+        // the AST flag is that declaration's own keyword (the record WP-193's
+        // reading checks a first declaration against); on any other opening it is
+        // unknown. The rule is then checked under every answer the unknown
+        // openings could have: an opening that is a culprit under some answer is
+        // refused, `inline_reopening` when it is one under every answer and
+        // `inline_mismatch` otherwise (its `inline` decides). Past
+        // [`MAX_UNKNOWN_INLINE`] unknown openings, every opening landing in `acme`
+        // is refused `inline_mismatch` (once pinned, none does).
+        let entity_inline = openings
+            .first()
+            .and_then(|&d| ast.decls.namespace(ast.first(d)))
+            .is_some_and(NamespaceData::is_inline);
+        if !entity_inline {
+            continue;
+        }
+        let mut base: Vec<bool> = Vec::with_capacity(openings.len());
+        let mut unknown: Vec<usize> = Vec::new();
+        for (i, &d) in openings.iter().enumerate() {
+            base.push(match opening_writes_inline(unit, d) {
+                WroteInline::Yes => true,
+                WroteInline::No => false,
+                WroteInline::Unclear if ast.first(d) == d => entity_inline,
+                WroteInline::Unclear => {
+                    unknown.push(i);
+                    false
+                }
+            });
+        }
+        if unknown.is_empty() && base.iter().all(|&w| w) {
             continue;
         }
         let mut lands: Vec<Landing> = Vec::with_capacity(openings.len());
         for &d in openings {
             lands.push(opening_landing(ast, sm, rule, d, &mut ns_cache, &mut file_cache, basis)?);
         }
-        // The openings whose movers a violation pins.
-        let mut culprits: Vec<usize> = Vec::new();
-        // `legacy`: the first opening in this unit's order writes `inline` (the source
-        // is well-formed); when it lands only in `acme`, a later plain opening is first
-        // in `legacy`. Pin the first opening's movers: it then lands in `legacy`.
-        if let Some(first_legacy) = lands.iter().position(|l| l.legacy)
-            && !wrote[first_legacy]
-            && wrote[first_legacy + 1..].iter().chain(&wrote[..first_legacy]).any(|&w| w)
-        {
-            culprits.extend((0..first_legacy).filter(|&i| lands[i].acme));
-        }
-        // `acme`: the plain openings that land in `acme` before the first inline one
-        // that does (all of them when none does). Once pinned they land in `legacy`,
-        // after the first opening, which writes `inline`.
-        if let Some(first_acme) = lands.iter().position(|l| l.acme)
-            && !wrote[first_acme]
-        {
-            let first_inline_acme = (0..openings.len()).find(|&i| lands[i].acme && wrote[i]);
-            culprits.extend(
-                (first_acme..first_inline_acme.unwrap_or(openings.len()))
-                    .filter(|&i| lands[i].acme && !wrote[i]),
-            );
-        }
-        culprits.sort_unstable();
-        culprits.dedup();
+        let (culprits, always) = inline_culprits(&lands, &base, &unknown);
         for i in culprits {
+            let reason =
+                if always.contains(&i) { Reason::InlineReopening } else { Reason::InlineMismatch };
             let d = openings[i];
             let Some(ext) = ast.decl_extents.get(d) else { continue };
             let Some((open_file, open_offset)) = opening_start(sm, ext.full) else { continue };
             let close_offset = opening_file_span(sm, ext.full).map(|(_, _, hi)| hi);
             let (anc_file, anc_lo, anc_hi, anc_tier, anc_macro) =
                 opening_anchor(unit, ext.full.lo, open_file, open_offset, close_offset);
-            if !inline_checked_anchors.insert((anc_file, anc_lo, Reason::InlineReopening)) {
+            if !inline_checked_anchors.insert((anc_file, anc_lo, reason)) {
                 continue;
             }
             // The opening's movers; an empty opening's are its root's (`lands.acme`
@@ -1407,12 +1674,22 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 }
             }
             if movers.is_empty() {
-                return Err(format!(
-                    "inconsistent basis: the opening at {}:{open_offset} lands in `{}` with no \
-                     mover to pin",
-                    String::from_utf8_lossy(lands[i].root_at.as_ref().map_or(&[][..], |r| &r.0)),
-                    String::from_utf8_lossy(rule.to.last().map_or(&[][..], Vec::as_slice)),
-                ));
+                // No pin this unit can name cures it (the root moves in another
+                // observer only): the user writes `inline` on the opening, which
+                // [namespace.def.general]/3 allows on an extension of an inline
+                // namespace.
+                builder.push_refuse_no_pin(
+                    anc_file,
+                    anc_lo,
+                    anc_hi,
+                    reason,
+                    anc_tier,
+                    anc_macro,
+                    INLINE_NO_PIN_NOTE.to_vec(),
+                    files,
+                )?;
+                refused += 1;
+                continue;
             }
             for (&k, disp) in &movers {
                 builder.ensure_subject(k, disp.clone());
@@ -1422,7 +1699,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                 anc_file,
                 anc_lo,
                 anc_hi,
-                Reason::InlineReopening,
+                reason,
                 mover_keys.clone(),
                 mover_keys,
                 anc_tier,
@@ -1638,10 +1915,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
             };
             let fallback_movers: &[Digest] =
                 if basis_root_movers.is_empty() { macro_movers } else { &basis_root_movers };
-            // A mixed root with no mover over every observer is mixed by a conditional
-            // group no observer parses (`09` §5.2): a refusal there has nothing to pin.
-            let hides_text = fallback_movers.is_empty()
-                && root_decision.is_some_and(|rd| rd.disposition == BlockDisposition::Mixed);
 
             let mut stayer_displays: BTreeMap<Digest, String> = BTreeMap::new();
             for dm in &direct_members {
@@ -1669,7 +1942,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             block_pins = Some(p.clone());
                             p
                         };
-                        if pins.is_empty() && !hides_text {
+                        if pins.is_empty() {
                             return Err(no_pins_error(rec, dm.lo));
                         }
                         let (rf, rlo, rhi, rtier, rmacro) =
@@ -1761,7 +2034,7 @@ pub fn plan_wraps<L: BasisPartLoader>(
                             block_pins = Some(p.clone());
                             p
                         };
-                        if pins.is_empty() && !hides_text {
+                        if pins.is_empty() {
                             return Err(no_pins_error(rec, lo));
                         }
                         stage.ops.push(Staged::Refuse {
@@ -1784,14 +2057,6 @@ pub fn plan_wraps<L: BasisPartLoader>(
             runs_planned += stage.runs;
             for op in stage.ops {
                 match op {
-                    Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site }
-                        if pins.is_empty() =>
-                    {
-                        builder.push_refuse_hidden_group(
-                            rf, lo, hi, reason, tier, macro_site, files,
-                        )?;
-                        refused += 1;
-                    }
                     Staged::Refuse { file: rf, lo, hi, reason, pins, tier, macro_site } => {
                         let keys_of: Vec<Digest> = pins.iter().map(|(k, _)| *k).collect();
                         for (k, disp) in pins {
@@ -1937,6 +2202,80 @@ fn opening_landing<L: BasisPartLoader>(
         BlockDisposition::Mixed => Landing { acme: true, legacy: true, root: Some(root), root_at },
     })
 }
+
+/// The first-opening rule (`09` §5.3 `inline_reopening`; WP-194 fix round 2, rulings
+/// 5 and 6) over the openings of one namespace in the unit's order: where each
+/// lands (`lands`) and whether it wrote `inline` (`wrote`). [namespace.def]:
+/// `inline` must be written on the opening that first defines a namespace and may be
+/// omitted on later ones. In each target (`acme`, `legacy`), the first opening that
+/// lands there must write `inline`. Returns the openings whose movers a violation
+/// pins, ascending: each lands in `acme`, so pinning moves it to `legacy`.
+fn first_opening_culprits(lands: &[Landing], wrote: &[bool]) -> Vec<usize> {
+    let mut culprits: Vec<usize> = Vec::new();
+    // `legacy`: the first opening in this unit's order writes `inline` (the source
+    // is well-formed); when it lands only in `acme`, a later plain opening is first
+    // in `legacy`. Pin the first opening's movers: it then lands in `legacy`.
+    if let Some(first_legacy) = lands.iter().position(|l| l.legacy)
+        && !wrote[first_legacy]
+        && wrote[first_legacy + 1..].iter().chain(&wrote[..first_legacy]).any(|&w| w)
+    {
+        culprits.extend((0..first_legacy).filter(|&i| lands[i].acme));
+    }
+    // `acme`: the plain openings that land in `acme` before the first inline one
+    // that does (all of them when none does). Once pinned they land in `legacy`,
+    // after the first opening, which writes `inline`.
+    if let Some(first_acme) = lands.iter().position(|l| l.acme)
+        && !wrote[first_acme]
+    {
+        let first_inline_acme = (0..lands.len()).find(|&i| lands[i].acme && wrote[i]);
+        culprits.extend(
+            (first_acme..first_inline_acme.unwrap_or(lands.len()))
+                .filter(|&i| lands[i].acme && !wrote[i]),
+        );
+    }
+    culprits.sort_unstable();
+    culprits.dedup();
+    culprits
+}
+
+/// The most openings of one namespace whose written `inline` is unknown that
+/// [`inline_culprits`] checks under every answer (`2^n` checks).
+const MAX_UNKNOWN_INLINE: usize = 10;
+
+/// The first-opening rule's culprits when the openings `unknown` may write
+/// `inline` or not (`base` holds every other opening's answer): those culprit
+/// under some answer, and those culprit under every answer (WP-194 fix round 3,
+/// ruling 2). Past [`MAX_UNKNOWN_INLINE`] unknown openings, every opening that
+/// lands in `acme`, and none always.
+fn inline_culprits(
+    lands: &[Landing],
+    base: &[bool],
+    unknown: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
+    if unknown.len() > MAX_UNKNOWN_INLINE {
+        return ((0..lands.len()).filter(|&i| lands[i].acme).collect(), Vec::new());
+    }
+    let mut some: BTreeSet<usize> = BTreeSet::new();
+    let mut every: Option<BTreeSet<usize>> = None;
+    for mask in 0u32..(1u32 << unknown.len()) {
+        let mut wrote = base.to_vec();
+        for (bit, &i) in unknown.iter().enumerate() {
+            wrote[i] = (mask >> bit) & 1 == 1;
+        }
+        let c: BTreeSet<usize> = first_opening_culprits(lands, &wrote).into_iter().collect();
+        some.extend(&c);
+        every = Some(match every {
+            None => c,
+            Some(e) => &e & &c,
+        });
+    }
+    (some.into_iter().collect(), every.unwrap_or_default().into_iter().collect())
+}
+
+/// The note of a first-opening refusal with nothing to pin: the user action.
+const INLINE_NO_PIN_NOTE: &[u8] = b"no pin cures this: no mover of this opening's root \
+is parsed here; write `inline` on this opening (it reopens an inline namespace, \
+[namespace.def.general]/3)";
 
 /// The error of a refusal in a mixed block that would pin nothing: the basis
 /// says the block is mixed, so some observer has a mover in its root (WP-194 fix
@@ -2531,4 +2870,83 @@ fn is_only_ws_and_comments(slice: &[u8]) -> bool {
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use slip_kiln::kiln::lex::Interner;
+
+    use super::{
+        ClassDFacts, HeaderIdents, Landing, MAX_UNKNOWN_INLINE, class_d_refuses, inline_culprits,
+    };
+
+    /// Class D's rule on hand-built facts (WP-194 fix round 3, rulings 1 and 4).
+    /// SF-C2: Kiln has no option that makes a record incomplete, so the fail-closed
+    /// rows (no record, a record with a gap) are tested on the predicate the planner
+    /// calls with the record's `is_complete` (the test seam this round chose).
+    #[test]
+    fn class_d_rule_fails_closed() {
+        let i = Interner::new();
+        let (v1, other) = (i.intern("v1"), i.intern("OTHER"));
+        let known = |ids: &[_]| HeaderIdents::Known(ids.iter().copied().collect::<BTreeSet<_>>());
+        let facts = |record_complete, builtin, idents, window_events| ClassDFacts {
+            record_complete,
+            builtin,
+            idents,
+            window_events,
+        };
+        // SF-C2: no record, or a record with a gap, refuses whatever else holds.
+        assert!(class_d_refuses(&ClassDFacts::no_record()));
+        assert!(class_d_refuses(&facts(false, false, known(&[v1]), vec![])));
+        // A builtin in the header refuses.
+        assert!(class_d_refuses(&facts(true, true, known(&[v1]), vec![])));
+        // WA-C1: an event naming a header identifier refuses; another does not.
+        assert!(class_d_refuses(&facts(true, false, known(&[v1]), vec![other, v1])));
+        assert!(!class_d_refuses(&facts(true, false, known(&[v1]), vec![other])));
+        assert!(!class_d_refuses(&facts(true, false, known(&[v1]), vec![])));
+        // Identifiers the records do not give: any event refuses, none does not.
+        assert!(class_d_refuses(&facts(true, false, HeaderIdents::Unknown, vec![other])));
+        assert!(!class_d_refuses(&facts(true, false, HeaderIdents::Unknown, vec![])));
+    }
+
+    /// WA-C2's rule over unknown openings (WP-194 fix round 3, ruling 2): a culprit
+    /// under some answer refuses, `inline_reopening` only when it is one under every
+    /// answer; past [`MAX_UNKNOWN_INLINE`] unknown openings, every opening landing in
+    /// `acme`.
+    #[test]
+    fn inline_culprits_checks_every_answer() {
+        let land = |acme, legacy| Landing { acme, legacy, root: None, root_at: None };
+        // f12's shape: an inline first opening stays, an unknown reopening moves.
+        let lands = [land(false, true), land(true, false)];
+        assert_eq!(inline_culprits(&lands, &[true, false], &[1]), (vec![1], vec![]));
+        // Known plain: the reopening is a culprit under every answer.
+        assert_eq!(inline_culprits(&lands, &[true, false], &[]), (vec![1], vec![1]));
+        // f7's shape, answered: the inline first opening moves, a plain one stays.
+        let lands = [land(true, false), land(false, true)];
+        assert_eq!(inline_culprits(&lands, &[true, false], &[]), (vec![0], vec![0]));
+        // Two unknown reopenings in `acme` after a staying inline first opening: the
+        // first decides; the second decides only when the first is plain.
+        let lands = [land(false, true), land(true, false), land(true, false)];
+        assert_eq!(inline_culprits(&lands, &[true, false, false], &[1, 2]), (vec![1, 2], vec![]));
+        // An inline opening first in `acme`, then `k` unknown ones: no answer makes
+        // a culprit, which the check finds up to the bound; past it, every opening
+        // landing in `acme` refuses.
+        let shape = |k: usize| {
+            let mut lands = vec![land(false, true), land(true, false)];
+            lands.extend((0..k).map(|_| land(true, false)));
+            let mut base = vec![false; k + 2];
+            base[0] = true;
+            base[1] = true;
+            (lands, base, (2..k + 2).collect::<Vec<usize>>())
+        };
+        let (lands, base, unknown) = shape(MAX_UNKNOWN_INLINE);
+        assert_eq!(inline_culprits(&lands, &base, &unknown), (vec![], vec![]));
+        let (lands, base, unknown) = shape(MAX_UNKNOWN_INLINE + 1);
+        assert_eq!(
+            inline_culprits(&lands, &base, &unknown),
+            ((1..MAX_UNKNOWN_INLINE + 3).collect(), vec![])
+        );
+    }
 }

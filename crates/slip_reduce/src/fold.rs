@@ -355,7 +355,6 @@ struct BlockAcc {
     barriers: BTreeSet<MemberBarrier>,
     /// FR10: units with no unit key written at member level, across observers.
     unkeyed: BTreeSet<UnkeyedUnit>,
-    has_skipped_group: bool,
     /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
     /// owned files (`NamespaceOpening::owned_macro`).
     owned_macro: bool,
@@ -750,7 +749,6 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
-                            has_skipped_group: false,
                             owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
@@ -774,7 +772,9 @@ fn fold_from_summary(
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
-                        acc.has_skipped_group |= op.has_skipped_group;
+                        // `op.has_skipped_group` is not read: since WP-194 fix round
+                        // 3 (ruling 3) a block with no mover is kept whole whatever
+                        // groups it skips, and one with a mover is mixed or moves.
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
                     }
@@ -1180,11 +1180,10 @@ fn fold_from_summary(
                 direct_movers.push(mv);
             }
 
-            // B1: count stayers, movers and skipped groups across nested openings in the same
+            // B1: count stayers and movers across nested openings in the same
             // file by offset containment (`parent.body_lo <= child.open_offset && child.close_offset <= parent.body_hi`).
             let mut total_stayers = vec![0usize; n];
             let mut total_movers = vec![0usize; n];
-            let mut total_skipped = vec![false; n];
             let mut subtree_movers: Vec<BTreeSet<Digest>> = vec![BTreeSet::new(); n];
             let mut nested_spans: Vec<Vec<(u64, u64)>> = vec![Vec::new(); n];
             let mut enclosing: Vec<Option<usize>> = vec![None; n];
@@ -1193,7 +1192,6 @@ fn fold_from_summary(
                 let (oi, ai) = ordered[i];
                 total_stayers[i] = direct_stayers[i].len();
                 total_movers[i] = direct_movers[i].len();
-                total_skipped[i] = ai.has_skipped_group;
                 subtree_movers[i].extend(direct_movers[i].iter().map(|m| m.key));
                 for j in (i + 1)..n {
                     let (oj, aj) = ordered[j];
@@ -1203,7 +1201,6 @@ fn fold_from_summary(
                     if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
-                        total_skipped[i] |= aj.has_skipped_group;
                         subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
                         nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter
@@ -1213,32 +1210,17 @@ fn fold_from_summary(
                 }
                 let _ = oi;
             }
-            // WP-194 FR2 (ruling 3, WB2): a skipped group makes a block `Mixed` (`09`
-            // §5.2) only when it hides text: some group that no observer parsed. A group
-            // one observer skips and another parses (`#ifdef A` across two views) hides
-            // nothing; the members the parsing observer saw are counted as they are.
-            for i in 0..n {
-                let (_, ai) = ordered[i];
-                total_skipped[i] = ai.has_skipped_group && hides_group(ai, &nested_spans[i]);
-                for j in (i + 1)..n {
-                    let (oj, aj) = ordered[j];
-                    if oj >= ai.body_hi {
-                        break;
-                    }
-                    if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
-                        total_skipped[i] |=
-                            aj.has_skipped_group && hides_group(aj, &nested_spans[j]);
-                    }
-                }
-            }
-
             // Compute base dispositions, then propagate Mixed down to nested openings that hold
             // stayers (so their direct stayers are wrapped at the innermost level up to the root).
             let mut dispositions: Vec<BlockDisposition> = Vec::with_capacity(n);
             for i in 0..n {
                 let mut disp = if total_stayers[i] == 0 {
                     BlockDisposition::AllMovers
-                } else if total_movers[i] == 0 && !total_skipped[i] {
+                } else if total_movers[i] == 0 {
+                    // WP-194 fix round 3 (ruling 3, MF-C1, SF-C1): with no mover over
+                    // every observer a block is kept as it is, whatever conditional
+                    // groups it skips (a group no observer parses is in no observer's
+                    // program, so it is not a member to move).
                     BlockDisposition::AllStayers
                 } else {
                     BlockDisposition::Mixed
@@ -1476,36 +1458,14 @@ fn fold_from_summary(
 
             // MF-E1 / SF-E1: a refusal must pin something or it never converges. A
             // block-level refusal whose pin set is empty (the block holds no mover: it is
-            // `Mixed` for a skipped group or for its enclosing `Mixed` opening, or it is
-            // empty) cannot be met by pinning:
+            // `Mixed` for its enclosing `Mixed` opening, or it is empty) cannot be met by
+            // pinning:
             // - when the root's subtree holds movers, the refusal is recorded at the root
             //   with them, so the root is kept whole once they are pinned (`09` §5.3);
             // - otherwise the root and every block inside it are kept as they are
             //   (`AllStayers`, skipped groups or not): nothing in their text changes, so a
             //   disagreement of views or of nesting cannot break them.
             let mut keep_whole = vec![false; n];
-            // WP-194 FR2 (ruling 3, WB2; FR1's F3 and C3 decided here, never by one
-            // unit): a root with no mover over every observer, mixed only for a group no
-            // observer parses, holding a stayer no wrap may serve, is kept whole (as
-            // SF-E1 keeps a root whole for an empty block-level refusal): a refusal
-            // there would pin nothing. A stayer no wrap may serve is one written through
-            // a macro expansion (`crossing`) or one a conditional crosses, so that its
-            // first and last tokens lie in different groups (`conditional_split`).
-            for r in 0..n {
-                if root_of[r] != r
-                    || !subtree_movers[r].is_empty()
-                    || dispositions[r] != BlockDisposition::Mixed
-                {
-                    continue;
-                }
-                let unservable = (0..n).filter(|&i| root_of[i] == r).any(|i| {
-                    let acc = ordered[i].1;
-                    direct_stayers[i].iter().any(|m| unservable_stayer(acc, m.lo, m.hi))
-                });
-                if unservable {
-                    keep_whole[r] = true;
-                }
-            }
             for i in 0..n {
                 let (open_offset, acc) = ordered[i];
                 let empty: Vec<(u64, u64, BlockRefusalKind)> = refusal_maps[i]
@@ -2095,39 +2055,6 @@ fn nesting_split_roots(
         }
     }
     flagged
-}
-
-/// Whether no wrap may serve the stayer at `lo..hi` of the opening `acc`, read on
-/// the members fact alone (WP-194 fix round 2, ruling 3): its span is a macro
-/// expansion's (`09` §5.3 `crossing`) or carries a `conditional_split` barrier (its
-/// first and last tokens lie in different conditional groups).
-fn unservable_stayer(acc: &BlockAcc, lo: u64, hi: u64) -> bool {
-    acc.barriers.iter().any(|b| match b.kind {
-        BarrierKind::MacroExpansion | BarrierKind::ConditionalSplit => (b.lo, b.hi) == (lo, hi),
-        _ => false,
-    })
-}
-
-/// Whether some skipped conditional group of the opening `acc` hides text from
-/// every observer (WP-194 fix round 2, ruling 3): a `SkippedGroup` barrier with no
-/// member, no other barrier and no nested opening (`nested`) recorded inside it by
-/// any observer. An observer that parses the group records what it holds there. An
-/// opening that skipped a group whose span was not recorded hides text.
-fn hides_group(acc: &BlockAcc, nested: &[(u64, u64)]) -> bool {
-    let groups: Vec<&MemberBarrier> =
-        acc.barriers.iter().filter(|b| b.kind == BarrierKind::SkippedGroup).collect();
-    if groups.is_empty() {
-        return true;
-    }
-    groups.iter().any(|g| {
-        let inside = |lo: u64, hi: u64| g.lo <= lo && hi <= g.hi && (lo, hi) != (g.lo, g.hi);
-        !(acc.members.iter().any(|m| inside(m.lo, m.hi))
-            || acc
-                .barriers
-                .iter()
-                .any(|b| b.kind != BarrierKind::SkippedGroup && inside(b.lo, b.hi))
-            || nested.iter().any(|&(lo, hi)| inside(lo, hi)))
-    })
 }
 
 /// Ruling 4 of WP-194 fix round 1 (see the call site).

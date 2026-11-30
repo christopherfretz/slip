@@ -249,16 +249,15 @@ impl MigrateClaimBuilder {
         Ok(())
     }
 
-    /// Records a `refuse` claim that no pin can cure (`pin none`) because the block
-    /// is mixed only by a conditional group that no observer parses (`09` §5.2) and
-    /// holds a stayer no wrap can serve, with no mover anywhere to pin (WP-194 fix
-    /// round 2, ruling 3). The note names the user action that cures it.
+    /// Records a `refuse` claim that no pin can cure (`pin none`), with `note`
+    /// naming the action the user takes to cure it (WP-194 fix round 3, ruling 3:
+    /// never one the user cannot take).
     ///
     /// # Errors
     ///
     /// Returns `Err` if `file` is unknown to `files`.
     #[allow(clippy::too_many_arguments)]
-    pub fn push_refuse_hidden_group(
+    pub fn push_refuse_no_pin(
         &mut self,
         file: FileId,
         lo: u64,
@@ -266,6 +265,7 @@ impl MigrateClaimBuilder {
         reason: Reason,
         tiers: u64,
         macro_site: Option<MacroSite>,
+        note: Vec<u8>,
         files: &dyn Fn(FileId) -> Option<FileRef>,
     ) -> Result<(), String> {
         self.ensure_file(file, files)?;
@@ -279,7 +279,7 @@ impl MigrateClaimBuilder {
             reason,
             tiers,
             macro_site,
-            notes: vec![HIDDEN_GROUP_NOTE.to_vec()],
+            notes: vec![note],
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), Vec::new());
         Ok(())
@@ -921,11 +921,6 @@ pub fn plan_unit<L: BasisPartLoader>(
 
 /// `true` iff no pin cures a refusal for `reason`, so it may pin nothing: a
 /// multi-component `--to` tail on an opening that cannot take it (`09` §5.3).
-/// The note of [`MigrateClaimBuilder::push_refuse_hidden_group`]: the user action.
-pub(super) const HIDDEN_GROUP_NOTE: &[u8] = b"no pin cures this: the block is mixed only by a \
-conditional group no observer parses (09 5.2), and this stayer cannot be wrapped; add an \
-observer that parses the group, or remove the group";
-
 fn refusal_uncurable(reason: Reason) -> bool {
     matches!(reason, Reason::NestedOpening)
 }

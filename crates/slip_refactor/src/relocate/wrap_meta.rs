@@ -125,8 +125,14 @@ pub(super) fn collect(
         }
     }
 
-    if let Some(pp) = pp {
-        foreign_uses(unit, pp, old_ident, &rename_points, file_cache, &mut by_file);
+    // WP-194 fix round 3 (ruling 4, SF-C2): with no record, or one with a gap, the
+    // uses of an owned macro are not all known, so every owned rename site is also
+    // foreign: the fold refuses its renaming expansions (fail closed).
+    match pp {
+        Some(pp) if !uses_unknown(Some(pp.is_complete())) => {
+            foreign_uses(unit, pp, old_ident, &rename_points, file_cache, &mut by_file);
+        }
+        _ => close_owned_sites(&mut by_file),
     }
 
     let mut out = BTreeMap::new();
@@ -150,6 +156,38 @@ pub(super) fn collect(
         }
     }
     out
+}
+
+/// Whether Kiln's record cannot list every use of a macro (WP-194 fix round 3,
+/// ruling 4): `record` is `None` when the unit has no record, else whether the
+/// record is complete (`PpRecord::is_complete`: no truncation, no location space
+/// exhausted, nothing restored or imported).
+fn uses_unknown(record: Option<bool>) -> bool {
+    record != Some(true)
+}
+
+/// Fails closed where the uses of the owned macros are unknown ([`uses_unknown`]):
+/// every owned rename site's definition gets a `foreign` row in its file, so the
+/// fold refuses `macro_body` at every expansion that would rename it.
+fn close_owned_sites(by_file: &mut BTreeMap<Vec<u8>, FileMetaAcc>) {
+    let owned: Vec<OwnedMacroSite> = by_file
+        .values()
+        .flat_map(|acc| acc.owned_macro_sites.iter())
+        .filter(|s| !s.foreign)
+        .cloned()
+        .collect();
+    for site in owned {
+        by_file.entry(site.def_file.clone()).or_default().owned_macro_sites.insert(
+            OwnedMacroSite {
+                def_file: site.def_file,
+                def_lo: site.def_lo,
+                def_hi: site.def_hi,
+                open_offset: 0,
+                header_exact: false,
+                foreign: true,
+            },
+        );
+    }
 }
 
 /// Rulings 1 and 2 of WP-194 fix round 2: an owned macro whose body spells the old
@@ -211,5 +249,57 @@ fn foreign_uses(
                 foreign: true,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use slip_model::migrate::OwnedMacroSite;
+
+    use super::{FileMetaAcc, close_owned_sites, uses_unknown};
+
+    /// SF-C2 (WP-194 fix round 3, ruling 4): `foreign_uses` fails closed. No record
+    /// and a record with a gap (`is_complete` false) both leave the uses of an owned
+    /// macro unknown; only a complete record lists them. Kiln has no option that
+    /// makes a record incomplete, so the predicate and the rows it causes are tested
+    /// here on hand-built inputs (the test seam this round chose).
+    #[test]
+    fn sf_c2_foreign_uses_fail_closed_without_a_complete_record() {
+        assert!(uses_unknown(None));
+        assert!(uses_unknown(Some(false)));
+        assert!(!uses_unknown(Some(true)));
+
+        let site = |def_file: &[u8], open_offset: u64, foreign: bool| OwnedMacroSite {
+            def_file: def_file.to_vec(),
+            def_lo: 10,
+            def_hi: 16,
+            open_offset,
+            header_exact: !foreign,
+            foreign,
+        };
+        let mut by_file: BTreeMap<Vec<u8>, FileMetaAcc> = BTreeMap::new();
+        by_file
+            .entry(b"/a.h".to_vec())
+            .or_default()
+            .owned_macro_sites
+            .insert(site(b"/m.h", 40, false));
+        close_owned_sites(&mut by_file);
+        let rows: Vec<&OwnedMacroSite> =
+            by_file[&b"/m.h".to_vec()].owned_macro_sites.iter().collect();
+        assert_eq!(
+            rows,
+            vec![&OwnedMacroSite {
+                def_file: b"/m.h".to_vec(),
+                def_lo: 10,
+                def_hi: 16,
+                open_offset: 0,
+                header_exact: false,
+                foreign: true,
+            }]
+        );
+        // The rename site itself is kept.
+        assert_eq!(by_file[&b"/a.h".to_vec()].owned_macro_sites.len(), 1);
     }
 }

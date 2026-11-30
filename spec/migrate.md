@@ -655,7 +655,11 @@ the name of an opening under `from` (`NSNAME::s()`, `#define STR(x) #x`
 applied to it, a qualifier in another file). Renaming its definition would
 rebind that use, so the fold refuses `macro_body` at every renaming expansion
 of the macro (§4.4, "Foreign expansion"). A foreign row has `header_exact =
-0` and `open_offset = 0` (malformed otherwise).
+0` and `open_offset = 0` (malformed otherwise). The uses come from Kiln's
+preprocessing record; with no record, or one that is not complete
+(`PpRecord::is_complete`: truncated, location space exhausted, restored or
+imported), they are not all known, and every owned root site's definition
+gets a foreign row too (WP-194 fix round 3, ruling 4: fail closed).
 
 At least one of `inline_entries` or `owned_macro_sites` must be non-empty.
 The fold merges all kind-40 rows across observers into root basis extension
@@ -855,9 +859,10 @@ child.close_offset <= parent.body_hi`):
 
 - **M1 (`AllMovers`)**: zero total stayers in this opening and its nested
   openings (`runs` is empty).
-- **M2 (`AllStayers`)**: at least one total stayer, zero total movers, no
-  skipped group in this opening or any nested opening, and not enclosed by a
-  `Mixed` opening (`runs` is empty, except below); and every opening of a root
+- **M2 (`AllStayers`)**: at least one total stayer, zero total movers over
+  every observer, and not enclosed by a `Mixed` opening (WP-194 fix round 3,
+  ruling 3: skipped groups do not count; a group no observer parses is in no
+  observer's program, so it holds nothing to move) (`runs` is empty, except below); and every opening of a root
   kept whole under "Empty pin sets" below. *WP-194 fix round 1, ruling 2:*
   an `AllStayers` opening whose root is written by an owned macro carries its
   maximal direct-stayer runs, built as a `Mixed` block's are (from every
@@ -865,13 +870,8 @@ child.close_offset <= parent.body_hi`):
   that macro elsewhere makes the map wrap it whole (`09` §9.3 row 1); the map
   takes those runs and never rebuilds them from one unit's parse. A reader
   rejects runs only on an `AllMovers` block.
-- **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
-  and `has_skipped_group == true` (`09` §5.2) for a group that **hides text
-  from every observer** (WP-194 fix round 2, ruling 3: a `skipped_group`
-  barrier inside which no observer records a member, another barrier or a
-  nested opening; a group some observer parses hides nothing, and that
-  observer's members decide; an opening that skipped a group whose span was
-  not recorded hides text), or when a nested opening holding
+- **M3 (`Mixed`)**: otherwise — at least one stayer and one mover in the
+  opening and its nested openings, or a nested opening holding
   stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
   the innermost level up to the root).
 
@@ -989,15 +989,11 @@ included inside another namespace) is not a block of the migration and has no
   every expansion that would rename it (not `AllStayers`, no root refusal)
   refuses `macro_body` at its root as under "Inexact owned macro", pinning
   the root's subtree movers.
-- **Unservable stayer, no mover** (WP-194 fix round 2, ruling 3). A `Mixed`
-  root with no subtree mover over every observer (mixed only for a group that
-  hides text) whose subtree holds a direct stayer no wrap may serve (its span
-  is a `macro_expansion` barrier's, `09` §5.3 `crossing`, or carries a
-  `conditional_split` barrier) is kept whole (every opening of its subtree
-  `AllStayers`) as under "Empty pin sets": a wrap refusal there would pin
-  nothing. The decision is the fold's, on the members facts, never one
-  unit's. A shape the facts do not show (a copied header with a directive,
-  §10) refuses `pin none` in the map with a note naming the user action.
+- **No mover** (WP-194 fix round 3, ruling 3, replacing fix round 2's
+  "unservable stayer" rule). A root whose subtree holds no mover over every
+  observer is `AllStayers` with its whole subtree, whatever groups it skips and
+  whatever its headers hold: nothing in its text is edited and nothing is
+  refused for it (no wrap refusal, no `pin none`, no `inconsistent basis`).
 
 Pre-image file bytes are read **only** for files containing at least one `Mixed`
 block, and are mandatory for every such file (missing file bytes fail closed
@@ -1451,8 +1447,10 @@ Contract:
    the header is respelled from those tokens, `inline` kept (`09` §9.3 row 1).
    Any other macro-written header refuses `macro_body` (the detail names the
    token that is not the header's), and a copied header holding a
-   directive (`#` at the start of a line, `%:`, `_Pragma`, `__pragma`) refuses
-   `directive` (WP-194 fix round 1, rulings 4 and 5).
+   directive (`#` at the start of a line, `%:`) refuses `directive` (WP-194
+   fix round 1, rulings 4 and 5). A `_Pragma` operator in a header is class D's
+   (below, `directive`): Kiln's record shows it as a builtin's expansion (WP-194
+   fix round 3, ruling 6; no text match).
    **Who writes an opening** is one predicate (`OpeningWriter`, ruling 1),
    shared by `plan_blocks` and `plan_wraps`: `File` when every token of the
    header is a file token; `OwnedMacro` when every macro token's whole
@@ -1504,15 +1502,15 @@ anchor, and pin set:
 |---|---|---|---|
 | `macro_body` (1) | An opening of the chain written by a macro (`OtherMacro`), an owned macro whose header is not exactly `[inline] namespace name {` (detail: the extra token), or partial-macro stayer member inside one macro body | Outermost macro invocation | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
 | `crossing` (3) | Stayer declaration starts inside macro and ends outside it (or vice versa) | Outermost macro invocation / start token | Block/root movers |
-| `directive` (10) | `#include` directive has no terminating line ending, or a directive (`#` at a line start, `%:`, `_Pragma`, `__pragma`) in a copied header `[open_offset, body_lo)`, or (WP-194 fix round 2, ruling 7, class D) a copied header holding an expansion that would not mean the same at the copy point: a builtin's (`_Pragma` from a macro, `__LINE__`), or one of a name that a `#define`, `#undef` or `pop_macro` changes between the header's `{` and the insertion (in that inclusion of the file or in a file it includes there), read from Kiln's preprocessing record | `#` token / opening header start | Block/root movers |
+| `directive` (10) | `#include` directive has no terminating line ending, or a directive (`#` at a line start, `%:`) in a copied header `[open_offset, body_lo)`, or (WP-194 fix rounds 2 and 3, ruling 1, **class D: a copy means what its source meant**) a header written again at an insertion (copied, or respelled from an owned macro) that would not mean the same there: (a) Kiln's record is missing or incomplete (`PpRecord::is_complete`); (b) the header expands a builtin (`_Pragma`, `__LINE__`, `__COUNTER__`); or (c) a `#define`, `#undef` or `pop_macro` between the header (`open_offset`) and the insertion, in that inclusion of the file or in a file it includes there, names an identifier the header spells: a name of the namespaces it opens (the AST), `namespace`, `inline`, `export`, a name the wrap writes in it (`rule.to`'s components), and, for a copy, the name and every replacement-list identifier (Kiln's definition tokens) of every expansion in it, nested ones included. Where Kiln's records do not give every identifier the header spells (an expansion with argument tokens, a replacement list that pastes with `##`, an attribute whose tokens are not all one argument-free expansion's replacement list of whole attribute-specifiers, or, for a copy, header bytes other than ASCII letters, digits, `_`, `:`, blanks and a final `{`, since Kiln drops an unknown attribute with no record: `kiln-workarounds.md` row 3), any such event in the window refuses. All read from Kiln's records (AST names and attributes, expansion and definition records, `#define`/`#undef` rows, `pop_macro` stack events), never by lexing; the byte check decides no token, it only fails closed | `#` token / opening header start | Block/root movers |
 | `include_split` (24) | `#include` at member level holding both stayers and movers, or cross-observer/cross-inclusion split | `#` token of `#include` | Basis refusal pins (movers in that `#include`) |
 | `unkeyed_unit` (26) | Unkeyed member unit inside block | Opening / member first token | Basis refusal pins |
 | `mixed_expansion` (32) | One macro invocation expands both a stayer and a mover | Invocation name token | Basis refusal pins (movers in that expansion) |
 | `mixed_declaration` (33) | Multi-declarator declaration (`int s = 1, m = 2;`) holding both stayer and mover | First token of declaration | Basis refusal pins (only movers in that declaration) |
 | `conditional_split` (34) | Leading and trailing insertion offsets lie in different conditional groups (or strictly inside a conditional directive) | First token of run | Block/root movers; for an `AllStayers` owned-macro root, the basis's `RenamingMacro.movers` |
-| `inline_reopening` (35) | Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers; or (WP-194 fix round 2, rulings 5 and 6, the **first-opening rule**) for a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword, in a target (`acme`, `legacy`) the first opening in this unit's order that lands there does not write `inline`. An opening lands by the basis: not owned, or its root not renamed, in `legacy`; else by its own block's disposition (`AllMovers`: `acme`; `AllStayers`: `legacy`; `Mixed`: both). An empty opening counts (spec row 35) | Opening header start (`opening_anchor`) | For `legacy`: the openings landing in `acme` before the first one landing in `legacy`; for `acme`: the plain openings landing in `acme` before the first inline one landing there (all, if none). Each pins its movers (an empty opening its root's, then kind 41's) |
+| `inline_reopening` (35) | (Whether an opening writes `inline` is WP-193's whitelist, `opening_inline`, one predicate with `plan_blocks`: `Inline`, `Plain`, or `Unclear` for any opening outside the four [namespace.def] forms, any whose run has a word naming a macro defined in the unit (Kiln's `PpRecord` definitions, WP-193 fix round 8, HA1), or an `Inline` reading of a non-inline entity; WP-194 fix round 3, ruling 2. With `Unclear` openings, this row is an opening that is a culprit under every answer they could have; see row 36.) Owned non-inline reopening of a namespace semantically inline under `rule.from` whose first opening is in a read-only file (`NsWrapMetaBasis`) and whose subtree has movers; or (WP-194 fix round 2, rulings 5 and 6, the **first-opening rule**) for a namespace under `rule.from` whose openings in this unit disagree on the written `inline` keyword, in a target (`acme`, `legacy`) the first opening in this unit's order that lands there does not write `inline`. An opening lands by the basis: not owned, or its root not renamed, in `legacy`; else by its own block's disposition (`AllMovers`: `acme`; `AllStayers`: `legacy`; `Mixed`: both). An empty opening counts (spec row 35) | Opening header start (`opening_anchor`) | For `legacy`: the openings landing in `acme` before the first one landing in `legacy`; for `acme`: the plain openings landing in `acme` before the first inline one landing there (all, if none). Each pins its movers (an empty opening its root's, then kind 41's) |
 | `not_owned` (5) | `plan_wrap_member` (`08` §4.9): an opening of the chain is not in an owned file | Opening header start | Member subjects |
-| `inline_mismatch` (36) | Owned opening under `rule.from` whose `inline` flag disagrees with an opening at the same relative path under `rule.to` (`NsWrapMetaBasis`) and whose subtree has movers | Opening header start (`opening_anchor`) | Opening subtree movers |
+| `inline_mismatch` (36) | Owned opening under `rule.from` whose `inline` flag disagrees with an opening at the same relative path under `rule.to` (`NsWrapMetaBasis`) and whose subtree has movers; or (WP-194 fix round 3, ruling 2) the first-opening rule needs an opening whose `inline` reads `Unclear`: the owned reopening of pass 1 (first opening read-only), or, in the first-opening rule, an opening that is a culprit under some answer of the `Unclear` openings but not under every answer (an `Unclear` first declaration in the unit answers with the AST flag, its own keyword; every other `Unclear` opening is checked both ways; past 10 such openings, every opening landing in `acme` refuses, and once pinned none does). With no mover to pin, the refusal's note names the user action: write `inline` on the opening | Opening header start (`opening_anchor`) | Opening subtree movers |
 | `linkage_block` (37) | Braced linkage specification (`extern "C" { ... }`) holding both stayer and mover | `extern` token | Basis refusal pins (only movers in that linkage block) |
 
 **Invariant (WP-194 fix round 1, ruling 3; fix round 2, ruling 3).**
@@ -1521,11 +1519,11 @@ pin could cure it: the pins are the block's movers, else the root's, else the
 basis's movers of the mixed root (kind 41), and a refusal in a mixed root that
 finds none is an error in the planner (`inconsistent basis`). Keep-whole is
 the fold's decision (§4.4), never one unit's. Exempt: `nested_opening` (§9),
-and a root mixed only for a group that hides text from every observer, with no
-mover anywhere, where a wrap refuses for a reason the facts do not show (a
-copied header with a directive): its refusal pins nothing and its claim note
-names the user action ("add an observer that parses the group, or remove the
-group").
+and a first-opening refusal whose root moves only in another observer (no
+mover of it is parsed here): its refusal pins nothing and its claim note names
+the user action ("write `inline` on this opening"). From WP-194 fix round 3
+(ruling 3) a root with no mover over every observer is never planned at all
+(M2), so no refusal of it exists.
 
 ### 10.3 Counters (`m4.m1b.*`)
 

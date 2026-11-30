@@ -3,4 +3,5 @@ spec: namespace-migration §5.2
 run: migrate --from legacy --to acme
 state: verified
 policy: policy.txt
+post: none
 xfail: needs M4-M1b

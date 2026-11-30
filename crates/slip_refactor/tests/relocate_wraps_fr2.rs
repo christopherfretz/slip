@@ -350,25 +350,19 @@ fn hidden_group_with_unservable_stayer_keeps_the_root_whole() {
     }
 }
 
-/// The residue the fold cannot read on the members fact: a block mixed only by a
-/// group no observer parses, no mover, and a stayer whose wrap would copy a header
-/// holding a directive (`directive`). No pin cures it: the refusal is `pin none`
-/// with the user action in its note (ruling 3: "a different refusal that names the
-/// user action"), never a driver error and never a silent wrong answer.
+/// A block mixed only by a group no observer parses, no mover, and a stayer whose
+/// wrap would copy a header holding a directive. Fix round 2 refused it `pin none`;
+/// since fix round 3 (ruling 3, MF-C1/SF-C1) a root where no entity moves in any
+/// observer is kept whole: nothing is written and nothing is refused, whatever its
+/// hidden groups and directives.
 #[test]
-fn hidden_group_with_unwrappable_header_names_the_user_action() {
+fn hidden_group_with_unwrappable_header_and_no_mover_is_untouched() {
     let h = "#pragma once\nnamespace legacy\n#define X 1\n{\n#if 0\ninline int hidden() { return 0; }\n#endif\ninline int s() { return 0; }\n}\n";
     let files: &'static [(&str, &str)] =
         Box::leak(Box::new([("h.h", h), ("a.cpp", "#include \"h.h\"\n")]));
     let r = run_once("fr2-hidden-group-directive", "stay legacy::s()\n", files, None);
     assert!(r.fold_error.is_none(), "{:?}", r.fold_error);
-    assert_eq!(
-        r.rendered_refusals.iter().cloned().collect::<Vec<_>>(),
-        vec!["refuse(directive) h.h:2:1 pin none".to_owned()],
-        "{}",
-        r.summary()
-    );
-    assert!(r.claim_notes.iter().any(|n| n.contains("no observer parses")), "{:?}", r.claim_notes);
+    assert!(r.rendered_refusals.is_empty(), "{}", r.summary());
     assert_eq!(r.actual_post["h.h"].as_slice(), h.as_bytes());
 }
 

@@ -427,14 +427,14 @@ is never renamed by its definition: every renaming expansion refuses
   skipped group at member level may hold a mover no observer parsed.
   It is then treated as mixed: renamed, with its visible stayers
   wrapped. (The skipped group is reported as uncovered either way.)
-  From WP-194 fix round 2 (ruling 3) a skipped group counts only if it
-  **hides text from every observer**: when some observer parses inside
-  it, that observer's members decide.
+  From WP-194 fix round 3 (ruling 3) a skipped group no longer counts:
+  a group no observer parses is in no observer's program, so it holds no
+  member to move, and a root with no mover over every observer is kept
+  whole (M2), with no edit and no refusal.
 - Keep-whole, runs and mixedness are the basis's, never one unit's
-  (WP-194 fix round 2, class B). A root that is mixed only for a group
-  hiding text and has no mover anywhere, whose stayer no wrap can serve
-  (it crosses a macro boundary, or splits a conditional), is kept whole by
-  the fold; a unit never decides to keep a root whole from what it parsed.
+  (WP-194 fix round 2, class B). A root with no mover anywhere is kept
+  whole by the fold (fix round 3); a unit never decides to keep a root
+  whole from what it parsed.
 - Which opening writes `inline` is decided once (class A), by
   `OpeningWriter`: whether a wrap copies or respells the header, whether a
   macro owns it, whether the opening writes `inline` and where it lands all
@@ -445,7 +445,7 @@ is never renamed by its definition: every renaming expansion refuses
 | Reason | When | Pin set |
 |---|---|---|
 | `macro_body` | the block's braces or header, or the member's first or last token, come from a macro body (`_LIBCPP_BEGIN_NAMESPACE_STD`), and the definition-level edit of §9.2 does not apply. Not a block of movers whose macro-written tokens are all spelled in owned files (an owned `#define BEGIN_NS namespace legacy {`, §9.3 row 1): it is renamed through the macro body's vote (WP-175 fix round 9, from WP-193's review p05); a mixed block of an owned macro is wrapped (§9.3 row 1) when its header is exactly `[inline] namespace name {` and refused otherwise. From WP-194 fix round 1: a **mixed** root some token of whose opening (name, first token, braces) a macro writes whose expansion chain reaches a file that is not owned (`INL namespace legacy {` with a read-only `#define INL inline`; ruling 1); and an owned macro writing a header that is not exactly `[inline] namespace name {` or its nested form (`#define BEGIN_NS namespace __attribute__((visibility("hidden"))) legacy {`; ruling 4), refused by the fold at every renaming expansion of that macro once one of them must wrap; the refusal's claim carries a note that quotes the header the macro writes (its detail). A root of movers only is renamed where its name is written, whoever writes its other tokens | the movers of the block (the block stays whole), or, for a member, see below |
-| `directive` | (WP-194 fix round 1, ruling 5) the range `[opening, {)` of an opening a wrap closes and reopens holds a preprocessing directive or a `_Pragma` operator: its copy would repeat it (`namespace legacy` / `#pragma push_macro("X")` / `{`) | the movers of the block |
+| `directive` | (WP-194 fix round 1, ruling 5) the range `[opening, {)` of an opening a wrap closes and reopens holds a preprocessing directive: its copy would repeat it (`namespace legacy` / `#pragma push_macro("X")` / `{`). (Fix rounds 2 and 3, class D) a header written again at an insertion would not mean what it means where it is written: a builtin's expansion in it (`_Pragma`, `__LINE__`), or a `#define`, `#undef` or `pop_macro` between the header and the insertion naming an identifier the header spells, read from Kiln's records (`spec/migrate.md` §10.2) | the movers of the block |
 | `crossing` | the member's extent is not a file range (it starts in one expansion and ends outside it) | the movers of the block |
 | `mixed_expansion` | one macro invocation declares a stayer and a mover (`DEFINE_BOTH(Dep, Mine)`) | the movers it declares |
 | `mixed_declaration` | one declaration with several declarators declares a stayer and a mover | the movers it declares |

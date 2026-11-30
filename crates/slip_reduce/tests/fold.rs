@@ -2315,8 +2315,10 @@ fn fold_rejects_observer_with_error_diagnostic() {
     );
 }
 
-/// Kills O2 (nested movers uncounted), O3 (nested skipped group uncounted), and
-/// O7 (adjacent `}}` containment boundary `aj.close_offset == ai.body_hi`).
+/// Kills O2 (nested movers uncounted) and O7 (adjacent `}}` containment boundary
+/// `aj.close_offset == ai.body_hi`). O3 (a nested skipped group) is since WP-194 fix
+/// round 3 (ruling 3) the rule: a block with no mover is kept whole, whatever groups
+/// it or a nested opening skips.
 #[test]
 #[allow(clippy::too_many_lines, reason = "covers O2, O3 and O7 nested-opening cases together")]
 fn fold_nested_block_kills_o2_o3_o7() {
@@ -2382,7 +2384,8 @@ fn fold_nested_block_kills_o2_o3_o7() {
     assert_eq!(fp.blocks[0].runs.len(), 1);
     assert_eq!(fp.blocks[1].disposition, BlockDisposition::AllMovers);
 
-    // O3: outer block has ONLY a direct stayer; nested block has a skipped group.
+    // O3: outer block has ONLY a direct stayer; nested block has a skipped group and
+    // nothing moves: kept whole (WP-194 fix round 3, ruling 3).
     let src_o3 = b"namespace legacy {\nvoid s();\nnamespace a {\n#if 0\nint x;\n#endif\n}\n}\n";
     let mut store3 = BTreeMap::new();
     let mut files3 = BTreeMap::new();
@@ -2438,8 +2441,12 @@ fn fold_nested_block_kills_o2_o3_o7() {
     let shards3 = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), true, vec![b_o3])))] };
     let out3 = fold(&shards3, &store3, &files3, &mut FoldOptions::new(rule())).unwrap();
     let fp3 = out3.file_parts.get(b"/src/o3.h".as_slice()).unwrap();
-    assert_eq!(fp3.blocks[0].disposition, BlockDisposition::Mixed, "O3: outer must be Mixed");
-    assert_eq!(fp3.blocks[0].runs.len(), 1);
+    assert_eq!(
+        fp3.blocks[0].disposition,
+        BlockDisposition::AllStayers,
+        "O3: nothing moves, outer kept whole"
+    );
+    assert!(fp3.blocks[0].runs.is_empty());
 
     // O7: inner closing brace directly precedes outer closing brace (`}}`: aj.close_offset == ai.body_hi).
     let src_o7 = b"namespace legacy { struct M {}; namespace a { void s(); }}";

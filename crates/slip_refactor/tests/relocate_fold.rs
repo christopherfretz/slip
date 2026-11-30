@@ -320,10 +320,11 @@ fn fold_members_disposition_mixed() {
 }
 
 // ---------------------------------------------------------------------------
-// 5. `fold-members-all-stayers-with-skipped-group-is-mixed`
+// 5. `fold-members-all-stayers-with-skipped-group-is-mixed` (since WP-194 fix round 3:
+// kept whole)
 
 #[test]
-fn fold_members_all_stayers_with_skipped_group_is_mixed() {
+fn fold_members_all_stayers_with_skipped_group_is_kept_whole() {
     let fx = Fixture::build(
         "fold_mem_skipped",
         &[
@@ -355,10 +356,11 @@ fn fold_members_all_stayers_with_skipped_group_is_mixed() {
     let out = fx.fold_default();
     let part = out.file_parts.get(&h_path).expect("file basis part for h.h");
     assert_eq!(part.blocks.len(), 1);
-    // Every visible member is a stayer, yet because a skipped group lies at
-    // member level, disposition MUST be Mixed (not AllStayers) per 09 §5.2!
-    assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed);
-    assert_eq!(part.blocks[0].runs.len(), 1);
+    // Every member is a stayer. Until WP-194 fix round 3 a skipped group at member
+    // level made the block Mixed (09 §5.2); ruling 3 (MF-C1, SF-C1): a root where
+    // no entity moves in any observer is kept whole, whatever groups it skips.
+    assert_eq!(part.blocks[0].disposition, BlockDisposition::AllStayers);
+    assert!(part.blocks[0].runs.is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1761,8 +1763,8 @@ fn fold_s4_cxx_kills_o2_o3_o5_o6_o7() {
     );
     assert_eq!(
         out_o237.file_parts.get(&fx_o237.path("o3.h")).unwrap().blocks[0].disposition,
-        BlockDisposition::Mixed,
-        "O3 C++: outer must be Mixed"
+        BlockDisposition::AllStayers,
+        "O3 C++: no mover anywhere, so the outer opening is kept whole (WP-194 fix round 3, ruling 3)"
     );
     assert_eq!(
         out_o237.file_parts.get(&fx_o237.path("o7.h")).unwrap().blocks[0].disposition,

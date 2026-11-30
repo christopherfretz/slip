@@ -10,8 +10,10 @@
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, TokFlags, TokKind};
 use slip_kiln::kiln::source::{ExpansionInfo, ExpansionKind, FileId, Loc, SourceManager, Span};
 
@@ -360,11 +362,7 @@ pub(crate) fn header_has_directive(text: &str, open_offset: u64, body_lo: u64) -
     let Some(slice) = text.get(open_offset as usize..body_lo as usize) else {
         return true;
     };
-    if !slice.contains('#')
-        && !slice.contains("%:")
-        && !slice.contains("_Pragma")
-        && !slice.contains("__pragma")
-    {
+    if !slice.contains('#') && !slice.contains("%:") {
         return false;
     }
     let Some(toks) = lex_slice(slice) else {
@@ -373,13 +371,9 @@ pub(crate) fn header_has_directive(text: &str, open_offset: u64, body_lo: u64) -
     // The slice's first token is the header's own first token (`namespace`,
     // `inline` or an attribute), never a `#`; the lexer marks it as starting a
     // line because the slice starts there, so it is skipped. A `_Pragma`
-    // operator is a directive written inline (`[cpp.pragma.op]`): copying it
-    // repeats it, as copying `#pragma push_macro` does.
-    toks.iter().skip(1).any(|t| {
-        (t.kind == TokKind::Punct(Punct::Hash) && t.start_of_line)
-            || (matches!(t.kind, TokKind::Identifier(_))
-                && matches!(t.text, "_Pragma" | "__pragma"))
-    })
+    // operator is not matched here by its text (WP-194 fix round 3, ruling 6): its
+    // effect on a copy is class D's, read from Kiln's record (`wrap.rs`).
+    toks.iter().skip(1).any(|t| t.kind == TokKind::Punct(Punct::Hash) && t.start_of_line)
 }
 
 /// One lexed token of a slice: its kind, its byte range in the slice, its text
@@ -423,25 +417,268 @@ fn is_reserved_word(text: &str) -> bool {
     matches!(text, "inline" | "namespace" | "export" | "extern")
 }
 
-/// Whether opening `d` writes `inline` ([namespace.def]: required on the original
-/// definition, optional on a later one), in the token stream the parser read:
-/// the token at the opening's start (`inline namespace v1 {`, `INL namespace v1 {`
-/// with `INL` expanding to `inline`), or before it, or, for a later component of a
-/// nested form (`namespace a::inline b {`), the token before the name. Kiln's AST
-/// records the namespace's semantic `inline` on every redeclaration, not the
-/// keyword each opening wrote, so this asks Kiln's token kinds through
-/// [`slip_kiln::Tokens`]; who writes the keyword is [`opening_writer`]'s question.
-/// WP-194 fix round 2, class A: this replaces a re-lex of the header's bytes in
-/// `wrap.rs` (a second reader).
-pub(super) fn opening_writes_inline(unit: &Unit<'_>, d: DeclId) -> bool {
-    let ast = unit.ast();
-    let Some(ext) = ast.decl_extents.get(d) else { return false };
-    let Some(kw) = unit.interner().get("inline") else { return false };
-    let toks = unit.tokens();
-    let is_inline = |k: Option<TokKind>| k == Some(TokKind::Identifier(kw));
-    if ext.qual.is_valid() {
-        return is_inline(toks.expanded_kinds_around(ext.name.lo, ext.name.hi).0);
+/// Whether an opening wrote the keyword `inline` ([`opening_writes_inline`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WroteInline {
+    /// The opening wrote `inline`.
+    Yes,
+    /// The opening did not write `inline`.
+    No,
+    /// Not one of the whitelisted forms: a rule that needs the answer refuses
+    /// (`inline_mismatch`).
+    Unclear,
+}
+
+/// Whether the opening of the namespace declaration `d` wrote `inline` (WP-194
+/// fix round 3, ruling 2, class A): WP-193 fix round 7's rule, [`opening_inline`],
+/// one predicate for both packages (coordinator, 2026-11-30). `Inline` is
+/// [`WroteInline::Yes`], `Plain` [`WroteInline::No`], anything else
+/// [`WroteInline::Unclear`].
+///
+/// This replaces fix round 2's reading of the token before the opening through
+/// `Tokens::expanded_kinds_around` (`Tokens::lex_starts`), which lexed `#define`
+/// lines as tokens (re-check c, WA-C2).
+pub(super) fn opening_writes_inline(unit: &Unit<'_>, d: DeclId) -> WroteInline {
+    match opening_inline(unit.ast(), unit.sm(), unit.pp_record(), unit.interner(), d) {
+        WrittenInline::Inline => WroteInline::Yes,
+        WrittenInline::Plain => WroteInline::No,
+        WrittenInline::Unclear => WroteInline::Unclear,
     }
-    is_inline(toks.kind_of(ext.full.lo))
-        || is_inline(toks.expanded_kinds_around(ext.full.lo, ext.full.hi).0)
+}
+
+/// Whether a copied header's bytes (`namespace` to `{`, the `{` included) are only
+/// ASCII letters, digits, `_`, `:` and blanks, with at most a final `{` (class D,
+/// WP-194 fix round 3, ruling 1). It decides no token: any other byte (a comment,
+/// an attribute, a digraph, a splice, a literal) makes the header's identifiers
+/// unknown to class D, which then refuses on any macro event in its window. It
+/// is WP-193 fix round 7's (bytes) whitelist ([`opening_inline`]) over the whole
+/// header, and goes with it: when Kiln records the attribute-specifiers it drops
+/// (ledger `docs/requests/kiln-workarounds.md` row 3).
+pub(super) fn header_bytes_plain(header: &[u8]) -> bool {
+    let body = header.strip_suffix(b"{").unwrap_or(header);
+    body.iter().all(|&c| {
+        c.is_ascii_alphanumeric()
+            || c == b'_'
+            || c == b':'
+            || matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    })
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 fix round 7's written-inline reader (`opening_inline` and its helpers),
+// ported unchanged from `crates/slip_refactor/src/relocate/blocks.rs` at
+// `97e296031` (branch `wp/193-fr4`), so WP-194 asks the same question the same
+// way. At the WP-193/WP-194 stack merge this block is deleted and
+// [`opening_writes_inline`] calls `super::blocks::opening_inline`: one predicate.
+// Ledger `docs/requests/kiln-workarounds.md` (WP-193 row 1): it goes when Kiln
+// records a written-inline bit on each namespace declaration (Kiln WP-3840).
+
+/// How the opening of a namespace declaration is written (`opening_inline`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WrittenInline {
+    Inline,
+    Plain,
+    /// Not one of the whitelisted forms (audit A1, WP-193 fix rounds 6 and 7):
+    /// the caller refuses rather than guesses.
+    Unclear,
+}
+
+/// [`opening_written_inline`]'s reading: a whitelist that fails closed by
+/// construction (audit A1; WP-193 fix round 7, GA1). It is a second reader, kept
+/// only until Kiln records a written-inline bit or the keyword's `Loc` on a
+/// namespace declaration (ledger `docs/requests/kiln-workarounds.md` row 1); then
+/// this reads that bit and the whitelist goes.
+///
+/// The run is the text from the opening's first token to its name: where both
+/// are spelled, in one file and in order, else where both expand when the name
+/// begins every macro expansion it is in ([`opening_run`]). The answer is `Inline` or `Plain` only when the run meets
+/// all of these, and `Unclear` (the caller refuses) otherwise:
+/// - (bytes) only ASCII letters, digits, `_`, `:` and blanks (space, tab, `\n`,
+///   `\r`, `\v`, `\f`): no comment, directive, splice, trigraph, digraph,
+///   string, attribute or other punctuation;
+/// - (words) the words other than `namespace` and `inline` are the opening's own
+///   written name components: the names of its lexical enclosing namespaces,
+///   innermost last, as in `namespace a::b::N` (no macro, no `extern`, no
+///   `export`);
+/// - (form) the run is one of [namespace.def]'s forms, `namespace N`,
+///   `inline namespace N`, `namespace A::B::N` or `namespace A::inline B::N`,
+///   and the answer is `Inline` exactly when `inline` is written before `N`;
+/// - (macros, WP-193 fix round 8 HA1, applied here by WP-194 fix round 3) no word
+///   of the run (`namespace`, `inline`, a name component) names a macro defined
+///   anywhere in the unit: any of Kiln's `PpRecord::defs` (in a file, predefined,
+///   on the command line, builtin; one later undefined counts). With no record,
+///   `Unclear`. `#define inline` (empty) before `namespace a::inline N` makes a
+///   plain opening read `inline` in the bytes;
+/// - (record) when `d` is its entity's first declaration, the answer agrees with
+///   the AST's inline flag, which is then `d`'s own: a macro named like a keyword
+///   (`#define inline`) cannot make a first declaration read the other way; at
+///   every declaration (HA1, part b), an `Inline` answer needs the flag (an
+///   extension of an inline namespace may omit `inline`, so `Plain` is checked at
+///   the first declaration only).
+pub(super) fn opening_inline(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: Option<&slip_kiln::kiln::pp::PpRecord>,
+    interner: &Interner,
+    d: DeclId,
+) -> WrittenInline {
+    let flag = ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+    let Some(ext) = ast.decl_extents.get(d) else {
+        return if flag { WrittenInline::Inline } else { WrittenInline::Plain };
+    };
+    let Some(run) = opening_run(sm, ext) else { return WrittenInline::Unclear };
+    // (bytes)
+    if !run.iter().all(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b':' || is_blank(c)) {
+        return WrittenInline::Unclear;
+    }
+    let Some((reading, components)) = opening_form(&run_tokens(run)) else {
+        return WrittenInline::Unclear;
+    };
+    // (words)
+    if components != lexical_enclosing_names(ast, d, components.len()) {
+        return WrittenInline::Unclear;
+    }
+    // (macros)
+    let Some(pp) = pp else { return WrittenInline::Unclear };
+    let names_macro = |w: &[u8]| {
+        std::str::from_utf8(w)
+            .ok()
+            .and_then(|t| interner.get(t))
+            .is_some_and(|sym| pp.defs().iter().any(|def| def.def.name() == sym))
+    };
+    if run_tokens(run).iter().any(|t| matches!(t, RunTok::Word(w) if names_macro(w))) {
+        return WrittenInline::Unclear;
+    }
+    // (record)
+    let inline = reading == WrittenInline::Inline;
+    if (inline && !flag) || (ast.first(d) == d && inline != flag) {
+        return WrittenInline::Unclear;
+    }
+    reading
+}
+
+/// A blank of the opening run's whitelist: space, tab, `\n`, `\r`, `\v`, `\f`.
+fn is_blank(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+/// The text from the opening's first token to its name ([`opening_inline`]): in
+/// their spelling when both are spelled in one file in order, else where both
+/// expand when the name begins every macro expansion it is in (a name later in
+/// a macro body follows tokens of that body the expansion point does not show:
+/// `#define IL inline legacy`, `namespace a::IL {`; `#define N legacy`,
+/// `namespace N {` reads `namespace `). `None` otherwise.
+fn opening_run<'a>(sm: &'a SourceManager, ext: &DeclExtent) -> Option<&'a [u8]> {
+    let (lo, name) = (ext.full.lo, ext.name.lo);
+    if !lo.is_valid() || !name.is_valid() {
+        return None;
+    }
+    let at = |loc: Loc| sm.offset_of(loc).map(|(f, off)| (f, off as usize));
+    let run = |a: Option<(FileId, usize)>, b: Option<(FileId, usize)>| match (a, b) {
+        (Some((fa, a)), Some((fb, b))) if fa == fb && a < b => sm.text(fa).as_bytes().get(a..b),
+        _ => None,
+    };
+    let spelled = |loc: Loc| at(if loc.is_macro() { sm.spelling_loc(loc) } else { loc });
+    let expanded = |loc: Loc| at(if loc.is_macro() { sm.expansion_loc(loc) } else { loc });
+    // Kiln's `file_loc_at_macro_start` (clang `isAtStartOfMacroExpansion`): the
+    // name begins every expansion it is in, so no token of them precedes it.
+    let name_starts = !name.is_macro() || sm.file_loc_at_macro_start(name).is_some();
+    run(spelled(lo), spelled(name))
+        .or_else(|| if name_starts { run(expanded(lo), expanded(name)) } else { None })
+}
+
+/// A token of an opening run that has passed the byte whitelist.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunTok<'a> {
+    Word(&'a [u8]),
+    /// `::`.
+    Scope,
+    /// A `:` not part of `::`.
+    Colon,
+}
+
+/// The run's words and colons; any other byte separates tokens (the byte
+/// whitelist has excluded every byte but blanks).
+fn run_tokens(run: &[u8]) -> Vec<RunTok<'_>> {
+    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < run.len() {
+        if is_ident(run[i]) {
+            let s = i;
+            while i < run.len() && is_ident(run[i]) {
+                i += 1;
+            }
+            out.push(RunTok::Word(&run[s..i]));
+        } else if run[i] == b':' {
+            if run.get(i + 1) == Some(&b':') {
+                out.push(RunTok::Scope);
+                i += 2;
+            } else {
+                out.push(RunTok::Colon);
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The form check of [`opening_inline`]: the reading and the written name
+/// components (outermost first) when `toks` is `namespace`, `inline namespace`,
+/// or `namespace` then components `[inline] C ::` (the first not `inline`) and
+/// an optional final `inline`; `None` for any other sequence.
+fn opening_form<'a>(toks: &[RunTok<'a>]) -> Option<(WrittenInline, Vec<&'a [u8]>)> {
+    let is_kw = |w: &[u8]| w == b"namespace" || w == b"inline";
+    match toks {
+        [RunTok::Word(b"inline"), RunTok::Word(b"namespace")] => {
+            return Some((WrittenInline::Inline, Vec::new()));
+        }
+        [RunTok::Word(b"namespace"), ..] => {}
+        _ => return None,
+    }
+    let mut components = Vec::new();
+    let mut rest = &toks[1..];
+    loop {
+        let inline = matches!(rest.first(), Some(RunTok::Word(b"inline")));
+        if inline {
+            // `namespace inline A::N` is no form: a nested `inline` follows `::`.
+            if components.is_empty() {
+                return None;
+            }
+            rest = &rest[1..];
+        }
+        match rest {
+            [] => {
+                let reading = if inline { WrittenInline::Inline } else { WrittenInline::Plain };
+                return Some((reading, components));
+            }
+            [RunTok::Word(c), RunTok::Scope, tail @ ..] if !is_kw(c) => {
+                components.push(*c);
+                rest = tail;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The names of the `k` innermost lexical enclosing namespaces of `d`, outermost
+/// first (the components a nested-form opening writes before `d`'s name); fewer
+/// when a lexical context on the way is not a namespace.
+fn lexical_enclosing_names(ast: &Ast, d: DeclId, k: usize) -> Vec<Vec<u8>> {
+    let mut names = Vec::with_capacity(k);
+    let mut cur = ast.decls.lexical_ctx(d);
+    while names.len() < k {
+        let Some(x) = cur else { break };
+        if ast.decls.get(x).kind() != DeclKind::Namespace {
+            break;
+        }
+        let mut s = String::new();
+        ast.write_decl_name(x, false, &mut s);
+        names.push(s.into_bytes());
+        cur = ast.decls.lexical_ctx(x);
+    }
+    names.reverse();
+    names
 }
