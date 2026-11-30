@@ -48,6 +48,7 @@ mod negatives;
 mod overlay;
 mod owned_lists;
 mod ownership;
+mod cmdline_skipped;
 mod ownership_pending;
 mod plan;
 mod rebuilt_use;

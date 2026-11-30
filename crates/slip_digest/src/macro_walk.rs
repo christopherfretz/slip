@@ -1,5 +1,6 @@
 //! The influence of owned macros through read-only directives
-//! (`spec/verify.md` §2.1 rule (2), WP-180 fix round 3, WA-C1 and WA-C2).
+//! (`spec/verify.md` §2.1 rule (2), WP-180 fix round 3, WA-C1 and WA-C2) and
+//! command-line macro reads of skipped read-only groups (WP-180 limit (iii)).
 //!
 //! One pass over [`PpStream`] (the translation unit's conditionals and
 //! the macro events of every name a condition reads, in preprocessing
@@ -25,12 +26,22 @@
 //!   clean read-only directive of the name between them); otherwise the
 //!   dependency's build saw a different stack, and the name's binding is
 //!   marked `tainted` (a read of it is a hit) and `cleared` set.
+//! - For WP-180 limit (iii) option (c), the same pass also tracks whether
+//!   a skipped conditional (or an earlier branch of the same conditional)
+//!   read a command-line `-D` definition (`PpDef::cmdline`) or a name
+//!   left undefined by a command-line `-U` (`cmdline_undef`, cleared by
+//!   any `#define` or non-command-line `#undef` and restored by a faithful
+//!   `pop_macro`), recording the distinct macro name indices in
+//!   [`WalkResult::cmdline_macros`].
 //!
 //! The result is, for every skipped conditional (`NotTaken`,
 //! `NotEvaluated`), whether it or an earlier branch of its conditional
 //! read an owned or influenced macro: once over every read, and once
 //! with the definitions of the conditional's own file exempt (WP-180
-//! fix round 2's `reads_earlier_self` exemption).
+//! fix round 2's `reads_earlier_self` exemption), plus [`CMDLINE`] when
+//! it or an earlier branch read a command-line `-D` or `-U` macro.
+
+use std::collections::HashMap;
 
 use slip_kiln::inclusions::{PpCtx, PpEventKind, PpStream};
 use slip_kiln::kiln::pp::{CondKind, CondOutcome};
@@ -42,6 +53,17 @@ pub(crate) const EVALUATED: u8 = 1;
 pub(crate) const HIT: u8 = 2;
 /// The same, with definitions of the conditional's own file exempt.
 pub(crate) const HIT_EXEMPT: u8 = 4;
+/// It, or an earlier branch, read a command-line `-D` definition or `-U`
+/// undefine (`spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)).
+pub(crate) const CMDLINE: u8 = 8;
+
+/// The result of [`run`]: per-conditional bit flags plus, for skipped
+/// conditionals with [`CMDLINE`] set, the sorted distinct name indices in
+/// [`PpStream::name_strs`] of the command-line macros read.
+pub(crate) struct WalkResult {
+    pub bits: Vec<u8>,
+    pub cmdline_macros: HashMap<u32, Vec<u32>>,
+}
 
 /// What the walk is told of the translation unit's files and instances.
 pub(crate) struct Classes<'a> {
@@ -56,7 +78,6 @@ pub(crate) struct Classes<'a> {
 }
 
 /// One frame of the conditional stack.
-#[derive(Clone, Copy)]
 enum Frame {
     /// An instance entered; `infl` is the influence it was entered under.
     Inst { infl: bool },
@@ -72,6 +93,8 @@ enum Frame {
         acc: bool,
         /// The same, with the own file's definitions exempt.
         acc_exempt: bool,
+        /// Distinct command-line macro name indices read by any branch so far.
+        acc_cmdline: Vec<u32>,
     },
 }
 
@@ -81,6 +104,7 @@ struct Saved {
     nonro: bool,
     cleared: bool,
     tainted: bool,
+    cmdline_undef: bool,
     epoch: u32,
 }
 
@@ -89,6 +113,9 @@ struct Saved {
 struct Name {
     cleared: bool,
     tainted: bool,
+    /// The name was last undefined by a command-line `-U` (and not since
+    /// `#define`d or `#undef`d by a file).
+    cmdline_undef: bool,
     /// Index of the last clean read-only directive of the name (+1).
     epoch: u32,
     pushed: Vec<Saved>,
@@ -97,9 +124,10 @@ struct Name {
 }
 
 /// Runs the walk; the answer for skipped conditional `c` is
-/// `result[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`]).
-pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
-    let mut result: Vec<u8> = vec![0; stream.conds as usize];
+/// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`], [`CMDLINE`]).
+pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
+    let mut bits: Vec<u8> = vec![0; stream.conds as usize];
+    let mut cmdline_macros: HashMap<u32, Vec<u32>> = HashMap::new();
     let mut def_nonro: Vec<bool> = vec![false; stream.defs.len()];
     // A definition never seen made (command line, predefines, builtin,
     // restored) is read-only: its chain holds a read-only definition.
@@ -126,7 +154,7 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                 }
             }
             PpEventKind::Cond { cond, kind, outcome, reads_lo, reads_hi } => {
-                let (own, own_exempt) =
+                let (own, own_exempt, cmdline) =
                     read_hits(stream, &names, &def_nonro, reads_lo..reads_hi, ev.file);
                 let ro_ctx = match ev.ctx {
                     PpCtx::Main => classes.main_ro,
@@ -136,12 +164,20 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                 };
                 let taken = outcome == CondOutcome::Taken;
                 let skipped = matches!(outcome, CondOutcome::NotTaken | CondOutcome::NotEvaluated);
-                let (acc, acc_exempt) =
-                    step_group(&mut stack, kind, here, taken, ro_ctx, (own, own_exempt));
-                if skipped && let Some(slot) = result.get_mut(cond as usize) {
+                let (acc, acc_exempt, acc_cmdline) =
+                    step_group(&mut stack, kind, here, taken, ro_ctx, (own, own_exempt), cmdline);
+                if skipped && let Some(slot) = bits.get_mut(cond as usize) {
+                    let has_cmd = !acc_cmdline.is_empty();
                     *slot = EVALUATED
                         | if acc { HIT } else { 0 }
-                        | if acc_exempt { HIT_EXEMPT } else { 0 };
+                        | if acc_exempt { HIT_EXEMPT } else { 0 }
+                        | if has_cmd { CMDLINE } else { 0 };
+                    if has_cmd {
+                        let mut sorted = acc_cmdline;
+                        sorted.sort_unstable();
+                        sorted.dedup();
+                        cmdline_macros.insert(cond, sorted);
+                    }
                 }
             }
             PpEventKind::Define { def } => {
@@ -157,13 +193,14 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                 }
                 if let Some(n) = names.get_mut(pd.name as usize) {
                     n.tainted = false;
+                    n.cmdline_undef = false;
                     if !nonro {
                         n.cleared = false;
                         n.epoch = seq;
                     }
                 }
             }
-            PpEventKind::Undef { name, ended } => {
+            PpEventKind::Undef { name, ended, cmdline } => {
                 let Some(n) = names.get_mut(name as usize) else { continue };
                 if nonro
                     && let Some(e) = ended
@@ -172,13 +209,20 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
                     n.cleared = true;
                 }
                 n.tainted = false;
+                n.cmdline_undef = cmdline;
                 if !nonro {
                     n.epoch = seq;
                 }
             }
             PpEventKind::Push { name } => {
                 let Some(n) = names.get_mut(name as usize) else { continue };
-                let saved = Saved { nonro, cleared: n.cleared, tainted: n.tainted, epoch: n.epoch };
+                let saved = Saved {
+                    nonro,
+                    cleared: n.cleared,
+                    tainted: n.tainted,
+                    cmdline_undef: n.cmdline_undef,
+                    epoch: n.epoch,
+                };
                 n.pushed.push(saved);
                 if !nonro {
                     n.epoch = seq;
@@ -191,43 +235,50 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> Vec<u8> {
             }
         }
     }
-    result
+    WalkResult { bits, cmdline_macros }
 }
 
 /// Whether the reads `range` of a conditional in `file` hit: once over
-/// every read, and once with the definitions of `file` exempt.
+/// every read, once with the definitions of `file` exempt, and the
+/// distinct command-line macro name indices read (empty when none).
 fn read_hits(
     stream: &PpStream,
     names: &[Name],
     def_nonro: &[bool],
     range: std::ops::Range<u32>,
     file: Option<FileId>,
-) -> (bool, bool) {
+) -> (bool, bool, Vec<u32>) {
     let mut own = false;
     let mut own_exempt = false;
+    let mut cmdline = Vec::new();
     let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
     for r in reads {
         let Some(n) = names.get(r.name as usize) else { continue };
-        let (hit, exempt_hit) = match r.def {
+        let (hit, exempt_hit, is_cmdline) = match r.def {
             Some(d) => {
                 let d = d as usize;
                 let owned_def = def_nonro.get(d).copied().unwrap_or(true);
-                let own_file =
-                    stream.defs.get(d).is_some_and(|x| x.file.is_some() && x.file == file);
-                (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
+                let def = stream.defs.get(d);
+                let own_file = def.is_some_and(|x| x.file.is_some() && x.file == file);
+                let is_cmd = def.is_some_and(|x| x.cmdline);
+                (owned_def || n.tainted, n.tainted || (owned_def && !own_file), is_cmd)
             }
-            None => (n.cleared, n.cleared),
+            None => (n.cleared, n.cleared, n.cmdline_undef),
         };
         own |= hit;
         own_exempt |= exempt_hit;
+        if is_cmdline && !cmdline.contains(&r.name) {
+            cmdline.push(r.name);
+        }
     }
-    (own, own_exempt)
+    (own, own_exempt, cmdline)
 }
 
 /// Steps the conditional stack for a conditional of `kind` (its group
 /// `taken`, in a read-only context `ro_ctx`) whose reads hit `own` (and
-/// with the own file exempt); `here` is the influence before it. Returns
-/// the hits of the conditional and its earlier branches.
+/// with the own file exempt) and read `cmdline` command-line macros;
+/// `here` is the influence before it. Returns the hits and command-line
+/// macro names of the conditional and its earlier branches.
 fn step_group(
     stack: &mut Vec<Frame>,
     kind: CondKind,
@@ -235,28 +286,38 @@ fn step_group(
     taken: bool,
     ro_ctx: bool,
     (own, own_exempt): (bool, bool),
-) -> (bool, bool) {
+    cmdline: Vec<u32>,
+) -> (bool, bool, Vec<u32>) {
     if kind.is_opener() {
+        let ret_cmd = cmdline.clone();
         stack.push(Frame::Group {
             outer: here,
             infl: here || (taken && ro_ctx && own),
             ro: ro_ctx,
             acc: own,
             acc_exempt: own_exempt,
+            acc_cmdline: cmdline,
         });
-        (own, own_exempt)
+        (own, own_exempt, ret_cmd)
     } else if kind == CondKind::Endif {
         if matches!(stack.last(), Some(Frame::Group { .. })) {
             stack.pop();
         }
-        (own, own_exempt)
-    } else if let Some(Frame::Group { outer, infl, ro, acc, acc_exempt }) = stack.last_mut() {
+        (own, own_exempt, cmdline)
+    } else if let Some(Frame::Group { outer, infl, ro, acc, acc_exempt, acc_cmdline }) =
+        stack.last_mut()
+    {
         *acc |= own;
         *acc_exempt |= own_exempt;
+        for m in cmdline {
+            if !acc_cmdline.contains(&m) {
+                acc_cmdline.push(m);
+            }
+        }
         *infl = *outer || (taken && *ro && *acc);
-        (*acc, *acc_exempt)
+        (*acc, *acc_exempt, acc_cmdline.clone())
     } else {
-        (own, own_exempt)
+        (own, own_exempt, cmdline)
     }
 }
 
@@ -272,6 +333,7 @@ impl Name {
                 self.stolen -= 1;
                 self.tainted = true;
                 self.cleared = true;
+                self.cmdline_undef = false;
             }
             return;
         }
@@ -288,9 +350,11 @@ impl Name {
         if let Some(s) = faithful {
             self.cleared = s.cleared;
             self.tainted = s.tainted;
+            self.cmdline_undef = s.cmdline_undef;
         } else {
             self.cleared = true;
             self.tainted = restored;
+            self.cmdline_undef = false;
         }
         if !nonro {
             self.epoch = seq;

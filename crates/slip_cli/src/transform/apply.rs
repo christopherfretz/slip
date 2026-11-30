@@ -400,9 +400,10 @@ pub(crate) fn main(
         Applied::NotPermitted(state) => {
             let _ = writeln!(
                 err,
-                "slip: result {result_id}: its state `{}` does not permit `{asked}` with the \
-                 options given; nothing was written",
-                state.name()
+                "{}",
+                super::report::not_permitted_message(
+                    result_id, state, asked, &result, None, allow,
+                )
             );
             Ok(status::FINDINGS)
         }

@@ -469,6 +469,7 @@ mod tests {
             relaxed: None,
             owned_lists: None,
             ownership_pending: None,
+            cmdline_skipped: None,
         }
         .to_bytes()
     }

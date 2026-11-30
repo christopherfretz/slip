@@ -4980,7 +4980,12 @@ fn wp180_fr3_timed(root: &Path, main_rel: &str) -> (std::time::Duration, std::ti
         let inc = unit.inclusions().expect("pp_record");
         let rec = unit.pp_record().expect("pp_record");
         let t = std::time::Instant::now();
-        let again = slip_kiln::inclusions::Inclusions::from_record(rec, unit.sm(), inc.main_file);
+        let again = slip_kiln::inclusions::Inclusions::from_record(
+            rec,
+            unit.sm(),
+            unit.interner(),
+            inc.main_file,
+        );
         let from = t.elapsed();
         assert_eq!(again.rows.len(), inc.rows.len());
         let subject = |p: &[u8]| p.to_vec();
