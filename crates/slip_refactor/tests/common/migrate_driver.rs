@@ -427,7 +427,7 @@ impl Shards for MemShards {
     }
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, clippy::items_after_statements)]
 fn run_pipeline(
     case_name: &str,
     cfg: &TestConfig,

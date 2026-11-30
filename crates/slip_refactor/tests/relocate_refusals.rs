@@ -1742,6 +1742,7 @@ fn wd1_a_to_under_an_inline_parent_collides_one_level_out() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "one table of WD1 variants, each a few lines")]
 fn wd1_variants_collisions_directives_and_hiding() {
     let r = rr("outer::legacy", "outer::acme");
     let refused = ["refuse(to_ambiguous) h.h:3:1 pin legacy::f()"];
@@ -1837,8 +1838,8 @@ fn wd1_variants_collisions_directives_and_hiding() {
     // visible in `o1`, but it hides `o1::acme` and `::acme` inside `mid`.
     let rg = rr("o1::mid::legacy", "o1::mid::acme");
     let hg = "#pragma once\ninline namespace o1 {\nnamespace mid {\nnamespace legacy {\ninline int f() { return 2; }\n}\n}\n}\n";
-    let depg = "#pragma once\ninline namespace o1 { inline int acme() { return 1; } }\n";
-    let files = [("dep/x.h", depg), ("h.h", hg), ("a.cpp", a)];
+    let dep_fn = "#pragma once\ninline namespace o1 { inline int acme() { return 1; } }\n";
+    let files = [("dep/x.h", dep_fn), ("h.h", hg), ("a.cpp", a)];
     let lp = pin_loop("wd1-grandparent", &rg, "", &files, None);
     assert_refused_then_kept(
         "wd1-grandparent",
@@ -2206,15 +2207,12 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
             let a = format!("#include \"dep/d.h\"\n{open}{u}{close}");
             let files = [("dep/d.h", dep), ("a.cpp", a.as_str())];
             let lp = pin_loop(&name, &r, "", &files, None);
-            match pins {
-                Some(p) => {
-                    let refused = format!("refuse({kind}) a.cpp:2:1 pin {p}");
-                    assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
-                }
-                None => {
-                    assert_converged(&name, &lp, None);
-                    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (1, a.clone()), "{name}");
-                }
+            if let Some(p) = pins {
+                let refused = format!("refuse({kind}) a.cpp:2:1 pin {p}");
+                assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
+            } else {
+                assert_converged(&name, &lp, None);
+                assert_eq!((lp.rounds, post(&lp, "a.cpp")), (1, a.clone()), "{name}");
             }
         }
     }

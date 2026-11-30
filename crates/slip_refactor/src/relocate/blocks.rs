@@ -577,7 +577,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // across every observer, written above by W1; one this observer sees that
             // the basis does not refuse is a broken basis: fail closed.
             if new_tail.len() > 1
-                && opening_forbids_multi_component_tail(ast, sm, d, &ext, open_file, open_offset)
+                && opening_forbids_multi_component_tail(ast, sm, d, ext, open_file, open_offset)
                 && !decision
                     .refusals
                     .iter()

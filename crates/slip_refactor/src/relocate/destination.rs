@@ -336,6 +336,11 @@ fn collect_openings(
     Ok(openings)
 }
 
+/// A using-directive: the path of the namespace scope that holds it (`None` when
+/// its context is not a namespace scope), and the path of the namespace it
+/// nominates.
+type Directive = (Option<Vec<Vec<u8>>>, Vec<Vec<u8>>);
+
 /// What this translation unit knows of the prefixes of `--to` that decides
 /// where else the last component of a prefix `to[..k]` would be found once the
 /// rename declares it (WP-193 fix round 4, WD1, `to_ambiguous`).
@@ -363,8 +368,7 @@ impl Exposure {
         if syms.iter().all(Option::is_none) {
             return Exposure { declared, inline, directive: vec![false; n] };
         }
-        // (the namespace that holds the directive, if any; the nominated namespace)
-        let mut directives: Vec<(Option<Vec<Vec<u8>>>, Vec<Vec<u8>>)> = Vec::new();
+        let mut directives: Vec<Directive> = Vec::new();
         for d in ast.decls.ids() {
             let node = ast.decls.get(d);
             match node.kind() {
@@ -457,6 +461,10 @@ fn to_symbols(unit: &Unit<'_>, rule: &MigrateRule) -> Vec<Option<Symbol>> {
     rule.to.iter().map(|c| std::str::from_utf8(c).ok().and_then(|s| ast.symbols().get(s))).collect()
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one pass over the declarations: prefixes, exposures, block-scope names and openings"
+)]
 pub(super) fn collect(
     unit: &Unit<'_>,
     rule: &MigrateRule,
