@@ -3697,6 +3697,9 @@ fn fr3_rule13_non_templated_redeclaration_writes_nothing() {
     });
 }
 
+/// `(shape, entity name, source, the differing node's path, its text)`.
+type Fr3bShape = (&'static str, &'static str, &'static str, &'static [u32], Option<&'static str>);
+
 /// FR3 part b shapes: a declaration whose own type, exception
 /// specification or trailing requires-clause holds a found set that the
 /// two sides read differently (`long f(long)` before the template on side
@@ -3706,7 +3709,7 @@ fn fr3_rule13_non_templated_redeclaration_writes_nothing() {
 /// declaration's stream (`noexcept(noexcept(f(t)))`: the found set is
 /// written in place, no fact); a type in it (`sizeof(decltype(f(t)))`) is
 /// read by its profile, whose found set is a fact.
-const FR3B_SHAPES: &[(&str, &str, &str, &[u32], Option<&str>)] = &[
+const FR3B_SHAPES: &[Fr3bShape] = &[
     (
         "member-return-type",
         "m",
