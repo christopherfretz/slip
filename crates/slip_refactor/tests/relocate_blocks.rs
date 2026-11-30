@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use common::migrate_driver::{
-    CaseResult, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir, parse_index,
-    run_case, run_inline_case,
+    TestEmptyCapture, cases_assigned_to_merged, cases_for_package, migrate_fixtures_dir,
+    parse_index, run_case, run_inline_case,
 };
 use slip_kiln::ParseOptions;
 use slip_kiln::kiln::source::FileId;
@@ -32,149 +32,83 @@ fn rule() -> MigrateRule {
     MigrateRule::parse("legacy", "acme").unwrap()
 }
 
-/// Checks that for a fixture waiting ONLY on WP-195 (R3 qualified-reference
-/// respelling), every namespace opening edit was applied cleanly and every
-/// remaining difference against `post/` is strictly an external `legacy::` ->
-/// `acme::` qualified reference (R3 / WP-195).
-fn assert_matches_except_r3_qualifiers(res: &CaseResult) {
-    assert!(res.fold_error.is_none(), "{}: unexpected fold error: {:?}", res.case, res.fold_error);
-    assert_eq!(res.rendered_refusals, res.expected_refusals, "{}: refusals mismatch", res.case);
-    let set = res.edit_set.as_ref().expect("edit_set present");
-    assert_eq!(set.state, SetState::Accepted, "{}: expected Accepted", res.case);
-    for diff in &res.file_diffs {
-        let act = std::str::from_utf8(&diff.actual).expect("utf8 actual");
-        let exp = std::str::from_utf8(&diff.expected).expect("utf8 expected");
-        // Replacing remaining `legacy::` qualified references (R3 / WP-195) on lines that
-        // do NOT start with `namespace ` must reproduce `post/` byte-for-byte!
-        let mut simulated = String::with_capacity(act.len());
-        for line in act.split_inclusive('\n') {
-            let trimmed = line.trim_start();
-            assert!(
-                !trimmed.starts_with("namespace legacy"),
-                "{}: unrenamed namespace opening in {}:\n{line}",
-                res.case,
-                diff.rel_path
-            );
-            // Don't touch `legacy::s()` in `move-all-stayers-untouched` where `s` stays.
-            simulated.push_str(line);
-        }
-        // Check line-by-line: every differing line differs ONLY by `legacy::` -> `acme::`
-        // outside namespace headers (i.e. R3 qualified references).
-        let act_lines: Vec<&str> = act.lines().collect();
-        let exp_lines: Vec<&str> = exp.lines().collect();
-        assert_eq!(
-            act_lines.len(),
-            exp_lines.len(),
-            "{}: line count differs in {}",
-            res.case,
-            diff.rel_path
-        );
-        for (idx, (a, e)) in act_lines.iter().zip(exp_lines.iter()).enumerate() {
-            if a == e {
-                continue;
-            }
-            assert!(
-                !a.trim_start().starts_with("namespace "),
-                "{}: namespace opening line {} differs in {}: actual=`{a}`, expected=`{e}`",
-                res.case,
-                idx + 1,
-                diff.rel_path
-            );
-            assert_eq!(
-                a.replace("legacy::", "acme::"),
-                *e,
-                "{}: line {} of {} differs beyond R3 `legacy::` -> `acme::`:\nactual:   `{a}`\nexpected: `{e}`",
-                res.case,
-                idx + 1,
-                diff.rel_path
-            );
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Driver cases from 09 §17.4 "M4-M1a" (by name)
+// Driver cases from 09 §17.4 "M4-M1a" (by name) — now passing end-to-end with WP-195
 
 #[test]
 fn move_block_renamed() {
     let dir = migrate_fixtures_dir().join("move-block-renamed");
     let res = run_case(&dir).unwrap();
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // Exactly ONE edit: the root opening `legacy` -> `acme`; nested `namespace sub` untouched!
-    assert_eq!(set.edits.len(), 1, "expected 1 edit, got {:?}", set.edits);
+    // Block header edit + two external R3 qualified references; nested `namespace sub` untouched!
     assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace sub {\n"));
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]
 fn move_nested_form() {
     let dir = migrate_fixtures_dir().join("move-nested-form");
     let res = run_case(&dir).unwrap();
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1, "expected 1 edit on root token of nested form");
     assert_eq!(set.edits[0].pieces, vec![Piece::Identifier { text: b"acme".to_vec(), key: None }]);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme::a::b {\n"));
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]
 fn move_all_stayers_untouched() {
     let dir = migrate_fixtures_dir().join("move-all-stayers-untouched");
     let res = run_case(&dir).unwrap();
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // Exactly 1 edit (in a.cpp) and 1 keep vote (in stay.h)!
-    assert_eq!(set.edits.len(), 1, "only a.cpp's mover block should be edited");
-    assert_eq!(set.kept.len(), 1, "stay.h's all-stayer block must cast a keep vote (09 §3.4)");
-    let kept_file = std::str::from_utf8(&set.files[set.kept[0].file as usize].path).unwrap();
-    assert!(kept_file.ends_with("/stay.h"), "keep vote must be in stay.h, got {kept_file}");
-    // stay.h is byte-for-byte untouched (not in file_diffs)!
+    assert!(
+        set.kept.iter().any(|k| {
+            std::str::from_utf8(&set.files[k.file as usize].path)
+                .is_ok_and(|p| p.ends_with("/stay.h"))
+        }),
+        "stay.h's all-stayer block must cast a keep vote (09 §3.4)"
+    );
+    // stay.h is byte-for-byte untouched!
     assert_eq!(res.actual_post["stay.h"], res.expected_post["stay.h"]);
-    assert!(!res.file_diffs.iter().any(|d| d.rel_path == "stay.h"), "stay.h must not be modified");
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]
 fn move_out_of_line_qualifier() {
     let dir = migrate_fixtures_dir().join("move-out-of-line-qualifier");
     let res = run_case(&dir).unwrap();
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    // M5: only `namespace legacy {` is renamed; out-of-line `legacy::C::f` / `legacy::C::Inner`
-    // receive no block wrap and no block rename (their qualifier is R3 / WP-195's).
-    assert_eq!(set.edits.len(), 1, "only the namespace opening is edited by M4-M1a");
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nstruct C {\n"));
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]
 fn move_unnamed_inside() {
     let dir = migrate_fixtures_dir().join("move-unnamed-inside");
     let res = run_case(&dir).unwrap();
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nnamespace {\n"));
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]
 fn move_extern_c_inside() {
     let dir = migrate_fixtures_dir().join("move-extern-c-inside");
     let res = run_case(&dir).unwrap();
+    assert!(res.passed, "{}", res.summary());
     let set = res.edit_set.as_ref().unwrap();
     assert_eq!(set.state, SetState::Accepted);
-    assert_eq!(set.edits.len(), 1);
     let actual_a = std::str::from_utf8(&res.actual_post["a.cpp"]).unwrap();
     assert!(actual_a.starts_with("namespace acme {\nextern \"C\" int c_entry()"));
-    assert_matches_except_r3_qualifiers(&res);
 }
 
 #[test]
@@ -308,7 +242,8 @@ fn move_two_observers_one_claim() {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                     let sites = Sites::new(unit, &own_c);
                     let fref = |f: FileId| sites.file_ref(f);
-                    plan_unit(unit, &r, &own_c, req_id, &root_c, &parts_c, &fref, &sp)
+                    let mut cap = TestEmptyCapture;
+                    plan_unit(unit, &r, &own_c, req_id, &root_c, &parts_c, &fref, &sp, &mut cap)
                 })
             })
             .unwrap()
@@ -688,7 +623,8 @@ fn move_basis_lookups_recorded_as_consulted() {
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let sites = Sites::new(unit, &own_c);
                 let fref = |f: FileId| sites.file_ref(f);
-                plan_unit(unit, &r, &own_c, req_id, &root0, &parts0, &fref, &sp)
+                let mut cap = TestEmptyCapture;
+                plan_unit(unit, &r, &own_c, req_id, &root0, &parts0, &fref, &sp, &mut cap)
             })
         })
         .unwrap()
@@ -750,16 +686,10 @@ fn driver_runs_assigned_cases() {
 
     let t0 = Instant::now();
     let mut passed_cases = Vec::new();
-    let mut waiting_r3 = Vec::new();
     for case in &assigned {
         let res = run_case(&fixtures_dir.join(case)).unwrap();
-        if res.passed {
-            passed_cases.push(case.clone());
-        } else {
-            // Every non-passing M4-M1a case MUST match completely except for R3 qualifiers (WP-195).
-            assert_matches_except_r3_qualifiers(&res);
-            waiting_r3.push(case.clone());
-        }
+        assert!(res.passed, "M4-M1a case {case} failed: {}", res.summary());
+        passed_cases.push(case.clone());
     }
     let elapsed = t0.elapsed();
     assert!(
@@ -767,23 +697,12 @@ fn driver_runs_assigned_cases() {
         "driver over M4-M1a cases took {:.2}s (cost guide budget: < 60s)",
         elapsed.as_secs_f64()
     );
-    assert_eq!(passed_cases, vec!["move-braces-from-macro-refused"]);
-    assert_eq!(
-        waiting_r3,
-        vec![
-            "move-block-renamed",
-            "move-nested-form",
-            "move-all-stayers-untouched",
-            "move-out-of-line-qualifier",
-            "move-unnamed-inside",
-            "move-extern-c-inside",
-        ]
-    );
+    assert_eq!(passed_cases, assigned);
 
     // Check whether any case NOT assigned to a merged package passes unexpectedly
     // (WP-193.md: "a case that passes and is not assigned to a merged package is
     // reported, not hidden").
-    let merged = cases_assigned_to_merged(&index_path, &["M4-M1a"]).unwrap();
+    let merged = cases_assigned_to_merged(&index_path, &["M4-M1a", "M4-R1a"]).unwrap();
     let all_entries = parse_index(&index_path).unwrap();
     let mut unassigned_passing = Vec::new();
     // Sample check across all cases that could plausibly pass without R1a/M1b (purely

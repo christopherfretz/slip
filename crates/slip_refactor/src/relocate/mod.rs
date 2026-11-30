@@ -265,13 +265,13 @@ pub(super) struct NsInfo {
 /// Memoises namespace-path classification per `DeclKind::Namespace` `DeclId`
 /// so declarations in system headers (`std`, `__gnu_cxx`, …) are rejected in
 /// O(1) with zero string/vector allocations.
-pub(super) struct NsCache<'a> {
+pub(crate) struct NsCache<'a> {
     rule: &'a MigrateRule,
     by_ns: HashMap<DeclId, NsInfo>,
 }
 
 impl<'a> NsCache<'a> {
-    pub(super) fn new(rule: &'a MigrateRule) -> Self {
+    pub(crate) fn new(rule: &'a MigrateRule) -> Self {
         NsCache { rule, by_ns: HashMap::new() }
     }
 
@@ -334,7 +334,7 @@ impl<'a> NsCache<'a> {
 
     /// O(1) amortised check: whether `d` lies under `rule.from` (including inside
     /// a nested unnamed namespace beneath `rule.from`, W3).
-    pub(super) fn under_from(&mut self, ast: &Ast, d: DeclId) -> bool {
+    pub(crate) fn under_from(&mut self, ast: &Ast, d: DeclId) -> bool {
         let Some(ns) = Self::nearest_ns(ast, d) else { return false };
         self.info_of_ns(ast, ns).under_from
     }
@@ -355,21 +355,21 @@ impl<'a> NsCache<'a> {
 
     /// Returns the namespace path enclosing `d` (outermost first), representing
     /// each anonymous namespace segment as `"(anonymous)"` (W3).
-    pub(super) fn path_with_anon(&mut self, ast: &Ast, d: DeclId) -> Vec<Vec<u8>> {
+    pub(crate) fn path_with_anon(&mut self, ast: &Ast, d: DeclId) -> Vec<Vec<u8>> {
         let Some(ns) = Self::nearest_ns(ast, d) else { return Vec::new() };
         self.info_of_ns(ast, ns).path_with_anon.clone()
     }
 }
 
 /// Memoises subject path and [`FileClass`] per [`FileId`] (MF2).
-pub(super) struct FileCache<'a> {
+pub(crate) struct FileCache<'a> {
     ownership: &'a Ownership,
     subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
 }
 
 impl<'a> FileCache<'a> {
-    pub(super) fn new(
+    pub(crate) fn new(
         ownership: &'a Ownership,
         subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     ) -> Self {
@@ -389,12 +389,12 @@ impl<'a> FileCache<'a> {
     }
 
     /// Canonical file path of `file`, or `None` if not a file path.
-    pub(super) fn path(&mut self, file: FileId) -> Option<&[u8]> {
+    pub(crate) fn path(&mut self, file: FileId) -> Option<&[u8]> {
         self.get(file).0.as_deref()
     }
 
     /// Ownership [`FileClass`] of `file`.
-    pub(super) fn class(&mut self, file: FileId) -> FileClass {
+    pub(crate) fn class(&mut self, file: FileId) -> FileClass {
         self.get(file).1
     }
 
@@ -703,7 +703,7 @@ pub(super) fn is_internal_linkage(ast: &Ast, e: DeclId) -> bool {
 /// pre-image `KeyId` for program-wide entities, or `local_unit_key(raw, decl_file)`
 /// scoped by the first declaration's file for internal-linkage / unnamed-namespace
 /// entities (MF-B).
-pub(super) fn unit_key(
+pub(crate) fn unit_key(
     ast: &Ast,
     sm: &SourceManager,
     keys: &mut Keys<'_>,
@@ -751,7 +751,7 @@ pub(super) fn unit_key_why(
 /// partial specialisations stay their own units under S7).
 ///
 /// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
-pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
+pub(crate) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
     let mut cur = keys.entity(d);
     // MF-H1 (FR8): an entity first declared at block scope (`extern int x;`, `int h();`
     // in a function body) is a member of the innermost enclosing namespace, its own unit
@@ -826,7 +826,7 @@ pub(super) fn deduction_guide_template(ast: &Ast, d: DeclId) -> Option<DeclId> {
 }
 
 /// True if `d` is an implicit or invalid declaration that should be skipped.
-pub(super) fn is_synthetic_or_invalid(ast: &Ast, d: DeclId) -> bool {
+pub(crate) fn is_synthetic_or_invalid(ast: &Ast, d: DeclId) -> bool {
     let n = ast.decls.get(d);
     n.has(DeclFlags::IMPLICIT) || n.has(DeclFlags::INVALID)
 }

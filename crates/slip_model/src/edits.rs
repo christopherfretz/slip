@@ -162,6 +162,9 @@ pub enum Reason {
     /// A namespace opening holds a unit under `from` with no unit key
     /// (`09-namespace-migration.md` §5.3, WP-175 FR10). Added by WP-193.
     UnkeyedUnit = 26,
+    /// Interim refusal for a dependent name that needs an edit before G-dep
+    /// and M4-R6 land (`09-namespace-migration.md` §6.2 R9). Added by WP-195.
+    Dependent = 40,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

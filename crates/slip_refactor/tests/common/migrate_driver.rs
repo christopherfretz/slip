@@ -47,6 +47,22 @@ use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
     BlobSink, digest_options, extract_facts_from_digest, plan_unit, publish_facts,
 };
+use slip_refactor::requalify::{CaptureSource, CaptureStatus};
+
+/// Test-only empty capture double (`WP-195.md` deliverable 8): exact for
+/// M4-M1a / M4-R1a fixtures whose destination closure declares nothing.
+/// Never exposed on any product path (M4-C1 wires WP-196's fold capture set).
+#[derive(Default)]
+pub struct TestEmptyCapture;
+
+impl CaptureSource for TestEmptyCapture {
+    fn capture_status(&mut self, _file: &[u8], _ident: &[u8]) -> Result<CaptureStatus, String> {
+        Ok(CaptureStatus::Free)
+    }
+    fn root_shadowed(&mut self, _file: &[u8], _root_ident: &[u8]) -> Result<bool, String> {
+        Ok(false)
+    }
+}
 
 use super::work_root;
 
@@ -640,6 +656,7 @@ fn run_pipeline(
                     )?;
                     let sites = Sites::new(unit, &own_c);
                     let files_fn = |f: FileId| -> Option<FileRef> { sites.file_ref(f) };
+                    let mut capture = TestEmptyCapture;
                     let plan = plan_unit(
                         unit,
                         &rule_c,
@@ -649,6 +666,7 @@ fn run_pipeline(
                         &parts_map,
                         &files_fn,
                         &subject_path,
+                        &mut capture,
                     )?;
                     Ok::<_, String>((obs_facts, plan))
                 })

@@ -553,6 +553,7 @@ pub(crate) fn reason_of(v: u64) -> Option<Reason> {
         24 => Some(Reason::IncludeSplit),
         25 => Some(Reason::NestedOpening),
         26 => Some(Reason::UnkeyedUnit),
+        40 => Some(Reason::Dependent),
         _ => None,
     })
 }

@@ -24,6 +24,7 @@
 
 pub mod relocate;
 mod rename;
+pub mod requalify;
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::source::FileId;

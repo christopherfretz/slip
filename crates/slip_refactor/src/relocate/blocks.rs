@@ -726,6 +726,7 @@ pub fn plan_unit<L: BasisPartLoader>(
     part_loader: &L,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     subject_path: &dyn Fn(FileId) -> Vec<u8>,
+    capture: &mut dyn crate::requalify::CaptureSource,
 ) -> Result<MigratePlan, String> {
     let input = slip_digest::Input {
         ast: unit.ast(),
@@ -738,6 +739,21 @@ pub fn plan_unit<L: BasisPartLoader>(
     let mut builder = MigrateClaimBuilder::new();
 
     plan_blocks(unit, rule, ownership, &mut keys, &mut basis, files, subject_path, &mut builder)?;
+    let mut directives = crate::requalify::UntouchedDirectives;
+    let mut aliases = crate::requalify::UntouchedAliases;
+    crate::requalify::plan_requalify(
+        unit,
+        rule,
+        ownership,
+        &mut keys,
+        &mut basis,
+        files,
+        subject_path,
+        capture,
+        &mut directives,
+        &mut aliases,
+        &mut builder,
+    )?;
 
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
