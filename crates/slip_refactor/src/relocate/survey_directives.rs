@@ -449,7 +449,8 @@ pub(super) fn collect(
             None => (Vec::new(), false),
         };
 
-        // WB2: the alias's identity with `name` (a fold joins re-declarations by it).
+        // WB2: the declaring scope. With `name` it is shared by the alias's re-declarations,
+        // but not its identity across translation units (an alias has no linkage; SF-c1).
         let context = alias_scope(ast, d).and_then(|sc| match ast.decls.get(sc).kind() {
             DeclKind::TranslationUnit => Some(Vec::new()),
             DeclKind::Namespace => Some(

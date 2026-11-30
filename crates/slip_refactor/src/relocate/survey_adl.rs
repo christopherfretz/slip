@@ -13,7 +13,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{ArgListId, DeclId, ExprId, QualType, TemplateNameId, TypeId};
-use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::names::{DeclNameView, OverloadedOperator};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateName, TypeFlags, TypeNames, TypeView};
 use slip_kiln::kiln::source::{Loc, SourceManager};
@@ -337,6 +337,9 @@ fn collect_adl_refs_and_ops(
     let mut candidate_locs: HashSet<Loc> = HashSet::new();
 
     for r in all_refs {
+        if is_allocation_function(ast, r.referent) {
+            continue;
+        }
         if r.role == Role::Operator {
             if r.how == Lookup::Member {
                 continue;
@@ -647,7 +650,7 @@ fn collect_adl_specs(
     for (_, inst) in ast.written_refs.specs() {
         let Some(raw_callee) = inst.entity else { continue };
         let e = ast.written_refs.get(inst.entry);
-        if e.entity.is_some() {
+        if e.entity.is_some() || is_allocation_function(ast, raw_callee) {
             continue;
         }
         let is_op_role = e.role == Role::Operator;
@@ -691,44 +694,27 @@ fn collect_adl_specs(
             // the row takes the matched expression whose set is Kiln's; none agreeing is
             // never a silent pick.
             let ops = walked_ops_lazy.get_or_insert_with(|| operator_exprs(unit));
-            let mut agreed: Option<&AssocSet> = None;
-            let mut any_matched = false;
-            let mut any_unknown = false;
-            for op in ops.iter().filter(|op| {
+            let matched = ops.iter().filter(|op| {
                 op.spec == Some(inst.spec)
                     && op.op_range.lo == e.range.lo
                     && matches!(op.callee, OperatorCallee::Function { decl, .. } if decl == raw_callee)
-            }) {
-                any_matched = true;
-                match &op.assoc {
-                    AssocSetResult::Known(set) => {
-                        if kset.as_ref().is_none_or(|k| k.same_elements(set)) {
-                            agreed = Some(set);
-                            break;
-                        }
-                    }
-                    AssocSetResult::Unknown(_) => any_unknown = true,
-                }
-            }
-            match agreed {
-                Some(set) => {
+            });
+            match spec_operator_set(matched.map(|op| &op.assoc), kset.as_ref()) {
+                SpecOperatorSet::Agreed(set) => {
                     let (ents, nss, _) =
                         encode_assoc_set(ast, sm, set, rule, keys, params, ns_cache, file_cache);
                     (false, ents, nss)
                 }
-                // `operator_exprs` already failed this expression closed.
-                None if any_unknown => (true, Vec::new(), Vec::new()),
-                None if any_matched => {
+                SpecOperatorSet::Unknown(why) => {
+                    // `operator_exprs` failing an expression closed (a pack expansion's
+                    // second expression) is expected; the other two are not.
                     debug_assert!(
-                        false,
-                        "WB1: no operator expression matched for specialisation {:?} at {:?} \
-                         has Kiln's associated set",
-                        inst.spec, e.range.lo
+                        why == SpecOperatorUnknown::WalkUnknown,
+                        "WB1/N-c1: operator row of specialisation {:?} at {:?}: {why:?}",
+                        inst.spec,
+                        e.range.lo
                     );
                     (true, Vec::new(), Vec::new())
-                }
-                None => {
-                    spec_row_assoc(ast, sm, kset.as_ref(), rule, keys, params, ns_cache, file_cache)
                 }
             }
         } else {
@@ -761,6 +747,62 @@ fn collect_adl_specs(
             assoc_namespaces,
         });
     }
+}
+
+/// Why a per-specialisation operator row is `assoc_unknown` ([`spec_operator_set`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpecOperatorUnknown {
+    /// `operator_exprs` failed a matched expression closed (the second expression of a
+    /// pack expansion: one walked expression per specialisation and token).
+    WalkUnknown,
+    /// Expressions matched, every one Known, and none has Kiln's set (WB1; asserts in a
+    /// debug build).
+    Disagree,
+    /// Kiln has an operator row and the walk no expression for it (N-c1, WP-192 fix
+    /// round 3; asserts in a debug build). Kiln's set is not taken in place of the
+    /// walk's: an operator's set is the walked operands' (R6b), and a row the walk
+    /// cannot see is not one it has checked.
+    NoExpression,
+}
+
+/// A per-specialisation operator row's associated set ([`spec_operator_set`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpecOperatorSet<'a> {
+    /// The set of a matched expression that equals Kiln's set for the row (or, when Kiln
+    /// recorded none, the first Known one).
+    Agreed(&'a AssocSet),
+    /// The row is `assoc_unknown`.
+    Unknown(SpecOperatorUnknown),
+}
+
+/// Decides a per-specialisation operator row's set from the sets of the walked
+/// expressions that match it (this specialisation, this token, this callee) and Kiln's
+/// set for the row (WB1, fix round 2; N-c1, fix round 3). Only an agreeing expression
+/// gives a set; everything else fails closed.
+fn spec_operator_set<'a>(
+    matched: impl IntoIterator<Item = &'a AssocSetResult>,
+    kset: Option<&'a AssocSet>,
+) -> SpecOperatorSet<'a> {
+    let mut any_matched = false;
+    let mut any_unknown = false;
+    for assoc in matched {
+        any_matched = true;
+        match assoc {
+            AssocSetResult::Known(set) => {
+                if kset.is_none_or(|k| k.same_elements(set)) {
+                    return SpecOperatorSet::Agreed(set);
+                }
+            }
+            AssocSetResult::Unknown(_) => any_unknown = true,
+        }
+    }
+    SpecOperatorSet::Unknown(if any_unknown {
+        SpecOperatorUnknown::WalkUnknown
+    } else if any_matched {
+        SpecOperatorUnknown::Disagree
+    } else {
+        SpecOperatorUnknown::NoExpression
+    })
 }
 
 /// A per-specialisation row's associated set from Kiln's set: `assoc_unknown` when Kiln
@@ -800,6 +842,25 @@ fn assoc_fields_or_unknown<S>(
         }
         None => (true, Vec::new(), Vec::new()),
     }
+}
+
+/// True for `operator new`, `operator delete`, `operator new[]` and `operator delete[]`
+/// in every form (placement, sized, aligned, a class's own). Their lookup is never
+/// argument-dependent: a new-expression or delete-expression looks in the class's scope
+/// and then the global scope ([expr.new], [expr.delete]), and an allocation or
+/// deallocation function can be declared nowhere else ([basic.stc.dynamic.allocation],
+/// [basic.stc.dynamic.deallocation]), so kind 17
+/// records none of them (N-c6, WP-192 fix round 3). Read from Kiln's declaration name.
+fn is_allocation_function(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(d).name().as_operator(),
+        Some(
+            OverloadedOperator::New
+                | OverloadedOperator::Delete
+                | OverloadedOperator::ArrayNew
+                | OverloadedOperator::ArrayDelete
+        )
+    )
 }
 
 fn map_lookup(how: Lookup) -> AdlUseHow {
@@ -1332,7 +1393,56 @@ fn merge_sorted_paths(dst: &mut Vec<Vec<Vec<u8>>>, src: &[Vec<Vec<u8>>]) {
 
 #[cfg(test)]
 mod tests {
-    use super::assoc_fields_or_unknown;
+    use slip_kiln::kiln::ast::ids::DeclId;
+    use slip_kiln::written::{AssocSet, AssocSetResult, AssocUnknown};
+
+    use super::{SpecOperatorSet, SpecOperatorUnknown, assoc_fields_or_unknown, spec_operator_set};
+
+    fn set(namespaces: &[u32], classes: &[u32]) -> AssocSet {
+        let ids = |v: &[u32]| v.iter().map(|&n| DeclId::try_new(n).unwrap()).collect();
+        AssocSet { namespaces: ids(namespaces), classes: ids(classes), enums: Vec::new() }
+    }
+
+    /// N-c1 (WP-192 fix round 3): a Kiln operator row of a specialisation for which the walk
+    /// has no expression fails closed (`assoc_unknown`; a debug build asserts in the
+    /// caller). It never takes Kiln's set in place of the walk's. No translation unit
+    /// reached that branch in re-check c (range-for, `co_await` and user-defined literals
+    /// have no such row), so the decision is tested here on synthetic sets: `DeclId`s
+    /// built with `DeclId::try_new`, no AST.
+    #[test]
+    fn spec_operator_row_with_no_walked_expression_is_assoc_unknown() {
+        let kiln = set(&[1], &[2]);
+        let none: [&AssocSetResult; 0] = [];
+        assert_eq!(
+            spec_operator_set(none, Some(&kiln)),
+            SpecOperatorSet::Unknown(SpecOperatorUnknown::NoExpression),
+            "Kiln's set is not taken when no expression was walked"
+        );
+        assert_eq!(
+            spec_operator_set(none, None),
+            SpecOperatorSet::Unknown(SpecOperatorUnknown::NoExpression)
+        );
+
+        // The rest of the decision (fix round 2, WB1): the agreeing expression wins over an
+        // earlier disagreeing or walk-unknown one; a walk-unknown is reported as such; only
+        // disagreeing Known sets are `Disagree`.
+        let other = AssocSetResult::Known(set(&[1], &[3]));
+        let same = AssocSetResult::Known(set(&[1], &[2]));
+        let unk = AssocSetResult::Unknown(AssocUnknown::DependentOrError);
+        assert_eq!(
+            spec_operator_set([&other, &unk, &same], Some(&kiln)),
+            SpecOperatorSet::Agreed(&set(&[1], &[2]))
+        );
+        assert_eq!(
+            spec_operator_set([&other, &unk], Some(&kiln)),
+            SpecOperatorSet::Unknown(SpecOperatorUnknown::WalkUnknown)
+        );
+        assert_eq!(
+            spec_operator_set([&other], Some(&kiln)),
+            SpecOperatorSet::Unknown(SpecOperatorUnknown::Disagree)
+        );
+        assert_eq!(spec_operator_set([&other], None), SpecOperatorSet::Agreed(&set(&[1], &[3])));
+    }
 
     /// N-B2 (WP-192 fix round 2): a per-specialisation row (named ADL or operator) with no
     /// Kiln associated set writes `assoc_unknown`, never `(false, [], [])` (which fails

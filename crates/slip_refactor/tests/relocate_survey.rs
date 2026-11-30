@@ -1663,11 +1663,12 @@ fn alias_rows(fx: &SurveyFixture, obs_idx: usize, rel_file: &str, name: &[u8]) -
 
 /// WB2 (fix round 2, class WA4: `Ast::first` does not chain namespace-alias
 /// re-declarations). Kiln gives every alias declaration its own identity (`kiln/spec/ast.md`
-/// §4.2: an alias's `prev` is not a re-declaration link), and a use resolves to the latest
-/// declaration, so crediting reach by `first()` left every earlier re-declaration with
-/// `reached = []`. Reach is now credited to every re-declaration (same declaring scope and
-/// name: clang's rule for a valid re-declaration, [namespace.alias]/[basic.def]), and each
-/// row carries its `context` so a fold can join re-declarations across files.
+/// §4.2: an alias's `prev` is not a re-declaration link), and a use resolves to the
+/// declaration Kiln's lookup chose (here the latest), so crediting reach by `first()` left
+/// every other re-declaration with `reached = []`. Reach is now credited to every
+/// re-declaration (same declaring scope and name: clang's rule for a valid
+/// re-declaration, [namespace.alias]/[basic.def]), and each row carries its `context`
+/// (which, with `name`, does not join rows across translation units: SF-c1).
 #[test]
 #[allow(clippy::too_many_lines, reason = "the reviewer's two probes and six variants")]
 fn survey_kind_24_redeclared_aliases_share_reach() {
@@ -1820,6 +1821,217 @@ int after() { return b(); }
         "export blocks are transparent (SF-B2): {dirs:#?}"
     );
     assert!(dirs.entries.iter().all(|d| d.reached == vec![b]), "{dirs:#?}");
+}
+
+/// SF-c3 (re-check c of fix round 2, kills C-M1b): an alias declared in an `export` block
+/// and re-declared outside it, in one namespace, is one alias. `alias_scope` walks the
+/// `export` block transparently, so both rows carry the namespace's context and the reach
+/// of the one use; with the block opaque the exported row would read as block scope
+/// (`context` absent) and reach nothing. Clang (`-x c++-module`) accepts the source.
+#[test]
+fn survey_kind_24_export_block_alias_redeclaration() {
+    let files: &[(&str, &str)] = &[(
+        "part.cppm",
+        r"export module m:part;
+namespace legacy { namespace in { export struct P { int v = 1; }; } }
+namespace N {
+export { namespace GL = legacy::in; }
+namespace GL = legacy::in;
+export int u() { return GL::P{}.v; }
+}
+export { namespace GX = legacy::in; }
+namespace GX = legacy::in;
+export int w() { return GX::P{}.v; }
+",
+    )];
+    let fx = SurveyFixture::build(
+        "wp192-fr3-export-alias",
+        files,
+        &[("part.cppm", &["-x", "c++-module"])],
+        false,
+    );
+    let p = key_of_entity(&fx, 0, "part.cppm", "legacy::in::P");
+    let n = Some(vec![b"N".to_vec()]);
+    let global = Some(Vec::<Vec<u8>>::new());
+    assert_eq!(
+        alias_rows(&fx, 0, "part.cppm", b"GL"),
+        vec![(n.clone(), vec![p]), (n, vec![p])],
+        "N::GL in and out of an export block: one alias"
+    );
+    assert_eq!(
+        alias_rows(&fx, 0, "part.cppm", b"GX"),
+        vec![(global.clone(), vec![p]), (global, vec![p])],
+        "::GX in and out of an export block: one alias"
+    );
+}
+
+/// SF-c1 (re-check c of fix round 2): two file-scope `namespace GL = legacy::in;` in two
+/// translation units are two aliases, not re-declarations of one. A namespace alias has no
+/// linkage, so (`context`, `name`) is not its identity across translation units; kind-24
+/// rows join only when one observer sees them together or when they are the same
+/// declaration (file, `lo`) seen by different observers (`spec/migrate.md` §2.3 kind 24).
+///
+/// The reviewer's `cx/join/` repro: `a.cpp`'s alias reaches only `P`, `b.cpp`'s only `g`.
+/// With `P` moving and `g` staying (S2), a join by (`context`, `name`) would give both rows
+/// "both", and U3 would pick the stayers' view for `a.cpp` too: clang-19 rejects that post
+/// image (`namespace GL = ::legacy::in;` once `pa.h` declares `acme::in::P` only: "no
+/// member named 'legacy' in the global namespace"). This pins the row facts the rule
+/// relies on: the same (`context`, `name`), different files and positions, and no observer
+/// that reports both. U3 does not exist yet (M4-R4); the test of the join itself lands with
+/// it, and is a survey test until then.
+#[test]
+fn survey_kind_24_unrelated_aliases_in_two_tus_stay_distinct() {
+    let files: &[(&str, &str)] = &[
+        ("pa.h", "#pragma once\nnamespace legacy { namespace in { struct P { int v = 1; }; } }\n"),
+        ("pg.h", "#pragma once\nnamespace legacy { namespace in { int g(); } }\n"),
+        ("a.cpp", "#include \"pa.h\"\nnamespace GL = legacy::in;\nint u() { return GL::P{}.v; }\n"),
+        ("b.cpp", "#include \"pg.h\"\nnamespace GL = legacy::in;\nint w() { return GL::g(); }\n"),
+    ];
+    let fx = SurveyFixture::build(
+        "wp192-fr3-two-tu-aliases",
+        files,
+        &[("a.cpp", &[]), ("b.cpp", &[])],
+        false,
+    );
+    let p = key_of_entity(&fx, 0, "pa.h", "legacy::in::P");
+    let g = key_of_entity(&fx, 1, "pg.h", "legacy::in::g()");
+    let global = Some(Vec::<Vec<u8>>::new());
+    let a_rows = fx.aliases(0, "a.cpp").aliases;
+    let b_rows = fx.aliases(1, "b.cpp").aliases;
+    assert_eq!(a_rows.len(), 1, "{a_rows:#?}");
+    assert_eq!(b_rows.len(), 1, "{b_rows:#?}");
+    let (a, b) = (&a_rows[0], &b_rows[0]);
+    // The same (context, name): exactly what does not identify an alias across TUs.
+    assert_eq!((&a.name, &a.context), (&b"GL".to_vec(), &global));
+    assert_eq!((&b.name, &b.context), (&b"GL".to_vec(), &global));
+    // Different declarations, each reported by one observer only.
+    assert_eq!((a.lo, a.hi), (16, 42), "a.cpp: the declaration after `#include \"pa.h\"`");
+    assert_eq!((b.lo, b.hi), (16, 42), "the same span in b.cpp: (file, lo) is the join, not lo");
+    assert!(fx.row_payload(0, "b.cpp", FACT_KIND_ALIASES).is_none(), "observer a sees no b.cpp");
+    assert!(fx.row_payload(1, "a.cpp", FACT_KIND_ALIASES).is_none(), "observer b sees no a.cpp");
+    // Each row's reach is its own TU's: never the other's.
+    assert_eq!(a.reached, vec![p], "a.cpp's GL reaches P only");
+    assert_eq!(b.reached, vec![g], "b.cpp's GL reaches g only");
+}
+
+/// SF-c2 (re-check c of fix round 2): report section 9 (operator bridges) lists an operator
+/// use whose associated set is unknown, with a staying callee, as "operator, file: set
+/// unknown, check by hand"; it dropped such rows while calling itself complete.
+///
+/// The reviewer's case: `legacy::operator<(E, Any)` in a dependency, owned moving enums
+/// `E1`, `E2`, `E3`, and `((E1::a < a) && ...)` expanded for `all(E2::b, E3::c)`. The pack
+/// expansion's second expression is walked `Unknown` (fix round 2), so its row is
+/// `assoc_unknown`. Clang-19 rejects the post image without the bridge (`invalid operands
+/// to binary expression ('acme::E1' and 'acme::E3')`) and accepts it with
+/// `using legacy::operator<;` in `acme`. Written outside a template (`one2`, `one3`) every
+/// set is known and the section suggests the bridge itself. (In a template's
+/// instantiation, `template<class T> bool one(T a) { return E1::a < a; }` with
+/// `one(E2::b)`, the row is `assoc_unknown` as well: `operator_exprs` finds Kiln's set and
+/// the walk's different there and fails the expression closed. Noted for WP-176's owner in
+/// fix round 3; such a row is listed here the same way.)
+#[test]
+fn survey_section_9_lists_unknown_operator_rows() {
+    let ops_h = "#pragma once\nnamespace legacy { struct Any { template<class E> Any(E) {} }; template<class E> bool operator<(E, Any) { return false; } }\n";
+    for (tag, call) in [("pack", "all(E2::b, E3::c)"), ("known", "one2(E2::b) + one3(E3::c)")] {
+        let a_cpp = format!(
+            "#include \"dep/ops.h\"\nnamespace legacy {{ enum class E1 {{ a }}; enum class E2 {{ b }}; enum class E3 {{ c }}; }}\nusing legacy::E1; using legacy::E2; using legacy::E3;\ntemplate<class... T> bool all(T... a) {{ return ((E1::a < a) && ...); }}\nbool one2(E2 a) {{ return E1::a < a; }}\nbool one3(E3 a) {{ return E1::a < a; }}\nint use() {{ return {call}; }}\n"
+        );
+        let files: &[(&str, &str)] = &[("dep/ops.h", ops_h), ("a.cpp", &a_cpp)];
+        let fx =
+            SurveyFixture::build(&format!("wp192-fr3-s9-{tag}"), files, &[("a.cpp", &[])], false);
+        let uses = fx.adl_uses(0, "a.cpp").uses;
+        let ops: Vec<_> = uses.iter().filter(|u| u.op_spelling == "operator<").collect();
+        assert!(!ops.is_empty(), "{tag}: kind 17 has the operator< rows: {uses:#?}");
+
+        let census = collect_census(&fx.shards, None).unwrap();
+        let handle = SurveyHandle::new();
+        let mut opts = FoldOptions::new(rule());
+        opts.rules.push(Box::new(SurveyCollector::new(handle.clone())));
+        let out = fold(&fx.shards, &fx.blobs, &fx.files_map, &mut opts).unwrap();
+        let snap = handle.take().unwrap();
+        let root = fx.tree.root().to_string_lossy().into_owned();
+        let report = build_report(&out, &snap, census, &[], Some(root.as_bytes()));
+        let s9 = &report.operator_bridges;
+        let text = report.render_text();
+        if tag == "pack" {
+            assert!(ops.iter().any(|u| u.assoc_unknown), "pack: an unknown row: {ops:#?}");
+            assert_eq!(s9.unknown.len(), 1, "pack: {s9:#?}");
+            assert_eq!(s9.unknown[0].operator, "operator<");
+            assert_eq!(s9.unknown[0].file, "a.cpp");
+            assert!(
+                text.contains("unknown: 1 uses\n  operator<, a.cpp: set unknown, check by hand\n"),
+                "pack: section 9 text:\n{text}"
+            );
+            let json = report.render_json().unwrap();
+            assert!(
+                json.contains(
+                    "\"unknown\": [\n      {\n        \"operator\": \"operator<\",\n        \"file\": \"a.cpp\"\n      }\n    ]"
+                ),
+                "pack: section 9 JSON:\n{json}"
+            );
+        } else {
+            assert!(ops.iter().all(|u| !u.assoc_unknown), "known: every set known: {ops:#?}");
+            assert!(s9.unknown.is_empty(), "known: {s9:#?}");
+            assert!(!text.contains("set unknown, check by hand"), "known:\n{text}");
+            let enums: Vec<&str> = s9.enums.iter().map(|e| e.enum_name.as_str()).collect();
+            assert!(enums.contains(&"legacy::E1"), "known: E1 needs the bridge: {s9:#?}");
+            assert!(
+                s9.suggested_bridge_lines.contains(&"using legacy::operator<;".to_owned()),
+                "known: {s9:#?}"
+            );
+        }
+    }
+}
+
+/// N-c6 (re-check c of fix round 2): kind 17 records no `operator new` or `operator delete`
+/// (placement, sized, array, written as a call or chosen by an expression, in a template's
+/// instantiation or not). Their lookup is never argument-dependent: class scope, then
+/// global scope ([expr.new], [expr.delete]); LLVM `lib/Support` had 44 such rows, all
+/// `assoc_unknown`. The `operator==` row beside them is still written.
+#[test]
+fn survey_kind_17_no_allocation_function_rows() {
+    let src = r"using size_t = decltype(sizeof 0);
+namespace legacy {
+  struct Arena { char buf[64]; };
+  struct X { int v; };
+  bool operator==(const X&, const X&) { return true; }
+}
+void* operator new(size_t n, legacy::Arena& a) { return n <= sizeof a.buf ? a.buf : nullptr; }
+void* operator new[](size_t n, legacy::Arena& a) { return n <= sizeof a.buf ? a.buf : nullptr; }
+void operator delete(void*, legacy::Arena&) noexcept {}
+void operator delete[](void*, legacy::Arena&) noexcept {}
+template<class T> T* mk(legacy::Arena& a) { return new (a) T{}; }
+int use() {
+  legacy::Arena a;
+  legacy::X* x = new (a) legacy::X{1};
+  legacy::X* xs = new (a) legacy::X[2];
+  void* raw = operator new(sizeof(int), a);
+  operator delete(raw, a);
+  legacy::X* y = mk<legacy::X>(a);
+  legacy::X* h = new legacy::X{2};
+  bool same = *x == *y;
+  delete h;
+  (void)xs;
+  return same ? 1 : 0;
+}
+";
+    let fx =
+        SurveyFixture::build("wp192-fr3-new-delete", &[("nd.cpp", src)], &[("nd.cpp", &[])], false);
+    let uses = fx.adl_uses(0, "nd.cpp").uses;
+    for u in &uses {
+        assert!(
+            !u.op_spelling.contains("operator new") && !u.op_spelling.contains("operator delete"),
+            "an allocation function is never an ADL use: {u:#?}"
+        );
+        assert!(
+            !u.callee_name.contains("operator new") && !u.callee_name.contains("operator delete"),
+            "an allocation function is never an ADL use: {u:#?}"
+        );
+    }
+    assert!(
+        uses.iter().any(|u| u.op_spelling == "operator==" && !u.assoc_unknown),
+        "the operator== row stays: {uses:#?}"
+    );
 }
 
 /// Kind 25 (`uncovered`) row-level tests and variant probes (WA5 + SF3 + kills O4):

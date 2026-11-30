@@ -1156,8 +1156,8 @@ pub(super) fn deduction_guide_template(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// (`kiln/spec/ast.md` §4.2: an alias's `prev` "is not yet a redeclaration-chain
 /// link"), so [`Ast::first`] is the declaration itself, and
 /// `namespace GL = legacy::in; namespace GL = legacy::in;` are two unrelated
-/// declarations to every map keyed by it. Lookup after the second finds the second
-/// only. Here an alias's re-declarations are the alias declarations with the same
+/// declarations to every map keyed by it. A use names the one declaration Kiln's
+/// lookup chose (after the second, the second). Here an alias's re-declarations are the alias declarations with the same
 /// declaring scope ([`alias_scope`]), the same name and the same namespace
 /// ([`Ast::resolve_alias`]): exactly what [namespace.alias]/2 allows a
 /// re-declaration to be. Removed when Kiln chains them (then `ast.first(d)` and

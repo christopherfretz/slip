@@ -800,10 +800,24 @@ pub struct OperatorBridgeRow {
     pub operators: Vec<String>,
 }
 
+/// An operator use whose associated set is unknown (`assoc_unknown`) and whose callee
+/// stays: the section cannot tell whether a moving enumeration needs a bridge for it,
+/// so it lists the use to be checked by hand (re-check c of WP-192, SF-c2).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OperatorUnknownRow {
+    /// The operator's spelling (`operator<`).
+    pub operator: String,
+    /// The file of the use, relative to the report's root.
+    pub file: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OperatorBridgesSection {
     pub enums: Vec<OperatorBridgeRow>,
     pub suggested_bridge_lines: Vec<String>,
+    /// Operator uses with a staying callee and an unknown set, one per (operator, file),
+    /// ascending.
+    pub unknown: Vec<OperatorUnknownRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1189,15 +1203,24 @@ pub fn build_report(
     let mut bridge_by_enum: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut all_bridge_ops: BTreeSet<String> = BTreeSet::new();
     let mut bridge_refusals_by_dir: BTreeMap<String, u64> = BTreeMap::new();
+    let mut bridge_unknown: BTreeSet<OperatorUnknownRow> = BTreeSet::new();
 
     for (file, u) in &snap.adl_uses {
-        if !u.is_operator || u.assoc_unknown {
+        if !u.is_operator {
             continue;
         }
         // Callee must stay (specifically a dependency/S1 operator or staying non-member operator).
         let callee_stays =
             is_stayer(&u.callee) || snap.entities.get(&u.callee).is_some_and(|e| e.ever_dependency);
         if !callee_stays {
+            continue;
+        }
+        // An unknown set may hold a moving enumeration: listed, never dropped (SF-c2).
+        if u.assoc_unknown {
+            bridge_unknown.insert(OperatorUnknownRow {
+                operator: u.op_spelling.clone(),
+                file: rel_path(file, relative_to),
+            });
             continue;
         }
         for assoc_key in &u.assoc_entities {
@@ -1236,7 +1259,11 @@ pub fn build_report(
         lines.push("}".to_owned());
         lines
     };
-    let operator_bridges = OperatorBridgesSection { enums: bridge_enums, suggested_bridge_lines };
+    let operator_bridges = OperatorBridgesSection {
+        enums: bridge_enums,
+        suggested_bridge_lines,
+        unknown: bridge_unknown.into_iter().collect(),
+    };
 
     // --- Section 12: estimate ---
     let mut est_dirs: BTreeMap<String, EstimateDirRow> = BTreeMap::new();
@@ -1575,6 +1602,12 @@ impl SurveyReport {
                 let _ = writeln!(s, "  {line}");
             }
         }
+        if !self.operator_bridges.unknown.is_empty() {
+            let _ = writeln!(s, "unknown: {} uses", self.operator_bridges.unknown.len());
+            for u in &self.operator_bridges.unknown {
+                let _ = writeln!(s, "  {}, {}: set unknown, check by hand", u.operator, u.file);
+            }
+        }
 
         // 10. ADL watch list
         let _ = writeln!(s, "## 10. ADL watch list");
@@ -1855,6 +1888,21 @@ impl SurveyReport {
                 ),
             ),
             ("suggested_bridge".to_owned(), str_arr(&self.operator_bridges.suggested_bridge_lines)),
+            (
+                "unknown".to_owned(),
+                Value::Array(
+                    self.operator_bridges
+                        .unknown
+                        .iter()
+                        .map(|u| {
+                            Value::Object(vec![
+                                ("operator".to_owned(), Value::Str(u.operator.clone())),
+                                ("file".to_owned(), Value::Str(u.file.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
         ]);
 
         let adl_watch_val = Value::Object(vec![

@@ -1625,9 +1625,12 @@ pub struct AliasEntry {
     pub reached_unkeyed: bool,
     /// The scope declaring the alias (WP-192 fix round 2, WB2): its namespace path (empty
     /// for the global namespace; a transparent linkage or `export` block is its enclosing
-    /// scope), or `None` at block scope. With `name` it is the alias's identity: every
-    /// re-declaration of the alias carries the same `(context, name)`, so a fold joins
-    /// them across files and observers.
+    /// scope), or `None` at block scope. Every re-declaration of the alias carries the
+    /// same `(context, name)`, but that is not the alias's identity across translation
+    /// units: an alias has no linkage, and two unrelated file-scope aliases in two
+    /// `.cpp` files share it too. A fold joins rows only when one observer sees them
+    /// together or when they are one declaration (file, `lo`) seen by several observers
+    /// (`spec/migrate.md` §2.3 kind 24; WP-192 re-check c, SF-c1).
     pub context: Option<Vec<Vec<u8>>>,
 }
 
