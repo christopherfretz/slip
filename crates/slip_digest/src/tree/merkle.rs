@@ -14,7 +14,7 @@ use crate::Cause;
 /// (WP-185 fix round 4, N-d4): any change to what a node's shallow stream
 /// holds bumps both, so roots from another build are never equal and its
 /// spines are refused by name ([`TreeError::Version`]).
-pub(crate) const TAG_SHALLOW: &str = "slip.tree.shallow.v2";
+pub(crate) const TAG_SHALLOW: &str = "slip.tree.shallow.v3";
 pub(crate) const TAG_NODE: &str = "slip.tree.node.v1";
 pub(crate) const TAG_LIST: &str = "slip.tree.list.v1";
 pub(crate) const TAG_MERKLE_T: &str = "slip.tree.merkle.v1";
@@ -265,7 +265,7 @@ pub enum MerkleT {
 /// overflow the stack on deep honest trees. `Debug` prints this node's own
 /// fields and the number of children, not the subtree.
 pub struct TreeNode {
-    /// Hash of this node's shallow properties (`H("slip.tree.shallow.v2", ...)`).
+    /// Hash of this node's shallow properties (`H("slip.tree.shallow.v3", ...)`).
     pub shallow: Digest,
     pub flags: NodeFlags,
     /// Extent relative to the entity's first byte, if this node has a file extent.

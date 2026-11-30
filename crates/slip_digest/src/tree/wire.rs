@@ -48,8 +48,9 @@ use super::sl2::Sl2;
 /// shallow stream and flags hold (`TAG_SHALLOW` carries it too). A spine of
 /// another version is refused with [`TreeError::Version`]. 2: own-spelling
 /// facts in the node that read them (fix round 3 part b) and
-/// [`NodeFlags::PARTIAL`] (fix round 4).
-pub const SPINE_WIRE_VERSION: u8 = 2;
+/// [`NodeFlags::PARTIAL`] (fix round 4). 3: a declarator group's
+/// `DeclStmt` folds in its shared specifiers (fix round 5, WE-E1b).
+pub const SPINE_WIRE_VERSION: u8 = 3;
 
 const BODY_PRUNED: u8 = 0;
 const BODY_FULL_TREE: u8 = 1;

@@ -1819,6 +1819,24 @@ exemption is now exactly the bytes the edit owns.
    which is not in the hole); an implicit conversion that appeared at a
    hole's edge (it is on the parent's side); a name after an unwrapped
    declaration that now finds it.
+   **The holed digest is half of it** (WP-185 fix round 5, WE-E2,
+   ruling (a)). The tree hashes a written type by its canonical form,
+   so a name inside an unevaluated operand of a written type
+   (`decltype(make(1))`, `W<sizeof(make(1))>`) is in no node; what it
+   resolves to is in the flat walk's operand unit, a derived unit keyed
+   under the entity, as are the entity's other resolved and
+   `default_argument` units. So an entity that holds a site is aligned
+   only when, besides the equal holed digests, **its flat derived units
+   are equal and determinate on both sides, and its own flat unit is
+   determinate** (`spec/digest.md` §15.6). An entity tree's side leaves
+   out the `definition` unit and its derived units, which belong to the
+   definition tree's side; every other derived unit is compared whole,
+   so an edit that changes one (inside a default argument, a `noexcept`
+   operand, a constant's initialiser) is not aligned, fail-closed.
+   Verify decides through the one entry point `tree::edit_verdict`,
+   which takes each side's `FlatSide` (made only by `FlatUnits` from a
+   walk of the same image) with its tree or spine, so the flat half
+   cannot be left out.
 4. **Locals.** A local's key is the place of its declaring name. Both
    sides use places mapped through the edit set (a declaration carried
    by a copy maps from its source to its landing), so a reference

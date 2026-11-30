@@ -15,7 +15,8 @@ use slip_digest::tree::{
     expr_hole_digest, hole_digest, holed, holed_at_places, holed_from_spine, locate_in_spine,
     locate_in_tree, spine,
 };
-use slip_digest::{Cause, Input};
+use slip_digest::tree::{FlatSide, FlatUnits, Image, Refusal, Side, Verdict, edit_verdict};
+use slip_digest::{Cause, Detail, Input, Options};
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
@@ -3944,7 +3945,7 @@ fn fr4_n_d1_error_tu_refuses_every_tree() {
 /// How `locate_in_tree(a, r)` treats an edit `r` of side A whose B differs
 /// outside `r`.
 #[derive(Debug, PartialEq, Eq)]
-enum EditVerdict {
+enum HoleVerdict {
     /// `locate` refused the range.
     Refused(TreeError),
     /// The holed digests differ: the change outside the hole stays visible.
@@ -3955,19 +3956,74 @@ enum EditVerdict {
     WrongEqual,
 }
 
-fn edit_verdict(a: &EntityTree, b: &EntityTree, r: ByteRange) -> EditVerdict {
+fn hole_verdict(a: &EntityTree, b: &EntityTree, r: ByteRange) -> HoleVerdict {
     match locate_in_tree(a, r) {
-        Err(e) => EditVerdict::Refused(e),
+        Err(e) => HoleVerdict::Refused(e),
         Ok(h) => {
             let ha = holed(a, std::slice::from_ref(&h));
             let hb = holed(b, std::slice::from_ref(&h));
             match (ha.is_ok() && ha == hb, a.t_root == b.t_root) {
-                (false, _) => EditVerdict::Differ,
-                (true, true) => EditVerdict::NoChange,
-                (true, false) => EditVerdict::WrongEqual,
+                (false, _) => HoleVerdict::Differ,
+                (true, true) => HoleVerdict::NoChange,
+                (true, false) => HoleVerdict::WrongEqual,
             }
         }
     }
+}
+
+/// The spine path agrees with the tree (fix round 5, SF-E2): for a spine of
+/// `a` built for `r` and for each of `others` (and for `r` with each), a
+/// range `r` the tree refuses is refused through the spine too, and one it
+/// locates is located to the same hole or refused (`SpineTooShallow`).
+/// Returns the disagreements.
+fn spine_disagreements(a: &EntityTree, r: ByteRange, others: &[ByteRange]) -> Vec<String> {
+    let want = locate_in_tree(a, r);
+    let mut sets: Vec<Vec<ByteRange>> = vec![vec![r]];
+    for &p in others {
+        sets.push(vec![p]);
+        sets.push(vec![r, p]);
+    }
+    let mut out = Vec::new();
+    for places in sets {
+        let Ok(sp) = spine(a, &places) else { continue };
+        let got = locate_in_spine(&sp, r);
+        let holed = holed_from_spine(&sp, a.t_root, a.a_root, &[r]);
+        let ok = match (&want, &got) {
+            (Err(_), Ok(_)) => false,
+            (Ok(w), Ok(g)) => w == g,
+            (_, Err(_)) => true,
+        };
+        if !ok || (want.is_err() && holed.is_ok()) {
+            out.push(format!("{r:?} spine for {places:?}: tree {want:?}, spine {got:?}/{holed:?}"));
+        }
+    }
+    out
+}
+
+/// Spine to spine (fix round 5): the holed digests of `a`'s spine at `ra`
+/// and `b`'s at `rb`, each spine built for `ra`/`rb` and for the `others`
+/// too; `true` when some pair hides a difference of the trees (both holed
+/// digests computed and equal while the roots differ).
+fn spine_wrong_equal(
+    a: &EntityTree,
+    b: &EntityTree,
+    ra: ByteRange,
+    rb: ByteRange,
+    others: &[(ByteRange, ByteRange)],
+) -> bool {
+    if a.t_root == b.t_root {
+        return false;
+    }
+    let mut sets: Vec<(Vec<ByteRange>, Vec<ByteRange>)> = vec![(vec![ra], vec![rb])];
+    for &(pa, pb) in others {
+        sets.push((vec![ra, pa], vec![rb, pb]));
+    }
+    sets.into_iter().any(|(pa, pb)| {
+        let (Ok(sa), Ok(sb)) = (spine(a, &pa), spine(b, &pb)) else { return false };
+        let ha = holed_from_spine(&sa, a.t_root, a.a_root, &[ra]);
+        let hb = holed_from_spine(&sb, b.t_root, b.a_root, &[rb]);
+        ha.is_ok() && ha == hb
+    })
 }
 
 const FR4_PRE: &str = "int g(int);\nint g2(int);\n";
@@ -4604,13 +4660,33 @@ fn fr4_locate_never_hides_a_change_outside_the_edit() {
                 .find(search.as_str())
                 .unwrap_or_else(|| panic!("{case}: edit `{edit}` not in the entity"));
             let r = ByteRange::new(abs as u32, text.len() as u32);
-            let v = edit_verdict(&a, &b, r);
+            let v = hole_verdict(&a, &b, r);
             checked += 1;
-            if v == EditVerdict::WrongEqual {
+            if v == HoleVerdict::WrongEqual {
                 wrong.push(format!("{case}: edit `{text}` {r:?} hides the change"));
             }
+            // Through the spine (fix round 5): the same range in B, spine to
+            // spine, with spines built for the root's extent too.
+            let base_b = b.base_offset as usize;
+            if let Some(abs_b) = b_src[base_b..].find(search.as_str()) {
+                let rb = ByteRange::new(abs_b as u32, text.len() as u32);
+                let roots: Vec<(ByteRange, ByteRange)> = a
+                    .root
+                    .extent
+                    .zip(b.root.extent)
+                    .map(|(x, y)| (x.range(), y.range()))
+                    .into_iter()
+                    .collect();
+                if spine_wrong_equal(&a, &b, r, rb, &roots) {
+                    wrong.push(format!("{case}: edit `{text}` {r:?} hides the change (spine)"));
+                }
+                let others: Vec<ByteRange> = roots.iter().map(|x| x.0).collect();
+                wrong.extend(
+                    spine_disagreements(&a, r, &others).into_iter().map(|d| format!("{case}: {d}")),
+                );
+            }
             if must_refuse {
-                assert_eq!(v, EditVerdict::Refused(TreeError::Unaligned), "{case}: `{text}`");
+                assert_eq!(v, HoleVerdict::Refused(TreeError::Unaligned), "{case}: `{text}`");
             }
         }
         assert!(checked > 40, "expected most cases determinate ({checked})");
@@ -4619,65 +4695,208 @@ fn fr4_locate_never_hides_a_change_outside_the_edit() {
 }
 
 /// Bug class (ii) at node boundaries: for every node of the tree of side A,
-/// every range one byte off its extent (and the empty ranges at its ends) that
-/// leaves the changed call outside: no hole may hide the change, and the exact
-/// extents still locate (the refusals are not everything).
+/// every range one byte off its extent (and the empty ranges at its ends), and
+/// (fix round 5, WE-E1) every range over parts of two siblings (the first's
+/// tail and the second's head, or more) that leaves the changed call
+/// outside: no hole may hide the change, and the exact extents still locate
+/// (the refusals are not everything). Each range also goes through the spine
+/// path: the spine of A built for it and for other places locates as the
+/// tree or refuses, and spine to spine (B's spine at the same range, shifted
+/// past the change where the sides' lengths differ) never hides the change.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn fr4_locate_off_by_one_at_node_boundaries_never_hides_a_change() {
-    let sweeps: &[(&str, &str, &str, &str)] = &[
-        ("binop", "h", "int h() { return g2(1) + g(5); }\n", "int h() { return g2(1) + g(6); }\n"),
+    // (case, entity, side A, side B, the changed text in A (its first
+    // occurrence)).
+    let sweeps: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            "binop",
+            "h",
+            "int h() { return g2(1) + g(5); }\n",
+            "int h() { return g2(1) + g(6); }\n",
+            "g(5)",
+        ),
         (
             "stmts",
             "h",
             "int h() { int a = g2(1); return a + g(5); }\n",
             "int h() { int a = g2(1); return a + g(6); }\n",
+            "g(5)",
         ),
-        ("params", "h", "void h(int x, int y = g(5));\n", "void h(int x, int y = g(6));\n"),
+        ("params", "h", "void h(int x, int y = g(5));\n", "void h(int x, int y = g(6));\n", "g(5)"),
         (
             "call-args",
             "h",
             "int k(int, int);\nint h() { return k(g2(1), g(5)); }\n",
             "int k(int, int);\nint h() { return k(g2(1), g(6)); }\n",
+            "g(5)",
         ),
-        ("var", "v", "int v = g2(1) + g(5);\n", "int v = g2(1) + g(6);\n"),
+        ("var", "v", "int v = g2(1) + g(5);\n", "int v = g2(1) + g(6);\n", "g(5)"),
+        // Fix round 5 variants: the change first (runs after it), lengths
+        // unequal, other list kinds, an instantiation's tree, a macro run.
+        (
+            "stmts-change-first",
+            "h",
+            "int h() { int a = g(5); int b = g2(1); return a + b; }\n",
+            "int h() { int a = g(6); int b = g2(1); return a + b; }\n",
+            "g(5)",
+        ),
+        (
+            "stmts-unequal",
+            "h",
+            "int h() { int a = g2(1); int b = g2(2); return a + g(5); }\n",
+            "int h() { int a = g2(1); int b = g2(2); return a + g(55); }\n",
+            "g(5)",
+        ),
+        (
+            "stmts-unequal-first",
+            "h",
+            "int h() { int a = g(5); int b = g2(1); return a + b; }\n",
+            "int h() { int a = g(555); int b = g2(1); return a + b; }\n",
+            "g(5)",
+        ),
+        (
+            "init-list",
+            "h",
+            "struct P { int x, y, z; };\nP h() { return P{g2(1), g2(2), g(5)}; }\n",
+            "struct P { int x, y, z; };\nP h() { return P{g2(1), g2(2), g(6)}; }\n",
+            "g(5)",
+        ),
+        (
+            // (A constructor's name is no identifier: `all_trees` calls it `?`.)
+            "ctor-inits",
+            "?",
+            "struct S { int a, b, c; S() : a(g2(1)), b(g2(2)), c(g(5)) {} };\n",
+            "struct S { int a, b, c; S() : a(g2(1)), b(g2(2)), c(g(6)) {} };\n",
+            "g(5)",
+        ),
+        (
+            "inst-stmts",
+            "h",
+            "template<class T> T h(T t) { T a = g2(1); T b = g2(2); return a + b + g(5); }\n\
+             int u = h(1);\n",
+            "template<class T> T h(T t) { T a = g2(1); T b = g2(2); return a + b + g(6); }\n\
+             int u = h(1);\n",
+            "g(5)",
+        ),
+        (
+            "macro-run",
+            "h",
+            "#define TWO int a = g2(1); int b = g2(2);\nint h() { TWO return a + b + g(5); }\n",
+            "#define TWO int a = g2(1); int b = g2(2);\nint h() { TWO return a + b + g(6); }\n",
+            "g(5)",
+        ),
     ];
     on_walk_stack(|| {
-        for &(case, name, a_body, b_body) in sweeps {
+        let mut report = Vec::new();
+        for &(case, name, a_body, b_body, change) in sweeps {
             let a_src = format!("{FR4_PRE}{a_body}");
             let b_src = format!("{FR4_PRE}{b_body}");
-            let a = nth_tree(&a_src, name, 0).unwrap();
-            let b = nth_tree(&b_src, name, 0).unwrap();
+            // The first tree of the name (entity or definition, in order)
+            // that differs between the sides.
+            let trees = |src: &str| -> Vec<EntityTree> {
+                all_trees(src, false)
+                    .into_iter()
+                    .filter(|(n, ..)| n == name)
+                    .flat_map(|(_, t, d)| std::iter::once(t).chain(d))
+                    .collect()
+            };
+            let (a, b) = trees(&a_src)
+                .into_iter()
+                .zip(trees(&b_src))
+                .find(|(a, b)| a.t_root != b.t_root)
+                .unwrap_or_else(|| panic!("{case}: no tree of `{name}` differs"));
             assert!(a.cause.is_none() && b.cause.is_none(), "{case}");
-            assert_ne!(a.t_root, b.t_root, "{case}");
-            let changed = (a_src.find("g(5)").unwrap() - a.base_offset as usize) as u32;
-            let (mut tried, mut wrong, mut located) = (0, Vec::new(), 0);
+            assert_eq!(a.base_offset, b.base_offset, "{case}");
+            let at = a_src.find(change).unwrap();
+            let changed = (at - a.base_offset as usize) as u32;
+            let change_end = changed + change.len() as u32;
+            // B's length past the change.
+            let delta = b_src.len() as i64 - a_src.len() as i64;
+            let to_b = |x: u32| if x >= change_end { (i64::from(x) + delta) as u32 } else { x };
+            let mut extents = Vec::new();
+            let mut ranges = Vec::new();
             let mut stack: Vec<&TreeNode> = vec![&a.root];
             while let Some(n) = stack.pop() {
                 stack.extend(n.children.iter());
+                // Parts of two siblings: from inside one to inside a later
+                // one (rule e).
+                let kids: Vec<(u32, u32)> = n
+                    .children
+                    .iter()
+                    .filter_map(|c| c.extent.filter(|x| x.len > 1).map(|x| (x.offset, x.end())))
+                    .collect();
+                for i in 0..kids.len() {
+                    for j in i + 1..kids.len().min(i + 3) {
+                        let ((l0, h0), (l1, h1)) = (kids[i], kids[j]);
+                        ranges.extend([
+                            (l0 + 1, h1),
+                            (l0, h1 - 1),
+                            (l0 + 1, h1 - 1),
+                            (h0 - 1, l1 + 1),
+                        ]);
+                    }
+                }
                 let Some(x) = n.extent.filter(|x| x.len > 0) else { continue };
                 let (lo, hi) = (x.offset, x.end());
-                let mut ranges =
-                    vec![(lo, hi), (lo + 1, hi), (lo, hi - 1), (lo, lo), (hi, hi), (lo, hi + 1)];
+                extents.push(x.range());
+                ranges.extend([
+                    (lo, hi),
+                    (lo + 1, hi),
+                    (lo, hi - 1),
+                    (lo, lo),
+                    (hi, hi),
+                    (lo, hi + 1),
+                ]);
                 if lo > 0 {
                     ranges.extend([(lo - 1, hi), (lo - 1, lo - 1)]);
                 }
-                for (l, h) in ranges {
-                    // Only ranges that leave `g(5)` outside.
-                    if h < l || (l <= changed + 3 && changed < h.max(l + 1)) {
-                        continue;
-                    }
-                    tried += 1;
-                    match edit_verdict(&a, &b, ByteRange::new(l, h - l)) {
-                        EditVerdict::WrongEqual => wrong.push(format!("[{l},{h})")),
-                        EditVerdict::Differ => located += 1,
-                        _ => {}
-                    }
-                }
             }
-            assert!(tried > 20, "{case}: {tried} ranges");
-            assert!(located > 5, "{case}: only {located} of {tried} ranges located");
+            ranges.sort_unstable();
+            ranges.dedup();
+            // Spines built for other places: the root and two located
+            // extents away from the range.
+            let located: Vec<ByteRange> =
+                extents.iter().copied().filter(|&r| locate_in_tree(&a, r).is_ok()).collect();
+            let picks: Vec<ByteRange> =
+                [located.first(), located.get(located.len() / 2), located.last()]
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+            let (mut tried, mut wrong, mut located_n, mut spine_n) = (0, Vec::new(), 0, 0);
+            for (l, h) in ranges {
+                // Only ranges that leave the change outside.
+                if h < l || (l < change_end && changed < h.max(l + 1)) {
+                    continue;
+                }
+                tried += 1;
+                let r = ByteRange::new(l, h - l);
+                match hole_verdict(&a, &b, r) {
+                    HoleVerdict::WrongEqual => wrong.push(format!("[{l},{h})")),
+                    HoleVerdict::Differ => located_n += 1,
+                    _ => {}
+                }
+                let rb = ByteRange::new(to_b(l), to_b(h) - to_b(l));
+                let others: Vec<(ByteRange, ByteRange)> = picks
+                    .iter()
+                    .filter(|p| p.end() <= changed || p.offset >= change_end)
+                    .map(|&p| (p, ByteRange::new(to_b(p.offset), to_b(p.end()) - to_b(p.offset))))
+                    .collect();
+                if spine_wrong_equal(&a, &b, r, rb, &others) {
+                    wrong.push(format!("[{l},{h}) (spine)"));
+                }
+                let d = spine_disagreements(&a, r, &picks);
+                spine_n += 1;
+                wrong.extend(d);
+            }
+            report
+                .push(format!("{case}: {tried} ranges, {located_n} located, {spine_n} via spine"));
+            assert!(tried > 15, "{case}: {tried} ranges");
+            assert!(located_n > 5, "{case}: only {located_n} of {tried} ranges located");
             assert!(wrong.is_empty(), "{case}: holes hide the change: {wrong:?}");
         }
+        println!("{}", report.join("\n"));
     });
 }
 
@@ -4748,5 +4967,1224 @@ fn fr4_n_d4_spine_of_another_version_refused_by_name() {
             assert_eq!(e, TreeError::Version(v));
             assert!(e.to_string().contains(&format!("version {v}")), "{e}");
         }
+    });
+}
+
+/// Every entity of `src` (no parse errors) with its trees and the flat sides
+/// the verdict reads for them: (name, entity tree, definition tree, the
+/// entity's flat side, the definition's flat side).
+type FlatTrees = Vec<(String, EntityTree, Option<EntityTree>, FlatSide, Option<FlatSide>)>;
+
+fn flat_trees(src: &str) -> FlatTrees {
+    let files = [("main.cpp", src)];
+    let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+    parse_with_tables(&snippet, &Extra::default(), |p| {
+        assert_eq!(p.errors, 0, "parse errors:\n{}\nsource:\n{src}", p.diagnostics);
+        let path = |fid| p.path(fid).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
+        let input =
+            Input { ast: p.ast, sm: p.sm, subject_path: &path, inclusions: Some(p.inclusions()) };
+        let rules = RuleTable::empty();
+        let options = Options {
+            rules: &rules,
+            read_only: slip_digest::ReadOnly::NO_FILE,
+            existing: &[],
+            existing_local: &[],
+            detail: Detail::All,
+            names: false,
+            rule_use: false,
+            reach_net: false,
+            owned_lists: false,
+        };
+        let (flat, _) = FlatUnits::walk(&input, &options);
+        with_ctx(p, |c| {
+            let ents: Vec<DeclId> = c.entities();
+            ents.into_iter()
+                .map(|e| {
+                    let name = match p.ast.names.view(p.ast.decls.get(e).name()) {
+                        DeclNameView::Identifier(sym) => p.ast.symbols().as_str(sym).to_owned(),
+                        _ => String::from("?"),
+                    };
+                    let key = c.entity_key(e).expect("entity has a key");
+                    let t = c.entity_tree(e);
+                    let d = c.definition_tree(e);
+                    let fd = d.as_ref().map(|_| flat.definition(key).expect("definition unit"));
+                    (name, t, d, flat.entity(key), fd)
+                })
+                .collect()
+        })
+    })
+    .expect("snippet parses")
+}
+
+/// The verdict of one tree against another with the sites `places_a` and
+/// `places_b` (relative), through the public entry point.
+fn tree_verdict(
+    a: (&EntityTree, &FlatSide, &[ByteRange]),
+    b: (&EntityTree, &FlatSide, &[ByteRange]),
+) -> Verdict {
+    edit_verdict(
+        &Side { image: Image::Tree(a.0), places: a.2, flat: a.1 },
+        &Side { image: Image::Tree(b.0), places: b.2, flat: b.1 },
+    )
+}
+
+/// WE-E2 (fix round 5, ruling (a)): the holed tree digest hashes a written
+/// type by its canonical form, so a name in an unevaluated operand of a
+/// written type (`decltype(make(1))`, `W<sizeof(make(1))>`) that resolves
+/// to another entity after the edit leaves the tree equal; the flat walk's
+/// operand unit under the entity differs. `edit_verdict` compares both, so
+/// the combined verdict differs in every shape (`zz_e6` of review e, and
+/// this round's variants: a base-specifier, a default argument, a
+/// `noexcept` operand, a field, a requires-clause, a site inside the
+/// definition with a hole); the tree half alone is equal in each, which is
+/// what made it a verdict that could be forgotten.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr5_we_e2_flat_derived_units_decide_with_the_tree() {
+    on_walk_stack(|| {
+        let pre_a = "int make(long);\ntemplate<int N> struct W {};\n";
+        let pre_b = "int make(long);\nint make(int);\ntemplate<int N> struct W {};\n";
+        // (case, entity, body, a site in the entity (`""`: none), whether
+        // the change is in the definition tree's flat side too).
+        let bodies: &[(&str, &str, &str, &str, bool)] = &[
+            ("alias", "T", "using T = decltype(make(1));\n", "", false),
+            ("var-type", "v", "decltype(make(1)) v = 0;\n", "0", false),
+            ("fn-return", "f", "decltype(make(1)) f();\n", "", false),
+            ("fn-param", "f", "void f(decltype(make(1)) p);\n", "", false),
+            ("targ-sizeof", "v", "W<sizeof(make(1))> *v = nullptr;\n", "nullptr", false),
+            ("local-in-body", "f", "int f() { decltype(make(1)) x = 0; return x; }\n", "0", false),
+            ("cast-in-body", "f", "long f() { return (decltype(make(1)))2; }\n", "2", false),
+            // Variants of this round.
+            ("base-spec", "S", "struct S : W<sizeof(make(1))> { int m; };\n", "", false),
+            ("default-arg", "f", "void f(int a = sizeof(make(1)));\n", "", false),
+            ("noexcept-op", "f", "void f() noexcept(noexcept(make(1)));\n", "", false),
+            // A field is its own entity: its operand unit is keyed under
+            // `S::m`, not `S` (whose verdict is aligned: the field's own
+            // verdict decides).
+            ("field", "m", "struct S { decltype(make(1)) m; int n; };\n", "", false),
+            (
+                "requires",
+                "f",
+                "template<class T> void f(T) requires (sizeof(make(1)) > 0);\n",
+                "",
+                false,
+            ),
+            (
+                "inst-local",
+                "f",
+                "template<class U> int f(U) { decltype(make(1)) x = 0; return x; }\nint u = f(1);\n",
+                "0",
+                true,
+            ),
+            (
+                "inst-cast",
+                "f",
+                "template<class U> long f(U) { return (decltype(make(1)))2; }\nlong u = f(1);\n",
+                "2",
+                true,
+            ),
+            (
+                "inst-two-sites",
+                "f",
+                "template<class U> int f(U) { int y = 7; decltype(make(1)) x = 0; return x + y; }\n\
+                 int u = f(1);\n",
+                "7",
+                true,
+            ),
+        ];
+        let review_e6: &[&str] = &[
+            "alias",
+            "var-type",
+            "fn-return",
+            "fn-param",
+            "targ-sizeof",
+            "local-in-body",
+            "cast-in-body",
+        ];
+        let mut report = Vec::new();
+        for &(case, name, body, site, in_def) in bodies {
+            let a_src = format!("{pre_a}{body}");
+            let b_src = format!("{pre_b}{body}");
+            let fa = flat_trees(&a_src);
+            let fb = flat_trees(&b_src);
+            // The instantiation where the definition is compared, else the
+            // first entity of the name.
+            let pick = |v: &FlatTrees| {
+                v.iter()
+                    .find(|(n, _, d, ..)| n == name && (!in_def || d.is_some()))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{case}"))
+            };
+            let (_, ta, da, sa, sda) = pick(&fa);
+            let (_, tb, db, sb, sdb) = pick(&fb);
+            // A site in an instantiation's body is in its definition tree.
+            let at = |src: &str, t: &EntityTree| -> Vec<ByteRange> {
+                if site.is_empty() || in_def { vec![] } else { vec![rel_range_of(src, t, site)] }
+            };
+            let (pa, pb) = (at(&a_src, &ta), at(&b_src, &tb));
+            // The verdict differs. Where the tree half alone is equal (the
+            // change is in no node: every shape of review e), only the flat
+            // side shows it.
+            let tree_half = (holed_at_places(&ta, &pa), holed_at_places(&tb, &pb));
+            assert!(tree_half.0.is_ok() && tree_half.1.is_ok(), "{case}: {tree_half:?}");
+            let tree_equal = tree_half.0 == tree_half.1;
+            let v = tree_verdict((&ta, &sa, &pa), (&tb, &sb, &pb));
+            // An instantiation's body is its definition's: the entity's own
+            // side leaves the definition unit out, and is aligned.
+            let want = match (in_def, tree_equal) {
+                (true, _) => Verdict::Aligned,
+                (false, true) => Verdict::DerivedDiffers,
+                (false, false) => Verdict::HoledDiffers,
+            };
+            assert_eq!(v, want, "{case}: entity verdict");
+            if review_e6.contains(&case) {
+                assert!(tree_equal, "{case}: review e's shape is equal in the tree");
+            }
+            // Each side against itself is aligned (the control).
+            assert_eq!(tree_verdict((&ta, &sa, &pa), (&ta, &sa, &pa)), Verdict::Aligned, "{case}");
+            assert_eq!(tree_verdict((&tb, &sb, &pb), (&tb, &sb, &pb)), Verdict::Aligned, "{case}");
+            // A site in the definition: its tree and flat side decide too.
+            if in_def {
+                let (da, db, sda, sdb) = (da.unwrap(), db.unwrap(), sda.unwrap(), sdb.unwrap());
+                let pa = [rel_range_of(&a_src, &da, site)];
+                let pb = [rel_range_of(&b_src, &db, site)];
+                let v = tree_verdict((&da, &sda, &pa), (&db, &sdb, &pb));
+                assert_eq!(v, Verdict::DerivedDiffers, "{case}: definition verdict");
+            }
+            report.push(format!("{case}: tree equal {tree_equal}"));
+        }
+        println!("{}", report.join("\n"));
+        assert_eq!(report.len(), bodies.len());
+    });
+}
+
+/// WE-E2: the verdict refuses a side whose flat unit is indeterminate even
+/// where both trees and both flat sides are equal, and refuses through the
+/// spine image as through the tree.
+#[test]
+fn fr5_we_e2_verdict_refuses_an_indeterminate_flat_side_and_reads_spines() {
+    on_walk_stack(|| {
+        // A spine pre-image: the same verdict as the tree's.
+        let pre_a = "int make(long);\n";
+        let pre_b = "int make(long);\nint make(int);\n";
+        let body = "template<class U> int f(U) { decltype(make(1)) x = 0; return x; }\n\
+                    int u = f(1);\n";
+        let a_src = format!("{pre_a}{body}");
+        let b_src = format!("{pre_b}{body}");
+        let fa = flat_trees(&a_src);
+        let fb = flat_trees(&b_src);
+        let inst = |v: &FlatTrees| v.iter().find(|(n, _, d, ..)| n == "f" && d.is_some()).cloned();
+        let (_, _, da, _, sda) = inst(&fa).unwrap();
+        let (_, _, db, _, sdb) = inst(&fb).unwrap();
+        let (da, db, sda, sdb) = (da.unwrap(), db.unwrap(), sda.unwrap(), sdb.unwrap());
+        let pa = [rel_range_of(&a_src, &da, "0")];
+        let pb = [rel_range_of(&b_src, &db, "0")];
+        let sp = spine(&da, &pa).unwrap();
+        let pre = Side {
+            image: Image::Spine { spine: &sp, t_root: da.t_root, a_root: da.a_root },
+            places: &pa,
+            flat: &sda,
+        };
+        let post = Side { image: Image::Tree(&db), places: &pb, flat: &sdb };
+        assert_eq!(edit_verdict(&pre, &post), Verdict::DerivedDiffers);
+        let same = Side { image: Image::Tree(&da), places: &pa, flat: &sda };
+        assert_eq!(edit_verdict(&pre, &same), Verdict::Aligned);
+        // The control: an edit inside the body (`0` to `1`) where nothing
+        // else changes is aligned, through the definition's verdict, and the
+        // entity's own side leaves the changed definition unit out.
+        let c_src = a_src.replace("x = 0", "x = 1");
+        let fc = flat_trees(&c_src);
+        let (_, tc, dc, sc, sdc) = inst(&fc).unwrap();
+        let (_, ta, _, sa, _) = inst(&fa).unwrap();
+        let (dc, sdc) = (dc.unwrap(), sdc.unwrap());
+        let one = |r: ByteRange| ByteRange::new(r.offset, 1);
+        let pc = [one(rel_range_of(&c_src, &dc, "1; return"))];
+        let pa0 = [one(rel_range_of(&a_src, &da, "0; return"))];
+        assert_ne!(da.t_root, dc.t_root);
+        assert_eq!(tree_verdict((&da, &sda, &pa0), (&dc, &sdc, &pc)), Verdict::Aligned);
+        assert_eq!(tree_verdict((&ta, &sa, &[]), (&tc, &sc, &[])), Verdict::Aligned);
+        // A side whose flat unit is indeterminate refuses, whatever the
+        // trees say (a unit in an indeterminate fixture).
+        // (the fixture `indeterminate/_/lambda-in-lambda-requires-clause`).
+        let src = "int f() { return []<class T>(T a) \
+                   requires ([] { return sizeof(T) > 0; }()) { return a; }(1); }\n";
+        let ft = flat_trees(src);
+        let refused = ft.iter().find(|(.., s, d)| {
+            s.cause().is_some() || d.as_ref().is_some_and(|d| d.cause().is_some())
+        });
+        let (name, t, _, s, _) = refused.expect("an indeterminate flat side").clone();
+        let v = tree_verdict((&t, &s, &[]), (&t, &s, &[]));
+        assert!(matches!(v, Verdict::Refused(Refusal::Flat(_))), "{name}: {v:?}");
+    });
+}
+
+const FR5_PRE: &str = "int g(int);\nint g2(int);\nint k(int, int);\n";
+
+/// One single-place case: (name, entity, nth tree of that name, `e`ntity or
+/// `d`efinition tree, side A, side B, the edit `text|context`).
+type Fr5Case = (&'static str, &'static str, usize, char, &'static str, &'static str, &'static str);
+
+/// The tree `nth` of `name` in `src`, entity (`e`) or definition (`d`).
+fn fr5_pick(src: &str, name: &str, nth: usize, which: char) -> Option<EntityTree> {
+    all_trees(src, false).into_iter().filter(|(n, ..)| n == name).nth(nth).and_then(|(_, e, d)| {
+        match which {
+            'd' => d,
+            _ => Some(e),
+        }
+    })
+}
+
+/// A place in `src` relative to `tree`: `text`, `text|context` (the range
+/// is `text`, found followed by `context`) or `@text` (the empty range just
+/// before `text`).
+fn fr5_place(src: &str, tree: &EntityTree, place: &str) -> ByteRange {
+    let base = tree.base_offset as usize;
+    if let Some(t) = place.strip_prefix('@') {
+        let at = src[base..].find(t).unwrap_or_else(|| panic!("`{t}` not in the entity"));
+        return ByteRange::new(at as u32, 0);
+    }
+    let (text, ctx) = place.split_once('|').unwrap_or((place, ""));
+    let needle = format!("{text}{ctx}");
+    let at = src[base..].find(&needle).unwrap_or_else(|| panic!("`{needle}` not in the entity"));
+    ByteRange::new(at as u32, text.len() as u32)
+}
+
+/// The verdict of one case with places on both sides (each side locates
+/// its own): `E`qual trees (nothing to hide), `R`efused (A's or B's places), `D`iffer, or `W`rong (equal
+/// while the trees differ). Also wrong: A's holes applied to B (the
+/// hole-path form), or spine to spine (each side's spine built for its
+/// places and the root's extent), equal while the trees differ.
+fn fr5_verdict(a: &EntityTree, b: &EntityTree, pa: &[ByteRange], pb: &[ByteRange]) -> char {
+    // The trees are equal: the change is in another tree (`E`).
+    if a.t_root == b.t_root {
+        return 'E';
+    }
+    let (ha, hb) = (holed_at_places(a, pa), holed_at_places(b, pb));
+    let holes: Result<Vec<Hole>, TreeError> = pa.iter().map(|&p| locate_in_tree(a, p)).collect();
+    let by_path = holes.is_ok_and(|h| {
+        let x = holed(a, &h);
+        x.is_ok() && x == holed(b, &h)
+    });
+    let spines = {
+        let root = |t: &EntityTree, p: &[ByteRange]| -> Vec<ByteRange> {
+            p.iter().copied().chain(t.root.extent.map(RelExtent::range)).collect()
+        };
+        [(pa.to_vec(), pb.to_vec()), (root(a, pa), root(b, pb))].into_iter().any(|(sa, sb)| {
+            let (Ok(sa), Ok(sb)) = (spine(a, &sa), spine(b, &sb)) else { return false };
+            let x = holed_from_spine(&sa, a.t_root, a.a_root, pa);
+            x.is_ok() && x == holed_from_spine(&sb, b.t_root, b.a_root, pb)
+        })
+    };
+    match (&ha, &hb) {
+        _ if by_path || spines => 'W',
+        (Ok(x), Ok(y)) if x == y => 'W',
+        (Ok(_), Ok(_)) => 'D',
+        _ => 'R',
+    }
+}
+
+/// Fix round 5, WE-E1, WE-E1b and N-E1 (§15.5 rules e and f, §15.6's group
+/// fold): review e's shapes (`zz_e1` list runs with partial children,
+/// `zz_e2` rule (d) attacks) never hide a change outside the edit, through
+/// the tree, A's hole paths and the spine; the run shapes over parts of two
+/// children refuse; a run over whole children, and every declarator-group
+/// shape, differs (the group's shared specifiers are hashed, not refused).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr5_review_e_runs_and_rule_d_shapes_never_hide_a_change() {
+    let e1: &[Fr5Case] = &[
+        (
+            "stmts-two-partial",
+            "h",
+            0,
+            'e',
+            "int h() { int a = g2(1); return a + g(5); }\n",
+            "int h() { int a = g2(1); return a + g(6); }\n",
+            "g2(1); return",
+        ),
+        (
+            "stmts-ws-then-partial",
+            "h",
+            0,
+            'e',
+            "int h() { int a = g2(1);  return a + g(5); }\n",
+            "int h() { int a = g2(1);  return a + g(6); }\n",
+            " return a",
+        ),
+        (
+            "stmts-whole-boundary",
+            "h",
+            0,
+            'e',
+            "int h() { int a = g2(1); g2(2); return a + g(5); }\n",
+            "int h() { int a = g2(1); g2(2); return a + g(6); }\n",
+            "int a = g2(1); g2(2);",
+        ),
+        (
+            "args-partial",
+            "h",
+            0,
+            'e',
+            "int h() { return k(g2(1), g(5)); }\n",
+            "int h() { return k(g2(1), g(6)); }\n",
+            "1), g",
+        ),
+        (
+            "args-ws-partial",
+            "h",
+            0,
+            'e',
+            "int h() { return k(g2(1),  g(5)); }\n",
+            "int h() { return k(g2(1),  g(6)); }\n",
+            ",  g",
+        ),
+        (
+            "params-partial",
+            "h",
+            0,
+            'e',
+            "void h(int x, int y = g(5));\n",
+            "void h(int x, int y = g(6));\n",
+            "x, int",
+        ),
+        (
+            "init-list-partial",
+            "h",
+            0,
+            'e',
+            "int h() { int v[] = {g2(1), g(5)}; return v[0]; }\n",
+            "int h() { int v[] = {g2(1), g(6)}; return v[0]; }\n",
+            "1), g",
+        ),
+        (
+            "local-class-members-partial",
+            "h",
+            0,
+            'e',
+            "int h() { struct L { int a; int b = g(5); }; return L{}.a; }\n",
+            "int h() { struct L { int a; int b = g(6); }; return L{}.a; }\n",
+            "a; int",
+        ),
+        (
+            "ctor-init-partial",
+            "?",
+            0,
+            'e',
+            "struct S { int a, b; S(); };\nS::S() : a(g2(1)), b(g(5)) {}\n",
+            "struct S { int a, b; S(); };\nS::S() : a(g2(1)), b(g(6)) {}\n",
+            "1)), b",
+        ),
+        (
+            "local-decl-group-run-unused",
+            "h",
+            0,
+            'e',
+            "void h() { int a, b = g(1); }\n",
+            "void h() { long a, b = g(1); }\n",
+            "a, b = g(1)",
+        ),
+        (
+            "local-decl-group-run-attr",
+            "h",
+            0,
+            'e',
+            "void h() { int a, b = g(1); }\n",
+            "void h() { [[maybe_unused]] int a, b = g(1); }\n",
+            "a, b = g(1)",
+        ),
+        (
+            "local-decl-group-run-static",
+            "h",
+            0,
+            'e',
+            "int h() { int a = 0, b = g(1); return a + b; }\n",
+            "int h() { static int a = 0, b = g(1); return a + b; }\n",
+            "a = 0, b = g(1)",
+        ),
+        (
+            "local-decl-group-run",
+            "h",
+            0,
+            'e',
+            "void h() { int a, b = g(1); (void)a; (void)b; }\n",
+            "void h() { long a, b = g(1); (void)a; (void)b; }\n",
+            "a, b = g(1)",
+        ),
+        (
+            "local-decl-group-second",
+            "h",
+            0,
+            'e',
+            "void h() { int a, b = g(1); (void)a; (void)b; }\n",
+            "void h() { long a, b = g(1); (void)a; (void)b; }\n",
+            "b = g(1)",
+        ),
+        (
+            "local-decl-group-second-attr",
+            "h",
+            0,
+            'e',
+            "void h() { int a = 0, b = g(1); (void)b; }\n",
+            "void h() { [[maybe_unused]] int a = 0, b = g(1); (void)b; }\n",
+            "b = g(1)",
+        ),
+        (
+            "ns-decl-group-second",
+            "b",
+            0,
+            'e',
+            "int a, b = g(1);\n",
+            "long a, b = g(1);\n",
+            "b = g(1)",
+        ),
+        (
+            "ns-decl-group-second-name",
+            "b",
+            0,
+            'e',
+            "int a, b = g(1);\n",
+            "long a, b = g(1);\n",
+            "b| =",
+        ),
+        (
+            "ns-decl-group-static",
+            "b",
+            0,
+            'e',
+            "int a, b = g(1);\n",
+            "static int a, b = g(1);\n",
+            "b = g(1)",
+        ),
+        (
+            "inst-stmts-partial",
+            "h",
+            1,
+            'd',
+            "template<class T> T h(T t) { T x = g2(1); return x + g(5); }\nint u = h(1);\n",
+            "template<class T> T h(T t) { T x = g2(1); return x + g(6); }\nint u = h(1);\n",
+            "g2(1); return",
+        ),
+        (
+            "inst-declstmt-partial",
+            "h",
+            1,
+            'd',
+            "template<class T> T h(T t) { T x = g2(1); return x; }\nint u = h(1);\n",
+            "template<class T> T h(T t) { static T x = g2(1); return x; }\nint u = h(1);\n",
+            "x = g2(1); return",
+        ),
+    ];
+    let e2: &[Fr5Case] = &[
+        (
+            "macro-call-node",
+            "h",
+            0,
+            'e',
+            "#define CALLG(x) g(x)\nint h() { return CALLG(5) + g2(1); }\n",
+            "#define CALLG(x) g(x)\nint h() { return CALLG(5) + g2(2); }\n",
+            "CALLG(5)",
+        ),
+        (
+            "macro-op-and-operand",
+            "h",
+            0,
+            'e',
+            "#define ADDG + g(5)\nint h() { return g2(1) ADDG; }\n",
+            "#define ADDG + g(5)\nint h() { return g2(2) ADDG; }\n",
+            "ADDG",
+        ),
+        (
+            "macro-op-and-operand-b",
+            "h",
+            0,
+            'e',
+            "#define ADDG + g(5)\nint h() { return g2(1) ADDG; }\n",
+            "#define ADDG - g(5)\nint h() { return g2(1) ADDG; }\n",
+            "ADDG",
+        ),
+        (
+            "macro-two-stmts",
+            "h",
+            0,
+            'e',
+            "#define TWO g2(1); g2(2)\nint h() { TWO; return g(5); }\n",
+            "#define TWO g2(1); g2(2)\nint h() { TWO; return g(6); }\n",
+            "TWO",
+        ),
+        (
+            "macro-whole-expr-arg",
+            "h",
+            0,
+            'e',
+            "#define ID(x) x\nint h() { return ID(g2(1) + g(5)); }\n",
+            "#define ID(x) x\nint h() { return ID(g2(1) + g(6)); }\n",
+            "g2(1)",
+        ),
+        (
+            "macro-partial-run",
+            "h",
+            0,
+            'e',
+            "#define S1 g2(1); g2(2)\nint h() { S1; g(5); return 0; }\n",
+            "#define S1 g2(1); g2(2)\nint h() { S1; g(6); return 0; }\n",
+            "S1; g",
+        ),
+        (
+            "pattern-member-body",
+            "f",
+            1,
+            'd',
+            "template<class T> struct A { static int f() { return g2(1) + g(5); } };\nint u = A<int>::f();\n",
+            "template<class T> struct A { static int f() { return g2(1) + g(6); } };\nint u = A<int>::f();\n",
+            "g2(1)",
+        ),
+        (
+            "pattern-default-arg-call",
+            "h",
+            0,
+            'e',
+            "template<class T> int f(T t, int x = g(5));\nint h() { return f(1) + g2(1); }\n",
+            "template<class T> int f(T t, int x = g(6));\nint h() { return f(1) + g2(1); }\n",
+            "f(1)",
+        ),
+        (
+            "default-arg-call-site",
+            "h",
+            0,
+            'e',
+            "int f(int x = 5);\nint h() { return f() + g2(1); }\n",
+            "int f(int x = 6);\nint h() { return f() + g2(1); }\n",
+            "f()",
+        ),
+        (
+            "stmt-attr",
+            "h",
+            0,
+            'e',
+            "int h(int c) { if (c) [[likely]] return g(5); return 0; }\n",
+            "int h(int c) { if (c) [[unlikely]] return g(5); return 0; }\n",
+            "return g(5);",
+        ),
+        (
+            "fn-attr-node",
+            "h",
+            0,
+            'e',
+            "[[nodiscard]] int h() { return g(5); }\n",
+            "[[nodiscard]] int h() { return g(6); }\n",
+            "[[nodiscard]]",
+        ),
+        (
+            "alignas-field-local",
+            "h",
+            0,
+            'e',
+            "int h() { struct L { alignas(8) int a; int b = g(5); }; return sizeof(L); }\n",
+            "int h() { struct L { alignas(16) int a; int b = g(5); }; return sizeof(L); }\n",
+            "int b = g(5);",
+        ),
+        (
+            "noexcept-insert",
+            "h",
+            0,
+            'e',
+            "void h(int x = g(5)) ;\n",
+            "void h(int x = g(6)) ;\n",
+            "| ;",
+        ),
+        (
+            "default-arg-whole",
+            "h",
+            0,
+            'e',
+            "void h(int x = g2(1), int y = g(5));\n",
+            "void h(int x = g2(1), int y = g(6));\n",
+            "g2(1)",
+        ),
+        (
+            "requires-trailing",
+            "h",
+            0,
+            'e',
+            "template<class T> void h(T t, int x = g(5)) requires (sizeof(T) > 1);\n",
+            "template<class T> void h(T t, int x = g(6)) requires (sizeof(T) > 1);\n",
+            "sizeof(T) > 1",
+        ),
+        (
+            "rewritten-op-lhs",
+            "h",
+            0,
+            'e',
+            "struct S { int v; int operator<=>(const S&) const; };\nS x, y, z;\nbool h() { return x < y; }\n",
+            "struct S { int v; int operator<=>(const S&) const; };\nS x, y, z;\nbool h() { return x < z; }\n",
+            "x| <",
+        ),
+        (
+            "rewritten-op-ne",
+            "h",
+            0,
+            'e',
+            "struct S { int v; bool operator==(const S&) const = default; };\nS x, y, z;\nbool h() { return x != y; }\n",
+            "struct S { int v; bool operator==(const S&) const = default; };\nS x, y, z;\nbool h() { return x != z; }\n",
+            "x| !=",
+        ),
+        (
+            "range-for-init",
+            "h",
+            0,
+            'e',
+            "int h() { int s = 0; int v[] = {1, 2}; for (int e : v) s += e + g(5); return s; }\n",
+            "int h() { int s = 0; int v[] = {1, 2}; for (int e : v) s += e + g(6); return s; }\n",
+            "v)",
+        ),
+        (
+            "lambda-call",
+            "h",
+            0,
+            'e',
+            "int h() { auto l = [](int q) { return q + g(5); }; return l(1); }\n",
+            "int h() { auto l = [](int q) { return q + g(6); }; return l(1); }\n",
+            "l(1)",
+        ),
+        (
+            "pack-expansion-arg",
+            "h",
+            1,
+            'd',
+            "template<class... T> int h(T... t) { return k(t..., g(5)); }\nint u = h(1);\n",
+            "template<class... T> int h(T... t) { return k(t..., g(6)); }\nint u = h(1);\n",
+            "t...",
+        ),
+    ];
+    // Refused: a run end only partly inside the range (rule e), a range over
+    // whitespace and part of a child, rule (d) at a narrower stop node.
+    let refuse: &[&str] = &[
+        "ns-decl-group-second",
+        "ns-decl-group-second-name",
+        "ns-decl-group-static",
+        "macro-two-stmts",
+        "fn-attr-node",
+        "noexcept-insert",
+        "range-for-init",
+        "stmts-two-partial",
+        "stmts-ws-then-partial",
+        "args-partial",
+        "args-ws-partial",
+        "params-partial",
+        "init-list-partial",
+        "local-class-members-partial",
+        "ctor-init-partial",
+        "inst-stmts-partial",
+        "inst-declstmt-partial",
+        "macro-partial-run",
+    ];
+    // The tree is equal (the change is in another entity's tree).
+    let equal: &[&str] = &["pattern-default-arg-call", "default-arg-call-site"];
+    // Every other case differs: among them a run over whole children
+    // (`stmts-whole-boundary`) and the declarator groups (`local-decl-group-*`,
+    // WE-E1b: hashed, not refused).
+    on_walk_stack(|| {
+        let mut bad = Vec::new();
+        let mut report = Vec::new();
+        for &(case, name, nth, which, a_body, b_body, edit) in e1.iter().chain(e2) {
+            let a_src = format!("{FR5_PRE}{a_body}");
+            let b_src = format!("{FR5_PRE}{b_body}");
+            let a = fr5_pick(&a_src, name, nth, which).unwrap_or_else(|| panic!("{case}"));
+            let b = fr5_pick(&b_src, name, nth, which).unwrap_or_else(|| panic!("{case}"));
+            if a.cause.is_some() || b.cause.is_some() {
+                bad.push(format!("{case}: indeterminate"));
+                continue;
+            }
+            let pa = [fr5_place(&a_src, &a, edit)];
+            let pb = [fr5_place(&b_src, &b, edit)];
+            let v = fr5_verdict(&a, &b, &pa, &pb);
+            report.push(format!("{case}: {v}"));
+            let want = if refuse.contains(&case) {
+                'R'
+            } else if equal.contains(&case) {
+                'E'
+            } else {
+                'D'
+            };
+            if v != want {
+                bad.push(format!("{case}: {v}, want {want}"));
+            }
+        }
+        println!("{}", report.join("\n"));
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    });
+}
+
+/// One multi-place case: (name, entity, `e`/`d`, side A, A's places, side
+/// B, B's places, the verdict pinned: `D`iffer, `R`efuse, `E`qual trees).
+type Fr5Multi = (
+    &'static str,
+    &'static str,
+    char,
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    &'static [&'static str],
+    char,
+);
+
+/// Fix round 5, WE-E1b: the shared decl-specifiers of a declarator group
+/// (the written type and its resolution, storage class, `constexpr`,
+/// `inline`, `thread_local`, attributes) are hashed into the `DeclStmt`'s
+/// own shallow stream, so holes on every declarator never hide a change of
+/// them: review e's `zz_e8` and `zz_e9` shapes, and this round's variants
+/// (a `typedef` group, `alignas`, a tag defined in the prefix, the
+/// `for`-init and `if`-init groups, a block-scope `extern` group, sides of
+/// equal and unequal length); namespace-scope and field groups (confirmed:
+/// their declarators are entities whose trees hold the specifiers, so a
+/// place narrower than one refuses or the tree differs).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr5_declarator_groups_hash_their_shared_specifiers() {
+    let cases: &[Fr5Multi] = &[
+        // zz_e8.
+        (
+            "local-two-nodes",
+            "h",
+            'e',
+            "void h() { int a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            "void h() { long a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        (
+            "local-two-nodes-attr",
+            "h",
+            'e',
+            "void h() { int a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            "void h() { [[maybe_unused]] int a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        (
+            "local-two-nodes-static",
+            "h",
+            'e',
+            "void h() { int a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            "void h() { static int a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        (
+            "local-class-fields-run",
+            "h",
+            'e',
+            "int h() { struct L { int a, b = g(1); }; return 0; }\n",
+            &["a, b = g(1)"],
+            "int h() { struct L { long a, b = g(1); }; return 0; }\n",
+            &["a, b = g(1)"],
+            'R',
+        ),
+        (
+            "local-class-fields-two",
+            "h",
+            'e',
+            "int h() { struct L { int a, b = g(1); }; return 0; }\n",
+            &["a|,", "b = g(1)"],
+            "int h() { struct L { long a, b = g(1); }; return 0; }\n",
+            &["a|,", "b = g(1)"],
+            'R',
+        ),
+        (
+            "for-init-two",
+            "h",
+            'e',
+            "void h() { for (int i = 0, j = g(1); i < 1; ++i) {} }\n",
+            &["i = 0", "j = g(1)"],
+            "void h() { for (long i = 0, j = g(1); i < 1; ++i) {} }\n",
+            &["i = 0", "j = g(1)"],
+            'D',
+        ),
+        (
+            "structured-binding",
+            "h",
+            'e',
+            "struct P { int x, y; };\nP mk();\nint h() { auto [p, q] = mk(); return p; }\n",
+            &["[p, q] = mk()"],
+            "struct P { int x, y; };\nP mk();\nint h() { const auto [p, q] = mk(); return p; }\n",
+            &["[p, q] = mk()"],
+            'R',
+        ),
+        // zz_e9: byte-preserving, each side at its own places.
+        (
+            "control-exact-edit",
+            "h",
+            'e',
+            "int h() { int a = g2(1); return a + g(5); }\n",
+            &["@int a", "g2(1)"],
+            "int h() { long g(long); int a = g2(2); return a + g(5); }\n",
+            &["long g(long); ", "g2(2)"],
+            'D',
+        ),
+        (
+            "partial-run",
+            "h",
+            'e',
+            "int h() { int a = g2(1); return a + g(5); }\n",
+            &["@int a", "g2(1); return"],
+            "int h() { long g(long); int a = g2(2); return a + g(5); }\n",
+            &["long g(long); ", "g2(2); return"],
+            'R',
+        ),
+        (
+            "partial-run-no-insert-merge",
+            "h",
+            'e',
+            "int h() { int a = g2(1); g2(3); return a + g(5); }\n",
+            &["@int a", "g2(3); return"],
+            "int h() { long g(long); int a = g2(1); g2(4); return a + g(5); }\n",
+            &["long g(long); ", "g2(4); return"],
+            'R',
+        ),
+        (
+            "shared-specifier-two-nodes",
+            "h",
+            'e',
+            "using T = int;\nvoid h() { T a = 0, b = g(1); }\n",
+            &["@T a", "a = 0", "b = g(1)"],
+            "using T = int;\nvoid h() { using T = long; T a = 1, b = g(2); }\n",
+            &["using T = long; ", "a = 1", "b = g(2)"],
+            'D',
+        ),
+        (
+            "control-shared-specifier-one-node",
+            "h",
+            'e',
+            "using T = int;\nvoid h() { T a = 0, b = g(1); }\n",
+            &["@T a", "b = g(1)"],
+            "using T = int;\nvoid h() { using T = long; T a = 0, b = g(2); }\n",
+            &["using T = long; ", "b = g(2)"],
+            'D',
+        ),
+        // Variants of this round.
+        (
+            "typedef-group",
+            "h",
+            'e',
+            "int h() { typedef int A, B; B x = g(1); return x; }\n",
+            &["A|,", "B|;"],
+            "int h() { typedef long A, B; B x = g(1); return x; }\n",
+            &["A|,", "B|;"],
+            'D',
+        ),
+        (
+            "alignas-group",
+            "h",
+            'e',
+            "void h() { alignas(8) int a, b = g(1); (void)a; }\n",
+            &["a|,", "b = g(1)"],
+            "void h() { alignas(16) int a, b = g(1); (void)a; }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        (
+            "constexpr-group",
+            "h",
+            'e',
+            "int h() { const int a = 1, b = 2; return a + b; }\n",
+            &["a = 1", "b = 2"],
+            "int h() { constexpr int a = 1, b = 2; return a + b; }\n",
+            &["a = 1", "b = 2"],
+            'D',
+        ),
+        (
+            "thread-local-group",
+            "h",
+            'e',
+            "int h() { static int a = 1, b = 2; return a + b; }\n",
+            &["a = 1", "b = 2"],
+            "int h() { thread_local int a = 1, b = 2; return a + b; }\n",
+            &["a = 1", "b = 2"],
+            'D',
+        ),
+        (
+            "equal-length-type",
+            "h",
+            'e',
+            "typedef int I;\ntypedef long L;\nvoid h() { I a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            "typedef int I;\ntypedef long L;\nvoid h() { L a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        (
+            "equal-length-resolution",
+            "h",
+            'e',
+            "namespace n { typedef int I; }\nnamespace m { typedef long I; }\n\
+             using namespace n;\nvoid h() { I a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            "namespace n { typedef int I; }\nnamespace m { typedef long I; }\n\
+             using namespace m;\nvoid h() { I a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        (
+            "tag-in-prefix",
+            "h",
+            'e',
+            "void h() { struct L { int m; } a, b = {g(1)}; (void)a; }\n",
+            &["a|,", "b = {g(1)}"],
+            "void h() { struct L { long m; } a, b = {g(1)}; (void)a; }\n",
+            &["a|,", "b = {g(1)}"],
+            'D',
+        ),
+        (
+            "if-init-group",
+            "h",
+            'e',
+            "void h() { if (int a = 0, b = g(1); a) {} }\n",
+            &["a = 0", "b = g(1)"],
+            "void h() { if (long a = 0, b = g(1); a) {} }\n",
+            &["a = 0", "b = g(1)"],
+            'D',
+        ),
+        (
+            "for-init-run",
+            "h",
+            'e',
+            "void h() { for (int i = 0, j = g(1); i < 1; ++i) {} }\n",
+            &["i = 0, j = g(1)"],
+            "void h() { for (long i = 0, j = g(1); i < 1; ++i) {} }\n",
+            &["i = 0, j = g(1)"],
+            'D',
+        ),
+        (
+            "extern-group",
+            "h",
+            'e',
+            "void h() { extern int a, b; (void)b; }\n",
+            &["a|,", "b|;"],
+            "void h() { extern long a, b; (void)b; }\n",
+            &["a|,", "b|;"],
+            'D',
+        ),
+        (
+            "inst-group",
+            "h",
+            'd',
+            "template<class T> T h(T t) { T a = t, b = g(1); return a + b; }\nint u = h(1);\n",
+            &["a = t", "b = g(1)"],
+            "template<class T> T h(T t) { static T a = t, b = g(1); return a + b; }\nint u = h(1);\n",
+            &["a = t", "b = g(1)"],
+            'R',
+        ),
+        (
+            "macro-group",
+            "h",
+            'e',
+            "#define TY int\nvoid h() { TY a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            "#define TY long\nvoid h() { TY a, b = g(1); }\n",
+            &["a|,", "b = g(1)"],
+            'D',
+        ),
+        // Namespace-scope and field groups: each declarator is an entity.
+        (
+            "ns-group-b",
+            "b",
+            'e',
+            "int a, b = g(1);\n",
+            &["b = g(1)"],
+            "long a, b = g(1);\n",
+            &["b = g(1)"],
+            'R',
+        ),
+        (
+            "ns-group-static",
+            "b",
+            'e',
+            "int a, b = g(1);\n",
+            &["b = g(1)"],
+            "static int a, b = g(1);\n",
+            &["b = g(1)"],
+            'R',
+        ),
+        (
+            "field-group-class",
+            "S",
+            'e',
+            "struct S { int a, b = g(1); };\n",
+            &["a|,", "b = g(1)"],
+            "struct S { long a, b = g(1); };\n",
+            &["a|,", "b = g(1)"],
+            'E',
+        ),
+        (
+            "field-group-b",
+            "b",
+            'e',
+            "struct S { int a, b = g(1); };\n",
+            &["b = g(1)"],
+            "struct S { long a, b = g(1); };\n",
+            &["b = g(1)"],
+            'R',
+        ),
+        (
+            "field-group-mutable",
+            "b",
+            'e',
+            "struct S { int a, b = g(1); };\n",
+            &["b = g(1)"],
+            "struct S { mutable int a, b = g(1); };\n",
+            &["b = g(1)"],
+            'R',
+        ),
+    ];
+    on_walk_stack(|| {
+        let mut bad = Vec::new();
+        let mut report = Vec::new();
+        for &(case, name, which, a_body, a_pl, b_body, b_pl, want) in cases {
+            let a_src = format!("{FR5_PRE}{a_body}");
+            let b_src = format!("{FR5_PRE}{b_body}");
+            // A definition tree is an instantiation's, after its pattern.
+            let nth = usize::from(which == 'd');
+            let a = fr5_pick(&a_src, name, nth, which).unwrap_or_else(|| panic!("{case}"));
+            let b = fr5_pick(&b_src, name, nth, which).unwrap_or_else(|| panic!("{case}"));
+            if a.cause.is_some() || b.cause.is_some() {
+                bad.push(format!("{case}: indeterminate {:?} {:?}", a.cause, b.cause));
+                continue;
+            }
+            let pa: Vec<ByteRange> = a_pl.iter().map(|p| fr5_place(&a_src, &a, p)).collect();
+            let pb: Vec<ByteRange> = b_pl.iter().map(|p| fr5_place(&b_src, &b, p)).collect();
+            let v = fr5_verdict(&a, &b, &pa, &pb);
+            report.push(format!("{case}: {v}"));
+            if v != want {
+                bad.push(format!("{case}: {v}, want {want}"));
+            }
+        }
+        println!("{}", report.join("\n"));
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+    });
+}
+
+/// N-E1 (fix round 5, §15.5 rule f): a non-empty range that finds an empty
+/// run (whitespace or a comment between two children) is `Unaligned`; an
+/// empty range there is still an insertion point.
+#[test]
+fn fr5_n_e1_a_non_empty_range_over_no_child_is_unaligned() {
+    on_walk_stack(|| {
+        let src = format!("{FR5_PRE}int h() {{ int a = g2(1);   /* c */  return a; }}\n");
+        let t = nth_tree(&src, "h", 0).unwrap();
+        for gap in ["  ", "/* c */", "   /* c */  ", " |/*"] {
+            let r = fr5_place(&src, &t, gap);
+            assert_eq!(locate_in_tree(&t, r), Err(TreeError::Unaligned), "`{gap}`");
+            let sp = spine(&t, &[t.root.extent.unwrap().range()]).unwrap();
+            assert!(locate_in_spine(&sp, r).is_err(), "`{gap}` via the spine");
+        }
+        let empty = fr5_place(&src, &t, "@/* c */");
+        assert!(
+            matches!(locate_in_tree(&t, empty), Ok(Hole::ListRun { start, end, .. }) if start == end)
+        );
+        // Call arguments and parameters.
+        let src = format!("{FR5_PRE}int h(int x,   int y) {{ return k(x,   y); }}\n");
+        let t = nth_tree(&src, "h", 0).unwrap();
+        for gap in ["  |int y", "  |y)"] {
+            let r = fr5_place(&src, &t, gap);
+            assert_eq!(locate_in_tree(&t, r), Err(TreeError::Unaligned), "`{gap}`");
+        }
+    });
+}
+
+/// The first `Pruned` block of `m`, depth first, through leaves too.
+fn first_pruned(m: &mut SpineMerkle) -> Option<&mut SpineMerkle> {
+    match m {
+        SpineMerkle::Pruned { .. } => Some(m),
+        SpineMerkle::Branch { left, right } => {
+            if let Some(p) = first_pruned(left) {
+                return Some(p);
+            }
+            first_pruned(right)
+        }
+        SpineMerkle::Leaf(n) => n.children.as_deref_mut().and_then(first_pruned),
+    }
+}
+
+/// SF-E3 (fix round 5): decode refuses bytes after a whole spine, and a
+/// `Pruned` block that covers no leaf (count 0); the honest encoding
+/// decodes to the same spine.
+#[test]
+fn fr5_sf_e3_decode_refuses_trailing_bytes_and_a_zero_pruned_count() {
+    on_walk_stack(|| {
+        let src = format!(
+            "{FR5_PRE}int h() {{ int a = g2(1); int b = g2(2); int c = g(3); return a + b + c; }}\n"
+        );
+        let t = nth_tree(&src, "h", 0).unwrap();
+        let sp = spine(&t, &[rel_range_of(&src, &t, "g(3)")]).unwrap();
+        assert!(!sp.is_full_tree());
+        let bytes = sp.encode();
+        assert_eq!(Spine::decode(&bytes).as_ref(), Ok(&sp));
+        for tail in [&[0u8][..], &[1], &[0, 0, 0, 0], &bytes[..1]] {
+            let mut long = bytes.clone();
+            long.extend_from_slice(tail);
+            assert_eq!(
+                Spine::decode(&long).map(|_| ()),
+                Err(TreeError::Malformed("trailing bytes after spine")),
+                "tail {tail:?}"
+            );
+        }
+        // A Pruned block of count 0 (its other fields kept).
+        let mut forged = sp.clone();
+        let SpineBody::Pruned(root) = &mut forged.body else { unreachable!() };
+        let pruned = root.children.as_deref_mut().and_then(first_pruned).expect("a pruned block");
+        let SpineMerkle::Pruned { count, .. } = pruned else { unreachable!() };
+        assert!(*count >= 1);
+        *count = 0;
+        assert_eq!(
+            Spine::decode(&forged.encode()).map(|_| ()),
+            Err(TreeError::Malformed("zero pruned count"))
+        );
+    });
+}
+
+/// SF-E4 (fix round 5): the error-TU test (`units::holds_error_expr`) reads
+/// `ExprDeps::ERROR` or a `RecoveryExpr`; Kiln makes a `RecoveryExpr` only
+/// through `ExprBuilder::recovery`, which always sets `ERROR` (and template
+/// substitution rebuilds one through it), so no fixture has a
+/// `RecoveryExpr` without `ERROR` and the second arm cannot be reached.
+/// This pins the invariant the arm guards against: if Kiln ever makes one,
+/// this fails and the arm gets its fixture. (A question to Kiln asks for
+/// the invariant to be stated and kept.)
+#[test]
+fn fr5_sf_e4_every_recovery_expr_carries_the_error_dependence() {
+    use slip_kiln::kiln::ast::expr::ExprDeps;
+    let sources = [
+        "int h() { return undeclared(1); }\n",
+        "struct S { int m; };\nint h(S s) { return s.nope + 1; }\n",
+        "int f(int);\nint h() { return f(1, 2); }\n",
+        "template<class T> int h(T t) { return t.nope(); }\nint u = h(1);\n",
+        "template<class T> auto h(T t) -> decltype(t + undeclared) { return t; }\n",
+        "int h() { int a[2]; return a[\"x\"]; }\n",
+        "struct A { A(int); };\nint h() { A a; return 0; }\n",
+        "int h() { auto l = [](int x) { return x.y; }; return l(1); }\n",
+        "constexpr int h() { return 1 / ; }\n",
+    ];
+    on_walk_stack(|| {
+        let mut recovery = 0usize;
+        for src in sources {
+            let files = [("main.cpp", src)];
+            let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std: "c++20" };
+            parse_with_tables(&snippet, &Extra::default(), |p| {
+                assert!(p.errors > 0, "expected errors in:\n{src}");
+                // Expression ids run from 1 to `len` (0 is Kiln's dummy).
+                for i in 1..=p.ast.exprs.len() {
+                    let n = p.ast.exprs.get(ExprId::new(i as u32));
+                    if n.kind() == ExprKind::RecoveryExpr {
+                        recovery += 1;
+                        assert!(n.deps().contains(ExprDeps::ERROR), "{src}");
+                    }
+                }
+            })
+            .expect("snippet parses");
+        }
+        assert!(recovery > 3, "expected RecoveryExpr nodes ({recovery})");
     });
 }

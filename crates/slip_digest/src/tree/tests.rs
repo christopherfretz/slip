@@ -292,14 +292,12 @@ fn list_insertion_point_read_from_a_pruned_block_is_refused() {
     let forged = list_children_pruned(&t);
     assert_eq!(check(&forged, t.t_root, t.a_root), Ok(()));
     assert_eq!(locate_in_spine(&forged, p), Err(TreeError::SpineTooShallow));
-    // A run with nothing touched inserts there too.
+    // A non-empty range that touches no child is no insertion (fix round
+    // 5, N-E1, §15.5 rule f): refused, by the tree and through the spine.
     let q = ByteRange::new(12, 2);
-    assert_eq!(
-        locate_in_tree(&t, q),
-        Ok(Hole::ListRun { path: super::NodePath(vec![0]), start: 1, end: 1 })
-    );
-    round_trip(&t, &[q]);
-    assert_eq!(locate_in_spine(&forged, q), Err(TreeError::SpineTooShallow));
+    assert_eq!(locate_in_tree(&t, q), Err(TreeError::Unaligned));
+    assert_eq!(spine(&t, &[q]).map(|_| ()), Err(TreeError::Unaligned));
+    assert!(locate_in_spine(&forged, q).is_err());
 }
 
 #[test]

@@ -91,6 +91,10 @@ const DOMAIN_SYNTH_DEF_ROOT: u64 = 8;
 const DOMAIN_SYNTH_PLACEHOLDER: u64 = 9;
 const DOMAIN_SYNTH_CTOR_INIT_LIST: u64 = 10;
 const DOMAIN_SYNTH_INIT_RUN: u64 = 11;
+/// A declarator group's `DeclStmt`: its own shallow digest folded with the
+/// shallow digest of the declaration that carries the group's shared
+/// specifiers (WP-185 fix round 5, WE-E1b).
+const DOMAIN_DECL_GROUP: u64 = 12;
 
 /// Hard bound on total tree nodes per entity to prevent exponential blowup on
 /// pathological shared DAGs while accommodating huge functions/expressions.
@@ -232,6 +236,7 @@ impl<'a> TreeContext<'a> {
         self.ensure_locals_numbered();
         let tu = self.tu_cause();
         let e = self.walk.entity(entity);
+        let key = key_cause(&mut self.walk, e);
         let read = crate::local::stream_source(&mut self.walk, e);
         let (base_file, base_offset) = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, read);
 
@@ -253,7 +258,7 @@ impl<'a> TreeContext<'a> {
         let mut root = builder.build_decl_tree(read, e, true, false);
         #[cfg(debug_assertions)]
         builder.check_fact_placement();
-        let cause = tu.or(builder.cause).or_else(|| no_decl_extents(self.walk.ast));
+        let cause = tu.or(builder.cause).or(key).or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
         }
@@ -282,6 +287,7 @@ impl<'a> TreeContext<'a> {
         }
         let def = crate::demand::defining_declaration(&self.walk, e)?;
         let tu = self.tu_cause();
+        let key = key_cause(&mut self.walk, e);
         let (base_file, base_offset) = ExtentCtx::entity_base(self.walk.ast, self.walk.sm, def);
 
         let saved_unit = self.walk.take_unit();
@@ -303,7 +309,7 @@ impl<'a> TreeContext<'a> {
         let mut root = builder.build_definition_root(e, def);
         #[cfg(debug_assertions)]
         builder.check_fact_placement();
-        let cause = tu.or(builder.cause).or_else(|| no_decl_extents(self.walk.ast));
+        let cause = tu.or(builder.cause).or(key).or_else(|| no_decl_extents(self.walk.ast));
         if cause.is_some() {
             root = mark_root_indeterminate(root);
         }
@@ -345,6 +351,20 @@ fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
         })
 }
 
+/// The cause the flat unit of entity `e`, and every part unit under it
+/// (its `definition` among them), takes from `e`'s key (`units::write`,
+/// `demand::write_part`; WP-185 fix round 5, SF-E1): the cause a key
+/// carries (a lambda in a call operator's requires-clause makes the key
+/// read a local the numbering does not declare, `undeclared_local`), or,
+/// with no key, the reason (the flat unit is then fallback-keyed). A tree
+/// stands for that unit, so it takes the same cause after its own.
+fn key_cause(w: &mut Walk<'_>, e: DeclId) -> Option<Cause> {
+    match w.key(e) {
+        KeyRes::Key { cause, .. } => cause,
+        KeyRes::None(cause) => Some(cause.unwrap_or(Cause::Unaccounted("key/none"))),
+    }
+}
+
 /// SF-C (WP-185 FR2): a tree is defined only over an AST that records Kiln's
 /// declaration extents (`FrontEndOptions::decl_extents`). The entity base
 /// and every declaration's extent come from that table (`DeclExtent::full`:
@@ -355,6 +375,24 @@ fn tu_cause(w: &Walk<'_>) -> Option<Cause> {
 /// only where it differs for a few kinds), so the tree refuses instead.
 fn no_decl_extents(ast: &Ast) -> Option<Cause> {
     (!ast.decl_extents.is_on()).then_some(Cause::Unaccounted("tree/no-decl-extents"))
+}
+
+/// The shallow digest of a declarator group's `DeclStmt` (WP-185 fix round
+/// 5, WE-E1b; `spec/digest.md` §15.1): its own, folded with `spec`, the
+/// shallow digest of the group's first declaration that is not a tag. Each
+/// declarator's node has its `own` extent (`a`, `b = g(1)` in `int a, b =
+/// g(1);`), but its type, storage class, `constexpr` / `inline` /
+/// `thread_local` and attributes come from the shared prefix, which lies in
+/// no declarator's extent. Holes over every declarator (a run, or a node
+/// each) would then hide a change to the prefix. Folded here, the prefix's
+/// facts stay in the `DeclStmt`'s node, which is a hole only for its whole
+/// extent, prefix included. The fold takes all of that declaration's own
+/// facts, so an edit inside its declarator that changes them (its type's
+/// derivation, its attributes) reads as a difference: fail-closed.
+fn fold_group_shallow(own: &Digest, spec: &Digest) -> Digest {
+    let mut s = Stream::new();
+    s.uv(DOMAIN_DECL_GROUP).digest(own).digest(spec);
+    s.finish(TAG_SHALLOW).digest
 }
 
 /// Sets [`NodeFlags::INDETERMINATE`] on an entity tree's root and recomputes
@@ -489,6 +527,10 @@ enum BuildTask {
         shallow: Digest,
         flags: NodeFlags,
         child_count: usize,
+        /// For a `DeclStmt` of more than one declaration, the child whose
+        /// shallow digest carries the group's shared decl-specifiers
+        /// ([`fold_group_shallow`]).
+        group_spec: Option<usize>,
     },
     FinishExpr {
         e: ExprId,
@@ -813,9 +855,13 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                     self.note_extent(Owner::Decl(d, use_own), extent);
                     results.push(finalize_tree_node(shallow, flags, extent, None, children));
                 }
-                BuildTask::FinishStmt { st, shallow, flags, child_count } => {
+                BuildTask::FinishStmt { st, shallow, flags, child_count, group_spec } => {
                     let start = results.len() - child_count;
                     let children: Vec<TreeNode> = results.drain(start..).collect();
+                    let shallow = match group_spec.and_then(|i| children.get(i)) {
+                        Some(spec) => fold_group_shallow(&shallow, &spec.shallow),
+                        None => shallow,
+                    };
                     let children_bounds = children_bounds_of(&children);
                     let extent = self.ext.stmt_extent(st, children_bounds);
                     self.note_extent(Owner::Stmt(st), extent);
@@ -2410,6 +2456,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
         let (aux, a, b) = (n.aux(), n.a(), n.b());
 
         let mut children: Vec<BuildTask> = Vec::new();
+        let mut group_spec: Option<usize> = None;
         let push_expr = |children: &mut Vec<BuildTask>, e: ExprId| {
             children.push(BuildTask::Expr { e, keep_paren: reads_paren(ast, e), decayed: false });
         };
@@ -2425,6 +2472,15 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
             StmtKind::DeclStmt => {
                 let ds = decl_list_raw(ast, &mut s, a, Cause::Unaccounted("StmtNode/DeclStmt.a"));
                 let use_own = ds.len() > 1;
+                // A group's declarators have their `own` extents, which
+                // leave the shared prefix out: its facts are folded into
+                // this node (`fold_group_shallow`), from the first
+                // declaration that is not a tag the prefix defines.
+                if use_own {
+                    group_spec = ds.iter().position(|&d| {
+                        !matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+                    });
+                }
                 for d in ds {
                     let first = ast.first(d);
                     children.push(BuildTask::Decl { d, e: first, is_root: false, use_own });
@@ -2943,7 +2999,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
 
         let shallow = self.finish_shallow(Owner::Stmt(st), s);
         let child_count = children.len();
-        tasks.push(BuildTask::FinishStmt { st, shallow, flags, child_count });
+        tasks.push(BuildTask::FinishStmt { st, shallow, flags, child_count, group_spec });
         for c in children.into_iter().rev() {
             tasks.push(c);
         }

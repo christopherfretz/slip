@@ -178,6 +178,12 @@ fn find_leaf_in_merkle<'a>(
 
 /// Computes the holed tree digest of `tree` with `holes` replaced by hole
 /// markers (`08` §9.2 rule 2 & 5).
+///
+/// This is the tree's half of the alignment obligation only, not a verdict:
+/// equal holed digests do not say the unedited code kept its meaning (a name
+/// in an unevaluated operand of a written type is in no node). Verify
+/// decides with [`super::edit_verdict`], which also compares the flat
+/// derived units (`08` §9.2 rule 3, fix round 5, WE-E2).
 pub fn holed(tree: &EntityTree, holes: &[Hole]) -> Result<Digest, TreeError> {
     if let Some(c) = tree.cause {
         return Err(TreeError::Indeterminate(c));
@@ -190,6 +196,12 @@ pub fn holed(tree: &EntityTree, holes: &[Hole]) -> Result<Digest, TreeError> {
 }
 
 /// Locates each place in `places` inside `tree`, then computes [`holed`].
+///
+/// This is the tree's half of the alignment obligation only, not a verdict:
+/// equal holed digests do not say the unedited code kept its meaning (a name
+/// in an unevaluated operand of a written type is in no node). Verify
+/// decides with [`super::edit_verdict`], which also compares the flat
+/// derived units (`08` §9.2 rule 3, fix round 5, WE-E2).
 pub fn holed_at_places(tree: &EntityTree, places: &[ByteRange]) -> Result<Digest, TreeError> {
     if let Some(c) = tree.cause {
         return Err(TreeError::Indeterminate(c));
@@ -946,6 +958,12 @@ pub fn check(
 /// Verifies `spine` against `(expected_tree_root, expected_auth_root)`, locates
 /// every byte range in `site_places` directly inside `spine` (never trusting
 /// any caller-supplied node), and recomputes the holed digest for that subset.
+///
+/// This is the tree's half of the alignment obligation only, not a verdict:
+/// equal holed digests do not say the unedited code kept its meaning (a name
+/// in an unevaluated operand of a written type is in no node). Verify
+/// decides with [`super::edit_verdict`], which also compares the flat
+/// derived units (`08` §9.2 rule 3, fix round 5, WE-E2).
 pub fn holed_from_spine(
     spine: &Spine,
     expected_tree_root: Digest,

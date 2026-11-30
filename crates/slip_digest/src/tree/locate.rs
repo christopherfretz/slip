@@ -12,12 +12,14 @@
 //! 5. On a spine, a spine that stops above the node `locate` must reach (any
 //!    pruned subtree whose authenticated bounding box could cover `range` or
 //!    straddle a list-run boundary) is rejected with [`TreeError::SpineTooShallow`].
-//! 6. Never a hole wider than the edit (`spec/digest.md` §15.5 rules (a)-(d),
-//!    WP-185 fix round 4): a node without its own extent is never a hole
-//!    (a fallback declaration extent is dropped, rule (a)); a range strictly
-//!    narrower than the extent of the node descent stops at is
+//! 6. Never a hole wider than the edit (`spec/digest.md` §15.5 rules (a)-(f),
+//!    WP-185 fix rounds 4 and 5): a node without its own extent is never a
+//!    hole (a fallback declaration extent is dropped, rule (a)); a range
+//!    strictly narrower than the extent of the node descent stops at is
 //!    [`TreeError::Unaligned`] at a `PARTIAL` node (b), at the root (c) and at
-//!    a non-list node with children (d).
+//!    every non-list stop node (d); a list run for a non-empty range holds
+//!    only children wholly inside the range, its two ends with their own
+//!    extent (e); and a non-empty range never gives an empty run (f).
 
 use std::collections::HashMap;
 
@@ -137,6 +139,42 @@ fn narrower_stop_unaligned(
     narrower && (rule_b || rule_c || rule_d)
 }
 
+/// §15.5 rule (f) (WP-185 fix round 5, N-E1): a non-empty range that touches
+/// no child of the list it stops in (whitespace between two statements, or
+/// a range over children with no extent) spells nothing the tree holds as
+/// one run, so it is [`TreeError::Unaligned`], not an empty run.
+fn empty_run_unaligned(range: ByteRange, start: u32, end: u32) -> Result<(), TreeError> {
+    if !range.is_empty() && start == end { Err(TreeError::Unaligned) } else { Ok(()) }
+}
+
+/// Whether `[lo, hi)` lies wholly inside the non-empty `range`.
+#[inline]
+fn inside(lo: u32, hi: u32, range: ByteRange) -> bool {
+    range.offset <= lo && hi <= range.end()
+}
+
+/// §15.5 rule (e) (WP-185 fix round 5, WE-E1): a list run for a non-empty
+/// `range` hides its children whole, so each of them must lie wholly inside
+/// the range: every child's bounds (its own extent and everything below
+/// it), and the run's two end children by their own extent too (rule (a):
+/// a node without its own extent is never a hole, and a child with bounds
+/// only, such as an instantiated local's statement, holds facts spelled
+/// where the tree has no extent for). Otherwise a range that covers its end
+/// children only partly (`g2(1); return` in `{ int a = g2(1); return a +
+/// g(5); }`) would hide the rest of them.
+fn run_child_inside(
+    extent: Option<RelExtent>,
+    bounds: Option<(u32, u32)>,
+    is_end: bool,
+    range: ByteRange,
+) -> bool {
+    let own_ok = match extent {
+        Some(x) => inside(x.offset, x.end(), range),
+        None => !is_end,
+    };
+    own_ok && bounds.is_none_or(|(lo, hi)| inside(lo, hi, range))
+}
+
 /// Finds the hole for `range` in an [`EntityTree`].
 pub fn locate_in_tree(tree: &EntityTree, range: ByteRange) -> Result<Hole, TreeError> {
     if let Some(c) = tree.cause {
@@ -180,6 +218,7 @@ pub(crate) fn locate_in_tree_node(root: &TreeNode, range: ByteRange) -> Result<H
         // Zero children cover `range`: stop at `cur`.
         if stop_as_list_run(cur.flags, cur.extent, range) {
             let (start, end) = find_list_run_in_tree(&cur.children, range)?;
+            empty_run_unaligned(range, start, end)?;
             return Ok(Hole::ListRun { path: NodePath(path), start, end });
         }
 
@@ -252,6 +291,13 @@ fn find_list_run_in_tree(children: &[TreeNode], range: ByteRange) -> Result<(u32
     }
 
     if let (Some(s), Some(e)) = (first_touched, last_touched) {
+        // Rule (e): every child of the run lies wholly inside `range`.
+        for i in s..=e {
+            let c = &children[i as usize];
+            if !run_child_inside(c.extent, c.bounds, i == s || i == e, range) {
+                return Err(TreeError::Unaligned);
+            }
+        }
         Ok((s, e + 1))
     } else {
         let pos = insert_pos.unwrap_or(children.len() as u32);
@@ -464,6 +510,7 @@ fn locate_in_spine_node(
                 None => (0, 0),
                 Some(merkle) => find_list_run_in_merkle(merkle, cur.child_count, range, idx)?,
             };
+            empty_run_unaligned(range, start, end)?;
             return Ok(Hole::ListRun { path: NodePath(path), start, end });
         }
 
@@ -749,6 +796,68 @@ impl LastPos {
     }
 }
 
+/// §15.5 rule (e) on a spine, the twin of the check in
+/// [`find_list_run_in_tree`]: every child of the run `[s..=e]` lies wholly
+/// inside `range`, the two ends (`Leaf`s, which `spine()` expands) by their
+/// own extent too. A subtree wholly inside the run's interior is read from
+/// its summary (its union bounds lie inside `range` exactly when each of
+/// its children's do), so the walk descends only along the two ends. A
+/// `Pruned` block holding an end is [`TreeError::SpineTooShallow`] (its own
+/// extent is not in the spine); one in the interior whose bounds leave the
+/// range is [`TreeError::Unaligned`], as the tree is.
+fn check_run_inside_merkle(
+    root: &SpineMerkle,
+    s: u32,
+    e: u32,
+    range: ByteRange,
+    idx: &SpineIndex,
+) -> Result<(), TreeError> {
+    let mut stack = vec![(root, 0u32)];
+    while let Some((m, at)) = stack.pop() {
+        match m {
+            SpineMerkle::Pruned { count, bounds, .. } => {
+                let last = at.saturating_add(count.saturating_sub(1));
+                if last < s || at > e {
+                    continue;
+                }
+                if (at <= s && s <= last) || (at <= e && e <= last) {
+                    return Err(TreeError::SpineTooShallow);
+                }
+                if bounds.is_some_and(|(lo, hi)| !inside(lo, hi, range)) {
+                    return Err(TreeError::Unaligned);
+                }
+            }
+            SpineMerkle::Leaf(node) => {
+                if at < s || at > e {
+                    continue;
+                }
+                if !run_child_inside(node.extent, idx.bounds_of(node), at == s || at == e, range) {
+                    return Err(TreeError::Unaligned);
+                }
+            }
+            SpineMerkle::Branch { left, right } => {
+                let l_count = idx.count(left);
+                for (child, child_at) in [(&**right, at.saturating_add(l_count)), (&**left, at)] {
+                    let info = idx.merkle_info(child);
+                    let last = child_at.saturating_add(info.count.saturating_sub(1));
+                    if info.count == 0 || last < s || child_at > e {
+                        continue;
+                    }
+                    if s < child_at && last < e {
+                        // Wholly inside the run's interior: its summary.
+                        if info.bounds.is_some_and(|(lo, hi)| !inside(lo, hi, range)) {
+                            return Err(TreeError::Unaligned);
+                        }
+                        continue;
+                    }
+                    stack.push((child, child_at));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Finds the exact run `[start..end)` of children touched by `range` inside a
 /// list node's [`SpineMerkle`], rejecting [`TreeError::SpineTooShallow`] if any
 /// pruned subtree has `any_unknown`, straddles the run's boundary, or could
@@ -858,6 +967,7 @@ fn find_list_run_in_merkle(
         if !e_exact {
             return Err(TreeError::SpineTooShallow);
         }
+        check_run_inside_merkle(root, s, e, range, idx)?;
         Ok((s, e.saturating_add(1)))
     } else {
         let pos = insert_pos.get()?;

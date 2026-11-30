@@ -10,6 +10,7 @@ mod locate;
 mod merkle;
 mod sl2;
 mod spine;
+mod verdict;
 mod wire;
 
 pub use build::TreeContext;
@@ -24,6 +25,7 @@ pub use spine::{
     check, copy_source_from_spine, copy_source_from_tree, holed, holed_at_places, holed_from_spine,
     spine,
 };
+pub use verdict::{FlatSide, FlatUnits, Image, Refusal, Side, Verdict, edit_verdict};
 pub use wire::{MAX_DECODE_DEPTH, MAX_DECODE_ITEMS, SPINE_WIRE_VERSION};
 
 #[cfg(test)]

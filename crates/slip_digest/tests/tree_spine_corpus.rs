@@ -10,8 +10,9 @@
 //!   a larger extent than `ext`.
 //! - `determinacy_flat_indeterminate_tree_indeterminate` (WP-185 FR4, SF-d1):
 //!   across every `differ`, `equal` and `indeterminate` fixture, every key
-//!   whose flat (non-`Derived`) unit is indeterminate has an indeterminate
-//!   entity tree, and in a TU the flat walk refuses whole (`K1_TU`, `K9_TU`,
+//!   whose flat unit is indeterminate has an indeterminate entity tree, every
+//!   flat-indeterminate `definition` unit an indeterminate definition tree
+//!   (fix round 5, SF-E1), and in a TU the flat walk refuses whole (`K1_TU`, `K9_TU`,
 //!   `K6_TU`, an `error` unit) every entity and definition tree is
 //!   indeterminate.
 
@@ -22,7 +23,9 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use slip_digest::tree::{EntityTree, Hole, TreeContext, TreeError, TreeNode, locate_in_tree};
+use slip_digest::tree::{
+    EntityTree, FlatUnits, Hole, TreeContext, TreeError, TreeNode, locate_in_tree,
+};
 use slip_digest::{Detail, Input, Options};
 use slip_kiln::snippet::{Extra, Parsed, Snippet, parse_with_tables};
 use slip_model::Digest;
@@ -100,6 +103,10 @@ fn all_corpus_dirs() -> Vec<PathBuf> {
     d
 }
 
+/// SF-E1's fixture (fix round 5): flat-indeterminate `Derived` and
+/// definition units under trees that were determinate before the round.
+const PIN: &str = "indeterminate/_/lambda-in-lambda-requires-clause";
+
 /// Known exceptions to `determinacy_flat_indeterminate_tree_indeterminate`:
 /// `(fixture directory suffix, entity name, reason)`. Each entry is a
 /// flat-indeterminate unit whose tree is allowed to stay determinate, with
@@ -109,9 +116,12 @@ const DETERMINACY_EXCEPTIONS: &[(&str, &str, &str)] = &[];
 /// SF-d1 (WP-185 FR4): the tree builder twins every flat-walk refusal.
 /// Across EVERY `differ`, `equal` and `indeterminate` fixture:
 ///
-/// 1. every key whose flat non-`Derived` unit is indeterminate (flag bit 0)
-///    has an indeterminate entity tree (a named `cause`), unless it is listed
-///    in [`DETERMINACY_EXCEPTIONS`];
+/// 1. every key whose flat unit is indeterminate (flag bit 0; `Derived` units
+///    too since fix round 5, SF-E1) has an indeterminate entity tree (a named
+///    `cause`), unless it is listed in [`DETERMINACY_EXCEPTIONS`]; and every
+///    definition tree has a flat `definition` unit, indeterminate only under
+///    an indeterminate tree (SF-E1, pinned by
+///    `indeterminate/_/lambda-in-lambda-requires-clause`);
 /// 2. in a TU whose flat output holds a `k1-tu`, `k9-tu`, `k6-tu` or `error`
 ///    cause, every entity tree and every definition tree is indeterminate (N-d1,
 ///    WA-d1: the flat walk refuses the TU, so no tree of it may be trusted).
@@ -127,6 +137,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
         let mut trees = 0usize;
         let mut flat_indet = 0usize;
         let mut gated_sides = 0usize;
+        let (mut flat_derived, mut def_indet, mut pinned) = (0usize, 0usize, 0usize);
         for dir in &dirs {
             let shown = dir.display().to_string();
             for side in [common::Side::A, common::Side::B] {
@@ -151,7 +162,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                         reach_net: false,
                         owned_lists: false,
                     };
-                    let output = slip_digest::digest(&input, &options);
+                    let (flat, output) = FlatUnits::walk(&input, &options);
                     let units = common::index(&output);
                     let tu_gate: Option<String> =
                         output.causes.iter().map(|(_, c)| c.to_string()).find(|c| {
@@ -161,19 +172,21 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                                 || c.ends_with("k6-tu")
                         });
                     let mut ctx = TreeContext::new(&input, p.unit().tokens(), &rules);
-                    let mut out = (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some());
+                    let mut out =
+                        (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some(), 0usize, 0usize);
                     for ent in ctx.entities() {
                         let Some(k) = ctx.entity_key(ent) else { continue };
                         let tree = ctx.entity_tree(ent);
                         out.1 += 1;
-                        let us: Vec<&common::UnitInfo> = units
-                            .get(&k)
-                            .into_iter()
-                            .flatten()
-                            .filter(|u| u.class != GroupClass::Derived)
-                            .collect();
+                        // Every unit of the key, `Derived` ones too (a local
+                        // entity's specialisation, SF-E1).
+                        let us: Vec<&common::UnitInfo> =
+                            units.get(&k).into_iter().flatten().collect();
                         let name = us.first().map(|u| u.name.clone()).unwrap_or_default();
                         if us.iter().any(|u| u.flags & 1 != 0) {
+                            if flat.is_derived(k) {
+                                out.5 += 1;
+                            }
                             out.2 += 1;
                             if tree.cause.is_none() {
                                 let c = us
@@ -192,6 +205,29 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                                 }
                             }
                         }
+                        // The definition tree: its flat `definition` unit
+                        // exists, and if that is indeterminate so is the tree
+                        // (SF-E1).
+                        let dt = ctx.definition_tree(ent);
+                        if let Some(dt) = &dt {
+                            match flat.definition(k) {
+                                None => out.0.push(format!(
+                                    "{shown}:{side:?}: `{name}` definition tree without a flat \
+                                     definition unit"
+                                )),
+                                Some(fd) => {
+                                    if let Some(c) = flat.unit_cause(fd.key()) {
+                                        out.6 += 1;
+                                        if dt.cause.is_none() {
+                                            out.0.push(format!(
+                                                "{shown}:{side:?}: `{name}` flat definition `{c}`, \
+                                                 definition tree determinate"
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if let Some(g) = &tu_gate {
                             if tree.cause.is_none() {
                                 out.0.push(format!(
@@ -199,7 +235,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                                      the flat walk refuses ({g})"
                                 ));
                             }
-                            if let Some(dt) = ctx.definition_tree(ent)
+                            if let Some(dt) = &dt
                                 && dt.cause.is_none()
                             {
                                 out.0.push(format!(
@@ -213,7 +249,12 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                 });
                 // A side that does not parse cleanly (modules, unexpected
                 // errors) is not digested by the corpus suites either.
-                if let Ok((m, n, f, e, gated)) = r {
+                if let Ok((m, n, f, e, gated, fd, dd)) = r {
+                    if shown.ends_with(PIN) && fd + dd > 0 {
+                        pinned += 1;
+                    }
+                    flat_derived += fd;
+                    def_indet += dd;
                     misses.extend(m);
                     trees += n;
                     flat_indet += f;
@@ -225,6 +266,16 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
         assert!(trees > 40_000, "expected the full corpus (got {trees} entity trees)");
         assert!(flat_indet > 500, "expected many flat-indeterminate keys (got {flat_indet})");
         assert!(gated_sides > 50, "expected many TU-refused sides (got {gated_sides})");
+        println!(
+            "{trees} entity trees, {flat_indet} flat-indeterminate keys ({flat_derived} Derived), \
+             {def_indet} flat-indeterminate definitions, {gated_sides} TU-refused sides"
+        );
+        assert!(flat_derived > 0, "expected flat-indeterminate Derived entity units");
+        assert!(def_indet > 50, "expected many flat-indeterminate definitions (got {def_indet})");
+        assert_eq!(
+            pinned, 2,
+            "both sides of `{PIN}` hold an indeterminate Derived or definition unit"
+        );
         assert!(
             DETERMINACY_EXCEPTIONS.is_empty() || excepted > 0,
             "no listed exception occurs any more: prune DETERMINACY_EXCEPTIONS"
