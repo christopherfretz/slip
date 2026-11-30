@@ -1,4 +1,4 @@
-//! Reader guards and round-trips for shard section **45** (`pins`) and
+//! Reader guards and round-trips for shard section **46** (`pins`) and
 //! edit-set section **EDTS 3** (`pins`) (`spec/migrate.md` §8, `spec/model.md` §8,
 //! `spec/edits.md` §6; work package WP-193).
 
@@ -279,7 +279,7 @@ fn editset_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
     w.finish()
 }
 
-/// Helper: rebuilds a `SHRD` container with a custom raw section 45 payload.
+/// Helper: rebuilds a `SHRD` container with a custom raw section 46 payload.
 fn shard_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
     let mut base = sample_shard();
     base.pins = None;
@@ -290,20 +290,20 @@ fn shard_with_raw_pins(raw_pins: &[u8]) -> Vec<u8> {
     for id in reader.ids() {
         w.section(id, reader.section(id).expect("sec"));
     }
-    w.section(45, raw_pins);
+    w.section(46, raw_pins);
     w.finish()
 }
 
 #[test]
-fn section_45_round_trip_and_absent_preserves_bytes() {
+fn section_46_round_trip_and_absent_preserves_bytes() {
     let s = sample_shard();
     s.validate().expect("valid sample shard");
     let bytes = s.to_bytes();
-    let decoded = Shard::from_bytes(&bytes).expect("decode section 45");
+    let decoded = Shard::from_bytes(&bytes).expect("decode section 46");
     assert_eq!(decoded, s);
 
     let j = s.to_json();
-    let from_j = Shard::from_json(&j).expect("from_json section 45");
+    let from_j = Shard::from_json(&j).expect("from_json section 46");
     assert_eq!(from_j, s);
 
     let dumped = dump(&bytes).expect("dump");
@@ -311,20 +311,20 @@ fn section_45_round_trip_and_absent_preserves_bytes() {
     let undumped = undump(&parsed_dumped).expect("undump");
     assert_eq!(undumped, bytes);
 
-    // Omitting section 45 produces a shard with no section 45 on wire (valid when
+    // Omitting section 46 produces a shard with no section 46 on wire (valid when
     // section 41 `consulted` is absent, i.e. non-migration shards).
     let mut without = s;
     without.pins = None;
     let bytes_without = without.to_bytes();
     let reader =
         slip_model::container::Reader::open(&bytes_without, Shard::KIND, Shard::VERSION).unwrap();
-    assert!(reader.section(45).is_none());
+    assert!(reader.section(46).is_none());
     assert_eq!(Shard::from_bytes(&bytes_without).unwrap(), without);
 }
 
 #[test]
-#[allow(clippy::too_many_lines, reason = "exhaustive reader-guard table for section 45")]
-fn section_45_reader_guards_every_field() {
+#[allow(clippy::too_many_lines, reason = "exhaustive reader-guard table for section 46")]
+fn section_46_reader_guards_every_field() {
     // 1. Phase must be map.
     let m = shard_broken(
         |s| {
@@ -371,7 +371,7 @@ fn section_45_reader_guards_every_field() {
     );
     assert!(m.contains("failed run"), "{m}");
 
-    // 5. Empty section 44 refused (validate, JSON, binary).
+    // 5. Empty section 46 refused (validate, JSON, binary).
     let m = shard_broken(|s| s.pins = Some(Vec::new()), "sections.pins");
     assert!(m.contains("empty"), "{m}");
     let mut enc = Encoder::new();
@@ -459,7 +459,7 @@ fn section_45_reader_guards_every_field() {
     );
     assert!(m.contains("no refuse claim"), "{m}");
 
-    // 11. Refuse claim in edits missing from section 45.
+    // 11. Refuse claim in edits missing from section 46.
     let m = shard_broken(
         |s| {
             s.pins.as_mut().unwrap().pop();
@@ -499,7 +499,7 @@ fn section_45_reader_guards_every_field() {
     assert!(err.what.contains("not a subject"), "{err}");
 
     // 13. SF6: migration shard (section 41 `consulted` present) with a `refuse` claim
-    //     and NO section 45 (`pins`) is refused — both for range and insertion refuses.
+    //     and NO section 46 (`pins`) is refused — both for range and insertion refuses.
     let m = shard_broken(
         |s| {
             s.consulted = Some(Consulted { basis: d(0x44), keys: vec![d(0x55)] });
@@ -528,7 +528,7 @@ fn section_45_reader_guards_every_field() {
     ok_mig.validate().expect("migration shard without refuses needs no pins section");
     assert_eq!(Shard::from_bytes(&ok_mig.to_bytes()).unwrap(), ok_mig);
 
-    // Binary error offset for a site with no refuse claim points into section 45.
+    // Binary error offset for a site with no refuse claim points into section 46.
     let mut enc = Encoder::new();
     enc.count(1).uv(0).uv(0).uv(50).uv(56).count(0);
     let bad_bytes = shard_with_raw_pins(enc.as_bytes());

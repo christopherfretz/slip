@@ -937,7 +937,7 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line
   order does not affect the basis digest.
 
-## 8. Refusal pin sets (shard section 45 and EDTS section 3)
+## 8. Refusal pin sets (shard section 46 and EDTS section 3)
 
 Every `refuse` claim written by a namespace migration carries a **pin set**:
 the set of unit keys whose staying would cure the refusal, or the empty list
@@ -945,8 +945,9 @@ the set of unit keys whose staying would cure the refusal, or the empty list
 nor EDTS sections 1–2 change payload; pin sets are carried in companion
 critical sections:
 
-- **Shard section 45** (`pins`, `spec/model.md` §8; moved from 44 after WP-180
-  fix round 4 took 44 for `ownership_pending`): phase `map`, status `ok`,
+- **Shard section 46** (`pins`, `spec/model.md` §8; moved from 44 after WP-180
+  fix round 4 took 44 for `ownership_pending` and WP-189 fix round 3 took 45
+  for `relaxed`): phase `map`, status `ok`,
   present only with `edits` (32) when `failure` is absent, required whenever
   section 41 (`consulted`) is present and `edits` carries any `Refuse` claim,
   and omitted when empty.
@@ -988,7 +989,7 @@ In JSON (`sections.pins`):
 
 Checked in order:
 
-**Shard section 45 (`pins`)**
+**Shard section 46 (`pins`)**
 
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
@@ -1001,7 +1002,7 @@ Checked in order:
 | 7 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
 | 8 | every key in `entry.pins` is a subject of `edits.subjects` | offending digest | `sections.pins[i].pins[j]` |
 | 9 | bijection with `edits`: every `entry.site` has a `Refuse` claim in `edits.claims` or `edits.insertions`, and every such `Refuse` claim has a pin entry | `site` tag byte, else payload start | `sections.pins[i].site`, else `sections.pins` |
-| 10 | when section 41 (`consulted`) is present and `edits` (`failure` absent) has any `Refuse` claim in `edits.claims` or `edits.insertions`, section 45 (`pins`) MUST be present | first byte of `edits` payload | `sections.pins` |
+| 10 | when section 41 (`consulted`) is present and `edits` (`failure` absent) has any `Refuse` claim in `edits.claims` or `edits.insertions`, section 46 (`pins`) MUST be present | first byte of `edits` payload | `sections.pins` |
 
 **Edit-set section EDTS 3 (`pins`)**
 
@@ -1016,7 +1017,7 @@ Checked in order:
 
 ### 8.3 Join in reduce
 
-When `slip_reduce::reduce` reads map shards carrying section 45 (`pins`), it
+When `slip_reduce::reduce` reads map shards carrying section 46 (`pins`), it
 attaches each shard's pin set for a `Refuse` claim to that claim's site key
 (in both range and insertion streams). Joining `Refuse` claims over observers
 combines their pin sets per site as a commutative, associative join:
@@ -1117,8 +1118,8 @@ here per `spec/model.md` §8):
   basis parts, `Policy::parse`, `BasisLookup`, and unlisted section ids `35..=39`.
 - `crates/slip_model/tests/pins.rs` — binary/JSON round trips, byte
   preservation when absent, and a reader-guard row for every field of shard
-  section 45 (`pins`) and edit-set section EDTS 3 (`pins`), including subject
-  membership and missing-section-45 enforcement when section 41 is present.
+  section 46 (`pins`) and edit-set section EDTS 3 (`pins`), including subject
+  membership and missing-section-46 enforcement when section 41 is present.
 - `crates/slip_reduce/tests/fold.rs` — fold engine unit tests, fixed-point S7
   chains, pluggable `FoldRule` extensibility, `basis_stale` checks,
   consulted-entry negative-lookup remapping, and the 2,400-shard / 3,000-blob

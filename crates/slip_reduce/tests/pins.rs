@@ -1,4 +1,4 @@
-//! Pin-set join in `slip_reduce` (shard section 45 -> EDTS section 3; WP-193).
+//! Pin-set join in `slip_reduce` (shard section 46 -> EDTS section 3; WP-193).
 
 mod common;
 

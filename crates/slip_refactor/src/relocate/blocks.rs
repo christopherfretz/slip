@@ -17,7 +17,7 @@
 //!   openings (`include_split`), multi-component `--to` on inline/attributed
 //!   openings (`nested_opening`, `pin none`), and read-only macro body /
 //!   crossing tokens emit `refuse(...)` carrying their pin set in shard
-//!   section 45 (`pins`).
+//!   section 46 (`pins`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,7 +53,7 @@ use super::{
 pub struct MigratePlan {
     /// Section 32 (`edits`) + optional section 38 (`insertions`).
     pub edits: Edits,
-    /// Section 45 (`pins`), `Some` iff `edits` carries at least one `refuse` claim.
+    /// Section 46 (`pins`), `Some` iff `edits` carries at least one `refuse` claim.
     pub pins: Option<Vec<PinEntry>>,
     /// Section 41 (`consulted`): every basis entry queried (positive and negative).
     pub consulted: Consulted,
@@ -706,7 +706,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
 }
 
 /// Runs every migration claim writer on this branch over one parsed `Unit` under
-/// `basis_root`, returning its `edits`, optional section-45 `pins`, section-41
+/// `basis_root`, returning its `edits`, optional section-46 `pins`, section-41
 /// `consulted`, and `m4.*` counters.
 ///
 /// Later wave-2/3 packages (WP-194 wraps, WP-195 requalify, …) plug their claim

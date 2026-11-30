@@ -305,7 +305,7 @@ pub enum PinSite {
 /// Pin set attached to one refused site (`docs/design/09-namespace-migration.md`
 /// §11.3, `spec/migrate.md` §8; WP-193).
 ///
-/// Carried in shard section **45** (`pins`) and edit-set section **EDTS 3** (`pins`).
+/// Carried in shard section **46** (`pins`) and edit-set section **EDTS 3** (`pins`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PinEntry {
     /// The refused site's key.

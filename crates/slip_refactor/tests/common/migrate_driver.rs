@@ -8,7 +8,7 @@
 //! 2. Fold raw facts to the content-addressed basis with the case's policy.
 //! 3. Parse each observer again (round 1), write facts and map claims under
 //!    the basis with every claim writer on the branch (`plan_unit`), verifying
-//!    shard section 41 (`consulted`) and section 45 (`pins`) round-trip.
+//!    shard section 41 (`consulted`) and section 46 (`pins`) round-trip.
 //! 4. Run `verify_basis` on the round-1 shards, then `slip_reduce::reduce`
 //!    (verifying EDTS section 3 round-trip) and `slip_apply::build`.
 //! 5. Compare the applied post-image byte-for-byte against `pre/` overlaid by
@@ -668,7 +668,7 @@ fn run_pipeline(
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         let bytes = shard.to_bytes();
-        // Verify section 41 and section 45 invariants strictly on round-trip.
+        // Verify section 41 and section 46 invariants strictly on round-trip.
         let decoded =
             Shard::from_bytes(&bytes).map_err(|e| format!("round 1 shard invalid: {e}"))?;
         assert_eq!(decoded, shard);

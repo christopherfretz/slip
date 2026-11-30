@@ -503,7 +503,7 @@ fn move_readonly_macro_block_name_pins_movers() {
     // Block holds BOTH a stayer (`s()`, pinned by policy) AND two movers (`m1()`, `m2()`).
     // Refusal MUST:
     // - have reason `macro_body`, anchored at `a.cpp:2:1` (outermost macro invocation),
-    // - carry shard section 45 AND EDTS section 3 pin sets (kills mutation #4),
+    // - carry shard section 46 AND EDTS section 3 pin sets (kills mutation #4),
     // - name ONLY the movers `legacy::m1(), legacy::m2()` and NEVER `legacy::s()` (kills mutation #5)!
     let res = run_inline_case(
         "readonly-macro-pins-movers",

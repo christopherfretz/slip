@@ -168,8 +168,8 @@ pub(crate) struct ClaimVal {
     pub sample: Sample,
     /// The observers that made this claim and no other at the site.
     pub single: Sample,
-    /// Pin set from shard section 45 (`pins`), present only on `Refuse` claims
-    /// of shards that carry section 45; joined across refusing observers with
+    /// Pin set from shard section 46 (`pins`), present only on `Refuse` claims
+    /// of shards that carry section 46; joined across refusing observers with
     /// empty (`pin none`, incurable) absorbing (`spec/migrate.md` §8.3; WP-193).
     pub pins: Option<Vec<Digest>>,
 }

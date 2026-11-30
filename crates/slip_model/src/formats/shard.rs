@@ -294,7 +294,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::OwnershipPending(l), what));
     }
-    // `pins`, id 45 (WP-193): last.
+    // `pins`, id 46 (WP-193): last.
     match &s.pins {
         Some(p) => {
             if let Some((l, what)) = pins::shard_violation(p, phase, status, s.edits.as_ref()) {

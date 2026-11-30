@@ -146,7 +146,7 @@ pub struct Shard {
     /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
     /// only for phase `Verify` and status `Ok`.
     pub ownership_pending: Option<crate::ownership::Pending>,
-    /// Section 45: pin sets for each `refuse` claim of `edits`, sorted strictly
+    /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
     /// and non-empty.

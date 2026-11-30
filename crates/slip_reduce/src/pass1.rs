@@ -248,7 +248,7 @@ fn put(records: &mut BTreeMap<Key, Val>, key: Key, val: Val) -> Result<(), Strin
     }
 }
 
-/// Looks up a pin set in a shard's sorted section 45 (`pins`).
+/// Looks up a pin set in a shard's sorted section 46 (`pins`).
 fn lookup_pins(pins: Option<&[PinEntry]>, site: PinSite) -> Option<Vec<Digest>> {
     let entries = pins?;
     entries.binary_search_by_key(&site, |e| e.site).ok().map(|i| entries[i].pins.clone())
