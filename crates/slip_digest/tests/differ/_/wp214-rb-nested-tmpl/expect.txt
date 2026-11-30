@@ -1,0 +1,2 @@
+# clang 19: Bb<T> against Bb<U> across template levels: 1 0 against 0 1.
+changed O::I::I<U>()
