@@ -370,6 +370,10 @@ pub struct GateFilesReport {
     pub base_sha: String,
     /// The judged commit, resolved.
     pub head_sha: String,
+    /// Whether `head` contains `base` (`git merge-base --is-ancestor`): if
+    /// not, the verdict is about `head` alone, not about `head` merged with
+    /// `base` (re-check b, N-B2). Printed, never part of the verdict.
+    pub head_contains_base: bool,
     /// The paths of [`GATE_FILES`] that differ between the two commits
     /// (content, mode, type, added or deleted; renames are a deletion and an
     /// addition).
@@ -391,11 +395,22 @@ pub fn changed_gate_files(root: &Path, base: &str, head: &str) -> Result<GateFil
         root,
         &["diff", "--name-only", "--no-renames", "-z", &base_sha, &head_sha, "--"],
     )?;
-    let changed: BTreeSet<String> = diff_out
+    let mut changed: BTreeSet<String> = diff_out
         .split('\0')
         .filter(|raw| !raw.is_empty() && is_gate_file(raw))
         .map(str::to_owned)
         .collect();
+    // `Cargo.lock` is not a gate file (every dependency bump changes it),
+    // but the entries of `xtask`'s own closure are what a local gate's
+    // judge is built from (fix round 2's variants).
+    if diff_out.split('\0').any(|p| p == "Cargo.lock") {
+        let lock = |sha: &str| git_stdout(root, &["show", &format!("{sha}:Cargo.lock")]);
+        let before = judge_closure(&lock(&base_sha).unwrap_or_default());
+        let after = judge_closure(&lock(&head_sha).unwrap_or_default());
+        if before != after {
+            changed.insert(JUDGE_LOCK.to_owned());
+        }
+    }
     if changed.is_empty() {
         let dirty = dirty_gate_files(root, &head_sha)?;
         if !dirty.is_empty() {
@@ -406,7 +421,84 @@ pub fn changed_gate_files(root: &Path, base: &str, head: &str) -> Result<GateFil
             ));
         }
     }
-    Ok(GateFilesReport { base_sha, head_sha, changed: changed.into_iter().collect() })
+    let head_contains_base = is_ancestor(root, &base_sha, &head_sha)?;
+    Ok(GateFilesReport {
+        base_sha,
+        head_sha,
+        head_contains_base,
+        changed: changed.into_iter().collect(),
+    })
+}
+
+/// How `--gate-files-unchanged` names a change to `xtask`'s closure in
+/// `Cargo.lock`.
+pub const JUDGE_LOCK: &str = "Cargo.lock (xtask's dependencies)";
+
+/// The `[[package]]` entries of `Cargo.lock` text `lock` in the closure of
+/// the package `xtask` under `dependencies`, by `<name> <version>`, each
+/// with its entry's text. A dependency is `"<name>"`, `"<name> <version>"`
+/// or `"<name> <version> (<source>)"`; one that names no entry is kept as
+/// itself.
+pub fn judge_closure(lock: &str) -> BTreeMap<String, String> {
+    let field = |block: &str, key: &str| -> String {
+        let start = format!("{key} = \"");
+        block
+            .lines()
+            .find_map(|l| l.trim().strip_prefix(&start).and_then(|r| r.strip_suffix('"')))
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let blocks: Vec<&str> = lock.split("[[package]]").skip(1).map(str::trim).collect();
+    let find = |name: &str, version: Option<&str>| {
+        blocks
+            .iter()
+            .copied()
+            .find(|b| field(b, "name") == name && version.is_none_or(|v| field(b, "version") == v))
+    };
+    let mut out = BTreeMap::new();
+    let mut todo = vec![("xtask".to_owned(), None::<String>)];
+    while let Some((name, version)) = todo.pop() {
+        let Some(block) = find(&name, version.as_deref()) else {
+            out.insert(format!("{name} {}", version.unwrap_or_default()), String::new());
+            continue;
+        };
+        let key = format!("{name} {}", field(block, "version"));
+        if out.insert(key, block.to_owned()).is_some() {
+            continue;
+        }
+        let deps = block.split_once("dependencies = [").map_or("", |(_, r)| r);
+        let deps = deps.split_once(']').map_or(deps, |(d, _)| d);
+        for dep in deps.split(',') {
+            let dep = dep.trim().trim_matches('"');
+            let mut words = dep.split_whitespace();
+            if let Some(n) = words.next() {
+                todo.push((n.to_owned(), words.next().map(str::to_owned)));
+            }
+        }
+    }
+    out
+}
+
+/// `git merge-base --is-ancestor <ancestor> <of>`: exit 0 is yes, 1 is no,
+/// anything else an error.
+fn is_ancestor(root: &Path, ancestor: &str, of: &str) -> Result<bool, String> {
+    let args = ["merge-base", "--is-ancestor", ancestor, of];
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run `git {}`: {e}", args.join(" ")))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(format!(
+            "`git {}` failed ({}): {}",
+            args.join(" "),
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
 }
 
 fn resolve_commit(root: &Path, rev: &str, what: &str) -> Result<String, String> {
@@ -505,6 +597,15 @@ fn run_gate_files_unchanged(root: &Path, base: &str, head: &str, out: &mut dyn W
         Ok(report) => {
             let _ = writeln!(out, "gate-files-unchanged: base {base} = {}", report.base_sha);
             let _ = writeln!(out, "gate-files-unchanged: head {head} = {}", report.head_sha);
+            let _ = if report.head_contains_base {
+                writeln!(out, "gate-files-unchanged: head contains base: yes")
+            } else {
+                writeln!(
+                    out,
+                    "gate-files-unchanged: head contains base: no (the verdict is about head \
+                     alone, not head merged with base)"
+                )
+            };
             for path in &report.changed {
                 let _ = writeln!(out, "gate-files-unchanged: changed: {path}");
             }

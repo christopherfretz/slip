@@ -14,6 +14,11 @@
 //!   in the root and in each directory above it, `config` and
 //!   `config.toml` in `CARGO_HOME`, `settings.toml` in `RUSTUP_HOME`
 //!   (their content, or that they are absent);
+//! - in a git checkout, git's own settings that decide what `git status`
+//!   reports: the values of [`GIT_STATUS_KEYS`] in every scope (a filter
+//!   driver, `core.fsmonitor`, …; other keys, such as a branch's upstream,
+//!   may change), and the attributes files `info/attributes` and
+//!   `$XDG_CONFIG_HOME/git/attributes` (content, or absence);
 //! - the gate files ([`super::GATE_FILES`]): in a git checkout, `git status
 //!   --porcelain --ignored --untracked-files=all` over them (the `**/`
 //!   names where the tools read them, [`git_specs`]), with the content of
@@ -45,6 +50,10 @@ pub struct Pins {
     /// `xtask/ci-shards.toml`, read when the run is sharded (else empty).
     pub shards: ShardConfig,
     configs: Contents,
+    /// Git's attributes files ([`git_attributes`]), in a git checkout.
+    git_files: Contents,
+    /// `git config --get-regexp` of [`GIT_STATUS_KEYS`], in a git checkout.
+    git_keys: String,
     gate: GateSnapshot,
     /// The pathspecs the gate files are read through in a git checkout.
     specs: Option<Vec<String>>,
@@ -104,6 +113,11 @@ impl Pins {
             ShardConfig::default()
         };
         let specs = git_specs(root)?;
+        let (git_files, git_keys) = if specs.is_some() {
+            (read_configs(&git_attributes(root)?)?, git_status_keys(root)?)
+        } else {
+            (Vec::new(), String::new())
+        };
         let gate = gate_snapshot(root, own_output.as_deref(), specs.as_deref())?;
         if env.slip_ci
             && let GateSnapshot::Git(lines) = &gate
@@ -116,6 +130,8 @@ impl Pins {
             runner,
             shards,
             configs,
+            git_files,
+            git_keys,
             gate,
             specs,
             own_output,
@@ -146,9 +162,11 @@ impl Pins {
         let paths: Vec<PathBuf> = self.configs.iter().map(|(p, _)| p.clone()).collect();
         let mut candidates = config_candidates(root, env);
         candidates.retain(|c| !paths.contains(c));
-        match read_configs(&paths) {
+        let pinned = self.configs.iter().chain(&self.git_files);
+        let all: Vec<PathBuf> = pinned.clone().map(|(p, _)| p.clone()).collect();
+        match read_configs(&all) {
             Ok(now) => {
-                for ((path, before), (_, after)) in self.configs.iter().zip(&now) {
+                for ((path, before), (_, after)) in pinned.zip(&now) {
                     if before != after {
                         problems.push(format!(
                             "{} {}",
@@ -165,6 +183,13 @@ impl Pins {
         for path in candidates {
             if path.exists() {
                 problems.push(format!("{} appeared", path.display()));
+            }
+        }
+        if self.specs.is_some() {
+            match git_status_keys(root) {
+                Ok(now) if now == self.git_keys => {}
+                Ok(_) => problems.push("git's settings for `git status` changed".to_owned()),
+                Err(e) => problems.push(e),
             }
         }
         match gate_snapshot(root, self.own_output.as_deref(), self.specs.as_deref()) {
@@ -212,6 +237,59 @@ fn config_candidates(root: &Path, env: &StepEnv) -> Vec<PathBuf> {
     }
     out.dedup();
     out
+}
+
+/// The git settings (canonical names, as `git config --get-regexp` reads
+/// them) that change what `git status` reports for a file: filter drivers,
+/// the file-system monitor, attributes and excludes files, line endings,
+/// case and Unicode folding, includes (which can bring any of these in).
+pub const GIT_STATUS_KEYS: &str = "^(filter\\.|include\\.|includeif\\.|status\\.|extensions\\.|core\\.(fsmonitor|fsmonitorhookversion|attributesfile|excludesfile|autocrlf|eol|safecrlf|ignorecase|precomposeunicode|untrackedcache|checkstat|trustctime|filemode|symlinks|worktree|bare|sparsecheckout|sparsecheckoutcone))";
+
+/// `git config --show-origin --get-regexp` of [`GIT_STATUS_KEYS`] at
+/// `root`, every scope (empty when none is set).
+fn git_status_keys(root: &Path) -> Result<String, String> {
+    let args =
+        ["-c", "safe.directory=*", "config", "--show-origin", "--get-regexp", GIT_STATUS_KEYS];
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run `git config`: {e}"))?;
+    match out.status.code() {
+        Some(0 | 1) => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        _ => Err(format!(
+            "`git config --get-regexp` failed ({}): {}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+/// The attributes files git reads besides the tree's `.gitattributes`:
+/// the repository's `info/attributes` and `$XDG_CONFIG_HOME/git/attributes`
+/// (`core.attributesFile` is among [`GIT_STATUS_KEYS`]), present or not.
+fn git_attributes(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let listed = git_stdout(
+        root,
+        &[
+            "-c",
+            "safe.directory=*",
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "info/attributes",
+        ],
+    )?;
+    let mut out: Vec<PathBuf> = listed.lines().map(PathBuf::from).collect();
+    let xdg = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|x| !x.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    if let Some(x) = xdg {
+        out.push(x.join("git/attributes"));
+    }
+    Ok(out)
 }
 
 /// Each settings file with its content (`None`: absent).

@@ -1717,6 +1717,7 @@ fn wp213_gate_files_unchanged_judges_the_commit() {
         format!(
             "gate-files-unchanged: base base = {base}\n\
              gate-files-unchanged: head HEAD = {head}\n\
+             gate-files-unchanged: head contains base: yes\n\
              gate-files-unchanged: ok (head {head} against base base)\n"
         )
     );
@@ -1884,6 +1885,70 @@ fn wp213_fr1_gate_files_head_names_the_commit() {
     assert!(!ok, "{out}");
     assert!(out.contains("differs from head"), "{out}");
     assert!(out.contains("xtask/src/ci.rs"), "{out}");
+}
+
+// WP-213 fix round 2, variant `Cargo.lock` under (c): `Cargo.lock` is no
+// gate file, but a change to an entry in `xtask`'s closure (what a local
+// gate's judge is built from) fails `--gate-files-unchanged`; a change to
+// any other entry passes.
+#[test]
+fn wp213_fr2_gate_files_cargo_lock_of_the_judge() {
+    let lock = |libc: &str, other: &str| {
+        format!(
+            "version = 4\n\n[[package]]\nname = \"libc\"\nversion = \"{libc}\"\n\
+             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n\n\
+             [[package]]\nname = \"other\"\nversion = \"{other}\"\n\n\
+             [[package]]\nname = \"slip_exec\"\nversion = \"0.1.0\"\n\
+             dependencies = [\n \"libc\",\n \"slip_model\",\n]\n\n\
+             [[package]]\nname = \"slip_model\"\nversion = \"0.1.0\"\n\n\
+             [[package]]\nname = \"xtask\"\nversion = \"0.1.0\"\n\
+             dependencies = [\n \"slip_exec\",\n]\n"
+        )
+    };
+    let closure = ci::judge_closure(&lock("0.2.1", "1.0.0"));
+    assert_eq!(
+        closure.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["libc 0.2.1", "slip_exec 0.1.0", "slip_model 0.1.0", "xtask 0.1.0"]
+    );
+    let f = gate_files_repo("gate-files-lock");
+    f.write("Cargo.lock", &lock("0.2.1", "1.0.0"));
+    commit_all(&f, "lock");
+    git_ok(f.root(), &["tag", "-f", "base"]);
+    f.write("Cargo.lock", &lock("0.2.1", "2.0.0"));
+    commit_all(&f, "bump a crate outside the judge's closure");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(ok, "{out}");
+    f.write("Cargo.lock", &lock("0.2.9", "2.0.0"));
+    commit_all(&f, "bump libc, in the judge's closure");
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(!ok, "{out}");
+    assert!(out.contains(&format!("changed: {}\n", ci::JUDGE_LOCK)), "{out}");
+}
+
+// WP-213 fix round 2 (N-B2): the verdict is about the head; whether the head
+// contains the base is printed (`git merge-base --is-ancestor`), and does not
+// change the verdict.
+#[test]
+fn wp213_fr2_gate_files_says_whether_head_contains_base() {
+    let f = gate_files_repo("gate-files-ancestor");
+    git_ok(f.root(), &["checkout", "-q", "-b", "pr"]);
+    f.write("docs/notes.md", "pr notes\n");
+    commit_all(&f, "pr: docs only");
+    git_ok(f.root(), &["checkout", "-q", "base"]);
+    git_ok(f.root(), &["checkout", "-q", "-b", "trunk"]);
+    f.write("docs/other.md", "main moves\n");
+    commit_all(&f, "main moves on");
+    git_ok(f.root(), &["checkout", "-q", "pr"]);
+    let yes = "gate-files-unchanged: head contains base: yes\n";
+    let no = "gate-files-unchanged: head contains base: no (the verdict is about head alone, \
+              not head merged with base)\n";
+    let (ok, out) = gate_check(&f, "base", None);
+    assert!(ok && out.contains(yes) && !out.contains(no), "{out}");
+    let (ok, out) = gate_check(&f, "trunk", None);
+    assert!(ok && out.contains(no) && !out.contains(yes), "{out}");
+    git_ok(f.root(), &["merge", "-q", "--no-edit", "trunk"]);
+    let (ok, out) = gate_check(&f, "trunk", None);
+    assert!(ok && out.contains(yes), "{out}");
 }
 
 // WP-213 fix round 2 (WB2), re-check b's probes: rustup reads a legacy
@@ -2350,6 +2415,71 @@ fn wp213_fr2_gate_file_written_during_the_build() {
     );
 }
 
+// Variant (fix round 2, `.gitattributes` filters): what `git status` reports
+// depends on git's own settings (a filter driver, `core.fsmonitor`), which
+// a checkout does not ship but code under test can write. They are pinned:
+// a build script that writes `.git/info/attributes`, or a filter driver
+// into `.git/config`, fails the step; one that adds a key `git status` does
+// not read (a branch's upstream) passes.
+#[test]
+fn wp213_fr2_git_settings_are_pinned() {
+    let f = Fixture::empty("fr2-git-settings");
+    let build = writing_build_script("{dir}/.git/info/attributes", "clippy.toml -text\\n");
+    tiny_crate(&f, PASSING_LIB, Some(&build));
+    f.write(".gitignore", "/target/\n/bin/\n");
+    git_ok(f.root(), &["init", "-q"]);
+    commit_all(&f, "base");
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a build script's git attributes passed the gate:\n{out}");
+    assert!(out.contains(".git/info/attributes appeared during cargo test --no-run"), "{out}");
+
+    let base = "[core]\\n\\trepositoryformatversion = 0\\n\\tbare = false\\n";
+    for (tag, added, passes) in [
+        ("branch", "[branch \\\"x\\\"]\\n\\tremote = o\\n", true),
+        ("filter", "[filter \\\"x\\\"]\\n\\tclean = cat\\n", false),
+    ] {
+        let f = Fixture::empty(&format!("fr2-git-config-{tag}"));
+        let build = writing_build_script("{dir}/.git/config", &format!("{base}{added}"));
+        tiny_crate(&f, PASSING_LIB, Some(&build));
+        f.write(".gitignore", "/target/\n/bin/\n");
+        git_ok(f.root(), &["init", "-q"]);
+        commit_all(&f, "base");
+        f.write(".git/config", &base.replace("\\n", "\n").replace("\\t", "\t"));
+        let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+        assert_eq!(ok, passes, "{tag}:\n{out}");
+        if !passes {
+            assert!(out.contains("git's settings for `git status` changed"), "{tag}:\n{out}");
+        }
+    }
+}
+
+// Variant (fix round 2): a proc-macro writes a gate file while the crate's
+// tests are compiled. The macro runs in rustc, not in a build script, and
+// the check after `cargo test --no-run` catches it the same way.
+#[test]
+fn wp213_fr2_proc_macro_writes_a_gate_file() {
+    let f = Fixture::empty("fr2-proc-macro");
+    f.write(
+        "Cargo.toml",
+        "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n\
+         [lib]\nproc-macro = true\n\n[workspace]\n",
+    );
+    f.write(
+        "src/lib.rs",
+        "use proc_macro::TokenStream;\n\
+         #[proc_macro]\n\
+         pub fn w(_: TokenStream) -> TokenStream {\n\
+         \x20   let p = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/rustfmt.toml\");\n\
+         \x20   std::fs::write(p, \"max_width = 100\\n\").unwrap();\n\
+         \x20   TokenStream::new()\n\
+         }\n",
+    );
+    f.write("tests/t.rs", "tiny::w!();\n#[test]\nfn passes() {}\n");
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a proc-macro's rustfmt.toml passed the gate:\n{out}");
+    assert!(out.contains("gate file `rustfmt.toml` appeared during cargo test --no-run"), "{out}");
+}
+
 // A cargo config outside the repository: one a build script writes into
 // CARGO_HOME fails the step; one there from the start is pinned locally and
 // refused under SLIP_CI=1, before any cargo call.
@@ -2391,6 +2521,59 @@ fn wp213_fr2_cargo_config_outside_the_repository() {
         "{out}"
     );
     assert!(!out.contains("==> test\ntest: ok"), "{out}");
+}
+
+// Variant (fix round 2): a cargo config in a parent directory of the
+// checkout, under the legacy name `.cargo/config`, is read by cargo: one
+// there from the start is pinned locally and refused under SLIP_CI=1; one a
+// build script writes there fails the step.
+#[test]
+fn wp213_fr2_parent_directory_config() {
+    let run = |p: &Fixture, edit: &dyn Fn(&mut ci::StepEnv)| {
+        let cargo = real_cargo(p);
+        let opts = Options { steps: vec!["test"], keep_going: true, ..Options::default() };
+        let mut env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+        edit(&mut env);
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, &p.path("repo"), cargo.as_os_str(), &env, &mut buf);
+        (ok, String::from_utf8(buf).unwrap())
+    };
+    let crate_at = |p: &Fixture, build: Option<&str>| {
+        p.write(
+            "repo/Cargo.toml",
+            "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        p.write("repo/src/lib.rs", PASSING_LIB);
+        if let Some(b) = build {
+            p.write("repo/build.rs", b);
+        }
+    };
+    let p = Fixture::empty("fr2-parent");
+    crate_at(&p, None);
+    p.write(".cargo/config", "[alias]\nx = \"version\"\n");
+    let (ok, out) = run(&p, &|_| {});
+    assert!(ok, "{out}");
+    let (ok, out) = run(&p, &|e| e.slip_ci = true);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "SLIP_CI=1 and cargo would read a config outside the repository's `.cargo/`: {}",
+            p.path(".cargo/config").display()
+        )),
+        "{out}"
+    );
+
+    let q = Fixture::empty("fr2-parent-written");
+    crate_at(
+        &q,
+        Some(&writing_build_script(
+            "{dir}/../.cargo/config.toml",
+            "[alias]\\nx = \\\"version\\\"\\n",
+        )),
+    );
+    let (ok, out) = run(&q, &|_| {});
+    assert!(!ok, "a build script's parent config passed the gate:\n{out}");
+    assert!(out.contains("config.toml appeared during cargo test --no-run"), "{out}");
 }
 
 // Every libtest binary, not only a slice of a split one, must report its

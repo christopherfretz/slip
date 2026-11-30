@@ -153,7 +153,9 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   holds tokens.
 - `--gate-files-unchanged <base> [--head <rev>]` (standalone; cannot combine
   with other flags; `--head` defaults to `HEAD`) judges the commit `<rev>`:
-  it prints `<base>`'s and `<rev>`'s commit ids, and exits 0 only when
+  it prints `<base>`'s and `<rev>`'s commit ids and whether `<rev>`
+  contains `<base>` (`git merge-base --is-ancestor`; `head contains base:
+  yes`, or `no (…)`, never part of the verdict), and exits 0 only when
   `git diff --no-renames <base> <rev>` names no gate file. It is an error
   (exit 1) when the index or working tree differs from `<rev>` under the
   gate files (staged, unstaged, untracked or ignored), since the tree on
@@ -163,7 +165,10 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   `.clippy.toml` (`docs/ci.md`), matched with ASCII case folded (a
   case-insensitive checkout reads `.CARGO/config` as `.cargo/config`).
   `xtask`'s own dependencies are not gate files: on Actions the judge is
-  built from the base commit.
+  built from the base commit. `Cargo.lock` is not one either, but a
+  change to an entry of `xtask`'s closure in it (followed through
+  `dependencies` from `xtask`) is reported as `changed: Cargo.lock
+  (xtask's dependencies)`: a local gate's judge is built from them.
 - The `transform` and `clang-lint` steps run `transform` with the gate's
   own executable, pointed at the root (`CARGO_MANIFEST_DIR=<root>/xtask`),
   never `cargo xtask`, which would build the `xtask` of the tree under
@@ -172,6 +177,11 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   test runner (resolved once, passed explicitly to every test binary),
   `xtask/ci-shards.toml` when sharded, every cargo and rustup settings
   file cargo would read for a call in the root (by content or absence),
+  in a git checkout git's own settings that decide what `git status`
+  reports (the values, in every scope, of the keys `GIT_STATUS_KEYS` in
+  `xtask/src/ci/pins.rs` names: filter drivers, `core.fsmonitor`, includes,
+  …; and the attributes files `info/attributes` and
+  `$XDG_CONFIG_HOME/git/attributes`, by content or absence),
   and the gate files (`git status --porcelain --ignored` over them). After
   every cargo call and every batch of test binaries it checks them; a
   difference fails the step and every later step (`error: <what> during
