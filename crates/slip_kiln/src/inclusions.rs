@@ -67,6 +67,10 @@ pub struct SkippedCond {
     /// made under an owned macro's influence and an owned `#undef` are
     /// decided by the walk over [`Inclusions::stream`] (WP-180 fix round 3).
     pub read_def_files: Vec<FileId>,
+    /// Whether this skipped conditional group (or any nested skipped
+    /// conditional group inside it) contains a skipped inclusion directive
+    /// (`#include`, `#include_next`, `#import`, `#embed`; Kiln WP-3728).
+    pub has_skipped_inc: bool,
 }
 
 /// A skipped conditional group whose [`IncContext`] was
@@ -86,6 +90,9 @@ pub struct ImportedSkippedCond {
     /// Distinct defining `FileId`s of macro definitions read by this
     /// directive's own condition (as [`SkippedCond::read_def_files`]).
     pub read_def_files: Vec<FileId>,
+    /// Whether this skipped conditional group (or a nested one inside it)
+    /// contains a skipped inclusion directive (Kiln WP-3728).
+    pub has_skipped_inc: bool,
 }
 
 /// Where a directive of [`PpStream`] lies.
@@ -277,13 +284,20 @@ impl Inclusions {
         let names = read_names(record);
         let def_origin = collect_def_origins(record, sm, main_file, &rows, &names);
 
-        let (main_skipped_conds, imported_skipped_conds) =
+        let (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc) =
             skipped_conds(record, sm, &mut rows, &def_origin);
 
         let stream = build_stream(record, sm, main_file, &rows, &names, &def_origin);
         let gaps = record.gaps();
+        // WP-180's `macro_walk` needs macro definitions, `#undef`s, push/pop
+        // events, and condition reads, which `PpRecordScope::Structure` omits
+        // (Kiln #976 / WP-3729): fail closed (`incomplete`) if a record was
+        // recorded in narrower scope, or if any skipped inclusion lacked an
+        // enclosing `CondIx`.
         let incomplete = gaps.contains(RecordFlags::TRUNCATED)
-            || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED);
+            || gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED)
+            || !record.scope().is_full()
+            || unplaced_skipped_inc;
         Inclusions {
             main_file,
             main_skipped_conds,
@@ -444,11 +458,31 @@ fn skipped_conds(
     sm: &SourceManager,
     rows: &mut [InclusionRow],
     def_origin: &[Option<DefOrigin>],
-) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>) {
+) -> (Vec<SkippedCond>, Vec<ImportedSkippedCond>, bool) {
     // `reads_earlier_self` of every branch so far, by opener: an
     // earlier branch's read counts for every later branch.
     let n_conds = record.conds().len();
     let mut earlier_self: Vec<bool> = vec![false; n_conds];
+    // Kiln WP-3728: propagate skipped-inclusion presence up the conditional
+    // nesting chain in O(N) total (each node marked at most once).
+    let mut cond_has_skipped_inc: Vec<bool> = vec![false; n_conds];
+    let mut unplaced_skipped_inc = false;
+    for si in record.skipped_inclusions() {
+        let Some(mut cur) = si.cond() else {
+            unplaced_skipped_inc = true;
+            continue;
+        };
+        while let Some(slot) = cond_has_skipped_inc.get_mut(cur.index()) {
+            if *slot {
+                break;
+            }
+            *slot = true;
+            let Some(parent) = record.enclosing(cur) else {
+                break;
+            };
+            cur = parent;
+        }
+    }
     let mut main_skipped_conds: Vec<SkippedCond> = Vec::new();
     let mut imported_skipped_conds: Vec<ImportedSkippedCond> = Vec::new();
     for (c_idx, cond) in record.conds().iter().enumerate() {
@@ -487,12 +521,14 @@ fn skipped_conds(
             continue;
         }
         let cond_ix = c_idx as u32;
+        let has_skipped_inc = cond_has_skipped_inc[c_idx];
         match ctx {
             IncContext::Main => main_skipped_conds.push(SkippedCond {
                 hash: cond.hash,
                 cond: cond_ix,
                 reads_earlier_self: false,
                 read_def_files,
+                has_skipped_inc,
             }),
             IncContext::Inclusion(ix) => {
                 if let Some(r) = rows.get_mut(ix.index()) {
@@ -504,6 +540,7 @@ fn skipped_conds(
                         cond: cond_ix,
                         reads_earlier_self,
                         read_def_files,
+                        has_skipped_inc,
                     });
                 }
             }
@@ -520,12 +557,13 @@ fn skipped_conds(
                     file,
                     import_at,
                     read_def_files,
+                    has_skipped_inc,
                 });
             }
             IncContext::Builtin | IncContext::Unknown => {}
         }
     }
-    (main_skipped_conds, imported_skipped_conds)
+    (main_skipped_conds, imported_skipped_conds, unplaced_skipped_inc)
 }
 
 /// No compact definition: a definition of a name no condition reads.

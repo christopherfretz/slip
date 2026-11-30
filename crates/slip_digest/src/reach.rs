@@ -2684,9 +2684,10 @@ mod tests {
         );
     }
 
-    // Mutation 3 & Item 4/5 guard: a real unreached hole (redeclared partial
-    // specialization whose definition's `requires` clause Kiln drops — For Kiln #2)
-    // lands in `Class::Unaccounted`, fails `check_accounted()` naming exact `file:line:col`,
+    // Mutation 3 & Item 4/5 guard: Kiln WP-3740 (#972) + Rule 13 now account
+    // for redeclared partial specializations' `requires` clauses. With Rule 13
+    // disabled (`NO_REDECL_SPELLINGS`), the unreached node lands in
+    // `Class::Unaccounted`, fails `check_accounted()` naming exact `file:line:col`,
     // and with `reach_net: true` makes the unit indeterminate with `spelling/unreached`.
     #[test]
     fn unaccounted_hole_fails_closed_and_net_catches_it() {
@@ -2698,18 +2699,25 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
         parse_and_tables(src, |input| {
             let rules = RuleTable::empty();
+            // At pin fba458ceb (Kiln WP-3740), redeclared partial specs are accounted:
+            let rep_ok = audit(input, &opts(&rules, false));
+            rep_ok.check_accounted().expect("WP-3740 + Rule 13 account for partial-spec requires");
+
+            // With Rule 13 disabled, the forward-declared partial-spec requires is unreached:
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
             let rep = audit(input, &opts(&rules, false));
-            let err = rep
-                .check_accounted()
-                .expect_err("Kiln-dropped partial-spec requires must fail closed");
+            let off = crate::digest(input, &opts(&rules, false));
+            let on = crate::digest(input, &opts(&rules, true));
+            crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
+            let err = rep.check_accounted().expect_err("disabled Rule 13 must fail closed");
             assert!(
-                err.contains("main.cpp:5:"),
+                err.contains("main.cpp:4:"),
                 "failure must name exact file:line:col of unreached node, got: {err}"
             );
             assert!(err.contains("UnresolvedLookupExpr"), "got: {err}");
 
             // With net OFF: P<T*> is determinate.
-            let off = crate::digest(input, &opts(&rules, false));
             assert!(
                 !off.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
                 "net OFF must not emit spelling/unreached: {:?}",
@@ -2717,7 +2725,6 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             );
 
             // With net ON: P<T*> becomes indeterminate with spelling/unreached.
-            let on = crate::digest(input, &opts(&rules, true));
             assert!(
                 on.causes.iter().any(|(_, c)| *c == SPELLING_UNREACHED),
                 "net ON must mark unit spelling/unreached: {:?}",
@@ -2843,13 +2850,18 @@ template<class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
 ";
         let rules = RuleTable::empty();
 
-        // 1. Without `decl_extents` (the exact case where the old fallback span
-        //    swallowed P<T*>'s definition into `int k;` and hid it):
+        // 1. Without `decl_extents` (with Rule 13 disabled so P<T*>'s
+        //    redeclaration requires is unreached — the exact case where the
+        //    old fallback span swallowed it into `int k;` and hid it):
         for (label, src) in [("A", side_a), ("B", side_b)] {
             parse_and(src, |input| {
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
                 let rep = audit(input, &opts(&rules, false));
+                let on = crate::digest(input, &opts(&rules, true));
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
                 let unacc: Vec<_> = rep.unaccounted().collect();
-                assert!(!unacc.is_empty(), "side {label}: P<T*> def requires must be Unaccounted");
+                assert!(!unacc.is_empty(), "side {label}: P<T*> redecl requires must be Unaccounted");
                 assert!(
                     unacc.iter().all(|n| n.unit_key.is_none()),
                     "side {label}: without decl_extents, owner must be None (never placed in k): {unacc:?}"
@@ -2857,7 +2869,6 @@ template<class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
                 assert!(rep.unowned_unaccounted > 0, "side {label}: must count unowned");
                 assert!(rep.tu_wide_net, "side {label}: must flag tu_wide_net");
 
-                let on = crate::digest(input, &opts(&rules, true));
                 let unowned_ctr = on
                     .counters
                     .iter()
@@ -2883,21 +2894,24 @@ template<class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             });
         }
 
-        // 2. With exact `decl_extents`: P<T*>'s definition's requires must NEVER
+        // 2. With exact `decl_extents`: P<T*>'s redeclaration's requires must NEVER
         //    land in `k`, and with `reach_net: true` P<T*> fails closed (never wrong equal).
         for (label, src) in [("A", side_a), ("B", side_b)] {
             parse_and_tables(src, |input| {
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(true));
                 let rep = audit(input, &opts(&rules, false));
+                let on = crate::digest(input, &opts(&rules, true));
+                crate::own_spelling::NO_REDECL_SPELLINGS.with(|c| c.set(false));
+
                 let unacc: Vec<_> = rep.unaccounted().collect();
                 assert!(
                     !unacc.is_empty(),
-                    "side {label} (tables): P<T*> def requires must be Unaccounted"
+                    "side {label} (tables): P<T*> redecl requires must be Unaccounted"
                 );
                 assert!(
                     !unacc.iter().any(|n| n.unit_name.as_deref() == Some("k")),
-                    "side {label} (tables): P<T*> def requires must NEVER land in k: {unacc:?}"
+                    "side {label} (tables): P<T*> redecl requires must NEVER land in k: {unacc:?}"
                 );
-                let on = crate::digest(input, &opts(&rules, true));
                 let p_key = on
                     .names
                     .iter()

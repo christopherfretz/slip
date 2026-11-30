@@ -679,7 +679,7 @@ pub(crate) mod type_of_operand {
     use super::{Decision, Row, kiln};
 
     pub(crate) const EXPR: Row = Row { tag: 1, decision: Decision::Out };
-    pub(crate) const TYPE: Row = Row { tag: 2, decision: Decision::Out };
+    pub(crate) const TYPE: Row = Row { tag: 2, decision: Decision::In };
     pub(crate) const PROFILE: Row = Row { tag: 3, decision: Decision::In };
 
     pub(crate) fn row(v: &kiln::ast::types::TypeOfOperand) -> Row {

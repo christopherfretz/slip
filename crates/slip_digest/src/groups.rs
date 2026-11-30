@@ -34,9 +34,8 @@ pub(crate) fn build(written: &[Written], detail: &Detail<'_>) -> (Digests, Total
     let mut by_group: BTreeMap<(GroupClass, Vec<u8>), Vec<Entry>> = BTreeMap::new();
     for u in written {
         // The rule of `ns_refs::alternates` (WP-106 fix round 5, SF-B):
-        // every refusal, the whole-TU ones too (`walk::refuse_k1_tu`,
-        // `walk::refuse_k9_tu`), runs before the alternates, so an
-        // indeterminate unit never has one.
+        // every refusal, the whole-TU one too (`walk::refuse_k9_tu`), runs
+        // before the alternates, so an indeterminate unit never has one.
         debug_assert!(
             u.cause.is_none() || u.alternates.is_empty(),
             "an indeterminate unit has alternates (cause {:?})",

@@ -109,6 +109,11 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
         "value",
         Ledger("a declaration's own written qualifier (Kiln WP-3690/3721); T2 for its qualifier"),
     ),
+    (
+        "ColdDeclData.friend_spec_locs",
+        "value",
+        Computed("token locations of friend decl-specifiers (Kiln WP-3732)"),
+    ),
     // The fields of declarations' and expressions' payloads and side
     // records (Kiln's schema descriptors).
     ("kiln_ast::decl::BaseSpec", "ty", Read("bases_of")),
@@ -162,7 +167,16 @@ pub(crate) const SLOTS: &[(&str, &str, Disposition)] = &[
     ("kiln_ast::templates::TemplateTables", "expr_targs", Read("holders")),
     ("kiln_ast::templates::TemplateTables", "partial_map", Computed("an index of partials")),
     ("kiln_ast::templates::TemplateTables", "pseudo_dtor_first", Read("holders")),
-    ("kiln_ast::templates::TemplateTables", "size_of_pack_partial", Computed("a substitution")),
+    (
+        "kiln_ast::templates::TemplateTables",
+        "size_of_pack_partial",
+        Computed("a substitution"),
+    ),
+    (
+        "kiln_ast::templates::TemplateTables",
+        "spec_written_args",
+        Ledger("per-declaration written template arguments of explicit specializations/instantiations (Kiln WP-3766)"),
+    ),
     (
         "kiln_ast::templates::TemplateTables",
         "specializations",

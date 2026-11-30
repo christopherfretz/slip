@@ -335,16 +335,6 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
-    /// The memo of the lost-sugar scan (`types::sugar_of`, WP-106 fix
-    /// round 3): a pure function of the AST, so independent of the order
-    /// in which units ask. A cell: the expression kinds read it through
-    /// `&Walk`, and the scan calls nothing of the walk's.
-    pub sugar_memo: std::cell::RefCell<crate::types::SugarMemo>,
-    /// Whether the type arena holds a `__typeof_unqual__` the lost-sugar
-    /// scan does not prove harmless and an `_Atomic` or address-space type
-    /// (`types::arena_holds_unqual_typeof`, WP-106 fix round 3, MF2), the
-    /// gate of [`refuse_k1_tu`] (fix round 4, MF), computed once.
-    pub unqual_typeof: std::cell::OnceCell<bool>,
     /// Whether the type arena holds an address-space type
     /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
     /// gate of [`refuse_k9_tu`], computed once.
@@ -561,8 +551,6 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: HashMap::new(),
             spelling_off: 0,
-            sugar_memo: std::cell::RefCell::default(),
-            unqual_typeof: std::cell::OnceCell::new(),
             addr_space: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
             lets: None,
@@ -1015,42 +1003,14 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
-/// The cause of every unit of a translation unit in which Kiln K1 may
-/// have folded a constant or a type the digest cannot see written
-/// (WP-106 fix round 4, MF; `spec/landed/digest/WP-106.md` "Fix round
-/// 4").
-pub(crate) const K1_TU: Cause = Cause::Unaccounted("TypeView/TypeOf.unqual-k1-tu");
-
 /// The cause of every unit of a translation unit whose type arena holds
 /// an address-space type, where Kiln K9 may have deduced a type clang
 /// does not (WP-106 fix round 5, MF-1; `spec/landed/digest/WP-106.md`
 /// "Fix round 5").
 pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
 
-/// Fails the whole translation unit closed where K1 may have changed
-/// what Kiln read (WP-106 fix round 4, MF, the interim): when the type
-/// arena holds a `__typeof_unqual__` the lost-sugar scan does not prove
-/// harmless together with an `_Atomic` or address-space type
-/// ([`Walk::holds_unqual_typeof`]), every unit written, declarations or
-/// not (`<order>`, operand, resolved, default-argument and view units),
-/// is indeterminate. Kiln K1 reads `__typeof_unqual__(_Atomic int)` as
-/// `_Atomic int` (clang: `int`), and Kiln keeps only the folded value of
-/// a `_BitInt` width, a `vector_size` or `ext_vector_type` size or an
-/// `address_space` number (K8), so a K1 read in such a constant leaves no
-/// written form for the scan anywhere. The refusal does not depend on
-/// where the sugar is. It goes, with MF2 and the K1 arms of the scan,
-/// when the pin has Kiln WP-3735 (`5cc1184e4`).
-fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_unqual_typeof() {
-        return;
-    }
-    for u in written.iter_mut() {
-        u.cause = Some(crate::units::merge(u.cause, K1_TU));
-    }
-}
-
 /// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
-/// 5, MF-1), at the point of [`refuse_k1_tu`] and right after it: when
+/// 5, MF-1): when
 /// the type arena holds an address-space type (`ExtQual`,
 /// `DependentAddrSpace`; [`Walk::holds_addr_space`]), every unit written,
 /// declarations or not, is indeterminate under [`K9_TU`]. Kiln keeps the
@@ -1058,8 +1018,7 @@ fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
 /// argument deduction and the overload choice that follows), where
 /// clang's lvalue-to-rvalue conversion drops it. So a type, a constant or
 /// an overload choice read anywhere in such a TU may not be clang's, and
-/// the deduced type may leave no written form. A TU that holds K1 sugar
-/// too keeps `K1_TU` (the first cause stays). This refusal does not go
+/// the deduced type may leave no written form. This refusal does not go
 /// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
 fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
     if !w.holds_addr_space() {
@@ -1216,7 +1175,6 @@ fn run_decided<R>(
     #[cfg(test)]
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
-    refuse_k1_tu(&w, &mut written);
     refuse_k9_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
         r.seal();

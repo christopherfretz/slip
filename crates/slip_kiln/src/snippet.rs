@@ -1463,6 +1463,7 @@ fn front_end(
         let engine = DiagEngine::new(&sm, &diag_opts, TextSink::new(buffer.clone(), &diag_opts));
         let mut ppo = lang.pp_options();
         ppo.pp_record = true;
+        ppo.pp_record_scope = kiln_pp::PpRecordScope::Full;
         let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
         configure(&mut pp, snippet, checked, lang, &loaded, features);
         pp.enter_main_file(main_file);
@@ -1742,12 +1743,16 @@ mod tests {
         "-fdump-record-layouts",
         "-fkiln-dump-cfg",
         "-fkiln-memory-report",
-        // The preprocessing record (Kiln WP-2110, WP-101).
+        // The preprocessing record (Kiln WP-2110, WP-101; WP-3729 scopes).
         "-fkiln-pp-record",
+        "-fkiln-pp-record=full",
+        "-fkiln-pp-record=structure",
         "-fkiln-dump-pp-record",
-        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066).
+        // Kiln WP-2320, WP-2327, WP-2112, WP-2121 (WP-066); WP-3702, WP-3703.
         "-fkiln-written-refs",
+        "-fkiln-clause-extents",
         "-fkiln-dump-expr-extents",
+        "-fkiln-dump-stmt-extents",
         "-fkiln-dump-pp-record=source-order",
         "-working-directory=/",
         "-ftime-trace",

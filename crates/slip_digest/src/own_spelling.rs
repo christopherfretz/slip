@@ -565,11 +565,13 @@ fn decl_spelling_blob(w: &mut Walk<'_>, x: DeclId) -> (Vec<u8>, bool, Option<Cau
 }
 
 /// Collects the own-spelling facts of one declaration `x` (its template head,
-/// its pattern if a template, its written type, its parameters' written types,
-/// its own exception specification, and its trailing requires-clause).
+/// its pattern if a template, its partial specialization head and written
+/// arguments if a partial specialization, its written type, its parameters'
+/// written types, its own exception specification, and its trailing
+/// requires-clause).
 fn collect_decl_spelling(w: &mut Walk<'_>, s: &mut Stream, x: DeclId) {
-    if let Some(info) = w.ast.template_info(x) {
-        let head = *w.ast.templates.param_list(info.params);
+    let walk_head = |w: &mut Walk<'_>, s: &mut Stream, params_id: TemplateParamListId| {
+        let head = *w.ast.templates.param_list(params_id);
         let params: Vec<DeclId> = w.ast.lists.iter::<DeclId>(head.params).collect();
         for p in params {
             if let Some(q) = w.ast.decls.get(p).ty() {
@@ -582,9 +584,21 @@ fn collect_decl_spelling(w: &mut Walk<'_>, s: &mut Stream, x: DeclId) {
         if let Some(req) = head.requires {
             written_expr(w, s, req, Ctx::Known(false));
         }
+    };
+    if let Some(info) = w.ast.template_info(x) {
+        walk_head(w, s, info.params);
         if let Some(pat) = info.pattern {
             collect_non_template_decl_spelling(w, s, pat);
         }
+    } else if let Some((_, pi)) = w.ast.partial_spec_info(x) {
+        // Kiln WP-3740 (#972): each redeclaration of a class/variable partial
+        // specialization has its own `PartialSpecInfo` head and
+        // `args_as_written` list.
+        walk_head(w, s, pi.params);
+        if let Some(wa) = w.ast.templates.args_as_written(x) {
+            args(w, s, wa, Ctx::Known(false));
+        }
+        collect_non_template_decl_spelling(w, s, x);
     } else {
         collect_non_template_decl_spelling(w, s, x);
     }
@@ -1802,8 +1816,14 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
     let opt = |kids: &mut Vec<I>, e: Option<ExprId>| kids.extend(e.map(I::E));
     // The set a dependent operator or fold expression's lookup found at
     // the definition (`oper_lookups`, digest-kinds §9.5): left out of
-    // every profile.
-    if let Some(cands) = ast.templates.oper_lookups.of(e) {
+    // every profile for the four operator kinds whose profile leaves it out
+    // (`expr_profile::oper_left_out`). `DependentCoawaitExpr` takes `P::Full`
+    // in `expr_profile`, so its `oper_lookups` is already in the profile.
+    if matches!(
+        k,
+        K::UnaryOperator | K::BinaryOperator | K::CompoundAssignOperator | K::CXXFoldExpr
+    ) && let Some(cands) = ast.templates.oper_lookups.of(e)
+    {
         let ds: Vec<DeclId> = cands.iter().map(|c| c.decl).collect();
         record(e);
         push(w, Fact::Oper(e, ds));

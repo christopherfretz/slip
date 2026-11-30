@@ -1266,11 +1266,12 @@ impl Walk<'_> {
         skipped_rebuilt
     }
 
-    /// WP-180 W1 (interim, fail closed; fix round 2 `n9` + MF2): if any
-    /// tainted file's instance (excluding only `skipped_by_own_macro`
-    /// instances) — or an imported-unit skipped conditional on a read-only
-    /// chain or in a tainted file — has a skipped conditional group, marks
-    /// `<order>` indeterminate with the opener's `file:line`.
+    /// WP-180 W1 (narrowed with Kiln WP-3728): if any tainted file's
+    /// instance (excluding only `skipped_by_own_macro` instances) — or an
+    /// imported-unit skipped conditional on a read-only chain or in a tainted
+    /// file — has a skipped conditional group that contains a skipped
+    /// inclusion directive (`has_skipped_inc`), marks `<order>` indeterminate
+    /// with the opener's `file:line`.
     fn check_tainted_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1279,7 +1280,8 @@ impl Walk<'_> {
         let mut opener: Option<Loc> = None;
         if !tainted.is_empty() {
             if inc.main_file.is_some_and(|m| tainted.contains_key(&m)) {
-                opener = inc.main_skipped_conds.first().map(|c| c.hash);
+                opener =
+                    inc.main_skipped_conds.iter().find(|c| c.has_skipped_inc).map(|c| c.hash);
             }
             if opener.is_none() {
                 for row in &inc.rows {
@@ -1288,7 +1290,7 @@ impl Walk<'_> {
                         InclusionOutcome::Entered { .. } | InclusionOutcome::Imported
                     ) && !row.skipped_by_own_macro
                         && row.file.is_some_and(|f| tainted.contains_key(&f))
-                        && let Some(c) = row.skipped_conds.first()
+                        && let Some(c) = row.skipped_conds.iter().find(|c| c.has_skipped_inc)
                     {
                         opener = Some(c.hash);
                         break;
@@ -1298,6 +1300,9 @@ impl Walk<'_> {
         }
         if opener.is_none() {
             for ic in &inc.imported_skipped_conds {
+                if !ic.has_skipped_inc {
+                    continue;
+                }
                 let in_tainted = ic.file.is_some_and(|f| tainted.contains_key(&f));
                 let ro_imported_non_ro = self.import_site_is_ro(ic.import_at, tainted)
                     && ic.file.is_none_or(|f| self.file_class(f) != Class::ReadOnly);
@@ -1313,13 +1318,18 @@ impl Walk<'_> {
         }
     }
 
-    /// WP-180 fix rounds 2 and 3 (WA1, WA2, WA3, WA-C1, WA-C2): in every
-    /// instance whose site is on a read-only chain, and in every instance of
-    /// a read-only file, a skipped group whose condition — or an earlier
-    /// branch of the same conditional — read an owned or influenced macro
-    /// definition, or tested an undefined name an owned `#undef` /
-    /// `pop_macro` cleared ([`crate::macro_walk`]), makes `<order>`
-    /// indeterminate with `ownership/skipped-group-reads-owned-macro`.
+    /// WP-180 fix rounds 2 and 3 (WA1, WA2, WA3, WA-C1, WA-C2), narrowed
+    /// with Kiln WP-3728: in every instance whose site is on a read-only
+    /// chain, and in every instance of a read-only file, a skipped group
+    /// whose condition — or an earlier branch of the same conditional — read
+    /// an owned or influenced macro definition, or tested an undefined name
+    /// an owned `#undef` / `pop_macro` cleared ([`crate::macro_walk`]), makes
+    /// `<order>` indeterminate with `ownership/skipped-group-reads-owned-macro`.
+    /// For a read-only file (`is_ro_file`), only skipped groups containing a
+    /// skipped inclusion directive (`has_skipped_inc`, Kiln WP-3728) trigger,
+    /// removing the `skipped-t01` / `skipped-t02` interim over-refusals; a
+    /// non-read-only file on a read-only chain can hide its own declarations
+    /// directly without an `#include`, so all its skipped groups stay checked.
     fn check_read_only_skipped_groups(
         &mut self,
         inc: &slip_kiln::inclusions::Inclusions,
@@ -1330,6 +1340,9 @@ impl Walk<'_> {
         let mut opener: Option<Loc> = None;
         if inc.main_file.is_some_and(|m| self.file_class(m) == Class::ReadOnly) {
             for cond in &inc.main_skipped_conds {
+                if !cond.has_skipped_inc {
+                    continue;
+                }
                 if self.skipped_hit(
                     &mut walk,
                     inc,
@@ -1356,6 +1369,9 @@ impl Walk<'_> {
                 }
                 let row_tainted = row.file.is_some_and(|f| tainted.contains_key(&f));
                 for cond in &row.skipped_conds {
+                    if is_ro_file && !cond.has_skipped_inc {
+                        continue;
+                    }
                     // A non-MI own-macro guard skip (`reads_earlier_self`)
                     // already seeded its file into `tainted`, so reading its
                     // own file's macro is not a foreign-macro skip — but any
@@ -1382,6 +1398,9 @@ impl Walk<'_> {
             for ic in &inc.imported_skipped_conds {
                 let is_ro_file = ic.file.is_some_and(|f| self.file_class(f) == Class::ReadOnly);
                 let on_ro_chain = self.import_site_is_ro(ic.import_at, tainted);
+                if is_ro_file && !ic.has_skipped_inc {
+                    continue;
+                }
                 if (is_ro_file || on_ro_chain)
                     && self.skipped_hit(
                         &mut walk,

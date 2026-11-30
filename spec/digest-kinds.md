@@ -925,8 +925,8 @@ Derived from a node's operands by Kiln when the node is built.
 | `Auto.args` | value | in | enum ArgView*? |  |
 | `Auto.pack` | flag | in | bool |  |
 | `DeducedTemplateSpecialization` | type | in | tag 1067 |  |
-| `DeducedTemplateSpecialization.name` | entity | in | enum TemplateName | canonical only when undeduced |
-| `DeducedTemplateSpecialization.deduced` | written | out | - | sugar only |
+| `DeducedTemplateSpecialization.name` | entity | in | enum TemplateName | canonical when undeduced or deduced as dependent |
+| `DeducedTemplateSpecialization.deduced` | flag | in | bool | true: the placeholder of a templated entity deduced as dependent (`QualType::DEPENDENT`, Kiln WP-3710); any other deduced type is sugar (the canonical type is the deduced type) and is not written |
 | `Attributed` | written | out | - | sugar: canonical is the equivalent type, which holds what the attribute did to the type (calling convention, `noreturn`); nullability, `noderef` and `lifetimebound` change no generated code |
 | `Attributed.kind` | written | out | - | sugar |
 | `Attributed.modified` | written | out | - | sugar |
@@ -1157,8 +1157,8 @@ written like any other builtin.
 |---|---|---|---|---|
 | `Expr` | written | out | - | sugar |
 | `Expr.0` | written | out | - | sugar |
-| `Type` | written | out | - | sugar: `typeof(type)` is canonically the type |
-| `Type.0` | written | out | - | sugar |
+| `Type` | value | in | tag 2 | canonical only for dependent `typeof_unqual(T)` (Kiln WP-3736); plain `typeof(T)` is canonically `T` |
+| `Type.0` | type | in | type | canonical operand type |
 | `Profile` | value | in | tag 3 |  |
 | `Profile.0` | value | in | profile |  |
 
@@ -1218,7 +1218,6 @@ children.
 | `nns?` | `:322` | `opt`, §4.6 qualifier | `DependentScopeDeclRefExpr` |
 | `spelled-nns` | `:190-224` | `count` of levels, then each level outermost first: global `uv 1`; namespace `uv 2`, `decl-name-or-ref` of the namespace; namespace alias `uv 3`, `decl-name-or-ref` of the alias; a type written without `template` whose name is one identifier (a template type parameter, a record, an enum, a typedef or using-declaration, through elaboration without keyword or qualifier; not a specialisation) `uv 4`, `sym`; an identifier `uv 5`, `sym`; any other type, or a splice, `uv 6` and §4.6 qualifier of that level | `spelled-nns`, `spelled-nns-namespace` |
 | `decl-name-or-ref` | `:190-224` | a declaration named by an identifier: `uv 0`, `sym`; otherwise `uv 1`, `ref` | `spelled-nns-namespace` |
-| `ctad` | `:303-312` | `opt`: present when the type is a deduced class template specialisation not yet deduced (or deduced as dependent), then §4.6 template name | `ctad` |
 
 #### Kinds
 
@@ -1283,7 +1282,7 @@ reflection facts (`:792-837`).
 | `CXXReinterpretCastExpr` | `:624-636` | as `CStyleCastExpr` | `CXXReinterpretCastExpr` |
 | `CXXDynamicCastExpr` | `:624-636` | as `CStyleCastExpr` | `CXXDynamicCastExpr` |
 | `BuiltinBitCastExpr` | `:624-636` | as `CStyleCastExpr` | `BuiltinBitCastExpr` |
-| `CXXUnresolvedConstructExpr` | `:637-641` | `tag K`, `bool` list-initialisation (`aux` bit 0), `type` written, `ctad`, `list` of `a` | `CXXUnresolvedConstructExpr`, `ctad` |
+| `CXXUnresolvedConstructExpr` | `:622-626` | `tag K`, `bool` list-initialisation (`aux` bit 0), `type` written, `list` of `a` | `CXXUnresolvedConstructExpr`, `ctad` |
 | `CXXParenListInitExpr` | `:642-646` | `tag K`, `type`, `list` of `a` | `CXXParenListInitExpr` |
 | `CXXConstructExpr` | `:647-651` | `tag K`, `type`, `decl` of the constructor, `list` of `b` | `CXXConstructExpr` |
 | `CXXTemporaryObjectExpr` | `:647-651` | as `CXXConstructExpr` | `CXXTemporaryObjectExpr` |

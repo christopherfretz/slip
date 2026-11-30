@@ -3737,6 +3737,7 @@ fn wp180_fr2_mf2_imported_context_skipped_conds() {
                         file,
                         import_at,
                         read_def_files,
+                        has_skipped_inc: true,
                     });
                     let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                     let opts = Options {
@@ -4734,6 +4735,7 @@ fn wp180_sweep_axis6_mf2_tainted_import_site() {
                     file: Some(other_file),
                     import_at: p.sm.loc(x_file, 0),
                     read_def_files: Vec::new(),
+                    has_skipped_inc: true,
                 });
                 let ro = ReadOnlyFiles::new(Some(&ownership), p.sm, &subj);
                 let opts = Options {
