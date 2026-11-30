@@ -3701,7 +3701,11 @@ fn fr3_rule13_non_templated_redeclaration_writes_nothing() {
 /// specification or trailing requires-clause holds a found set that the
 /// two sides read differently (`long f(long)` before the template on side
 /// B, after it on side A), each with the one node whose shallow digest
-/// differs and, when it is not the declaration's, that node's text.
+/// differs and, when it is not the declaration's, that node's text. An
+/// exception specification's operand is walked in full into the
+/// declaration's stream (`noexcept(noexcept(f(t)))`: the found set is
+/// written in place, no fact); a type in it (`sizeof(decltype(f(t)))`) is
+/// read by its profile, whose found set is a fact.
 const FR3B_SHAPES: &[(&str, &str, &str, &[u32], Option<&str>)] = &[
     (
         "member-return-type",
@@ -3740,6 +3744,33 @@ const FR3B_SHAPES: &[(&str, &str, &str, &[u32], Option<&str>)] = &[
         None,
     ),
     (
+        "member-noexcept-type-operand",
+        "m",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> struct S { void m(T t) noexcept(sizeof(decltype(f(t))) > 0); };\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[],
+        None,
+    ),
+    (
+        "template-noexcept-type-operand",
+        "g",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> void g(T t) noexcept(sizeof(decltype(f(t))) > 0);\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[1],
+        None,
+    ),
+    (
+        "template-return-type-exception-specification",
+        "g",
+        "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
+         template<class T> auto g(T t) -> void (*)() noexcept(noexcept(f(t)));\n\
+         #ifndef B\nlong f(long);\n#endif\n",
+        &[1],
+        None,
+    ),
+    (
         "member-trailing-requires",
         "m",
         "int f(int);\n#ifdef B\nlong f(long);\n#endif\n\
@@ -3771,15 +3802,16 @@ const FR3B_SHAPES: &[(&str, &str, &str, &[u32], Option<&str>)] = &[
 #[test]
 fn fr3b_own_type_facts_land_in_the_declarations_node() {
     on_walk_stack(|| {
+        let mut wrong = Vec::new();
         for &(shape, name, src, path, text) in FR3B_SHAPES {
             let (ta, tb) = rule13_sides(src, name);
             assert_eq!((ta.cause, tb.cause), (None, None), "{shape}");
             assert_ne!(ta.t_root, tb.t_root, "{shape}: the found set must change t_root");
-            assert_eq!(
-                differing_shallow_paths(&ta.root, &tb.root),
-                vec![path.to_vec()],
-                "{shape}: only the node that read the fact differs"
-            );
+            let got = differing_shallow_paths(&ta.root, &tb.root);
+            if got != [path.to_vec()] {
+                wrong.push(format!("{shape}: {got:?}, not [{path:?}]"));
+                continue;
+            }
             if let Some(want) = text {
                 let b = format!("#define B\n{src}");
                 let x = node_at(&tb.root, path).extent.expect("the node has an extent");
@@ -3787,5 +3819,10 @@ fn fr3b_own_type_facts_land_in_the_declarations_node() {
                 assert_eq!(&b[at..at + x.len as usize], want, "{shape}");
             }
         }
+        assert!(
+            wrong.is_empty(),
+            "only the node that read the fact differs:\n{}",
+            wrong.join("\n")
+        );
     });
 }
