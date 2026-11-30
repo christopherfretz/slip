@@ -104,7 +104,7 @@ pub struct Pending {
     pub column: u64,
 }
 
-/// One entry of section 45 (`cmdline_skipped`) of a verify shard
+/// One entry of section 47 (`cmdline_skipped`) of a verify shard
 /// (`spec/model.md` §8, `spec/verify.md` §2.1 limit (iii), §9.3, §9.4;
 /// WP-180 limit (iii) follow-up, option (c)): a read-only skipped conditional
 /// group whose condition (or an earlier branch) read a command-line `-D`

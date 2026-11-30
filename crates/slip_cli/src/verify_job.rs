@@ -976,7 +976,7 @@ struct Post {
     /// step 1's walk dropped because no rule matched a key of the unit,
     /// under a rule table that is not empty.
     ownership_pending: Option<slip_model::ownership::Pending>,
-    /// Section 45 (WP-180 limit (iii) option (c)): read-only skipped
+    /// Section 47 (WP-180 limit (iii) option (c)): read-only skipped
     /// conditional groups hidden by a command-line `-D` or `-U` under a
     /// non-empty rule table, and their summed count for
     /// `verify.ownership.cmdline_skipped_groups`.
@@ -1166,7 +1166,7 @@ fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::
     slip_model::ownership::Pending { causes, file, line, column }
 }
 
-/// Section 45 of the walk's command-line-hidden read-only skipped groups
+/// Section 47 of the walk's command-line-hidden read-only skipped groups
 /// (`spec/model.md` §8, `spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)
 /// option (c)): strictly ascending by `(file, line, column)` with sorted,
 /// deduplicated, non-empty macro names clipped to `MESSAGE_MAX`.

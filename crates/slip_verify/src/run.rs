@@ -531,7 +531,7 @@ pub struct CmdlineSkippedAt {
     pub first: Vec<u8>,
 }
 
-/// Per-site accumulator for section 45 (`cmdline_skipped`) in [`Report`].
+/// Per-site accumulator for section 47 (`cmdline_skipped`) in [`Report`].
 #[derive(Clone, Debug)]
 struct CmdlineSite {
     macros: BTreeSet<String>,
@@ -679,7 +679,7 @@ pub struct Report {
     /// Section 44 of every accepted `ok` shard that has one, whatever its
     /// verdict, by plan position (§9.3; WP-180 fix round 4).
     ownership_pending: BTreeMap<u64, PendingAt>,
-    /// Section 45 of every accepted `ok` shard that has one, folded by
+    /// Section 47 of every accepted `ok` shard that has one, folded by
     /// `(file, line, column)` (§2.1 limit (iii), §9.4; WP-180 limit (iii)
     /// option (c)). Informational: does not affect the verdict.
     cmdline_skipped: BTreeMap<(Vec<u8>, u64, u64), CmdlineSite>,
@@ -1588,7 +1588,7 @@ impl Report {
             let at = PendingAt { observer: *observer, main: main.to_vec(), pending: p.clone() };
             self.ownership_pending.insert(index, at);
         }
-        // Section 45 (WP-180 limit (iii) option (c)): informational count and
+        // Section 47 (WP-180 limit (iii) option (c)): informational count and
         // per-site notes of command-line-hidden read-only skipped groups,
         // folded across every accepted `ok` shard (does not affect verdict).
         if let Some(cs) = &s.cmdline_skipped {
@@ -2682,7 +2682,7 @@ impl Report {
         }
     }
 
-    /// Folds one observer's section 45 (`cmdline_skipped`, §2.1 limit (iii);
+    /// Folds one observer's section 47 (`cmdline_skipped`, §2.1 limit (iii);
     /// WP-180 limit (iii) option (c)) into the report, order-independently.
     fn fold_cmdline_skipped(
         &mut self,

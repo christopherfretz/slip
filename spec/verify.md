@@ -473,7 +473,7 @@ is a **dependency entity** if
   and excluding groups already refused by rule (2)) is counted in
   `verify.ownership.cmdline_skipped_groups` (§7.2, emitted when non-zero
   on each `ok` verify shard under non-empty rules and summed in the
-  report) and recorded in section 45 (`cmdline_skipped`,
+  report) and recorded in section 47 (`cmdline_skipped`,
   `spec/model.md` §8) for deterministic per-site notes (§9.4,
   `spec/edits.md` §10.5) without changing the verdict; a later package
   will replace this interim visibility with a token-level content check
@@ -682,7 +682,7 @@ undefined, by any build's command line or predefines (`-DDEP_BUILD` of
 the dependency's build, `-D` / `-U` of the observer's), not refused and
 wrong where the builds differ (observer-side `-D`/`-U` hits are counted
 in `verify.ownership.cmdline_skipped_groups` and noted per site via
-section 45 under option (c), to be measured on LLVM and narrowed later
+section 47 under option (c), to be measured on LLVM and narrowed later
 by Kiln WP-3728's token-level content check); (iv) a read-only definition taken as
 present in the dependency's build wherever it is made; (v) header
 units, kept safe only by `UnitInfo/imports`; the interim
@@ -3197,7 +3197,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
-| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition or `-U` undefine and were not already refused by rule (2) (§2.1 limit (iii), section 45, WP-180 limit (iii) option (c)): informational (does not refuse); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition or `-U` undefine and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational (does not refuse); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -3887,7 +3887,7 @@ the answer is wrong (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 observer-side `-D` or `-U` hit (`DefSource::CommandLine`, excluding
 compiler predefines and groups already refused by rule (2)) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
-deterministic per-site note via section 45 (§9.4) without changing the
+deterministic per-site note via section 47 (§9.4) without changing the
 verdict, to be measured on LLVM and narrowed later by Kiln WP-3728's
 token-level content check of skipped groups (K3 and an owned `#undef`
 of a `-D` remain refused);
@@ -3986,7 +3986,7 @@ spans, and one whose `spellings`
 is absent although the overlay has obligations, present although it has
 none, or refused by the fold (§10.4), and an `ok` shard with an
 `ownership_pending` section (section 44, `spec/model.md` §8; WP-180 fix
-round 4) or a `cmdline_skipped` section (section 45, `spec/model.md`
+round 4) or a `cmdline_skipped` section (section 47, `spec/model.md`
 §8; WP-180 limit (iii) option (c)) when the run has no rules. A shard a worker wrote without a
 `binding` is never this run's, whatever the image and the rules (the
 exception M1's runs had, a tree image and no rule, was removed with the
@@ -4057,18 +4057,18 @@ observers' results into a verdict reads it through the report:
 `slip verify` (§7) and `slip check` (`spec/edits.md` §10.5), which give
 the run's verdict to `slip transform`'s conclusion.
 
-**Command-line-hidden read-only skipped groups** (section 45, WP-180
+**Command-line-hidden read-only skipped groups** (section 47, WP-180
 limit (iii) option (c)). Under a non-empty rule table, step 1's walk
 records every read-only skipped conditional group whose condition (or an
 earlier branch) read a command-line `-D` definition or `-U` undefine
 (`DefSource::CommandLine`, excluding compiler predefines and groups
-already refused by rule (2)) in section 45 (`cmdline_skipped`) and
+already refused by rule (2)) in section 47 (`cmdline_skipped`) and
 counts them in `verify.ownership.cmdline_skipped_groups` (both omitted
-when 0). The run folds section 45 from every accepted `ok` shard of this
+when 0). The run folds section 47 from every accepted `ok` shard of this
 run (whatever its verdict, after `ours` accepts the shard), summing the
 total count and deduplicating sites deterministically by `(file, line,
 column)` with unioned sorted macro names, observer count, and least
-plan-position `first` observer. Section 45 is **informational**: it
+plan-position `first` observer. Section 47 is **informational**: it
 never changes any observer's state or the run's verdict.
 
 **Which `rule_use` is folded** (WP-114, as §10.6 does for `spellings`).

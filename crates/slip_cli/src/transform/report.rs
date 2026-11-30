@@ -255,7 +255,7 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         r.ownership_pending_text(&mut pending);
         let _ = out.write_all(pending.as_bytes());
         // WP-180 limit (iii) option (c): informational count and per-site
-        // notes of command-line-hidden read-only skipped groups (section 45).
+        // notes of command-line-hidden read-only skipped groups (section 47).
         let mut cmdline = String::new();
         r.cmdline_skipped_text(&mut cmdline);
         let _ = out.write_all(cmdline.as_bytes());

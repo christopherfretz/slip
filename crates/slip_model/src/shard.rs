@@ -137,7 +137,7 @@ pub struct Shard {
     /// opener (`spec/verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4);
     /// only for phase `Verify` and status `Ok`.
     pub ownership_pending: Option<crate::ownership::Pending>,
-    /// Section 45: read-only skipped conditional groups whose condition (or
+    /// Section 47: read-only skipped conditional groups whose condition (or
     /// an earlier branch) read a command-line `-D` definition or `-U`
     /// undefine (`spec/verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180
     /// limit (iii) option (c)); only for phase `Verify`, status `Ok`, and

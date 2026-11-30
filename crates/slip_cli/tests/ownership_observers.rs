@@ -2149,7 +2149,7 @@ fn wp180_fr4_variant_where_the_macro_is_defined() {
 }
 
 /// The empty table (no files, `spec/verify.md` §2.3): no walk counts, no
-/// section 44, no section 45, and the identity run verified as before.
+/// section 44, no section 47, and the identity run verified as before.
 #[test]
 fn wp180_fr4_variant_empty_table() {
     let pre: &'static [(&str, &str)] = &[
@@ -2344,7 +2344,7 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
     }
 
     // 2. Verify shard carries exact counter `verify.ownership.cmdline_skipped_groups = 1`
-    // and section 45, while clean u0 shard carries NEITHER!
+    // and section 47, while clean u0 shard carries NEITHER!
     let shape = wp180_fr4_witness(
         "iii_shard",
         X1C_DEP,
@@ -2375,10 +2375,10 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
             .map(|c| c.value),
         Some(1)
     );
-    let s45 = v2.cmdline_skipped.as_ref().expect("u2 section 45");
-    assert_eq!(s45.len(), 1);
-    assert_eq!((s45[0].line, s45[0].column, s45[0].count), (1, 1, 1));
-    assert_eq!(s45[0].macros, vec!["DEP_NO_Y"]);
+    let s47 = v2.cmdline_skipped.as_ref().expect("u2 section 47");
+    assert_eq!(s47.len(), 1);
+    assert_eq!((s47[0].line, s47[0].column, s47[0].count), (1, 1, 1));
+    assert_eq!(s47[0].macros, vec!["DEP_NO_Y"]);
 
     // 3. `-include own/cfg.h` (forced include of an owned header): REFUSED (section 44), NOT cmdline!
     let mut shape_inc = wp180_fr4_witness(

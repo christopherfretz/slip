@@ -1,4 +1,4 @@
-//! Section 45 (`cmdline_skipped`) of a verify shard (`spec/model.md` §8;
+//! Section 47 (`cmdline_skipped`) of a verify shard (`spec/model.md` §8;
 //! `spec/verify.md` §2.1 limit (iii), §9.3, §9.4; work package WP-180
 //! limit (iii) follow-up, option (c)): round trips in both forms, every
 //! invariant in both forms, a shard without it unchanged in its bytes, and
@@ -65,7 +65,7 @@ fn reseal(bytes: &[u8], payload: &[u8]) -> Vec<u8> {
     let mut w = Writer::new(Shard::KIND, Shard::VERSION);
     let ids: Vec<u64> = r.ids().collect();
     for id in ids {
-        let p = if id == 45 { payload } else { r.section(id).unwrap() };
+        let p = if id == 47 { payload } else { r.section(id).unwrap() };
         w.section(id, p);
     }
     w.finish()
@@ -85,7 +85,7 @@ fn raw_cmdline_skipped(entries: &[CmdlineSkipped]) -> Vec<u8> {
 }
 
 #[test]
-fn section_45_round_trips() {
+fn section_47_round_trips() {
     for entries in [
         sample(),
         vec![CmdlineSkipped {
@@ -107,18 +107,18 @@ fn section_45_round_trips() {
         assert!(text.contains("\"cmdline_skipped\""), "{text}");
         let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
         assert_eq!(
-            r.section(45).unwrap(),
+            r.section(47).unwrap(),
             raw_cmdline_skipped(s.cmdline_skipped.as_deref().unwrap())
         );
     }
 }
 
 #[test]
-fn section_45_absent_leaves_the_shard_unchanged() {
+fn section_47_absent_leaves_the_shard_unchanged() {
     let s = verify_shard(None);
     let bytes = s.to_bytes();
     let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    assert!(r.ids().all(|id| id != 45));
+    assert!(r.ids().all(|id| id != 47));
     assert!(!dump(&bytes).unwrap().contains("cmdline_skipped"));
     let with = verify_shard(Some(sample())).to_bytes();
     let rw = Reader::open(&with, Shard::KIND, Shard::VERSION).unwrap();
@@ -126,11 +126,11 @@ fn section_45_absent_leaves_the_shard_unchanged() {
 }
 
 #[test]
-fn section_45_is_critical_for_an_older_reader() {
-    const { assert!(45 < FIRST_IGNORABLE) };
+fn section_47_is_critical_for_an_older_reader() {
+    const { assert!(47 < FIRST_IGNORABLE) };
     let bytes = verify_shard(Some(sample())).to_bytes();
     let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    let ids: Vec<u64> = r.ids().filter(|&id| id != 45).collect();
+    let ids: Vec<u64> = r.ids().filter(|&id| id != 47).collect();
     for id in ids {
         let _ = r.section(id);
     }
@@ -139,9 +139,9 @@ fn section_45_is_critical_for_an_older_reader() {
     assert_eq!(err.what, "unknown critical section");
 }
 
-#[allow(clippy::too_many_lines, reason = "checks every section 45 invariant in binary and JSON")]
+#[allow(clippy::too_many_lines, reason = "checks every section 47 invariant in binary and JSON")]
 #[test]
-fn section_45_invariants() {
+fn section_47_invariants() {
     let check = |s: &Shard, path: &str, what: &str| {
         assert_eq!(s.validate().unwrap_err(), format!("{path}: {what}"));
         let jerr = Shard::from_json(&s.to_json()).unwrap_err();

@@ -379,7 +379,7 @@ fn s9_6_ownership_counters_in_json() {
     assert!(c.get("verify.ownership.cmdline_skipped_groups").is_none());
 }
 
-// WP-180 limit (iii) option (c): section 45 (`cmdline_skipped`) folds
+// WP-180 limit (iii) option (c): section 47 (`cmdline_skipped`) folds
 // deterministically across observers regardless of arrival order, exposes
 // `verify.ownership.cmdline_skipped_groups` and per-site notes in JSON and
 // text, and NEVER refuses the run.
@@ -505,7 +505,7 @@ fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
     );
 }
 
-// WP-180 limit (iii): section 45 in a run without rules is refused as not this
+// WP-180 limit (iii): section 47 in a run without rules is refused as not this
 // run's shard (`State::Failed`), and absence produces no JSON/text/counter.
 #[test]
 fn wp180_limit_iii_cmdline_skipped_refused_without_rules_and_absent_when_empty() {

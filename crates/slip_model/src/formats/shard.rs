@@ -272,7 +272,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::OwnershipPending(l), what));
     }
-    // `cmdline_skipped`, id 45 (WP-180 limit (iii)): last.
+    // `cmdline_skipped`, id 47 (WP-180 limit (iii)): last.
     if let Some(c) = &s.cmdline_skipped
         && let Some((l, what)) = cmdline_skipped::violation(c, phase, status)
     {

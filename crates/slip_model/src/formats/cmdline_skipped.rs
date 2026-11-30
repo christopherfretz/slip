@@ -1,4 +1,4 @@
-//! Section 45 (`cmdline_skipped`) of a verify shard (`spec/model.md` §8;
+//! Section 47 (`cmdline_skipped`) of a verify shard (`spec/model.md` §8;
 //! `spec/verify.md` §2.1 limit (iii), §9.3, §9.4; work package WP-180
 //! limit (iii) follow-up, option (c)).
 //!
@@ -28,7 +28,7 @@ use super::common::{
 use super::{At, MESSAGE_MAX};
 
 /// The section id (`spec/model.md` §8).
-pub(super) const ID: u64 = 45;
+pub(super) const ID: u64 = 47;
 
 /// Where an invariant is violated.
 #[derive(Clone, Copy, Debug)]
