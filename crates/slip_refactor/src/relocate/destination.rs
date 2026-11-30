@@ -8,18 +8,32 @@
 //! a namespace or nothing; §5.3 `inline_mismatch`, the root form).
 //!
 //! Read-only files are recorded too: a destination declared by a dependency
-//! (`dep/acme.h`) is exactly the case the checks are for.
+//! (`dep/acme.h`) is exactly the case the checks are for. A block-scope
+//! function declaration or `extern` variable is recorded in its innermost
+//! enclosing namespace, where its name enters (`spec/edits.md` `name_taken`;
+//! WP-193 fix round 3, WC2).
+//!
+//! It also records, for each opening of `rule.from` in an owned file, what the
+//! fold refuses there (WP-193 fix round 3): an opening that cannot take a
+//! multi-component `--to` tail (`nested_opening`, WC3), and an object-like
+//! macro named like a component of `--to` defined at the opening's name token
+//! (`to_is_macro`, WC1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, EnumData, NamespaceData};
+use slip_kiln::kiln::ast::decl::{DeclKind, EnumData, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_model::migrate::{DestinationDecl, DestinationFact, DestinationKind, MigrateRule};
+use slip_kiln::kiln::pp::{DefEnd, DefSource, PpRecord};
+use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+use slip_model::migrate::{
+    DestinationDecl, DestinationFact, DestinationKind, DestinationOpening, MigrateRule,
+};
 
-use super::{FileCache, is_synthetic_or_invalid};
+use super::blocks::{opening_forbids_multi_component_tail, opening_start};
+use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
 /// The scope a declaration is a member of, for name lookup: the namespace
 /// path as written (`canonical`) and the path a qualified name sees it under
@@ -116,14 +130,138 @@ fn declares_a_name(kind: DeclKind) -> bool {
     )
 }
 
+/// A function, or a variable declared `extern`, declared at block scope: its
+/// name enters the innermost enclosing namespace (`spec/edits.md` `name_taken`;
+/// as `rename`'s `is_local_extern` and the digest's `Walk::is_local_extern` tell
+/// one). A local class or an ordinary local variable is not one.
+fn is_local_extern(ast: &Ast, d: DeclId) -> bool {
+    let n = ast.decls.get(d);
+    if n.misc().local_extern() {
+        return true;
+    }
+    let candidate = n.kind() == DeclKind::Function
+        || (n.kind() == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.spec.storage() == VarStorage::Extern));
+    candidate
+        && n.ctx().is_some_and(|c| {
+            matches!(ast.decls.get(c).kind(), DeclKind::Function | DeclKind::CXXMethod)
+                || ast.decls.function(c).is_some()
+        })
+}
+
+/// The innermost namespace (or the translation unit) enclosing `d`.
+fn innermost_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let mut cur = ast.decls.get(d).ctx();
+    for _ in 0..256 {
+        let x = cur?;
+        if matches!(ast.decls.get(x).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return Some(x);
+        }
+        cur = ast.decls.get(x).ctx();
+    }
+    None
+}
+
+/// Where a location lies in the translation unit's preprocessing order: the
+/// chain of `#include` locations that entered it, outermost first (clang's
+/// `isBeforeInTranslationUnit`). The class orders what has no file position
+/// (`0`: the command line, predefines, restored definitions) before anything
+/// entered from `<built-in>` (`1`: `-include`) before the main file (`2`).
+type TuPos = (u8, Vec<Loc>);
+
+fn tu_pos(sm: &SourceManager, main: FileId, loc: Loc) -> TuPos {
+    let mut chain = Vec::new();
+    let mut l = sm.expansion_loc(loc);
+    for _ in 0..512 {
+        if !l.is_valid() {
+            break;
+        }
+        chain.push(l);
+        l = sm.include_loc(l);
+    }
+    chain.reverse();
+    let in_main = chain.first().and_then(|&l| sm.offset_of(l)).is_some_and(|(f, _)| f == main);
+    (if in_main { 2 } else { 1 }, chain)
+}
+
+const NO_FILE_POS: TuPos = (0, Vec::new());
+
+/// The least 1-based component of `--to` from `first_written` on (the
+/// components the renamed opening spells; a shared parent prefix of a
+/// multi-component `--from` is left as written) that an object-like macro
+/// defined at `at` names (`0`: none): a `#define` or `-D` in effect there, not ended
+/// before it by an `#undef`, `-U`, redefinition or `pop_macro`. A
+/// function-like macro does not expand before `{` and is not one, nor is one
+/// defined only after `at` (WP-193 fix round 3, WC1).
+fn macro_component_at(
+    pp: &PpRecord,
+    sm: &SourceManager,
+    main: FileId,
+    syms: &[Option<slip_kiln::kiln::lex::Symbol>],
+    first_written: usize,
+    at: Loc,
+) -> u64 {
+    let here = tu_pos(sm, main, at);
+    let undef_in_file: BTreeMap<Loc, bool> =
+        pp.undefs().iter().map(|u| (u.hash, u.source == DefSource::File)).collect();
+    let def_pos = |source: DefSource, hash: Loc| -> TuPos {
+        if source == DefSource::File && hash.is_valid() {
+            tu_pos(sm, main, hash)
+        } else {
+            NO_FILE_POS
+        }
+    };
+    let mut best = 0u64;
+    for def in pp.defs() {
+        if def.def.is_function_like() || def.source == DefSource::Builtin {
+            continue;
+        }
+        let name = def.def.name();
+        let Some(k) = syms
+            .iter()
+            .enumerate()
+            .skip(first_written)
+            .find_map(|(k, s)| (*s == Some(name)).then_some(k))
+        else {
+            continue;
+        };
+        let start = def_pos(def.source, def.hash);
+        if start >= here {
+            continue;
+        }
+        let end = match def.ended {
+            DefEnd::Live => None,
+            DefEnd::Undef(l) => Some(if l.is_valid() && undef_in_file.get(&l) != Some(&false) {
+                tu_pos(sm, main, l)
+            } else {
+                NO_FILE_POS
+            }),
+            DefEnd::Replaced(ix) => {
+                let r = pp.def(ix);
+                Some(def_pos(r.source, r.hash))
+            }
+            DefEnd::Popped(l) => Some(if l.is_valid() { tu_pos(sm, main, l) } else { NO_FILE_POS }),
+        };
+        if end.is_none_or(|e| e > here) {
+            let depth = k as u64 + 1;
+            if best == 0 || depth < best {
+                best = depth;
+            }
+        }
+    }
+    best
+}
+
 pub(super) fn collect(
     unit: &Unit<'_>,
     rule: &MigrateRule,
+    ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> BTreeMap<Vec<u8>, DestinationFact> {
+) -> Result<BTreeMap<Vec<u8>, DestinationFact>, String> {
     let ast = unit.ast();
     let sm = unit.sm();
     let mut out: BTreeMap<Vec<u8>, BTreeSet<DestinationDecl>> = BTreeMap::new();
+    let mut openings: BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>> = BTreeMap::new();
 
     // The interned symbol of each component of `--to`; a component that no
     // identifier of the TU spells names nothing here.
@@ -132,11 +270,54 @@ pub(super) fn collect(
         .iter()
         .map(|c| std::str::from_utf8(c).ok().and_then(|s| ast.symbols().get(s)))
         .collect();
-    if syms.iter().all(Option::is_none) {
-        return BTreeMap::new();
+
+    // WC1 and WC3: the openings of `rule.from` in owned files.
+    let pp = unit.pp_record().ok_or(
+        "extract_facts requires the preprocessing record (ParseOptions::pp_record): \
+         `to_is_macro` reads the macros defined at each opening",
+    )?;
+    let main = unit.main_file().ok_or("unit has no main file")?;
+    let tail_len = (rule.to.len() + 1).saturating_sub(rule.from.len());
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
+            continue;
+        }
+        if !ns_cache.under_from(ast, d) || ns_cache.path_with_anon(ast, d) != rule.from {
+            continue;
+        }
+        let Some(ext) = ast.decl_extents.get(d) else { continue };
+        let Some((open_file, open_offset)) = opening_start(sm, ext.full) else { continue };
+        if !file_cache.is_owned(open_file) {
+            continue;
+        }
+        let Some(path) = file_cache.path(open_file).map(<[u8]>::to_vec) else { continue };
+        let forbids_tail = tail_len > 1
+            && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, open_offset);
+        let name_at = if ext.name.lo.is_valid() { ext.name.lo } else { ext.full.lo };
+        let macro_depth = if syms.iter().any(Option::is_some) {
+            macro_component_at(pp, sm, main, &syms, rule.from.len() - 1, name_at)
+        } else {
+            0
+        };
+        if !forbids_tail && macro_depth == 0 {
+            continue;
+        }
+        let e =
+            openings.entry(path).or_default().entry(open_offset).or_insert(DestinationOpening {
+                offset: open_offset,
+                forbids_tail: false,
+                macro_depth: 0,
+            });
+        e.forbids_tail |= forbids_tail;
+        if macro_depth > 0 && (e.macro_depth == 0 || macro_depth < e.macro_depth) {
+            e.macro_depth = macro_depth;
+        }
     }
 
     for d in ast.decls.ids() {
+        if syms.iter().all(Option::is_none) {
+            break;
+        }
         let node = ast.decls.get(d);
         let kind = node.kind();
         if !declares_a_name(kind) || is_synthetic_or_invalid(ast, d) {
@@ -148,8 +329,13 @@ pub(super) fn collect(
             continue;
         }
         // An unscoped enumerator is a member of the enumeration's scope's
-        // namespace too ([dcl.enum]/11); a scoped one is not.
-        let start = if kind == DeclKind::EnumConstant {
+        // namespace too ([dcl.enum]/11); a scoped one is not. A block-scope
+        // function or `extern` variable enters its innermost enclosing namespace
+        // (WC2).
+        let local_extern = is_local_extern(ast, d);
+        let start = if local_extern {
+            innermost_namespace(ast, d)
+        } else if kind == DeclKind::EnumConstant {
             let Some(en) = node.ctx() else { continue };
             if ast.decls.enumeration(en).is_none_or(EnumData::is_scoped) {
                 continue;
@@ -197,11 +383,16 @@ pub(super) fn collect(
                     continue;
                 }
             } else if scope.visible == parent {
+                let what = if local_extern {
+                    format!("block-scope {}", describe(kind))
+                } else {
+                    describe(kind)
+                };
                 DestinationDecl {
                     depth: k as u64,
                     kind: DestinationKind::NotNamespace,
                     offset: u64::from(off),
-                    what: describe(kind),
+                    what,
                 }
             } else {
                 continue;
@@ -210,7 +401,18 @@ pub(super) fn collect(
         }
     }
 
-    out.into_iter()
-        .map(|(file, decls)| (file, DestinationFact { decls: decls.into_iter().collect() }))
-        .collect()
+    let mut facts: BTreeMap<Vec<u8>, DestinationFact> = BTreeMap::new();
+    for (file, decls) in out {
+        facts
+            .entry(file)
+            .or_insert_with(|| DestinationFact { decls: Vec::new(), openings: Vec::new() })
+            .decls = decls.into_iter().collect();
+    }
+    for (file, ops) in openings {
+        facts
+            .entry(file)
+            .or_insert_with(|| DestinationFact { decls: Vec::new(), openings: Vec::new() })
+            .openings = ops.into_values().collect();
+    }
+    Ok(facts)
 }

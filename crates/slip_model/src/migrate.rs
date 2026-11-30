@@ -1782,19 +1782,48 @@ pub struct DestinationDecl {
     pub what: String,
 }
 
+/// One opening of `rule.from` in the blob's file that the destination's checks
+/// read (WP-193 fix round 3): the opening's first token is at `offset` (the
+/// fold's block `open_offset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DestinationOpening {
+    /// Byte offset of the opening's first token (expansion location) in the file.
+    pub offset: u64,
+    /// The opening is `inline` (the namespace is inline in this observer) or has a
+    /// written attribute, and `--to` writes more than one component there (WC3,
+    /// `nested_opening`).
+    pub forbids_tail: bool,
+    /// `0`, or the 1-based index of the least component of `--to` that an
+    /// object-like macro defined at the opening's name token names (WC1,
+    /// `to_is_macro`).
+    pub macro_depth: u64,
+}
+
 /// Built-in fact kind 32 (`FACT_KIND_DESTINATION`): the declarations at a prefix
-/// of `--to` written in the blob's file, as one observer reads them.
+/// of `--to` written in the blob's file, and the openings of `rule.from` there
+/// that a destination check refuses, as one observer reads them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DestinationFact {
-    /// Strictly ascending; not empty.
+    /// Strictly ascending.
     pub decls: Vec<DestinationDecl>,
+    /// Strictly ascending by `offset`; each with `forbids_tail || macro_depth > 0`.
+    /// `decls` and `openings` are not both empty.
+    pub openings: Vec<DestinationOpening>,
 }
 
 impl DestinationFact {
     /// Checks invariants.
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.decls.is_empty() {
+        if self.decls.is_empty() && self.openings.is_empty() {
             return Err("DestinationFact is empty");
+        }
+        for (i, o) in self.openings.iter().enumerate() {
+            if !o.forbids_tail && o.macro_depth == 0 {
+                return Err("DestinationOpening records nothing");
+            }
+            if i > 0 && self.openings[i - 1].offset >= o.offset {
+                return Err("DestinationFact openings are not strictly ascending");
+            }
         }
         for (i, d) in self.decls.iter().enumerate() {
             if d.depth == 0 {
@@ -1817,6 +1846,10 @@ impl DestinationFact {
         e.count(self.decls.len());
         for d in &self.decls {
             e.uv(d.depth).uv(d.kind.code()).uv(d.offset).str(&d.what);
+        }
+        e.count(self.openings.len());
+        for o in &self.openings {
+            e.uv(o.offset).u8(u8::from(o.forbids_tail)).uv(o.macro_depth);
         }
         e.into_bytes()
     }
@@ -1847,11 +1880,33 @@ impl DestinationFact {
             }
             decls.push(decl);
         }
+        let n = d.count()?;
+        let mut openings: Vec<DestinationOpening> = Vec::with_capacity(n.min(1024));
+        for i in 0..n {
+            let at = d.offset();
+            let offset = d.uv()?;
+            let flag_at = d.offset();
+            let forbids_tail = match d.u8()? {
+                0 => false,
+                1 => true,
+                _ => {
+                    return Err(malformed(flag_at, "DestinationOpening forbids_tail is not 0 or 1"));
+                }
+            };
+            let macro_depth = d.uv()?;
+            if !forbids_tail && macro_depth == 0 {
+                return Err(malformed(at, "DestinationOpening records nothing"));
+            }
+            if i > 0 && openings[i - 1].offset >= offset {
+                return Err(malformed(at, "DestinationFact openings are not strictly ascending"));
+            }
+            openings.push(DestinationOpening { offset, forbids_tail, macro_depth });
+        }
         d.finish()?;
-        if decls.is_empty() {
+        if decls.is_empty() && openings.is_empty() {
             return Err(malformed(0, "DestinationFact is empty"));
         }
-        Ok(DestinationFact { decls })
+        Ok(DestinationFact { decls, openings })
     }
 
     /// Wraps as a [`FactRow`].
@@ -2476,6 +2531,12 @@ pub enum BlockRefusalKind {
     /// its uses cannot be requalified, so the root keeps its name and its movers are
     /// pinned (WP-175 fix round 10).
     UnkeyedUnit = 3,
+    /// The opening is `inline` (the namespace is inline in some observer) or carries
+    /// a written attribute, and `--to` writes more than one component there:
+    /// `inline namespace a::b {` and `namespace [[x]] a::b {` are ill-formed
+    /// (`09` §5.3 `nested_opening`). Pins the block's movers across every observer
+    /// (WP-193 fix round 3, WC3).
+    NestedOpening = 4,
 }
 
 impl BlockRefusalKind {
@@ -2488,6 +2549,7 @@ impl BlockRefusalKind {
             1 => Some(BlockRefusalKind::IncludeSplit),
             2 => Some(BlockRefusalKind::MacroBody),
             3 => Some(BlockRefusalKind::UnkeyedUnit),
+            4 => Some(BlockRefusalKind::NestedOpening),
             _ => None,
         }
     }
@@ -2497,6 +2559,7 @@ impl BlockRefusalKind {
             BlockRefusalKind::IncludeSplit => "include_split",
             BlockRefusalKind::MacroBody => "macro_body",
             BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
+            BlockRefusalKind::NestedOpening => "nested_opening",
         }
     }
 }

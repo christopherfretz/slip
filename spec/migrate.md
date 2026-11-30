@@ -68,6 +68,15 @@ Rule 7 guarantees forward extensibility: later packages (M4-F3, M4-F5, …) add
 new fact kinds (`kind >= 7`) in the same shard section and the same `FactBlob`
 format (`format = 1`) with no version change to existing blobs.
 
+Kind 32 (WP-193 fix round 2) rides rule 7 by design: a reader older than it
+accepts the row verbatim and ignores it, so it neither fails on a blob that
+carries one nor runs the destination checks (§4.6) that the row feeds. That is
+the format's promise, not an oversight; a run is folded by one build, which
+writes and reads its own rows. (Fix round 3 appended `openings` to the kind-32
+payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
+which fails closed. Kind 32 has not been released, so the format number is not
+bumped.)
+
 ### 2.2 Built-in fact kinds (`1..=6`, `32`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
@@ -529,15 +538,37 @@ From WP-193's block `32..=39`. Records, for the blob's file, every declaration
 this translation unit sees that names `rule.to` or one of its prefixes
 (`09` §4 S5, the destination path; §5.3 `inline_mismatch`, the root form).
 Read-only files are recorded too: a destination a dependency declares is the
-case the checks are for.
+case the checks are for. It also records (fix round 3) what the fold refuses
+at the openings of `rule.from` in the blob's file when it is owned.
 
 ```
-DestinationFact := decls: list<DestinationDecl>   non-empty; strictly ascending by (depth, kind, offset, what)
-DestinationDecl := depth:  uv     1..=to.len(): the prefix rule.to[..depth] the declaration names
-                   kind:   uv     1 = namespace, 2 = inline_namespace, 3 = not_namespace
-                   offset: uv     byte offset of the declaration's name (expansion location) in `file`
-                   what:   str    non-empty, for a person: `namespace`, `class`, `typedef`, ...
+DestinationFact    := decls:    list<DestinationDecl>     strictly ascending by (depth, kind, offset, what)
+                      openings: list<DestinationOpening>  strictly ascending by `offset`
+                      (not both empty)
+DestinationDecl    := depth:  uv     1..=to.len(): the prefix rule.to[..depth] the declaration names
+                      kind:   uv     1 = namespace, 2 = inline_namespace, 3 = not_namespace
+                      offset: uv     byte offset of the declaration's name (expansion location) in `file`
+                      what:   str    non-empty, for a person: `namespace`, `class`, `typedef`, ...
+DestinationOpening := offset:       uv  the opening's `open_offset` (the block's, §5)
+                      forbids_tail: u8  0 or 1
+                      macro_depth:  uv  0 = none, else 1..=to.len()
+                      (forbids_tail == 1 or macro_depth > 0)
 ```
+
+- `openings` (fix round 3): one entry per owned opening of `rule.from`
+  (`path_with_anon == rule.from`) at which this translation unit sees either
+  - `forbids_tail`: the tail `--to` writes there has more than one component
+    and the opening cannot take one (it is `inline`, or carries a written
+    attribute; the WB3 rule of §9, now the fold's, §4.6 WC3); or
+  - `macro_depth`: the least 1-based component of `rule.to`, among those the
+    renamed opening spells (past a shared parent prefix of a multi-component
+    `--from`), that is the name of an object-like macro (`#define` or `-D`)
+    in effect at the opening's name token: defined before it in translation
+    order and not ended before it by `#undef`, `-U`, a redefinition or
+    `pop_macro` (`push_macro` interruptions are not modelled: a macro pushed
+    and popped around the opening counts as in effect, conservatively). A
+    function-like macro does not expand before `{` and is not one. The
+    extractor requires the preprocessing record and fails without it.
 
 - `namespace` / `inline_namespace`: an opening of the namespace whose path is
   the prefix, written as a member of the prefix's parent (`rule.to[..depth-1]`,
@@ -550,9 +581,16 @@ DestinationDecl := depth:  uv     1..=to.len(): the prefix rule.to[..depth] the 
   unscoped enumerator of an enumeration in that scope, a concept, a
   using-declaration, a namespace alias; and a namespace of that name reached
   only through an inline or unnamed namespace (an opening in the parent would
-  extend it, [namespace.def.general]/2, not declare the destination). A class
-  member, a block-scope declaration, a scoped enumerator, a member of another
-  namespace, or a specialisation declares no name there and is not recorded.
+  declare a second namespace of that name beside it, which lookup then finds
+  ambiguous, not the destination). A block-scope function declaration or
+  `extern` variable (in a function, member function or lambda body) enters its
+  innermost enclosing namespace, as `rename`'s `name_taken` has it
+  (`spec/edits.md` §9.5: "A block-scope `extern` declaration enters its
+  innermost enclosing namespace"), and is recorded there, its `what` prefixed
+  `block-scope` (fix round 3, WC2). A class member, a local class, an ordinary
+  or `static` local variable, a block-scope using-declaration, a scoped
+  enumerator, a member of another namespace, or a specialisation declares no
+  name there and is not recorded.
 
 The fold (§4.6) reads every observer's rows; the map reads the folded root
 extension 32 (§5.1).
@@ -869,8 +907,8 @@ pub trait FoldRule {
 
 ### 4.6 The destination (`to_not_namespace`, root extension 32; WP-193 fix round 2)
 
-Over every observer's kind-32 rows (a row whose `depth` exceeds `rule.to.len()`
-fails the fold with `FoldError::BadBlob`):
+Over every observer's kind-32 rows (a row whose `depth` or `macro_depth`
+exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
 
 - **S5, the destination path (`09` §4 S5):** if any row is `not_namespace`, the
   fold fails before resolving the policy with `FoldError::ToNotNamespace`,
@@ -881,6 +919,29 @@ fails the fold with `FoldError::BadBlob`):
   ```
 
   It is an input error: no stay set cures it, and nothing is edited.
+- **WC1, a `--to` component that is a macro (fix round 3, `to_is_macro`):** an
+  opening whose block the fold does not keep whole (its disposition is not
+  `all_stayers`) and at which some observer records `macro_depth > 0` fails
+  the fold with `FoldError::ToIsMacro`, naming the least such opening by
+  `(file, offset)` and its least component:
+
+  ```
+  fold: to_is_macro: `<component>` is an object-like macro defined at the opening at <file>@<offset>: the renamed opening would expand it
+  ```
+
+  It is an input error, like `to_not_namespace` and `rename`'s `name_taken`
+  for a macro (`spec/edits.md` §9.5): the renamed opening would open the
+  macro's expansion (`acme_v2`, or nothing). A block every unit of which stays
+  is not rewritten and does not refuse.
+- **WC3, `nested_opening` (fix round 3):** an opening that some observer
+  records `forbids_tail` at, and whose disposition is not `all_stayers`, gets
+  the block refusal `nested_opening` (`BlockRefusalKind` 4) at
+  `(open_offset, close_offset)` pinning the movers of its subtree across every
+  observer, as `macro_body` does (§4.4); every block of its root is marked
+  refused (no wrap). With no mover anywhere, the empty-pin rule of §4.4 keeps
+  the root whole. Until fix round 3 each observer refused it with its local
+  movers, so an observer with none voted `keep` at a site no `replace` was at,
+  and the other observer's rename went through.
 - Otherwise, for each depth some observer declares as a namespace, the fold
   records whether some observer sees it inline and whether some observer sees it
   non-inline, as root extension row **32** (`BASIS_EXT_DESTINATION`), written
@@ -984,7 +1045,7 @@ BlockDisposition := all_movers = 1 | all_stayers = 2 | mixed = 3
 
 BlockRefusal     := lo: uv, hi: uv, kind: BlockRefusalKind, pins: list<digest>
                     open_offset <= lo < hi <= close_offset; pins strictly ascending
-BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3
+BlockRefusalKind := include_split = 1 | macro_body = 2 | unkeyed_unit = 3 | nested_opening = 4
 
 StayerRun        := lo: uv, hi: uv, keys: list<digest>
                     body_lo <= lo < hi <= body_hi; non-overlapping; keys non-empty, strictly ascending
@@ -1207,29 +1268,42 @@ lookup into shard section 41 (`consulted`):
   `edits.subjects`). If every block-level refusal of the opening has an empty
   pin set, the basis is broken (§4.4: a refusal pins something) and the map
   fails (WP-193 fix round 2, SF-B3).
+- **Multi-component `--to` openings (`Reason::NestedOpening = 25`, WB3, WC3)**:
+  when the replaced tail has more than one component (`--to acme::v2`),
+  `inline` openings and openings carrying written attributes (`[[...]]`, empty
+  `[[]]`, GNU `__attribute__`, or macro-expanded attributes in the opening
+  header; excluding out-of-header `#pragma` attributes) cannot be renamed.
+  From fix round 3 the fold refuses them (`nested_opening`, §4.6, from kind
+  32's `openings`) with the block's movers across every observer, and the
+  map writes that refusal by the basis rule above; an opening this observer
+  sees as one that the basis does not refuse `nested_opening` at is a broken
+  basis, and the map fails. Valid multi-component replacements are built as
+  structured pieces (`Piece::Identifier` interleaved with
+  `Piece::Literal("::")`), never string-joined code.
 - **Refusals with the block's movers as the pin set** (WP-193 fix round 2): the
-  two refusals of the opening's own header pin the movers of the opening's
-  subtree that this observer sees, as `macro_body` does (staying them leaves
-  the opening with nothing to edit); with no local mover the observer writes
-  `keep` at the anchor instead (the W4 rule), so the pin loop converges in
-  every order of the observers.
-  - **Multi-component `--to` openings (`Reason::NestedOpening = 25`, WB3)**: when
-    the replaced tail has more than one component (`--to acme::v2`), `inline`
-    openings and openings carrying written attributes (`[[...]]`, empty `[[]]`,
-    GNU `__attribute__`, or macro-expanded attributes in the opening header;
-    excluding out-of-header `#pragma` attributes) are refused with
-    `Reason::NestedOpening` (`pin none` until fix round 2). Valid
-    multi-component replacements are built as structured pieces
-    (`Piece::Identifier` interleaved with `Piece::Literal("::")`), never
-    string-joined code.
-  - **`inline_mismatch` at the root (`Reason::InlineMismatch = 27`, WB1)**: the
-    renamed opening writes the components of `rule.to` past the parent of
-    `rule.from`; the last is inline iff the root opening's namespace is inline
-    (its first declaration in this translation unit) and the tail has one
-    component, the others never are. When root extension 32 (§4.6) records some
-    observer seeing one of those prefixes with the other inline-ness, in either
-    direction and in any file (a read-only dependency included), the opening
-    is refused `inline_mismatch`.
+  refusals of the opening's own header pin the movers of the opening's subtree
+  that this observer sees, as `macro_body` does (staying them leaves the
+  opening with nothing to edit); with no local mover the observer votes `keep`
+  at the opening's name token (tier 0) or its owned macro body token (tier 2)
+  instead, the site another observer's `replace` is at, so reduce contests the
+  two (fix round 3, WC3; until then the keep was at the anchor, where nothing
+  contested it).
+  - **`inline_mismatch` at the root (`Reason::InlineMismatch = 27`, WB1,
+    SF-C1)**: the renamed opening writes the components of `rule.to` past the
+    parent of `rule.from`; the last is inline iff the opening is written
+    `inline` and the tail has one component, the others never are. The root's
+    inline-ness is read from every declaration of it in this translation unit
+    (fix round 3, SF-C1): it is inline iff one of them is written `inline`
+    (the keyword at the opening's start or before its name, in the file or a
+    macro body), read-only, kept and dependency declarations included.
+    - When root extension 32 (§4.6) records some observer seeing one of those
+      prefixes with the other inline-ness than the root's, in either direction
+      and in any file (a read-only dependency included), the opening is refused
+      `inline_mismatch`.
+    - When the tail has one component, the root is inline and the opening is
+      not written `inline` (SF-C1), the opening is refused `inline_mismatch`:
+      renaming it would move its members out of an inline namespace. The map
+      does not render the opening inline instead.
   Every refusal that applies is written at the anchor (a site refused for two
   reasons carries both in its pin entry, §8.1).
 - **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:

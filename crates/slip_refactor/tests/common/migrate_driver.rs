@@ -569,6 +569,7 @@ fn run_pipeline(
                 FoldError::PolicyNamesNothing { .. }
                     | FoldError::ObserverErrors { .. }
                     | FoldError::ToNotNamespace { .. }
+                    | FoldError::ToIsMacro { .. }
             );
             return Ok(CaseResult {
                 case: case_name.to_owned(),

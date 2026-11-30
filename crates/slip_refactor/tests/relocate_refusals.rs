@@ -1,6 +1,6 @@
-//! WP-193 fix round 2: the refusals of the block plan and their pin sets
-//! (`docs/wp/WP-193.md` "Fix round 2", `docs/design/09-namespace-migration.md`
-//! §4 S5, §5.3, §11.3).
+//! WP-193 fix rounds 2 and 3: the refusals of the block plan and their pin
+//! sets (`docs/wp/WP-193.md` "Fix round 2", "Fix round 3",
+//! `docs/design/09-namespace-migration.md` §4 S5, §5.3, §11.3).
 //!
 //! The class under test: a refusal or a user's `stay` that the block plan
 //! drops, or that its pin set makes uncurable, so the run either stops
@@ -138,6 +138,17 @@ fn pin_loop(
 /// `clang++-19 -std=c++20`, making an inline namespace reopened as non-inline
 /// an error (it changes lookup). `Err` names the first that fails.
 fn compile(tag: &str, post: &BTreeMap<String, Vec<u8>>, obs: Obs<'_>) -> Result<(), String> {
+    compile_with(tag, post, obs, &["-Werror=inline-namespace-reopened-noninline"])
+}
+
+/// [`compile`] with `extra` flags in place of its `-Werror`: for an image whose
+/// pre-image already reopens an inline namespace as non-inline (SF-C1).
+fn compile_with(
+    tag: &str,
+    post: &BTreeMap<String, Vec<u8>>,
+    obs: Obs<'_>,
+    extra: &[&str],
+) -> Result<(), String> {
     let pairs: Vec<(&str, &[u8])> = post.iter().map(|(k, v)| (k.as_str(), v.as_slice())).collect();
     let tree = Tree::new(&common::work_root(), &format!("{tag}-cxx"), &pairs).unwrap();
     let root = tree.root();
@@ -157,7 +168,8 @@ fn compile(tag: &str, post: &BTreeMap<String, Vec<u8>>, obs: Obs<'_>) -> Result<
     };
     for (tu, flags) in tus {
         let out = std::process::Command::new("clang++-19")
-            .args(["-std=c++20", "-fsyntax-only", "-Werror=inline-namespace-reopened-noninline"])
+            .args(["-std=c++20", "-fsyntax-only"])
+            .args(extra)
             .arg(format!("-I{}", root.display()))
             .args(&flags)
             .arg(root.join(&tu))
@@ -543,6 +555,17 @@ fn plan_observer(
     which: &str,
     patch: impl FnOnce(&mut FileBasisPart),
 ) -> Result<MigratePlan, String> {
+    plan_observer_with(tag, &rule(), files, which, patch)
+}
+
+/// [`plan_observer`] under the rule `r`.
+fn plan_observer_with(
+    tag: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    which: &str,
+    patch: impl FnOnce(&mut FileBasisPart),
+) -> Result<MigratePlan, String> {
     let pairs: Vec<(&str, &[u8])> = files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree = Tree::new(&common::work_root(), tag, &pairs).unwrap();
     let root_str = tree.root().to_string_lossy().into_owned();
@@ -567,14 +590,14 @@ fn plan_observer(
         .filter(|(n, _)| std::path::Path::new(n).extension().is_some_and(|e| e == "cpp"))
     {
         let obs = tree.observer(name, "c++20", &[&format!("-I{root_str}")]);
-        let (obs_c, own_c) = (obs.clone(), ownership.clone());
+        let (obs_c, own_c, r_c) = (obs.clone(), ownership.clone(), r.clone());
         let (mut map_shard, facts) = std::thread::Builder::new()
             .stack_size(slip_digest::STACK_SIZE)
             .spawn(move || {
                 let (opts, round) = parse(0);
                 slip_kiln::parse_observer_with(&obs_c, Phase::Map, round, opts, |unit| {
                     let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
-                    extract_facts(unit, &rule(), &own_c, &sp)
+                    extract_facts(unit, &r_c, &own_c, &sp)
                 })
             })
             .unwrap()
@@ -596,7 +619,7 @@ fn plan_observer(
             .map(|&(k, v)| (format!("{root_str}/{k}").into_bytes(), v.as_bytes().to_vec()))
             .collect(),
     );
-    let mut opts = FoldOptions::new(rule());
+    let mut opts = FoldOptions::new(r.clone());
     opts.policy = Policy::parse("").unwrap();
     let out = fold(&shards, &store, &files, &mut opts).unwrap();
 
@@ -611,6 +634,7 @@ fn plan_observer(
     }
 
     let req_id = content_digest(tag.as_bytes());
+    let r_p = r.clone();
     let (_, plan) = std::thread::Builder::new()
         .stack_size(slip_digest::STACK_SIZE)
         .spawn(move || {
@@ -619,7 +643,7 @@ fn plan_observer(
                 let sp = |f: FileId| unit.real_path(f).map_or_else(Vec::new, <[u8]>::to_vec);
                 let sites = Sites::new(unit, &ownership);
                 let fref = |f: FileId| sites.file_ref(f);
-                plan_unit(unit, &rule(), &ownership, req_id, &basis, &parts, &fref, &sp)
+                plan_unit(unit, &r_p, &ownership, req_id, &basis, &parts, &fref, &sp)
             })
         })
         .unwrap()
@@ -785,8 +809,29 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
     let set = lp.last.as_ref().unwrap();
     assert!(set.edit_set.as_ref().unwrap().pins.is_empty());
 
-    // Two observers: `-DX` refuses `nested_opening`, the other `crossing` (the name
-    // is a macro argument); both reasons reach the edit set's pin entry.
+    // Two observers: `-DX` refuses `inline_mismatch` (an inline root, a non-inline
+    // `acme` in a dependency), the other `crossing` (the name is a macro argument);
+    // both reasons reach the edit set's pin entry. (Until fix round 3 this was
+    // `nested_opening` under `-DX`; that is now a basis refusal every observer
+    // writes, below.)
+    let a = concat!(
+        "#ifdef X\n#include \"dep/acme.h\"\n#define INL inline\n#else\n#define INL\n#endif\n",
+        "#define OPEN(N) INL namespace N {\n",
+        "OPEN(legacy)\n",
+        "inline int k() { return 3; }\n",
+        "}\n",
+    );
+    let files = [("a.cpp", a), ("dep/acme.h", "#pragma once\nnamespace acme { inline int x; }\n")];
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
+    let lp = pin_loop("n-b2-two-observers", &rule(), "", &files, Some(obs));
+    let first = &lp.refusals[0];
+    let reasons: BTreeSet<&str> = first.iter().map(|l| &l[..l.find(' ').unwrap()]).collect();
+    assert!(reasons.contains("refuse(inline_mismatch)"), "{first:?}");
+    assert!(reasons.contains("refuse(crossing)"), "{first:?}");
+    assert_converged("n-b2-two-observers", &lp, Some(obs));
+
+    // WC3 (FR3): `nested_opening` is the fold's, pinned to the block's movers across
+    // every observer, so both observers write it with the same pins.
     let a = concat!(
         "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
         "#define OPEN(N) INL namespace N {\n",
@@ -794,12 +839,12 @@ fn n_b2_two_refusals_at_one_site_render_both_reasons() {
         "inline int k() { return 3; }\n",
         "}\n",
     );
-    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
-    let lp = pin_loop("n-b2-two-observers", &multi(), "", &[("a.cpp", a)], Some(obs));
-    let first = &lp.refusals[0];
-    let reasons: BTreeSet<&str> = first.iter().map(|l| &l[..l.find(' ').unwrap()]).collect();
-    assert!(reasons.len() >= 2, "{first:?}");
-    assert_converged("n-b2-two-observers", &lp, Some(obs));
+    let lp = pin_loop("n-b2-nested-basis", &multi(), "", &[("a.cpp", a)], Some(obs));
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(nested_opening) a.cpp:7:1 pin legacy::k()".to_owned()])
+    );
+    assert_converged("n-b2-nested-basis", &lp, Some(obs));
 }
 
 #[test]
@@ -1049,4 +1094,479 @@ fn sf_b2_member_level_refusal_inside_a_nested_opening_fails_closed() {
     let files = [("inc.h", inc), ("a.cpp", a)];
     let lp = probe("sf-b2-nested-member", &rule(), "stay legacy::sub::s()\n", &files, None);
     assert_unplanned("sf-b2-nested-member", &lp, "a.cpp:3:1", "include_split");
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 3. The class: the destination of a block rename is checked against
+// less than every way a name can come to mean something else in some observer
+// (macros, block-scope declarations, untouched inline declarations, refusals no
+// keep contests).
+
+const G: &str = "namespace legacy {\ninline int f() { return 1; }\n}\n";
+
+fn assert_to_is_macro(name: &str, lp: &Loop, component: &str) {
+    assert!(
+        matches!(&lp.end, End::FoldError(e)
+            if e.contains("to_is_macro") && e.contains(&format!("`{component}` is an object-like macro"))),
+        "{name}: {:?} {:?}",
+        lp.end,
+        lp.refusals
+    );
+    assert_eq!(lp.rounds, 1, "{name}: refused at the rule, before any edit");
+}
+
+#[test]
+fn wc1_an_object_like_macro_named_like_a_to_component_refuses_the_rule() {
+    // An ABI-versioning macro in a read-only dependency: `namespace acme {` would
+    // open `acme_v2`.
+    let dep = "#pragma once\n#define acme acme_v2\n";
+    let a = format!("#include \"dep/abi.h\"\n{G}");
+    let lp = probe("wc1-abi-dep", &rule(), "", &[("dep/abi.h", dep), ("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-abi-dep", &lp, "acme");
+    if let End::FoldError(e) = &lp.end {
+        assert!(e.contains("a.cpp@21"), "names the opening: {e}");
+    }
+    // On the command line.
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-Dacme=other"])];
+    let lp = probe("wc1-cmdline", &rule(), "", &[("a.cpp", G)], Some(obs));
+    assert_to_is_macro("wc1-cmdline", &lp, "acme");
+    // Empty, and with a value.
+    for (tag, def) in [("empty", "#define acme\n"), ("one", "#define acme 1\n")] {
+        let name = format!("wc1-{tag}");
+        let a = format!("{def}{G}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_to_is_macro(&name, &lp, "acme");
+    }
+    // In one observer of two, in either order.
+    let a = format!("#ifdef M\n#define acme other\n#endif\n{G}");
+    for (i, obs) in [
+        &[("a.cpp", &[][..]), ("a.cpp", &["-DM"][..])][..],
+        &[("a.cpp", &["-DM"][..]), ("a.cpp", &[][..])][..],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("wc1-one-observer-{i}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], Some(obs));
+        assert_to_is_macro(&name, &lp, "acme");
+    }
+    // A later component of `--to`.
+    let a = format!("#define v2 v3\n{G}");
+    let lp = probe("wc1-v2", &multi(), "", &[("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-v2", &lp, "v2");
+    // Both: the least component is named.
+    let a = format!("#define v2 v3\n#define acme x\n{G}");
+    let lp = probe("wc1-both", &multi(), "", &[("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-both", &lp, "acme");
+}
+
+#[test]
+fn wc1_macros_that_do_not_expand_in_the_renamed_opening_rename() {
+    let cases: &[(&str, String)] = &[
+        // A function-like macro does not expand before `{`.
+        ("function-like", format!("#define acme(x) x\n{G}")),
+        // Defined only after the last rewritten opening.
+        ("after", format!("{G}#define acme 1\n")),
+        // Ended before the opening.
+        ("undef", format!("#define acme 1\n#undef acme\n{G}")),
+        // A config header that defines it only under an `#if` no observer takes.
+        ("cfg-skipped", format!("#include \"cfg.h\"\n{G}")),
+    ];
+    let cfg = "#pragma once\n#ifdef ABI2\n#define acme acme_abi2\n#endif\n";
+    for (tag, a) in cases {
+        let name = format!("wc1-ok-{tag}");
+        let lp = probe(&name, &rule(), "", &[("cfg.h", cfg), ("a.cpp", a)], None);
+        assert_converged(&name, &lp, None);
+        assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
+    }
+    // `-D` then `-U`: not defined at the opening.
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &["-Dacme=other", "-Uacme"])];
+    let lp = probe("wc1-ok-cmdline-undef", &rule(), "", &[("a.cpp", G)], Some(obs));
+    assert_converged("wc1-ok-cmdline-undef", &lp, Some(obs));
+    // A multi-component `--from`: the shared parent `legacy` is not respelled, so a
+    // macro of that name (here the identity) is not one; `v2` is.
+    let r = MigrateRule::parse("legacy::v1", "legacy::v2").unwrap();
+    let body = "namespace legacy {\nnamespace v1 {\ninline int f() { return 1; }\n}\n}\n";
+    let a = format!("#define legacy legacy\n{body}");
+    let lp = probe("wc1-ok-parent", &r, "", &[("a.cpp", &a)], None);
+    assert_converged("wc1-ok-parent", &lp, None);
+    assert!(post(&lp, "a.cpp").contains("namespace v2 {\ninline int f()"));
+    let a = format!("#define v2 v3\n{body}");
+    let lp = probe("wc1-tail", &r, "", &[("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-tail", &lp, "v2");
+    // A block that is not rewritten (every unit stays) at a macro: nothing to expand.
+    let a = format!("#define acme 1\n{G}");
+    let lp = probe("wc1-ok-all-stay", &rule(), "stay legacy::f()\n", &[("a.cpp", &a)], None);
+    assert_converged("wc1-ok-all-stay", &lp, None);
+    assert_eq!(post(&lp, "a.cpp"), a);
+}
+
+#[test]
+fn wc1_variants_through_configuration_and_undef() {
+    // A config header defines it only under `#if`, which one observer takes.
+    let cfg = "#pragma once\n#if defined(ABI2)\n#define acme acme_abi2\n#endif\n";
+    let a = format!("#include \"cfg.h\"\n{G}");
+    let obs: &[(&str, &[&str])] = &[("a.cpp", &[]), ("a.cpp", &["-DABI2"])];
+    let lp = probe("wc1-cfg-if", &rule(), "", &[("cfg.h", cfg), ("a.cpp", &a)], Some(obs));
+    assert_to_is_macro("wc1-cfg-if", &lp, "acme");
+    // A `-U` removes the `-D` in one observer only: the other still refuses.
+    let obs: &[(&str, &[&str])] =
+        &[("a.cpp", &["-Dacme=other", "-Uacme"]), ("a.cpp", &["-Dacme=other"])];
+    let lp = probe("wc1-cmdline-undef-one", &rule(), "", &[("a.cpp", G)], Some(obs));
+    assert_to_is_macro("wc1-cmdline-undef-one", &lp, "acme");
+    // `#undef` only after the block: defined at the opening.
+    let a = format!("#define acme 1\n{G}#undef acme\n");
+    let lp = probe("wc1-undef-after", &rule(), "", &[("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-undef-after", &lp, "acme");
+    // Defined in a header included before the block, then redefined to itself.
+    let dep = "#pragma once\n#define acme acme_v2\n";
+    let a = format!("#include \"dep/abi.h\"\n#undef acme\n#define acme acme\n{G}");
+    let lp = probe("wc1-redefined", &rule(), "", &[("dep/abi.h", dep), ("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-redefined", &lp, "acme");
+    // Two openings, a macro defined between them: the second one refuses.
+    let a = format!("{G}#define acme 1\nnamespace legacy {{\ninline int g() {{ return 2; }}\n}}\n");
+    let lp = probe("wc1-between", &rule(), "", &[("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-between", &lp, "acme");
+    // `push_macro`/`pop_macro` around the block brings it back before the opening.
+    let a = format!(
+        "#define acme 1\n#pragma push_macro(\"acme\")\n#undef acme\n#pragma pop_macro(\"acme\")\n{G}"
+    );
+    let lp = probe("wc1-pop", &rule(), "", &[("a.cpp", &a)], None);
+    assert_to_is_macro("wc1-pop", &lp, "acme");
+}
+
+#[test]
+fn wc2_block_scope_declarations_enter_the_innermost_namespace() {
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "extern-var",
+            "inline void g() { extern int acme; }\n",
+            "`acme` is a block-scope variable",
+        ),
+        ("fn-decl", "inline void g() { void acme(); }\n", "`acme` is a block-scope function"),
+        (
+            "lambda",
+            "inline auto lam = [] { extern int acme; return 0; };\n",
+            "`acme` is a block-scope variable",
+        ),
+        (
+            "extern-c-fn",
+            "extern \"C\" inline void g() { extern int acme; }\n",
+            "`acme` is a block-scope variable",
+        ),
+        (
+            "extern-c-block",
+            "extern \"C\" { inline void g() { void acme(); } }\n",
+            "`acme` is a block-scope function",
+        ),
+        (
+            "friend-in-local-class",
+            "inline void g() { void acme(); struct L { friend void acme(); }; }\n",
+            "`acme` is a block-scope function",
+        ),
+        (
+            "nested-block",
+            "inline void g() { { if (true) { extern int acme; } } }\n",
+            "`acme` is a block-scope variable",
+        ),
+    ];
+    for (tag, decl, what) in cases {
+        let name = format!("wc2-{tag}");
+        let a = format!("{decl}{G}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_fold_refused(&name, &lp, what);
+    }
+    // A later component of `--to`, in its prefix namespace.
+    let a = format!("namespace acme {{\ninline void g() {{ extern int v2; }}\n}}\n{G}");
+    let lp = probe("wc2-component", &multi(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("wc2-component", &lp, "`acme::v2` is a block-scope variable");
+    // In a member function: the innermost namespace, not the class.
+    let a = format!("struct S {{ void m() {{ extern int acme; }} }};\n{G}");
+    let lp = probe("wc2-method", &rule(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("wc2-method", &lp, "`acme` is a block-scope variable");
+}
+
+#[test]
+fn wc2_block_scope_names_that_stay_in_the_block_rename() {
+    let cases: &[(&str, &str)] = &[
+        ("local-class", "inline void g() { struct acme {}; }\n"),
+        ("local-var", "inline int g() { int acme = 0; return acme; }\n"),
+        ("static-local", "inline int g() { static int acme = 0; return acme; }\n"),
+        (
+            "using",
+            "namespace o { inline int acme; }\ninline int g() { using o::acme; return acme; }\n",
+        ),
+        ("friend-class-in-local-class", "inline void g() { struct L { friend class acme; }; }\n"),
+        // In another namespace: it enters that one.
+        ("other-ns", "namespace o { inline void g() { extern int acme; } }\n"),
+    ];
+    for (tag, decl) in cases {
+        let name = format!("wc2-ok-{tag}");
+        let a = format!("{decl}{G}");
+        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_converged(&name, &lp, None);
+        assert!(post(&lp, "a.cpp").contains("namespace acme {\ninline int f()"), "{name}");
+    }
+}
+
+#[test]
+fn wc3_nested_opening_is_pinned_across_observers_and_converges() {
+    // `-DX` sees the attributed opening and no member; the other observer renames.
+    // The fold refuses `nested_opening` with the block's movers from every observer,
+    // so both observers write it; once they stay, nothing is edited.
+    let a = concat!(
+        "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
+        "namespace ATTR legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n}\n",
+    );
+    let orders: [&[(&str, &[&str])]; 2] =
+        [&[("a.cpp", &["-DX"]), ("a.cpp", &[])], &[("a.cpp", &[]), ("a.cpp", &["-DX"])]];
+    for (i, o) in orders.iter().enumerate() {
+        let name = format!("wc3-attr-{i}");
+        let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
+        assert_eq!(
+            lp.refusals[0],
+            BTreeSet::from(["refuse(nested_opening) a.cpp:6:1 pin legacy::f()".to_owned()]),
+            "{name}"
+        );
+        assert_converged(&name, &lp, Some(o));
+        assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()), "{name}");
+    }
+    // `-DX` sees `k` only; the other `k` and `m`: the pins are both.
+    let a = concat!(
+        "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
+        "namespace ATTR legacy {\ninline int k() { return 1; }\n",
+        "#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
+    );
+    let o: &[(&str, &[&str])] = &[("a.cpp", &["-DX"]), ("a.cpp", &[])];
+    let lp = probe("wc3-local-pins-then-keep", &multi(), "", &[("a.cpp", a)], Some(o));
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(
+            ["refuse(nested_opening) a.cpp:6:1 pin legacy::k(), legacy::m()".to_owned()]
+        )
+    );
+    assert_converged("wc3-local-pins-then-keep", &lp, Some(o));
+    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
+    // The same with `inline` from a configuration macro.
+    let a = concat!(
+        "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
+        "INL namespace legacy {\ninline int k() { return 1; }\n",
+        "#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
+    );
+    // (`INL` empty puts the opening's start at `namespace`: the two readings are two
+    // blocks of the basis, so `m` is pinned a round later, by `include_split`.)
+    let lp = probe("wc3-inline-config", &multi(), "", &[("a.cpp", a)], Some(o));
+    assert_converged("wc3-inline-config", &lp, Some(o));
+    assert_eq!(post(&lp, "a.cpp"), a);
+    // With no member under `-DX`, its block keeps at the name token, which the
+    // other reading's `replace` is at.
+    let a = concat!(
+        "#ifdef X\n#define INL inline\n#else\n#define INL\n#endif\n",
+        "INL namespace legacy {\n#ifndef X\ninline int m() { return 2; }\n#endif\n}\n",
+    );
+    for (i, o) in [o, &[("a.cpp", &[][..]), ("a.cpp", &["-DX"][..])][..]].into_iter().enumerate() {
+        let name = format!("wc3-inline-config-no-member-{i}");
+        let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
+        if lp.end == End::Converged {
+            assert_eq!(post(&lp, "a.cpp"), a, "{name}");
+        }
+    }
+    // The other observer's movers are in a header `-DX` does not include.
+    let body = "inline int m() { return 2; }\n";
+    let a = concat!(
+        "#ifdef X\n#define ATTR [[deprecated]]\n#else\n#define ATTR\n#endif\n",
+        "namespace ATTR legacy {\n#ifndef X\n#include \"body.h\"\n#endif\n}\n",
+    );
+    let files = [("body.h", body), ("a.cpp", a)];
+    let lp = probe("wc3-movers-in-unincluded-header", &multi(), "", &files, Some(o));
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(nested_opening) a.cpp:6:1 pin legacy::m()".to_owned()])
+    );
+    assert_converged("wc3-movers-in-unincluded-header", &lp, Some(o));
+    assert_eq!((lp.rounds, post(&lp, "a.cpp")), (2, a.to_owned()));
+}
+
+#[test]
+fn wc3_attribute_variants() {
+    // `[[gnu::visibility]]` in one observer, both orders.
+    let a = concat!(
+        "#ifdef X\n#define ATTR [[gnu::visibility(\"default\")]]\n#else\n#define ATTR\n#endif\n",
+        "namespace ATTR legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n}\n",
+    );
+    let orders: [&[(&str, &[&str])]; 2] =
+        [&[("a.cpp", &["-DX"]), ("a.cpp", &[])], &[("a.cpp", &[]), ("a.cpp", &["-DX"])]];
+    for (i, o) in orders.iter().enumerate() {
+        let name = format!("wc3-visibility-{i}");
+        let lp = probe(&name, &multi(), "", &[("a.cpp", a)], Some(o));
+        assert_eq!(
+            lp.refusals[0],
+            BTreeSet::from(["refuse(nested_opening) a.cpp:6:1 pin legacy::f()".to_owned()]),
+            "{name}"
+        );
+        assert_converged(&name, &lp, Some(o));
+        assert_eq!(post(&lp, "a.cpp"), a, "{name}");
+    }
+    // Alignment attributes in the opening: the GNU ones are accepted and ignored by
+    // clang, and refuse; `alignas` is ill-formed on a namespace (clang: "'alignas'
+    // attribute only applies to variables, data members and tag types"), which Kiln
+    // does not diagnose (a Kiln finding of fix round 3), and refuses too.
+    for (tag, attr) in [
+        ("gnu-aligned", "[[gnu::aligned(8)]]"),
+        ("attribute", "__attribute__((aligned(8)))"),
+        ("alignas", "alignas(8)"),
+    ] {
+        let name = format!("wc3-{tag}");
+        let a = format!("namespace {attr} legacy {{\ninline int f() {{ return 1; }}\n}}\n");
+        let lp = pin_loop(&name, &multi(), "", &[("a.cpp", &a)], None);
+        assert_eq!(
+            lp.refusals[0],
+            BTreeSet::from(["refuse(nested_opening) a.cpp:1:1 pin legacy::f()".to_owned()]),
+            "{name}"
+        );
+        assert_eq!((&lp.end, post(&lp, "a.cpp")), (&End::Converged, a.clone()), "{name}");
+        if tag != "alignas" {
+            compile(&name, &lp.last.as_ref().unwrap().actual_post, None).unwrap();
+        }
+    }
+    // An inline root and an inline nested destination: `inline namespace acme::v2`
+    // is ill-formed whatever the destination is.
+    let dep = "#pragma once\nnamespace acme {\ninline namespace v2 {}\n}\n";
+    let a = "#include \"dep/acme.h\"\ninline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let lp = probe("wc3-inline-dest", &multi(), "", &[("dep/acme.h", dep), ("a.cpp", a)], None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from([
+            "refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned(),
+            "refuse(nested_opening) a.cpp:2:1 pin legacy::f()".to_owned()
+        ])
+    );
+    assert_converged("wc3-inline-dest", &lp, None);
+}
+
+#[test]
+fn wc3_a_keep_contests_the_other_observer_s_replace_at_the_name_token() {
+    // `-DX` reads an inline root and a non-inline `acme` (`inline_mismatch`, local)
+    // but no member, so it votes `keep`; the other observer renames. The keep is at
+    // the name token, where the other's replace is, so the run does not rename the
+    // opening under `-DX`'s feet (`inline namespace acme` after `namespace acme`).
+    let a = concat!(
+        "#ifdef X\n#include \"dep/acme.h\"\n#define INL inline\n#else\n#define INL\n#endif\n",
+        "INL namespace legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n}\n",
+    );
+    let dep = "#pragma once\nnamespace acme { inline int x; }\n";
+    let files = [("dep/acme.h", dep), ("a.cpp", a)];
+    let orders: [&[(&str, &[&str])]; 2] =
+        [&[("a.cpp", &["-DX"]), ("a.cpp", &[])], &[("a.cpp", &[]), ("a.cpp", &["-DX"])]];
+    for (i, o) in orders.iter().enumerate() {
+        let name = format!("wc3-keep-site-{i}");
+        let lp = probe(&name, &rule(), "", &files, Some(o));
+        assert_ne!(lp.end, End::Converged, "{name}: the opening must not be renamed");
+    }
+}
+
+#[test]
+fn sf_c1_an_inline_root_reopened_without_inline_refuses() {
+    // The root is inline through a read-only dependency's declaration; the owned
+    // reopening is written without `inline`. Renaming it would move `f` out of an
+    // inline namespace (`u` finds it through `legacy` today).
+    let dep = "#pragma once\ninline namespace legacy {\n}\n";
+    let a = "#include \"dep/legacy.h\"\nnamespace legacy {\ninline int f() { return 1; }\n}\ninline int u() { return f(); }\n";
+    let files = [("dep/legacy.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("sf-c1-dep", &rule(), "", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+    );
+    assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 2, a.to_owned()));
+    compile_with("sf-c1-dep", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
+
+    // Declared inline only through a macro in the dependency.
+    let dep = "#pragma once\n#define LEGACY_NS inline namespace legacy {}\nLEGACY_NS\n";
+    let files = [("dep/legacy.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("sf-c1-dep-macro", &rule(), "", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::f()".to_owned()])
+    );
+    assert_eq!((&lp.end, post(&lp, "a.cpp")), (&End::Converged, a.to_owned()));
+
+    // h.h's inline opening is kept (all its members stay); a.cpp's plain reopening
+    // would be renamed.
+    let h = "#pragma once\ninline namespace legacy {\ninline int s() { return 0; }\n}\n";
+    let a = "#include \"h.h\"\nnamespace legacy {\ninline int m() { return 1; }\n}\ninline int u() { return m() + s(); }\n";
+    let files = [("h.h", h), ("a.cpp", a)];
+    let lp = pin_loop("sf-c1-kept", &rule(), "stay legacy::s()\n", &files, None);
+    assert_eq!(
+        lp.refusals[0],
+        BTreeSet::from(["refuse(inline_mismatch) a.cpp:2:1 pin legacy::m()".to_owned()])
+    );
+    assert_eq!(
+        (&lp.end, post(&lp, "a.cpp"), post(&lp, "h.h")),
+        (&End::Converged, a.to_owned(), h.to_owned())
+    );
+    compile_with("sf-c1-kept", &lp.last.as_ref().unwrap().actual_post, None, &[]).unwrap();
+
+    // Controls: an inline reopening, written directly or through a macro, renames.
+    for (tag, open) in [("inline", "inline namespace legacy"), ("macro", "INL namespace legacy")] {
+        let name = format!("sf-c1-ok-{tag}");
+        let a = format!(
+            "#define INL inline\ninline namespace legacy {{\ninline int s() {{ return 0; }}\n}}\n{open} {{\ninline int m() {{ return 1; }}\n}}\n"
+        );
+        let lp = probe(&name, &rule(), "", &[("a.cpp", &a)], None);
+        assert_converged(&name, &lp, None);
+        assert_eq!(lp.rounds, 1, "{name}");
+    }
+}
+
+#[test]
+fn sf_c2_destination_records_kill_the_surviving_mutants() {
+    // C3: a destination made by a macro.
+    let a = format!("#define MK(n) struct n {{}};\nMK(acme)\n{G}");
+    let lp = probe("sf-c2-macro-made", &rule(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("sf-c2-macro-made", &lp, "`acme` is a class");
+    let dep = "#pragma once\n#define MK(n) struct n {};\nMK(acme)\n";
+    let a = format!("#include \"dep/acme.h\"\n{G}");
+    let lp =
+        probe("sf-c2-macro-made-dep", &rule(), "", &[("dep/acme.h", dep), ("a.cpp", &a)], None);
+    assert_fold_refused("sf-c2-macro-made-dep", &lp, "`acme` is a class");
+    // C6: a using-declaration named like the destination.
+    let a =
+        format!("namespace other {{ inline int acme() {{ return 0; }} }}\nusing other::acme;\n{G}");
+    let lp = probe("sf-c2-using", &rule(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("sf-c2-using", &lp, "`acme` is a using-declaration");
+    let a = format!("namespace other {{ struct acme {{}}; }}\nusing other::acme;\n{G}");
+    let lp = probe("sf-c2-using-class", &rule(), "", &[("a.cpp", &a)], None);
+    assert_fold_refused("sf-c2-using-class", &lp, "using-declaration");
+}
+
+#[test]
+fn sf_c2_the_destination_extension_is_consulted_once_per_unit() {
+    use slip_model::migrate::{BASIS_EXT_DESTINATION, consult_root_ext_key};
+    let key = consult_root_ext_key(BASIS_EXT_DESTINATION);
+    // Two openings that need rename: one consult.
+    let src = format!("{G}namespace legacy {{\ninline int g() {{ return 2; }}\n}}\n");
+    let plan = plan_observer("sf-c2-consult", &[("a.cpp", &src)], "a.cpp", |_| {}).unwrap();
+    assert_eq!(plan.consulted.keys.iter().filter(|k| **k == key).count(), 1);
+    // A unit with no opening that needs rename does not consult it.
+    let plan = plan_observer(
+        "sf-c2-no-consult",
+        &[("a.cpp", "namespace other {\ninline int f() { return 1; }\n}\n")],
+        "a.cpp",
+        |_| {},
+    )
+    .unwrap();
+    assert!(!plan.consulted.keys.contains(&key));
+}
+
+#[test]
+fn wc3_a_local_nested_opening_the_basis_does_not_refuse_fails_closed() {
+    // The basis loses the fold's `nested_opening` refusal: the plan must not rename
+    // an inline root to a multi-component tail.
+    let src = "inline namespace legacy {\ninline int f() { return 1; }\n}\n";
+    let err = plan_observer_with("wc3-fail-closed", &multi(), &[("a.cpp", src)], "a.cpp", |part| {
+        part.blocks[0].refusals.clear()
+    })
+    .unwrap_err();
+    assert!(err.contains("nested_opening") && err.contains("a.cpp:1:1"), "{err}");
 }

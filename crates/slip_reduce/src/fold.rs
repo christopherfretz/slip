@@ -248,6 +248,12 @@ pub enum FoldError {
     /// before any edit (`to_not_namespace`). The least such declaration by
     /// `(prefix, file, offset, what)` is named.
     ToNotNamespace { prefix: String, what: String, file: Vec<u8>, offset: u64 },
+    /// WP-193 FR3 (WC1, `09` §4 S5): a component of `--to` is an object-like macro
+    /// (a `#define` or `-D`) defined, in some observer, at an opening the plan
+    /// rewrites: the renamed opening would expand it. Refused at the rule, before
+    /// any edit (`to_is_macro`), as `rename`'s `name_taken`. The least such opening
+    /// by `(file, offset)` is named, with the least component defined there.
+    ToIsMacro { component: String, file: Vec<u8>, offset: u64 },
 }
 
 impl fmt::Display for FoldError {
@@ -310,13 +316,23 @@ impl fmt::Display for FoldError {
                 write!(f, "fold: reading {}: {detail}", String::from_utf8_lossy(file))
             }
             FoldError::ToNotNamespace { prefix, what, file, offset } => {
-                let article = if what.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
+                let article =
+                    if what.starts_with(['a', 'e', 'i', 'o', 'u']) && !what.starts_with("using") {
+                        "an"
+                    } else {
+                        "a"
+                    };
                 write!(
                     f,
                     "fold: to_not_namespace: `{prefix}` is {article} {what} at {}@{offset}, not a namespace: no opening of the destination can be written",
                     String::from_utf8_lossy(file)
                 )
             }
+            FoldError::ToIsMacro { component, file, offset } => write!(
+                f,
+                "fold: to_is_macro: `{component}` is an object-like macro defined at the opening at {}@{offset}: the renamed opening would expand it",
+                String::from_utf8_lossy(file)
+            ),
             FoldError::FriendFirstDeclaration { dependent, primary } => write!(
                 f,
                 "fold: friend_first_declaration: tie {dependent} -> {primary} (a friend-first or block-scope declaration, or an S7 link) has one end staying and one moving"
@@ -625,6 +641,10 @@ fn fold_from_summary(
     // least declaration at a prefix of `--to` that is not a namespace.
     let mut dest_prefixes: BTreeMap<u64, (bool, bool)> = BTreeMap::new();
     let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
+    // WP-193 FR3 (WC1, WC3): the openings of `--from` some observer records as
+    // forbidding a multi-component tail, and the least `--to` component that is an
+    // object-like macro there (`0`: none), by `(file, open offset)`.
+    let mut dest_openings: BTreeMap<(Vec<u8>, u64), (bool, u64)> = BTreeMap::new();
 
     for (&blob_id, &(multiplicity, blob_idx)) in &blob_counts {
         let bytes = blobs
@@ -858,6 +878,22 @@ fn fold_from_summary(
                                     dest_conflict = Some(cand);
                                 }
                             }
+                        }
+                    }
+                    for op in fact.openings {
+                        if op.macro_depth > to_len {
+                            return Err(FoldError::BadBlob {
+                                blob: blob_id,
+                                detail: format!(
+                                    "destination row: macro depth {} exceeds `--to`'s {to_len} components",
+                                    op.macro_depth
+                                ),
+                            });
+                        }
+                        let e = dest_openings.entry((blob.file.clone(), op.offset)).or_default();
+                        e.0 |= op.forbids_tail;
+                        if op.macro_depth > 0 && (e.1 == 0 || op.macro_depth < e.1) {
+                            e.1 = op.macro_depth;
                         }
                     }
                 }
@@ -1435,6 +1471,46 @@ fn fold_from_summary(
                         .extend(subtree_movers[r].iter().copied());
                     for b in 0..n {
                         if root_of[b] == r {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
+            // WP-193 FR3 (WC1): an opening the plan rewrites, at which some observer has
+            // an object-like macro named like a component of `--to`, refuses the rule.
+            // WC3: one that cannot take a multi-component `--to` tail (`inline`, an
+            // attribute) refuses `nested_opening` with its subtree's movers across every
+            // observer, as `macro_body` does, so an observer with no local mover there
+            // still writes the refusal (`09` §5.3); with no mover anywhere, the empty-pin
+            // rule below keeps the root whole.
+            for i in 0..n {
+                let (open_offset, acc) = ordered[i];
+                if dispositions[i] == BlockDisposition::AllStayers {
+                    continue;
+                }
+                let Some(&(forbids_tail, macro_depth)) =
+                    dest_openings.get(&(file.clone(), open_offset))
+                else {
+                    continue;
+                };
+                if macro_depth > 0 {
+                    let component =
+                        String::from_utf8_lossy(&options.rule.to[(macro_depth - 1) as usize])
+                            .into_owned();
+                    return Err(FoldError::ToIsMacro {
+                        component,
+                        file: file.clone(),
+                        offset: open_offset,
+                    });
+                }
+                if forbids_tail {
+                    refusal_maps[i]
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::NestedOpening))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == root_of[i] {
                             block_refused[b] = true;
                         }
                     }

@@ -518,6 +518,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
 
         let needs_rename =
             matches!(decision.disposition, BlockDisposition::AllMovers | BlockDisposition::Mixed);
+        let mut keep_only = false;
 
         // SF-B2 (FR2): this package plans a basis refusal only at the root opening of a
         // block that needs rename (`lo == open_offset`). A member-level refusal
@@ -570,7 +571,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
             let mut mover_refusals: Vec<Reason> = Vec::new();
 
             // W2: for a multi-component `--to` tail, `inline namespace a::b` and
-            // `namespace [[attr]] a::b` are ill-formed in C++.
+            // `namespace [[attr]] a::b` are ill-formed in C++. WC3 (FR3): the fold
+            // refuses it (`nested_opening`, kind 32's openings) with the block's movers
+            // across every observer, written above by W1; one this observer sees that
+            // the basis does not refuse is a broken basis: fail closed.
             if new_tail.len() > 1
                 && opening_forbids_multi_component_tail(
                     ast,
@@ -580,8 +584,28 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     open_file,
                     open_offset,
                 )
+                && !decision
+                    .refusals
+                    .iter()
+                    .any(|r| r.lo == open_offset && r.kind == BlockRefusalKind::NestedOpening)
             {
-                mover_refusals.push(Reason::NestedOpening);
+                return Err(format!(
+                    "plan_blocks: the opening at {} cannot take the multi-component `--to` \
+                     tail but the basis does not refuse it (`nested_opening`, `09` §5.3)",
+                    site_text(sm, open_file, &file_path, open_offset)
+                ));
+            }
+
+            // SF-C1 (FR3): the root's inline-ness comes from every declaration of it in
+            // this observer, read-only, kept and dependency ones included. An opening
+            // written without `inline` that would be renamed while the root is inline
+            // moves its members out of an inline namespace: refuse `inline_mismatch`.
+            // (A longer tail at an inline root is `nested_opening` above.)
+            if new_tail.len() == 1
+                && root_declared_inline(ast, sm, d)
+                && !opening_written_inline(ast, sm, d)
+            {
+                mover_refusals.push(Reason::InlineMismatch);
             }
 
             // WB1 (FR2): the destination's inline-ness at the root (`09` §5.3,
@@ -598,12 +622,11 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     ),
                 });
             }
-            if let Some(Some(dest)) = &destination {
-                let root_inline =
-                    ast.decls.namespace(ast.first(d)).is_some_and(NamespaceData::is_inline);
-                if inline_mismatch(dest, rule, new_tail.len(), root_inline) {
-                    mover_refusals.push(Reason::InlineMismatch);
-                }
+            if let Some(Some(dest)) = &destination
+                && inline_mismatch(dest, rule, new_tail.len(), root_declared_inline(ast, sm, d))
+                && !mover_refusals.contains(&Reason::InlineMismatch)
+            {
+                mover_refusals.push(Reason::InlineMismatch);
             }
 
             if !mover_keys.is_empty() {
@@ -631,11 +654,10 @@ pub fn plan_blocks<L: BasisPartLoader>(
                 }
                 continue;
             }
-            if !mover_refusals.is_empty() {
-                builder.push_keep(anc_file, anc_lo, anc_hi, tiers::T0, None, files)?;
-                kept += 1;
-                continue;
-            }
+            // WC3 (FR3): with no local mover the opening votes `keep` at its name
+            // token (or its owned macro body token), the site another observer's
+            // `replace` is at, so reduce contests the two (`09` §5.3).
+            keep_only = !mover_refusals.is_empty();
         }
 
         // Classify the root opening's name token (`ext.name`).
@@ -643,7 +665,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
         match located {
             // Tier 0 in an owned file: M1 / M3 rename, or M2 keep vote.
             Located::At { file: name_file, lo, hi, tier: tiers::T0, macro_site: None } => {
-                if needs_rename {
+                if needs_rename && !keep_only {
                     if let Some(rf) = member_refusal {
                         return Err(unplanned_refusal(sm, open_file, &file_path, rf));
                     }
@@ -703,7 +725,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
                     // §9.3 row 1: owned macro body -> vote at the body token (`tiers::T2`,
                     // `spec/edits.md` §4.7); `macro_site` is set iff the invocation is in `def_file`.
                     let body_macro = invocation_macro_site(unit, ext.name.lo, def_file);
-                    if needs_rename {
+                    if needs_rename && !keep_only {
                         if let Some(rf) = member_refusal {
                             return Err(unplanned_refusal(sm, open_file, &file_path, rf));
                         }
@@ -986,12 +1008,56 @@ fn nested_opening_decision<L: BasisPartLoader>(
     Ok(basis.block_decision(&path, offset)?.map(|dec| (*ext, file, offset, path, dec)))
 }
 
+/// Whether some declaration of the namespace `d`'s entity in this unit is written
+/// `inline` (SF-C1, FR3): read-only, kept and dependency declarations included.
+pub(super) fn root_declared_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+    ast.redecls_of(d).any(|r| opening_written_inline(ast, sm, r))
+}
+
+/// Whether the opening of the namespace declaration `d` is written `inline` (the
+/// keyword at its start, or before its name in `namespace a::inline b`), spelled
+/// in the file or in a macro body. Not the AST flag, which an extension takes from
+/// the original (`kiln_sema` `check_namespace_inline_mismatch`).
+pub(super) fn opening_written_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+    let Some(ext) = ast.decl_extents.get(d) else {
+        return ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+    };
+    let text_at = |loc: Loc| -> Option<(&str, usize)> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let sp = if loc.is_macro() { sm.spelling_loc(loc) } else { loc };
+        let (f, off) = sm.offset_of(sp)?;
+        Some((sm.text(f), off as usize))
+    };
+    let is_ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    if let Some((text, off)) = text_at(ext.full.lo)
+        && let Some(rest) = text.as_bytes().get(off..)
+        && rest.starts_with(b"inline")
+        && rest.get(6).is_none_or(|&c| !is_ident(c))
+    {
+        return true;
+    }
+    if let Some((text, off)) = text_at(ext.name.lo)
+        && let Some(before) = text.as_bytes().get(..off)
+    {
+        let trimmed = before.trim_ascii_end();
+        if trimmed.ends_with(b"inline")
+            && trimmed.len().checked_sub(7).is_none_or(|i| !is_ident(trimmed[i]))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// The claim reason of a basis block refusal.
 fn block_refusal_reason(kind: BlockRefusalKind) -> Reason {
     match kind {
         BlockRefusalKind::IncludeSplit => Reason::IncludeSplit,
         BlockRefusalKind::MacroBody => Reason::MacroBody,
         BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
+        BlockRefusalKind::NestedOpening => Reason::NestedOpening,
     }
 }
 
@@ -1035,7 +1101,7 @@ fn qualified_name_pieces(components: &[Vec<u8>]) -> Vec<Piece> {
 
 /// Start `(file, open_offset)` of a namespace opening's `ext.full`, independent
 /// of whether `ext.full.hi` resides in the same file (W3).
-fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
+pub(super) fn opening_start(sm: &SourceManager, span: Span) -> Option<(FileId, u64)> {
     if !span.lo.is_valid() {
         return None;
     }
@@ -1069,7 +1135,7 @@ fn opening_anchor(
 /// Returns `true` when namespace opening `d` is `inline` or carries written
 /// attributes (`[[...]]`, GNU `__attribute__`, etc.) that make a multi-component
 /// `--to` tail ill-formed in C++ (`inline namespace a::b` / `namespace [[attr]] a::b`).
-fn opening_forbids_multi_component_tail(
+pub(super) fn opening_forbids_multi_component_tail(
     ast: &Ast,
     sm: &SourceManager,
     d: DeclId,

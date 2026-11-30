@@ -640,20 +640,20 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 30 and 39 are
+reader knows: a file with one is `UnknownSection`. Ids 30, 39 and 45 are
 not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
 36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
 `insertions`; WP-175 took sections 40 and 41 for `facts` and `consulted`;
 WP-187 took section 42 for `relaxed`; WP-172 took section 43
 for `owned_lists`; WP-180 fix round 4 took section 44 for
-`ownership_pending`; WP-189 fix round 3 takes section 45 for `relaxed`
-(retiring 42); WP-193 took section 46 for `pins`; WP-180 limit (iii)
-took section 47 for `cmdline_skipped`).
+`ownership_pending`; WP-193 took section 46 for `pins`; WP-180 limit (iii)
+took section 47 for `cmdline_skipped`; 45 is left to WP-189 fix round 3,
+which is not on this revision).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187, 43 by WP-172, 44 by
-WP-180 (fix round 4), 45 by WP-189 (fix round 3), 46 by WP-193, and 47 by
+WP-180 (fix round 4), 46 by WP-193, and 47 by
 WP-180 (limit (iii) follow-up), without a change of the
 shard's version: a reader that predates one refuses a shard that has it
 (the ids are critical), and a shard without them reads as before (a map
@@ -671,11 +671,11 @@ cross-section presence semantics such as WP-112's required `names`), and
 shard of the old `digests` payload is already refused by retired id 19).
 An `edits`, `watched_rows`, `facts`, `consulted`, `owned_lists` or `pins` section
 in a shard of phase `verify`, or a `surplus`, `binding`, `rule_use`, `spellings`,
-`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `relaxed` or `ownership_pending` section in a shard of phase
+`rebuilt_use`, `existing_use`, `ownership`, `token_use`, `relaxed`, `ownership_pending` or `cmdline_skipped` section in a shard of phase
 `map`, is `Malformed` at the first byte of the section's payload, JSON
 path `sections.<name>`.
 So are `edits`, `surplus`, `rule_use`, `spellings`, `rebuilt_use`, `existing_use`,
-`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending` and `pins` in a shard whose status is not `ok`,
+`ownership`, `token_use`, `watched_rows`, `consulted`, `relaxed`, `owned_lists`, `ownership_pending`, `pins` and `cmdline_skipped` in a shard whose status is not `ok`,
 `facts` in one whose status is neither `ok` nor `diagnosed`, and
 `binding` in one whose status is `failed` (only). The phase is checked
 before the status. Their own invariants are `edits.md` §4.7,
@@ -685,13 +685,13 @@ before the status. Their own invariants are `edits.md` §4.7,
 `ownership` (35, §8.9), `token_use` (36), `watched_rows` (37, §8.10),
 `insertions` (38, `edits.md` §4.7), `facts` (40, `migrate.md` §3),
 `consulted` (41, `migrate.md` §6.2), `relaxed` (42, §8.11),
-`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), and `pins` (46, `migrate.md` §8.2), each section's phase and status first. An
+`owned_lists` (43, §8.12), `ownership_pending` (44, `verify.md` §9.3), `pins` (46, `migrate.md` §8.2), and `cmdline_skipped` (47, `verify.md` §9.3), each section's phase and status first. An
 `insertions` or `pins` section without `edits`, or empty, is `Malformed` at the first
 byte of its payload, JSON path `sections.insertions` or `sections.pins`.
 
 Section 27 (`names`, WP-112) changed the version to 2 (above): every
 shard a reader of version 2 reads, of either phase, is one that could
-have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44, 45 and 46, and a version-1 shard, which predates `names`, is
+have 27, 28, 29, 31, 33, 34, 35, 36, 37, 38, 40, 41, 42, 43, 44, 46 and 47, and a version-1 shard, which predates `names`, is
 refused whatever its sections (a version-1 shard with 25 or 29 included).
 `names` and `rule_use` (29) are independent: a verify shard may have
 either, both or neither, and neither's rows refer to the other's. It is present **exactly when** `digests`
