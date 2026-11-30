@@ -562,7 +562,10 @@ fn plan_observer(
     let mut store = TestStore(BTreeMap::new());
     let mut shards = Vec::new();
     let mut planned = None;
-    for &(name, _) in files.iter().filter(|(n, _)| n.ends_with(".cpp")) {
+    for &(name, _) in files
+        .iter()
+        .filter(|(n, _)| std::path::Path::new(n).extension().is_some_and(|e| e == "cpp"))
+    {
         let obs = tree.observer(name, "c++20", &[&format!("-I{root_str}")]);
         let (obs_c, own_c) = (obs.clone(), ownership.clone());
         let (mut map_shard, facts) = std::thread::Builder::new()
@@ -686,10 +689,7 @@ fn sf_b2_refusal_of_a_block_that_needs_no_rename_fails_closed() {
         }];
     })
     .unwrap_err();
-    assert!(
-        err.contains("unplanned_refusal") && err.contains("refuse(include_split)"),
-        "{err}"
-    );
+    assert!(err.contains("unplanned_refusal") && err.contains("refuse(include_split)"), "{err}");
     assert!(err.contains("a.cpp:1:1"), "{err}");
 }
 
@@ -706,8 +706,8 @@ fn sf_b1_every_observer_of_a_refused_opening_writes_the_basis_pin_set() {
     let c = "namespace legacy {\n#include \"x.h\"\n}\nint uc() { return legacy::legacy::f(); }\n";
     let files = [("x.h", x), ("a.cpp", a), ("b.cpp", b), ("c.cpp", c)];
     let split = |which: &str| -> Vec<usize> {
-        let plan = plan_observer(&format!("sf-b1-observer-{which}"), &files, which, |_| {})
-            .unwrap();
+        let plan =
+            plan_observer(&format!("sf-b1-observer-{which}"), &files, which, |_| {}).unwrap();
         plan.pins
             .unwrap_or_default()
             .iter()
@@ -761,8 +761,9 @@ fn n_b1_an_inline_root_s_pins_name_what_stay_names() {
 
     // The edit set's subjects display by the same name (what `slip migrate` prints
     // when no ownership fact names the key).
-    let res = run_inline_case("n-b1-subjects", multi(), "", &[("a.cpp", a)], &[], "refused", &[], None)
-        .unwrap();
+    let res =
+        run_inline_case("n-b1-subjects", multi(), "", &[("a.cpp", a)], &[], "refused", &[], None)
+            .unwrap();
     let set = res.edit_set.as_ref().unwrap();
     let shown: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
     assert!(shown.contains("legacy::f()") && !shown.contains("f()"), "{shown:?}");

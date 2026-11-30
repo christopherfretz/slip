@@ -61,14 +61,14 @@ Invariants checked by `FactBlob::from_bytes` and `FactBlob::validate`:
 | 3 | `rows` is non-empty | `Malformed` |
 | 4 | Every `row.kind >= 1` | `Malformed` |
 | 5 | `rows` are strictly ascending by `kind` | `Malformed` |
-| 6 | For built-in kinds `1..=6`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
-| 7 | For unknown kinds `kind >= 7`, `row.payload` is accepted verbatim | — |
+| 6 | For built-in kinds `1..=6` and `32`, `row.payload` satisfies that kind's decoder and invariants | `Malformed` |
+| 7 | For other kinds (`kind >= 7`, not `32`), `row.payload` is accepted verbatim | — |
 
 Rule 7 guarantees forward extensibility: later packages (M4-F3, M4-F5, …) add
 new fact kinds (`kind >= 7`) in the same shard section and the same `FactBlob`
 format (`format = 1`) with no version change to existing blobs.
 
-### 2.2 Built-in fact kinds (`1..=6`)
+### 2.2 Built-in fact kinds (`1..=6`, `32`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -472,6 +472,40 @@ UsedDeclaredOnlyFact := incomplete: bool          1 iff this file's use record i
 
 At least one of `used` must be non-empty or `incomplete == true`.
 
+#### Kind 32 — `destination` (`FACT_KIND_DESTINATION`, WP-193 fix round 2)
+
+From WP-193's block `32..=39`. Records, for the blob's file, every declaration
+this translation unit sees that names `rule.to` or one of its prefixes
+(`09` §4 S5, the destination path; §5.3 `inline_mismatch`, the root form).
+Read-only files are recorded too: a destination a dependency declares is the
+case the checks are for.
+
+```
+DestinationFact := decls: list<DestinationDecl>   non-empty; strictly ascending by (depth, kind, offset, what)
+DestinationDecl := depth:  uv     1..=to.len(): the prefix rule.to[..depth] the declaration names
+                   kind:   uv     1 = namespace, 2 = inline_namespace, 3 = not_namespace
+                   offset: uv     byte offset of the declaration's name (expansion location) in `file`
+                   what:   str    non-empty, for a person: `namespace`, `class`, `typedef`, ...
+```
+
+- `namespace` / `inline_namespace`: an opening of the namespace whose path is
+  the prefix, written as a member of the prefix's parent (`rule.to[..depth-1]`,
+  inline and unnamed namespaces spelled); the kind is the inline-ness of the
+  namespace's **first** declaration in this translation unit.
+- `not_namespace`: anything else that the prefix's last component names as a
+  member of the parent's scope as qualified lookup sees it (inline and unnamed
+  namespaces transparent): a class or class template, a typedef or alias
+  declaration, a variable, a function or function template, an enumeration, an
+  unscoped enumerator of an enumeration in that scope, a concept, a
+  using-declaration, a namespace alias; and a namespace of that name reached
+  only through an inline or unnamed namespace (an opening in the parent would
+  extend it, [namespace.def.general]/2, not declare the destination). A class
+  member, a block-scope declaration, a scoped enumerator, a member of another
+  namespace, or a specialisation declares no name there and is not recorded.
+
+The fold (§4.6) reads every observer's rows; the map reads the folded root
+extension 32 (§5.1).
+
 ## 3. Shard section 40 (`facts`)
 
 Section id **40** (`facts`) of a `SHRD` container (`spec/model.md` §8) carries
@@ -539,6 +573,11 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
   (`legacy::x`, `legacy::h()`), so `stay legacy::x` names it (WP-175 fix
   round 8, SF-H3). A bare `stay x` or `moves x` never names it, even when
   no other entity is called `x` (fix round 9, SF-I3).
+  The same holds for a member of an **inline** root namespace, which clang
+  prints unqualified (`f()` for `legacy::f`). The qualified name is
+  `slip_model::migrate::policy_name(display, namespace_path)`, and the map
+  displays subjects, and so pins, by it (WP-193 fix round 2, N-B1), so a
+  rendered pin always names its entity as a `stay` entry.
 - `stay <path>::*` matches every entity whose `namespace_path` has `<path>` as
   a prefix.
 - A matched entity that no observer saw as its own unit and whose ownership
@@ -772,6 +811,37 @@ pub trait FoldRule {
 }
 ```
 
+### 4.6 The destination (`to_not_namespace`, root extension 32; WP-193 fix round 2)
+
+Over every observer's kind-32 rows (a row whose `depth` exceeds `rule.to.len()`
+fails the fold with `FoldError::BadBlob`):
+
+- **S5, the destination path (`09` §4 S5):** if any row is `not_namespace`, the
+  fold fails before resolving the policy with `FoldError::ToNotNamespace`,
+  naming the least such declaration by `(depth, file, offset, what)`:
+
+  ```
+  fold: to_not_namespace: `<prefix>` is a|an <what> at <file>@<offset>, not a namespace: no opening of the destination can be written
+  ```
+
+  It is an input error: no stay set cures it, and nothing is edited.
+- Otherwise, for each depth some observer declares as a namespace, the fold
+  records whether some observer sees it inline and whether some observer sees it
+  non-inline, as root extension row **32** (`BASIS_EXT_DESTINATION`), written
+  before any pluggable rule's root rows (a rule that also emits kind 32 is a
+  duplicate) and omitted when no observer declares any prefix:
+
+```
+DestinationExtension := prefixes: list<DestinationPrefix>   non-empty; strictly ascending by `depth`
+DestinationPrefix    := depth: uv                            >= 1
+                        flags: u8                            bit 0: some observer sees it inline,
+                                                             bit 1: some observer sees it non-inline;
+                                                             1, 2 or 3 (0 and > 3 are malformed)
+```
+
+The map reads it once per translation unit, at the first root opening that
+needs rename (§9), recording the root-extension lookup in section 41.
+
 ## 5. The basis format (`BASI` v1 and parts)
 
 The folded decisions are frozen as a `BASI` container (`BasisRoot`, version 1)
@@ -961,11 +1031,19 @@ Both sections carry the same canonical payload:
 
 ```
 Pins     := list<PinEntry>        non-empty; strictly ascending by `site`
-PinEntry := site: PinSite
-            pins: list<KeyId>     strictly ascending (empty = `pin none`, incurable)
+PinEntry := site:    PinSite
+            pins:    list<KeyId>   strictly ascending (empty = `pin none`, incurable)
+            reasons: list<Reason>  non-empty, strictly ascending, never `none` or `outcome_only`
 PinSite  := tag = 0, place: Place           range site (edits.claims / set.refusals)
           | tag = 1, site:  InsertSite      insertion site (insertions.claims / insertions.refusals)
 ```
+
+`reasons` (WP-193 fix round 2, N-B2) is every reason a `refuse` claim at the
+site was given, by any claim of the shard (section 46) or of any refusing
+observer (EDTS 3): a site refused for two reasons says both, where the claim's
+own `reason` keeps only the least (`spec/edits.md` §4.3). `Reason` is the enum
+of `spec/edits.md` §4.2, encoded as its `uv` code. (Sections 46 and EDTS 3 are
+WP-193's and had no reader before this field.)
 
 Ordering on `PinSite`: `Range(file, lo, hi)` sorts before `Insert(file, at, side, rank)`;
 within each variant, lexicographically by all fields.
@@ -976,11 +1054,13 @@ In JSON (`sections.pins`):
 [
   {
     "site": { "range": { "file": 0, "lo": 16, "hi": 24 } },
-    "pins": ["<64-hex-key>"]
+    "pins": ["<64-hex-key>"],
+    "reasons": ["include_split", "inline_mismatch"]
   },
   {
     "site": { "insert": { "file": 0, "at": 42, "side": "before", "rank": 0 } },
-    "pins": []
+    "pins": [],
+    "reasons": ["operator_unknown"]
   }
 ]
 ```
@@ -1001,6 +1081,10 @@ Checked in order:
 | 6 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
 | 7 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
 | 8 | every key in `entry.pins` is a subject of `edits.subjects` | offending digest | `sections.pins[i].pins[j]` |
+| 8a | each `entry.reasons` is non-empty | entry's first byte | `sections.pins[i]` |
+| 8b | each `entry.reasons` strictly ascending | offending reason | `sections.pins[i].reasons[j]` |
+| 8c | no `entry.reasons` element is `none` or `outcome_only` | offending reason | `sections.pins[i].reasons[j]` |
+| 8d | every `Refuse` claim's `reason` is in its site's `entry.reasons` | entry's first byte | `sections.pins[i]` |
 | 9 | bijection with `edits`: every `entry.site` has a `Refuse` claim in `edits.claims` or `edits.insertions`, and every such `Refuse` claim has a pin entry | `site` tag byte, else payload start | `sections.pins[i].site`, else `sections.pins` |
 | 10 | when section 41 (`consulted`) is present and `edits` (`failure` absent) has any `Refuse` claim in `edits.claims` or `edits.insertions`, section 46 (`pins`) MUST be present | first byte of `edits` payload | `sections.pins` |
 
@@ -1013,6 +1097,7 @@ Checked in order:
 | 3 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
 | 4 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
 | 5 | every key in `entry.pins` is a subject of `set.subjects` | offending digest | `sections.pins[i].pins[j]` |
+| 5a | each `entry.reasons` is non-empty, strictly ascending, and holds no `none` or `outcome_only` | entry's first byte, else offending reason | `sections.pins[i]`, else `sections.pins[i].reasons[j]` |
 | 6 | every `entry.site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | `site` tag byte | `sections.pins[i].site` |
 
 ### 8.3 Join in reduce
@@ -1025,10 +1110,15 @@ combines their pin sets per site as a commutative, associative join:
 - An empty pin set (`Some([])`, `pin none`) means **incurable** and **absorbs**
   in the join: `Some([]) ⊕ Some(x) = Some([])` and `Some(x) ⊕ Some([]) = Some([])`.
   Block-level and block-name refusals never emit an empty pin set (when an
-  observer sees no local movers at an uneditable block name, it writes `keep`,
-  §9); empty pin sets are reserved for genuinely incurable refusals (such as
-  `nested_opening`, `operator_unknown`, or R5).
+  observer sees no local movers at an uneditable block name, or at an opening
+  refused `nested_opening` or `inline_mismatch`, it writes `keep`, §9); empty
+  pin sets are reserved for genuinely incurable refusals (such as
+  `operator_unknown`, or R5). (`nested_opening` wrote `pin none` until WP-193
+  fix round 2, WB3.)
 - Two non-empty pin sets union: `Some(a) ⊕ Some(b) = Some(a ∪ b)`.
+- The reasons of a site always union, whatever the pin sets (WP-193 fix round
+  2, N-B2): the run report renders one line per reason at the site, each with
+  the site's joined pin set.
 - `Some([])` (`pin none`) remains distinct from `None` (absent pin set, e.g.
   from a non-migration shard): `Some(x) ⊕ None = Some(x)`, `None ⊕ None = None`.
   While `09` §11.2's text output renders both absent and empty pin sets as
@@ -1058,18 +1148,57 @@ lookup into shard section 41 (`consulted`):
   (`lo == open_offset`) is emitted as `refuse(include_split)`,
   `refuse(macro_body)`, or `refuse(unkeyed_unit)` (`Reason::UnkeyedUnit = 26`)
   at the opening's anchor with its basis pins (every pin registered in
-  `edits.subjects`).
-- **Multi-component `--to` openings (`Reason::NestedOpening = 25`)**: when the
-  replaced tail has more than one component (`--to acme::v2`) and `needs_rename`
-  is true, `inline` openings and openings carrying written attributes (`[[...]]`,
-  empty `[[]]`, GNU `__attribute__`, or macro-expanded attributes in the opening
-  header; excluding out-of-header `#pragma` attributes) are refused with
-  `Reason::NestedOpening` and `pin none` at the opening's anchor. Valid
-  multi-component replacements are built as structured pieces (`Piece::Identifier`
-  interleaved with `Piece::Literal("::")`), never string-joined code.
+  `edits.subjects`). If every block-level refusal of the opening has an empty
+  pin set, the basis is broken (§4.4: a refusal pins something) and the map
+  fails (WP-193 fix round 2, SF-B3).
+- **Refusals with the block's movers as the pin set** (WP-193 fix round 2): the
+  two refusals of the opening's own header pin the movers of the opening's
+  subtree that this observer sees, as `macro_body` does (staying them leaves
+  the opening with nothing to edit); with no local mover the observer writes
+  `keep` at the anchor instead (the W4 rule), so the pin loop converges in
+  every order of the observers.
+  - **Multi-component `--to` openings (`Reason::NestedOpening = 25`, WB3)**: when
+    the replaced tail has more than one component (`--to acme::v2`), `inline`
+    openings and openings carrying written attributes (`[[...]]`, empty `[[]]`,
+    GNU `__attribute__`, or macro-expanded attributes in the opening header;
+    excluding out-of-header `#pragma` attributes) are refused with
+    `Reason::NestedOpening` (`pin none` until fix round 2). Valid
+    multi-component replacements are built as structured pieces
+    (`Piece::Identifier` interleaved with `Piece::Literal("::")`), never
+    string-joined code.
+  - **`inline_mismatch` at the root (`Reason::InlineMismatch = 27`, WB1)**: the
+    renamed opening writes the components of `rule.to` past the parent of
+    `rule.from`; the last is inline iff the root opening's namespace is inline
+    (its first declaration in this translation unit) and the tail has one
+    component, the others never are. When root extension 32 (§4.6) records some
+    observer seeing one of those prefixes with the other inline-ness, in either
+    direction and in any file (a read-only dependency included), the opening
+    is refused `inline_mismatch`.
+  Every refusal that applies is written at the anchor (a site refused for two
+  reasons carries both in its pin entry, §8.1).
+- **Basis refusals this package does not plan (`unplanned_refusal`, SF-B2)**:
+  dropping a refusal would move what it protects (a user's `stay` among them).
+  So the map fails closed, with the error
+  `unplanned_refusal: <path>:<line>:<column>: refuse(<kind>) with <n> pin(s) is a basis refusal WP-193 does not plan (...)`,
+  when (a) a root opening it renames (a `replace` at its name token, tier 0
+  or an owned macro body's tier 2) has a member-level refusal in its decision
+  (`lo != open_offset`: an `#include` at member level that declares a stayer
+  and a mover, `macro_body` of a member); (b) a nested opening inside a root it
+  renames has a member-level refusal in its own decision; or (c) a block whose
+  disposition needs no rename (`AllStayers`) carries a refusal. A refusal at a
+  nested opening's own offset (its views disagree: a header read nested under
+  two paths) is planned instead, at the nested opening's anchor with its basis
+  pins, the claim an observer reading the opening as a root writes too. Inside
+  a root that is refused or kept, nothing moves in the round and nothing is
+  checked. M4-M1b (WP-194) consumes (a) and (b) when it writes wraps.
 - **M1 (`BlockDisposition::AllMovers`)**: emits `replace` at the root opening's
   name token (`ext.name`) with structured name pieces and `subjects` equal to
   the sorted mover keys in the opening's subtree (never naming any stayer).
+  A subject displays by the name a `stay` entry names it by (`policy_name`:
+  the display, qualified by the namespace path recorded in the ownership fact
+  when it carries no `::` before its parameters, as a member of an inline root
+  does), so every rendered pin can be pasted into the policy (WP-193 fix round
+  2, N-B1); the fold resolves policy entries by the same name.
   Both `namespace legacy {` and nested-form `namespace legacy::a::b {` share
   `open_offset` on their root component (`kiln/spec/ast.md` §19.4); nested
   openings inside a renamed block (`path_with_anon != rule.from`) receive no
@@ -1106,9 +1235,9 @@ here per `spec/model.md` §8):
 |---|---|
 | `m4.m1a.openings` | Owned root namespace openings (`path_with_anon == rule.from`) inspected by `plan_blocks` in this observer |
 | `m4.m1a.renamed` | Tier-0 `replace` claims emitted for root namespace openings |
-| `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, and empty-local-mover uneditable block names) |
+| `m4.m1a.kept` | `keep` votes emitted (tier-0 M2 `AllStayers`, empty-mover unrecorded openings, empty-local-mover uneditable block names, and empty-local-mover openings refused `nested_opening` or `inline_mismatch` elsewhere) |
 | `m4.m1a.macro_votes` | Tier-2 `replace` or `keep` votes emitted at owned macro-body tokens |
-| `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals, unrecorded `include_split`, `nested_opening`, and read-only/crossing block-name refusals) |
+| `m4.m1a.refused` | `refuse` claims emitted by `plan_blocks` (basis block refusals at root and nested openings, unrecorded `include_split`, `nested_opening`, `inline_mismatch`, and read-only/crossing block-name refusals) |
 
 ## Tests
 

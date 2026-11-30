@@ -557,8 +557,9 @@ namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
 unit under `from` with no unit key (`09-namespace-migration.md` §5.3).
 `inline_mismatch` = 27 (WP-193 fix round 2): the root opening being renamed
 and a declaration of the destination namespace that some observer sees
-disagree on `inline` (§5.3 of `09`, the root form). All were added without a change of shard format version, as `instantiated`,
-`rebuilt` and `captured_at_instance` were.
+disagree on `inline` (§5.3 of `09`, the root form). All were added without
+a change of shard format version, as `instantiated`, `rebuilt` and
+`captured_at_instance` were.
 
 **Pieces** are those of `api.md` §7.1, and mean what it says:
 
