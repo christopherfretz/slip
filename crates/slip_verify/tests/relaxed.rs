@@ -47,6 +47,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         keep,
         rows,
         hider,
+        clear: !hider,
         elems,
         non_overloadable: false,
         constraint_spine: false,
@@ -62,6 +63,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         keep: false,
         rows: 0,
         hider: false,
+        clear: false,
         elems: Vec::new(),
         non_overloadable: false,
         constraint_spine: false,
@@ -356,7 +358,7 @@ fn step_2r_hider_and_created_refusal() {
         1,
         0x10,
         b"sp",
-        vec![set_site(false, 1, true, vec![elem])], // hider on HAVING side
+        vec![set_site(false, 1, true, vec![elem.clone()])], // hider on HAVING side
     )];
     let ru_post_h = vec![relaxed_unit(
         GroupClass::Declared,
@@ -377,7 +379,7 @@ fn step_2r_hider_and_created_refusal() {
     assert!(cmp_h.accepted.is_empty(), "hider on having side must not pass");
     assert_eq!(cmp_h.relaxed_stats.refused, 1);
 
-    // Flip hider to lacking side (post) -> passes!
+    // Flip hider to lacking side (post), the having side clear -> passes!
     let ru_post_h2 = vec![relaxed_unit(
         GroupClass::Declared,
         1,
@@ -385,14 +387,77 @@ fn step_2r_hider_and_created_refusal() {
         b"sp",
         vec![set_site(false, 1, true, vec![])],
     )];
+    let ru_pre_c = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, false, vec![elem.clone()])],
+    )];
     let cmp_h2 = compare_groups_relaxed(
         &[&pre],
         &[&post],
         &Exemptions::none(),
-        Some(&RelaxedContext { pre: &ru_pre_h, post: &ru_post_h2, ..cx }),
+        Some(&RelaxedContext { pre: &ru_pre_c, post: &ru_post_h2, ..cx }),
     )
     .unwrap();
     assert_eq!(cmp_h2.accepted.len(), 1);
+
+    // WP-189 FR5 (WA-fr5-u): the hider decides only when the image that has
+    // the element is `clear`. A having side with a hider too, or with a
+    // using on its chain (`hider` and `clear` both false), refuses, lost or
+    // gained: the hider did not make the difference.
+    for (label, hider, clear) in [("having hider", true, false), ("having using", false, false)] {
+        let mut having = set_site(false, 1, hider, vec![elem.clone()]);
+        having.clear = clear;
+        let ru_has = vec![relaxed_unit(GroupClass::Declared, 1, 0x10, b"sp", vec![having.clone()])];
+        let lost = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &ru_has, post: &ru_post_h2, ..cx }),
+        )
+        .unwrap();
+        assert!(lost.accepted.is_empty(), "{label}: a lost scoped 1 is refused");
+        let ru_has_post = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![having])];
+        let ru_lacks_pre = vec![relaxed_unit(
+            GroupClass::Declared,
+            1,
+            0x10,
+            b"sp",
+            vec![set_site(false, 1, true, vec![])],
+        )];
+        let gained = compare_groups_relaxed(
+            &[&pre],
+            &[&post],
+            &Exemptions::none(),
+            Some(&RelaxedContext { pre: &ru_lacks_pre, post: &ru_has_post, ..cx }),
+        )
+        .unwrap();
+        assert!(gained.accepted.is_empty(), "{label}: a gained scoped 1 is refused");
+    }
+    let ru_has_post = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x11,
+        b"sp",
+        vec![set_site(false, 1, false, vec![elem.clone()])],
+    )];
+    let ru_lacks_pre = vec![relaxed_unit(
+        GroupClass::Declared,
+        1,
+        0x10,
+        b"sp",
+        vec![set_site(false, 1, true, vec![])],
+    )];
+    let gained_ok = compare_groups_relaxed(
+        &[&pre],
+        &[&post],
+        &Exemptions::none(),
+        Some(&RelaxedContext { pre: &ru_lacks_pre, post: &ru_has_post, ..cx }),
+    )
+    .unwrap();
+    assert_eq!(gained_ok.accepted.len(), 1, "control: a gained scoped 1, pre hider, post clear");
 
     // 3b) WP-189 FR2 MF1/MF2: `scoped` 3 (a non-moving source member) and 4 (a
     // destination member at a stayer) never pass, even with `hider` true on the
@@ -892,6 +957,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         keep: false,
         rows: 1,
         hider: false,
+        clear: false,
         elems: vec![e_post.clone(), e_post],
         non_overloadable: false,
         constraint_spine: false,

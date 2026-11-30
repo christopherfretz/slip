@@ -49,6 +49,21 @@ pub(crate) const SCOPED_NON_MOVING: u64 = slip_model::relaxed::SCOPED_NON_MOVING
 /// (WP-189 FR2 MF2): never passes.
 pub(crate) const SCOPED_STAYER: u64 = slip_model::relaxed::SCOPED_STAYER;
 
+/// The state of a set site's lexical chain for its name (WP-189 FR5,
+/// WA-fr5-u; `spec/digest.md` §8.1): `hider` is `Hider`, `clear` is `Clear`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Chain {
+    /// A used rule's namespace on the chain declares the name before the
+    /// site, with no using on the chain below it: ordinary lookup stops there.
+    Hider,
+    /// A using-directive, or a using-declaration of the name, on the chain
+    /// before the site, or a chain that cannot be named (fail closed).
+    Closed,
+    /// Ordinary lookup from the site reaches the global namespace with no
+    /// hider and no using on the chain.
+    Clear,
+}
+
 /// Used-namespace-rule scope carried from the post-image walk (step 1) to the
 /// pre-image walk (step 4) (`m4-trusted-base-gaps.md` §3.1; WP-189).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -967,29 +982,36 @@ impl RuleScope {
         namespace_keys(ast, rules, ns).iter().any(|k| self.target_keys.contains(k))
     }
 
-    /// Computes `hider` on the site's lexical chain (`m4-trusted-base-gaps.md`
-    /// §3.1, revision 2 ruling; WP-189):
-    ///
-    /// True iff some namespace `ns` on the site's lexical chain (enclosing the
-    /// site) is matched or produced by a used rule (or nested in one), declares
-    /// a visible non-shadow member with `site_name` strictly before `site_loc`,
-    /// and NO using-directive (or using-declaration for `site_name`) appears on
-    /// the lexical chain from the site up to and including `ns` before
-    /// `site_loc`. Fails closed (`false`) if the site's chain or order cannot be
-    /// named.
-    pub(crate) fn hider_on_lexical_chain(
+    /// The state of the site's lexical chain ([`Chain`]) at a written
+    /// reference (`m4-trusted-base-gaps.md` §3.1, revision 2 ruling; WP-189;
+    /// FR5): `hider` is [`Chain::Hider`] (some namespace on the chain that a
+    /// used rule matches or produces, or nested in one, declares a visible
+    /// non-shadow member with the name before the site, and no
+    /// using-directive or using-declaration of the name is on the chain up to
+    /// and including it before the site), `clear` is [`Chain::Clear`].
+    pub(crate) fn chain_on_lexical_chain(
         &self,
         ast: &Ast,
         sm: &SourceManager,
         rules: &RuleTable,
         entry_id: WrittenRefId,
         site_name: Option<DeclName>,
-    ) -> bool {
+    ) -> Chain {
         let entry = ast.written_refs.get(entry_id);
-        self.hider_at(ast, sm, rules, entry.enclosing, entry.range.lo, site_name)
+        self.chain_at(ast, sm, rules, entry.enclosing, entry.range.lo, site_name)
     }
 
-    pub(crate) fn hider_at(
+    /// Walks the site's lexical chain from `enclosing` up to the global
+    /// namespace (WP-189 FR5, WA-fr5-u; `spec/digest.md` §8.1 `hider` and
+    /// `clear`). At each scope, a using-directive, or a using-declaration of
+    /// `site_name`, declared before `site_loc` (or without a location) closes
+    /// the chain ([`Chain::Closed`]); a namespace a used rule matches or
+    /// produces (or nested in one) that declares a visible non-shadow member
+    /// named `site_name` before `site_loc` is a hider ([`Chain::Hider`]);
+    /// reaching the global namespace is [`Chain::Clear`]. A site whose name,
+    /// location or chain cannot be named, or a chain longer than the limit,
+    /// is [`Chain::Closed`] (fail closed).
+    pub(crate) fn chain_at(
         &self,
         ast: &Ast,
         sm: &SourceManager,
@@ -997,29 +1019,30 @@ impl RuleScope {
         enclosing: Option<DeclId>,
         site_loc: Loc,
         site_name: Option<DeclName>,
-    ) -> bool {
+    ) -> Chain {
         if !self.has_used_ns_rule {
-            return false;
+            return Chain::Closed;
         }
         let Some(site_name) = site_name else {
-            return false;
+            return Chain::Closed;
         };
         if !site_loc.is_valid() {
-            return false;
+            return Chain::Closed;
         }
         let Some(start) = enclosing else {
-            return false;
+            return Chain::Closed;
         };
 
         let mut cur = Some(start);
         for _ in 0..CHAIN_LIMIT {
             let Some(scope) = cur else {
-                return false;
+                return Chain::Closed;
             };
             let kind = ast.decls.get(scope).kind();
             if kind == DeclKind::TranslationUnit {
-                // Global namespace is never a rule's matched/produced namespace.
-                return false;
+                // Global namespace is never a rule's matched/produced namespace:
+                // ordinary lookup from the site reached it unhindered.
+                return Chain::Clear;
             }
             // Transparent lexical wrappers (`LinkageSpec`, `Export`) are stepped
             // through; their using declarations are indexed onto their enclosing
@@ -1047,7 +1070,7 @@ impl RuleScope {
                         _ => false,
                     };
                     if applies && (!uloc.is_valid() || declared_before_site(sm, uloc, site_loc)) {
-                        return false;
+                        return Chain::Closed;
                     }
                 }
             }
@@ -1076,7 +1099,7 @@ impl RuleScope {
                         rloc.is_valid() && declared_before_site(sm, rloc, site_loc)
                     });
                     if has_visible_before {
-                        return true;
+                        return Chain::Hider;
                     }
                 }
             }
@@ -1084,7 +1107,7 @@ impl RuleScope {
             cur = ast.decls.lexical_ctx(scope);
         }
         // Chain limit exceeded: fail closed.
-        false
+        Chain::Closed
     }
 
     fn ns_is_scoped_2(&self, ast: &Ast, rules: &RuleTable, ns: DeclId) -> bool {

@@ -56,7 +56,8 @@ pub struct SetElem {
 pub const SCOPED_UNRELATED: u64 = 0;
 /// `scoped` 1: a member of a namespace that encloses a used rule's namespace
 /// (the global one included). A differing element passes only with `hider`
-/// true in the image that lacks it.
+/// true in the image that lacks it and `clear` true in the image that has it
+/// (WP-189 FR5, WA-fr5-u).
 pub const SCOPED_ENCLOSING: u64 = 1;
 /// `scoped` 2: at a site whose context moved, a mover (pre-image: an owned
 /// source-namespace member that moved; post-image: a destination member whose
@@ -81,7 +82,7 @@ pub const SCOPED_EXISTING: u64 = 5;
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "five independent per-site flags: keep, hider, non_overloadable, constraint_spine, main"
+    reason = "six independent per-site flags: keep, hider, clear, non_overloadable, constraint_spine, main"
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelaxedSite {
@@ -96,6 +97,15 @@ pub struct RelaxedSite {
     /// Kind 1 (set): whether a used rule's namespace on the lexical chain declares
     /// a hider before the site (§3.1).
     pub hider: bool,
+    /// Kind 1 (set): whether ordinary lookup from the site reaches the global
+    /// namespace with no hider and no using on its lexical chain: no
+    /// using-directive and no using-declaration of the site's name in any
+    /// scope from the site up to (not including) the global namespace, and no
+    /// used rule's namespace on the chain declaring the name, before the site
+    /// (WP-189 FR5, WA-fr5-u). A differing [`SCOPED_ENCLOSING`] element passes
+    /// only when the image that has it is `clear` and the image that lacks it
+    /// has `hider`: the difference is the hider's and nothing else's.
+    pub clear: bool,
     /// Kind 1 (set): elements ascending by `ref_bytes` (§1.1, §3.1).
     pub elems: Vec<SetElem>,
     /// Kind 1 (set): `true` when admitted via WP-189 Option 2's

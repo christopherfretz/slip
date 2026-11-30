@@ -6099,6 +6099,141 @@ fn fr5_c_linkage_split_never_passes() {
     }
 }
 
+/// A WP-189 FR5 hider variant (WA-fr5-u): label, the pre-image's and the
+/// post-image's text after `w.h` (`NS` is the rule's namespace: `legacy`
+/// before, `acme` after), and extra files (name, text, read-only; included
+/// right after `w.h`).
+type Fr5hCase<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str, bool)]);
+
+/// The template of the FR5 hider variants, and the hider and the
+/// using-declaration they move around it.
+const FR5H_T: &str = "namespace NS { template <class T> int g(T t) { return f(t); } }\n";
+const FR5H_H: &str = "namespace NS { inline int f(double) { return 4; } }\n";
+const FR5H_U: &str = "namespace NS { using ::f; }\n";
+/// A global `f(int)` (C++ linkage) in a read-only header.
+const FR5H_GLOBAL: (&str, &str, bool) =
+    ("gl.h", "#pragma once\ninline int f(int) { return 1; }\n", true);
+
+/// Runs one FR5 hider variant in `place` (`header`: the text in an owned
+/// `tpl.h`; `main`: in `main.cpp`). `w.h` (read-only) declares `::f(long)`
+/// (2) and `adl::f(S)` (3); the run calls `NS::g(adl::S{})`.
+fn fr5h_run(case: &Fr5hCase<'_>, place: &str) -> (PairResult, Digest) {
+    let (_, pre_body, post_body, extra) = *case;
+    let w = "#pragma once\ninline int f(long) { return 2; }\nnamespace adl { struct S {}; inline int f(S) { return 3; } }\n";
+    let mut incs = String::from("#include \"w.h\"\n");
+    for (n, _, _) in extra {
+        incs.push_str("#include \"");
+        incs.push_str(n);
+        incs.push_str("\"\n");
+    }
+    let side = |body: &str, ns: &str| -> Vec<(String, String)> {
+        let mut v: Vec<(String, String)> = vec![("w.h".into(), w.into())];
+        for (n, t, ro) in extra {
+            v.push(((*n).into(), if *ro { (*t).into() } else { t.replace("NS", ns) }));
+        }
+        let b = format!("{incs}{}", body.replace("NS", ns));
+        let u = format!("int in_run() {{ return {ns}::g(adl::S{{}}); }}\n");
+        if place == "header" {
+            v.push(("tpl.h".into(), format!("#pragma once\n{b}")));
+            v.push(("main.cpp".into(), format!("#include \"tpl.h\"\n{u}")));
+        } else {
+            v.push(("main.cpp".into(), format!("{b}{u}")));
+        }
+        v
+    };
+    let (pre, post) = (side(pre_body, "legacy"), side(post_body, "acme"));
+    let mut ro: Vec<&str> = vec!["w.h"];
+    ro.extend(extra.iter().filter(|e| e.2).map(|e| e.0));
+    let res = run_pair(&PairSpec {
+        pre_files: &fr2_borrow(&pre),
+        post_files: &fr2_borrow(&post),
+        read_only_files: &ro,
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    let key = fr2_key(&res, "::g(");
+    (res, key)
+}
+
+/// WP-189 FR5 (WA-fr5-u): an enclosing namespace's member (`scoped` 1)
+/// passes only when the image that lacks it has a hider AND the image that
+/// has it is `clear` (ordinary lookup from the site reaches the global
+/// namespace with no hider and no using on the chain): then the hider alone
+/// made the difference. Out of the run, clang (`g(1)`, before -> after;
+/// `.build/impl-189-fr5/cxxh/<label>/`, log `cxxh/run.log`):
+/// - refused in a header AND in the main file (the image that has the
+///   element is not `clear`): `wa-u-cxx` and `wa-u-c` (`using ::f;` moved in
+///   front of the template past a hider `NS::f(double)`, the global `f(int)`
+///   with C++ or C linkage) 4 -> 1; `wa-u-lost` (the reverse) 1 -> 4;
+///   `inline-hider-wa-u` (the hider in an inline namespace) and
+///   `inline-using-wa-u` (the using-declaration in one) 4 -> 1;
+/// - refused in a header, accepted in the main file by the mover's or the
+///   lost member's exemption (the image that has the global is `clear`):
+///   `hider-mv-lost` (the hider moved in front of the template) and
+///   `inline-hider-mv-lost` 1 -> 4, `hider-mv-gain` (moved behind it) and
+///   `hider-removed` 4 -> 1;
+/// - accepted anywhere, the §8 limit (control): `hider-existing-dest`, an
+///   existing read-only `acme::f(double)` that hides the globals after the
+///   move (1 -> 4; post `hider`, pre `clear`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "one row per variant of the class")]
+fn fr5_scoped_1_passes_only_by_the_hider_alone() {
+    let (t, h, u) = (FR5H_T, FR5H_H, FR5H_U);
+    let gl = FR5H_GLOBAL;
+    let glc: (&str, &str, bool) =
+        ("gl.h", "#pragma once\nextern \"C\" inline int f(int) { return 1; }\n", true);
+    let hi = "namespace NS { inline namespace v { inline int f(double) { return 4; } } }\n";
+    let ui = "namespace NS { inline namespace v { using ::f; } }\n";
+    let dest: (&str, &str, bool) =
+        ("dest.h", "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\n", true);
+    let cat = |v: &[&str]| v.concat();
+    // (label, pre, post, extra, header accepted, main accepted, main flag)
+    type Row<'a> = (&'a str, String, String, Vec<(&'a str, &'a str, bool)>, bool, bool, bool);
+    let rows: Vec<Row<'_>> = vec![
+        ("wa-u-cxx", cat(&[h, t, u]), cat(&[h, u, t]), vec![gl], false, false, false),
+        ("wa-u-c", cat(&[h, t, u]), cat(&[h, u, t]), vec![glc], false, false, false),
+        ("wa-u-lost", cat(&[h, u, t]), cat(&[h, t, u]), vec![gl], false, false, false),
+        ("inline-hider-wa-u", cat(&[hi, t, u]), cat(&[hi, u, t]), vec![gl], false, false, false),
+        ("inline-using-wa-u", cat(&[h, t, ui]), cat(&[h, ui, t]), vec![gl], false, false, false),
+        ("hider-mv-lost", cat(&[t, h]), cat(&[h, t]), vec![gl], false, true, true),
+        ("inline-hider-mv-lost", cat(&[t, hi]), cat(&[hi, t]), vec![gl], false, true, true),
+        ("hider-mv-gain", cat(&[h, t]), cat(&[t, h]), vec![gl], false, true, true),
+        ("hider-removed", cat(&[h, t]), cat(&[t]), vec![gl], false, true, true),
+        ("hider-existing-dest", cat(&[t]), cat(&[t]), vec![gl, dest], true, true, false),
+    ];
+    for (label, pre, post, extra, in_header, in_main, flag) in &rows {
+        let case: Fr5hCase<'_> = (label, pre, post, extra);
+        for place in ["header", "main"] {
+            let (res, key) = fr5h_run(&case, place);
+            let label = format!("{label}/{place}");
+            assert!(res.ns_used, "{label}: the namespace rule is used");
+            let (pre_only, post_only) = fr2_diff(&res, key);
+            assert!(
+                pre_only.iter().chain(&post_only).any(|&(c, _)| c == SCOPED_ENCLOSING),
+                "{label}: an enclosing member differs: {pre_only:?} {post_only:?}"
+            );
+            let (accepted, by_main) = fr5_outcome(&res, key);
+            let want = if place == "header" { *in_header } else { *in_main };
+            assert_eq!(accepted, want, "{label}: verdict: {:?}", res.findings());
+            if place == "main" && want {
+                assert_eq!(by_main, *flag, "{label}: the main-file flag");
+            }
+        }
+    }
+    // The control's chain states: the post-image's hider, the pre-image clear.
+    let case: Fr5hCase<'_> = ("hider-existing-dest", t, t, &[gl, dest]);
+    let (res, _) = fr5h_run(&case, "header");
+    let site = |o: &Output| {
+        o.relaxed
+            .iter()
+            .flat_map(|u| u.sites.iter())
+            .map(|s| (s.hider, s.clear))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(site(&res.pre_out), vec![(false, true)], "pre: no hider, clear");
+    assert_eq!(site(&res.post_out), vec![(true, false)], "post: the hider, not clear");
+}
+
 // spec/harness.md §11.5: this test binary's work directories follow the rule.
 #[test]
 fn s11_5_work_root() {

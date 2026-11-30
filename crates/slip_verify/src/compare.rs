@@ -893,7 +893,10 @@ fn find_relaxed(
 /// the post-image's set; FR4: a gained one is present only there, so an
 /// instantiation outside the run may lose or gain it); `SCOPED_EXISTING` passes
 /// when gained (the §8 limit); `SCOPED_ENCLOSING` passes with `lacks_hider`
-/// true; `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
+/// true and `has_clear` true (WP-189 FR5, WA-fr5-u: the image that lacks it
+/// has a hider, and ordinary lookup in the image that has it reaches it with
+/// no hider and no using on the chain, so the hider alone made the
+/// difference); `SCOPED_NON_MOVING` passes only when lost with `main`, never on a
 /// hider; `SCOPED_STAYER` and `SCOPED_UNRELATED` never pass. A keyless
 /// differing element (`None`) refuses. `Some(true)` when some element passed
 /// by the main-file exemption alone.
@@ -901,6 +904,7 @@ fn differing_elems_pass(
     has: &[SetElem],
     lacks: &[SetElem],
     lacks_hider: bool,
+    has_clear: bool,
     lost: bool,
     main: bool,
     created: &[Digest],
@@ -924,7 +928,7 @@ fn differing_elems_pass(
                 by_main = true;
                 true
             }
-            SCOPED_ENCLOSING => lacks_hider,
+            SCOPED_ENCLOSING => lacks_hider && has_clear,
             _ => false,
         };
         if !ok {
@@ -994,6 +998,7 @@ fn site_passes(
                 &pre_s.elems,
                 &post_s.elems,
                 post_s.hider,
+                pre_s.clear,
                 true,
                 main,
                 exemptions.created(),
@@ -1002,6 +1007,7 @@ fn site_passes(
                 &post_s.elems,
                 &pre_s.elems,
                 pre_s.hider,
+                post_s.clear,
                 false,
                 main,
                 exemptions.created(),
