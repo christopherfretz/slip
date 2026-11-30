@@ -1,0 +1,3 @@
+changed N::J::S
+added N::J::S::<friend template <class> int N::peek(const type-parameter-1-0 &)>
+removed N::J::S::<friend template <class> int N::J::peek(const type-parameter-1-0 &)>
