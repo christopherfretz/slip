@@ -1,0 +1,3 @@
+# Kiln 41741ec90 (WP-3733 / WP-3737) rejects mismatched friend class template heads (docs/wp/WP-126.md).
+indeterminate O::S
+indeterminate O::S::<friend O::In>

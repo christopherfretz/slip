@@ -496,7 +496,7 @@ The plan, kind `PLAN`, version 1. All sections are required.
 
 | Id | Section | Payload |
 |---|---|---|
-| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fd3b10ed0`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
+| 1 | tool | `slip: str`, `kiln: str` — versions of Slip and of the Kiln front end it links (`MAJOR.MINOR.PATCH[-PRE]+<9-hex-pin>`, e.g. `1.3.0+fba458ceb`, so moving the Kiln pin changes the plan's identity; the build fails closed if no pin is found unless `SLIP_KILN_PIN` is supplied, and a dirty `kiln` tree builds with the same pin, accepted for development) |
 | 2 | configurations | `list<Configuration>` in the order given on the command line |
 | 3 | observers | `list<Observer>` in plan order (below) |
 | 4 | excluded | `list<Excluded>` sorted by (`configuration`, `entry`) |
@@ -1509,7 +1509,9 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                name:    str         as a finding's name, at most 4096 bytes
 ChangedSite := index: uv, rows: uv, flags: uv
                                     rows is the post-image's selection row count (kind 1 or 2);
-                                    flags bit 0 exposed (neither non_overloadable nor constraint_spine),
+                                    flags bit 0 exposed (always set since Kiln pin fba458ceb retired
+                                    WP-189's non_overloadable and constraint_spine sites; a reader
+                                    honours a record without it),
                                     bit 1 main_file (a lost non-moving member passed by the main-file
                                     exemption, verify.md §4 step 2r); no other bit (WP-189 FR2)
 ```

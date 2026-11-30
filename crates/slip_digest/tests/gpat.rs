@@ -1,7 +1,8 @@
 //! End-to-end real-C++ tests for WP-189 — G-pat: definition-context found sets,
-//! the operator join (`PatternNode::Oper`), Option 2 `non_overloadable`, `sel`,
-//! conditions 1 & 2 (`scoped`, `hider`), S6 exclusions, cross-observer witness
-//! fold, and `pattern_unwitnessed` residue (`spec/digest.md` §8.1;
+//! the operator join (`PatternNode::Oper`), `sel`, the shapes of the retired
+//! interims (Option 2, Option A; Kiln pin fba458ceb), conditions 1 & 2 (`scoped`, `hider`), S6 exclusions, cross-observer witness
+//! fold, `pattern_unwitnessed` residue, and a pattern `co_await` / `co_yield` with no set
+//! (indeterminate; PR #61 fix round 2, WC1) (`spec/digest.md` §8.1;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §3, §6.2; `docs/wp/WP-189.md`).
 
 #![allow(
@@ -168,6 +169,75 @@ impl PairResult {
     fn counter(out: &Output, name: &str) -> u64 {
         out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
     }
+}
+
+/// The counters of WP-189's retired interims (Kiln pin `fba458ceb`): never
+/// emitted.
+const RETIRED_COUNTERS: [&str; 2] =
+    ["digest.relax.sites.non_overloadable", "digest.relax.sites.constraint_spine"];
+
+/// WP-189's retired interims (`non_overloadable`, `constraint_spine`; Kiln pin
+/// `fba458ceb`, `docs/wp/WP-189.md` "Retired at pin fba458ceb"): Kiln records
+/// no operator lookup where no user-defined operator can be selected, so every
+/// unit whose display name contains one of `needles` (at least one such key
+/// must exist) verifies equal through the strict path: no finding, not
+/// accepted, and no relaxed unit in either image. No retired counter is
+/// emitted.
+fn assert_equal_without_a_set(res: &PairResult, needles: &[&str], label: &str) {
+    for needle in needles {
+        let keys = keys_named(res, needle);
+        assert!(!keys.is_empty(), "{label}: no key named like `{needle}`");
+        assert!(
+            !res.findings().iter().any(|f| f.key.is_some_and(|k| keys.contains(&k))),
+            "{label}: `{needle}` MUST verify equal (no finding): {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.accepted().iter().any(|a| a.name.contains(needle)),
+            "{label}: `{needle}` MUST NOT need an accepted difference"
+        );
+        for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
+            assert!(
+                !out.relaxed.iter().any(|u| u.name.contains(needle)),
+                "{label}: `{needle}` MUST have no set site ({side}): Kiln records no lookup"
+            );
+        }
+    }
+    for out in [&res.pre_out, &res.post_out] {
+        for c in RETIRED_COUNTERS {
+            assert!(
+                !out.counters.iter().any(|k| k.name == c),
+                "{label}: retired counter {c} MUST NOT be emitted"
+            );
+        }
+    }
+}
+
+/// The keys whose display name (in either image) contains `needle`.
+fn keys_named(res: &PairResult, needle: &str) -> BTreeSet<Digest> {
+    res.pre_out
+        .names
+        .iter()
+        .chain(&res.post_out.names)
+        .filter(|(_, n)| n.contains(needle))
+        .map(|(k, _)| *k)
+        .collect()
+}
+
+/// Whether `res` has a `Changed` finding on a key named like `needle`.
+fn changed_named(res: &PairResult, needle: &str) -> bool {
+    let keys = keys_named(res, needle);
+    assert!(!keys.is_empty(), "no key named like `{needle}`");
+    res.findings()
+        .iter()
+        .any(|f| f.kind == FindingKind::Changed && f.key.is_some_and(|k| keys.contains(&k)))
+}
+
+/// The display names of the accepted differences of `res`, sorted.
+fn accepted_names(res: &PairResult) -> Vec<String> {
+    let mut v: Vec<String> = res.accepted().iter().map(|a| a.name.clone()).collect();
+    v.sort();
+    v
 }
 
 /// `relax` with the C-linkage split limit lowered to `limit`, if given.
@@ -1833,14 +1903,20 @@ fn s6_2_s6_exclusions_lambda_requires_and_generic_lambda_unevaluated() {
 }
 
 // ===========================================================================
-// Option 2 Positive & Negative Pairs (WP-189 TB Constraints)
+// Option 2 pairs (WP-189; `non_overloadable` retired at Kiln pin fba458ceb)
 // ===========================================================================
 
-/// Option 2 positive pairs (ALL must be accepted with `non_overloadable == true`):
-/// `T* != T*`, `T* - T*`, `T* += n`, `bool && bool` in a `requires`-clause,
-/// fold of concept-ids, plus qualifying `T*&`, `typename T::type*`, `decltype(sizeof(T))`.
+/// WP-189 Option 2's positive pairs, after its retirement at Kiln pin
+/// `fba458ceb`: `T* != T*`, `T* - T*`, `T* += n`, `bool && bool` in a
+/// parenthesized `requires`-clause, a fold of concept-ids, `T*&` and
+/// `typename T::type*` can never select a user-defined operator
+/// (`[over.match.oper]/1`, `[temp.constr.op]`). Kiln records no operator lookup
+/// for them (`spec/ast.md` §8.5, WP-3717, WP-3775), so each verifies equal
+/// through the strict path, without a set site. `decltype(sizeof(T))` operands
+/// are recorded (conservatively) and join through `PatternNode::Oper`: the one
+/// accepted difference.
 #[test]
-fn opt2_positive_non_overloadable_pairs_accepted() {
+fn opt2_retired_pairs_verify_equal_without_a_set() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -1911,42 +1987,38 @@ fn opt2_positive_non_overloadable_pairs_accepted() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert!(res.findings().is_empty(), "Option 2 positive findings: {:?}", res.findings());
-    assert_eq!(res.accepted().len(), 8, "all 8 Option 2 positive patterns accepted");
-    let non_ov_count = PairResult::counter(&res.post_out, "digest.relax.sites.non_overloadable");
-    let non_ov_names: Vec<&str> = res
-        .post_out
-        .relaxed
-        .iter()
-        .filter(|u| u.sites.iter().any(|s| s.non_overloadable))
-        .map(|u| u.name.as_str())
-        .collect();
-    assert!(
-        non_ov_count >= 6,
-        "expected >= 6 non_overloadable sites (all missing PatternNode::Oper), got {non_ov_count}: {non_ov_names:?}"
+    assert!(res.findings().is_empty(), "Option 2 pair findings: {:?}", res.findings());
+    assert_equal_without_a_set(
+        &res,
+        &[
+            "ptr_ne",
+            "ptr_sub",
+            "ptr_add_assign",
+            "req_and",
+            "fold_concepts",
+            "ref_ptr_ne",
+            "dep_ptr_ne",
+        ],
+        "opt2-positive",
     );
-    // Verify the core KG2 pointer/fold cases that lack PatternNode::Oper in Kiln
-    // are specifically admitted via non_overloadable (while `req_and` and
-    // `sizeof_add` are accepted via PatternNode or non_overloadable).
-    for must in ["ptr_ne", "ptr_sub", "ptr_add_assign", "fold_concepts", "ref_ptr_ne", "dep_ptr_ne"]
-    {
-        assert!(
-            non_ov_names.iter().any(|n| n.contains(must)),
-            "expected `{must}` to be admitted as non_overloadable; got {non_ov_names:?}"
-        );
-    }
+    let names = accepted_names(&res);
+    assert_eq!(names.len(), 1, "only `sizeof_add` joins a set: {names:?}");
+    assert!(names[0].contains("sizeof_add"), "{names:?}");
+    assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.sets"), 1);
+    assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.not_admitted"), 0);
 }
 
-/// Option 2 negative pairs: enum operand, dependent `T`, `typename T::type`,
-/// `decltype(t)`, pointer paired with class/dependent operand, binary fold with
-/// dependent init, AND `non_overloadable` MUST still enforce conditions 1 & 2!
-/// Kills ALL 4 Option 2 mutations:
-/// 1. Admit `Dependent` types;
-/// 2. Admit enums;
-/// 3. Check only the first operand;
-/// 4. Skip conditions 1 and 2 for admitted `non_overloadable` candidates.
+/// WP-189 Option 2's negative pairs, after its retirement at Kiln pin
+/// `fba458ceb`: an enumeration operand, a dependent `T`, `typename T::type`,
+/// `decltype(t)`, a pointer paired with a class or dependent operand, and a
+/// binary fold with a dependent init can select a user-defined operator: Kiln
+/// records the lookup with its pattern node, and each is a set site joined
+/// through `PatternNode::Oper` (never vacuous), its selection compared and
+/// conditions 1 and 2 enforced. A changed selection stays `Changed`, and so
+/// does a set that gains a global operator with no hider. The retired shapes
+/// of the same pairs (`p != p`, `T* != T*`) have no set and verify equal.
 #[test]
-fn opt2_negative_non_overloadable_strict_and_cond12_enforced() {
+fn opt2_retired_negative_pairs_stay_strict() {
     let dep_h = r"
         enum E { E0 = 0 };
         enum class SE { A = 0 };
@@ -1963,7 +2035,7 @@ fn opt2_negative_non_overloadable_strict_and_cond12_enforced() {
         }
     ";
 
-    // 1) Verify NONE of these get `non_overloadable == true`:
+    // 1) Every overloadable operand keeps its joined set site:
     //    - `E*` vs `E` (enum operand, `e + 1` or `se != se`)
     //    - dependent `T` (`t + t`)
     //    - `typename T::type` (`typename T::type` + `typename T::type`)
@@ -1992,32 +2064,32 @@ fn opt2_negative_non_overloadable_strict_and_cond12_enforced() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    for u in &res_neg.post_out.relaxed {
-        for s in &u.sites {
-            if u.name.contains("enum_and_ptr") {
-                // `p != p` IS non_overloadable, while `e + 1` MUST NOT be non_overloadable!
-                continue;
-            }
-            assert!(
-                !s.non_overloadable,
-                "unit {} MUST NOT be admitted as non_overloadable!",
-                u.name
-            );
-        }
+    // Every overloadable site is a joined set site; `enum_and_ptr` keeps
+    // exactly one (`e + 1`): `p != p` has no set.
+    assert!(res_neg.findings().is_empty(), "{:?}", res_neg.findings());
+    assert_eq!(PairResult::counter(&res_neg.post_out, "digest.relax.sites.sets"), 7);
+    assert_eq!(PairResult::counter(&res_neg.post_out, "digest.relax.sites.not_admitted"), 0);
+    let names = accepted_names(&res_neg);
+    for must in
+        ["dep_t", "dep_typename", "dep_decltype", "ptr_and_class", "ptr_and_dep", "fold_dep_init"]
+    {
+        assert!(
+            names.iter().any(|n| n.contains(must)),
+            "`{must}` MUST be accepted through its joined set site: {names:?}"
+        );
     }
-    // Check `enum_and_ptr`: at most ONE non_overloadable site (`p != p`), NOT `e + 1`!
     let enum_u = res_neg
         .post_out
         .relaxed
         .iter()
         .find(|u| u.name.contains("enum_and_ptr"))
         .expect("enum_and_ptr relaxed unit");
-    let non_ov_in_enum = enum_u.sites.iter().filter(|s| s.non_overloadable).count();
-    assert_eq!(non_ov_in_enum, 1, "only p != p is non_overloadable; enum operand must NOT be!");
+    assert_eq!(enum_u.sites.len(), 1, "only `e + 1` is a set site; `p != p` has no set");
+    assert_equal_without_a_set(&res_neg, &[], "opt2-negative");
 
     // 2) Specifically test `E` with operator that changes selection (`E + 1` built-in vs user)
     //    and `T* + Box` / `T* + T` where `acme::operator+(int*, Box)` changes selection ->
-    //    MUST be finding `changed`, NEVER silently accepted as `non_overloadable`!
+    //    MUST be finding `changed`, NEVER silently accepted!
     let dep_sel = r"
         struct Box { int v; };
         int operator+(void*, Box) { return 1; }
@@ -2049,23 +2121,25 @@ fn opt2_negative_non_overloadable_strict_and_cond12_enforced() {
     assert!(res_pc.has_finding(FindingKind::Changed), "T* + Box selection change must be Changed");
     assert!(res_pc.accepted().is_empty());
 
-    // 3) Condition 2 MUST STILL RUN for admitted `non_overloadable` candidates!
-    //    `T* != T*` where an edited include introduces global `::operator!=` (scoped == 1, no hider)
-    //    or `unrelated::operator!=` (scoped == 0) -> MUST be finding `changed`!
-    //    Kills mutation: "Skip conditions 1 and 2 for admitted candidates".
+    // 3) Condition 2: an edited include adds a global `::operator!=` with no
+    //    hider in `acme`. `T* != T*` (the retired shape) can never select it:
+    //    no set, equal. `T != T` can: a joined set site that gains a
+    //    `scoped == 1` element with no hider, refused (`Changed`).
     let global_ne_h = "struct G {}; bool operator!=(G, G) { return false; }\n";
     let pre_c2 = r"
         namespace legacy {
             template <class T> bool ptr_ne(T* a, T* b) { return a != b; }
+            template <class T> bool cls_ne(T a, T b) { return a != b; }
         }
-        bool use(int* a, int* b) { return legacy::ptr_ne(a, b); }
+        bool use(int* a, int* b) { return legacy::ptr_ne(a, b) && legacy::cls_ne(1, 2); }
     ";
     let post_c2 = r#"
         #include "global_ne.h"
         namespace acme {
             template <class T> bool ptr_ne(T* a, T* b) { return a != b; }
+            template <class T> bool cls_ne(T a, T b) { return a != b; }
         }
-        bool use(int* a, int* b) { return acme::ptr_ne(a, b); }
+        bool use(int* a, int* b) { return acme::ptr_ne(a, b) && acme::cls_ne(1, 2); }
     "#;
     let res_c2 = run_pair(&PairSpec {
         pre_files: &[("global_ne.h", global_ne_h), ("main.cpp", pre_c2)],
@@ -2075,15 +2149,374 @@ fn opt2_negative_non_overloadable_strict_and_cond12_enforced() {
         ..PairSpec::base()
     });
     assert!(res_c2.ns_used);
+    assert_equal_without_a_set(&res_c2, &["ptr_ne"], "opt2-c2");
     assert!(
-        res_c2.post_out.relaxed.iter().any(|u| u.sites.iter().any(|s| s.non_overloadable)),
-        "site WAS admitted as non_overloadable"
-    );
-    assert!(
-        res_c2.has_finding(FindingKind::Changed),
-        "condition 2 MUST reject non_overloadable site when ::operator!= added without hider"
+        changed_named(&res_c2, "cls_ne"),
+        "condition 2 MUST refuse `T != T` gaining ::operator!= with no hider: {:?}",
+        res_c2.findings()
     );
     assert!(res_c2.accepted().is_empty());
+}
+
+// ===========================================================================
+// PR #61 fix round 2: WC1 (`co_await` / `co_yield` with no definition-context
+// set) and N-C2 (an enumeration operand beside a pointer, pair tests)
+// ===========================================================================
+
+/// The coroutine scaffolding of the WC1 pairs (PR #61 re-check c). A
+/// read-only header declares `::operator co_await(const Aw&)`. `Task<T>`'s
+/// promise (dependent in a coroutine template) and `NTask`'s (not dependent,
+/// with member templates) turn every operand into an `Aw`, so `operator
+/// co_await`'s argument is an `Aw` whatever the written operand
+/// ([expr.await]/3.2-3.3).
+const WC1_CORO: &str = r"
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle {
+  static coroutine_handle from_address(void *) noexcept; void *address() const noexcept;
+  template <class Q> coroutine_handle(coroutine_handle<Q>) noexcept; coroutine_handle() noexcept;
+};
+template <> struct coroutine_handle<void> {
+  static coroutine_handle from_address(void *) noexcept; void *address() const noexcept;
+  coroutine_handle() noexcept; template <class Q> coroutine_handle(coroutine_handle<Q>) noexcept;
+};
+}
+struct Never { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; void await_resume() noexcept; };
+struct Aw { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+struct Aw2 { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+struct Aw3 { bool await_ready() noexcept; void await_suspend(std::coroutine_handle<>) noexcept; int await_resume() noexcept; };
+Aw2 operator co_await(const Aw&);
+template <class T> struct Task { struct promise_type {
+  Task get_return_object(); Never initial_suspend() noexcept; Never final_suspend() noexcept;
+  void return_void(); void unhandled_exception();
+  Aw await_transform(int*); Aw await_transform(Aw); Aw yield_value(int);
+}; };
+struct NTask { struct promise_type {
+  NTask get_return_object(); Never initial_suspend() noexcept; Never final_suspend() noexcept;
+  void return_void(); void unhandled_exception();
+  template <class U> Aw await_transform(U*); template <class U> Aw yield_value(U);
+}; };
+";
+
+/// The cause of a pattern's `co_await` / `co_yield` without a set
+/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 1).
+const COAWAIT_NO_SET: slip_digest::Cause =
+    slip_digest::Cause::Unsupported("kiln/coawait-no-oper-set");
+
+/// A pair whose two sides differ only in where `lib::operator
+/// co_await(Aw&&)` is declared: after the coroutine template `body` (pre)
+/// or before it (post). No rule.
+fn wc1_order_pair(body: &str, arg: &str) -> PairResult {
+    let pre = format!(
+        "#include \"dep.h\"\nnamespace lib {{\n{body}\nAw3 operator co_await(Aw&&);\n}}\nvoid use() {{ int x = 0; (void)x; lib::aw({arg}); }}\n"
+    );
+    let post = format!(
+        "#include \"dep.h\"\nnamespace lib {{\nAw3 operator co_await(Aw&&);\n{body}\n}}\nvoid use() {{ int x = 0; (void)x; lib::aw({arg}); }}\n"
+    );
+    run_pair(&PairSpec {
+        pre_files: &[("dep.h", WC1_CORO), ("main.cpp", &pre)],
+        post_files: &[("dep.h", WC1_CORO), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    })
+}
+
+/// PR #61 re-check c, WC1 (`docs/requests/kiln-workarounds.md` row 1).
+/// Kiln WP-3717 records no `operator co_await` set for a pattern's
+/// `co_await e` or `co_yield e` whose operand cannot overload, but the
+/// operator's argument is `promise.await_transform(e)` or
+/// `promise.yield_value(e)`, here an `Aw`. clang++-19 compiles each pre to
+/// a program selecting `::operator co_await(const Aw&)` and each post to one
+/// selecting `lib::operator co_await(Aw&&)` (`docs/requests/repros/coawait-poi.cpp`
+/// is the standalone Kiln repro). Without the set, the pattern's digest is
+/// the same on both sides and Kiln's instantiation looks the operator up
+/// again at the point of instantiation, so both sides were "equal". Slip
+/// makes such a pattern indeterminate (`kiln/coawait-no-oper-set`): each of
+/// the five shapes has an `Indeterminate` finding on the pattern, never no
+/// finding. The controls, whose operand is `T`, keep their set and stay
+/// `Changed`.
+#[test]
+fn wc1_coawait_and_coyield_without_a_set_are_indeterminate() {
+    let shapes: [(&str, &str, &str); 5] = [
+        (
+            "await-ptr-dependent-promise",
+            "template <class T> Task<T> aw(T* p) { int r = co_await p; (void)r; }",
+            "&x",
+        ),
+        (
+            "yield-int-dependent-promise",
+            "template <class T> Task<T> aw(T) { int r = co_yield 0; (void)r; }",
+            "0",
+        ),
+        (
+            "await-ptr-template-await-transform",
+            "template <class T> NTask aw(T* p) { int r = co_await p; (void)r; }",
+            "&x",
+        ),
+        (
+            "yield-ptr-operand",
+            "template <class T> NTask aw(T* t) { int r = co_yield t; (void)r; }",
+            "&x",
+        ),
+        (
+            "yield-int-ptr-parameter",
+            "template <class T> Task<T> aw(T* t) { int r = co_yield 0; (void)t; (void)r; }",
+            "&x",
+        ),
+    ];
+    for (tag, body, arg) in shapes {
+        let res = wc1_order_pair(body, arg);
+        let keys = keys_named(&res, "lib::aw(");
+        assert!(!keys.is_empty(), "{tag}: no pattern key");
+        assert!(
+            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
+                && f.key.is_some_and(|k| keys.contains(&k))),
+            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator co_await` set), \
+             never equal: {:?}",
+            res.findings()
+        );
+        for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
+            assert!(
+                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == COAWAIT_NO_SET),
+                "{tag}: {side}'s pattern MUST name `kiln/coawait-no-oper-set`: {:?}",
+                out.causes
+            );
+        }
+    }
+    let controls: [(&str, &str, &str); 2] = [
+        (
+            "await-t-dependent-promise",
+            "template <class T> Task<T> aw(T a) { int r = co_await a; (void)r; }",
+            "Aw{}",
+        ),
+        (
+            "yield-t-template-yield-value",
+            "template <class T> NTask aw(T t) { int r = co_yield t; (void)r; }",
+            "0",
+        ),
+    ];
+    for (tag, body, arg) in controls {
+        let res = wc1_order_pair(body, arg);
+        assert!(
+            changed_named(&res, "lib::aw("),
+            "{tag}: an operand `T` keeps its set: the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: a pattern with a set MUST NOT be refused: {:?}",
+            res.findings()
+        );
+    }
+}
+
+/// PR #61 re-check c, N-C2: a pointer beside an enumeration operand, as a
+/// pair. `acme::operator+(int*, E)` is in the destination only, so moving
+/// `legacy` to `acme` changes which `+` the instantiation selects. `pe`'s
+/// enumeration is not dependent (`T* + E`): Kiln's gate keeps its set
+/// because the operand is an enumeration (mutant R1 drops enumerations from
+/// the gate). `pe2`'s is a dependent `typename T::En` (mutant R2 treats a
+/// dependent name as unable to overload). Either mutant makes the pattern
+/// equal; both patterns MUST stay `Changed`.
+#[test]
+fn n_c2_pointer_and_enumeration_operand_pairs_stay_changed() {
+    let dep = r"
+        enum E { E0 };
+        namespace acme { constexpr int operator+(int*, E) { return 7; } }
+    ";
+    let pre = r#"
+        #include "dep.h"
+        namespace legacy {
+            template <class T> long pe(T* p, E e) { return (long)(p + e); }
+            template <class T> long pe2(int* p, typename T::En e) { return (long)(p + e); }
+        }
+        struct H { using En = E; };
+        long use() { int x = 0; return legacy::pe(&x, E0) + legacy::pe2<H>(&x, E0); }
+    "#;
+    let post = pre.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    let res = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep), ("main.cpp", pre)],
+        post_files: &[("dep.h", dep), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
+    for n in ["pe(", "pe2("] {
+        assert!(
+            changed_named(&res, n),
+            "`{n}`: the operator's set gains `acme::operator+(int*, E)`; the pattern MUST be \
+             Changed: {:?}",
+            res.findings()
+        );
+    }
+    assert!(res.accepted().is_empty(), "{:?}", accepted_names(&res));
+}
+
+/// The cause of a pattern's fold over `->*` without a set
+/// (`spec/digest.md` §8.1; `docs/requests/kiln-workarounds.md` row 2).
+const FOLD_ARROW_STAR_NO_SET: slip_digest::Cause =
+    slip_digest::Cause::Unsupported("kiln/fold-arrow-star-no-oper-set");
+
+/// `dep.h` of the WD1 pairs: `::operator->*(const D&, int C::*)` and
+/// `::operator->*(C*, const D&)` are visible to every definition.
+const WD1_DEP: &str = r"
+struct D { int v; };
+struct C { D d; int i; C* next; };
+int operator->*(const D&, int C::*);
+int operator->*(C*, const D&);
+";
+
+/// A pair whose two sides differ only in where `lib`'s `op` is declared:
+/// after the template `body` (pre) or before it (post). No rule.
+fn wd1_order_pair(body: &str, op: &str, call: &str) -> PairResult {
+    let pre =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{body}\n{op}\n}}\nint use() {{ {call} }}\n");
+    let post =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{op}\n{body}\n}}\nint use() {{ {call} }}\n");
+    run_pair(&PairSpec {
+        pre_files: &[("dep.h", WD1_DEP), ("main.cpp", &pre)],
+        post_files: &[("dep.h", WD1_DEP), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    })
+}
+
+/// PR #61 re-check d, WD1 (`docs/requests/kiln-workarounds.md` row 2).
+/// Kiln WP-3717 records no `operator->*` set for a fold none of whose
+/// written operands (the pattern `X T::*`, the init `T*`) can overload,
+/// but built-in `p->*m` yields the member's type, here the class `D`, and
+/// the next `->*` of the fold resolves a user `operator->*` on that
+/// intermediate result. clang++-19 compiles each pre to a program selecting
+/// the `::` operator and each post to one selecting `lib::`'s
+/// (`docs/requests/repros/fold-arrow-star.cpp` is the standalone Kiln
+/// repro). Without the set the pattern's digest is the same on both sides,
+/// so the pair was "equal". Slip makes a pattern `CXXFoldExpr` over `->*`
+/// with no `oper_lookups` entry indeterminate
+/// (`kiln/fold-arrow-star-no-oper-set`), decided from Kiln's fold node and
+/// its operator field. The controls keep their set (or are no fold) and
+/// stay `Changed`.
+#[test]
+fn wd1_fold_arrow_star_without_a_set_is_indeterminate() {
+    const LEFT_OP: &str = "int operator->*(D&, int C::*);";
+    const RIGHT_OP: &str = "int operator->*(C*, D&);";
+    // (tag, body, lib's operator, call, the pattern's name). Each is
+    // refused: no finding on the pattern would be a wrong equal.
+    let refused: [(&str, &str, &str, &str, &str); 7] = [
+        // The reviewer's pair; clang: pre `::`, post `lib::`.
+        (
+            "left-fold",
+            "template <class T, class... X> auto f(T* p, X T::*... m) { return (p ->* ... ->* m); }",
+            LEFT_OP,
+            "C c; return lib::f(&c, &C::d, &C::i);",
+            "lib::f(",
+        ),
+        // `p1 ->* (p2 ->* m)`: the intermediate `D` is the right operand;
+        // clang: pre `::`, post `lib::`.
+        (
+            "right-fold",
+            "template <class T, class... U> auto f(D T::* m, U*... p) { return (p ->* ... ->* m); }",
+            RIGHT_OP,
+            "C c; return lib::f(&C::d, &c, &c);",
+            "lib::f(",
+        ),
+        // The fold in the signature only (a profile): clang's return type
+        // is `int` before (`::`), `long` after (`lib::`).
+        (
+            "signature-decltype",
+            "template <class T, class... X> auto f(T* p, X T::*... m) -> decltype((p ->* ... ->* m)) { return 0; }",
+            "long operator->*(D&, int C::*);",
+            "C c; return sizeof(lib::f(&c, &C::d, &C::i));",
+            "lib::f(",
+        ),
+        // A fold in an explicit-template generic lambda; clang: pre `::`,
+        // post `lib::`.
+        (
+            "generic-lambda",
+            "inline int f(C* c) { auto l = []<class... X>(C* p, X C::*... m) { return (p ->* ... ->* m); }; return l(c, &C::d, &C::i); }",
+            LEFT_OP,
+            "C c; return lib::f(&c);",
+            "lib::f(",
+        ),
+        // The same in an abbreviated generic lambda (`auto C::*...`);
+        // clang: pre `::`, post `lib::`.
+        (
+            "generic-lambda-auto",
+            "inline int f(C* c) { auto l = [](auto* p, auto C::*... m) { return (p ->* ... ->* m); }; return l(c, &C::d, &C::i); }",
+            LEFT_OP,
+            "C c; return lib::f(&c);",
+            "lib::f(",
+        ),
+        // Over-refusal: every intermediate is a pointer (`C*`), so no user
+        // operator applies; clang selects the built-in on both sides. The
+        // pattern alone cannot tell, so it is refused (the cost of the
+        // workaround; with a set it would be Changed).
+        (
+            "non-class-intermediates",
+            "template <class T, class... X> auto f(T* p, X T::*... m) { return (p ->* ... ->* m); }",
+            LEFT_OP,
+            "C c; c.next = &c; c.i = 5; return lib::f(&c, &C::next, &C::next, &C::i);",
+            "lib::f(",
+        ),
+        // Over-refusal: a right fold instantiated with one element
+        // (`p1 ->* m`, no intermediate); clang: the built-in on both sides.
+        (
+            "right-fold-one-element",
+            "template <class T, class... U> auto f(D T::* m, U*... p) { return (p ->* ... ->* m).v; }",
+            RIGHT_OP,
+            "C c; return lib::f(&C::d, &c);",
+            "lib::f(",
+        ),
+    ];
+    for (tag, body, op, call, name) in refused {
+        let res = wd1_order_pair(body, op, call);
+        let keys = keys_named(&res, name);
+        assert!(!keys.is_empty(), "{tag}: no pattern key");
+        assert!(
+            res.findings().iter().any(|f| f.kind == FindingKind::Indeterminate
+                && f.key.is_some_and(|k| keys.contains(&k))),
+            "{tag}: the pattern MUST be indeterminate (Kiln records no `operator->*` set for the \
+             fold), never equal: {:?}",
+            res.findings()
+        );
+        for (side, out) in [("pre", &res.pre_out), ("post", &res.post_out)] {
+            assert!(
+                out.causes.iter().any(|(k, c)| keys.contains(k) && *c == FOLD_ARROW_STAR_NO_SET),
+                "{tag}: {side}'s pattern MUST name `kiln/fold-arrow-star-no-oper-set`: {:?}",
+                out.causes
+            );
+        }
+    }
+    // (tag, body, call, the pattern's name). clang: pre `::`, post `lib::`.
+    let controls: [(&str, &str, &str, &str); 2] = [
+        // The pack's type `X` could overload: Kiln keeps the set.
+        (
+            "pack-x",
+            "template <class T, class... X> auto g(T* p, X... m) { return (p ->* ... ->* m); }",
+            "C c; return lib::g(&c, &C::d, &C::i);",
+            "lib::g(",
+        ),
+        // No fold: the outer `->*`'s left operand `p ->* m1` is written and
+        // dependent, so Kiln keeps the set.
+        (
+            "nested-non-fold",
+            "template <class T> auto h(T* p, D T::* m1, int T::* m2) { return (p ->* m1) ->* m2; }",
+            "C c; return lib::h(&c, &C::d, &C::i);",
+            "lib::h(",
+        ),
+    ];
+    for (tag, body, call, name) in controls {
+        let res = wd1_order_pair(body, LEFT_OP, call);
+        assert!(
+            changed_named(&res, name),
+            "{tag}: the set is recorded: the pattern MUST be Changed: {:?}",
+            res.findings()
+        );
+        assert!(
+            !res.has_finding(FindingKind::Indeterminate),
+            "{tag}: a pattern with a set (or no fold) MUST NOT be refused: {:?}",
+            res.findings()
+        );
+    }
 }
 
 // ===========================================================================
@@ -2391,10 +2824,11 @@ fn production_gpat_absent_tables_fail_closed() {
 // Stage 0 Re-Run Test (Option 2 TB Constraint #3) + STOP #2 Corpus Check
 // ===========================================================================
 
-/// Re-runs Stage 0 after Option 2 on a representative set of templates covering
-/// every §3.1 candidate kind (`UnresolvedLookup`, `OperLookup`, `FactFound`, `FactOper`,
-/// plus all Option 2 non-overloadable patterns) AND checks STOP #2 (zero
-/// accepted pairs without a namespace rule).
+/// Re-runs Stage 0 on a representative set of templates covering every §3.1
+/// candidate kind (`UnresolvedLookup`, `OperLookup`, `FactFound`, `FactOper`),
+/// plus the shapes of WP-189's retired interims (`non_overloadable`,
+/// `constraint_spine`; Kiln pin `fba458ceb`), which have no set and verify
+/// equal, AND checks STOP #2 (zero accepted pairs without a namespace rule).
 #[test]
 fn stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule() {
     let src = r"
@@ -2446,7 +2880,7 @@ fn stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule() {
     let post = src.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
 
     // 1) With namespace rule: 0 overloadable misses (`sites.not_admitted == 0`),
-    //    exact `joined == 6`, `non_overloadable == 4`, `constraint_spine == 1`!
+    //    exact `joined == 5`; the six retired shapes have no set.
     let res = run_pair(&PairSpec {
         pre_files: &[("main.cpp", src)],
         post_files: &[("main.cpp", &post)],
@@ -2459,17 +2893,21 @@ fn stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule() {
         0,
         "Stage 0 re-run: overloadable misses MUST be 0"
     );
-    let sets = PairResult::counter(&res.post_out, "digest.relax.sites.sets");
-    let non_ov = PairResult::counter(&res.post_out, "digest.relax.sites.non_overloadable");
-    let spine = PairResult::counter(&res.post_out, "digest.relax.sites.constraint_spine");
-    let joined = sets - non_ov - spine;
-    assert_eq!(joined, 6, "Stage 0 re-run: 6 pattern-joined set sites");
     assert_eq!(
-        non_ov, 4,
-        "Stage 0 re-run: 4 non_overloadable sites admitted (ptr_ne, ptr_sub, ptr_inc, fold_c)"
+        PairResult::counter(&res.post_out, "digest.relax.sites.sets"),
+        5,
+        "Stage 0 re-run: 5 pattern-joined set sites"
     );
-    assert_eq!(spine, 1, "Stage 0 re-run: 1 constraint_spine site admitted (spine_req)");
-    assert_eq!(sets, 11, "Stage 0 re-run: 11 total set sites admitted");
+    let names = accepted_names(&res);
+    assert_eq!(names.len(), 5, "{names:?}");
+    for must in ["call_pat", "sig_pat", "op_sig_pat", "op_pat", "fold_pat"] {
+        assert!(names.iter().any(|n| n.contains(must)), "`{must}` accepted: {names:?}");
+    }
+    assert_equal_without_a_set(
+        &res,
+        &["ptr_ne", "ptr_sub", "ptr_inc", "req_and", "fold_c", "spine_req"],
+        "stage0-rerun",
+    );
 
     // 2) STOP #2: WITHOUT a namespace rule, ZERO pairs accepted and ZERO relaxed units!
     let res_no_ns = run_pair(&PairSpec {
@@ -2488,16 +2926,15 @@ fn stage0_rerun_after_option2_and_stop2_no_accept_without_ns_rule() {
 /// Condition-2 census helper test: verifies that our suite exercises every
 /// condition-2 refusal axis (`scoped == 0`, `scoped == 1` with `hider == false`,
 /// `scoped == 3` with and without a hider (WP-189 FR2 MF1, WA-H), `scoped == 4`
-/// (FR2 MF2, WA-S), `created`, and `non_overloadable` admitted vs refused) and
-/// prints the census
-/// breakdown cleanly when run with `--nocapture`.
+/// (FR2 MF2, WA-S), and `created`) and prints the census breakdown cleanly
+/// when run with `--nocapture`. The buckets of WP-189's retired interims
+/// (`non_overloadable`, `constraint_spine`; Kiln pin `fba458ceb`) are gone:
+/// their pairs verify equal without a set.
 #[test]
 fn condition2_census_covers_all_axes() {
     let mut census: BTreeMap<&'static str, usize> = [
         "accepted.scoped_2",
         "accepted.scoped_1_with_hider",
-        "accepted.non_overloadable",
-        "accepted.constraint_spine",
         "accepted.scoped_3_main_file",
         "refused.scoped_0",
         "refused.scoped_1_no_hider",
@@ -2539,11 +2976,7 @@ fn condition2_census_covers_all_axes() {
                     if pre_s.payload == post_s.payload {
                         continue;
                     }
-                    if post_s.constraint_spine || pre_s.constraint_spine {
-                        bump("accepted.constraint_spine");
-                    } else if post_s.non_overloadable || pre_s.non_overloadable {
-                        bump("accepted.non_overloadable");
-                    } else {
+                    {
                         let any_scoped1 = pre_s
                             .elems
                             .iter()
@@ -2653,7 +3086,7 @@ fn condition2_census_covers_all_axes() {
     });
     classify(&r_a1h, &BTreeSet::new(), &mut census);
 
-    // (c) accepted non_overloadable (`T* != T*`)
+    // (c) `T* != T*` (retired `non_overloadable`): no set, equal
     let r_ano = run_pair(&PairSpec {
         pre_files: &[
             ("dep.h", dep_h),
@@ -2673,9 +3106,9 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(&r_ano, &BTreeSet::new(), &mut census);
+    assert_equal_without_a_set(&r_ano, &["pat"], "census-c");
 
-    // (c2) accepted constraint_spine (`requires cflag1<T> && cflag2<T>`)
+    // (c2) `requires cflag1<T> && cflag2<T>` (retired `constraint_spine`): no set, equal
     let r_acs = run_pair(&PairSpec {
         pre_files: &[
             ("dep.h", dep_h),
@@ -2695,7 +3128,7 @@ fn condition2_census_covers_all_axes() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    classify(&r_acs, &BTreeSet::new(), &mut census);
+    assert_equal_without_a_set(&r_acs, &["pat"], "census-c2");
 
     // (d) refused scoped == 0 (`unrelated::f`)
     let r_r0 = run_pair(&PairSpec {
@@ -3175,10 +3608,9 @@ fn adversarial_nested_templates_partial_spec_and_abbrev() {
 /// `<string>`, `<algorithm>`, `<iterator>`, `<memory>`, `<functional>`, `<map>`,
 /// `<unordered_map>`, `<tuple>`, `<variant>`, `<optional>`, `<ranges>`,
 /// `<numeric>`) through production `digest_relaxed`:
-///   - overloadable misses (`digest.relax.sites.not_admitted`) MUST stay <= 1%
-///     (0% on libstdc++14);
-///   - `non_overloadable` candidates (`digest.relax.sites.non_overloadable`) are
-///     admitted with empty `sel` and counted separately;
+///   - overloadable misses (`digest.relax.sites.not_admitted`) MUST be 0;
+///   - WP-189's retired interims (`non_overloadable`, `constraint_spine`; Kiln
+///     pin `fba458ceb`) emit no counter: Kiln records no set for them;
 ///   - walking without a namespace rule emits ZERO `RelaxedUnit`s (STOP #2).
 #[test]
 fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
@@ -3240,8 +3672,6 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
     let empty_rules = RuleTable::empty();
 
     let mut total_set_sites: u64 = 0;
-    let mut total_non_overloadable: u64 = 0;
-    let mut total_constraint_spine: u64 = 0;
     let mut total_not_admitted: u64 = 0;
 
     for (idx, (fname, src)) in stdlib_tus.iter().enumerate() {
@@ -3269,8 +3699,8 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                     .stack_size(slip_digest::STACK_SIZE)
                     .spawn_scoped(scope, || {
                         let input = Input { ast, sm, subject_path: &sp, inclusions };
-                        // 1) With a namespace rule: measure admitted set sites,
-                        //    non_overloadable sites, and overloadable misses.
+                        // 1) With a namespace rule: measure admitted set sites
+                        //    and overloadable misses.
                         let opts_ns = Options {
                             rules: &ns_rules,
                             read_only: ReadOnly::NO_FILE,
@@ -3325,38 +3755,33 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
         let counter =
             |name: &str| out_ns.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value);
         let set_sites = counter("digest.relax.sites.sets");
-        let non_ov = counter("digest.relax.sites.non_overloadable");
-        let spine = counter("digest.relax.sites.constraint_spine");
         let not_adm = counter("digest.relax.sites.not_admitted");
+        for c in RETIRED_COUNTERS {
+            assert!(
+                !out_ns.counters.iter().any(|k| k.name == c),
+                "{fname}: retired counter {c} MUST NOT be emitted"
+            );
+        }
         total_set_sites += set_sites;
-        total_non_overloadable += non_ov;
-        total_constraint_spine += spine;
         total_not_admitted += not_adm;
         eprintln!(
-            "STAGE0_POST {fname}: set_sites={set_sites} joined={} non_overloadable={non_ov} constraint_spine={spine} not_admitted={not_adm} relaxed_units={}",
-            set_sites.saturating_sub(non_ov + spine),
+            "STAGE0_POST {fname}: set_sites={set_sites} not_admitted={not_adm} relaxed_units={}",
             out_ns.relaxed.len()
         );
     }
     let _ = std::fs::remove_dir_all(&work);
 
     let total = total_set_sites + total_not_admitted;
-    let joined = total_set_sites.saturating_sub(total_non_overloadable + total_constraint_spine);
     eprintln!(
-        "STAGE0_POST COMBINED_STDLIB: total={total} set_sites={total_set_sites} (joined={joined}, non_overloadable={total_non_overloadable}, constraint_spine={total_constraint_spine}) not_admitted={total_not_admitted}",
-    );
-    assert!(joined > 1000, "expected >1000 stdlib pattern-joined set sites, got {joined}");
-    assert!(
-        total_non_overloadable > 0,
-        "expected Option 2 non_overloadable sites on stdlib headers"
+        "STAGE0_POST COMBINED_STDLIB: total={total} set_sites={total_set_sites} (all joined) not_admitted={total_not_admitted}",
     );
     assert!(
-        total_constraint_spine > 0,
-        "expected Option A constraint_spine sites on stdlib headers"
+        total_set_sites > 1000,
+        "expected >1000 stdlib pattern-joined set sites, got {total_set_sites}"
     );
     assert_eq!(
         total_not_admitted, 0,
-        "Stage 0 post-Option-2+A MUST have 0 not_admitted / 0 overloadable misses (got {total_not_admitted}/{total})"
+        "Stage 0 MUST have 0 not_admitted / 0 overloadable misses (got {total_not_admitted}/{total})"
     );
 }
 
@@ -3382,13 +3807,18 @@ fn assert_clang19_syntax_ok(tag: &str, files: &[(&str, &str)]) {
     );
 }
 
-/// WP-189 Option A positive pairs: unparenthesized top-level `&&` / `||` on the
-/// constraint spine of a template-head `requires`-clause, trailing
-/// `requires`-clause, `||`, mixed `&&`/`||`, and `concept` definitions — all
-/// admitted as `constraint_spine` (distinct from `non_overloadable`), with
-/// empty `sel`, and STILL enforced by conditions 1 and 2.
+/// WP-189 Option A positive pairs, retired at Kiln pin `fba458ceb`
+/// (`docs/wp/WP-189.md` "Retired at pin fba458ceb"): unparenthesized
+/// top-level `&&` / `||` on the constraint spine of a template-head
+/// `requires`-clause, a trailing `requires`-clause, `||`, mixed `&&`/`||`, and
+/// `concept` definitions. Kiln performs no operator lookup on the constraint
+/// normalization spine ([temp.constr.op]; Kiln `spec/ast.md` §8.5), so these
+/// units have no set site and verify equal through the strict path; no
+/// `constraint_spine` interim is needed or emitted. The condition-2 pair (a
+/// global `::operator&&` exposed by an edited include) is equal for the same
+/// reason: no `operator&&` is ever selected on the spine.
 #[test]
-fn opt_a_constraint_spine_positive_pairs_accepted_and_cond2_enforced() {
+fn opt_a_retired_spine_pairs_verify_equal_without_a_set() {
     let dep_h = r"
         namespace acme {
             struct D {};
@@ -3445,28 +3875,17 @@ fn opt_a_constraint_spine_positive_pairs_accepted_and_cond2_enforced() {
         ..PairSpec::base()
     });
     assert!(res.findings().is_empty(), "Option A positive findings: {:?}", res.findings());
-    assert_eq!(res.accepted().len(), 6, "all 6 constraint-spine patterns accepted");
-    assert_eq!(
-        PairResult::counter(&res.post_out, "digest.relax.sites.constraint_spine"),
-        7,
-        "exact 7 constraint_spine sites (1+1+1+2+1+1)"
-    );
-    assert_eq!(
-        PairResult::counter(&res.post_out, "digest.relax.sites.non_overloadable"),
-        0,
-        "constraint_spine MUST be counted separately from non_overloadable"
+    assert!(res.accepted().is_empty(), "nothing to accept: {:?}", accepted_names(&res));
+    assert_equal_without_a_set(
+        &res,
+        &["head_and", "trail_and", "head_or", "mixed_and_or", "BothFlags", "EitherFlag"],
+        "Option A positive",
     );
     assert_eq!(PairResult::counter(&res.post_out, "digest.relax.sites.not_admitted"), 0);
-    for u in &res.post_out.relaxed {
-        assert!(
-            u.sites.iter().all(|s| s.constraint_spine && !s.non_overloadable),
-            "every site in {} must carry constraint_spine=true, non_overloadable=false",
-            u.name
-        );
-    }
 
-    // Condition 2 MUST still run on `constraint_spine` sites: an edited include
-    // exposing a global `::operator&&` with no hider in `acme` MUST be Changed!
+    // The former condition-2 pair: an edited include exposes a global
+    // `::operator&&` with no hider in `acme`. The spine selects no operator,
+    // so `fn_c2` is equal; only the include's own declarations differ.
     let global_h = "struct G {}; bool operator&&(G, G) { return false; }\n";
     let base_h = "template <class T> constexpr bool flag1 = true;\ntemplate <class T> constexpr bool flag2 = true;\n";
     let pre_c2 = r#"
@@ -3501,18 +3920,19 @@ fn opt_a_constraint_spine_positive_pairs_accepted_and_cond2_enforced() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
+    assert_equal_without_a_set(&res_c2, &["fn_c2"], "Option A condition-2 pair");
     assert!(
-        res_c2.post_out.relaxed.iter().any(|u| u.sites.iter().any(|s| s.constraint_spine)),
-        "site WAS admitted as constraint_spine"
-    );
-    assert!(
-        res_c2.has_finding(FindingKind::Changed) && res_c2.accepted().is_empty(),
-        "condition 2 MUST reject constraint_spine site when ::operator&& added without hider"
+        !res_c2.has_finding(FindingKind::Changed) && res_c2.accepted().is_empty(),
+        "the spine selects no operator: no Changed unit, nothing accepted: {:?}",
+        res_c2.findings()
     );
 }
 
 /// WP-189 Option A negative pairs (ALL checked with `clang++-19 -std=c++20 -fsyntax-only`
-/// on both sides; MUST stay strict / NOT admitted as `constraint_spine`):
+/// on both sides). The `constraint_spine` interim is retired at Kiln pin
+/// `fba458ceb`; the pairs that select a user `operator&&` stay strict, and the
+/// ones on the constraint spine (where no operator is ever selected) verify
+/// equal without a set:
 ///   1. Fold of a class-typed value `(Ts::v && ...)` inside `requires`-clause
 ///      (kills Mutant A1: flag not cleared at fold);
 ///   2. Parenthesized `(T::v && T::w)` inside `requires`-clause
@@ -3522,10 +3942,11 @@ fn opt_a_constraint_spine_positive_pairs_accepted_and_cond2_enforced() {
 ///      `if constexpr (T::v && T::w)` with class operands
 ///      (kills Mutant A3: flag applied outside constraints);
 ///   5. Nested requirement inside a `requires`-expression (`requires { requires T::v && T::w; }`);
-///   6. Lambda's `requires`-clause (`[]<class T>(T) requires flag1<T> && flag2<T> {}`)
-///      (kills Mutant A2: flag applied in a lambda's requires-clause).
+///   6. Lambda's `requires`-clause: on the spine (`flag1<T> && flag2<T>`) it is
+///      equal without a set; with a class `operator&&` inside it
+///      (`bool(T::v && T::w)`) it stays Changed and is never relaxed (S6).
 #[test]
-fn opt_a_constraint_spine_negative_pairs_strict() {
+fn opt_a_retired_negative_pairs_stay_strict() {
     // Shared header: `Box` is a class with a constexpr `::operator&&(Box, Box)`
     // returning `true`, while `acme::operator&&(Box, Box)` overrides it in post
     // (a DIFFERENT function selected in every case where C++ calls `operator&&`!).
@@ -3569,11 +3990,7 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         "fold of class-typed values (Ts::v && ...) MUST stay strict / Changed: {:?}",
         res_fold.findings()
     );
-    assert_eq!(
-        PairResult::counter(&res_fold.post_out, "digest.relax.sites.constraint_spine"),
-        0,
-        "fold expression MUST NOT be marked constraint_spine"
-    );
+    assert_equal_without_a_set(&res_fold, &[], "fold of class-typed values");
 
     // 2) Parenthesized `(T::v && T::w)` inside `requires`-clause -> `ParenExpr`
     //    clears spine; `!(T::v && T::w)` -> `!` clears spine!
@@ -3618,9 +4035,9 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         res_paren.findings()
     );
 
-    // Also verify parenthesized `requires (flag1<T> && flag2<T>)` is NOT
-    // marked `constraint_spine` (ParenExpr clears the spine flag -> kills
-    // Mutant A1 directly on ParenExpr!).
+    // Parenthesized `requires (flag1<T> && flag2<T>)`: `(E)` is `E` on the
+    // constraint spine ([temp.constr.normal]), so Kiln records no lookup and
+    // the unit is equal without a set.
     let pre_paren_flag = r#"
         #include "dep.h"
         namespace legacy {
@@ -3647,11 +4064,7 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_eq!(
-        PairResult::counter(&res_pf.post_out, "digest.relax.sites.constraint_spine"),
-        0,
-        "parenthesized requires (flag1<T> && flag2<T>) MUST NOT be constraint_spine (ParenExpr clears spine)"
-    );
+    assert_equal_without_a_set(&res_pf, &["paren_flag"], "parenthesized spine");
 
     // 3) Outside constraints: `static_assert(T::v && T::w)` and
     //    `if constexpr (T::v && T::w)` with class operands -> MUST be Changed!
@@ -3693,11 +4106,7 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         "static_assert / if constexpr with class operator&& MUST stay Changed: {:?}",
         res_out.findings()
     );
-    assert_eq!(
-        PairResult::counter(&res_out.post_out, "digest.relax.sites.constraint_spine"),
-        0,
-        "expressions outside constraints MUST NOT be constraint_spine"
-    );
+    assert_equal_without_a_set(&res_out, &[], "outside constraints");
 
     // 4) Nested requirement inside a `requires`-expression:
     //    `requires { requires flag1<T> && flag2<T>; }` and `requires { requires (T::v && T::w) == true; }`.
@@ -3728,11 +4137,7 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_eq!(
-        PairResult::counter(&res_nested.post_out, "digest.relax.sites.constraint_spine"),
-        0,
-        "nested requirements inside a requires-expression MUST NOT be constraint_spine"
-    );
+    assert_equal_without_a_set(&res_nested, &["nested_flag"], "nested requirement on the spine");
     let nested_cls_key = res_nested
         .post_out
         .names
@@ -3757,8 +4162,8 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         "nested_cls MUST NOT be accepted"
     );
 
-    // 5) Lambda's `requires`-clause: S6 excludes it -> MUST be Changed, NEVER
-    //    admitted as `constraint_spine`! (Kills Mutant A2!)
+    // 5) Lambda's `requires`-clause on the constraint spine: no operator is
+    //    selected, Kiln records no lookup, `host` is equal without a set.
     let dep_lam = r"
         namespace acme {
             struct D {};
@@ -3787,16 +4192,48 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
+    assert_equal_without_a_set(&res_lam, &["host"], "lambda requires-clause on the spine");
+
+    // 5b) Lambda twin with a class `operator&&` inside its `requires`-clause:
+    //     pre selects `::operator&&(Base, Base)`, post `acme::operator&&(Box,
+    //     Box)`. S6 excludes a lambda's requires-clause from relaxed set
+    //     sites, so the unit MUST stay Changed and is never relaxed.
+    let pre_lam_cls = r#"
+        #include "dep.h"
+        namespace legacy {
+            int host_cls() {
+                auto lam = []<class T>(T) requires (bool(T::v && T::w)) { return 1; };
+                return lam(Holder{});
+            }
+        }
+    "#;
+    let post_lam_cls =
+        pre_lam_cls.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::");
+    assert_clang19_syntax_ok(
+        "opt-a-neg-lam-cls-pre",
+        &[("dep.h", dep_h), ("main.cpp", pre_lam_cls)],
+    );
+    assert_clang19_syntax_ok(
+        "opt-a-neg-lam-cls-post",
+        &[("dep.h", dep_h), ("main.cpp", &post_lam_cls)],
+    );
+    let res_lam_cls = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep_h), ("main.cpp", pre_lam_cls)],
+        post_files: &[("dep.h", dep_h), ("main.cpp", &post_lam_cls)],
+        read_only_files: &["dep.h"],
+        rules: vec![ns_rule("acme", "legacy")],
+        ..PairSpec::base()
+    });
     assert!(
-        res_lam.has_finding(FindingKind::Changed) && res_lam.accepted().is_empty(),
-        "lambda requires-clause MUST stay excluded by S6 (Changed): {:?}",
-        res_lam.findings()
+        changed_named(&res_lam_cls, "host_cls") && res_lam_cls.accepted().is_empty(),
+        "lambda requires-clause with a class operator&& MUST stay Changed (S6): {:?}",
+        res_lam_cls.findings()
     );
-    assert_eq!(
-        PairResult::counter(&res_lam.post_out, "digest.relax.sites.constraint_spine"),
-        0,
-        "lambda requires-clause MUST NOT emit constraint_spine"
+    assert!(
+        !res_lam_cls.post_out.relaxed.iter().any(|u| u.name.contains("host_cls")),
+        "S6: a lambda's requires-clause is never a relaxed set site"
     );
+    assert_equal_without_a_set(&res_lam_cls, &[], "lambda twin");
 
     // 6) SF1 (`q3_not_concept.cpp`, kills mutant X8): `!` on an unparenthesized
     //    constraint spine inside a concept definition:
@@ -3844,16 +4281,12 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         "SF1 concept `flag1<T> && !(T::v && T::w)` MUST be Changed (kills X8): {:?}",
         res_not_concept.findings()
     );
-    assert_eq!(
-        PairResult::counter(&res_not_concept.post_out, "digest.relax.sites.constraint_spine"),
-        1,
-        "only outer `flag1<T> && ...` may be constraint_spine, NEVER the `&&` inside `!`"
-    );
+    assert_equal_without_a_set(&res_not_concept, &[], "concept with `!` on the spine");
 
-    // 7) N2 (kills mutant A1b): a fold expression directly at the root of a
-    //    `requires`-clause (`requires (flag1<Ts> && ...)`) MUST stay strict
-    //    (NOT admitted as `constraint_spine`) so pre-P2963 compilers cannot
-    //    silently rebind a fold's `operator&&`.
+    // 7) N2: a fold expression directly at the root of a `requires`-clause
+    //    (`requires (flag1<Ts> && ...)`) is not on the constraint spine. Kiln
+    //    still records its lookup, so it is a joined set site (as at the old
+    //    pin) and is accepted only through the main rule.
     let pre_fold_root = r#"
         #include "dep.h"
         namespace legacy {
@@ -3880,11 +4313,17 @@ fn opt_a_constraint_spine_negative_pairs_strict() {
         rules: vec![ns_rule("acme", "legacy")],
         ..PairSpec::base()
     });
-    assert_eq!(
-        PairResult::counter(&res_fold_root.post_out, "digest.relax.sites.constraint_spine"),
-        0,
-        "N2 root fold `requires (flag1<Ts> && ...)` MUST NOT be admitted as constraint_spine (kills A1b)"
+    assert!(res_fold_root.findings().is_empty(), "{:?}", res_fold_root.findings());
+    assert!(
+        accepted_names(&res_fold_root).iter().any(|n| n.contains("fold_root")),
+        "root fold accepted through its joined set site"
     );
+    assert!(
+        res_fold_root.post_out.relaxed.iter().any(|u| u.name.contains("fold_root")),
+        "root fold keeps its joined set site"
+    );
+    assert_eq!(PairResult::counter(&res_fold_root.post_out, "digest.relax.sites.not_admitted"), 0);
+    assert_equal_without_a_set(&res_fold_root, &[], "root fold");
 }
 
 /// WP-189 FR1 MF1 (WA1) — COMPLETE adversarial variant matrix + honest moving
@@ -7177,4 +7616,202 @@ fn fr7_hider_reached_in_part_never_passes() {
 #[test]
 fn s11_5_work_root() {
     common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
+}
+
+// PR #61 fix round 4 (coordinator, tests only): re-check e's probes, landed verbatim.
+
+const FR4_DEP: &str = r"
+struct D { int v; };
+struct C { D d; int i; C* next; };
+inline int operator->*(const D&, int C::*) { return 1; }
+inline int operator->*(C*, const D&) { return 1; }
+";
+
+const FR4_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        r"default-targ",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X, class R = decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)))> int f(T*, X T::*...) { return sizeof(R); }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"noexcept",
+        r"inline long operator->*(D&, int C::*) noexcept { return 2; }",
+        r"template <class T, class... X> int f(T* p, X T::*... m) noexcept(noexcept((p ->* ... ->* m))) { return 0; }",
+        r"C c; return noexcept(lib::f(&c, &C::d, &C::i)) ? 2 : 1;",
+    ),
+    (
+        r"requires-clause",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> requires requires(T* p, X T::*... m) { requires sizeof((p ->* ... ->* m)) == sizeof(long); } int f(T*, X T::*...) { return 2; } template <class T, class... X> int f(T*, X T::*...) { return 1; }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"concept",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> concept K = requires(T* p, X T::*... m) { requires sizeof((p ->* ... ->* m)) == sizeof(long); };",
+        r"return lib::K<C, D, int> ? 2 : 1;",
+    ),
+    (
+        r"var-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> constexpr int v = sizeof((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)));",
+        r"return lib::v<C, D, int>;",
+    ),
+    (
+        r"nttp-type",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X, decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))) N = 0> int f(T*, X T::*...) { return sizeof(N); }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"alias-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> using R = decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)));",
+        r"return sizeof(lib::R<C, D, int>);",
+    ),
+    (
+        r"member-typedef",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { using type = decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))); };",
+        r"return sizeof(lib::S<C, D, int>::type);",
+    ),
+    (
+        r"static-member-init",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { static constexpr int n = sizeof((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))); };",
+        r"return lib::S<C, D, int>::n;",
+    ),
+    (
+        r"nsdmi",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { int n = sizeof((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))); };",
+        r"return lib::S<C, D, int>{}.n;",
+    ),
+    (
+        r"member-of-class-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { static auto g(T* p, X T::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return lib::S<C, D, int>::g(&c, &C::d, &C::i);",
+    ),
+    (
+        r"rebuilt-member-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> struct S { template <class... X> static auto g(T p, X C::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return lib::S<C*>::g(&c, &C::d, &C::i);",
+    ),
+    (
+        r"rebuilt-generic-lambda",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> int f(T* c) { auto l = [](auto* p, auto T::*... m) { return (p ->* ... ->* m); }; return l(c, &T::d, &T::i); }",
+        r"C c; return lib::f(&c);",
+    ),
+    (
+        r"hidden-friend",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> struct S { template <class... X> friend auto h(S, T* p, X T::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return h(lib::S<C>{}, &c, &C::d, &C::i);",
+    ),
+    (
+        r"targ-return-type",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <int N> struct I { static constexpr int v = N; }; template <class T, class... X> auto f(T* p, X T::*... m) -> I<sizeof((p ->* ... ->* m))> { return {}; }",
+        r"C c; return decltype(lib::f(&c, &C::d, &C::i))::v;",
+    ),
+    (
+        r"partial-spec",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S; template <class... X> struct S<C, X...> { static auto g(C* p, X C::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return lib::S<C, D, int>::g(&c, &C::d, &C::i);",
+    ),
+    (
+        r"local-class",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> int f(T* p, X T::*... m) { struct L { static auto g(T* q, X T::*... n) { return (q ->* ... ->* n); } }; return L::g(p, m...); }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"deduction-guide",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> struct S { template <class... A> S(A...) {} static constexpr int v = sizeof(T); }; template <class T, class... X> S(T*, X T::*...) -> S<decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)))>;",
+        r"C c; lib::S s(&c, &C::d, &C::i); return s.v;",
+    ),
+    (
+        r"lambda-in-nsdmi",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { int n = [](T* p, X T::*... m) { return (int)sizeof((p ->* ... ->* m)); }(nullptr, static_cast<X T::*>(nullptr)...); };",
+        r"return lib::S<C, D, int>{}.n;",
+    ),
+    (
+        r"static-assert-in-body",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> int f(T* p, X T::*... m) { if constexpr (sizeof((p ->* ... ->* m)) == sizeof(long)) return 2; else return 1; }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+];
+
+fn fr4_pair(op: &str, body: &str, call: &str, same: bool) -> PairResult {
+    let pre =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{body}\n{op}\n}}\nint use() {{ {call} }}\n");
+    let post = if same {
+        pre.clone()
+    } else {
+        format!("#include \"dep.h\"\nnamespace lib {{\n{op}\n{body}\n}}\nint use() {{ {call} }}\n")
+    };
+    run_pair(&PairSpec {
+        pre_files: &[("dep.h", FR4_DEP), ("main.cpp", &pre)],
+        post_files: &[("dep.h", FR4_DEP), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    })
+}
+
+const FR4_NOSET: slip_digest::Cause =
+    slip_digest::Cause::Unsupported("kiln/fold-arrow-star-no-oper-set");
+
+/// PR #61 re-check e (N-E3): an `->*` fold without a set, reached through
+/// 20 contexts (19 refused, the rebuilt member template `Changed`); clang-19
+/// differs pre/post in every one. Kills mutants D1, D2 and E1.
+#[test]
+fn fr4_arrow_star_fold_without_a_set_never_equal_in_any_context() {
+    let mut bad = Vec::new();
+    let mut unrefused = Vec::new();
+    for &(tag, op, body, call) in FR4_CASES {
+        let res = fr4_pair(op, body, call, false);
+        let ind = res.has_finding(FindingKind::Indeterminate);
+        let chg = res.has_finding(FindingKind::Changed);
+        let noset = res.pre_out.causes.iter().filter(|(_, c)| *c == FR4_NOSET).count();
+        if !ind && !chg {
+            bad.push(tag);
+        }
+        if noset == 0 {
+            unrefused.push(tag);
+        }
+    }
+    assert!(bad.is_empty(), "wrong equal (clang differs): {bad:?}");
+    // Only the rebuilt member template keeps the pattern's set (`Changed`).
+    assert_eq!(unrefused, ["rebuilt-member-template"]);
+}
+
+/// PR #61 re-check e (SF-E2): an `->*` fold whose operands can overload but where no
+/// `operator->*` is declared anywhere. Kiln records the (empty) set, so the
+/// guard must not refuse it. Mutant E2 (refuse an empty set too) is caught
+/// only if this stays determinate.
+#[test]
+fn fr4_arrow_star_fold_with_an_empty_recorded_set_is_determinate() {
+    let dep = "struct E { int v; };\n";
+    let body = "template <class... X> auto f(X... x) { return (x ->* ...); }\ntemplate <class T, class... X> auto g(T t, X... x) { return (t ->* ... ->* x); }";
+    let pre =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{body}\n}}\nint use() {{ return 0; }}\n");
+    let res = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep), ("main.cpp", &pre)],
+        post_files: &[("dep.h", dep), ("main.cpp", &pre)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    });
+    let noset = res.pre_out.causes.iter().filter(|(_, c)| *c == FR4_NOSET).count();
+    let ind = res.has_finding(FindingKind::Indeterminate);
+    assert_eq!(res.post_errors, 0);
+    assert_eq!(noset, 0, "an empty recorded set was refused");
+    assert!(!ind);
 }

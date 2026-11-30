@@ -647,7 +647,8 @@ pub struct PatternsReport {
     pub sites: u64,
     /// Per-key `pattern_accepted` notes for every distinct accepted pattern key
     /// with an exposed changed site (`CHANGED_EXPOSED`; WP-189 FR2 N-d: not for a
-    /// key whose changed sites are all `non_overloadable` or `constraint_spine`),
+    /// record whose changed sites all lack the bit, which no producer writes
+    /// since WP-189's interims were retired at Kiln pin `fba458ceb`),
     /// strictly ascending by `(file, name, key)` (WP-189 SF4).
     pub notes: Vec<AcceptedPatternNote>,
     /// Changed set sites with `rows == 0` in every observer that accepted that

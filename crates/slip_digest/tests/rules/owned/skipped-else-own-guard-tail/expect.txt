@@ -1,6 +1,6 @@
 # WP-180 fix round 2 (SF1, q15, kills n8): #if defined(OWN_G) / #else
 # non-MI guard with tail; #else walk-back recognizes skipped_by_own_macro
-# -> fixed M acme::T (plus interim indeterminate <order> from entry 0).
+# -> fixed M acme::T (Kiln WP-3728 removes entry 0's interim <order> refusal).
 added acme
 added acme::T
 added acme::T::v
@@ -9,6 +9,5 @@ removed legacy
 removed legacy::T
 removed legacy::T::v
 removed u(legacy::T *)
-indeterminate <order>
 use 1 via 0 direct 0
 fixed M acme::T

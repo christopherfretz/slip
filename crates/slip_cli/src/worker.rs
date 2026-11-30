@@ -872,8 +872,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             .find(|c| c.name == "digest.cause.unaccounted.spelling.unreached")
             .map_or(0, |c| c.value);
         assert_eq!(
-            unreached, 1,
-            "expected exact 1 unit-scoped refusal, got {unreached}; counters={:?}",
+            unreached, 0,
+            "WP-3740 + Rule 13 account for P<T*>, expected 0 unreached refusals, got {unreached}; counters={:?}",
             shard.counters
         );
     }
@@ -937,8 +937,8 @@ int use() { return hdr_a() + hdr_b(); }
         assert_eq!(tu_wide, 0, "worker reach_net with #include+macro must not trigger TU-wide");
         assert_eq!(unowned, 0, "worker reach_net with #include+macro must have exact extents");
         assert_eq!(
-            unreached, 1,
-            "only P<T*> (not macro-expanded hdr_a/hdr_b) may be refused, got {unreached}"
+            unreached, 0,
+            "WP-3740 + Rule 13 account for P<T*> (and hdr_a/hdr_b stay clean), got {unreached}"
         );
     }
 

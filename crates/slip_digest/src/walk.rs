@@ -100,10 +100,6 @@ pub(crate) struct UnitState {
     /// Per-unit relaxed splice recorder (`relax.rs`, WP-187); `None` unless
     /// `Walk::relax` is active and a unit's own stream is being written.
     pub relax: Option<crate::relax::UnitRelax>,
-    /// Innermost declaration whose stream is currently being written
-    /// (`decl::decl_stream`), used to locate enclosing lexical scopes for
-    /// non-overloadable G-pat sites without a written-reference entry.
-    pub current_decl: Option<DeclId>,
     /// S6 exclusion counters (`m4-trusted-base-gaps.md` §3.1, WP-189):
     /// non-zero inside a lambda's `requires`-clause.
     pub s6_lambda_requires: u32,
@@ -112,10 +108,6 @@ pub(crate) struct UnitState {
     /// Non-zero inside an unevaluated operand (`sizeof`, `alignof`, `noexcept`,
     /// `typeid(expr)`, `requires`-expression, `decltype`, `typeof(expr)`).
     pub s6_unevaluated: u32,
-    /// `BinaryOp::LAnd` / `LOr` nodes on the unparenthesized top-level
-    /// constraint spine of a `requires`-clause or `concept` definition
-    /// (WP-189 Option A; C++20 `[temp.constr.normal]/1`, `[temp.constr.op]`).
-    pub constraint_spine: std::collections::BTreeSet<slip_kiln::kiln::ast::ExprId>,
 }
 
 /// The state of the expression walk in a unit (`expr.rs`): put aside with
@@ -270,11 +262,9 @@ impl UnitState {
             has_templated_stream,
             operands,
             relax,
-            current_decl,
             s6_lambda_requires,
             s6_generic_lambda_body,
             s6_unevaluated,
-            constraint_spine,
         } = self;
         if locals.capacity() > 256 {
             *locals = FastMap::default();
@@ -321,12 +311,10 @@ impl UnitState {
         *has_templated_stream = false;
         operands.clear_for_pool();
         *relax = None;
-        // WP-189's G-pat state (S6 exclusions, constraint spine).
-        *current_decl = None;
+        // WP-189's G-pat state (S6 exclusions).
         *s6_lambda_requires = 0;
         *s6_generic_lambda_body = 0;
         *s6_unevaluated = 0;
-        constraint_spine.clear();
     }
 }
 
@@ -534,16 +522,6 @@ pub(crate) struct Walk<'a> {
     /// being walked (`expr_dep::profile_expr`): their facts are read by
     /// that site, not by `absorb_type` for the types inside them.
     pub spelling_off: u32,
-    /// The memo of the lost-sugar scan (`types::sugar_of`, WP-106 fix
-    /// round 3): a pure function of the AST, so independent of the order
-    /// in which units ask. A cell: the expression kinds read it through
-    /// `&Walk`, and the scan calls nothing of the walk's.
-    pub sugar_memo: RefCell<crate::types::SugarMemo>,
-    /// Whether the type arena holds a `__typeof_unqual__` the lost-sugar
-    /// scan does not prove harmless and an `_Atomic` or address-space type
-    /// (`types::arena_holds_unqual_typeof`, WP-106 fix round 3, MF2), the
-    /// gate of [`refuse_k1_tu`] (fix round 4, MF), computed once.
-    pub unqual_typeof: std::cell::OnceCell<bool>,
     /// Whether the type arena holds an address-space type
     /// (`types::arena_holds_addr_space`, WP-106 fix round 5, MF-1), the
     /// gate of [`refuse_k9_tu`], computed once.
@@ -808,8 +786,6 @@ impl<'a> Walk<'a> {
             bytes: 0,
             alias_due: FastMap::default(),
             spelling_off: 0,
-            sugar_memo: RefCell::default(),
-            unqual_typeof: std::cell::OnceCell::new(),
             addr_space: std::cell::OnceCell::new(),
             k6: std::cell::OnceCell::new(),
             local: crate::local::LocalState::default(),
@@ -1251,12 +1227,6 @@ impl<'a> Walk<'a> {
             || (self.unit.s6_generic_lambda_body > 0 && self.unit.s6_unevaluated > 0)
     }
 
-    /// Whether `expr` lies on the unparenthesized top-level `&&`/`||` spine of
-    /// a `requires`-clause or `concept` definition (WP-189 Option A).
-    pub(crate) fn is_on_constraint_spine(&self, expr: slip_kiln::kiln::ast::ExprId) -> bool {
-        self.unit.constraint_spine.contains(&expr)
-    }
-
     /// Whether what is written now goes into the own stream of the unit
     /// being written, the stream that is kept: at unit level
     /// ([`Walk::unit_level`]), not while an owner is numbered, not in a
@@ -1441,12 +1411,6 @@ pub(crate) fn run_with_reach<R>(
 /// (`demand::unheld`; `spec/digest.md` §2.2).
 pub(crate) const UNHELD: Cause = Cause::Unaccounted("digest/instantiation-unheld");
 
-/// The cause of every unit of a translation unit in which Kiln K1 may
-/// have folded a constant or a type the digest cannot see written
-/// (WP-106 fix round 4, MF; `spec/landed/digest/WP-106.md` "Fix round
-/// 4").
-pub(crate) const K1_TU: Cause = Cause::Unaccounted("TypeView/TypeOf.unqual-k1-tu");
-
 /// The cause of every unit of a translation unit whose type arena holds
 /// an address-space type, where Kiln K9 may have deduced a type clang
 /// does not (WP-106 fix round 5, MF-1; `spec/landed/digest/WP-106.md`
@@ -1458,30 +1422,8 @@ pub(crate) const K9_TU: Cause = Cause::Unaccounted("TypeView/ExtQual.k9-tu");
 /// (WP-191 fix round 5; `spec/landed/digest-kinds/WP-191.md` §9).
 pub(crate) const K6_TU: Cause = Cause::Unaccounted("TypeView/DeducedTemplateSpecialization.k6-tu");
 
-/// Fails the whole translation unit closed where K1 may have changed
-/// what Kiln read (WP-106 fix round 4, MF, the interim): when the type
-/// arena holds a `__typeof_unqual__` the lost-sugar scan does not prove
-/// harmless together with an `_Atomic` or address-space type
-/// ([`Walk::holds_unqual_typeof`]), every unit written, declarations or
-/// not (`<order>`, operand, resolved, default-argument and view units),
-/// is indeterminate. Kiln K1 reads `__typeof_unqual__(_Atomic int)` as
-/// `_Atomic int` (clang: `int`), and Kiln keeps only the folded value of
-/// a `_BitInt` width, a `vector_size` or `ext_vector_type` size or an
-/// `address_space` number (K8), so a K1 read in such a constant leaves no
-/// written form for the scan anywhere. The refusal does not depend on
-/// where the sugar is. It goes, with MF2 and the K1 arms of the scan,
-/// when the pin has Kiln WP-3735 (`5cc1184e4`).
-fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
-    if !w.holds_unqual_typeof() {
-        return;
-    }
-    for u in written.iter_mut() {
-        u.set_cause(Some(crate::units::merge(u.cause(), K1_TU)));
-    }
-}
-
 /// Fails the whole translation unit closed for Kiln K9 (WP-106 fix round
-/// 5, MF-1), at the point of [`refuse_k1_tu`] and right after it: when
+/// 5, MF-1): when
 /// the type arena holds an address-space type (`ExtQual`,
 /// `DependentAddrSpace`; [`Walk::holds_addr_space`]), every unit written,
 /// declarations or not, is indeterminate under [`K9_TU`]. Kiln keeps the
@@ -1489,8 +1431,7 @@ fn refuse_k1_tu(w: &Walk<'_>, written: &mut [Written]) {
 /// argument deduction and the overload choice that follows), where
 /// clang's lvalue-to-rvalue conversion drops it. So a type, a constant or
 /// an overload choice read anywhere in such a TU may not be clang's, and
-/// the deduced type may leave no written form. A TU that holds K1 sugar
-/// too keeps `K1_TU` (the first cause stays). This refusal does not go
+/// the deduced type may leave no written form. This refusal does not go
 /// with Kiln WP-3735: only a Kiln fix for K9 at the pin removes it.
 fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
     if !w.holds_addr_space() {
@@ -1515,8 +1456,8 @@ fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
 /// may leave no written form that differs. The gate is
 /// `slip_kiln::written::k6_tu_refused`, the predicate `operator_exprs`
 /// refuses the same sites by; a dependent explicit-specifier with no such
-/// site refuses nothing. The first cause stays, so a TU that holds K1
-/// sugar or an address space keeps `K1_TU` or `K9_TU`. The refusal stays
+/// site refuses nothing. The first cause stays, so a TU that holds an
+/// address space keeps `K9_TU`. The refusal stays
 /// until a Kiln fix for K6 and K-e1 is at the pin.
 fn refuse_k6_tu(w: &Walk<'_>, written: &mut [Written]) {
     if !w.holds_k6() {
@@ -1695,7 +1636,6 @@ fn run_decided<R>(
     #[cfg(test)]
     late_tests::late(&w);
     crate::units::view_units(&mut w, &mut written);
-    refuse_k1_tu(&w, &mut written);
     refuse_k9_tu(&w, &mut written);
     refuse_k6_tu(&w, &mut written);
     if let Some(r) = w.reach.as_mut() {
