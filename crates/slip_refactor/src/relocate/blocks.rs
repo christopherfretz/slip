@@ -199,6 +199,37 @@ impl MigrateClaimBuilder {
         Ok(())
     }
 
+    /// Records a `keep` vote at `(file, lo, hi)` that accepts exactly one
+    /// replacement there, `piece` (WP-195 fix round 2, SF-B2;
+    /// `spec/edits.md` §4.3): reduce does not count it against a `replace`
+    /// whose pieces are `[piece]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_keep_accepting(
+        &mut self,
+        file: FileId,
+        lo: u64,
+        hi: u64,
+        tiers: u64,
+        macro_site: Option<MacroSite>,
+        piece: Piece,
+        files: &dyn Fn(FileId) -> Option<FileRef>,
+    ) -> Result<(), String> {
+        self.ensure_file(file, files)?;
+        self.claims.push(RawClaim {
+            file,
+            lo,
+            hi,
+            stance: Stance::Keep,
+            pieces: vec![piece],
+            subjects: Vec::new(),
+            reason: Reason::None,
+            tiers,
+            macro_site,
+            notes: Vec::new(),
+        });
+        Ok(())
+    }
+
     /// Records a `refuse` claim at `(file, lo, hi)` together with its pin set
     /// (`pin_set` empty means `pin none`, `09` §11.3).
     #[allow(clippy::too_many_arguments)]

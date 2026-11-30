@@ -348,7 +348,7 @@ pub(crate) fn keep_vote_site<L: BasisPartLoader>(
 ) -> Option<KeepSite> {
     match classify_whole_name(ctx, qual, name) {
         WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
-            Some(KeepSite { file, lo, hi, tier, macro_site })
+            Some(KeepSite { file, lo, hi, tier, macro_site, accepts: None })
         }
         WholeNamePlacement::Uneditable { .. } => {
             // For a crossing kept reference (e.g. `NSNAME::s()` or `NS dep`),
@@ -368,11 +368,37 @@ pub(crate) fn keep_vote_site<L: BasisPartLoader>(
                     hi: u64::from(fr.hi),
                     tier: tiers::T0,
                     macro_site: None,
+                    accepts: None,
                 })
             } else {
                 None
             }
         }
+    }
+}
+
+/// WB1 (WP-195 FR2 ruling 7): a kept name whose whole spelling cannot be
+/// edited (a crossing `GET(::)` whose name token `x` is written in the body
+/// of `#define GET(p) p x`) also votes on its name token's own placement,
+/// at every tier: another reading of those bytes can replace the name token
+/// alone, and this reading must contest that.
+pub(crate) fn name_token_keep<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+    name: Span,
+) -> Option<KeepSite> {
+    if qual.components.is_empty() && qual.global_colon.is_none() {
+        return None;
+    }
+    if !matches!(classify_whole_name(ctx, qual, name), WholeNamePlacement::Uneditable { .. }) {
+        return None;
+    }
+    let bare = NsQualChain { components: Vec::new(), global: false, global_colon: None };
+    match classify_whole_name(ctx, &bare, name) {
+        WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
+            Some(KeepSite { file, lo, hi, tier, macro_site, accepts: None })
+        }
+        WholeNamePlacement::Uneditable { .. } => None,
     }
 }
 
@@ -403,6 +429,7 @@ pub(crate) fn macro_body_qualifier_keeps<L: BasisPartLoader>(
                 hi: u64::from(hi),
                 tier: tiers::T2,
                 macro_site: ms,
+                accepts: None,
             });
         }
     }

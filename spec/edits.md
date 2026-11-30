@@ -492,7 +492,8 @@ Claim := file:     uv                index into `files`
          lo:       uv
          hi:       uv                lo <= hi <= the file's size
          stance:   Stance
-         pieces:   list<Piece>       the replacement; empty unless stance = replace
+         pieces:   list<Piece>       the replacement; empty unless stance = replace, or the
+                                    one `spelled` piece a `keep` accepts (§4.3)
          subjects: list<KeyId>       the subjects the bytes denote here; sorted, no two equal
          reason:   Reason            `none` unless stance = refuse, or `outcome_only` when stance = unresolved
          tiers:    uv                bit t set: the claim was derived at tier t (t = 0, 1, 2, 3; bit 4: X)
@@ -750,6 +751,16 @@ unions. Derivations that disagree are several claims at one site, and
 reduce sees the disagreement. A producer that does not count derivations
 writes 1.
 
+**An accepting keep** (WP-195 fix round 2, SF-B2) is a `keep` whose
+`pieces` is one `spelled(K, text)` piece: the derivation keeps the bytes
+as written, and has proved, in its own reading, that `text` at these
+bytes still names `K`, the subject it denotes (for requalification: the
+reading's own R3 or R4 spelling of `K`, with its own capture test). It
+does not contest a `replace` with exactly those pieces (§5.4); it
+contests any other `replace`. A derivation that cannot prove that for
+its reading writes a plain `keep`. Accepting keeps with different pieces
+are different claims (the sort key includes `pieces`).
+
 ### 4.4 Groups
 
 ```
@@ -881,7 +892,7 @@ the job.
 | flag bits above 3 are 0 | the `flags` field | `sections.edits.subjects[i].flags` |
 | `links` strictly ascending; `a < b` | that link's first byte | `sections.edits.links[i]` |
 | a claim's `file` is an index of `files`; `lo <= hi <= size`; `lo < hi` for `replace` | the claim's first byte | `sections.edits.claims[i]` |
-| `pieces` empty unless `replace`; no empty literal or spelled text; an identifier piece's `text` one plain identifier; a dependent piece's `text` and `was` plain identifiers with `text != was`; no two literals adjacent; a copy's place is within its file and not empty | that piece's first byte, or the `pieces` field | `sections.edits.claims[i].pieces[j]` |
+| `pieces` empty unless `replace`, or a `keep`'s one `spelled` piece (§4.3); no empty literal or spelled text; an identifier piece's `text` one plain identifier; a dependent piece's `text` and `was` plain identifiers with `text != was`; no two literals adjacent; a copy's place is within its file and not empty | that piece's first byte, or the `pieces` field | `sections.edits.claims[i].pieces[j]` |
 | `reason` is `none` for `replace` and `keep`; `none` or `outcome_only` for `unresolved`; not `none` and not `outcome_only` for `refuse` | the `reason` field | `sections.edits.claims[i].reason` |
 | `subjects` and `notes` strictly ascending | the field | `sections.edits.claims[i].subjects`, `sections.edits.claims[i].notes` |
 | `tiers` not 0, bits above 4 are 0, bit 2 (tier 2) only for `replace`, `keep` or `refuse` (`09` §9.2–§9.3 owned macro-body votes), bits 3 and 4 only for `refuse`; `macro` absent if `tiers` is 1 | the `tiers` field | `sections.edits.claims[i].tiers` |
@@ -1059,7 +1070,8 @@ unselected subjects:
 | `replace` claims with one `pieces`, and nothing else | **live**: a candidate edit |
 | `replace` claims with one `pieces`, and `unresolved` | **live** |
 | `replace` claims with two or more different `pieces` | rejected: `divergent` (`api.md` §7.1 rule 3a) |
-| `replace` and `keep` | rejected: `contested` |
+| `replace` claims with one `pieces`, and `keep` claims each accepting exactly those `pieces` (§4.3) | **live** |
+| `replace` and any other `keep` | rejected: `contested` |
 | `refuse` (whatever else) | rejected: `site_refused` with the reason |
 | `keep` only, or `keep` and `unresolved` | **kept**: listed, not an edit |
 | `unresolved` only | **unresolved**: residue of category `dependent` (§8.4) |

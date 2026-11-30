@@ -16,7 +16,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
-use slip_kiln::kiln::ast::written_refs::{QualLink, WrittenRefId, WrittenRefs};
+use slip_kiln::kiln::ast::written_refs::{QualLink, SpecRef, SpecRefId, WrittenRefId, WrittenRefs};
 use slip_kiln::kiln::source::{FileId, FileOrigin, Loc, SourceManager};
 use slip_kiln::written;
 use slip_model::Digest;
@@ -125,8 +125,21 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     /// Lazily-built map of `Role::UsingDirective` `range.hi` raw loc -> `WrittenRefId`s
     /// (Kiln records `ext.name` on `UsingDirective` without claiming its written ref).
     udir_refs_by_hi: Option<HashMap<u32, Vec<WrittenRefId>>>,
+    /// The reverse: `UsingDirective` declarations by the raw loc their
+    /// `ext.name` ends at (same Kiln gap; `docs/requests/kiln-workarounds.md`).
+    udir_decl_by_hi: Option<HashMap<u32, DeclId>>,
     /// Lazily-built map of template parameter -> owning template declaration.
     template_params: Option<HashMap<DeclId, DeclId>>,
+    /// Lazily-built set of the canonical visible paths of every namespace
+    /// this unit declares (pre-image): whether a post-image path names a
+    /// namespace something else already declares (a merge, WP-195 FR2 WB3).
+    ns_paths: Option<HashSet<Vec<Vec<u8>>>>,
+    /// Lazily-built names declared directly in each pre-image namespace
+    /// path (directives that reach a merged namespace, WB3).
+    ns_member_names: Option<HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>>>,
+    /// Lazily-built index of Kiln's per-specialisation rows by pattern entry
+    /// (Kiln's `specs_of` scans the whole table on every call).
+    specs_by_entry: Option<Vec<(WrittenRefId, SpecRefId)>>,
     /// Rule `to` segments (pre-built once).
     to_segs: Vec<NsSegment>,
 }
@@ -166,7 +179,11 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             ro_inclusion_cache: HashMap::new(),
             decl_target_reliable: HashMap::new(),
             udir_refs_by_hi: None,
+            udir_decl_by_hi: None,
             template_params: None,
+            ns_paths: None,
+            ns_member_names: None,
+            specs_by_entry: None,
             to_segs,
         })
     }
@@ -724,6 +741,10 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         if targets.is_empty() {
             return Ok(false);
         }
+        // Where `decl` sits post-image (WP-195 FR2 ruling 6, WB2): a
+        // using-directive or alias through which its target's first
+        // component was found must still apply there.
+        let decl_post = self.decl_post_ns(decl)?;
 
         for target in targets {
             // A target written without leading `::` inside a moving block or
@@ -738,7 +759,26 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             let first_udir = target.comps.first().and_then(|&(_, u)| u).or(target.ref_udir);
             if let Some(u) = first_udir
                 && !is_synthetic_or_invalid(self.unit.ast(), u)
-                && !self.compute_decl_target_reliable(u, visiting)?
+                && (!self.udir_applies_post(u, &decl_post)?
+                    || !self.compute_decl_target_reliable(u, visiting)?)
+            {
+                return Ok(false);
+            }
+            // An alias written as the first component (or as the whole
+            // target), found by unqualified lookup, must still be visible
+            // from `decl`'s post-image placement (ruling 6, recursively).
+            let first_alias = if target.is_global {
+                None
+            } else if let Some(&(e, u)) = target.comps.first() {
+                e.filter(|_| u.is_none())
+            } else if target.ref_udir.is_none() {
+                target.entity
+            } else {
+                None
+            };
+            if let Some(a) = first_alias
+                && self.unit.ast().decls.get(a).kind() == DeclKind::NamespaceAlias
+                && !self.alias_visible_post(a, &decl_post)?
             {
                 return Ok(false);
             }
@@ -772,6 +812,188 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         }
 
         Ok(true)
+    }
+
+    /// The post-image canonical namespace path where declaration `decl`
+    /// (a using-directive, using-declaration or namespace alias) sits: a
+    /// namespace-scope alias or using-declaration is a unit of its own (WP-193
+    /// FR4 SF-D1) and goes where its unit goes; anything else goes with the
+    /// scope that holds it.
+    pub(crate) fn decl_post_ns(&mut self, decl: DeclId) -> Result<Vec<Vec<u8>>, String> {
+        let ast = self.unit.ast();
+        let node = ast.decls.get(decl);
+        let parent = node.ctx();
+        let parent_is_ns = parent.is_none_or(|p| {
+            matches!(ast.decls.get(p).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+        });
+        if parent_is_ns
+            && matches!(
+                node.kind(),
+                DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum
+            )
+        {
+            let ent = self.entity_info(decl)?;
+            return Ok(canonical_visible_names(&ent.home_ns));
+        }
+        let c = self.ctx_info(parent)?;
+        Ok(canonical_visible_names(&c.post_ns))
+    }
+
+    /// The post-image canonical path of the namespace that holds `decl`
+    /// (namespace aliases and using-declarations are units: WP-193 FR4 SF-D1).
+    pub(crate) fn parent_namespace_post_path(
+        &mut self,
+        decl: DeclId,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let kind = self.unit.ast().decls.get(decl).kind();
+        // Namespace aliases and using-declarations are units (WP-193 FR4 SF-D1):
+        // when staying inside a mixed block they remain in `from` rather than
+        // following the block's rename.
+        if matches!(kind, DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum) {
+            let ent = self.entity_info(decl)?;
+            return Ok(canonical_visible_names(&ent.home_ns));
+        }
+        let parent = self.unit.ast().decls.get(decl).ctx();
+        let Some(p) = parent else { return Ok(Vec::new()) };
+        let Some(ns) = self.nearest_namespace(p) else { return Ok(Vec::new()) };
+        let pre = self.namespace_segments(ns);
+        let moves =
+            if segs_start_with(&pre, &self.rule.from) { self.block_moves(ns)? } else { false };
+        let post = if moves {
+            let mut out = self.rule.to.clone();
+            let tail = canonical_visible_names(&pre[self.rule.from.len()..]);
+            out.extend(tail);
+            out
+        } else {
+            canonical_visible_names(&pre)
+        };
+        Ok(post)
+    }
+
+    /// Whether using-directive `udir` still applies post-image to a use
+    /// whose post-image namespace path is `at_post`.
+    pub(crate) fn udir_applies_post(
+        &mut self,
+        udir: DeclId,
+        at_post: &[Vec<u8>],
+    ) -> Result<bool, String> {
+        let ast = self.unit.ast();
+        let Some(parent) = ast.decls.get(udir).ctx() else {
+            return Ok(true);
+        };
+        if ast.decls.get(parent).kind() != DeclKind::Namespace {
+            // Translation-unit, function or block scope: applies everywhere
+            // it did, and moves or stays with what holds it.
+            return Ok(true);
+        }
+        let udir_post = self.parent_namespace_post_path(udir)?;
+        Ok(at_post.starts_with(&udir_post))
+    }
+
+    /// Whether namespace alias `alias`, found by unqualified lookup, is still
+    /// visible post-image from `at_post`.
+    fn alias_visible_post(&mut self, alias: DeclId, at_post: &[Vec<u8>]) -> Result<bool, String> {
+        let ast = self.unit.ast();
+        let Some(parent) = ast.decls.get(alias).ctx() else {
+            return Ok(true);
+        };
+        if ast.decls.get(parent).kind() != DeclKind::Namespace {
+            return Ok(true);
+        }
+        let alias_post = self.parent_namespace_post_path(alias)?;
+        Ok(at_post.starts_with(&alias_post))
+    }
+
+    /// The `UsingDirective` declaration whose written target is row `id`:
+    /// Kiln does not link the two (SF-B4; `docs/requests/kiln-workarounds.md`),
+    /// so the directive is the one whose recorded name ends where the row
+    /// ends. No byte is read.
+    pub(crate) fn directive_of_row(&mut self, id: WrittenRefId) -> Option<DeclId> {
+        let ast = self.unit.ast();
+        let map = self.udir_decl_by_hi.get_or_insert_with(|| {
+            let mut m: HashMap<u32, DeclId> = HashMap::new();
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).kind() == DeclKind::UsingDirective
+                    && let Some(ext) = ast.decl_extents.get(d)
+                    && ext.name.hi.is_valid()
+                {
+                    m.insert(ext.name.hi.to_raw(), d);
+                }
+            }
+            m
+        });
+        let hi = ast.written_refs.get(id).range.hi;
+        map.get(&hi.to_raw()).copied()
+    }
+
+    /// Whether some namespace this unit declares has canonical visible path
+    /// `path` (pre-image).
+    pub(crate) fn namespace_path_exists(&mut self, path: &[Vec<u8>]) -> bool {
+        if self.ns_paths.is_none() {
+            let ast = self.unit.ast();
+            let ids: Vec<DeclId> = ast
+                .decls
+                .ids()
+                .filter(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Namespace && ast.primary_context(d) == d
+                })
+                .collect();
+            let mut set = HashSet::new();
+            for d in ids {
+                let segs = self.namespace_segments(d);
+                set.insert(canonical_visible_names(&segs));
+            }
+            self.ns_paths = Some(set);
+        }
+        self.ns_paths.as_ref().is_some_and(|s| s.contains(path))
+    }
+
+    /// Names declared directly in the pre-image namespaces with canonical
+    /// visible path `path` (empty if none).
+    pub(crate) fn names_declared_in(&mut self, path: &[Vec<u8>]) -> HashSet<Vec<u8>> {
+        if self.ns_member_names.is_none() {
+            let ast = self.unit.ast();
+            let pairs: Vec<(DeclId, DeclId)> = ast
+                .decls
+                .ids()
+                .filter_map(|d| {
+                    let c = ast.decls.get(d).ctx()?;
+                    (ast.decls.get(c).kind() == DeclKind::Namespace).then_some((d, c))
+                })
+                .collect();
+            let mut map: HashMap<Vec<Vec<u8>>, HashSet<Vec<u8>>> = HashMap::new();
+            for (d, c) in pairs {
+                let segs = self.namespace_segments(c);
+                let mut name = String::new();
+                self.unit.ast().write_decl_name(d, false, &mut name);
+                if !name.is_empty() {
+                    map.entry(canonical_visible_names(&segs))
+                        .or_default()
+                        .insert(name.into_bytes());
+                }
+            }
+            self.ns_member_names = Some(map);
+        }
+        self.ns_member_names.as_ref().and_then(|m| m.get(path)).cloned().unwrap_or_default()
+    }
+
+    /// Kiln's per-specialisation rows of dependent entry `id`, from a
+    /// lazily built index sorted by entry (8 bytes a row).
+    pub(crate) fn specs_of(&mut self, id: WrittenRefId) -> Vec<SpecRef> {
+        let table = &self.unit.ast().written_refs;
+        let index = self.specs_by_entry.get_or_insert_with(|| {
+            let mut v: Vec<(WrittenRefId, SpecRefId)> =
+                table.specs().map(|(sid, r)| (r.entry, sid)).collect();
+            v.sort_by_key(|&(e, sid)| (e.index(), sid.index()));
+            v.shrink_to_fit();
+            v
+        });
+        let lo = index.partition_point(|&(e, _)| e.index() < id.index());
+        index[lo..]
+            .iter()
+            .take_while(|&&(e, _)| e == id)
+            .map(|&(_, sid)| *table.spec(sid))
+            .collect()
     }
 
     /// Returns the canonical visible path of a `WrittenRefId` namespace

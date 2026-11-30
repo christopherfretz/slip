@@ -1,11 +1,24 @@
 //! Rule evaluation for ordinary lookup (R1, R2(0), R2(a)–(d), R3, R4, R7, R8,
-//! R12) and the dependent interim (R9 `refuse(dependent)`).
+//! R12), argument-dependent lookup (operators, ADL-only and `both` calls),
+//! using-directives, using-declarations and namespace aliases, and the
+//! dependent interim (R9 `refuse(dependent)`).
+//!
+//! Structure (WP-195 fix round 2, ruling 0: no silent path). Every row is
+//! first given a [`Verdict`] by the rules (keep, a spelling it needs, or a
+//! refusal with the pins that cure it); [`place`] then decides where that
+//! verdict lands (R1 read-only, R8/R12 tiers) before any spelling is built
+//! (ruling 4: R12 before R3/R4). No rule returns "not applicable" or "skip":
+//! a row the rules cannot judge is refused, with the pins that cure it or
+//! `pin none` and a named reason.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
-use slip_kiln::kiln::ast::written_refs::WrittenRefId;
+use slip_kiln::kiln::ast::types::TypeNames;
+use slip_kiln::kiln::ast::written_refs::{
+    FOUND_ADL, QualLink, REF_MEMBER, RefQualifier, SPEC_BUILTIN, WrittenRefId,
+};
 use slip_kiln::kiln::source::Span;
 use slip_kiln::written::{Lookup, Role};
 use slip_model::Digest;
@@ -13,33 +26,95 @@ use slip_model::edits::{Piece, Reason, tiers};
 use slip_model::migrate::BasisPartLoader;
 
 use super::context::{
-    CtxInfo, EntityInfo, NsQualChain, UnitContext, canonical_visible_names, visible_names,
+    CtxInfo, EntityInfo, NsQualChain, NsSegment, UnitContext, canonical_visible_names,
+    visible_names,
 };
 use super::tiers::{
     WholeNamePlacement, classify_whole_name, existing_range_bytes, keep_vote_site,
-    macro_body_qualifier_keeps, refusal_anchor, whole_name_span, written_unqual_bytes,
+    macro_body_qualifier_keeps, name_token_keep, refusal_anchor, whole_name_span,
+    written_unqual_bytes,
 };
 use super::{
     AliasSource, CaptureSource, CaptureStatus, Decision, DependentRefInput, DirectiveDecision,
-    DirectiveSource, Refusal, Replacement, ResolvedRefInput,
+    DirectiveSource, KeepSite, Refusal, Replacement, ResolvedRefInput,
 };
 
-/// Returns `true` iff `role` is owned by another package (M4-R2 operators/UDLs,
-/// M4-R4 directives/usings/aliases).
-pub(crate) fn is_other_package_role(role: Role) -> bool {
-    matches!(
-        role,
-        Role::Operator
-            | Role::UdSuffix
-            | Role::UsingDirective
-            | Role::UsingDecl
-            | Role::NamespaceAlias
-    )
+/// A pin or subject: a unit key and its display name (`09` §11.2–§11.3).
+type Pin = (Digest, String);
+
+/// A spelling R3 or R4 builds for a reading that needs an edit, or that a
+/// keeping reading accepts (SF-B2).
+#[derive(Clone, Debug)]
+enum Spelling {
+    /// R3: respell the qualifier by `expected_path` (the path of the scope
+    /// the name is found in post-image), from `cinfo`.
+    R3 { expected_path: Vec<Vec<u8>>, cinfo: CtxInfo, key: Option<Digest> },
+    /// R4: from the root, by `full_path`.
+    R4 { full_path: Vec<Vec<u8>>, key: Option<Digest> },
 }
 
-/// Evaluates R1, R2(0), R2(a)–(d), R3, R4, R7, R8 and R12 on one resolved
-/// written reference.
-#[allow(clippy::too_many_lines)]
+impl Spelling {
+    fn key(&self) -> Option<Digest> {
+        match self {
+            Spelling::R3 { key, .. } | Spelling::R4 { key, .. } => *key,
+        }
+    }
+}
+
+/// What the rules decide for one reading before placement.
+#[derive(Debug)]
+enum Verdict {
+    /// The name means the same post-image as written.
+    Keep {
+        /// Cast the primary vote. `false` only where no reading ever
+        /// replaces these bytes (an operator token or ud-suffix) or where a
+        /// nested name votes for them (SF7: a conversion-function name).
+        vote: bool,
+        /// The spelling this reading accepts if another reading of the same
+        /// bytes needs it (SF-B2); `None` when no other reading can.
+        accept: Option<Spelling>,
+    },
+    /// Needs this whole-name spelling; `pins` are the movers whose staying
+    /// cures the edit (`09` §11.3).
+    Edit { spelling: Spelling, pins: Vec<Pin> },
+    /// No respelling here cures it. `pins` cure it, or are empty (`pin none`)
+    /// when only the action `reason` names cures it; `subjects` are recorded
+    /// when there are no pins.
+    Refuse { reason: Reason, pins: Vec<Pin>, subjects: Vec<Pin> },
+}
+
+/// One reading of a written name: what placement needs.
+struct Reading {
+    qual: NsQualChain,
+    name: Span,
+    whole_span: Span,
+    /// R1: read-only file, or a per-inclusion read-only reading.
+    ro: bool,
+    /// Canonical path of the file the name is written in (owned readings).
+    file_path: Option<Vec<u8>>,
+}
+
+fn keep(vote: bool) -> Verdict {
+    Verdict::Keep { vote, accept: None }
+}
+
+fn refuse(reason: Reason, pins: Vec<Pin>, subjects: Vec<Pin>) -> Verdict {
+    Verdict::Refuse { reason, pins, subjects }
+}
+
+fn reading<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    id: WrittenRefId,
+    name: Span,
+) -> Reading {
+    let qual = ctx.ns_qualifier_chain(id);
+    let whole_span = whole_name_span(ctx, &qual, name);
+    let ro = ctx.is_read_only_loc(whole_span.lo);
+    let file_path = if ro { None } else { site_file_path_of(ctx, whole_span.lo) };
+    Reading { qual, name, whole_span, ro, file_path }
+}
+
+/// Evaluates one resolved written reference of any role.
 pub(crate) fn eval_resolved<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     capture: &mut dyn CaptureSource,
@@ -47,281 +122,957 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     aliases: &mut dyn AliasSource,
     input: &ResolvedRefInput,
 ) -> Result<Decision, String> {
-    if is_other_package_role(input.role) {
-        return Ok(Decision::NotApplicable);
-    }
     // Pure namespace / namespace-alias `Role::Nns` entries are qualifier
-    // components owned by the reference they qualify (R3, R12); never edited
-    // independently. Non-namespace `Role::Nns` entries (classes, enums,
-    // templates, typedefs — e.g. `legacy::C` in `legacy::C::f()`, `Traits` in
-    // `Traits<Mine>::v`) ARE evaluated as written references in their own right.
+    // components decided with the reference they qualify (R3, R12); the
+    // writer checks that reference was decided (ruling 0). Non-namespace
+    // `Role::Nns` entries (classes, enums, templates, typedefs: `legacy::C` in
+    // `legacy::C::f()`) are references in their own right.
     if input.role == Role::Nns
         && matches!(
             ctx.ast().decls.get(input.referent).kind(),
             DeclKind::Namespace | DeclKind::NamespaceAlias
         )
     {
-        return Ok(Decision::NotApplicable);
+        return Ok(Decision::Component);
     }
-
-    let qual = ctx.ns_qualifier_chain(input.id);
-    let whole_span = whole_name_span(ctx, &qual, input.name);
-
-    // ------------------------------------------------------------------
-    // R1: Read-only files (and per-inclusion read-only readings) are never
-    // edited. Tested BEFORE R12 (`09` §6.2 R1, R12; WP-178).
-    //
-    // When a read-only reading needs no edit (local/member/builtin or staying
-    // referent), still cast a `keep` vote if its spelled bytes live in an
-    // owned file (e.g. a tier-2 owned macro body expanded in a read-only file
-    // or a per-inclusion read-only reading of an owned header; WA1/WA2).
-    // ------------------------------------------------------------------
-    if ctx.is_read_only_loc(whole_span.lo) {
-        if input.found_in.is_local()
-            || matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)
-        {
-            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
-        }
-        let ent = ctx.entity_info(input.referent)?;
-        if !ent.moves {
-            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
-        }
-        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        // Without M4-R2's associated-entity set, we cannot prove pinning `ent`
-        // alone cures an ADL-only call (`09` §11.3, SF2/SF4).
-        let pins = if input.how == Lookup::Adl { Vec::new() } else { unit_singleton(&ent) };
-        return Ok(Decision::Refuse(Refusal {
-            file,
-            lo,
-            hi,
-            reason: Reason::NotOwned,
-            subjects: pins.clone(),
-            pins,
-            tier,
-            macro_site,
-        }));
-    }
-
-    // ------------------------------------------------------------------
-    // R2(0): Local scope exemption FIRST — NO capture test, NO side test
-    // (`09` §6.2 R2(0); review 1 MF1 / s11). Every keep casts a vote
-    // whatever its interest (WA1/WA2; `09` §3.4, `spec/edits.md` §4.3).
-    // Exception (SF7): a conversion-function member name (`operator T`)
-    // spans its nested type `T`, which has its own written-ref entry and
-    // votes independently; omitting the outer span keep avoids over-refusing
-    // `operator acme::T` as `contested`.
-    // ------------------------------------------------------------------
-    if input.found_in.is_local() {
-        let is_conv = ctx.ast().decls.get(input.referent).kind() == DeclKind::CXXConversion;
-        let vote = if is_conv { None } else { keep_vote_site(ctx, &qual, input.name) };
-        let macro_keeps = if qual.components.is_empty() {
-            Vec::new()
-        } else {
-            macro_body_qualifier_keeps(ctx, &qual)
-        };
-        return Ok(Decision::Keep { vote, macro_keeps });
-    }
-
-    // ------------------------------------------------------------------
-    // R2(d): Member, Injected, Builtin (`Member` and `Injected` are already
-    // `found_in.is_local()` above; `Builtin` has namespace `tu`).
-    // ------------------------------------------------------------------
-    if matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin) {
-        let is_conv = ctx.ast().decls.get(input.referent).kind() == DeclKind::CXXConversion;
-        let vote = if is_conv { None } else { keep_vote_site(ctx, &qual, input.name) };
-        let macro_keeps = if qual.components.is_empty() {
-            Vec::new()
-        } else {
-            macro_body_qualifier_keeps(ctx, &qual)
-        };
-        return Ok(Decision::Keep { vote, macro_keeps });
-    }
-
-    // ------------------------------------------------------------------
-    // SF2: ADL-only calls belong to M4-R2 (R6a). Fail closed with a named
-    // refusal (`unsupported_role`, `pin none`) instead of silent
-    // `NotApplicable` until M4-R2 lands.
-    // ------------------------------------------------------------------
-    if input.how == Lookup::Adl {
-        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        return Ok(Decision::Refuse(Refusal {
-            file,
-            lo,
-            hi,
-            reason: Reason::UnsupportedRole,
-            subjects: Vec::new(),
-            pins: Vec::new(),
-            tier,
-            macro_site,
-        }));
-    }
-
-    let ent = ctx.entity_info(input.referent)?;
-    let cinfo = ctx.ctx_info(input.enclosing)?;
-
-    let site_file_path = site_file_path_of(ctx, whole_span.lo);
-    let first_captured =
-        check_first_identifier(ctx, capture, &qual, input.name, site_file_path.as_deref())?;
-
-    let is_qualified = !qual.components.is_empty() || qual.global;
-    if is_qualified {
-        eval_qualified(
-            ctx,
-            capture,
-            directives,
-            aliases,
-            input,
-            &qual,
-            &ent,
-            &cinfo,
-            site_file_path.as_deref(),
-            first_captured,
-        )
+    let rd = reading(ctx, input.id, input.name);
+    // R5 capture is a property of identifiers: an operator token or a
+    // ud-suffix has none to capture.
+    let first_captured = if rd.ro || matches!(input.role, Role::Operator | Role::UdSuffix) {
+        false
     } else {
-        eval_unqualified(
-            ctx,
-            capture,
-            directives,
-            input,
-            &qual,
-            &ent,
-            &cinfo,
-            site_file_path.as_deref(),
-            first_captured,
-        )
-    }
+        check_first_identifier(ctx, capture, &rd.qual, rd.name, rd.file_path.as_deref())?
+    };
+    let verdict = match input.role {
+        Role::UsingDirective | Role::NamespaceAlias => {
+            verdict_ns_target(ctx, directives, aliases, input, &rd)?
+        }
+        Role::Operator | Role::UdSuffix => {
+            verdict_operator(ctx, directives, aliases, input, &rd, first_captured)?
+        }
+        _ => verdict_name(ctx, directives, aliases, input, &rd, first_captured)?,
+    };
+    place(ctx, capture, directives, aliases, &rd, verdict)
 }
 
-/// Qualified names: R2(a) and R3.
-#[allow(clippy::too_many_arguments)]
-fn eval_qualified<L: BasisPartLoader>(
+/// Names of every role but operators, ud-suffixes, directives and aliases:
+/// R2(0), R2(d), ADL, then R2(a)/R3 or R2(b)/R2(c)/using-shadow/R4.
+fn verdict_name<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
-    capture: &mut dyn CaptureSource,
     directives: &mut dyn DirectiveSource,
     aliases: &mut dyn AliasSource,
     input: &ResolvedRefInput,
-    qual: &NsQualChain,
+    rd: &Reading,
+    first_captured: bool,
+) -> Result<Verdict, String> {
+    // R2(0): local scope first, no capture or side test (`09` §6.2 R2(0)).
+    // R2(d): member, injected-class-name and builtin lookups.
+    // SF7: a conversion-function name (`operator T`) spans its nested type
+    // `T`, which has its own row and votes for those bytes.
+    if input.found_in.is_local()
+        || matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)
+    {
+        let is_conv = ctx.ast().decls.get(input.referent).kind() == DeclKind::CXXConversion;
+        return Ok(keep(!is_conv));
+    }
+    let ent = ctx.entity_info(input.referent)?;
+    let cinfo = if input.role == Role::UsingDecl {
+        using_decl_ctx(ctx, input.enclosing)?
+    } else {
+        ctx.ctx_info(input.enclosing)?
+    };
+    // ADL-only calls: does ADL still reach the callee post-image (ruling 9)?
+    if input.how == Lookup::Adl {
+        return verdict_adl_only(ctx, input, rd, &ent, &cinfo, true, first_captured);
+    }
+    let qualified = !rd.qual.components.is_empty() || rd.qual.global;
+    if qualified {
+        verdict_qualified(ctx, directives, aliases, input, rd, &ent, &cinfo, first_captured)
+    } else {
+        verdict_unqualified(ctx, directives, input, rd, &ent, &cinfo, first_captured, true)
+    }
+}
+
+/// The context of a using-declaration's own row: a namespace-scope
+/// using-declaration is a unit (WP-193 FR4 SF-D1) and goes where its unit
+/// goes; a block-scope one goes with what holds it.
+fn using_decl_ctx<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    enclosing: Option<DeclId>,
+) -> Result<CtxInfo, String> {
+    let Some(u) = enclosing else { return ctx.ctx_info(None) };
+    let ast = ctx.ast();
+    if ast.decls.get(u).kind() != DeclKind::Using {
+        return ctx.ctx_info(enclosing);
+    }
+    let parent = ast.decls.get(u).ctx();
+    let parent_is_ns = parent.is_none_or(|p| {
+        matches!(ast.decls.get(p).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    });
+    if !parent_is_ns {
+        return ctx.ctx_info(parent);
+    }
+    let ent = ctx.entity_info(u)?;
+    Ok(CtxInfo {
+        unit_key: ent.unit_key,
+        unit_display: ent.unit_display,
+        moves: ent.moves,
+        pre_ns: ent.pre_ns,
+        post_ns: ent.home_ns,
+    })
+}
+
+/// Qualified names: R2(a) and R3, and the using-declaration rules (WB3).
+#[allow(clippy::too_many_arguments)]
+fn verdict_qualified<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    input: &ResolvedRefInput,
+    rd: &Reading,
     ent: &EntityInfo,
     cinfo: &CtxInfo,
-    file_path: Option<&[u8]>,
     first_captured: bool,
-) -> Result<Decision, String> {
-    let written_inline = ctx.written_inline_ns(qual);
-    let expected_path = visible_names(&ent.home_ns, Some(&written_inline));
+) -> Result<Verdict, String> {
+    let written_inline = ctx.written_inline_ns(&rd.qual);
+    // WB7 (ruling 5): a name found through a namespace-scope
+    // using-declaration is found in the using-declaration's scope, not in
+    // `home(E)`: R2(a) compares the written qualifier with that scope, and R3
+    // respells toward it (the using-declaration's own row judges its target).
+    let shadow_unit = match input.using_shadow.and_then(|s| s.using_decl) {
+        Some(u) if decl_at_namespace_scope(ctx, u) => Some(ctx.entity_info(u)?),
+        _ => None,
+    };
+    let scope = shadow_unit.as_ref().unwrap_or(ent);
+    let mut expected_path = visible_names(&scope.home_ns, Some(&written_inline));
+    let mut scope_under_from = scope.under_from;
+    // Kiln records no found shadow on a using-declaration's own row (`using
+    // ::__gnu_cxx::lldiv;` reaching `::lldiv` through `__gnu_cxx`'s own
+    // using-declaration). When the written qualifier names a namespace that
+    // is not `E`'s (and no directive explains it), the name was found
+    // there: that namespace is the scope R2(a) compares with (WB7). Other
+    // rows carry their shadow; one found in another namespace without one
+    // was found through a using-directive there, which R2(a) follows.
+    if input.role == Role::UsingDecl
+        && shadow_unit.is_none()
+        && input.using_directive.is_none()
+        && let Some(qn) = qualifier_namespace(ctx, &rd.qual)
+    {
+        let qsegs = ctx.namespace_segments(qn);
+        if canonical_visible_names(&qsegs) != canonical_visible_names(&ent.pre_ns) {
+            if super::context::segs_start_with(&qsegs, &ctx.rule.from) {
+                // Which block of a moving namespace holds that
+                // using-declaration is not known here.
+                return Ok(refuse(Reason::UnsupportedRole, Vec::new(), unit_singleton(ent)));
+            }
+            expected_path = visible_names(&qsegs, Some(&written_inline));
+            scope_under_from = false;
+        }
+    }
+    // Ruling 5: a reference that touches nothing under `from` (its entity,
+    // its scope, its context and every component of its qualifier stay
+    // where they are) is never respelled.
+    if !ent.under_from
+        && !scope_under_from
+        && !cinfo.moves
+        && !qualifier_touches_from(ctx, &rd.qual)
+    {
+        return Ok(Verdict::Keep { vote: true, accept: None });
+    }
+    let accept = scope_under_from.then(|| Spelling::R3 {
+        expected_path: expected_path.clone(),
+        cinfo: cinfo.clone(),
+        key: ent.origin_key,
+    });
 
     // R2(a): first identifier not captured AND every namespace component of
-    // the qualifier still names the namespace on `home(E)`'s path post-image.
+    // the qualifier still names the namespace on the expected path.
     if !first_captured
         && qual_matches_post_image(
             ctx,
             directives,
             aliases,
-            qual,
+            &rd.qual,
             input.using_directive,
             ent,
             cinfo,
             &expected_path,
         )?
     {
-        let vote = keep_vote_site(ctx, qual, input.name);
-        let macro_keeps = macro_body_qualifier_keeps(ctx, qual);
-        return Ok(Decision::Keep { vote, macro_keeps });
+        return Ok(Verdict::Keep { vote: true, accept });
     }
 
-    // R3: respell the qualifier by `home(E)`'s path.
-    let Some(unqual_name) = written_unqual_bytes(ctx.sm(), input.name) else {
-        return Ok(Decision::Skip);
-    };
-    let text = build_r3_spelling(
-        ctx,
-        capture,
-        directives,
-        aliases,
-        qual,
-        cinfo,
-        &expected_path,
-        &unqual_name,
-        file_path,
-    )?;
+    let pins = if first_captured { Vec::new() } else { ordinary_pin_set(scope, cinfo, true) };
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true, first_captured))
-}
-
-/// Unqualified names: R2(b), R2(c), using-shadow, and R4.
-#[allow(clippy::too_many_arguments)]
-fn eval_unqualified<L: BasisPartLoader>(
-    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
-    capture: &mut dyn CaptureSource,
-    directives: &mut dyn DirectiveSource,
-    input: &ResolvedRefInput,
-    qual: &NsQualChain,
-    ent: &EntityInfo,
-    cinfo: &CtxInfo,
-    file_path: Option<&[u8]>,
-    first_captured: bool,
-) -> Result<Decision, String> {
-    if !first_captured {
-        // R2(c): found through a written using-directive `U` (ignore implicit
-        // directives synthesized by the compiler for unnamed/inline namespaces,
-        // which move with their enclosing namespace under R2(b)).
-        if let Some(udir) = written_using_directive(ctx, input.using_directive) {
-            if directive_reaches_entity(ctx, directives, udir, ent, cinfo)? {
-                let vote = keep_vote_site(ctx, qual, input.name);
-                return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
-            }
-        } else if let Some(shadow) = input.using_shadow {
-            // Found through a namespace-scope using-declaration (U2).
-            if using_shadow_keeps(ctx, shadow.using_decl, ent, cinfo)? {
-                let vote = keep_vote_site(ctx, qual, input.name);
-                return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
-            }
-        } else {
-            // R2(b): found by unqualified lookup in an enclosing namespace:
-            // kept iff neither `E` nor `ctx(p)` is affected by the move, or
-            // `home(E)`'s namespace still encloses `ctx(p)`'s post-image
-            // namespace (which also fails closed if a `Role::Nns` using-shadow
-            // inside a moved block had no `using_shadow` recorded).
-            if r2b_keeps(ent, cinfo) {
-                let vote = keep_vote_site(ctx, qual, input.name);
-                return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
-            }
+    if input.role == Role::UsingDecl {
+        // WB3 (ruling 1): a using-declaration snapshots the declarations its
+        // name finds at that point. It refuses (a) when its targets no longer
+        // share one scope, and (b) when that scope's post-image path is a
+        // namespace something else already declares (a merge: the snapshot
+        // gains its declarations). A written qualifier that now reaches such
+        // a namespace (b12: `using sub::y;` in a moving class, `acme::sub`
+        // declared by a dependency) fails R2(a) above and R3 respells it to
+        // the namespace it named, whose snapshot is unchanged.
+        if let Some(v) = using_decl_split_or_merge(ctx, input.enclosing, ent, cinfo)? {
+            return Ok(v);
         }
     }
 
-    // SF2: A `Lookup::Both` that did not stay kept under R2(b)/R2(c)/using-shadow
-    // (or was captured) belongs to M4-R2 (R6a: qualifying suppresses ADL). Fail
-    // closed with a named refusal (`unsupported_role`) instead of silent
-    // `NotApplicable` until M4-R2 lands. When uncaptured and failing R2(b),
-    // pinning the moving side among `{E, ctx(p)}` restores R2(b) and cures it;
-    // when captured, emit `pin none` (`09` §11.3, SF4).
-    if input.how == Lookup::Both {
-        let whole_span = whole_name_span(ctx, qual, input.name);
-        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        let pins = if first_captured { Vec::new() } else { ordinary_pin_set(ent, cinfo, false) };
-        return Ok(Decision::Refuse(Refusal {
-            file,
-            lo,
-            hi,
-            reason: Reason::UnsupportedRole,
-            subjects: pins.clone(),
-            pins,
-            tier,
-            macro_site,
-        }));
-    }
-
-    // R4: always from the root, named non-inline namespaces only (never relative).
-    let Some(unqual_name) = written_unqual_bytes(ctx.sm(), input.name) else {
-        return Ok(Decision::Skip);
-    };
-    let full_path = canonical_visible_names(&ent.home_ns);
-    let text = build_from_root_spelling(capture, &full_path, false, &unqual_name, file_path)?;
-
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, first_captured))
+    // R3: respell the qualifier by the expected path.
+    Ok(Verdict::Edit {
+        spelling: Spelling::R3 { expected_path, cinfo: cinfo.clone(), key: ent.origin_key },
+        pins,
+    })
 }
 
-/// Evaluates R1, R2, and the R9 interim (`refuse(dependent)`) on one dependent
-/// written name (`09` §6.2 R9, §11.3, §20 ruling 6).
+/// The namespace the last component of `qual` names pre-image (an alias
+/// resolved to its namespace); `None` without a component.
+fn qualifier_namespace<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+) -> Option<DeclId> {
+    let &last = qual.components.last()?;
+    let e = ctx.ast().written_refs.get(last).entity?;
+    let n = ctx.ast().resolve_alias(e);
+    (ctx.ast().decls.get(n).kind() == DeclKind::Namespace).then_some(n)
+}
+
+/// Whether some namespace component of `qual` names (pre-image) a
+/// namespace under `from`, or is not known.
+fn qualifier_touches_from<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+) -> bool {
+    for &q in &qual.components {
+        let Some(e) = ctx.ast().written_refs.get(q).entity else { return true };
+        let n = ctx.ast().resolve_alias(e);
+        if ctx.ast().decls.get(n).kind() != DeclKind::Namespace {
+            return true;
+        }
+        if ctx.ast().decls.get(e).kind() == DeclKind::NamespaceAlias {
+            // An alias is a unit: it may move even when its target does not.
+            return true;
+        }
+        let segs = ctx.namespace_segments(n);
+        if super::context::segs_start_with(&segs, &ctx.rule.from) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Ruling 1 (a)/(b) for a using-declaration's row: `None` when neither holds.
+fn using_decl_split_or_merge<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    using: Option<DeclId>,
+    ent: &EntityInfo,
+    cinfo: &CtxInfo,
+) -> Result<Option<Verdict>, String> {
+    let targets: Vec<DeclId> = match using {
+        Some(u) if ctx.ast().decls.get(u).kind() == DeclKind::Using => {
+            let ast = ctx.ast();
+            ast.using_shadows(u).filter_map(|s| ast.using_target(s)).collect()
+        }
+        _ => Vec::new(),
+    };
+    let home = canonical_visible_names(&ent.home_ns);
+    let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut split = false;
+    for t in targets {
+        let ti = ctx.entity_info(t)?;
+        if ti.moves
+            && let Some(k) = ti.unit_key
+        {
+            movers.entry(k).or_insert(ti.unit_display.clone());
+        }
+        if canonical_visible_names(&ti.home_ns) != home {
+            split = true;
+        }
+    }
+    if ent.moves
+        && let Some(k) = ent.unit_key
+    {
+        movers.entry(k).or_insert(ent.unit_display.clone());
+    }
+    let merged = home != canonical_visible_names(&ent.pre_ns) && ctx.namespace_path_exists(&home);
+    if split || merged {
+        let pins: Vec<Pin> = movers.into_iter().collect();
+        let subjects = if pins.is_empty() { ctx_movers(cinfo) } else { Vec::new() };
+        return Ok(Some(refuse(Reason::UnsupportedRole, pins, subjects)));
+    }
+    Ok(None)
+}
+
+/// Unqualified names: R2(c), using-shadow, R2(b), `both` lookups, then R4.
+#[allow(clippy::too_many_arguments)]
+fn verdict_unqualified<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    directives: &mut dyn DirectiveSource,
+    input: &ResolvedRefInput,
+    rd: &Reading,
+    ent: &EntityInfo,
+    cinfo: &CtxInfo,
+    first_captured: bool,
+    respellable: bool,
+) -> Result<Verdict, String> {
+    let _ = rd;
+    let accept = ent.under_from.then(|| Spelling::R4 {
+        full_path: canonical_visible_names(&ent.home_ns),
+        key: ent.origin_key,
+    });
+    if !first_captured && ordinary_unqualified_keeps(ctx, directives, input, ent, cinfo)? {
+        return Ok(Verdict::Keep { vote: respellable, accept: accept.filter(|_| respellable) });
+    }
+    let pins = ordinary_pin_set(ent, cinfo, false);
+    if input.how == Lookup::Both {
+        // Ordinary lookup no longer finds `E` from `ctx(p)`. If ADL still
+        // does, the call keeps (ruling 9); qualifying it (R4) would suppress
+        // ADL (R6a), so otherwise it refuses, the movers among `{E, ctx(p)}`
+        // curing it (`pin none` when captured: no pin cures R5).
+        if !first_captured
+            && !moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, false)
+            && let Some(reach) = adl_reach_of_row(ctx, input.id, ent, input.referent, false)?
+            && matches!(reach, AdlReach::Finds)
+        {
+            return Ok(Verdict::Keep { vote: respellable, accept: None });
+        }
+        let pins = if first_captured { Vec::new() } else { pins };
+        let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+    }
+    if !respellable {
+        // Operator tokens and ud-suffixes have no qualified form.
+        let pins = if first_captured { Vec::new() } else { pins };
+        let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+    }
+    // R4: always from the root, named non-inline namespaces only.
+    Ok(Verdict::Edit {
+        spelling: Spelling::R4 {
+            full_path: canonical_visible_names(&ent.home_ns),
+            key: ent.origin_key,
+        },
+        pins,
+    })
+}
+
+/// R2(c), the using-shadow rule and R2(b) for an unqualified name.
+fn ordinary_unqualified_keeps<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    directives: &mut dyn DirectiveSource,
+    input: &ResolvedRefInput,
+    ent: &EntityInfo,
+    cinfo: &CtxInfo,
+) -> Result<bool, String> {
+    // R2(c): found through a written using-directive `U` (ignore implicit
+    // directives synthesized for unnamed/inline namespaces, which move with
+    // their enclosing namespace under R2(b)).
+    if let Some(udir) = written_using_directive(ctx, input.using_directive) {
+        return directive_reaches_entity(ctx, directives, udir, ent, cinfo);
+    }
+    if let Some(shadow) = input.using_shadow {
+        // Found through a namespace-scope using-declaration (U2).
+        return using_shadow_keeps(ctx, shadow.using_decl, ent, cinfo);
+    }
+    // R2(b): found in an enclosing namespace.
+    Ok(r2b_keeps(ent, cinfo))
+}
+
+/// What Kiln's associated set says of the callee post-image.
+#[derive(Debug)]
+enum AdlReach {
+    /// ADL post-image still searches the callee's post-image namespace.
+    Finds,
+    /// It does not; staying these movers cures it.
+    Misses(Vec<Pin>),
+    /// Kiln's set does not show it (an associated namespace under `from`
+    /// that no associated class or enumeration explains).
+    Unknown,
+}
+
+/// Whether ADL post-image still reaches `s`, from Kiln's associated set
+/// (namespaces, classes, enumerations): never re-derived (no second ADL).
+///
+/// `captured`: the called name is captured in the file (a dependency
+/// declares it under `to`). An associated class or enumeration that moves
+/// then brings that namespace into the set, and ADL could find the
+/// dependency's declaration too: not proved found, the movers pinned. The
+/// same holds when that namespace already exists in this unit and declares
+/// the callee's name (`s_decl`): whether the dependency's declaration is
+/// viable is overload resolution's to say, and Slip runs none (a greedy
+/// template wins, `planted-swap-template`).
+fn adl_reach<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    namespaces: &[DeclId],
+    classes_enums: &[DeclId],
+    s: &EntityInfo,
+    s_decl: DeclId,
+    captured: bool,
+) -> Result<AdlReach, String> {
+    let mut s_name = String::new();
+    ctx.ast().write_decl_name(s_decl, false, &mut s_name);
+    let s_home = canonical_visible_names(&s.home_ns);
+    let s_pre = canonical_visible_names(&s.pre_ns);
+    let mut explained: Vec<Vec<Vec<u8>>> = Vec::new();
+    let mut movers: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut gaining: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut finds = false;
+    for &c in classes_enums {
+        let ci = ctx.entity_info(c)?;
+        let post = canonical_visible_names(&ci.home_ns);
+        let pre = canonical_visible_names(&ci.pre_ns);
+        if post == s_home {
+            finds = true;
+        }
+        if ci.moves
+            && let Some(k) = ci.unit_key
+        {
+            if pre == s_pre {
+                movers.entry(k).or_insert(ci.unit_display.clone());
+            }
+            let declared_there = !post.starts_with(&ctx.rule.from)
+                && ctx.namespace_path_exists(&post)
+                && ctx.names_declared_in(&post).contains(s_name.as_bytes());
+            if captured || declared_there {
+                gaining.entry(k).or_insert(ci.unit_display.clone());
+            }
+        }
+        explained.push(pre);
+    }
+    if !gaining.is_empty() {
+        if s.moves
+            && let Some(k) = s.unit_key
+        {
+            gaining.entry(k).or_insert(s.unit_display.clone());
+        }
+        return Ok(AdlReach::Misses(gaining.into_iter().collect()));
+    }
+    let mut unknown = false;
+    for &n in namespaces {
+        let path = if ctx.ast().decls.get(n).kind() == DeclKind::Namespace {
+            let segs = ctx.namespace_segments(n);
+            canonical_visible_names(&segs)
+        } else {
+            Vec::new()
+        };
+        if path.starts_with(&ctx.rule.from) {
+            if !explained.contains(&path) {
+                unknown = true;
+            }
+        } else if path == s_home {
+            finds = true;
+        }
+    }
+    if finds {
+        return Ok(AdlReach::Finds);
+    }
+    if unknown {
+        return Ok(AdlReach::Unknown);
+    }
+    if s.moves
+        && let Some(k) = s.unit_key
+    {
+        movers.entry(k).or_insert(s.unit_display.clone());
+    }
+    Ok(AdlReach::Misses(movers.into_iter().collect()))
+}
+
+/// [`adl_reach`] over resolved row `id`'s set; `None` when Kiln recorded no
+/// set for the row.
+fn adl_reach_of_row<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    id: WrittenRefId,
+    s: &EntityInfo,
+    s_decl: DeclId,
+    captured: bool,
+) -> Result<Option<AdlReach>, String> {
+    let Some((ns, ce)) = ctx.ast().written_refs.adl_set(id).map(|a| {
+        let mut ce = a.classes().to_vec();
+        ce.extend_from_slice(a.enums());
+        (a.namespaces().to_vec(), ce)
+    }) else {
+        return Ok(None);
+    };
+    adl_reach(ctx, &ns, &ce, s, s_decl, captured).map(Some)
+}
+
+/// ADL-only calls and operators (`how=adl`): keep iff ADL post-image still
+/// reaches the callee (SF-B1, ruling 9: never an unconditional refusal).
+fn verdict_adl_only<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    input: &ResolvedRefInput,
+    rd: &Reading,
+    ent: &EntityInfo,
+    cinfo: &CtxInfo,
+    vote: bool,
+    captured: bool,
+) -> Result<Verdict, String> {
+    if moved_ctx_lookup_gains(ctx, input.role, rd, cinfo, captured) {
+        // R6a: ordinary lookup from the moved context now finds a
+        // declaration of the name (a non-function turns ADL off; a function
+        // joins the set): staying the context cures it.
+        let pins = ctx_movers(cinfo);
+        let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+        return Ok(refuse(Reason::UnsupportedRole, pins, subjects));
+    }
+    match adl_reach_of_row(ctx, input.id, ent, input.referent, captured)? {
+        Some(AdlReach::Finds) => Ok(keep(vote)),
+        Some(AdlReach::Misses(pins)) => {
+            let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+            Ok(refuse(Reason::UnsupportedRole, pins, subjects))
+        }
+        Some(AdlReach::Unknown) | None => Ok(unknown_set_verdict(ent, cinfo, vote)),
+    }
+}
+
+/// A lookup whose associated set Kiln does not give (K1, K3): kept when
+/// neither the callee nor the context moves; otherwise refused, pinning
+/// those that move (staying them keeps both lookups as they are).
+fn unknown_set_verdict(ent: &EntityInfo, cinfo: &CtxInfo, vote: bool) -> Verdict {
+    if !ent.moves && !cinfo.moves {
+        return keep(vote);
+    }
+    let pins = ordinary_pin_set(ent, cinfo, false);
+    let subjects = if pins.is_empty() { unit_singleton(ent) } else { Vec::new() };
+    refuse(Reason::UnsupportedRole, pins, subjects)
+}
+
+/// Operator tokens and ud-suffixes (WB5, ruling 3): evaluated like calls,
+/// from Kiln's `how` and associated set. Neither has a qualified spelling,
+/// so one that needs an edit is refused with the pins that cure it.
+fn verdict_operator<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    input: &ResolvedRefInput,
+    rd: &Reading,
+    first_captured: bool,
+) -> Result<Verdict, String> {
+    if input.found_in.is_local() || matches!(input.how, Lookup::Builtin | Lookup::Injected) {
+        return Ok(keep(false));
+    }
+    let ent = ctx.entity_info(input.referent)?;
+    let cinfo = ctx.ctx_info(input.enclosing)?;
+    match input.how {
+        Lookup::Member => {
+            // `=`, `[]`, `()`, `->` and a surrogate call have member
+            // candidates only ([over.match.oper]/3.2): R2(d). Any other member
+            // operator also had non-member candidates whose set Kiln does
+            // not record (K3).
+            if member_only_operator(ctx, input.referent) {
+                Ok(keep(false))
+            } else {
+                Ok(unknown_set_verdict(&ent, &cinfo, false))
+            }
+        }
+        Lookup::Adl => verdict_adl_only(ctx, input, rd, &ent, &cinfo, false, first_captured),
+        Lookup::Qualified => {
+            let qv = verdict_qualified(
+                ctx,
+                directives,
+                aliases,
+                input,
+                rd,
+                &ent,
+                &cinfo,
+                first_captured,
+            )?;
+            Ok(match qv {
+                Verdict::Keep { .. } => keep(false),
+                Verdict::Edit { pins, .. } => {
+                    let subjects = if pins.is_empty() { unit_singleton(&ent) } else { Vec::new() };
+                    refuse(Reason::UnsupportedRole, pins, subjects)
+                }
+                v @ Verdict::Refuse { .. } => v,
+            })
+        }
+        // `Unqualified` and `Both`: ordinary lookup (R2(c), shadow, R2(b)),
+        // then ADL for `Both`.
+        _ => verdict_unqualified(ctx, directives, input, rd, &ent, &cinfo, first_captured, false),
+    }
+}
+
+/// Whether member operator `f` is one of `=`, `[]`, `()`, `->` or a
+/// conversion function (a surrogate call): member candidates only.
+fn member_only_operator<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    f: DeclId,
+) -> bool {
+    let ast = ctx.ast();
+    if ast.decls.get(f).kind() == DeclKind::CXXConversion {
+        return true;
+    }
+    let mut s = String::new();
+    ast.write_decl_name(f, false, &mut s);
+    matches!(s.as_str(), "operator=" | "operator[]" | "operator()" | "operator->")
+}
+
+/// Using-directives and namespace aliases (WB3, ruling 1): the target is
+/// evaluated as a reference. Its post-image resolution `R'` (from the
+/// written spelling, through directives and aliases) is compared with the
+/// namespace `P` it nominates pre-image.
+fn verdict_ns_target<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    input: &ResolvedRefInput,
+    rd: &Reading,
+) -> Result<Verdict, String> {
+    let target = ctx.ast().resolve_alias(input.referent);
+    if ctx.ast().decls.get(target).kind() != DeclKind::Namespace {
+        return Ok(refuse(Reason::NotPlain, Vec::new(), Vec::new()));
+    }
+    let segs = ctx.namespace_segments(target);
+    let p = canonical_visible_names(&segs);
+    let decl = holder_decl(ctx, input);
+    let cinfo = match decl {
+        Some(d) if ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias => {
+            using_alias_ctx(ctx, d)?
+        }
+        _ => ctx.ctx_info(input.enclosing)?,
+    };
+    let mut comps = rd.qual.components.clone();
+    comps.push(input.id);
+    let chain = NsQualChain { components: comps, global: rd.qual.global, global_colon: None };
+    let r_post = resolve_qualifier_post(ctx, directives, aliases, &chain, &cinfo)?;
+    if let Some(c) = &r_post
+        && !c.is_empty()
+        && c.iter().all(|q| q.as_slice() == p)
+    {
+        return Ok(keep(true));
+    }
+    let is_directive = input.role == Role::UsingDirective;
+    // Nothing the rule touches: neither the target, nor the holder's
+    // context, nor a written component (the spelling resolves as before).
+    if !cinfo.moves && !p.starts_with(&ctx.rule.from) && !qualifier_touches_from(ctx, &rd.qual) {
+        return Ok(keep(true));
+    }
+    let reaches_merge = r_post
+        .as_ref()
+        .is_some_and(|c| c.iter().any(|q| q.as_slice() != p && ctx.namespace_path_exists(q)));
+    // Uses trust an untouched directive or alias iff it is reliable; one
+    // that is reliable yet resolves elsewhere post-image would silently
+    // change them.
+    let trusted = match decl {
+        Some(d) => ctx.untouched_decl_target_reliable(d)?,
+        None => true,
+    };
+    let unknown = r_post.as_ref().is_none_or(Vec::is_empty);
+    // A directive that reaches a namespace a dependency also declares
+    // brings that part's names into scope: harmful only if some
+    // unqualified name of this unit not found in the directive's own target
+    // is spelled like one of them (b15); names found in the target are
+    // judged by their own rows (R2(c)).
+    let merge_hazard = is_directive
+        && reaches_merge
+        && match &r_post {
+            Some(c) => merged_names_hazard(ctx, c, &p)?,
+            None => true,
+        };
+    let changes = (is_directive && (merge_hazard || unknown)) || trusted;
+    if !changes {
+        // Every name found through it is judged by its own row (R2(c), R2(a))
+        // against the directive's or alias's unreliable target, and it reaches
+        // no namespace anything else declares.
+        return Ok(keep(true));
+    }
+    let mut pins = ctx_movers(&cinfo);
+    if let Some(d) = decl
+        && ctx.ast().decls.get(d).kind() == DeclKind::NamespaceAlias
+    {
+        let ai = ctx.entity_info(d)?;
+        pins = ordinary_pin_set(&ai, &cinfo, true);
+        if pins.is_empty() {
+            pins = ctx_movers(&cinfo);
+        }
+    }
+    let subjects = if pins.is_empty() {
+        let ti = ctx.entity_info(target)?;
+        unit_singleton(&ti)
+    } else {
+        Vec::new()
+    };
+    Ok(refuse(Reason::UnsupportedRole, pins, subjects))
+}
+
+/// Whether ordinary lookup of `rd`'s name from a moving context `cinfo`
+/// could now find a declaration it did not: the name is captured, or a
+/// namespace under `to` that lookup searches already declares it.
+fn moved_ctx_lookup_gains<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    role: Role,
+    rd: &Reading,
+    cinfo: &CtxInfo,
+    captured: bool,
+) -> bool {
+    cinfo.moves && (captured || to_namespaces_declare(ctx, &cinfo.post_ns, role, rd))
+}
+
+/// Whether a namespace that ordinary lookup from post-image segments
+/// `post_ns` searches, under `to` and already declared before the move (a
+/// dependency's), declares the name row `rd` (of `role`) looks up. Unknown
+/// names count as declared.
+fn to_namespaces_declare<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    post_ns: &[NsSegment],
+    role: Role,
+    rd: &Reading,
+) -> bool {
+    let path = canonical_visible_names(post_ns);
+    let to = ctx.rule.to.clone();
+    if !path.starts_with(&to) {
+        return false;
+    }
+    let token = written_unqual_bytes(ctx.sm(), rd.name);
+    for n in to.len()..=path.len() {
+        let prefix = &path[..n];
+        if !ctx.namespace_path_exists(prefix) {
+            continue;
+        }
+        let names = ctx.names_declared_in(prefix);
+        let Some(token) = &token else { return true };
+        let hit = match role {
+            // Kiln names an operator function `operator` and its token.
+            Role::Operator => names.contains(&[b"operator".as_slice(), token].concat()),
+            // A literal operator: any literal operator counts.
+            Role::UdSuffix => names.iter().any(|k| k.starts_with(b"operator\"")),
+            _ => names.contains(token),
+        };
+        if hit {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether a name declared in a merged namespace of `reached` (other than
+/// `p`) is spelled by an unqualified name of this unit that does not denote
+/// a declaration of `p` or a local one: that name could now be hidden or
+/// ambiguous.
+fn merged_names_hazard<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    reached: &[Vec<Vec<u8>>],
+    p: &[Vec<u8>],
+) -> Result<bool, String> {
+    let mut names: HashSet<Vec<u8>> = HashSet::new();
+    for q in reached {
+        if q.as_slice() != p && ctx.namespace_path_exists(q) {
+            names.extend(ctx.names_declared_in(q));
+        }
+    }
+    if names.is_empty() {
+        return Ok(false);
+    }
+    let rows: Vec<(Option<DeclId>, Vec<u8>)> = {
+        let ast = ctx.ast();
+        ast.written_refs
+            .iter()
+            .filter(|(_, r)| r.qualifier == RefQualifier::NONE && r.flags & REF_MEMBER == 0)
+            .filter_map(|(_, r)| {
+                let bytes = written_unqual_bytes(ctx.sm(), r.range)?;
+                names.contains(&bytes).then_some((r.entity, bytes))
+            })
+            .collect()
+    };
+    for (entity, _) in rows {
+        let Some(e) = entity else { return Ok(true) };
+        if is_local_decl(ctx, e) {
+            continue;
+        }
+        let ei = ctx.entity_info(e)?;
+        if canonical_visible_names(&ei.pre_ns) != p {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The declaration a directive's or alias's target row belongs to: an
+/// alias row's `enclosing` is its alias; a directive's row is not linked to
+/// its declaration by Kiln (SF-B4; `docs/requests/kiln-workarounds.md`), so
+/// it is found as the directive whose name ends where the row ends.
+fn holder_decl<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    input: &ResolvedRefInput,
+) -> Option<DeclId> {
+    let e = input.enclosing?;
+    let kind = ctx.ast().decls.get(e).kind();
+    if matches!(kind, DeclKind::NamespaceAlias | DeclKind::UsingDirective) {
+        return Some(e);
+    }
+    if input.role == Role::UsingDirective {
+        return ctx.directive_of_row(input.id);
+    }
+    None
+}
+
+/// The context of a namespace alias: a namespace-scope alias is a unit.
+fn using_alias_ctx<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    alias: DeclId,
+) -> Result<CtxInfo, String> {
+    if decl_at_namespace_scope(ctx, alias) {
+        let ent = ctx.entity_info(alias)?;
+        return Ok(CtxInfo {
+            unit_key: ent.unit_key,
+            unit_display: ent.unit_display,
+            moves: ent.moves,
+            pre_ns: ent.pre_ns,
+            post_ns: ent.home_ns,
+        });
+    }
+    let parent = ctx.ast().decls.get(alias).ctx();
+    ctx.ctx_info(parent)
+}
+
+fn decl_at_namespace_scope<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    d: DeclId,
+) -> bool {
+    let ast = ctx.ast();
+    ast.decls.get(d).ctx().is_none_or(|p| {
+        matches!(ast.decls.get(p).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+    })
+}
+
+/// Places a verdict (R1 read-only, R8/R12 tiers), building a spelling only
+/// for an editable placement (ruling 4: R12 before R3/R4).
+fn place<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    capture: &mut dyn CaptureSource,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    rd: &Reading,
+    verdict: Verdict,
+) -> Result<Decision, String> {
+    let macro_keeps = |ctx: &mut UnitContext<'_, '_, '_, '_, L>| {
+        if rd.qual.components.is_empty() {
+            Vec::new()
+        } else {
+            macro_body_qualifier_keeps(ctx, &rd.qual)
+        }
+    };
+    match verdict {
+        Verdict::Keep { vote, accept } => {
+            let mut site = if vote { keep_vote_site(ctx, &rd.qual, rd.name) } else { None };
+            if let Some(s) = site.as_mut()
+                && let Some(sp) = accept
+                && !rd.ro
+                && (s.tier != tiers::T0 || s.file != ctx.main_file)
+                && let WholeNamePlacement::Editable { file, lo, hi, .. } =
+                    classify_whole_name(ctx, &rd.qual, rd.name)
+                && (file, lo, hi) == (s.file, s.lo, s.hi)
+                && let Some(key) = sp.key()
+                && let Some(unqual) = written_unqual_bytes(ctx.sm(), rd.name)
+            {
+                let text = build_spelling(ctx, capture, directives, aliases, rd, &sp, &unqual)?;
+                if existing_range_bytes(ctx.sm(), file, lo, hi) != Some(text.as_slice()) {
+                    s.accepts = Some(Piece::Spelled { key, text });
+                }
+            }
+            let mut mk = macro_keeps(ctx);
+            // WB1 (ruling 7): a crossing keep also votes on its name token.
+            if vote && let Some(k) = name_token_keep(ctx, &rd.qual, rd.name) {
+                mk.push(k);
+            }
+            Ok(Decision::Keep { vote: site, macro_keeps: mk })
+        }
+        Verdict::Refuse { reason, pins, subjects } => {
+            let reason =
+                if rd.ro && reason == Reason::NotPlain { Reason::NotOwned } else { reason };
+            let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, rd.whole_span, tiers::T0);
+            let subjects = if pins.is_empty() { subjects } else { pins.clone() };
+            Ok(Decision::Refuse(Refusal { file, lo, hi, reason, subjects, pins, tier, macro_site }))
+        }
+        Verdict::Edit { spelling, pins } => {
+            let refusal =
+                |ctx: &mut UnitContext<'_, '_, '_, '_, L>, reason, tier, pins: Vec<Pin>| {
+                    let (file, lo, hi, t, macro_site) = refusal_anchor(ctx, rd.whole_span, tier);
+                    Decision::Refuse(Refusal {
+                        file,
+                        lo,
+                        hi,
+                        reason,
+                        subjects: pins.clone(),
+                        pins,
+                        tier: t,
+                        macro_site,
+                    })
+                };
+            if rd.ro {
+                // R1: never edited.
+                return Ok(refusal(ctx, Reason::NotOwned, tiers::T0, pins));
+            }
+            match classify_whole_name(ctx, &rd.qual, rd.name) {
+                WholeNamePlacement::Uneditable { reason, tier } => {
+                    // R8/R12 (ruling 4): a pasted, crossing or macro-body name
+                    // that needs an edit is refused before any spelling is
+                    // built; no byte is read to find the name.
+                    Ok(refusal(ctx, reason, tier, pins))
+                }
+                WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
+                    let Some(unqual) = written_unqual_bytes(ctx.sm(), rd.name) else {
+                        return Ok(refusal(ctx, Reason::NotPlain, tier, pins));
+                    };
+                    let text =
+                        build_spelling(ctx, capture, directives, aliases, rd, &spelling, &unqual)?;
+                    if existing_range_bytes(ctx.sm(), file, lo, hi) == Some(text.as_slice()) {
+                        let vote = Some(KeepSite { file, lo, hi, tier, macro_site, accepts: None });
+                        let mk = macro_keeps(ctx);
+                        return Ok(Decision::Keep { vote, macro_keeps: mk });
+                    }
+                    let Some(key) = spelling.key() else {
+                        // No digest key: no valid `spelled(K, text)`.
+                        return Ok(refusal(ctx, Reason::NotPlain, tier, pins));
+                    };
+                    Ok(Decision::Replace(Replacement {
+                        file,
+                        lo,
+                        hi,
+                        piece: Piece::Spelled { key, text },
+                        subjects: pins,
+                        tier,
+                        macro_site,
+                    }))
+                }
+            }
+        }
+    }
+}
+
+fn build_spelling<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    capture: &mut dyn CaptureSource,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    rd: &Reading,
+    spelling: &Spelling,
+    unqual: &[u8],
+) -> Result<Vec<u8>, String> {
+    match spelling {
+        Spelling::R3 { expected_path, cinfo, .. } => build_r3_spelling(
+            ctx,
+            capture,
+            directives,
+            aliases,
+            &rd.qual,
+            cinfo,
+            expected_path,
+            unqual,
+            rd.file_path.as_deref(),
+        ),
+        Spelling::R4 { full_path, .. } => {
+            build_from_root_spelling(capture, full_path, false, unqual, rd.file_path.as_deref())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dependent names
+
+/// Evaluates R1, R2, ADL at instantiation (ruling 2) and the R9 interim
+/// (`refuse(dependent)`) on one dependent, built-in or unresolved name
+/// (`09` §6.2 R9, §11.3, §20 ruling 6).
 #[allow(clippy::too_many_lines)]
 pub(crate) fn eval_dependent<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
@@ -330,76 +1081,61 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     aliases: &mut dyn AliasSource,
     input: &DependentRefInput<'_>,
 ) -> Result<Decision, String> {
-    if is_other_package_role(input.role) {
-        return Ok(Decision::NotApplicable);
+    let rd = reading(ctx, input.id, input.name);
+    let verdict = verdict_dependent(ctx, capture, directives, aliases, input, &rd)?;
+    place(ctx, capture, directives, aliases, &rd, verdict)
+}
+
+#[allow(clippy::too_many_lines)]
+fn verdict_dependent<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    capture: &mut dyn CaptureSource,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    input: &DependentRefInput<'_>,
+    rd: &Reading,
+) -> Result<Verdict, String> {
+    if input.builtin {
+        // A built-in candidate (`REF_BUILTIN`): no entity and no name, nothing
+        // the move can respell; an operator token is never replaced.
+        return Ok(keep(false));
     }
-    let qual = ctx.ns_qualifier_chain(input.id);
-    let whole_span = whole_name_span(ctx, &qual, input.name);
-    let is_ro = ctx.is_read_only_loc(whole_span.lo);
     if input.unresolved {
-        // SF3: `REF_UNRESOLVED`, and an entity of `None` that is not
-        // dependent, get a named refusal (`not_plain`, `pin none`), not a
-        // silent drop.
-        if is_ro {
-            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
+        // SF3: lookup or overload resolution failed. In a read-only file
+        // there is nothing to edit (R1); elsewhere a named refusal
+        // (`not_plain`, `pin none`: the code must resolve first).
+        if rd.ro {
+            return Ok(keep(true));
         }
-        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        return Ok(Decision::Refuse(Refusal {
-            file,
-            lo,
-            hi,
-            reason: Reason::NotPlain,
-            subjects: Vec::new(),
-            pins: Vec::new(),
-            tier,
-            macro_site,
-        }));
+        return Ok(refuse(Reason::NotPlain, Vec::new(), Vec::new()));
     }
     let cinfo = ctx.ctx_info(input.enclosing)?;
-
-    let Some(found_set) = input.found_at_def else {
-        // No definition-context lookup (e.g. `t.m()`, `T::type`, `Mine<T>::k`):
-        // needs no edit -> kept (`09` §6.2 R9); every keep votes (WA1/WA2).
-        if is_ro {
-            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
-        }
-        let vote = keep_vote_site(ctx, &qual, input.name);
-        let macro_keeps = if qual.components.is_empty() {
-            Vec::new()
-        } else {
-            macro_body_qualifier_keeps(ctx, &qual)
-        };
-        return Ok(Decision::Keep { vote, macro_keeps });
-    };
-
-    if found_set.decls.is_empty() {
-        // Empty found set (e.g. ADL-only name in requires-expression, `s08`):
-        // needs no edit -> kept (`09` §6.2 R9); every keep votes (WA1/WA2).
-        if is_ro {
-            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
-        }
-        let vote = keep_vote_site(ctx, &qual, input.name);
-        let macro_keeps = if qual.components.is_empty() {
-            Vec::new()
-        } else {
-            macro_body_qualifier_keeps(ctx, &qual)
-        };
-        return Ok(Decision::Keep { vote, macro_keeps });
-    }
-
-    let site_file_path = site_file_path_of(ctx, whole_span.lo);
-    let first_captured = if is_ro {
+    let first_captured = if rd.ro || matches!(input.role, Role::Operator | Role::UdSuffix) {
         false
     } else {
-        check_first_identifier(ctx, capture, &qual, input.name, site_file_path.as_deref())?
+        check_first_identifier(ctx, capture, &rd.qual, rd.name, rd.file_path.as_deref())?
+    };
+    let qualified = !rd.qual.components.is_empty() || rd.qual.global;
+    let is_operator = input.role == Role::Operator;
+    let vote = !is_operator;
+
+    let Some(found_set) = input.found_at_def else {
+        // No definition-context lookup. A member access (`t.m()`), or a name
+        // qualified by a dependent class (`T::type`, `Mine<T>::k`): class
+        // member lookup at instantiation, which the move does not change
+        // (R2(d)). Anything else is refused: there is no found set to judge.
+        if member_like(ctx, input) {
+            return Ok(keep(vote));
+        }
+        let pins = ctx_movers(&cinfo);
+        return Ok(refuse(Reason::Dependent, pins, Vec::new()));
     };
 
-    let is_qualified = !qual.components.is_empty() || qual.global;
-    let written_inline = ctx.written_inline_ns(&qual);
-
+    let written_inline = ctx.written_inline_ns(&rd.qual);
     let mut needs_edit = false;
     let mut found_movers: BTreeMap<Digest, String> = BTreeMap::new();
     let mut fallback_subjects: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut found_firsts: Vec<DeclId> = Vec::new();
 
     // Collect `found.decls` first so we can borrow `ctx` mutably inside the loop.
     let decls: Vec<(DeclId, DeclId, Option<DeclId>)> = found_set
@@ -412,8 +1148,10 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
         .collect();
 
     for (decl, found_decl, udir) in decls {
-        // Skip local-scope elements (class members, local vars, template params):
-        // R2(0) keeps them unconditionally.
+        found_firsts.push(ctx.ast().first(decl));
+        // Local-scope elements (class members, local variables, template
+        // parameters): R2(0) keeps them (N-B4: the scope kind is Slip's, see
+        // `docs/requests/kiln-workarounds.md`).
         if is_local_decl(ctx, decl) {
             continue;
         }
@@ -424,24 +1162,24 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
                 found_movers.entry(k).or_insert_with(|| ent.unit_display.clone());
             }
         }
-
-        if is_ro {
-            // R1 in a read-only file: needs an edit iff any found member moves.
-            if ent.moves {
-                needs_edit = true;
-            }
+        // Ruling 5: a member that touches nothing under `from`, found from
+        // a context that stays, by a qualifier that touches nothing either.
+        if !first_captured
+            && !ent.under_from
+            && !cinfo.moves
+            && !qualifier_touches_from(ctx, &rd.qual)
+        {
             continue;
         }
-
         let member_ok = if first_captured {
             false
-        } else if is_qualified {
+        } else if qualified {
             let expected_path = visible_names(&ent.home_ns, Some(&written_inline));
             qual_matches_post_image(
                 ctx,
                 directives,
                 aliases,
-                &qual,
+                &rd.qual,
                 udir,
                 &ent,
                 &cinfo,
@@ -455,78 +1193,144 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
         } else {
             r2b_keeps(&ent, &cinfo)
         };
-
         if !member_ok {
+            // Ordinary lookup at the definition no longer finds it. ADL at
+            // the instantiations seen may still, but not at every one that
+            // can exist (`09` §6.2 R9 `dependent_adl`): needs an edit.
             needs_edit = true;
         }
     }
 
-    if !needs_edit {
-        if is_ro {
-            return Ok(ro_keep_or_skip(ctx, &qual, input.name));
+    // Ruling 2 (WB4): ADL at each instantiation adds to an unqualified
+    // call's set. Per instantiation Kiln's row gives the callee and its
+    // associated set: ADL post-image must still reach the callee. With an
+    // empty definition-context set and a moving context, ordinary lookup
+    // from the moved context could also find something new: kept only when
+    // the name is not captured there and every instantiation's callee is
+    // proved found by ADL; otherwise refused, the context pinned.
+    let adl_runs = !qualified && found_set.flags & FOUND_ADL != 0;
+    let mut adl_pins: BTreeMap<Digest, String> = BTreeMap::new();
+    let mut adl_refused = false;
+    if adl_runs {
+        for spec in ctx.specs_of(input.id) {
+            if spec.flags & SPEC_BUILTIN != 0 || !matches!(spec.how, Lookup::Adl | Lookup::Both) {
+                continue;
+            }
+            let Some(s) = spec.entity else { continue };
+            let s_first = ctx.ast().first(spec.found.unwrap_or(s));
+            if found_firsts.contains(&s_first) || found_firsts.contains(&ctx.ast().first(s)) {
+                // Found at the definition too: judged above.
+                continue;
+            }
+            let si = ctx.entity_info(s)?;
+            let reach = match ctx.ast().written_refs.spec_adl_set(&spec).map(|a| {
+                let mut ce = a.classes().to_vec();
+                ce.extend_from_slice(a.enums());
+                (a.namespaces().to_vec(), ce)
+            }) {
+                Some((ns, ce)) => adl_reach(ctx, &ns, &ce, &si, s, first_captured)?,
+                None => AdlReach::Unknown,
+            };
+            // K1: an operator's per-specialisation set can be too small. A
+            // set that holds the callee's namespace still proves it found;
+            // anything else is unknown.
+            let reach = match reach {
+                AdlReach::Misses(_) if is_operator => AdlReach::Unknown,
+                r => r,
+            };
+            match reach {
+                AdlReach::Finds => {}
+                AdlReach::Misses(p) => {
+                    adl_refused = true;
+                    adl_pins.extend(p);
+                }
+                AdlReach::Unknown => {
+                    if let Verdict::Refuse { pins, .. } = unknown_set_verdict(&si, &cinfo, vote) {
+                        adl_refused = true;
+                        adl_pins.extend(pins);
+                    }
+                }
+            }
         }
-        let vote = keep_vote_site(ctx, &qual, input.name);
-        let macro_keeps = if qual.components.is_empty() {
-            Vec::new()
-        } else {
-            macro_body_qualifier_keeps(ctx, &qual)
-        };
-        return Ok(Decision::Keep { vote, macro_keeps });
+        // Ruling 2 (WB4): an empty definition-context set from a moving
+        // context. ADL at each instantiation seen is judged above (its
+        // associated set shows what the move adds there); what the moved
+        // context adds is ordinary lookup reaching a declaration of the name
+        // that a dependency already has under `to` (capture, or a
+        // declaration this unit shows).
+        if found_set.decls.is_empty()
+            && moved_ctx_lookup_gains(ctx, input.role, rd, &cinfo, first_captured)
+        {
+            adl_refused = true;
+            adl_pins.extend(ctx_movers(&cinfo));
+        }
     }
 
-    // Needs an edit!
+    if !needs_edit && !adl_refused {
+        return Ok(keep(vote));
+    }
+
     // Pin set per `09` §6.2 R9 & §11.3 (WP-178 ruling 6; WP-195 FR1 SF4):
     // - Captured dependent name (`first_captured`): `pin none` (`09` §11.3:
     //   no pin cures R5 capture; a pin set must cure).
     // - Qualified: movers of the found set.
     // - Unqualified (interim `dependent`): movers of the found set AND `ctx(p)`
-    //   if `ctx(p)` moves.
-    let pins: Vec<(Digest, String)> = if first_captured {
+    //   if `ctx(p)` moves, and what ADL at instantiation needs (ruling 2).
+    let pins: Vec<Pin> = if first_captured && needs_edit {
         Vec::new()
     } else {
-        let mut pin_map = found_movers;
-        if !is_qualified
+        let mut pin_map = if needs_edit { found_movers } else { BTreeMap::new() };
+        if needs_edit
+            && !qualified
             && cinfo.moves
             && let Some(ck) = cinfo.unit_key
         {
             pin_map.entry(ck).or_insert_with(|| cinfo.unit_display.clone());
         }
+        pin_map.extend(adl_pins);
         pin_map.into_iter().collect()
     };
     let subjects = if !pins.is_empty() {
-        pins.clone()
-    } else if first_captured {
         Vec::new()
     } else if let Some(ck) = cinfo.unit_key {
         vec![(ck, cinfo.unit_display.clone())]
     } else {
         fallback_subjects.into_iter().collect()
     };
+    // R1: in a read-only file the edit it needs is not ours to make.
+    let reason = if rd.ro && needs_edit { Reason::NotOwned } else { Reason::Dependent };
+    Ok(refuse(reason, pins, subjects))
+}
 
-    let reason = if is_ro { Reason::NotOwned } else { Reason::Dependent };
-    let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-    Ok(Decision::Refuse(Refusal { file, lo, hi, reason, subjects, pins, tier, macro_site }))
+/// A dependent name with no definition-context lookup that class member
+/// lookup at instantiation resolves: written after `.`/`->`, or qualified by
+/// something other than a namespace (a dependent class or specifier).
+fn member_like<L: BasisPartLoader>(
+    ctx: &UnitContext<'_, '_, '_, '_, L>,
+    input: &DependentRefInput<'_>,
+) -> bool {
+    let table = &ctx.ast().written_refs;
+    let e = table.get(input.id);
+    if e.flags & REF_MEMBER != 0 || matches!(input.role, Role::Member | Role::Operator) {
+        return true;
+    }
+    match e.qualifier.link() {
+        QualLink::Specifier => true,
+        QualLink::Entry(q) => table.get(q).entity.is_none_or(|d| {
+            !matches!(ctx.ast().decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        }),
+        QualLink::None | QualLink::Global => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Helpers
 
-/// On an R1 read-only skip path, still emit a `keep` vote when the spelled
-/// bytes live in an owned file (e.g. a tier-2 owned macro body expanded inside
-/// a read-only file, or a per-inclusion read-only reading of an owned header;
-/// WA1/WA2).
-fn ro_keep_or_skip<L: BasisPartLoader>(
-    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
-    qual: &NsQualChain,
-    name: Span,
-) -> Decision {
-    let vote = keep_vote_site(ctx, qual, name);
-    let macro_keeps =
-        if qual.components.is_empty() { Vec::new() } else { macro_body_qualifier_keeps(ctx, qual) };
-    if vote.is_some() || !macro_keeps.is_empty() {
-        Decision::Keep { vote, macro_keeps }
-    } else {
-        Decision::Skip
+/// The context's unit when it moves (`09` §11.3).
+fn ctx_movers(cinfo: &CtxInfo) -> Vec<Pin> {
+    match cinfo.unit_key {
+        Some(k) if cinfo.moves => vec![(k, cinfo.unit_display.clone())],
+        _ => Vec::new(),
     }
 }
 
@@ -582,7 +1386,8 @@ fn check_first_identifier<L: BasisPartLoader>(
 }
 
 /// Checks R2(a): whether every namespace component in `qual` resolves post-image
-/// to the namespace on `home(E)`'s path (`expected_path`).
+/// to the namespace on the expected path (`home(E)`'s, or the found
+/// using-declaration's scope: WB7).
 #[allow(clippy::too_many_arguments)]
 fn qual_matches_post_image<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
@@ -594,7 +1399,6 @@ fn qual_matches_post_image<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     expected_path: &[Vec<u8>],
 ) -> Result<bool, String> {
-    type QualComp = (WrittenRefId, Option<DeclId>, Option<DeclId>, Option<Vec<u8>>);
     if qual.components.is_empty() {
         // Global `::name`: if found through a written using-directive in global scope,
         // delegate to R2(c); otherwise matches iff `expected_path` is empty.
@@ -603,7 +1407,42 @@ fn qual_matches_post_image<L: BasisPartLoader>(
         }
         return Ok(expected_path.is_empty());
     }
+    let Some(resolved_candidates) = resolve_qualifier_post(ctx, directives, aliases, qual, cinfo)?
+    else {
+        return Ok(false);
+    };
 
+    if let Some(udir) = written_using_directive(ctx, final_udir) {
+        // Qualified name whose final lookup went through a written
+        // using-directive in the qualifier's namespace. Qualified lookup
+        // follows the directives of the namespace it searches wherever the
+        // name is written: the directive must still be in that namespace
+        // post-image and still nominate `home(E)`.
+        let targets = directive_post_targets(ctx, directives, udir)?;
+        let ent_canon = canonical_visible_names(&ent.home_ns);
+        let udir_parent = ctx.parent_namespace_post_path(udir)?;
+        return Ok(resolved_candidates.iter().any(|c| c == &udir_parent)
+            && targets.iter().any(|t| t == &ent_canon));
+    }
+
+    Ok(resolved_candidates.iter().any(|c| c.as_slice() == expected_path))
+}
+
+/// The post-image canonical path(s) the namespace components of `qual`
+/// resolve to from `cinfo`, or `None` when that is not known (an unreliable
+/// alias or directive, a component that is not a namespace, a lookup the
+/// rules cannot follow).
+fn resolve_qualifier_post<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    directives: &mut dyn DirectiveSource,
+    aliases: &mut dyn AliasSource,
+    qual: &NsQualChain,
+    cinfo: &CtxInfo,
+) -> Result<Option<Vec<Vec<Vec<u8>>>>, String> {
+    type QualComp = (Option<DeclId>, Option<DeclId>, Option<Vec<u8>>);
+    if qual.components.is_empty() {
+        return Ok(qual.global.then(|| vec![Vec::new()]));
+    }
     // Gather component metadata before mutable calls on `ctx`.
     let comps: Vec<QualComp> = {
         let table = &ctx.ast().written_refs;
@@ -611,24 +1450,24 @@ fn qual_matches_post_image<L: BasisPartLoader>(
             .iter()
             .map(|&qid| {
                 let e = table.get(qid);
-                (qid, e.entity, table.using_directive(qid), ctx.ns_entry_name(table, qid))
+                (e.entity, table.using_directive(qid), ctx.ns_entry_name(table, qid))
             })
             .collect()
     };
 
     let mut resolved_candidates: Vec<Vec<Vec<u8>>> = Vec::new();
-    let (q0_id, q0_ent_opt, q0_udir, q0_name_opt) = &comps[0];
-    let Some(q0_ent) = *q0_ent_opt else { return Ok(false) };
-    let Some(q0_name) = q0_name_opt else { return Ok(false) };
+    let (q0_ent_opt, q0_udir, q0_name_opt) = &comps[0];
+    let Some(q0_ent) = *q0_ent_opt else { return Ok(None) };
+    let Some(q0_name) = q0_name_opt else { return Ok(None) };
     let q0_kind = ctx.ast().decls.get(q0_ent).kind();
 
     if q0_kind == DeclKind::NamespaceAlias {
         // Check alias reachability from `cinfo` post-image (unless globally qualified).
         if !qual.global && !alias_reachable_from_ctx(ctx, q0_ent, *q0_udir, directives, cinfo)? {
-            return Ok(false);
+            return Ok(None);
         }
         let target = resolve_alias_post_target(ctx, aliases, q0_ent)?;
-        let Some(t) = target else { return Ok(false) };
+        let Some(t) = target else { return Ok(None) };
         resolved_candidates.push(t);
     } else if q0_kind == DeclKind::Namespace {
         if qual.global {
@@ -636,7 +1475,7 @@ fn qual_matches_post_image<L: BasisPartLoader>(
         } else if let Some(udir) = written_using_directive(ctx, *q0_udir) {
             // First component found through a using-directive `udir` (R2(c)).
             if !directive_scope_applies(ctx, udir, cinfo)? {
-                return Ok(false);
+                return Ok(None);
             }
             for nom in directive_post_targets(ctx, directives, udir)? {
                 let mut p = nom;
@@ -657,24 +1496,23 @@ fn qual_matches_post_image<L: BasisPartLoader>(
                     p.push(q0_name.clone());
                     resolved_candidates.push(p);
                 } else {
-                    let _ = q0_id;
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
         }
     } else {
-        return Ok(false);
+        return Ok(None);
     }
 
     // Follow remaining components `comps[1..]`.
-    for (_, ent_opt, _, name_opt) in &comps[1..] {
-        let Some(comp_ent) = *ent_opt else { return Ok(false) };
-        let Some(comp_name) = name_opt else { return Ok(false) };
+    for (ent_opt, _, name_opt) in &comps[1..] {
+        let Some(comp_ent) = *ent_opt else { return Ok(None) };
+        let Some(comp_name) = name_opt else { return Ok(None) };
         let kind = ctx.ast().decls.get(comp_ent).kind();
         if kind == DeclKind::NamespaceAlias {
-            let alias_parent = parent_namespace_post_path(ctx, comp_ent)?;
+            let alias_parent = ctx.parent_namespace_post_path(comp_ent)?;
             let Some(target) = resolve_alias_post_target(ctx, aliases, comp_ent)? else {
-                return Ok(false);
+                return Ok(None);
             };
             let mut next = Vec::new();
             for cand in resolved_candidates {
@@ -688,23 +1526,10 @@ fn qual_matches_post_image<L: BasisPartLoader>(
                 cand.push(comp_name.clone());
             }
         } else {
-            return Ok(false);
+            return Ok(None);
         }
     }
-
-    if let Some(udir) = written_using_directive(ctx, final_udir) {
-        // Qualified name whose final lookup went through a written using-directive in the qualifier's namespace.
-        if !directive_scope_applies(ctx, udir, cinfo)? {
-            return Ok(false);
-        }
-        let targets = directive_post_targets(ctx, directives, udir)?;
-        let ent_canon = canonical_visible_names(&ent.home_ns);
-        let udir_parent = parent_namespace_post_path(ctx, udir)?;
-        return Ok(resolved_candidates.iter().any(|c| c == &udir_parent)
-            && targets.iter().any(|t| t == &ent_canon));
-    }
-
-    Ok(resolved_candidates.iter().any(|c| c.as_slice() == expected_path))
+    Ok(Some(resolved_candidates))
 }
 
 /// Filters out implicit/synthetic `UsingDirective`s created by the compiler
@@ -846,82 +1671,6 @@ fn format_qualified(leading_colons: bool, path: &[Vec<u8>], unqual_name: &[u8]) 
     out
 }
 
-/// Places a computed replacement `text` via R12/R8, producing `Decision::Replace`
-/// with one `Piece::Spelled`, `Decision::Keep` if the bytes already match, or
-/// `Decision::Refuse` with the §11.3 pin set.
-#[allow(clippy::too_many_arguments)]
-fn finish_edit<L: BasisPartLoader>(
-    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
-    qual: &NsQualChain,
-    name: Span,
-    ent: &EntityInfo,
-    cinfo: &CtxInfo,
-    text: Vec<u8>,
-    is_qualified: bool,
-    first_captured: bool,
-) -> Decision {
-    let whole_span = whole_name_span(ctx, qual, name);
-    // Moving units whose staying cures this requalification edit/refusal
-    // (`09` §11.3; WP-195 FR1 SF4 & Addendum N-E2). Never includes a read-only
-    // or staying referent: `slip_reduce` promotes a `replace` claim's subjects
-    // to the pin set of any `contested` site (`spec/migrate.md` §8.3, OPEN-1).
-    let curing_movers = if first_captured && is_qualified {
-        Vec::new()
-    } else {
-        ordinary_pin_set(ent, cinfo, is_qualified)
-    };
-    match classify_whole_name(ctx, qual, name) {
-        WholeNamePlacement::Editable { file, lo, hi, tier, macro_site } => {
-            if existing_range_bytes(ctx.sm(), file, lo, hi) == Some(text.as_slice()) {
-                let vote = Some(super::KeepSite { file, lo, hi, tier, macro_site });
-                let macro_keeps = if qual.components.is_empty() {
-                    Vec::new()
-                } else {
-                    macro_body_qualifier_keeps(ctx, qual)
-                };
-                return Decision::Keep { vote, macro_keeps };
-            }
-            let Some(spelled_key) = ent.origin_key else {
-                // Entity has no digest key: cannot emit a valid `spelled(K, text)`
-                // obligation -> fail closed with refusal.
-                let (rfile, rlo, rhi, rtier, rmacro) = refusal_anchor(ctx, whole_span, tier);
-                return Decision::Refuse(Refusal {
-                    file: rfile,
-                    lo: rlo,
-                    hi: rhi,
-                    reason: Reason::NotPlain,
-                    subjects: curing_movers.clone(),
-                    pins: curing_movers,
-                    tier: rtier,
-                    macro_site: rmacro,
-                });
-            };
-            Decision::Replace(Replacement {
-                file,
-                lo,
-                hi,
-                piece: Piece::Spelled { key: spelled_key, text },
-                subjects: curing_movers,
-                tier,
-                macro_site,
-            })
-        }
-        WholeNamePlacement::Uneditable { reason, tier } => {
-            let (file, lo, hi, anc_tier, macro_site) = refusal_anchor(ctx, whole_span, tier);
-            Decision::Refuse(Refusal {
-                file,
-                lo,
-                hi,
-                reason,
-                subjects: curing_movers.clone(),
-                pins: curing_movers,
-                tier: anc_tier,
-                macro_site,
-            })
-        }
-    }
-}
-
 /// Pin set per `09` §11.3:
 /// - Qualified: `{E}` if `E` moves, else empty.
 /// - Unqualified (ordinary lookup): movers among `E` and `ctx(p)`.
@@ -982,7 +1731,7 @@ fn directive_scope_applies<L: BasisPartLoader>(
     };
     match ast.decls.get(parent).kind() {
         DeclKind::Namespace => {
-            let udir_post = parent_namespace_post_path(ctx, udir)?;
+            let udir_post = ctx.parent_namespace_post_path(udir)?;
             let ctx_post = canonical_visible_names(&cinfo.post_ns);
             Ok(ctx_post.starts_with(&udir_post))
         }
@@ -1055,7 +1804,7 @@ fn alias_reachable_from_ctx<L: BasisPartLoader>(
         if !directive_scope_applies(ctx, u, cinfo)? {
             return Ok(false);
         }
-        let alias_ns = parent_namespace_post_path(ctx, alias_decl)?;
+        let alias_ns = ctx.parent_namespace_post_path(alias_decl)?;
         let targets = directive_post_targets(ctx, directives, u)?;
         return Ok(targets.iter().any(|t| t == &alias_ns));
     }
@@ -1065,7 +1814,7 @@ fn alias_reachable_from_ctx<L: BasisPartLoader>(
     };
     match ast.decls.get(parent).kind() {
         DeclKind::Namespace => {
-            let alias_post = parent_namespace_post_path(ctx, alias_decl)?;
+            let alias_post = ctx.parent_namespace_post_path(alias_decl)?;
             let ctx_post = canonical_visible_names(&cinfo.post_ns);
             Ok(ctx_post.starts_with(&alias_post))
         }
@@ -1097,38 +1846,6 @@ fn parent_namespace_visible<L: BasisPartLoader>(
     let Some(ns) = ctx.nearest_namespace(p) else { return Vec::new() };
     let segs = ctx.namespace_segments(ns);
     canonical_visible_names(&segs)
-}
-
-fn parent_namespace_post_path<L: BasisPartLoader>(
-    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
-    decl: DeclId,
-) -> Result<Vec<Vec<u8>>, String> {
-    let kind = ctx.ast().decls.get(decl).kind();
-    // Namespace aliases and using-declarations are units (WP-193 FR4 SF-D1):
-    // when staying inside a mixed block they remain in `from` rather than
-    // following the block's rename.
-    if matches!(kind, DeclKind::NamespaceAlias | DeclKind::Using | DeclKind::UsingEnum) {
-        let ent = ctx.entity_info(decl)?;
-        return Ok(canonical_visible_names(&ent.home_ns));
-    }
-    let parent = ctx.ast().decls.get(decl).ctx();
-    let Some(p) = parent else { return Ok(Vec::new()) };
-    let Some(ns) = ctx.nearest_namespace(p) else { return Ok(Vec::new()) };
-    let pre = ctx.namespace_segments(ns);
-    let moves = if super::context::segs_start_with(&pre, &ctx.rule.from) {
-        ctx.block_moves(ns)?
-    } else {
-        false
-    };
-    let post = if moves {
-        let mut out = ctx.rule.to.clone();
-        let tail = canonical_visible_names(&pre[ctx.rule.from.len()..]);
-        out.extend(tail);
-        out
-    } else {
-        canonical_visible_names(&pre)
-    };
-    Ok(post)
 }
 
 fn is_local_decl<L: BasisPartLoader>(ctx: &UnitContext<'_, '_, '_, '_, L>, decl: DeclId) -> bool {

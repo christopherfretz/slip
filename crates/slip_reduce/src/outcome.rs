@@ -1,7 +1,7 @@
 //! The outcome of one site (`spec/edits.md` §5.4's first table), from its
 //! collapsed claims after §5.2's treatment of unselected subjects.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange};
@@ -96,6 +96,9 @@ pub(crate) fn site(
     let claims: Vec<(Digest, Stance, Vec<KPiece>, ClaimVal)> =
         claims.into_iter().map(|(st, p, v)| (variant(at, st, &p), st, p, v)).collect();
     let mut keep: BTreeSet<Digest> = BTreeSet::new();
+    // Keeps that accept one replacement (`spec/edits.md` §4.3, WP-195 FR2
+    // SF-B2): the variant and the pieces it accepts.
+    let mut accepting: BTreeMap<Digest, Vec<KPiece>> = BTreeMap::new();
     let mut unresolved: BTreeSet<Digest> = BTreeSet::new();
     let mut refuse: Option<ClaimVal> = None;
     let mut refuse_class: BTreeSet<Digest> = BTreeSet::new();
@@ -138,6 +141,9 @@ pub(crate) fn site(
                 }
             }
             Stance::Keep => {
+                if !pieces.is_empty() {
+                    accepting.insert(v, pieces);
+                }
                 keep.insert(v);
             }
             Stance::Unresolved => {
@@ -183,7 +189,10 @@ pub(crate) fn site(
             pins: None,
         }
     } else if let Some((pieces, val)) = replaces.pop() {
-        if keep.is_empty() {
+        // A keep that accepts exactly this replacement does not contest it.
+        let contesting: BTreeSet<Digest> =
+            keep.iter().filter(|v| accepting.get(v) != Some(&pieces)).copied().collect();
+        if contesting.is_empty() {
             Outcome::Live { pieces, val }
         } else {
             let pins = contested_pins(&val);
@@ -191,7 +200,7 @@ pub(crate) fn site(
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
-                sample: count(&keep),
+                sample: count(&contesting),
                 pins,
             }
         }

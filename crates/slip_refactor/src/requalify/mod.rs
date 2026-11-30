@@ -7,22 +7,23 @@
 //! calls it. Given a written reference (or dependent name), its [`Unit`], a
 //! [`BasisLookup`], and basis-backed decision interfaces ([`CaptureSource`],
 //! [`DirectiveSource`], [`AliasSource`]), [`RequalifyEngine`] returns a
-//! [`Decision`]:
-//! - [`Decision::NotApplicable`]: role or lookup kind owned by another package
-//!   (M4-R2 ADL/operators, M4-R4 directives/usings/aliases, or a pure namespace
-//!   `Role::Nns` component owned by its qualified reference);
-//! - [`Decision::Skip`]: reference in a read-only file whose referent stays
-//!   (R1), or a crossing/macro reference needing no edit;
-//! - [`Decision::Keep`]: reference kept as written (R2(0), R2(a)–(d), R1
-//!   owned-byte keep, or a dependent name needing no edit), with a `keep` vote
-//!   (§3.4, WA1/WA2: every keep votes whatever its interest) whenever its
-//!   spelled bytes live in an owned file, plus any tier-2 `keep` votes on
-//!   owned macro-body qualifier components;
+//! [`Decision`]. Every row the engine is given ends in exactly one of
+//! (WP-195 fix round 2, ruling 0: no silent path):
+//! - [`Decision::Keep`]: evaluated and kept as written (R2(0), R2(a)–(d),
+//!   R2(c), a using-shadow, an ADL reach that still finds the callee, a
+//!   read-only reading that needs no edit), with a `keep` vote on its owned
+//!   bytes (§3.4, WA1/WA2), tier-2 votes on owned macro-body qualifier
+//!   components, and, where another reading of the same bytes may need an
+//!   edit, the one spelling this reading accepts (SF-B2);
 //! - [`Decision::Replace`]: one whole-name `spelled(K, text)` replacement
 //!   (R3, R4, R7, R12) at tier 0, 1 or 2;
 //! - [`Decision::Refuse`]: refusal with [`Reason`], anchor range, tier,
-//!   optional [`MacroSite`], subjects and pin set (§11.3: R1 `not_owned`, R8
-//!   `macro_body`/`pasted`, R9 interim `dependent`, R12 `crossing`).
+//!   optional [`MacroSite`], subjects and a pin set that cures (§11.3), or
+//!   `pin none` where only a named user action cures;
+//! - [`Decision::Component`]: a namespace component of a qualified name,
+//!   decided by the row it qualifies. The writer checks that such a row was
+//!   decided; one that was not is a default reached (counted, see
+//!   [`defaults_reached_total`]).
 //!
 //! No empty-capture test double is exposed on any product path (`WP-195.md`
 //! deliverable 8): every caller must supply an explicit [`CaptureSource`].
@@ -43,7 +44,7 @@ use slip_model::edits::{MacroSite, Piece, Reason};
 use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::Ownership;
 
-pub use writer::{RequalifyCounters, plan_requalify};
+pub use writer::{RequalifyCounters, defaults_reached_total, plan_requalify};
 
 use context::UnitContext;
 
@@ -173,6 +174,9 @@ pub struct DependentRefInput<'a> {
     pub name: Span,
     pub enclosing: Option<DeclId>,
     pub unresolved: bool,
+    /// Kiln selected a built-in candidate (`REF_BUILTIN`): no entity, no
+    /// name to respell.
+    pub builtin: bool,
     pub found_at_def: Option<FoundSet<'a>>,
 }
 
@@ -184,6 +188,11 @@ pub struct KeepSite {
     pub hi: u64,
     pub tier: u64,
     pub macro_site: Option<MacroSite>,
+    /// The one replacement this reading accepts at the site (WP-195 fix
+    /// round 2, SF-B2; `spec/edits.md` §4.3): a `spelled(K, text)` piece that
+    /// this reading's own R3/R4 construction proves still names its referent
+    /// `K` here. `None`: the reading accepts no replacement.
+    pub accepts: Option<Piece>,
 }
 
 /// A whole-name replacement produced by R3, R4, R7, or R12.
@@ -216,20 +225,23 @@ pub struct Refusal {
 }
 
 /// Outcome of deciding one written reference or dependent name.
+///
+/// There is no "not applicable" and no "skip" (WP-195 fix round 2, ruling
+/// 0): a row is kept, replaced or refused, or is a namespace component that
+/// the row it qualifies decides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
-    /// Owned by another package (M4-R2 ADL/operators, M4-R4 directives/usings/
-    /// aliases, or pure-namespace `Role::Nns` component owned by its qualified
-    /// reference).
-    NotApplicable,
-    /// Examined and left alone with no claim written (e.g. R1 stayer in a
-    /// read-only file, or a reference of no interest to the rule).
-    Skip,
+    /// A pure namespace (or namespace-alias) `Role::Nns` component: decided
+    /// with the qualified reference it belongs to (R3, R12), which the writer
+    /// checks was decided.
+    Component,
     /// Examined and kept as written.
     Keep {
-        /// Primary `keep` vote at this reference whenever its spelled bytes
-        /// live in an owned clean file (§3.4, WA1/WA2: every keep votes
-        /// whatever its interest), or `None` when not placeable on owned bytes.
+        /// Primary `keep` vote on this reading's owned bytes (§3.4, WA1/WA2,
+        /// WB1: on the name token's own bytes, at its own tier), or `None`
+        /// when no byte of the name is owned (a read-only file, a pasted
+        /// name), or for an operator token or ud-suffix, which no reading
+        /// ever replaces (an operator that needs an edit is refused).
         vote: Option<KeepSite>,
         /// Tier-2 `keep` votes on owned macro-body namespace qualifier
         /// components (e.g. `#define NSNAME legacy` used in `NSNAME::s()`,
@@ -299,6 +311,14 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> RequalifyEngine<'a, 'u, 'k, 'b, L> {
     /// Returns `Err` on a basis load failure.
     pub fn decide_dependent(&mut self, input: &DependentRefInput<'_>) -> Result<Decision, String> {
         rules::eval_dependent(&mut self.ctx, self.capture, self.directives, self.aliases, input)
+    }
+
+    /// The namespace (or namespace-alias) components of entry `id`'s
+    /// qualifier: the `Role::Nns` rows that `id`'s decision decides
+    /// ([`Decision::Component`]).
+    #[must_use]
+    pub fn qualifier_components(&self, id: WrittenRefId) -> Vec<WrittenRefId> {
+        self.ctx.ns_qualifier_chain(id).components
     }
 }
 

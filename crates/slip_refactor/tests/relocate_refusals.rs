@@ -1022,16 +1022,16 @@ fn probe_stay_on_a_macro_made_declaration() {
 
 #[test]
 fn probe_stay_on_a_friend_and_on_an_enumerator() {
-    // With WP-195 (SF2), `g(C{})` inside moving `k()` is `Lookup::Both` failing
-    // R2(b) (`g` stays, `k()` moves): round 1 refuses `unsupported_role` pinning
-    // `legacy::k()`, and round 2 converges cleanly with `k()` staying beside `g`.
+    // `g(C{})` inside moving `k()` is `Lookup::Both` failing R2(b) (`g` and
+    // its befriending class `C` stay, `k()` moves). WP-195 FR2 ruling 9: ADL on
+    // the staying `C` still finds the staying `g`, so the call keeps (FR1
+    // refused it), `C{}` is respelled `legacy::C{}`, and round 1 converges.
+    // The block is mixed: until WP-194's wraps the stayers are renamed with
+    // it, so the image is not compiled here (MIXED).
     let a = "namespace legacy {\nstruct C { friend int g(C); };\ninline int g(C) { return 1; }\ninline int k() { return g(C{}); }\n}\n";
-    let lp = probe("p-friend", &rule(), "stay legacy::g(legacy::C)\n", &[("a.cpp", a)], None);
-    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "p-friend: {:?}", lp.refusals);
-    assert_eq!(
-        lp.refusals[0],
-        BTreeSet::from(["refuse(unsupported_role) a.cpp:4:25 pin legacy::k()".to_owned()])
-    );
+    let lp = pin_loop("p-friend", &rule(), "stay legacy::g(legacy::C)\n", &[("a.cpp", a)], None);
+    assert_renamed_mixed("p-friend", &lp, "a.cpp", "inline int k() { return g(legacy::C{}); }");
+    assert_eq!(lp.refusals[0], BTreeSet::new());
     // An enumerator is not a unit; its enumeration is.
     let a = "namespace legacy {\nenum E { e0, e1 };\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-enum", &rule(), "stay legacy::E\n", &[("a.cpp", a)], None);
@@ -2134,71 +2134,10 @@ fn wd4_readings_of_one_opening_share_its_close_brace_and_its_pins() {
 /// no stay set cures it (WD4's invariant). A `pin none` line absent from this
 /// table fails [`wd4_every_empty_pin_set_names_why_no_stay_cures_it`].
 ///
-/// Until M4-R2 (R6a) lands, WP-195 FR1 SF2 fails closed on `Lookup::Adl` with
-/// `refuse(unsupported_role) ... pin none` (no stay set cures an unimplemented
-/// lookup route); M4-R2 removes these entries when R6a takes over `Lookup::Adl`.
-const UNCURABLE: &[(&str, &str, &str)] = &[
-    (
-        "adl-home-is-associated-kept",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "adl-hidden-friend-refused",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "adl-hidden-friend-greedy-kept",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "adl-greedy-in-home-refused",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "friend-hidden-moves-with-class",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "s5-hidden-friend-against-object-pins-class",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "shape-s01-vector-targ-arrival",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "shape-s02-hidden-friend-capture",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "hazard-04-adl-staying-callee-moved-arg",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "planted-swap-template",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "planted-to-string-template",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-    (
-        "planted-hash-value-template",
-        "refuse(unsupported_role)",
-        "M4-R2 interim SF2 refusal on Lookup::Adl",
-    ),
-];
+/// WP-195 FR2 (ruling 9) judges `Lookup::Adl` from Kiln's associated set, and
+/// every refusal it gives pins the movers that cure it: FR1's interim `pin none`
+/// entries are gone and the table is empty.
+const UNCURABLE: &[(&str, &str, &str)] = &[];
 
 #[test]
 fn wd4_every_empty_pin_set_names_why_no_stay_cures_it() {
@@ -2293,7 +2232,15 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
             let lp = pin_loop(&name, &r, "", &files, None);
             if let Some(p) = pins {
                 let refused = format!("refuse({kind}) a.cpp:2:1 pin {p}");
-                assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
+                // WP-195 FR2 ruling 1: the alias target `::legacy` is evaluated;
+                // under `--to acme::v2` it no longer names the alias's target
+                // once the alias moves, so it is refused too, by the same pin.
+                let target = format!("refuse(unsupported_role) a.cpp:3:16 pin {p}");
+                let mut want = vec![refused.as_str()];
+                if shape == "inline" && *t == "namespace-alias-self" {
+                    want.push(target.as_str());
+                }
+                assert_refused_then_kept(&name, &lp, &want, &files, None);
             } else {
                 assert_converged(&name, &lp, None);
                 assert_eq!((lp.rounds, post(&lp, "a.cpp")), (1, a.clone()), "{name}");

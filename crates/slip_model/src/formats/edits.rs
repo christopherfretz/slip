@@ -515,7 +515,12 @@ fn claim_violation(e: &Edits, i: usize, c: &Claim) -> Option<(Loc, &'static str)
     if replace && c.lo == c.hi {
         return Some((Loc::Claim(i), "a replace claim's range is empty"));
     }
-    if !replace && !c.pieces.is_empty() {
+    // A keep may name the one replacement it accepts (WP-195 FR2 SF-B2): a
+    // single `spelled` piece. Refuse and unresolved claims have none.
+    let keep_accepts = c.stance == Stance::Keep
+        && c.pieces.len() == 1
+        && matches!(c.pieces[0], Piece::Spelled { .. });
+    if !replace && !c.pieces.is_empty() && !keep_accepts {
         return Some((Loc::Pieces(i), "a claim that is not a replace has pieces"));
     }
     if let Some((j, what)) = piece_violation(&e.files, &c.pieces) {
