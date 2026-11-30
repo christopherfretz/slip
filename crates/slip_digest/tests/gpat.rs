@@ -7617,3 +7617,201 @@ fn fr7_hider_reached_in_part_never_passes() {
 fn s11_5_work_root() {
     common::work_root::self_test(env!("CARGO_TARGET_TMPDIR"));
 }
+
+// PR #61 fix round 4 (coordinator, tests only): re-check e's probes, landed verbatim.
+
+const FR4_DEP: &str = r"
+struct D { int v; };
+struct C { D d; int i; C* next; };
+inline int operator->*(const D&, int C::*) { return 1; }
+inline int operator->*(C*, const D&) { return 1; }
+";
+
+const FR4_CASES: &[(&str, &str, &str, &str)] = &[
+    (
+        r"default-targ",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X, class R = decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)))> int f(T*, X T::*...) { return sizeof(R); }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"noexcept",
+        r"inline long operator->*(D&, int C::*) noexcept { return 2; }",
+        r"template <class T, class... X> int f(T* p, X T::*... m) noexcept(noexcept((p ->* ... ->* m))) { return 0; }",
+        r"C c; return noexcept(lib::f(&c, &C::d, &C::i)) ? 2 : 1;",
+    ),
+    (
+        r"requires-clause",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> requires requires(T* p, X T::*... m) { requires sizeof((p ->* ... ->* m)) == sizeof(long); } int f(T*, X T::*...) { return 2; } template <class T, class... X> int f(T*, X T::*...) { return 1; }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"concept",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> concept K = requires(T* p, X T::*... m) { requires sizeof((p ->* ... ->* m)) == sizeof(long); };",
+        r"return lib::K<C, D, int> ? 2 : 1;",
+    ),
+    (
+        r"var-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> constexpr int v = sizeof((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)));",
+        r"return lib::v<C, D, int>;",
+    ),
+    (
+        r"nttp-type",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X, decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))) N = 0> int f(T*, X T::*...) { return sizeof(N); }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"alias-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> using R = decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)));",
+        r"return sizeof(lib::R<C, D, int>);",
+    ),
+    (
+        r"member-typedef",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { using type = decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))); };",
+        r"return sizeof(lib::S<C, D, int>::type);",
+    ),
+    (
+        r"static-member-init",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { static constexpr int n = sizeof((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))); };",
+        r"return lib::S<C, D, int>::n;",
+    ),
+    (
+        r"nsdmi",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { int n = sizeof((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr))); };",
+        r"return lib::S<C, D, int>{}.n;",
+    ),
+    (
+        r"member-of-class-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { static auto g(T* p, X T::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return lib::S<C, D, int>::g(&c, &C::d, &C::i);",
+    ),
+    (
+        r"rebuilt-member-template",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> struct S { template <class... X> static auto g(T p, X C::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return lib::S<C*>::g(&c, &C::d, &C::i);",
+    ),
+    (
+        r"rebuilt-generic-lambda",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> int f(T* c) { auto l = [](auto* p, auto T::*... m) { return (p ->* ... ->* m); }; return l(c, &T::d, &T::i); }",
+        r"C c; return lib::f(&c);",
+    ),
+    (
+        r"hidden-friend",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> struct S { template <class... X> friend auto h(S, T* p, X T::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return h(lib::S<C>{}, &c, &C::d, &C::i);",
+    ),
+    (
+        r"targ-return-type",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <int N> struct I { static constexpr int v = N; }; template <class T, class... X> auto f(T* p, X T::*... m) -> I<sizeof((p ->* ... ->* m))> { return {}; }",
+        r"C c; return decltype(lib::f(&c, &C::d, &C::i))::v;",
+    ),
+    (
+        r"partial-spec",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S; template <class... X> struct S<C, X...> { static auto g(C* p, X C::*... m) { return (p ->* ... ->* m); } };",
+        r"C c; return lib::S<C, D, int>::g(&c, &C::d, &C::i);",
+    ),
+    (
+        r"local-class",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> int f(T* p, X T::*... m) { struct L { static auto g(T* q, X T::*... n) { return (q ->* ... ->* n); } }; return L::g(p, m...); }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+    (
+        r"deduction-guide",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T> struct S { template <class... A> S(A...) {} static constexpr int v = sizeof(T); }; template <class T, class... X> S(T*, X T::*...) -> S<decltype((static_cast<T*>(nullptr) ->* ... ->* static_cast<X T::*>(nullptr)))>;",
+        r"C c; lib::S s(&c, &C::d, &C::i); return s.v;",
+    ),
+    (
+        r"lambda-in-nsdmi",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> struct S { int n = [](T* p, X T::*... m) { return (int)sizeof((p ->* ... ->* m)); }(nullptr, static_cast<X T::*>(nullptr)...); };",
+        r"return lib::S<C, D, int>{}.n;",
+    ),
+    (
+        r"static-assert-in-body",
+        r"inline long operator->*(D&, int C::*) { return 2; }",
+        r"template <class T, class... X> int f(T* p, X T::*... m) { if constexpr (sizeof((p ->* ... ->* m)) == sizeof(long)) return 2; else return 1; }",
+        r"C c; return lib::f(&c, &C::d, &C::i);",
+    ),
+];
+
+fn fr4_pair(op: &str, body: &str, call: &str, same: bool) -> PairResult {
+    let pre =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{body}\n{op}\n}}\nint use() {{ {call} }}\n");
+    let post = if same {
+        pre.clone()
+    } else {
+        format!("#include \"dep.h\"\nnamespace lib {{\n{op}\n{body}\n}}\nint use() {{ {call} }}\n")
+    };
+    run_pair(&PairSpec {
+        pre_files: &[("dep.h", FR4_DEP), ("main.cpp", &pre)],
+        post_files: &[("dep.h", FR4_DEP), ("main.cpp", &post)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    })
+}
+
+const FR4_NOSET: slip_digest::Cause =
+    slip_digest::Cause::Unsupported("kiln/fold-arrow-star-no-oper-set");
+
+/// PR #61 re-check e (N-E3): an `->*` fold without a set, reached through
+/// 20 contexts (19 refused, the rebuilt member template `Changed`); clang-19
+/// differs pre/post in every one. Kills mutants D1, D2 and E1.
+#[test]
+fn fr4_arrow_star_fold_without_a_set_never_equal_in_any_context() {
+    let mut bad = Vec::new();
+    let mut unrefused = Vec::new();
+    for &(tag, op, body, call) in FR4_CASES {
+        let res = fr4_pair(op, body, call, false);
+        let ind = res.has_finding(FindingKind::Indeterminate);
+        let chg = res.has_finding(FindingKind::Changed);
+        let noset = res.pre_out.causes.iter().filter(|(_, c)| *c == FR4_NOSET).count();
+        if !ind && !chg {
+            bad.push(tag);
+        }
+        if noset == 0 {
+            unrefused.push(tag);
+        }
+    }
+    assert!(bad.is_empty(), "wrong equal (clang differs): {bad:?}");
+    // Only the rebuilt member template keeps the pattern's set (`Changed`).
+    assert_eq!(unrefused, ["rebuilt-member-template"]);
+}
+
+/// PR #61 re-check e (SF-E2): an `->*` fold whose operands can overload but where no
+/// `operator->*` is declared anywhere. Kiln records the (empty) set, so the
+/// guard must not refuse it. Mutant E2 (refuse an empty set too) is caught
+/// only if this stays determinate.
+#[test]
+fn fr4_arrow_star_fold_with_an_empty_recorded_set_is_determinate() {
+    let dep = "struct E { int v; };\n";
+    let body = "template <class... X> auto f(X... x) { return (x ->* ...); }\ntemplate <class T, class... X> auto g(T t, X... x) { return (t ->* ... ->* x); }";
+    let pre =
+        format!("#include \"dep.h\"\nnamespace lib {{\n{body}\n}}\nint use() {{ return 0; }}\n");
+    let res = run_pair(&PairSpec {
+        pre_files: &[("dep.h", dep), ("main.cpp", &pre)],
+        post_files: &[("dep.h", dep), ("main.cpp", &pre)],
+        read_only_files: &["dep.h"],
+        ..PairSpec::base()
+    });
+    let noset = res.pre_out.causes.iter().filter(|(_, c)| *c == FR4_NOSET).count();
+    let ind = res.has_finding(FindingKind::Indeterminate);
+    assert_eq!(res.post_errors, 0);
+    assert_eq!(noset, 0, "an empty recorded set was refused");
+    assert!(!ind);
+}

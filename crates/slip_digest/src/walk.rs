@@ -1456,8 +1456,8 @@ fn refuse_k9_tu(w: &Walk<'_>, written: &mut [Written]) {
 /// may leave no written form that differs. The gate is
 /// `slip_kiln::written::k6_tu_refused`, the predicate `operator_exprs`
 /// refuses the same sites by; a dependent explicit-specifier with no such
-/// site refuses nothing. The first cause stays, so a TU that holds K1
-/// sugar or an address space keeps `K1_TU` or `K9_TU`. The refusal stays
+/// site refuses nothing. The first cause stays, so a TU that holds an
+/// address space keeps `K9_TU`. The refusal stays
 /// until a Kiln fix for K6 and K-e1 is at the pin.
 fn refuse_k6_tu(w: &Walk<'_>, written: &mut [Written]) {
     if !w.holds_k6() {

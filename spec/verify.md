@@ -487,7 +487,7 @@ is a **dependency entity** if
   `spec/model.md` §8) for deterministic per-site notes (§9.4,
   `spec/edits.md` §10.5) without changing the verdict; a later package
   will replace this interim visibility with a token-level content check
-  of the skipped group via [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md). An owned `#undef`, `#define` or
+  of the skipped group ([KR15](../docs/requests/KR15-skipped-inclusions.md)). An owned `#undef`, `#define` or
   `pop_macro` of a command-line macro is already refused (c); (iv) **a
   read-only definition is taken as present in the dependency's build
   wherever it is made**: a read-only header that owned code includes,
@@ -4054,8 +4054,8 @@ observer-side `-D` or `-U` hit (`DefSource::CommandLine`, excluding
 compiler predefines and groups already refused by rule (2)) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
 deterministic per-site note via section 47 (§9.4) without changing the
-verdict, to be measured on LLVM and narrowed later by [Kiln WP-3728](../docs/requests/KR15-skipped-inclusions.md)'s
-token-level content check of skipped groups (K3 and an owned `#undef`
+verdict, to be measured on LLVM and narrowed later by a token-level content check of skipped groups
+([KR15](../docs/requests/KR15-skipped-inclusions.md)) (K3 and an owned `#undef`
 of a `-D` remain refused);
 (c) *a read-only definition is taken as present in the dependency's
 build wherever it is made*, including under an owned taken group or in
