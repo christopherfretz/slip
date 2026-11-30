@@ -60,10 +60,11 @@ pub const STEPS: &[Step] = &[
     Step { name: "kiln", quick: false },
     Step { name: "transform", quick: false },
     Step { name: "clang-lint", quick: false },
+    Step { name: "release", quick: false },
 ];
 
 const USAGE: &str = "usage: cargo xtask ci [--quick] [--step <name>]… [--keep-going]\n\
-                     steps: lint, fmt, clippy, test, kiln, transform, clang-lint";
+                     steps: lint, fmt, clippy, test, kiln, transform, clang-lint, release";
 
 /// A parsed command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -308,6 +309,12 @@ fn run_step(
         "clang-lint" => {
             StepOutcome::plain(cargo_ok(cargo, root, &["xtask", "transform", "--clang-lint"], out))
         }
+        "release" => StepOutcome::plain(cargo_ok(
+            cargo,
+            root,
+            &["check", "--workspace", "--release", "--all-targets"],
+            out,
+        )),
         _ => unreachable!("parse_args admits only the steps of STEPS, not `{name}`"),
     }
 }

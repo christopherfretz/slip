@@ -57,6 +57,7 @@ Steps, in order. A failing step stops the gate unless `--keep-going`.
 | `kiln` | the same clippy and test over the crates that link Kiln | no |
 | `transform` | transform tests (§6) | no |
 | `clang-lint` | `cargo xtask transform --clang-lint` over `migrate` fixtures (§6.4) | no |
+| `release` | `cargo check --workspace --release --all-targets` | no |
 
 The *selected crates* are the workspace's default members (the crates that
 do not link Kiln). `--quick` is the implementer's bar before handback for
@@ -83,6 +84,9 @@ exit status 2, nothing runs.
   over the `migrate` fixtures and fails if clang is absent, no `migrate`
   fixture is found, or any fixture's `pre/` or expected `post/` is
   rejected or uncompiled.
+- `release` runs `cargo check --workspace --release --all-targets` so
+  `#[cfg(debug_assertions)]` / release-only compilation breaks across the
+  workspace (including tests and benchmarks) fail the gate.
 
 Cargo is `$CARGO` if set and non-empty, else `cargo` on `PATH`, run in the
 repository root with the inherited environment and output. A cargo that

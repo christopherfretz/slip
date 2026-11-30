@@ -626,7 +626,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
     if !w.ast.decl_extents.is_on() {
         counts.tu_wide_triggers = 1;
         for u in written.iter_mut() {
-            u.cause = Some(crate::units::merge(u.cause, REACH_NO_EXTENTS));
+            u.set_cause(Some(crate::units::merge(u.cause(), REACH_NO_EXTENTS)));
         }
         return counts;
     }
@@ -639,7 +639,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
         if let Some(unit_idx) = r.unit_idx {
             for &idx in std::iter::once(&unit_idx).chain(&r.tied_units) {
                 let u = &mut written[idx];
-                u.cause = Some(crate::units::merge(u.cause, SPELLING_UNREACHED));
+                u.set_cause(Some(crate::units::merge(u.cause(), SPELLING_UNREACHED)));
             }
             counts.unit_triggers += 1;
         } else {
@@ -656,7 +656,7 @@ pub(crate) fn apply_net(w: &Walk<'_>, written: &mut [Written]) -> NetCounts {
             SPELLING_UNREACHED
         };
         for u in written.iter_mut() {
-            u.cause = Some(crate::units::merge(u.cause, cause));
+            u.set_cause(Some(crate::units::merge(u.cause(), cause)));
         }
     }
     counts
@@ -1829,7 +1829,7 @@ fn audit_one_unreached(
     let (unit_idx, unit_key, unit_indeterminate, unit_templated) = match owner {
         Some((_decl, idx)) => {
             let u = &written[idx];
-            (Some(idx), Some(u.key), u.cause.is_some(), u.templated_stream)
+            (Some(idx), Some(u.key), u.cause().is_some(), u.templated_stream)
         }
         None => (None, None, false, false),
     };
@@ -2187,9 +2187,9 @@ impl UnitLocator {
         let mut def_by_entity: HashMap<DeclId, usize> = HashMap::new();
         for (idx, u) in written.iter().enumerate() {
             let Some(e) = u.entity else { continue };
-            if u.owner.is_none() {
+            if u.owner().is_none() {
                 main_by_entity.entry(e).or_insert(idx);
-            } else if u.resolved.is_some_and(|r| r.property == Property::Definition) {
+            } else if u.resolved().is_some_and(|r| r.property == Property::Definition) {
                 def_by_entity.entry(e).or_insert(idx);
             }
         }
@@ -3147,7 +3147,7 @@ template<class T> int templ(T t) { return f(t); }
                 let saved_reach = w.reach.replace(ReachBits::new(w.ast.exprs.len()));
                 let nc_off = apply_net(w, &mut w_zero_reach_off);
                 assert_eq!(
-                    w_zero_reach_off[templ_idx].cause,
+                    w_zero_reach_off[templ_idx].cause(),
                     Some(SPELLING_UNREACHED),
                     "apply_net must fail closed even when templated_stream == false (M3)"
                 );
@@ -3158,7 +3158,7 @@ template<class T> int templ(T t) { return f(t); }
                 let nc_on = apply_net(w, &mut w_zero_reach_on);
                 w.reach = saved_reach;
                 assert_eq!(
-                    w_zero_reach_on[templ_idx].cause,
+                    w_zero_reach_on[templ_idx].cause(),
                     Some(SPELLING_UNREACHED),
                     "apply_net must mark unit when templated_stream == true"
                 );
@@ -4346,7 +4346,7 @@ int after_fn() { return f(5); }
                     "skipped Derived owner must trigger TU-wide net"
                 );
                 assert!(
-                    written.iter().all(|u| u.cause == Some(SPELLING_UNREACHED)),
+                    written.iter().all(|u| u.cause() == Some(SPELLING_UNREACHED)),
                     "TU-wide fail-closed must mark every unit"
                 );
 
@@ -4386,12 +4386,13 @@ int after_fn() { return f(5); }
                 w.reach = saved2;
                 assert_eq!(nc2.tu_wide_triggers, 0, "exact extent in header must be unit-scoped");
                 assert_eq!(
-                    written2[anon_idx].cause,
+                    written2[anon_idx].cause(),
                     Some(SPELLING_UNREACHED),
                     "M3: non-templated anon_t() in #include must fail closed"
                 );
                 assert_eq!(
-                    written2[inl_idx].cause, None,
+                    written2[inl_idx].cause(),
+                    None,
                     "sibling non-templated v1::inl_fn() must remain unaffected"
                 );
             });
@@ -5499,7 +5500,7 @@ namespace ns {\ntemplate <class T> requires (sizeof(f(T())) == 1) struct S {};\n
                 let owner = locator.unit_at(w, loc);
                 let unit_state = state.unwrap_or(match owner {
                     None => UnitStatus::NoOwner,
-                    Some((_, i)) if written[i].cause.is_some() => UnitStatus::Indeterminate,
+                    Some((_, i)) if written[i].cause().is_some() => UnitStatus::Indeterminate,
                     Some((_, i)) if written[i].templated_stream => UnitStatus::Templated,
                     Some(_) => UnitStatus::NonTemplated,
                 });

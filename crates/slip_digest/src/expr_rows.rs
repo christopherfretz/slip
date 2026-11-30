@@ -152,6 +152,7 @@ fn render(w: &Walk<'_>, items: &[Item]) -> Vec<String> {
             Item::OpaqueSource(_) => "opaque-source".to_owned(),
             Item::Exec(..) => "exec".to_owned(),
             Item::LeaveDependent => "leave".to_owned(),
+            Item::ZeroBytes(n) => format!("zeros {n}"),
         })
         .collect()
 }

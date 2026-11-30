@@ -13,8 +13,10 @@
 //! - WJ2 ([`use_ties`]): every unit holding an unqualified, ADL-found or relatively
 //!   qualified reference to a keyless unit, found in a namespace, is tied to it (it
 //!   stays with it); so are the associated classes and enumerations through which ADL
-//!   found it, the using-declaration it was found through, and the using-directive
-//!   ordinary lookup took. A content-keyed holder (`static_assert`, a using-enum)
+//!   found it (the unit holding each: a closure type's lambda owner, WK1 of fix round
+//!   12), every namespace alias under `--from` in the use's qualifier (WK2), the
+//!   using-declaration it was found through, and the using-directive ordinary lookup
+//!   took. A content-keyed holder (`static_assert`, a using-enum)
 //!   gets an `unkeyed` entry at its own spans, and a use held by a namespace (an
 //!   explicit instantiation of a function) one at the member span holding it. A use
 //!   that cannot be attributed to a unit fails the extract closed.
@@ -109,9 +111,26 @@ fn holder_of(
     // function, which declares nothing) or a template parameter of no template: its
     // text is the namespace's.
     let Some(d) = closure_text_owner(ast, params, e) else { return Holder::Text };
+    unit_holding(ast, keys, params, d)
+}
+
+/// WK1 (FR12): the unit whose text holds declaration `d`: its namespace-scope unit,
+/// and, while that is a closure type (no unit: a lambda at namespace scope, in a
+/// variable's initializer, an alias, a default argument, a template parameter's
+/// default argument), the unit of the declaration owning the lambda
+/// (`Ast::closure_owner`, through [`closure_text_owner`]). [`Holder::Text`] for a
+/// closure owned by a namespace or linkage block (a `static_assert`'s, an expression
+/// at namespace scope) or by a parameter of no function; [`Holder::Outside`] for one
+/// owned by the translation unit.
+fn unit_holding(
+    ast: &Ast,
+    keys: &Keys<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    d: DeclId,
+) -> Holder {
     let mut w = namespace_scope_unit(ast, keys, d);
     for _ in 0..64 {
-        let Some(owner) = ast.closure_owner(w) else { break };
+        let Some(owner) = ast.closure_owner(w) else { return Holder::Unit(w) };
         match ast.decls.get(owner).kind() {
             DeclKind::TranslationUnit => return Holder::Outside,
             DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export => {
@@ -122,7 +141,8 @@ fn holder_of(
         let Some(t) = closure_text_owner(ast, params, owner) else { return Holder::Text };
         w = namespace_scope_unit(ast, keys, t);
     }
-    Holder::Unit(w)
+    // A closure chain this deep is no shape a front end writes: its holder is unknown.
+    Holder::Text
 }
 
 /// True iff `d` (what lookup found) is a member of a namespace: its semantic context,
@@ -340,7 +360,25 @@ fn use_tie(
                 if cu == r || !ns_cache.under_from(ast, cu) {
                     continue;
                 }
-                tie_unit(ast, sm, keys, file_cache, out, r, cu);
+                // WK1 (FR12): a closure type is no unit; the declaration owning its
+                // lambda is (`inline auto mk = [] {...};`, `using L = decltype(...)`).
+                match unit_holding(ast, keys, params, c) {
+                    Holder::Unit(h) => {
+                        if h != r && ns_cache.under_from(ast, h) {
+                            tie_unit(ast, sm, keys, file_cache, out, r, h);
+                        }
+                    }
+                    Holder::Outside => {}
+                    Holder::Text => {
+                        return Err(format!(
+                            "unit_unknown: {} under --from has no unit key and is found by \
+                             argument-dependent lookup through a closure type owned by no \
+                             declaration, so the unit that must stay with it is unknown \
+                             (`spec/migrate.md` §4.4)",
+                            name()
+                        ));
+                    }
+                }
             }
         }
         if !reached && u.how == RefLookup::Adl {
@@ -352,6 +390,12 @@ fn use_tie(
                 name()
             ));
         }
+    }
+    // WK2 (FR12): a namespace alias under `--from` anywhere in the use's qualifier
+    // (`L::rf`, `legacy::L::rf`, `L::in::rf`) is a declaration the use's spelling
+    // depends on: it stays with `r` whatever the holder does.
+    if e.qualifier != RefQualifier::NONE {
+        alias_ties(ast, sm, keys, ns_cache, file_cache, params, out, r, e.qualifier)?;
     }
     let holder_tie = match u.how {
         RefLookup::Unqualified | RefLookup::Adl | RefLookup::Both => true,
@@ -391,6 +435,57 @@ fn use_tie(
         let uu = namespace_scope_unit(ast, keys, ud);
         if uu != r {
             tie_unit(ast, sm, keys, file_cache, out, r, uu);
+        }
+    }
+    Ok(())
+}
+
+/// WK2 (FR12): ties to keyless unit `r` the unit of every namespace alias declared under
+/// `--from` that is a component of qualifier `q` (outermost to innermost, the whole
+/// chain): the alias moving would leave the tied use's spelling naming nothing.
+///
+/// # Errors
+///
+/// `unit_unknown` for an alias held by no unit (one declared in a lambda owned by no
+/// declaration).
+#[allow(clippy::too_many_arguments, reason = "the extract's shared caches")]
+fn alias_ties(
+    ast: &Ast,
+    sm: &slip_kiln::kiln::source::SourceManager,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    params: &mut Option<HashMap<DeclId, DeclId>>,
+    out: &mut FriendTies,
+    r: DeclId,
+    q: RefQualifier,
+) -> Result<(), String> {
+    let refs = &ast.written_refs;
+    let mut link = q.link();
+    for _ in 0..256 {
+        let QualLink::Entry(id) = link else { break };
+        let c = refs.get(id);
+        link = c.qualifier.link();
+        let Some(ent) = c.entity else { continue };
+        if ast.decls.get(ent).kind() != DeclKind::NamespaceAlias || !ns_cache.under_from(ast, ent) {
+            continue;
+        }
+        match unit_holding(ast, keys, params, ent) {
+            Holder::Unit(h) => {
+                if h != r && ns_cache.under_from(ast, h) {
+                    tie_unit(ast, sm, keys, file_cache, out, r, h);
+                }
+            }
+            Holder::Outside => {}
+            Holder::Text => {
+                return Err(format!(
+                    "unit_unknown: a use of {} (under --from, no unit key) is qualified by \
+                     namespace alias {} under --from, which no unit holds, so the alias \
+                     cannot be kept with it (`spec/migrate.md` §4.4)",
+                    slip_digest::display_name(ast, r),
+                    slip_digest::display_name(ast, ent)
+                ));
+            }
         }
     }
     Ok(())

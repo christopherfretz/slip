@@ -30,7 +30,17 @@ const IV: [u32; 8] = [
     0x5BE0_CD19,
 ];
 
-const MSG_PERMUTATION: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
+/// Message schedule for each of BLAKE3's 7 rounds (pre-permuted from
+/// `MSG_PERMUTATION` so `compress` reads `block` directly without permuting).
+const MSG_SCHEDULE: [[usize; 16]; 7] = [
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+    [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8],
+    [3, 4, 10, 12, 13, 2, 7, 14, 6, 5, 9, 0, 11, 15, 8, 1],
+    [10, 7, 12, 9, 14, 3, 13, 15, 4, 0, 11, 2, 5, 8, 1, 6],
+    [12, 13, 9, 11, 15, 10, 14, 8, 7, 2, 5, 3, 0, 1, 6, 4],
+    [9, 14, 11, 5, 8, 12, 15, 1, 13, 3, 0, 10, 2, 6, 4, 7],
+    [11, 15, 5, 0, 1, 9, 8, 6, 14, 10, 2, 12, 3, 4, 7, 13],
+];
 
 /// Enough for 2^54 chunks, that is 2^64 bytes of input.
 const MAX_DEPTH: usize = 54;
@@ -48,34 +58,27 @@ fn g(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my:
 }
 
 #[inline]
-fn round(state: &mut [u32; 16], m: &[u32; 16]) {
+fn round_with(state: &mut [u32; 16], m: &[u32; 16], s: &[usize; 16]) {
     // Columns.
-    g(state, 0, 4, 8, 12, m[0], m[1]);
-    g(state, 1, 5, 9, 13, m[2], m[3]);
-    g(state, 2, 6, 10, 14, m[4], m[5]);
-    g(state, 3, 7, 11, 15, m[6], m[7]);
+    g(state, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+    g(state, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+    g(state, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+    g(state, 3, 7, 11, 15, m[s[6]], m[s[7]]);
     // Diagonals.
-    g(state, 0, 5, 10, 15, m[8], m[9]);
-    g(state, 1, 6, 11, 12, m[10], m[11]);
-    g(state, 2, 7, 8, 13, m[12], m[13]);
-    g(state, 3, 4, 9, 14, m[14], m[15]);
+    g(state, 0, 5, 10, 15, m[s[8]], m[s[9]]);
+    g(state, 1, 6, 11, 12, m[s[10]], m[s[11]]);
+    g(state, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+    g(state, 3, 4, 9, 14, m[s[14]], m[s[15]]);
 }
 
-fn permute(m: &mut [u32; 16]) {
-    let mut out = [0u32; 16];
-    for (o, &p) in out.iter_mut().zip(MSG_PERMUTATION.iter()) {
-        *o = m[p];
-    }
-    *m = out;
-}
-
-fn compress(
+#[inline]
+fn compress_cv(
     cv: &[u32; 8],
     block: &[u32; 16],
     counter: u64,
     block_len: u32,
     flags: u32,
-) -> [u32; 16] {
+) -> [u32; 8] {
     let mut state = [
         cv[0],
         cv[1],
@@ -94,30 +97,39 @@ fn compress(
         block_len,
         flags,
     ];
-    let mut m = *block;
-    for r in 0..7 {
-        round(&mut state, &m);
-        if r < 6 {
-            permute(&mut m);
-        }
-    }
-    for i in 0..8 {
-        state[i] ^= state[i + 8];
-        state[i + 8] ^= cv[i];
-    }
-    state
+    round_with(&mut state, block, &MSG_SCHEDULE[0]);
+    round_with(&mut state, block, &MSG_SCHEDULE[1]);
+    round_with(&mut state, block, &MSG_SCHEDULE[2]);
+    round_with(&mut state, block, &MSG_SCHEDULE[3]);
+    round_with(&mut state, block, &MSG_SCHEDULE[4]);
+    round_with(&mut state, block, &MSG_SCHEDULE[5]);
+    round_with(&mut state, block, &MSG_SCHEDULE[6]);
+    [
+        state[0] ^ state[8],
+        state[1] ^ state[9],
+        state[2] ^ state[10],
+        state[3] ^ state[11],
+        state[4] ^ state[12],
+        state[5] ^ state[13],
+        state[6] ^ state[14],
+        state[7] ^ state[15],
+    ]
 }
 
-fn first_8(words: &[u32; 16]) -> [u32; 8] {
-    let mut out = [0u32; 8];
-    out.copy_from_slice(&words[..8]);
-    out
-}
-
-fn words_of(block: &[u8; BLOCK_LEN]) -> [u32; 16] {
+#[inline]
+fn words_of(block: &[u8]) -> [u32; 16] {
     let mut out = [0u32; 16];
     for (w, b) in out.iter_mut().zip(block.chunks_exact(4)) {
         *w = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    }
+    out
+}
+
+#[inline]
+fn cv_to_bytes(words: [u32; 8]) -> [u8; OUT_LEN] {
+    let mut out = [0u8; OUT_LEN];
+    for (o, w) in out.chunks_exact_mut(4).zip(words) {
+        o.copy_from_slice(&w.to_le_bytes());
     }
     out
 }
@@ -133,17 +145,14 @@ struct Output {
 }
 
 impl Output {
+    #[inline]
     fn chaining_value(&self) -> [u32; 8] {
-        first_8(&compress(&self.cv, &self.block, self.counter, self.block_len, self.flags))
+        compress_cv(&self.cv, &self.block, self.counter, self.block_len, self.flags)
     }
 
+    #[inline]
     fn root_hash(&self) -> [u8; OUT_LEN] {
-        let words = compress(&self.cv, &self.block, 0, self.block_len, self.flags | ROOT);
-        let mut out = [0u8; OUT_LEN];
-        for (o, w) in out.chunks_exact_mut(4).zip(words.iter()) {
-            o.copy_from_slice(&w.to_le_bytes());
-        }
-        out
+        cv_to_bytes(compress_cv(&self.cv, &self.block, 0, self.block_len, self.flags | ROOT))
     }
 }
 
@@ -164,6 +173,7 @@ struct ChunkState {
 }
 
 impl ChunkState {
+    #[inline]
     fn new(chunk_counter: u64) -> ChunkState {
         ChunkState {
             cv: IV,
@@ -174,30 +184,48 @@ impl ChunkState {
         }
     }
 
+    #[inline]
     fn len(&self) -> usize {
         BLOCK_LEN * self.blocks_compressed + self.block_len
     }
 
+    #[inline]
     fn start_flag(&self) -> u32 {
         if self.blocks_compressed == 0 { CHUNK_START } else { 0 }
     }
 
+    #[inline]
     fn update(&mut self, mut input: &[u8]) {
         while !input.is_empty() {
             // Compress a full block only once more input arrives: the last
             // block of a chunk is compressed with CHUNK_END (and maybe ROOT).
             if self.block_len == BLOCK_LEN {
                 let words = words_of(&self.block);
-                self.cv = first_8(&compress(
+                self.cv = compress_cv(
                     &self.cv,
                     &words,
                     self.chunk_counter,
                     BLOCK_LEN as u32,
                     self.start_flag(),
-                ));
+                );
                 self.blocks_compressed += 1;
-                self.block = [0; BLOCK_LEN];
                 self.block_len = 0;
+            }
+            // Fast path: compress full 64-byte blocks directly from `input`
+            // without copying through `self.block` when more input follows.
+            if self.block_len == 0 && input.len() > BLOCK_LEN {
+                while input.len() > BLOCK_LEN {
+                    let words = words_of(&input[..BLOCK_LEN]);
+                    self.cv = compress_cv(
+                        &self.cv,
+                        &words,
+                        self.chunk_counter,
+                        BLOCK_LEN as u32,
+                        self.start_flag(),
+                    );
+                    self.blocks_compressed += 1;
+                    input = &input[BLOCK_LEN..];
+                }
             }
             let take = (BLOCK_LEN - self.block_len).min(input.len());
             self.block[self.block_len..self.block_len + take].copy_from_slice(&input[..take]);
@@ -206,10 +234,15 @@ impl ChunkState {
         }
     }
 
+    #[inline]
     fn output(&self) -> Output {
+        let mut padded = self.block;
+        if self.block_len < BLOCK_LEN {
+            padded[self.block_len..].fill(0);
+        }
         Output {
             cv: self.cv,
-            block: words_of(&self.block),
+            block: words_of(&padded),
             counter: self.chunk_counter,
             block_len: self.block_len as u32,
             flags: self.start_flag() | CHUNK_END,
@@ -295,6 +328,23 @@ pub const BASIS_TAG: &str = "slip.basis.v1";
 
 /// The content digest of a byte string: `BLAKE3(bytes)` (§3).
 pub fn content_digest(bytes: &[u8]) -> Digest {
+    if bytes.len() <= BLOCK_LEN {
+        let mut block = [0u8; BLOCK_LEN];
+        block[..bytes.len()].copy_from_slice(bytes);
+        let words = words_of(&block);
+        return Digest(cv_to_bytes(compress_cv(
+            &IV,
+            &words,
+            0,
+            bytes.len() as u32,
+            CHUNK_START | CHUNK_END | ROOT,
+        )));
+    }
+    if bytes.len() <= CHUNK_LEN {
+        let mut chunk = ChunkState::new(0);
+        chunk.update(bytes);
+        return Digest(chunk.output().root_hash());
+    }
     Hasher::new().update(bytes).finalize()
 }
 
@@ -302,9 +352,32 @@ pub fn content_digest(bytes: &[u8]) -> Digest {
 /// (§3). `tag` must be one of the registered ASCII tags; one holding a NUL
 /// byte would make the separator ambiguous, and is a programming error.
 pub fn tagged_digest(tag: &str, encoded: &[u8]) -> Digest {
+    let tb = tag.as_bytes();
     assert!(
-        tag.is_ascii() && !tag.contains('\0'),
+        tb.iter().all(|&b| b != 0 && b < 0x80),
         "tagged_digest: tag {tag:?} is not ASCII without NUL"
     );
-    Hasher::new().update(tag.as_bytes()).update(&[0]).update(encoded).finalize()
+    let total = tb.len() + 1 + encoded.len();
+    if total <= BLOCK_LEN {
+        let mut block = [0u8; BLOCK_LEN];
+        block[..tb.len()].copy_from_slice(tb);
+        // `block[tb.len()]` is already 0 (the NUL separator).
+        block[tb.len() + 1..total].copy_from_slice(encoded);
+        let words = words_of(&block);
+        return Digest(cv_to_bytes(compress_cv(
+            &IV,
+            &words,
+            0,
+            total as u32,
+            CHUNK_START | CHUNK_END | ROOT,
+        )));
+    }
+    if total <= CHUNK_LEN {
+        let mut chunk = ChunkState::new(0);
+        chunk.update(tb);
+        chunk.update(&[0]);
+        chunk.update(encoded);
+        return Digest(chunk.output().root_hash());
+    }
+    Hasher::new().update(tb).update(&[0]).update(encoded).finalize()
 }

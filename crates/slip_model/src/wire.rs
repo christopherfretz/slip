@@ -90,20 +90,51 @@ impl Encoder {
         Encoder { buf: Vec::new() }
     }
 
+    /// An encoder backed by a pre-allocated buffer of at least `cap` bytes.
+    pub fn with_capacity(cap: usize) -> Encoder {
+        Encoder { buf: Vec::with_capacity(cap) }
+    }
+
+    /// An encoder reusing an existing buffer (cleared before use).
+    pub fn from_vec(mut buf: Vec<u8>) -> Encoder {
+        buf.clear();
+        Encoder { buf }
+    }
+
+    /// Clears the encoded bytes while keeping the buffer's capacity.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.buf.clear();
+    }
+
+    /// Appends raw pre-encoded bytes without a length prefix.
+    #[inline]
+    pub fn raw(&mut self, v: &[u8]) -> &mut Self {
+        self.buf.extend_from_slice(v);
+        self
+    }
+
     /// `u8`: one byte.
+    #[inline]
     pub fn u8(&mut self, v: u8) -> &mut Self {
         self.buf.push(v);
         self
     }
 
     /// `bool`: 0 or 1.
+    #[inline]
     pub fn bool(&mut self, v: bool) -> &mut Self {
         self.buf.push(u8::from(v));
         self
     }
 
     /// `uv`: minimal unsigned LEB128.
+    #[inline]
     pub fn uv(&mut self, mut v: u64) -> &mut Self {
+        if v < 0x80 {
+            self.buf.push(v as u8);
+            return self;
+        }
         loop {
             let low = (v & 0x7f) as u8;
             v >>= 7;
@@ -116,11 +147,13 @@ impl Encoder {
     }
 
     /// `sv`: zigzag, then `uv`.
+    #[inline]
     pub fn sv(&mut self, v: i64) -> &mut Self {
         self.uv(((v << 1) ^ (v >> 63)) as u64)
     }
 
     /// `bytes`: `uv` length, then the bytes.
+    #[inline]
     pub fn bytes(&mut self, v: &[u8]) -> &mut Self {
         self.count(v.len());
         self.buf.extend_from_slice(v);
@@ -128,22 +161,26 @@ impl Encoder {
     }
 
     /// `str`: `bytes` holding UTF-8.
+    #[inline]
     pub fn str(&mut self, v: &str) -> &mut Self {
         self.bytes(v.as_bytes())
     }
 
     /// `digest`: 32 bytes.
+    #[inline]
     pub fn digest(&mut self, v: &Digest) -> &mut Self {
         self.buf.extend_from_slice(v.as_bytes());
         self
     }
 
     /// The count of a `list<T>`, as `uv`.
+    #[inline]
     pub fn count(&mut self, n: usize) -> &mut Self {
         self.uv(n as u64)
     }
 
     /// The bytes written so far.
+    #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         &self.buf
     }
