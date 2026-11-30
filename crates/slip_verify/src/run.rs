@@ -2308,38 +2308,41 @@ impl Report {
             ));
         }
         if !self.read_only_cuts.is_empty() {
-            let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
-            let cuts = self
-                .read_only_cuts
-                .iter()
-                .map(|(file, c)| {
-                    let affected: Vec<(&u64, &Vec<u8>)> = c
-                        .observers
-                        .iter()
-                        .filter(|(p, _)| {
-                            self.read_only_cuts_mismatch.contains(p) || stale.contains(p)
-                        })
-                        .collect();
-                    let first = affected
-                        .first()
-                        .copied()
-                        .or_else(|| c.observers.iter().next())
-                        .map_or(&[][..], |(_, m)| m.as_slice());
-                    obj(vec![
-                        ("file", bytes(file)),
-                        ("entered", Value::Array(c.entered.iter().map(|f| bytes(f)).collect())),
-                        ("entered_more", Value::Bool(c.entered_more)),
-                        ("tainted", Value::Array(c.tainted.iter().map(|f| bytes(f)).collect())),
-                        ("tainted_more", Value::Bool(c.tainted_more)),
-                        ("observers", uv(c.observers.len() as u64)),
-                        ("affected_observers", uv(affected.len() as u64)),
-                        ("first", bytes(first)),
-                    ])
-                })
-                .collect();
-            members.push(("read_only_cuts", Value::Array(cuts)));
+            members.push(("read_only_cuts", self.read_only_cuts_json()));
         }
         obj(members)
+    }
+
+    /// JSON array for section 48 (`read_only_cuts`), one object per cutter.
+    fn read_only_cuts_json(&self) -> Value {
+        let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
+        let cuts = self
+            .read_only_cuts
+            .iter()
+            .map(|(file, c)| {
+                let affected: Vec<(&u64, &Vec<u8>)> = c
+                    .observers
+                    .iter()
+                    .filter(|(p, _)| self.read_only_cuts_mismatch.contains(p) || stale.contains(p))
+                    .collect();
+                let first = affected
+                    .first()
+                    .copied()
+                    .or_else(|| c.observers.iter().next())
+                    .map_or(&[][..], |(_, m)| m.as_slice());
+                obj(vec![
+                    ("file", bytes(file)),
+                    ("entered", Value::Array(c.entered.iter().map(|f| bytes(f)).collect())),
+                    ("entered_more", Value::Bool(c.entered_more)),
+                    ("tainted", Value::Array(c.tainted.iter().map(|f| bytes(f)).collect())),
+                    ("tainted_more", Value::Bool(c.tainted_more)),
+                    ("observers", uv(c.observers.len() as u64)),
+                    ("affected_observers", uv(affected.len() as u64)),
+                    ("first", bytes(first)),
+                ])
+            })
+            .collect();
+        Value::Array(cuts)
     }
 
     /// WP-118 R7.3 `rebuilt`: every entry in its order with the observers
@@ -2623,13 +2626,18 @@ impl Report {
                 }
             }
         }
-        self.names_text(&mut out);
-        self.strings_text(&mut out);
-        self.agreement_text(&mut out);
-        self.ownership_text(&mut out);
-        self.rebuilt_text(&mut out);
-        self.read_only_cuts_text(&mut out);
-        self.spellings_text(&mut out);
+        self.footer_text(&mut out);
+        out
+    }
+
+    fn footer_text(&self, out: &mut String) {
+        self.names_text(out);
+        self.strings_text(out);
+        self.agreement_text(out);
+        self.ownership_text(out);
+        self.rebuilt_text(out);
+        self.read_only_cuts_text(out);
+        self.spellings_text(out);
         if self.unmarked_invalid_decls > 0 {
             let _ = writeln!(
                 out,
@@ -2637,7 +2645,6 @@ impl Report {
                 self.unmarked_invalid_decls, self.unmarked_invalid_observers
             );
         }
-        out
     }
 
     /// The lines of §7.1 `names_changed`, when the run has a note: one per
@@ -2857,11 +2864,12 @@ impl Report {
     /// `note: read-only includer: <n> more (see the report)`. Also printed by
     /// `slip check` / `slip rename` among their detail lines.
     pub fn read_only_cuts_text(&self, out: &mut String) {
+        type ShownCuts<'a> = Vec<(&'a Vec<u8>, &'a ReadOnlyCutFold, Vec<(&'a u64, &'a Vec<u8>)>)>;
         if self.read_only_cuts.is_empty() {
             return;
         }
         let stale: BTreeSet<u64> = self.stale.keys().map(|&(_, p)| p).collect();
-        let shown: Vec<(&Vec<u8>, &ReadOnlyCutFold, Vec<(&u64, &Vec<u8>)>)> = self
+        let shown: ShownCuts<'_> = self
             .read_only_cuts
             .iter()
             .map(|(file, c)| {

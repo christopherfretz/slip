@@ -1704,7 +1704,20 @@ fn read_only_cuts_variant_sweep() {
     assert_eq!(ran.kinds[0].0, VerdictKind::Mismatch, "{}", ran.text);
     assert!(lines_with(&ran.text, "hint:").is_empty(), "{}", ran.text);
     assert_eq!(lines_with(&ran.text, "note: read-only includer").len(), 1, "{}", ran.text);
-    drop(t);
+}
+
+/// Variant sweep (part 2) for section 48 (`read_only_cuts`):
+/// - V5: verified observer with read-only cutter on unrelated owned header (no false text note).
+/// - V6: clean rename with read-only header that includes no owned header (no note, no JSON member).
+/// - V7: pure-forwarding owned hook (`opt/dep.h -> s/hook.h -> s/lib.h`): boundary file reported.
+#[test]
+fn read_only_cuts_variant_sweep_no_false_hint_and_forwarding() {
+    let lib_pre = "#pragma once\nnamespace old { int f(); }\n";
+    let lib_post = "#pragma once\nnamespace fresh { int f(); }\n";
+    let main_pre = "#include \"dep.h\"\nint use() { return old::f(); }\n";
+    let main_post = "#include \"dep.h\"\nint use() { return fresh::f(); }\n";
+    let post_v1 = [("s/lib.h", lib_post), ("s/main.cpp", main_post)];
+    let flags_opt: &[&str] = &["-I{base}/s", "-I{base}/opt"];
 
     // V5: Verified observer where read-only file includes an unrelated owned header ->
     //     ZERO false text notes (JSON records affected_observers=0).

@@ -1,7 +1,7 @@
 //! Section 48 (`read_only_cuts`) of a verify shard (`spec/model.md` §8;
 //! `spec/verify.md` §2.1, §9.3, §9.4): round trips in both forms, every
 //! invariant in both forms, a shard without it unchanged in its bytes, and
-//! a critical section id (< FIRST_IGNORABLE).
+//! a critical section id (< `FIRST_IGNORABLE`).
 
 use slip_model::container::{FIRST_IGNORABLE, Reader, Writer};
 use slip_model::formats::{JsonFormError, dump, undump};
@@ -144,7 +144,7 @@ fn section_48_absent_leaves_the_shard_unchanged() {
     assert!(r.section(48).is_none());
     let text = dump(&bytes).unwrap();
     assert!(!text.contains("read_only_cuts"), "{text}");
-    assert!(48 < FIRST_IGNORABLE);
+    const { assert!(48 < FIRST_IGNORABLE) };
 }
 
 fn set_key(entries: &mut Vec<(String, Value)>, key: &str, val: Value) {
@@ -155,6 +155,7 @@ fn set_key(entries: &mut Vec<(String, Value)>, key: &str, val: Value) {
     }
 }
 
+#[allow(clippy::needless_pass_by_value, reason = "callers construct temporary Shards inline")]
 fn check_rejected(bad: Shard, expected_path: &str, expected_msg: &str) {
     let err = bad.validate().unwrap_err();
     assert!(err.contains(expected_msg), "validate: got `{err}`, want `{expected_msg}`");
@@ -275,7 +276,10 @@ fn section_48_invariants() {
         "sections.read_only_cuts[0]",
         "neither entered nor tainted",
     );
+}
 
+#[test]
+fn section_48_invariants_file_lists() {
     // More than 16 entered.
     let mut ent17 = full_16("/s/e");
     ent17.push(b"/s/e/f99.h".to_vec());

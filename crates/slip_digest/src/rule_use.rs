@@ -536,6 +536,7 @@ pub(crate) fn rebuilt(
     cut_details: &BTreeMap<FileId, (BTreeSet<FileId>, BTreeSet<FileId>)>,
     path: &dyn Fn(FileId) -> Vec<u8>,
 ) -> RebuiltOutput {
+    type PathCutMap = BTreeMap<Vec<u8>, (BTreeSet<Vec<u8>>, BTreeSet<Vec<u8>>)>;
     let Some(c) = c else { return RebuiltOutput::default() };
     let mut relied: BTreeSet<u32> = BTreeSet::new();
     let mut rows: BTreeMap<(Vec<u8>, usize), Declares> = BTreeMap::new();
@@ -571,7 +572,7 @@ pub(crate) fn rebuilt(
             relied.extend(set.iter().copied());
         }
     }
-    let mut detail_map: BTreeMap<Vec<u8>, (BTreeSet<Vec<u8>>, BTreeSet<Vec<u8>>)> = BTreeMap::new();
+    let mut detail_map: PathCutMap = BTreeMap::new();
     for (&cutter_id, (ent, tnt)) in cut_details {
         let cp = paths.entry(cutter_id).or_insert_with(|| path(cutter_id)).clone();
         if cp.is_empty() {
