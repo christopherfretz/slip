@@ -1987,7 +1987,10 @@ fn survey_section_9_lists_unknown_operator_rows() {
 /// (placement, sized, array, written as a call or chosen by an expression, in a template's
 /// instantiation or not). Their lookup is never argument-dependent: class scope, then
 /// global scope ([expr.new], [expr.delete]); LLVM `lib/Support` had 44 such rows, all
-/// `assoc_unknown`. The `operator==` row beside them is still written.
+/// `assoc_unknown`. Variants: global placement forms; a class-scope set in `legacy::Y`
+/// (under `from`, so the main table would record them: LLVM's `llvm::yaml::Node` shape),
+/// chosen by `new`/`delete`/`delete[]` and written as qualified calls; and the same in
+/// function templates' instantiations. The `operator==` row beside them is still written.
 #[test]
 fn survey_kind_17_no_allocation_function_rows() {
     let src = r"using size_t = decltype(sizeof 0);
@@ -1995,12 +1998,24 @@ namespace legacy {
   struct Arena { char buf[64]; };
   struct X { int v; };
   bool operator==(const X&, const X&) { return true; }
+  struct Y {
+    int v;
+    static void* operator new(size_t, Arena& a) { return a.buf; }
+    static void* operator new[](size_t, Arena& a) { return a.buf; }
+    static void operator delete(void*) noexcept {}
+    static void operator delete[](void*) noexcept {}
+    static void operator delete(void*, Arena&) noexcept {}
+  };
 }
 void* operator new(size_t n, legacy::Arena& a) { return n <= sizeof a.buf ? a.buf : nullptr; }
 void* operator new[](size_t n, legacy::Arena& a) { return n <= sizeof a.buf ? a.buf : nullptr; }
 void operator delete(void*, legacy::Arena&) noexcept {}
 void operator delete[](void*, legacy::Arena&) noexcept {}
 template<class T> T* mk(legacy::Arena& a) { return new (a) T{}; }
+template<class T> T* mkn(legacy::Arena& a) { return new (a) T[2]; }
+template<class T> void rm(T* p) { delete p; }
+template<class T> void rmn(T* p) { delete[] p; }
+template<class T> void rmx(T* p) { T::operator delete(p); }
 int use() {
   legacy::Arena a;
   legacy::X* x = new (a) legacy::X{1};
@@ -2012,6 +2027,14 @@ int use() {
   bool same = *x == *y;
   delete h;
   (void)xs;
+  legacy::Y* yy = new (a) legacy::Y{3};
+  legacy::Y* ys = new (a) legacy::Y[2];
+  delete yy;
+  delete[] ys;
+  legacy::Y::operator delete(legacy::Y::operator new(sizeof(int), a), a);
+  rm(mk<legacy::Y>(a));
+  rmn(mkn<legacy::Y>(a));
+  rmx(mk<legacy::Y>(a));
   return same ? 1 : 0;
 }
 ";
