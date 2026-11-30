@@ -594,7 +594,7 @@ the same bytes.
 | 42 | relaxed | no | `list<Accepted>` (§8.11): pairs accepted by step 2r, strictly ascending by `(class, key)` (WP-187); phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty |
 | 43 | owned_lists | no | `OwnedLists` (§8.12): `files: digest` (the `Ownership` blob id) and `lists: list<digest>` (content ids of the observer's `OwnedList` blobs, strictly ascending; WP-172); phase `map`, status `ok` |
 | 44 | ownership_pending | no | `Pending` (`verify.md` §2.1 rule (2), §9.3; WP-180 fix round 4): `causes: list<str>` (strictly ascending, not empty, each 1 to 4096 bytes), `file: bytes` (the first opener's subject path; empty if unknown), `line: uv`, `column: uv` (0 exactly when the other is 0): the skipped-group causes step 1's walk dropped in a translation unit none of whose keys a rule matches (`digest.md` §3.4); phase `verify`, status `ok` |
-| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` or `-U` macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
+| 47 | cmdline_skipped | no | `list<CmdlineSkipped>` (`verify.md` §2.1 limit (iii), §9.3, §9.4; WP-180 limit (iii) option (c)): non-empty, strictly ascending by `(file, line, column)`, each `{ file: bytes, line: uv, column: uv, count: uv (>= 1), macros: list<str> (non-empty, strictly ascending, each 1 to 4096 bytes) }`: read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D`, a definition-ending `-U`, or a derived command-line macro (and were not already refused by rule (2)); informational (does not refuse); phase `verify`, status `ok` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -624,14 +624,14 @@ A shard with status `failed` has no `inputs` section and an empty `counters`
 list: nothing about a failed observer is deterministic.
 
 A reserved id (16, 18, 20) or a retired one (17, 19, 25) is a critical id no
-reader knows: a file with one is `UnknownSection`. Ids 30 and 39–41 are
-not assigned (WP-150 took section 35 for `ownership`; WP-154 took sections
-36 and 37 for `token_use` and `watched_rows`; WP-174 took section 38 for
-`insertions`; WP-187 took section 42 for `relaxed`; WP-172 took section 43
-for `owned_lists`; WP-180 fix round 4 took section 44 for
-`ownership_pending`; WP-189 fix round 3 takes section 45 for `relaxed`
-(retiring 42); WP-193 takes section 46 for `pins`; WP-180 limit (iii)
-took section 47 for `cmdline_skipped`).
+reader knows: a file with one is `UnknownSection`. Ids 30, 39–41, 45 and 46
+are not yet assigned (WP-150 took section 35 for `ownership`; WP-154 took
+sections 36 and 37 for `token_use` and `watched_rows`; WP-174 took section
+38 for `insertions`; WP-187 took section 42 for `relaxed`; WP-172 took
+section 43 for `owned_lists`; WP-180 fix round 4 took section 44 for
+`ownership_pending`; sections 45 and 46 are left free for WP-189 fix round 3
+(`relaxed`, retiring 42) and WP-193 (`pins`) as each lands; WP-180 limit
+(iii) took section 47 for `cmdline_skipped`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,

@@ -2547,13 +2547,13 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
 
     // 2. f13 end-to-end (SF-F3, kills F-M1): refused by rule (2) through the walk route,
     //    `NotVerified` with section 44, zero cmdline_skipped groups.
-    const F13_DEP: &str = "#if defined(A) || !defined(X)\n#include \"../own/user_types.h\"\n\
-                           namespace depns { void consume(old::UserData*); }\n#endif\n\
-                           namespace depns { void other(int); }\n";
-    const F13_U2: &str = "#include \"dep/pre.h\"\n#undef A\n#include \"dep/dep.h\"\n\
-                          int user2() { depns::other(1); return 2; }\n";
+    let f13_dep = "#if defined(A) || !defined(X)\n#include \"../own/user_types.h\"\n\
+                   namespace depns { void consume(old::UserData*); }\n#endif\n\
+                   namespace depns { void other(int); }\n";
+    let f13_u2 = "#include \"dep/pre.h\"\n#undef A\n#include \"dep/dep.h\"\n\
+                  int user2() { depns::other(1); return 2; }\n";
     let mut shape_f13 =
-        wp180_fr4_witness("fu_f13", F13_DEP, F13_U2, &[("u0.cpp", &[]), ("u2.cpp", &["-DX"])]);
+        wp180_fr4_witness("fu_f13", f13_dep, f13_u2, &[("u0.cpp", &[]), ("u2.cpp", &["-DX"])]);
     let mut pre = shape_f13.pre.to_vec();
     let mut post = shape_f13.post.to_vec();
     pre.push(("dep/pre.h", "#define A 1\n"));
@@ -2572,21 +2572,21 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
     // 3. F-M6 end-to-end (SF-F4): unguarded RO header included twice in ONE observer
     //    with `#undef`/`#define` between -> shard counter == 2, `groups == 2`, `sites == 1`,
     //    `listed[0].groups == 2`, `listed[0].observers == 1`.
-    const TWICE_H: &str = "#ifndef DEP_NO_Y\n#include \"../own/user_types.h\"\n\
-                           namespace depns { void consume(old::UserData*); }\n#endif\n";
-    const TWICE_U2: &str = "#define XTAG 1\n#include \"dep/dep.h\"\n\
-                            #undef XTAG\n#define XTAG 2\n#include \"dep/dep.h\"\n\
-                            int user2() { return XTAG; }\n";
-    let shape_fm6 = wp180_fr4_witness(
+    let twice_h = "#ifndef DEP_NO_Y\n#include \"../own/user_types.h\"\n\
+                   namespace depns { void consume(old::UserData*); }\n#endif\n";
+    let twice_u2 = "#define XTAG 1\n#include \"dep/dep.h\"\n\
+                    #undef XTAG\n#define XTAG 2\n#include \"dep/dep.h\"\n\
+                    int user2() { return XTAG; }\n";
+    let shape_twice = wp180_fr4_witness(
         "fu_fm6",
-        TWICE_H,
-        TWICE_U2,
+        twice_h,
+        twice_u2,
         &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"])],
     );
-    let tree = Tree::new(shape_fm6.name, shape_fm6.pre, shape_fm6.post);
+    let tree = Tree::new(shape_twice.name, shape_twice.pre, shape_twice.post);
     let declared = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
         .unwrap()
-        .with_files(Some(tree.files(shape_fm6.readonly)));
+        .with_files(Some(tree.files(shape_twice.readonly)));
     let params = tree.params(declared);
     let o2 = tree.observer_of("u2.cpp", &["-DDEP_NO_Y=1"]);
     let _ = tree.map(&o2);
@@ -2604,14 +2604,14 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
     assert_eq!(s47.len(), 1);
     assert_eq!((s47[0].line, s47[0].column, s47[0].count), (1, 1, 2));
 
-    let ran_fm6 = run(shape_fm6);
-    assert_eq!(ran_fm6.verdict, RunVerdict::Verified, "F-M6:\n{}", ran_fm6.summary);
+    let ran_twice = run(shape_twice);
+    assert_eq!(ran_twice.verdict, RunVerdict::Verified, "F-M6:\n{}", ran_twice.summary);
     assert!(
-        ran_fm6.text.contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
+        ran_twice.text.contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
         "F-M6:\n{}",
-        ran_fm6.text
+        ran_twice.text
     );
-    let cs = ran_fm6
+    let cs = ran_twice
         .json
         .get("agreement")
         .and_then(|a| a.get("cmdline_skipped"))

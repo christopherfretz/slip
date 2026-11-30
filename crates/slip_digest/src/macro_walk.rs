@@ -150,6 +150,14 @@ fn merge_sorted(dst: &mut Vec<u32>, src: &[u32]) {
     }
 }
 
+/// Command-line provenance active at the top of the conditional stack.
+fn cur_cmd(stack: &[Frame]) -> &[u32] {
+    match stack.last() {
+        Some(Frame::Inst { cmd, .. } | Frame::Group { cmd, .. }) => cmd.as_slice(),
+        None => &[],
+    }
+}
+
 /// Runs the walk; the answer for skipped conditional `c` is
 /// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`], [`CMDLINE`]).
 #[allow(clippy::too_many_lines, reason = "single-pass preprocessor event dispatch")]
@@ -171,12 +179,6 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
         Some(Frame::Inst { infl, .. } | Frame::Group { infl, .. }) => *infl,
         None => false,
     };
-    fn cur_cmd(stack: &[Frame]) -> &[u32] {
-        match stack.last() {
-            Some(Frame::Inst { cmd, .. } | Frame::Group { cmd, .. }) => cmd.as_slice(),
-            None => &[],
-        }
-    }
 
     for (seq, ev) in stream.events.iter().enumerate() {
         let seq = seq as u32 + 1;
@@ -338,26 +340,23 @@ fn read_hits(
     let reads = stream.reads.get(range.start as usize..range.end as usize).unwrap_or(&[]);
     for r in reads {
         let Some(n) = names.get(r.name as usize) else { continue };
-        let (hit, exempt_hit) = match r.def {
-            Some(d) => {
-                let d = d as usize;
-                let owned_def = def_nonro.get(d).copied().unwrap_or(true);
-                let def = stream.defs.get(d);
-                let own_file = def.is_some_and(|x| x.file.is_some() && x.file == file);
-                if let Some(dc) = def_cmdline.get(d) {
-                    merge_sorted(&mut cmdline, dc);
-                }
-                if !n.cmdline_tainted.is_empty() {
-                    merge_sorted(&mut cmdline, &n.cmdline_tainted);
-                }
-                (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
+        let (hit, exempt_hit) = if let Some(d) = r.def {
+            let d = d as usize;
+            let owned_def = def_nonro.get(d).copied().unwrap_or(true);
+            let def = stream.defs.get(d);
+            let own_file = def.is_some_and(|x| x.file.is_some() && x.file == file);
+            if let Some(dc) = def_cmdline.get(d) {
+                merge_sorted(&mut cmdline, dc);
             }
-            None => {
-                if !n.cmdline_undef.is_empty() {
-                    merge_sorted(&mut cmdline, &n.cmdline_undef);
-                }
-                (n.cleared, n.cleared)
+            if !n.cmdline_tainted.is_empty() {
+                merge_sorted(&mut cmdline, &n.cmdline_tainted);
             }
+            (owned_def || n.tainted, n.tainted || (owned_def && !own_file))
+        } else {
+            if !n.cmdline_undef.is_empty() {
+                merge_sorted(&mut cmdline, &n.cmdline_undef);
+            }
+            (n.cleared, n.cleared)
         };
         own |= hit;
         own_exempt |= exempt_hit;

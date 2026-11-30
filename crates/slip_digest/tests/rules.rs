@@ -4910,8 +4910,9 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
 
     // 1. Plain `-U` (never defined, N-F1 / f11) on `#ifdef` -> NOT counted!
     //    `-U` ending a predefine (`-U__linux__`) or ending `-D` -> counted!
-    let dep_u =
-        "#ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
+    let dep_u = "#if !defined(OTHER_FLAG) || OTHER_FLAG\n#endif\n\
+                 #ifdef DEP_WANT_Y\n#include \"../own/own.h\"\n#endif\n\
+                 namespace dep_ns { void k(); }\n";
     let root = wp180_fr3_case(
         "wp180-iii-plain-u",
         &[("own/own.h", own), ("dep/dep.h", dep_u), ("main.cpp", main)],
@@ -4923,12 +4924,22 @@ fn wp180_limit_iii_cmdline_skipped_variants() {
         "N-F1 (f11): plain -U ending nothing must not count: {:?}",
         out.cmdline_skipped_groups
     );
+    // Also with an unrelated `-D` read by a taken cond (so `has_cmdline` is true):
+    // plain `-U` ending nothing must still NOT set `cmdline_undef`!
+    let (out, ok) =
+        wp180_disk_digest(&root, "main.cpp", &[b"-DOTHER_FLAG=1", b"-UDEP_WANT_Y"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(
+        out.cmdline_skipped_groups.is_empty(),
+        "N-F1 (f11 + other -D): plain -U ending nothing must not count: {:?}",
+        out.cmdline_skipped_groups
+    );
     let (out, ok) =
         wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_WANT_Y=1", b"-UDEP_WANT_Y"], |_| {});
     assert_eq!(cause(&out, ok), None);
     assert_eq!(out.cmdline_skipped_groups.len(), 1);
     assert_eq!(out.cmdline_skipped_groups[0].macros, vec!["DEP_WANT_Y"]);
-    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (1, 1));
+    assert_eq!((out.cmdline_skipped_groups[0].line, out.cmdline_skipped_groups[0].count), (3, 1));
     let dep_u_predef =
         "#ifdef __linux__\n#include \"../own/own.h\"\n#endif\nnamespace dep_ns { void k(); }\n";
     let root = wp180_fr3_case(

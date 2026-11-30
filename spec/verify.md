@@ -468,17 +468,38 @@ is a **dependency entity** if
   `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
   `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). To
   make this exposure visible and measurable on LLVM before narrowing,
-  every such skipped group that read a command-line `-D` definition or
-  `-U` undefine (`DefSource::CommandLine`, excluding compiler predefines
-  and excluding groups already refused by rule (2)) is counted in
-  `verify.ownership.cmdline_skipped_groups` (§7.2, emitted when non-zero
-  on each `ok` verify shard under non-empty rules and summed in the
-  report) and recorded in section 47 (`cmdline_skipped`,
+  every such skipped group that read a command-line `-D` definition, a
+  command-line `-U` undefine that ended a definition
+  (`DefSource::CommandLine` with `ended.is_some()`, excluding compiler
+  predefines, plain `-U` of an undefined name (`f11`), and groups already
+  refused by rule (2)), or a **derived** macro whose `#define`, `#undef`,
+  `push_macro` or `pop_macro` ran inside an open taken group in a
+  read-only context whose `acc_cmdline` is non-empty (propagating through
+  entered inclusions just as `infl` propagates influence, recording the
+  inherited root command-line macro names; `SF-F1`, `f01`, `f01b`) is
+  counted in `verify.ownership.cmdline_skipped_groups` (§7.2, emitted
+  when non-zero on each `ok` verify shard under non-empty rules and
+  summed in the report) and recorded in section 47 (`cmdline_skipped`,
   `spec/model.md` §8) for deterministic per-site notes (§9.4,
   `spec/edits.md` §10.5) without changing the verdict; a later package
   will replace this interim visibility with a token-level content check
-  of the skipped group via Kiln WP-3728. An owned `#undef`, `#define` or
-  `pop_macro` of a command-line macro is already refused (c); (iv) **a
+  of the skipped group via Kiln WP-3728. *Short-circuited operands*
+  (`#if 0 && CMD_X`, `f10`) are counted because macro expansion precedes
+  expression evaluation, so the count is an upper bound there and, with
+  derived-macro propagation, a lower bound nowhere (`N-F1`). *Nesting
+  rule* (`N-F3`): a conditional directive nested inside a skipped group
+  (`CondOutcome::Dead`) is not evaluated and not counted separately (the
+  enclosing skipped group covers it once); a conditional nested inside a
+  taken group is judged on its own (and its earlier sibling branches')
+  reads — including any command-line provenance inherited by directives
+  inside the enclosing taken group — and not merely by syntactic nesting;
+  each skipped sibling branch (`NotTaken` or `NotEvaluated`) of a
+  conditional whose condition or an earlier branch read a command-line or
+  derived macro is counted as one skipped group. An owned `#undef`,
+  `#define` or unfaithful `pop_macro` that changes a command-line macro's
+  binding is already refused by rule (2) (c, d), whereas a faithful owned
+  `push_macro`/`#undef`/`pop_macro` (or `push_macro`/`#define`/`pop_macro`)
+  pair that restores a `-D` macro is counted, not refused (`N-F2`); (iv) **a
   read-only definition is taken as present in the dependency's build
   wherever it is made**: a read-only header that owned code includes,
   conditionally or not, is taken as the dependency's build includes it
@@ -3197,7 +3218,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.traces.panicked` | images (0, 1 or 2) whose second writing for localisation panicked: places withdrawn there, verdict and findings kept (§6.1); a defect of the walk to report; present only when not 0 |
 | `verify.invalid.unmarked.pre` | the pre-image `ok` map shard's `digest.invalid.unmarked` count (`digest.md` §12, WP-136): carried into the verify shard so `Report` flags unmarked invalid declarations on either side; present only when not 0 |
 | `verify.ownership.made`, `.fixed`, `.lists`, `.bytes`, `.clipped`, `.unkeyable` | ownership record counts for section 35 (`model.md` §8.9, WP-150): `Made` entries, `Fixed` entries, blob ids, summed encoded blob bytes, `Fixed` display names clipped to at most 4096 bytes, and unkeyable entries (`Made` with `post: None` plus `Fixed` with `as: unkeyable`); all six emitted on every `ok` verify shard under a non-empty rule table, absent when rules are empty |
-| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition or `-U` undefine and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational (does not refuse); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
+| `verify.ownership.cmdline_skipped_groups` | read-only skipped conditional groups whose condition (or an earlier branch) read a command-line `-D` definition, a `-U` undefine that ended a definition, or a macro derived under one, and were not already refused by rule (2) (§2.1 limit (iii), section 47, WP-180 limit (iii) option (c)): informational (does not refuse); emitted on an `ok` verify shard under a non-empty rule table only when not 0, and summed in `ownership.counters` when not 0 |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -3883,14 +3904,18 @@ refused, and where the observer's and dependency's build flags differ
 the answer is wrong (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
 `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
-`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every
-observer-side `-D` or `-U` hit (`DefSource::CommandLine`, excluding
-compiler predefines and groups already refused by rule (2)) is counted
+`wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
+command-line macro hit (`SF-F1`, `f01`, `f01b`; excluding compiler
+predefines, plain `-U` of an undefined name, and groups already refused
+by rule (2); counting short-circuited operands as an upper bound `f10`,
+and following §2.1 (iii)'s nesting rule `N-F3`) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
 deterministic per-site note via section 47 (§9.4) without changing the
 verdict, to be measured on LLVM and narrowed later by Kiln WP-3728's
-token-level content check of skipped groups (K3 and an owned `#undef`
-of a `-D` remain refused);
+token-level content check of skipped groups (K3 and an owned `#undef`,
+`#define` or unfaithful `pop_macro` changing a `-D` remain refused,
+while a faithful owned `push_macro`/`#undef`/`pop_macro` pair is
+counted, `N-F2`);
 (c) *a read-only definition is taken as present in the dependency's
 build wherever it is made*, including under an owned taken group or in
 a read-only header owned code includes (`skipped-v13`); (d) *header
@@ -4060,8 +4085,9 @@ the run's verdict to `slip transform`'s conclusion.
 **Command-line-hidden read-only skipped groups** (section 47, WP-180
 limit (iii) option (c)). Under a non-empty rule table, step 1's walk
 records every read-only skipped conditional group whose condition (or an
-earlier branch) read a command-line `-D` definition or `-U` undefine
-(`DefSource::CommandLine`, excluding compiler predefines and groups
+earlier branch) read a command-line `-D` definition, a `-U` undefine
+that ended a definition (`DefSource::CommandLine` with `ended.is_some()`),
+or a macro derived under one (excluding compiler predefines and groups
 already refused by rule (2)) in section 47 (`cmdline_skipped`) and
 counts them in `verify.ownership.cmdline_skipped_groups` (both omitted
 when 0). The run folds section 47 from every accepted `ok` shard of this
@@ -4105,7 +4131,7 @@ the M1 document. Members added, each present only when it applies:
                "cmdline_skipped": { "groups": <n>, "sites": <n>,
                                     "listed": [ { "file": <path>, "line": <n>, "column": <n>,
                                                   "macros": [ <name>, … ], "groups": <n>,
-                                                  "observers": <n>, "first": <main file> }, … ] } }  /* omitted when empty; WP-180 limit (iii) option (c) */
+                                                  "observers": <n>, "first": <main file> }, … ] } }  /* omitted when empty; `listed` holds every site (only text is capped at 100); WP-180 limit (iii) option (c), SF-F2 */
 "rebuilt": { "entries":  [ { "path": <entry>, "observers": <n> }, … ],
              "declares": [ { "file": <path>, "rule": <index>, "observers": <n>, "mapped": <n>, "left": <n>, "left_kept": <n> }, … ],
              "hints":    [ { "file": <path>, "directory": <path>, "observers": <n>, "first": <main file> }, … ] }
