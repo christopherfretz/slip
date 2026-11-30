@@ -473,8 +473,8 @@ re-declarations; the fields are WP-192's):
   directive whose nominated name is written through an alias credits its
   reached units, keyed or not, to that alias's chain. Reach credited to an
   alias is credited to **every re-declaration** of it (WB2: a use resolves to
-  one declaration, the latest, and Kiln links none to another; grouped as
-  for WK2 above), so `namespace GL = legacy::in;` written twice gives two
+  one declaration, the one Kiln's lookup chose, and Kiln links none to
+  another; grouped as for WK2 above), so `namespace GL = legacy::in;` written twice gives two
   rows with the same `reached`. This holds for every
   alias U3 decides, also one outside `from` (`namespace GL = legacy::in;`
   at file scope);
@@ -680,7 +680,24 @@ operands differ give two rows, and two with the same set give one. One token
 that is several expressions of one specialisation (a pack expansion) is
 walked once; the rows of its other expressions are `assoc_unknown`. A
 per-specialisation row for which Kiln recorded no set (a named ADL call or
-an operator) is `assoc_unknown`, never a known empty set (N-B2).
+an operator) is `assoc_unknown`, never a known empty set (N-B2). A
+per-specialisation operator row for which the walk has no expression at all
+is `assoc_unknown` too, and never takes Kiln's set in the walk's place
+(WP-192 re-check c, N-c1). Valid code reaches it: an operator in a `decltype`
+of an alias template's specialisation (libstdc++'s
+`std::__optional_eq_t<T, U>`, `decltype(declval<const T&>() ==
+declval<const U&>())`), whose expression `operator_exprs` does not walk; so a
+debug build does not assert there (it asserts only when matched expressions
+all have Known sets different from Kiln's).
+
+No row is written for `operator new`, `operator new[]`, `operator delete` or
+`operator delete[]`, in any form (placement, sized, aligned, a class's own,
+written as a call or chosen by a new- or delete-expression): their lookup is
+never argument-dependent, only the class's scope and then the global scope
+([expr.new], [expr.delete]), and an allocation or deallocation function can be
+declared nowhere else ([basic.stc.dynamic.allocation],
+[basic.stc.dynamic.deallocation]). The test is Kiln's declaration name of the
+callee (WP-192 re-check c, N-c6).
 
 ```
 AdlUsesFact := uses: list<AdlUseEntry>  non-empty; strictly ascending
@@ -813,10 +830,27 @@ unit reached through the alias (or its chain) has no unit key (§2.2; WA3).
 Every re-declaration of an alias is credited with the same reach (§2.2; WB2),
 and is its own row. `context` is the namespace path of the scope declaring
 the alias (through linkage and `export` blocks; empty for the global
-namespace), absent (`0`) at block scope; with `name`, it is the alias's
-identity, by which U3 **must** join the rows of its re-declarations across
-files and observers (an alias's re-declarations may be written in different
-files). A block-scope row is joined with nothing.
+namespace), absent (`0`) at block scope. A namespace alias has **no
+linkage** ([basic.link]), so (`context`, `name`) is **not** its identity
+across translation units: two file-scope `namespace GL = legacy::in;` in
+two `.cpp` files are two aliases. U3 **must** join two kind-24 rows only
+when:
+
+- they are re-declarations of one alias that **one observer sees
+  together** (that observer's rows with the same `context`, `name` and
+  `target`, which it credits with the same reach; they may be in different
+  files, a header's and a main file's); or
+- they are **the same declaration** (the same file and `lo`) reported by
+  different observers.
+
+It **must not** join rows by (`context`, `name`) alone (WP-192 re-check c,
+SF-c1: `a.cpp`'s `GL` reaching a moving `P` and `b.cpp`'s `GL` reaching a
+staying `g` would both read "both", and the stayers' view chosen for
+`a.cpp` names nothing once `P` has moved). A block-scope row joins only
+the same declaration seen by other observers. Whatever view U3 chooses for
+a joined alias **must** be declared before the alias in **every observer
+that reports one of its rows**; where it is not, U3 refuses the alias
+rather than choose (`09` §7 U3).
 
 ```
 AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
@@ -1415,7 +1449,7 @@ The report prints 12 sections in fixed order and headings (`09` §11.1):
 | 6 | `## 6. generated` | `generated` | complete (`fragment`, `requalify`, `opens_root` for `--rebuilt` files) |
 | 7 | `## 7. uncovered` | `uncovered` | complete (per-file intersection across observers, directory byte/range totals, raw-token affected identifiers, unread owned files on disk) |
 | 8 | `## 8. strings, RTTI, symbols` | `strings_rtti_symbols` | complete (`string_literal`, `typeid_name`, `pretty_function`, `symbol_lookup`) |
-| 9 | `## 9. operator bridges` | `operator_bridges` | complete (moving owned enums used with staying dependency operators + suggested `using` bridge) |
+| 9 | `## 9. operator bridges` | `operator_bridges` | complete (moving owned enums used with staying dependency operators + suggested `using` bridge; an operator use with a staying callee whose associated set is unknown, which may hold a moving enum, is listed once per operator and file as `operator, file: set unknown, check by hand` under `unknown: N uses`, JSON `unknown: [{operator, file}]`, never dropped: WP-192 re-check c, SF-c2) |
 | 10 | `## 10. ADL watch list` | `adl_watch_list` | `pending WP-196` |
 | 11 | `## 11. census` | `census` | complete (WP-166 census summary + `m4.s0.fact_bytes` and `m4.s0.directive_table_passes` totals in text and JSON; SF4) |
 | 12 | `## 12. estimate` | `estimate` | complete (per-directory and total movers, stayers, rough `edits_expected` omitting R4 requalifications — N4, expected refusals) |
