@@ -1198,6 +1198,8 @@ fn wp213_parallel_steps_overlaps_transform_with_test() {
         "transform",
         "--step",
         "clang-lint",
+        "--step",
+        "release",
     ]))
     .unwrap();
     let mut out_par = Vec::new();
@@ -1223,6 +1225,8 @@ fn wp213_parallel_steps_overlaps_transform_with_test() {
             "transform: ok (Ts)",
             "==> clang-lint",
             "clang-lint: ok (Ts)",
+            "==> release",
+            "release: ok (Ts)",
             "ci: ok",
         ]
     );
@@ -1342,4 +1346,80 @@ fn wp213_gate_files_unchanged_positive_negative_dirty_and_bad_base() {
     assert!(!ci::is_gate_file(".github_other/ci.yml"));
     assert!(!ci::is_gate_file("xtask/src/ci.rs.bak"));
     assert!(!ci::is_gate_file("docs/ci.md"));
+}
+
+// WP-213: Checked-in Actions workflow (`.github/workflows/ci.yml`, or
+// `xtask/ci/ci.yml` while awaiting coordinator placement under the workflow-scope
+// fallback) and `xtask/ci-shards.toml` satisfy every WP-213 security, SHA-pinning,
+// matrix-coverage, and configuration invariant.
+#[test]
+fn wp213_workflow_yaml_sha_pinning_and_shards_toml_invariants() {
+    let root = xtask::repo_root();
+    let cfg = ShardConfig::load(&root.join(test_runner::SHARDS_CONFIG_FILE))
+        .expect("xtask/ci-shards.toml must parse");
+    assert_eq!(cfg.split_parts("slip_kiln::test::ranges"), 4);
+    assert_eq!(cfg.split_parts("slip_script::test::subject_calls"), 2);
+    assert!(!cfg.durations.is_empty(), "xtask/ci-shards.toml must contain recorded durations");
+
+    let primary = root.join(".github/workflows/ci.yml");
+    let fallback = root.join("xtask/ci/ci.yml");
+    let wf_path = if primary.is_file() {
+        primary
+    } else if fallback.is_file() {
+        fallback
+    } else {
+        panic!("expected workflow at .github/workflows/ci.yml or xtask/ci/ci.yml");
+    };
+    let text = std::fs::read_to_string(&wf_path).unwrap();
+    assert!(!text.contains('\t'), "YAML must not contain tab characters");
+
+    // Every `uses:` action reference must be pinned to a full 40-hex commit SHA
+    // with an inline version comment.
+    let mut uses_count = 0usize;
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if let Some(rest) =
+            trimmed.strip_prefix("uses:").or_else(|| trimmed.strip_prefix("- uses:"))
+        {
+            uses_count += 1;
+            let val = rest.trim();
+            let (action_ref, comment) = val.split_once('#').unwrap_or_else(|| {
+                panic!("line {}: `uses:` missing version comment: {line}", idx + 1)
+            });
+            assert!(!comment.trim().is_empty(), "line {}: empty version comment", idx + 1);
+            let (_, sha) = action_ref
+                .trim()
+                .rsplit_once('@')
+                .unwrap_or_else(|| panic!("line {}: `uses:` missing @<sha>: {line}", idx + 1));
+            assert!(
+                sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                "line {}: action not pinned to 40-hex commit SHA: `{sha}`",
+                idx + 1
+            );
+        }
+    }
+    assert!(uses_count >= 15, "expected pinned actions across all jobs, found {uses_count}");
+
+    // Security & policy invariants.
+    assert!(text.contains("permissions:\n  contents: read\n"), "must be contents: read");
+    assert!(!text.contains("pull_request_target"), "pull_request_target is forbidden");
+    assert!(!text.contains("secrets."), "secrets are forbidden");
+    assert!(!text.contains(": write"), "write permissions are forbidden");
+    assert!(!text.contains("gh pr merge"), "workflow must never merge");
+    assert!(!text.contains("auto-merge"), "workflow must never auto-merge");
+    assert!(text.contains("cancel-in-progress: true"), "concurrency must cancel superseded runs");
+    assert!(text.contains("submodules: recursive"), "checkout must fetch recursive submodules");
+    assert!(text.contains("workflow_dispatch:"), "must allow manual dispatch");
+    assert!(text.contains("SLIP_CI_JOBS:"), "must set SLIP_CI_JOBS");
+    assert!(text.contains("RUST_TEST_THREADS:"), "must set RUST_TEST_THREADS");
+    assert!(text.contains("SLIP_TEST_RSS_CAP_KB:"), "must set SLIP_TEST_RSS_CAP_KB");
+    assert!(text.contains("unset MAKEFLAGS"), "must leave MAKEFLAGS unset on hosted runners");
+    assert!(
+        text.contains("needs: [quick, test, kiln, transform, clang-lint, release]"),
+        "gate job must require every upstream gate job"
+    );
+    assert!(
+        text.contains("if: always()"),
+        "gate job must evaluate even on upstream failure/cancel"
+    );
 }

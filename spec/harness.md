@@ -43,7 +43,9 @@ tests are specified in `spec/pitfalls.md` §1.
 ## 2. The gate
 
 ```
-cargo xtask ci [--quick] [--step <name>]… [--keep-going]
+cargo xtask ci [--quick] [--step <name>]… [--keep-going] [--shard <i>/<n>]
+        [--record-durations <file>] [--parallel-steps]
+        [--gate-files-unchanged <base>]
 ```
 
 Steps, in order. A failing step stops the gate unless `--keep-going`.
@@ -114,6 +116,25 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   are killed and reaped, all held jobserver tokens are returned, and active
   scratch directories are removed; stale `xtask-ci-out-<dead pid>-*`
   directories are swept at step start.
+- `--shard <i>/<n>` (1-based, `1 <= i <= n`) partitions the `test` and `kiln`
+  steps across `n` deterministic shards using `xtask/ci-shards.toml`
+  (`[durations]` for greedy longest-first balance, round-robin when empty;
+  `[splits]` for `--list` + `--exact` test-name partitioning with an exact
+  disjoint-union self-check). `--shard 1/1` preserves unsharded behavior and
+  order; doc tests (and `kiln` clippy) run on shard 1 only; a shard receiving
+  0 binaries says so and passes; the step header names the shard.
+- `--record-durations <file>` writes measured unsplit per-binary durations to
+  `<file>` (preserving `[splits]` and existing unmeasured durations); combining
+  it with `--shard <i>/<n>` for `n > 1` is a usage error.
+- `--parallel-steps` (off by default) overlaps `[transform, clang-lint]`
+  concurrently with `[test, kiln]` after `lint`, `fmt`, `clippy` and before
+  `release`, sharing the jobserver while keeping `transform` and `clang-lint`
+  sequential relative to each other.
+- `--gate-files-unchanged <base>` (standalone; cannot combine with other flags)
+  exits 0 only when `.github/`, `xtask/ci-shards.toml`, `xtask/src/ci.rs`, and
+  `xtask/src/test_runner.rs` have no committed, renamed, dirty, or untracked
+  differences relative to `<base>`, else exits 1 listing each changed path
+  (`docs/ci.md`).
 The gate's exit status is 0 only if every step that ran passed, else
 1; the last line is `ci: ok` or `ci: FAILED (<steps>)`, the failed steps
 joined by `, ` in gate order.

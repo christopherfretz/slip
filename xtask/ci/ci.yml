@@ -1,0 +1,317 @@
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "wp/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  SLIP_CI_JOBS: "4"
+  RUST_TEST_THREADS: "1"
+  SLIP_TEST_RSS_CAP_KB: "4194304"
+
+jobs:
+  quick:
+    name: quick
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: quick-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Run lint, fmt, clippy
+        run: |
+          unset MAKEFLAGS
+          cargo xtask ci --step lint --step fmt --step clippy
+
+  test:
+    name: test (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - name: Checkout (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Install clang-19 from apt.llvm.org
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          codename="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19
+          clang++-19 --version
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: ${{ matrix.shard == 1 }}
+      - name: Run test shard ${{ matrix.shard }}/3
+        run: |
+          unset MAKEFLAGS
+          cargo xtask ci --step test --shard ${{ matrix.shard }}/3
+
+  kiln:
+    name: kiln (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Install clang-19 from apt.llvm.org
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          codename="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19
+          clang++-19 --version
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: kiln-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          save-if: ${{ matrix.shard == 1 }}
+      - name: Run kiln shard ${{ matrix.shard }}/4
+        run: |
+          unset MAKEFLAGS
+          cargo xtask ci --step kiln --shard ${{ matrix.shard }}/4
+
+  transform:
+    name: transform
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Install clang-19 from apt.llvm.org
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          codename="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19
+          clang++-19 --version
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: transform-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Run transform
+        run: |
+          unset MAKEFLAGS
+          cargo xtask ci --step transform
+
+  clang-lint:
+    name: clang-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Install clang-19 from apt.llvm.org
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends curl gnupg lsb-release ca-certificates
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          codename="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-19 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-19.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-19
+          clang++-19 --version
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: clang-lint-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Run clang-lint
+        run: |
+          unset MAKEFLAGS
+          cargo xtask ci --step clang-lint
+
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout (recursive submodules over HTTPS)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Read toolchain and Kiln revision
+        id: meta
+        run: |
+          channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          if [ -z "$channel" ]; then
+            echo "failed to parse channel from rust-toolchain.toml" >&2
+            exit 1
+          fi
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          echo "kiln_rev=$(git -C kiln rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master (2026-11-15)
+        with:
+          toolchain: ${{ steps.meta.outputs.channel }}
+          components: rustfmt, clippy
+      - name: Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-${{ steps.meta.outputs.kiln_rev }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      - name: Run release check
+        run: |
+          unset MAKEFLAGS
+          cargo xtask ci --step release
+
+  gate:
+    name: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [quick, test, kiln, transform, clang-lint, release]
+    if: always()
+    steps:
+      - name: Verify all gate jobs succeeded
+        env:
+          QUICK: ${{ needs.quick.result }}
+          TEST: ${{ needs.test.result }}
+          KILN: ${{ needs.kiln.result }}
+          TRANSFORM: ${{ needs.transform.result }}
+          CLANG_LINT: ${{ needs.clang-lint.result }}
+          RELEASE: ${{ needs.release.result }}
+        run: |
+          echo "quick=$QUICK test=$TEST kiln=$KILN transform=$TRANSFORM clang-lint=$CLANG_LINT release=$RELEASE"
+          for pair in \
+            "quick:$QUICK" \
+            "test:$TEST" \
+            "kiln:$KILN" \
+            "transform:$TRANSFORM" \
+            "clang-lint:$CLANG_LINT" \
+            "release:$RELEASE"
+          do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [ "$res" != "success" ]; then
+              echo "gate FAILED: job '$name' ended with '$res'" >&2
+              exit 1
+            fi
+          done
+          echo "gate: ok"
