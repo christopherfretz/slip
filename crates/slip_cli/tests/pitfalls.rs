@@ -899,12 +899,13 @@ fn slip(dir: &Path, args: &[&str]) -> Result<Out, String> {
 #[derive(Debug)]
 struct Env {
     cc: Option<PathBuf>,
-    require_all: bool,
+    /// The variable that makes a missing compiler an `ERROR`, if set.
+    required: Option<&'static str>,
 }
 
 impl Env {
     fn from_process() -> Env {
-        Env { cc: compiler(), require_all: common::tools::required().is_some() }
+        Env { cc: compiler(), required: common::tools::required() }
     }
 }
 
@@ -956,8 +957,8 @@ fn compile_file(
     tmp: &Path,
 ) -> Result<Option<(bool, String)>, String> {
     let Some(cc) = &env.cc else {
-        if env.require_all {
-            return Err("tier T2 was skipped: no clang++ (SLIP_REQUIRE_ALL=1)".to_owned());
+        if let Some(var) = env.required {
+            return Err(format!("tier T2 was skipped: no clang++ ({var}=1)"));
         }
         return Ok(None);
     };
@@ -1633,7 +1634,7 @@ fn bad_tree_that_verifies_fails_even_with_xfail() {
             ("expect.txt", "good: verified\nbad: mismatch\nxfail bad: hidden\n"),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, required: None };
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(o, [("good", Outcome::Pass), ("bad", Outcome::Fail)], "{r:#?}");
@@ -1677,7 +1678,7 @@ fn outcomes_end_to_end_and_pre_2() {
             ),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, required: None };
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: BTreeMap<&str, Outcome> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     let want = BTreeMap::from([
@@ -1692,7 +1693,7 @@ fn outcomes_end_to_end_and_pre_2() {
     assert_eq!(o, want, "{r:#?}");
     assert!(r.iter().all(|r| r.t2_skipped));
     // Under SLIP_REQUIRE_ALL=1 a missing compiler is an ERROR.
-    let strict = Env { cc: None, require_all: true };
+    let strict = Env { cc: None, required: Some(common::tools::REQUIRE_ALL) };
     let r = run_row(&dir, &root.join("work-strict"), &strict, Places::Mandatory);
     assert!(r.iter().all(|r| r.outcome == Outcome::Error), "{r:#?}");
     let _ = std::fs::remove_dir_all(&root);
@@ -1718,7 +1719,7 @@ fn compiler_disagreement_is_an_error() {
             ("expect.txt", "good: verified\nbad: not_parsed\n"),
         ],
     );
-    let env = Env { cc: Some(cc), require_all: false };
+    let env = Env { cc: Some(cc), required: None };
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(o, [("good", Outcome::Pass), ("bad", Outcome::Error)], "{r:#?}");
@@ -1862,7 +1863,7 @@ fn created_line_unresolved_in_a_bad_tree_is_left_out() {
             ),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, required: None };
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -1895,7 +1896,7 @@ fn dep_changed() {
             ("expect.txt", "good: verified\nbad: mismatch\nbad-2: mismatch\n"),
         ],
     );
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, required: None };
     let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -2039,7 +2040,7 @@ fn malformed_layout() {
             "a bad tree that verifies",
         ),
     ];
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, required: None };
     for (name, files, msg) in layouts {
         let dir = write_row(&root, name, files);
         let r = run_row(&dir, &root.join("work"), &env, Places::Mandatory);
@@ -2088,7 +2089,7 @@ fn xfail_covers_a_declare_refusal_only_when_it_quotes_it() {
 
     let root = work_dir("refusal");
     let m = "int f() { return 1; }\n";
-    let env = Env { cc: None, require_all: false };
+    let env = Env { cc: None, required: None };
     for (name, reason, want) in [
         ("z01-quoted", "WP-111: `frobnicate`", Outcome::Xfail),
         ("z02-unrelated", "WP-111: something else", Outcome::Error),
@@ -2151,7 +2152,7 @@ fn wp167_compile_isolates_tmp_and_disables_crash_diagnostics() {
          : > \"$TMPDIR/main-abcdef.cpp\"\n\
          exit 0\n",
     );
-    let env = Env { cc: Some(fake_cc), require_all: false };
+    let env = Env { cc: Some(fake_cc), required: None };
     let res = compile(&env, &tree, "c++20", &tmp).unwrap();
     assert_eq!(res, Some((true, String::new())));
     assert!(tmp.join("main-abcdef.cpp").is_file(), "marker was not written into isolated TMPDIR");
@@ -2194,7 +2195,7 @@ fn wp171_compiler_crash_fails_the_run() {
 
     // Control: clean exit 1 without crash text agrees with `not_parsed`.
     let clean_reject = make_cc("cc-reject", "echo 'main.cpp:1:20: error: expected ;' >&2; exit 1");
-    let env = Env { cc: Some(clean_reject), require_all: false };
+    let env = Env { cc: Some(clean_reject), required: None };
     let r = run_row(&dir, &root.join("work-reject"), &env, Places::Mandatory);
     let o: Vec<(&str, Outcome)> = r.iter().map(|r| (r.tree.as_str(), r.outcome)).collect();
     assert_eq!(
@@ -2222,7 +2223,7 @@ fn wp171_compiler_crash_fails_the_run() {
         ("sigsegv", "kill -SEGV $$", "killed by signal"),
     ] {
         let cc = make_cc(&format!("cc-{tag}"), body);
-        let env = Env { cc: Some(cc), require_all: false };
+        let env = Env { cc: Some(cc), required: None };
         let direct_err =
             compile(&env, &dir.join("bad"), "c++20", &root.join(format!("compile-tmp-{tag}")))
                 .unwrap_err();
