@@ -139,6 +139,7 @@ fn section_45_is_critical_for_an_older_reader() {
     assert_eq!(err.what, "unknown critical section");
 }
 
+#[allow(clippy::too_many_lines, reason = "checks every section 45 invariant in binary and JSON")]
 #[test]
 fn section_45_invariants() {
     let check = |s: &Shard, path: &str, what: &str| {
@@ -172,7 +173,11 @@ fn section_45_invariants() {
         );
     }
     // Empty list.
-    check(&verify_shard(Some(Vec::new())), "sections.cmdline_skipped", "a cmdline_skipped section is empty");
+    check(
+        &verify_shard(Some(Vec::new())),
+        "sections.cmdline_skipped",
+        "a cmdline_skipped section is empty",
+    );
     wire(&[], "a cmdline_skipped section is empty");
 
     // Unsorted / duplicate entries.
@@ -214,7 +219,8 @@ fn section_45_invariants() {
     wire(&e, "macros is empty");
 
     // Empty macro name.
-    let e = vec![CmdlineSkipped { macros: vec![String::new(), "X".to_owned()], ..sample()[0].clone() }];
+    let e =
+        vec![CmdlineSkipped { macros: vec![String::new(), "X".to_owned()], ..sample()[0].clone() }];
     check(
         &verify_shard(Some(e.clone())),
         "sections.cmdline_skipped[0].macros[0]",

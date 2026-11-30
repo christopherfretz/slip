@@ -2826,6 +2826,7 @@ fn wp144_declare_existing_threaded_into_post_mapped() {
 // `slip verify` with `-D` and `-U` hiding read-only skipped groups across 4 TUs
 // (shared and distinct sites), verifying exact summed counter, per-site notes,
 // JSON + text identity across worker counts, and absence when none occurs.
+#[allow(clippy::too_many_lines, reason = "4-TU -j1 vs -j4 determinism probe")]
 #[test]
 fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
     let f = Fixture::new("wp180-iii-j1-j4");
@@ -2879,16 +2880,7 @@ fn wp180_limit_iii_verify_j1_vs_j4_determinism_and_absence() {
 
     let run_j = |jobs: &str, rep_name: &str, round: &str| {
         let mut args = img.clone();
-        args.extend([
-            "--declared",
-            "d.decl",
-            "-j",
-            jobs,
-            "--round",
-            round,
-            "--report",
-            rep_name,
-        ]);
+        args.extend(["--declared", "d.decl", "-j", jobs, "--round", round, "--report", rep_name]);
         let mut cmd = vec!["verify", "--plan", &plan, "--store", "store"];
         cmd.extend(args);
         let out = f.slip(&cmd);

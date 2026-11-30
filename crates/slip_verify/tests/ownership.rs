@@ -383,6 +383,7 @@ fn s9_6_ownership_counters_in_json() {
 // deterministically across observers regardless of arrival order, exposes
 // `verify.ownership.cmdline_skipped_groups` and per-site notes in JSON and
 // text, and NEVER refuses the run.
+#[allow(clippy::too_many_lines, reason = "tests forward/reverse fold, JSON, text, and counters")]
 #[test]
 fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
     use slip_model::ownership::CmdlineSkipped;
@@ -418,18 +419,21 @@ fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
 
     let build = |reverse: bool| {
         let mut r = run.report();
-        if !reverse {
-            r.set_ownership_counters([("verify.ownership.peak.meta_bytes", 64)]);
-            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
-            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+        if reverse {
             r.add_at(2, &s2.observer, b"/src/u2.cpp", Some(&s2), common::MAP_OK);
+            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+            r.set_ownership_counters([("verify.ownership.peak.meta_bytes", 64)]);
         } else {
-            r.add_at(2, &s2.observer, b"/src/u2.cpp", Some(&s2), common::MAP_OK);
-            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
-            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
             r.set_ownership_counters([("verify.ownership.peak.meta_bytes", 64)]);
+            r.add_at(0, &s0.observer, b"/src/u0.cpp", Some(&s0), common::MAP_OK);
+            r.add_at(1, &s1.observer, b"/src/u1.cpp", Some(&s1), common::MAP_OK);
+            r.add_at(2, &s2.observer, b"/src/u2.cpp", Some(&s2), common::MAP_OK);
         }
-        r.set_ownership(OwnershipFoldResult { folded_observers: 3, ..OwnershipFoldResult::default() });
+        r.set_ownership(OwnershipFoldResult {
+            folded_observers: 3,
+            ..OwnershipFoldResult::default()
+        });
         r
     };
 
@@ -449,7 +453,10 @@ fn wp180_limit_iii_cmdline_skipped_folds_deterministically_without_refusal() {
     assert_eq!((sites[0].line, sites[0].column), (1, 1));
     assert_eq!(sites[0].macros, vec!["DEP_A", "DEP_B"]);
     assert_eq!((sites[0].groups, sites[0].observers), (3, 2));
-    assert_eq!((sites[0].first_position, sites[0].first.as_slice()), (0, b"/src/u0.cpp".as_slice()));
+    assert_eq!(
+        (sites[0].first_position, sites[0].first.as_slice()),
+        (0, b"/src/u0.cpp".as_slice())
+    );
     assert_eq!(sites[1].file, b"/src/dep/other.h");
     assert_eq!(sites[1].macros, vec!["DEP_Z"]);
     assert_eq!((sites[1].groups, sites[1].observers), (1, 1));

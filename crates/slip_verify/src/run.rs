@@ -2251,7 +2251,9 @@ impl Report {
                         ("column", uv(*col)),
                         (
                             "macros",
-                            Value::Array(site.macros.iter().map(|m| Value::Str(m.clone())).collect()),
+                            Value::Array(
+                                site.macros.iter().map(|m| Value::Str(m.clone())).collect(),
+                            ),
                         ),
                         ("groups", uv(site.groups)),
                         ("observers", uv(site.observers)),
@@ -2739,11 +2741,8 @@ impl Report {
             self.cmdline_skipped.len(),
         );
         for ((file, line, col), site) in self.cmdline_skipped.iter().take(TEXT_MAX) {
-            let at = if *line == 0 {
-                path(file)
-            } else {
-                format!("{}:{}:{}", path(file), line, col)
-            };
+            let at =
+                if *line == 0 { path(file) } else { format!("{}:{}:{}", path(file), line, col) };
             let macros: Vec<String> = site.macros.iter().map(|m| text(m)).collect();
             let _ = writeln!(
                 out,

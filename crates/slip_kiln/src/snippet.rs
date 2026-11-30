@@ -1491,9 +1491,7 @@ fn extract_inclusions(
     main_file: FileId,
 ) -> Result<crate::inclusions::Inclusions, String> {
     match record {
-        Some(r) => {
-            Ok(crate::inclusions::Inclusions::from_record(r, sm, interner, Some(main_file)))
-        }
+        Some(r) => Ok(crate::inclusions::Inclusions::from_record(r, sm, interner, Some(main_file))),
         None => Err("the preprocessor recorded no preprocessing record".to_owned()),
     }
 }

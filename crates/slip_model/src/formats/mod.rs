@@ -35,6 +35,7 @@ use crate::wire::{Decoder, Encoder, Error, ErrorKind};
 use crate::{Digest, Observer, Phase, Plan, RunRecord, Shard};
 
 mod agreement;
+mod cmdline_skipped;
 mod common;
 mod declared;
 mod digests;
@@ -48,7 +49,6 @@ mod negatives;
 mod overlay;
 mod owned_lists;
 mod ownership;
-mod cmdline_skipped;
 mod ownership_pending;
 mod plan;
 mod rebuilt_use;

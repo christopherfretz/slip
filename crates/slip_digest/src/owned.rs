@@ -315,6 +315,10 @@ enum SiteChain {
     Clear(SetId),
 }
 
+/// Read-only skipped conditional groups hidden by a command-line `-D` or `-U`,
+/// keyed by `(subject_path, line, column)` to `(occurrence_count, macro_names)`.
+type CmdlineSkippedMap = BTreeMap<(Vec<u8>, u64, u64), (u64, BTreeSet<String>)>;
+
 /// The walk's ownership state: entities by ownership, and the keys of
 /// namespaces seen from a member of the other ownership (rule 2).
 #[derive(Default)]
@@ -344,7 +348,7 @@ pub(crate) struct OwnedState {
     /// whose condition (or an earlier branch) read a command-line `-D`
     /// definition or `-U` undefine, and which were not already refused by
     /// rule (2). Keyed by `(subject_path, line, column)` -> `(count, macros)`.
-    cmdline_skipped_groups: BTreeMap<(Vec<u8>, u64, u64), (u64, BTreeSet<String>)>,
+    cmdline_skipped_groups: CmdlineSkippedMap,
     /// The sets of `rebuilt` entries of the chains (WP-118).
     pub(crate) sets: Sets,
     /// The read-only files that cut a chain (WP-118 R1.3 rule 3): the
@@ -1357,7 +1361,7 @@ impl Walk<'_> {
                         break;
                     }
                 } else if track_cmdline {
-                    self.maybe_record_cmdline_skipped(&walk, inc, cond.cond, cond.hash);
+                    self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
                 }
             }
         }
@@ -1397,7 +1401,7 @@ impl Walk<'_> {
                             break 'rows;
                         }
                     } else if track_cmdline {
-                        self.maybe_record_cmdline_skipped(&walk, inc, cond.cond, cond.hash);
+                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, cond.cond, cond.hash);
                     }
                 }
             }
@@ -1424,7 +1428,7 @@ impl Walk<'_> {
                             break;
                         }
                     } else if track_cmdline {
-                        self.maybe_record_cmdline_skipped(&walk, inc, ic.cond, ic.hash);
+                        self.maybe_record_cmdline_skipped(walk.as_ref(), inc, ic.cond, ic.hash);
                     }
                 }
             }
@@ -1440,12 +1444,12 @@ impl Walk<'_> {
     /// (`spec/verify.md` §2.1 limit (iii); WP-180 limit (iii)).
     fn maybe_record_cmdline_skipped(
         &mut self,
-        walk: &Option<crate::macro_walk::WalkResult>,
+        walk: Option<&crate::macro_walk::WalkResult>,
         inc: &slip_kiln::inclusions::Inclusions,
         cond: u32,
         hash: Loc,
     ) {
-        let Some(res) = walk.as_ref() else { return };
+        let Some(res) = walk else { return };
         let bits = res.bits.get(cond as usize).copied().unwrap_or(0);
         if bits & crate::macro_walk::CMDLINE == 0 {
             return;

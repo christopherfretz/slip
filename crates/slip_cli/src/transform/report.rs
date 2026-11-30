@@ -163,8 +163,7 @@ pub fn not_permitted_causes(
             }
         }
         State::VerifiedWithResidue => {
-            let residue =
-                result.residue.iter().filter(|r| r.category != Category::Mention).count();
+            let residue = result.residue.iter().filter(|r| r.category != Category::Mention).count();
             if residue > 0 && !allow.residue {
                 causes.push(format!("residue {residue}"));
             }

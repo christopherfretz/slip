@@ -347,7 +347,10 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
-        (CMDLINE_SKIPPED, section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x))),
+        (
+            CMDLINE_SKIPPED,
+            section(s.cmdline_skipped.as_ref(), |e, x| cmdline_skipped::encode(e, x)),
+        ),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {

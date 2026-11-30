@@ -401,9 +401,7 @@ pub(crate) fn main(
             let _ = writeln!(
                 err,
                 "{}",
-                super::report::not_permitted_message(
-                    result_id, state, asked, &result, None, allow,
-                )
+                super::report::not_permitted_message(result_id, state, asked, &result, None, allow,)
             );
             Ok(status::FINDINGS)
         }

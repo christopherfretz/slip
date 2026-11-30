@@ -3121,6 +3121,7 @@ int u() { return acme::g() + acme::sub::h() + modern::z() + acme::sub::y() + acm
 /// and `map.owned.incomplete=1`, and `slip declare` fails closed (exit 3)
 /// naming that real cause and writing nothing. Control without the owned
 /// `#define` succeeds (exit 0).
+#[allow(clippy::too_many_lines, reason = "end-to-end M2 real pending cause + clean control")]
 #[test]
 fn wp180_sf_e3_m2_real_pending_cause_through_declare() {
     let fx = Fixture::new("wp180_sf_e3_m2");
@@ -3139,7 +3140,15 @@ fn wp180_sf_e3_m2_real_pending_cause_through_declare() {
     let text = fx.write("decl.txt", "relocate legacy => :: acme\nenumerate\n");
     let store = fx.path("store");
     let parsed = fx.slip(&[
-        "parse", "--db", s(&db), "--store", s(&store), "--owned", s(&src), "--readonly", s(&dep),
+        "parse",
+        "--db",
+        s(&db),
+        "--store",
+        s(&store),
+        "--owned",
+        s(&src),
+        "--readonly",
+        s(&dep),
     ]);
     assert_code(&parsed, 0, "parse");
     let plan_id = parse_hex_line(&parsed.stdout, "plan ");
@@ -3191,7 +3200,15 @@ fn wp180_sf_e3_m2_real_pending_cause_through_declare() {
     fx.write("src/a.cpp", "#include \"dep/dep.h\"\nnamespace legacy { int g() { return 2; } }\n");
     let store2 = fx.path("store2");
     let parsed = fx.slip(&[
-        "parse", "--db", s(&db), "--store", s(&store2), "--owned", s(&src), "--readonly", s(&dep),
+        "parse",
+        "--db",
+        s(&db),
+        "--store",
+        s(&store2),
+        "--owned",
+        s(&src),
+        "--readonly",
+        s(&dep),
     ]);
     assert_code(&parsed, 0, "parse control");
     let plan_id = parse_hex_line(&parsed.stdout, "plan ");

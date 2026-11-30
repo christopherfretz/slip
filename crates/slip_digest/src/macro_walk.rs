@@ -99,6 +99,10 @@ enum Frame {
 }
 
 /// The state of a name saved by `push_macro`.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent per-name preprocessor flags saved on push_macro"
+)]
 #[derive(Clone, Copy)]
 struct Saved {
     nonro: bool,
@@ -125,6 +129,7 @@ struct Name {
 
 /// Runs the walk; the answer for skipped conditional `c` is
 /// `result.bits[c]` ([`EVALUATED`], [`HIT`], [`HIT_EXEMPT`], [`CMDLINE`]).
+#[allow(clippy::too_many_lines, reason = "single-pass preprocessor event dispatch")]
 pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
     let mut bits: Vec<u8> = vec![0; stream.conds as usize];
     let mut cmdline_macros: HashMap<u32, Vec<u32>> = HashMap::new();

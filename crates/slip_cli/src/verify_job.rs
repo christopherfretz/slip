@@ -1173,10 +1173,8 @@ fn pending_section(p: &slip_digest::OwnershipPending) -> slip_model::ownership::
 fn cmdline_skipped_section(
     groups: &[slip_digest::CmdlineSkippedGroup],
 ) -> Option<Vec<slip_model::ownership::CmdlineSkipped>> {
-    let mut by_site: BTreeMap<
-        (Vec<u8>, u64, u64),
-        (u64, std::collections::BTreeSet<String>),
-    > = BTreeMap::new();
+    type SiteMap = BTreeMap<(Vec<u8>, u64, u64), (u64, std::collections::BTreeSet<String>)>;
+    let mut by_site: SiteMap = BTreeMap::new();
     for g in groups {
         if g.count == 0 {
             continue;

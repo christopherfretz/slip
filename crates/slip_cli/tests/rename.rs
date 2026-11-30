@@ -2227,14 +2227,16 @@ fn wp180_sf_e3_and_ne2_rename_witness_pending_names_cause() {
     assert!(tally_pos < state_pos, "tally must precede state:\n{}", out.stdout);
     // Detail line after state names the cause and opener location.
     assert!(
-        out.stdout.contains("ownership pending unsupported ownership/skipped-group-reads-owned-macro at ")
-            && out.stdout.contains("dep/dep.h:1:1"),
+        out.stdout.contains(
+            "ownership pending unsupported ownership/skipped-group-reads-owned-macro at "
+        ) && out.stdout.contains("dep/dep.h:1:1"),
         "{}",
         out.stdout
     );
     // N-E2 stderr refusal names `ownership pending 1`.
     assert!(
-        out.stderr.contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
+        out.stderr
+            .contains("its state `not_verified` (ownership pending 1) does not permit `--write`"),
         "{}",
         out.stderr
     );
@@ -2262,11 +2264,7 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     let t = wp180_rename_f_tree("wp180-wa-e1-cmdline", "-DDEP_NO_F=1", false);
     let plan = t.plan("store");
     let rep = t.path("report.json");
-    let out = rename(
-        &t,
-        &plan,
-        &["--readonly", "src/dep", "--report", rep.to_str().unwrap()],
-    );
+    let out = rename(&t, &plan, &["--readonly", "src/dep", "--report", rep.to_str().unwrap()]);
     assert_eq!(out.code(), Some(0), "{out:?}");
     assert_eq!(last_state(&out), Some("verified"), "{out:?}");
     assert!(!out.stdout.contains("ownership pending"), "{out:?}");
@@ -2306,11 +2304,7 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
     c.db(&["src/a.cpp", "src/b.cpp"]);
     let cplan = c.plan("store");
     let crep = c.path("report.json");
-    let cout = rename(
-        &c,
-        &cplan,
-        &["--readonly", "src/dep", "--report", crep.to_str().unwrap()],
-    );
+    let cout = rename(&c, &cplan, &["--readonly", "src/dep", "--report", crep.to_str().unwrap()]);
     assert_eq!(cout.code(), Some(0), "{cout:?}");
     assert_eq!(last_state(&cout), Some("verified"), "{cout:?}");
     assert!(!cout.stdout.contains("cmdline"), "{}", cout.stdout);
@@ -2327,15 +2321,29 @@ fn wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes() {
 
 /// WP-180 re-check e N-E2: stderr refusal names its concrete cause across
 /// non-permitted states (`residue`, `partial selection`, and `not_verified`
-/// mismatch/not_parsed) for both `slip rename --write` and `slip apply --write`.
+/// `mismatch`/`not_parsed`/`stale`) for both `slip rename --write` and
+/// `slip apply --write`.
+#[allow(clippy::too_many_lines, reason = "checks 4 N-E2 refusal cause paths end to end")]
 #[test]
 fn wp180_ne2_refusal_names_cause_across_paths() {
     // 1. Residue (`verified_with_residue` without `--allow-residue`).
-    let t = dependent_tree("ne2-residue");
-    let plan = t.plan("store");
-    let out = t.slip(&[
-        "rename", "--plan", &plan, "--from", "m::h", "--to", "k", "--owned", "src", "--store",
-        "store", "--dependent", "offer", "--write",
+    let dep_tree = dependent_tree("ne2-residue");
+    let dep_plan = dep_tree.plan("store");
+    let out = dep_tree.slip(&[
+        "rename",
+        "--plan",
+        &dep_plan,
+        "--from",
+        "m::h",
+        "--to",
+        "k",
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--dependent",
+        "offer",
+        "--write",
     ]);
     assert_eq!(out.code(), Some(1), "{out:?}");
     assert!(
@@ -2345,15 +2353,17 @@ fn wp180_ne2_refusal_names_cause_across_paths() {
         out.stderr
     );
     // Dependent-leave produces `not_verified` with `not_parsed 1`.
-    let out_leave = rename_dependent(&t, &["--write"]);
+    let out_leave = rename_dependent(&dep_tree, &["--write"]);
     assert_eq!(out_leave.code(), Some(1), "{out_leave:?}");
     assert!(
-        out_leave.stderr.contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
+        out_leave
+            .stderr
+            .contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
         "{}",
         out_leave.stderr
     );
     let rid = out_leave.id("result");
-    let app = t.slip(&["apply", "--result", &rid, "--write", "--store", "store"]);
+    let app = dep_tree.slip(&["apply", "--result", &rid, "--write", "--store", "store"]);
     assert_eq!(app.code(), Some(1), "{app:?}");
     assert!(
         app.stderr.contains("its state `not_verified` (not_parsed 1) does not permit `--write`"),
@@ -2364,69 +2374,72 @@ fn wp180_ne2_refusal_names_cause_across_paths() {
     // 2. Partial selection (`--only a.cpp` leaves `b.cpp` as `not_compiled` residue too):
     // without `--allow-residue` names both `residue 1, partial selection`; with
     // `--allow-residue` names `partial selection` alone.
-    let p = Tree::three_files("ne2-partial");
-    let pplan = p.plan("store");
-    let pout = rename(&p, &pplan, &["--only", "a.cpp", "--write"]);
-    assert_eq!(pout.code(), Some(1), "{pout:?}");
+    let partial_tree = Tree::three_files("ne2-partial");
+    let partial_plan = partial_tree.plan("store");
+    let partial_out = rename(&partial_tree, &partial_plan, &["--only", "a.cpp", "--write"]);
+    assert_eq!(partial_out.code(), Some(1), "{partial_out:?}");
     assert!(
-        pout.stderr.contains(
+        partial_out.stderr.contains(
             "its state `verified_with_residue` (residue 1, partial selection) does not permit `--write`"
         ),
         "{}",
-        pout.stderr
+        partial_out.stderr
     );
-    let prid = pout.id("result");
-    let papp = p.slip(&[
+    let partial_rid = partial_out.id("result");
+    let partial_app = partial_tree.slip(&[
         "apply",
         "--result",
-        &prid,
+        &partial_rid,
         "--write",
         "--allow-residue",
         "--store",
         "store",
     ]);
-    assert_eq!(papp.code(), Some(1), "{papp:?}");
+    assert_eq!(partial_app.code(), Some(1), "{partial_app:?}");
     assert!(
-        papp.stderr.contains(
+        partial_app.stderr.contains(
             "its state `verified_with_residue` (partial selection) does not permit `--write`"
         ),
         "{}",
-        papp.stderr
+        partial_app.stderr
     );
 
     // 3. `refused` (`edit set refused` — read-only code calls owned `f` without `-DDEP_NO_F`).
-    let m = wp180_rename_f_tree("ne2-refused", "", false);
-    let mplan = m.plan("store");
-    let mout = rename(&m, &mplan, &["--readonly", "src/dep", "--write"]);
-    assert_eq!(mout.code(), Some(1), "{mout:?}");
+    let refused_tree = wp180_rename_f_tree("ne2-refused", "", false);
+    let refused_plan = refused_tree.plan("store");
+    let refused_out = rename(&refused_tree, &refused_plan, &["--readonly", "src/dep", "--write"]);
+    assert_eq!(refused_out.code(), Some(1), "{refused_out:?}");
     assert!(
-        mout.stderr.contains("its state `refused` (edit set refused) does not permit `--write`"),
+        refused_out
+            .stderr
+            .contains("its state `refused` (edit set refused) does not permit `--write`"),
         "{}",
-        mout.stderr
+        refused_out.stderr
     );
 
     // 4. `not_verified` from `stale 1` (checked edit set drops a.cpp's edits so a.cpp stays stale).
-    let s = Tree::three_files("ne2-stale");
-    let splan = s.plan("store");
-    let sren = rename(&s, &splan, &[]);
-    let mut set = edit_set(&s, "store", &sren.id("edits"));
-    let a = file_of(&set, &s, "src/a.cpp");
-    set.edits.retain(|e| e.file != a);
-    set.files.remove(a as usize);
+    let stale_tree = Tree::three_files("ne2-stale");
+    let stale_plan = stale_tree.plan("store");
+    let stale_ren = rename(&stale_tree, &stale_plan, &[]);
+    let mut set = edit_set(&stale_tree, "store", &stale_ren.id("edits"));
+    let file_a = file_of(&set, &stale_tree, "src/a.cpp");
+    set.edits.retain(|e| e.file != file_a);
+    set.files.remove(file_a as usize);
     for e in &mut set.edits {
-        if e.file > a {
+        if e.file > file_a {
             e.file -= 1;
         }
     }
-    let chk = check_with(&s, &splan, &set, "stale.edts");
-    let srid = chk.id("result");
-    let sapp = s.slip(&["apply", "--result", &srid, "--write", "--store", "store"]);
-    assert_eq!(sapp.code(), Some(1), "{sapp:?}");
+    let chk = check_with(&stale_tree, &stale_plan, &set, "stale.edts");
+    let stale_rid = chk.id("result");
+    let stale_app =
+        stale_tree.slip(&["apply", "--result", &stale_rid, "--write", "--store", "store"]);
+    assert_eq!(stale_app.code(), Some(1), "{stale_app:?}");
     assert!(
-        sapp.stderr.contains("its state `not_verified` (")
-            && sapp.stderr.contains("stale 1")
-            && sapp.stderr.contains("does not permit `--write`"),
+        stale_app.stderr.contains("its state `not_verified` (")
+            && stale_app.stderr.contains("stale 1")
+            && stale_app.stderr.contains("does not permit `--write`"),
         "{}",
-        sapp.stderr
+        stale_app.stderr
     );
 }

@@ -2252,8 +2252,7 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
                      namespace cfgns { int z(); }\n";
     const DEP: &str =
         "#define DEP_WANTS_Y 1\n#include \"../own/x.h\"\nnamespace depns { void other(int); }\n";
-    const U2: &str =
-        "#include \"own/x.h\"\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
+    const U2: &str = "#include \"own/x.h\"\n#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
     const TAINTED: &str = "unsupported ownership/skipped-group-in-tainted-file";
 
     for obs in [U0_U2, U2_U0] {
@@ -2293,6 +2292,10 @@ fn wp180_sf_e2_tainted_skipped_group_dropped_and_carried() {
 /// owned control (refused), mixed `-D` + owned `#define` (refused AND counted),
 /// multi-TU aggregation & order-independence, and absence when no cmdline
 /// read-only skipped group occurs.
+#[allow(
+    clippy::too_many_lines,
+    reason = "multi-case x1c_D, -U, -include, mixed, multi-TU, and clean control"
+)]
 #[test]
 fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
     const BARE: &str = "#include \"dep/dep.h\"\nint user2() { depns::other(1); return 2; }\n";
@@ -2313,13 +2316,13 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
             } else {
                 vec![("u0.cpp", &[]), ("u2.cpp", flags)]
             };
-            let shape =
-                wp180_fr4_witness("iii_x1c", dep, BARE, Box::leak(obs.into_boxed_slice()));
+            let shape = wp180_fr4_witness("iii_x1c", dep, BARE, Box::leak(obs.into_boxed_slice()));
             let ran = run(shape);
             assert_eq!(ran.verdict, RunVerdict::Verified, "{tag} rev={rev}:\n{}", ran.summary);
             assert!(!ran.summary.contains("[pending"), "{tag} rev={rev}:\n{}", ran.summary);
             assert!(
-                ran.text.contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
+                ran.text
+                    .contains("note: verify.ownership.cmdline_skipped_groups 1 across 1 site(s)"),
                 "{tag} rev={rev}:\n{}",
                 ran.text
             );
@@ -2342,7 +2345,12 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
 
     // 2. Verify shard carries exact counter `verify.ownership.cmdline_skipped_groups = 1`
     // and section 45, while clean u0 shard carries NEITHER!
-    let shape = wp180_fr4_witness("iii_shard", X1C_DEP, BARE, &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"])]);
+    let shape = wp180_fr4_witness(
+        "iii_shard",
+        X1C_DEP,
+        BARE,
+        &[("u0.cpp", &[]), ("u2.cpp", &["-DDEP_NO_Y=1"])],
+    );
     let tree = Tree::new(shape.name, shape.pre, shape.post);
     let declared = Declared::new(vec![old_to_fresh()], vec![], vec![], vec![])
         .unwrap()
@@ -2428,9 +2436,7 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
     let ran_multi = run(shape_multi);
     assert_eq!(ran_multi.verdict, RunVerdict::Verified);
     assert!(
-        ran_multi
-            .text
-            .contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
+        ran_multi.text.contains("note: verify.ownership.cmdline_skipped_groups 2 across 1 site(s)"),
         "{}",
         ran_multi.text
     );
@@ -2451,9 +2457,9 @@ fn wp180_limit_iii_x1c_d_counts_and_notes_without_refusal() {
     );
 
     // 6. Clean control (no cmdline read-only skipped groups): counter & notes completely absent!
-    const CLEAN_DEP: &str = "namespace depns { void other(int); }\n";
+    let clean_dep = "namespace depns { void other(int); }\n";
     let shape_clean =
-        wp180_fr4_witness("iii_clean", CLEAN_DEP, BARE, &[("u0.cpp", &[]), ("u2.cpp", &[])]);
+        wp180_fr4_witness("iii_clean", clean_dep, BARE, &[("u0.cpp", &[]), ("u2.cpp", &[])]);
     let ran_clean = run(shape_clean);
     assert_eq!(ran_clean.verdict, RunVerdict::Verified);
     assert!(!ran_clean.text.contains("cmdline"), "{}", ran_clean.text);
