@@ -6923,3 +6923,77 @@ fn fr13_many_angles_in_a_directive_cost_linear_time() {
         assert!(dt < std::time::Duration::from_secs(10), "{name}: {dt:?}");
     }
 }
+
+/// Re-check n's mutant M13-3 (a stepped state never merged with an equal
+/// one) source: `n` lines `#include <R"dj(>`, each a header name to its
+/// `>` and a `<` then a raw string to a `// )dj"` line below; the closers,
+/// the second (`closer1_block`) opening a block comment, then `// */`,
+/// `int ins_t;` and `int z;`.
+fn i0_m133_src(n: usize, closer1_block: bool) -> String {
+    let mut s: String = (0..n).map(|j| format!("#include <R\"d{j}(>\n")).collect();
+    for j in 0..n {
+        if j == 1 && closer1_block {
+            s += "/* )d1\"\n";
+        } else {
+            s += &format!("// )d{j}\"\n");
+        }
+    }
+    s + "// */\nint ins_t;\nint z;\n"
+}
+
+/// WP-174 I0, re-check n SF-n1 (kills M13-3): with 16 `#include <R"dj(>`
+/// lines, 17 readings are live and collapse to 16 once the readings that
+/// are alike merge. `/*INS*/` at the line ending before `int ins_t`
+/// (bound to its `int`) is accepted: every reading reads code there, and
+/// clang reads the same tokens. M13-3 keeps a merged state twice, counts
+/// 17 and refuses it ("more than 16 readings").
+#[test]
+fn i0_states_alike_are_counted_once() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = i0_m133_src(16, true);
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(&pre, "int ins_t");
+    let ie = ins(t - 1, Side::Before, 0, (t, t + 3), lit("/*INS*/"));
+    let (img, _) = fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("m133: {e:?}"));
+    let t = t as usize;
+    assert_eq!(String::from_utf8_lossy(&img), format!("{}/*INS*/\n{}", &pre[..t], &pre[t..]));
+}
+
+/// WP-174 I0, re-check n SF-n2 (kills MN1 and MN2; each would ship a
+/// silent wrong answer). MN1 forks a header name only in `#` directives:
+/// a line-start `import <a".h>;` reads `<a".h>` as a header name in clang
+/// (a C++20 header unit), so `/* x"` opens a comment that swallows the
+/// insertion. MN2 drops `\` as an escape in a header name: clang's
+/// `LexAngledStringLiteral` skips the character after it, so `\>` does
+/// not end `<a\>"/*>`, and the `/*` after the `"` opens no comment for the
+/// header-name reading while the other reading's does. Both are refused.
+#[test]
+fn i0_line_start_import_and_escaped_header_name_refused() {
+    fr13_refused_before_ins_t("mn1", "import <a\".h>; /* x\"\nint ins_t; */\nint z;\n");
+    fr13_refused_before_ins_t(
+        "mn2",
+        "#if !__has_include(<a\\>\"/*>) /* x\"\nint ins_t; */\nint z;\n#endif\n",
+    );
+}
+
+/// WP-174 I0, re-check n SF-n3 (kills MN4, an over-refusal): a lone `\r`
+/// ends a header name, as it ends a line for clang (vertical white
+/// space). In `#if 0 < 1\r int ins_t; // >` the header-name reading of
+/// `< 1\r int ins_t; // >` stops at the `\r`, so the insertion before
+/// `int ins_t` is accepted. MN4 reads the header name on to the `>` and
+/// refuses it.
+#[test]
+fn i0_lone_cr_ends_a_header_name() {
+    let path: &[u8] = b"/src/a.cc";
+    let pre = "#if 0 < 1\r int ins_t; // >\nint z;\n#endif\n";
+    let f: &[(&[u8], &[u8])] = &[(path, pre.as_bytes())];
+    let t = fr3_find(pre, "int ins_t");
+    for text in ["int INSM = 7;", "/*INS*/"] {
+        let ie = ins(t, Side::Before, 0, (t, t + 3), lit(text));
+        let (img, _) =
+            fr3_image(f, vec![], vec![ie], 0).unwrap_or_else(|e| panic!("{text}: {e:?}"));
+        let img = String::from_utf8_lossy(&img);
+        assert_eq!(img, format!("#if 0 < 1\r\n{text}\n int ins_t; // >\nint z;\n#endif\n"));
+        fr3_clang(&format!("i0-mn4-{}", text.len()), &[("a.cc", img.as_bytes())], &["-std=c++17"]);
+    }
+}

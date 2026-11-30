@@ -701,7 +701,39 @@ GroupMember  := replace = 0: uv                    index into `edits.claims` (a 
   post-image still holds that punctuator (§7.1, *Context*). A
   directive is a logical line whose first token is `#`, `%:` or `??=`
   (trigraphs on), or an `import`, `export import`, `module` or
-  `export module` line ([cpp.pre]). It ends before its line's line
+  `export module` line ([cpp.pre]). Clang 19 with C++20 modules also
+  reads a header name after an `import` that is not at a line start
+  (after `;` or `}` on the line, with the `<` on a later line, or from
+  a macro): its import sequence (`Preprocessor.cpp`,
+  `LexAfterModuleImport`). Apply does not; **guard G1** stands in for
+  it until apply stops lexing
+  (`docs/design/10-insertion-lexical-obligations.md` §3; WP-174 I0).
+  An edit set with at least one `insert` edit is refused, with
+  `header_units` (§6), before apply builds anything, when any observer
+  of the plan, selected or not, has a command-line argument that can
+  make a header unit or a module map known to clang: an argument that
+  starts with `-fmodule` (`-fmodules`, `-fmodules-ts`, `-fmodule-file`,
+  `-fmodule-map-file`, `-fmodule-header`, `-fmodule-name`, and
+  `-fmodules-cache-path` too), `-fimplicit-module`,
+  `-fprebuilt-module`, `-fprebuilt-implicit-modules`,
+  `-fbuiltin-module-map` or `-fcxx-modules`; or is `-Xclang` (or
+  `-Xclang=…`), `-cc1` or `-include-pch`; or is an unexpanded `@file` (anywhere, `argv[0]`
+  included) or a `--config` file; or `-x` (joined or separate, or its
+  alias `--language`) with a language that starts with `c++-module` or
+  `c++-header-unit`, or `c++-user-header` or `c++-system-header`; or
+  `/headerUnit…` or `/translateInclude…` (any case, with `/` or `-`);
+  any of these as a piece of `-Wp,` or after clang-cl's `/clang:`; or
+  whose main file (its real path,
+  or an input as spelled: an argument after `argv[0]` not starting
+  with `-`) ends in `.cppm`, `.ccm`, `.cxxm`, `.c++m` or `.ixx` (any
+  case). Why it is sound: after such an `import`, clang compiles the
+  translation unit only if a module is known for the header (else
+  "file not found", `err_header_import_not_header_unit`, or a
+  `header_name` the parser rejects outside an import declaration), and
+  a module is known only through those arguments. `reduce` refuses the
+  set (`slip_reduce::reduce_guarded`); `check` refuses a set given whole
+  that G1 would refuse, as an input error (§10.2). It leaves with
+  apply's lexing, not before. It ends before its line's line
   ending, `\n`, `\r\n` or a lone `\r` (fix round 13: a lone `\r` ends a
   line for clang and Kiln), and that end is found with the readers used
   for the rest of the file: a line ending inside a comment, a literal
@@ -1419,12 +1451,17 @@ Cause := no_observer = 0 | no_subject = 1 | subject_read_only = 2 | subject_unsu
        | subject_unreachable = 4 | name_taken = 5 | mixed_follower = 6 | mixed_set = 7
        | site_refused = 8 | contested = 9 | divergent = 10 | overlap = 11 | file_differs = 12
        | cyclic = 13 | buried = 14 | rule_conflict = 15 | no_edit = 16 | with_group = 17
+       | header_units = 18
 ```
 
 The causes **of a site** are `mixed_set`, `site_refused`, `contested`,
 `divergent`, `overlap`, `file_differs`, `cyclic`, `buried` and
 `with_group` (§5.2, §5.4, §5.5). The others are of the set: the refusals of a subject (§5.2),
-`no_observer` (§5.1), `rule_conflict` (§6.2) and `no_edit` (§5.5).
+`no_observer` (§5.1), `rule_conflict` (§6.2), `no_edit` (§5.5) and
+`header_units` (§4.2, guard G1: the set would be accepted with an
+`insert` edit, and an observer of the plan could know a header unit;
+no `subject`; `observers` and `first` count those observers, in plan
+order, selected or not; a set with one is refused).
 `no_edit` stands only in a set with no edit and beside no refusal that
 needs a `replace` claim (`contested`, `divergent`, `overlap`,
 `file_differs`, `cyclic`, `buried`, `with_group`): it says no observer
@@ -1493,9 +1530,9 @@ row's rules and messages).
 | `first` has at most 8 entries and at most `observers`; `notes` at most 8 | the field | its path |
 | `changed`, `kept`, `unresolved`, `refusals`, `reports`, `failures` strictly ascending in their keys | that record | its path |
 | a refusal's `reason` is not `none` and not `outcome_only` iff its cause is `site_refused` | the field | `sections.set.refusals[i].reason` |
-| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
+| a refusal's fields against its cause (§6): `file` present iff of a site; `subject` present for a refusal of a subject but `no_subject`, absent for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`, `header_units`; `display` absent when `subject` is absent, and equal to that subject's `display` in `subjects` when both are present; `macro` absent unless of a site; `other` only for `contested`, `overlap`, `buried`, `with_group`; `observers` 0 for `no_subject`, `no_observer`, `no_edit`, `rule_conflict`; `no_edit` only with no edit and beside no refusal that needs a `replace` claim | the field, or the refusal for `no_edit` | `sections.set.refusals[i].file`, `….subject`, `….display`, `….macro`, `….other`, `….observers`, `sections.set.refusals[i]` |
 | the counter rules of `model.md` §8.1: the name form, strictly ascending by name | that counter's name, that counter | `sections.set.counters[i].name`, `sections.set.counters[i]` |
-| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
+| `state` is `refused` if there is a refusal of a subject, `no_observer`, `rule_conflict`, `header_units`, or no edit; a refused set has a refusal | the `state` field | `sections.set.state` |
 | `instances` strictly ascending by `instance`; each place the range of an edit or of a refusal of a site; an instance's `subjects` strictly ascending; `first` as above | that record, its `subjects`, its `first` | `sections.set.instances[i]`, `….instance.subjects`, `….first` |
 | `unresolved_reasons` (version 4): non-empty in version 4 (absent in version 3); strictly ascending by `(place, reason, text)`; each `place` in `unresolved`; `reason` is `outcome_only`; `first` as above | the list, that record, its `reason`, its `first` | `sections.set.unresolved_reasons`, `…[i]`, `…[i].reason`, `…[i].first` |
 | `insertions` (section 2, WP-174): non-empty when present (omitted only when all five lists are empty); `edits` and `groups` empty when `state = refused`; `edits` strictly ascending by `(file, at, side, rank)`, valid `at`, `token`, non-empty valid `pieces`, tier 0 only (no macro), non-empty strictly ascending `subjects`, `notes`, `observers >= 1`, `votes >= observers`, `first`; `groups` valid mixed/insertion groups disjoint from `set.groups`; `kept` and `unresolved` strictly ascending valid `InsertSite`s; `refusals` strictly ascending by `(cause, file, at, side, rank, subject)` with site causes, valid `reason` (not `none` and not `outcome_only` iff `site_refused`), `display`, `other`/`other_insert` (mutually exclusive) and `first`. Files named by section 2 satisfy row 12; copies in `insertions.edits` participate in row 7; an accepted set needs at least one `set.edits` or `insertions.edits` entry and a refused set needs at least one `set.refusals` or `insertions.refusals` entry | that record or field | `sections.insertions.*` |
@@ -3276,7 +3313,11 @@ The whole run of a script as one command is M3's
   derived again. It is `rename` from the apply step on, and it is how a
   test gives the trusted base an edit set that is wrong on purpose
   (`harness.md` §6.4). The edit set's `plan`, `round` and `transform` must
-  be those of the round's map shards. `--report <file>` writes the verify
+  be those of the round's map shards. An accepted set with an `insert`
+  edit, of a plan with an observer guard G1 names (§4.2), is an input
+  error before apply builds anything, naming the first
+  such observer, its main file and the argument or file G1 matched
+  (WP-174 I0; `reduce` refuses such a set itself). `--report <file>` writes the verify
   phase's report (`verify.md` §7.1, §9.4, §10.5); `--findings` and
   `--locate` are `verify`'s (`exec.md` §8.7).
 - `apply --result` performs §7.2 or §7.3 for a published result.

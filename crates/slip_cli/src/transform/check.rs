@@ -372,6 +372,17 @@ pub fn check(
 ) -> Result<Checked, CommandError> {
     let store = input.store;
     let set = input.set;
+    // Guard G1 (`spec/edits.md` §4.2; WP-174 I0): every path to apply's
+    // build passes here (`check`, and `rename` after `reduce_round`; `apply`
+    // writes only an overlay `check` built). A set reduced here is already
+    // refused by G1 (`reduce_round`); one given whole is refused here,
+    // before apply builds anything.
+    if let Some(why) = super::guard::refuses_set(input.plan, set) {
+        return Err(CommandError::Input(format!(
+            "plan {} round {}: {why}",
+            input.plan_id, input.round
+        )));
+    }
     let declared = match (&input.declared, set.state) {
         (_, SetState::Refused) => None,
         (Some(d), _) => Some(d.clone()),
