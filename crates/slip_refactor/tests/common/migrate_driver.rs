@@ -198,6 +198,17 @@ impl CaseResult {
 
 /// Runs a `tests/transform/migrate/<case>` directory through the in-process driver.
 pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, false)
+}
+
+/// [`run_case`] with `stay <from>::*` appended to the case's policy: every unit
+/// under `--from` stays (WP-193 FR4, WD4: whether some stay set cures a refusal
+/// rendered `pin none`).
+pub fn run_case_staying_everything(case_dir: &Path) -> Result<CaseResult, String> {
+    run_case_with(case_dir, true)
+}
+
+fn run_case_with(case_dir: &Path, stay_everything: bool) -> Result<CaseResult, String> {
     let t0 = Instant::now();
     let case_name = case_dir
         .file_name()
@@ -211,6 +222,12 @@ pub fn run_case(case_dir: &Path) -> Result<CaseResult, String> {
             fs::read_to_string(case_dir.join(p)).map_err(|e| format!("read policy {p}: {e}"))?
         }
         None => String::new(),
+    };
+    let policy_text = if stay_everything {
+        let nl = if policy_text.is_empty() || policy_text.ends_with('\n') { "" } else { "\n" };
+        format!("{policy_text}{nl}stay {}::*\n", MigrateRule::format_path(&cfg.rule.from))
+    } else {
+        policy_text
     };
     let policy = match Policy::parse(&policy_text) {
         Ok(p) => p,

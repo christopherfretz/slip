@@ -167,6 +167,12 @@ pub enum Reason {
     /// (`09-namespace-migration.md` §5.3, the root form). Added by WP-193
     /// fix round 2.
     InlineMismatch = 27,
+    /// Renaming the opening declares a prefix of the destination in a scope
+    /// where its name would also be found as another declaration, or would
+    /// hide one, so a name that resolves today becomes ambiguous or resolves
+    /// to the new namespace (`spec/migrate.md` §4.6, `to_ambiguous`). Added by
+    /// WP-193 fix round 4.
+    ToAmbiguous = 28,
 }
 
 /// The bits of `Claim::tiers` (§2.2, §4.2): bit t for tier t, bit 4 for X.

@@ -721,7 +721,24 @@ fn basis_root_and_parts_round_trip_and_guards() {
     assert_eq!(FileBasisPart::from_bytes(&fp_no.to_bytes()).unwrap(), fp_no);
     assert_eq!(BlockRefusalKind::from_code(4), Some(BlockRefusalKind::NestedOpening));
     assert_eq!(BlockRefusalKind::NestedOpening.name(), "nested_opening");
-    assert_eq!(BlockRefusalKind::from_code(5), None);
+    // WP-193 FR4 (WD1): `to_ambiguous` (5) round-trips at the block's bounds; 6 is
+    // unlisted, and a part carrying it is malformed: the path a fix round 3 reader,
+    // which lists 1..=4, takes on 5 (`from_code` is `None`), so it fails closed.
+    let mut fp_ta = fp.clone();
+    fp_ta.blocks[1].refusals.insert(
+        0,
+        BlockRefusal { lo: 50, hi: 121, kind: BlockRefusalKind::ToAmbiguous, pins: vec![d(4)] },
+    );
+    let bytes = fp_ta.to_bytes();
+    assert_eq!(FileBasisPart::from_bytes(&bytes).unwrap(), fp_ta);
+    assert_eq!(BlockRefusalKind::from_code(5), Some(BlockRefusalKind::ToAmbiguous));
+    assert_eq!(BlockRefusalKind::ToAmbiguous.code(), 5);
+    assert_eq!(BlockRefusalKind::ToAmbiguous.name(), "to_ambiguous");
+    assert_eq!(BlockRefusalKind::from_code(6), None);
+    let at = bytes.windows(3).position(|w| w == [50, 121, 5]).expect("the refusal's lo, hi, kind");
+    let mut unknown = bytes.clone();
+    unknown[at + 2] = 6;
+    assert_eq!(FileBasisPart::from_bytes(&unknown).unwrap_err().kind, ErrorKind::Malformed);
 
     let root = BasisRoot {
         rule: rule(),
@@ -963,8 +980,8 @@ fn destination_fact_and_extension_round_trip_and_guards() {
             },
         ],
         openings: vec![
-            DestinationOpening { offset: 0, forbids_tail: true, macro_depth: 0 },
-            DestinationOpening { offset: 40, forbids_tail: false, macro_depth: 2 },
+            DestinationOpening { offset: 0, close: 30, forbids_tail: true, macro_depth: 0 },
+            DestinationOpening { offset: 40, close: 200, forbids_tail: false, macro_depth: 2 },
         ],
     };
     fact.validate().unwrap();
@@ -1006,7 +1023,7 @@ fn destination_fact_and_extension_round_trip_and_guards() {
     );
     assert_eq!(
         guard(&|e| {
-            e.count(1).uv(1).uv(4).uv(0).str("namespace").count(0);
+            e.count(1).uv(1).uv(5).uv(0).str("namespace").count(0);
         }),
         ErrorKind::Malformed
     );
@@ -1055,37 +1072,99 @@ fn destination_fact_and_extension_round_trip_and_guards() {
     // WP-193 FR3: opening guards (records nothing, not ascending, a flag past 1).
     assert_eq!(
         guard(&|e| {
-            e.count(0).count(1).uv(4).u8(0).uv(0);
+            e.count(0).count(1).uv(4).uv(30).u8(0).uv(0);
         }),
         ErrorKind::Malformed
     );
     assert_eq!(
         guard(&|e| {
-            e.count(0).count(2).uv(4).u8(1).uv(0).uv(4).u8(0).uv(1);
+            e.count(0).count(2).uv(4).uv(30).u8(1).uv(0).uv(4).uv(30).u8(0).uv(1);
         }),
         ErrorKind::Malformed
     );
     assert_eq!(
         guard(&|e| {
-            e.count(0).count(1).uv(4).u8(2).uv(0);
+            e.count(0).count(1).uv(4).uv(30).u8(2).uv(0);
         }),
         ErrorKind::Malformed
     );
     // Openings alone are a fact.
     let only = DestinationFact {
         decls: vec![],
-        openings: vec![DestinationOpening { offset: 4, forbids_tail: false, macro_depth: 1 }],
+        openings: vec![DestinationOpening {
+            offset: 4,
+            close: 6,
+            forbids_tail: false,
+            macro_depth: 1,
+        }],
     };
     assert_eq!(DestinationFact::from_bytes(&only.to_bytes()).unwrap(), only);
     assert!(DestinationFact { decls: vec![], openings: vec![] }.validate().is_err());
     assert!(
         DestinationFact {
             decls: vec![],
-            openings: vec![DestinationOpening { offset: 4, forbids_tail: false, macro_depth: 0 }],
+            openings: vec![DestinationOpening {
+                offset: 4,
+                close: 30,
+                forbids_tail: false,
+                macro_depth: 0,
+            }],
         }
         .validate()
         .is_err()
     );
+    // FR4 (WD4): an opening closes at least two bytes after it opens (its `{` and `}`).
+    for close in [3, 5] {
+        assert!(
+            DestinationFact {
+                decls: vec![],
+                openings: vec![DestinationOpening {
+                    offset: 4,
+                    close,
+                    forbids_tail: true,
+                    macro_depth: 0,
+                }],
+            }
+            .validate()
+            .is_err()
+        );
+    }
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).uv(5).u8(1).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // A fix round 3 blob (no `close`) is malformed here: its flag byte reads as `close`.
+    assert_eq!(
+        guard(&|e| {
+            e.count(0).count(1).uv(4).u8(1).uv(0);
+        }),
+        ErrorKind::Malformed
+    );
+    // And a fix round 3 reader rejects this round's rows: the byte after `offset` (its
+    // `forbids_tail`) is `close`'s first byte, 2 or more, never 0 or 1.
+    for (offset, close) in [(0, 2), (0, 127), (4, 128), (100, 300), (1 << 20, (1 << 20) + 2)] {
+        let o = DestinationOpening { offset, close, forbids_tail: true, macro_depth: 0 };
+        let bytes = DestinationFact { decls: vec![], openings: vec![o] }.to_bytes();
+        let mut e = Encoder::new();
+        e.uv(offset);
+        let flag_at = 2 + e.as_bytes().len();
+        assert!(bytes[flag_at] >= 2, "{offset} {close}: {bytes:?}");
+    }
+    // WD1: `ambiguous` (4) is a kind; 5 is unlisted.
+    let amb = DestinationFact {
+        decls: vec![DestinationDecl {
+            depth: 1,
+            kind: DestinationKind::Ambiguous,
+            offset: 7,
+            what: "namespace".into(),
+        }],
+        openings: vec![],
+    };
+    assert_eq!(DestinationFact::from_bytes(&amb.to_bytes()).unwrap(), amb);
+    assert_eq!(DestinationKind::from_code(4), Some(DestinationKind::Ambiguous));
+    assert_eq!(DestinationKind::from_code(5), None);
 
     // Extension: round trip, the three flag values, lookup by depth.
     let ext = DestinationExtension {

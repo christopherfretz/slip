@@ -1763,7 +1763,7 @@ fn directive_offsets(sm: &SourceManager, hash: Loc, end: Loc) -> Option<(FileId,
     (f1 == f2 && lo <= hi).then_some((f1, lo, hi))
 }
 
-fn file_span_offsets(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
+pub(super) fn file_span_offsets(sm: &SourceManager, span: Span) -> Option<(FileId, u64, u64)> {
     if !span.lo.is_valid() || !span.hi.is_valid() {
         return None;
     }

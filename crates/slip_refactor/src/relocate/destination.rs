@@ -26,6 +26,7 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, EnumData, NamespaceData, VarStorage};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::types::TypeNames;
+use slip_kiln::kiln::lex::Symbol;
 use slip_kiln::kiln::pp::{DefEnd, DefSource, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::migrate::{
@@ -33,19 +34,34 @@ use slip_model::migrate::{
 };
 
 use super::blocks::{opening_forbids_multi_component_tail, opening_start};
+use super::members::file_span_offsets;
 use super::{FileCache, NsCache, is_synthetic_or_invalid};
 
 /// The scope a declaration is a member of, for name lookup: the namespace
-/// path as written (`canonical`) and the path a qualified name sees it under
-/// (`visible`, without inline and unnamed namespaces, whose members are found
-/// in their parent). `None` for a declaration not at namespace scope.
+/// path as written (`canonical`), whether each of its components is inline or
+/// unnamed (`hidden`: its members are found in its parent too), and the path a
+/// qualified name sees it under (`visible`, without the hidden components).
+/// `None` for a declaration not at namespace scope.
 struct Scope {
     canonical: Vec<Vec<u8>>,
+    hidden: Vec<bool>,
     visible: Vec<Vec<u8>>,
+}
+
+impl Scope {
+    /// Whether qualified lookup in the namespace `path` finds this scope's
+    /// members: the scope is `path` itself or a namespace nested in it through
+    /// inline and unnamed namespaces only.
+    fn found_in(&self, path: &[Vec<u8>]) -> bool {
+        self.canonical.len() >= path.len()
+            && self.canonical[..path.len()] == *path
+            && self.hidden[path.len()..].iter().all(|&h| h)
+    }
 }
 
 fn scope_of(ast: &Ast, start: Option<DeclId>) -> Option<Scope> {
     let mut canonical: Vec<Vec<u8>> = Vec::new();
+    let mut hidden: Vec<bool> = Vec::new();
     let mut visible: Vec<Vec<u8>> = Vec::new();
     let mut cur = start;
     for _ in 0..256 {
@@ -54,8 +70,9 @@ fn scope_of(ast: &Ast, start: Option<DeclId>) -> Option<Scope> {
         match node.kind() {
             DeclKind::TranslationUnit => {
                 canonical.reverse();
+                hidden.reverse();
                 visible.reverse();
-                return Some(Scope { canonical, visible });
+                return Some(Scope { canonical, hidden, visible });
             }
             DeclKind::LinkageSpec | DeclKind::Export => {}
             DeclKind::Namespace => {
@@ -65,6 +82,7 @@ fn scope_of(ast: &Ast, start: Option<DeclId>) -> Option<Scope> {
                 let inline = data.is_some_and(NamespaceData::is_inline);
                 if anonymous {
                     canonical.push(b"(anonymous)".to_vec());
+                    hidden.push(true);
                 } else {
                     let mut s = String::new();
                     ast.write_decl_name(x, false, &mut s);
@@ -73,6 +91,7 @@ fn scope_of(ast: &Ast, start: Option<DeclId>) -> Option<Scope> {
                         visible.push(seg.clone());
                     }
                     canonical.push(seg);
+                    hidden.push(inline);
                 }
             }
             _ => return None,
@@ -197,7 +216,7 @@ fn macro_component_at(
     pp: &PpRecord,
     sm: &SourceManager,
     main: FileId,
-    syms: &[Option<slip_kiln::kiln::lex::Symbol>],
+    syms: &[Option<Symbol>],
     first_written: usize,
     at: Loc,
 ) -> u64 {
@@ -259,7 +278,7 @@ fn macro_component_at(
 fn collect_openings(
     unit: &Unit<'_>,
     rule: &MigrateRule,
-    syms: &[Option<slip_kiln::kiln::lex::Symbol>],
+    syms: &[Option<Symbol>],
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
 ) -> Result<BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>>, String> {
@@ -285,8 +304,14 @@ fn collect_openings(
             continue;
         }
         let Some(path) = file_cache.path(open_file).map(<[u8]>::to_vec) else { continue };
+        // WD4 (FR4): the fold keys the opening by its close, which every reading of
+        // the opening's text shares (`members`' block span).
+        let Some((close_file, _, close)) = file_span_offsets(sm, ext.full) else { continue };
+        if close_file != open_file || close <= open_offset {
+            continue;
+        }
         let forbids_tail = tail_len > 1
-            && opening_forbids_multi_component_tail(ast, sm, d, ext.body, open_file, open_offset);
+            && opening_forbids_multi_component_tail(ast, sm, d, ext, open_file, open_offset);
         let name_at = if ext.name.lo.is_valid() { ext.name.lo } else { ext.full.lo };
         let macro_depth = if syms.iter().any(Option::is_some) {
             macro_component_at(pp, sm, main, syms, rule.from.len() - 1, name_at)
@@ -299,6 +324,7 @@ fn collect_openings(
         let e =
             openings.entry(path).or_default().entry(open_offset).or_insert(DestinationOpening {
                 offset: open_offset,
+                close,
                 forbids_tail: false,
                 macro_depth: 0,
             });
@@ -310,9 +336,123 @@ fn collect_openings(
     Ok(openings)
 }
 
+/// What this translation unit knows of the prefixes of `--to` that decides
+/// where else the last component of a prefix `to[..k]` would be found once the
+/// rename declares it (WP-193 fix round 4, WD1, `to_ambiguous`).
+struct Exposure {
+    /// `declared[j - 1]`: the TU declares the namespace `to[..j]` (an opening
+    /// of it in its parent `to[..j-1]`), so the rename declares no new name
+    /// there.
+    declared: Vec<bool>,
+    /// `inline[j - 1]`: some declaration of the namespace `to[..j]` is inline,
+    /// so its members are found in its parent too.
+    inline: Vec<bool>,
+    /// `directive[k - 1]`: a using-directive nominates a namespace whose lookup
+    /// finds the members of `to[..k-1]` (that namespace, one that holds it
+    /// through inline namespaces only, or one that nominates such a namespace
+    /// in turn): the new `to[..k]` is then found wherever the directive
+    /// reaches.
+    directive: Vec<bool>,
+}
+
+impl Exposure {
+    fn collect(ast: &Ast, rule: &MigrateRule, syms: &[Option<Symbol>]) -> Exposure {
+        let n = rule.to.len();
+        let mut declared = vec![false; n];
+        let mut inline = vec![false; n];
+        if syms.iter().all(Option::is_none) {
+            return Exposure { declared, inline, directive: vec![false; n] };
+        }
+        // (the namespace that holds the directive, if any; the nominated namespace)
+        let mut directives: Vec<(Option<Vec<Vec<u8>>>, Vec<Vec<u8>>)> = Vec::new();
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            match node.kind() {
+                DeclKind::Namespace => {
+                    let Some(sym) = node.name().as_ident() else { continue };
+                    for j in 1..=n {
+                        if syms[j - 1] != Some(sym) {
+                            continue;
+                        }
+                        if scope_of(ast, node.ctx())
+                            .is_some_and(|s| s.canonical == rule.to[..j - 1])
+                        {
+                            declared[j - 1] = true;
+                            inline[j - 1] |=
+                                ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
+                        }
+                    }
+                }
+                DeclKind::UsingDirective => {
+                    let Some(t) = ast.using_target(d) else { continue };
+                    let Some(nominated) = scope_of(ast, Some(ast.resolve_alias(t))) else {
+                        continue;
+                    };
+                    let holder = scope_of(ast, node.ctx()).map(|s| s.canonical);
+                    directives.push((holder, nominated.canonical));
+                }
+                _ => {}
+            }
+        }
+        let mut directive = vec![false; n];
+        for k in 2..=n {
+            let parent = &rule.to[..k - 1];
+            // Whether lookup in `ns` finds the members of `parent`.
+            let finds = |ns: &[Vec<u8>]| {
+                ns.len() <= parent.len()
+                    && parent[..ns.len()] == *ns
+                    && (ns.len()..parent.len()).all(|j| inline[j])
+            };
+            let mut reach: BTreeSet<Vec<Vec<u8>>> = BTreeSet::new();
+            let mut work: Vec<Vec<Vec<u8>>> = Vec::new();
+            for (_, nominated) in &directives {
+                if finds(nominated) && reach.insert(nominated.clone()) {
+                    work.push(nominated.clone());
+                }
+            }
+            // A namespace that nominates one found so is found so in turn.
+            while let Some(ns) = work.pop() {
+                for (holder, nominated) in &directives {
+                    if let Some(h) = holder
+                        && *nominated == ns
+                        && reach.insert(h.clone())
+                    {
+                        work.push(h.clone());
+                    }
+                }
+            }
+            directive[k - 1] = !reach.is_empty();
+        }
+        Exposure { declared, inline, directive }
+    }
+
+    /// The path a qualified name sees `to[..m]` under: without its inline
+    /// components.
+    fn visible(&self, rule: &MigrateRule, m: usize) -> Vec<Vec<u8>> {
+        (0..m).filter(|&j| !self.inline[j]).map(|j| rule.to[j].clone()).collect()
+    }
+
+    /// Whether a declaration named `to[k-1]` in a scope seen as `visible` would
+    /// be found together with the new namespace `to[..k]`, or be hidden by it,
+    /// after the rename declares it (`to_ambiguous`). Never when the TU already
+    /// declares `to[..k]`: the rename then declares no new name. Otherwise:
+    /// - in `to[..m]` for some `m < k`, through inline namespaces: an inline
+    ///   parent exposes the new name there (lookup there finds both), and
+    ///   lookup from inside `to[..k-1]` finds the new name first (it hides the
+    ///   other);
+    /// - anywhere, when a using-directive reaches the new name: unqualified
+    ///   lookup then meets both in whatever scope the directive brings it to.
+    fn ambiguous(&self, rule: &MigrateRule, k: usize, visible: &[Vec<u8>]) -> bool {
+        if self.declared[k - 1] {
+            return false;
+        }
+        self.directive[k - 1] || (0..k).any(|m| self.visible(rule, m) == visible)
+    }
+}
+
 /// The interned symbol of each component of `--to`; a component that no
 /// identifier of the TU spells names nothing here.
-fn to_symbols(unit: &Unit<'_>, rule: &MigrateRule) -> Vec<Option<slip_kiln::kiln::lex::Symbol>> {
+fn to_symbols(unit: &Unit<'_>, rule: &MigrateRule) -> Vec<Option<Symbol>> {
     let ast = unit.ast();
     rule.to.iter().map(|c| std::str::from_utf8(c).ok().and_then(|s| ast.symbols().get(s))).collect()
 }
@@ -331,6 +471,8 @@ pub(super) fn collect(
 
     // WC1 and WC3: the openings of `rule.from` in owned files.
     let openings = collect_openings(unit, rule, &syms, ns_cache, file_cache)?;
+    // WD1: where else a new prefix of `--to` would be found.
+    let exposure = Exposure::collect(ast, rule, &syms);
 
     for d in ast.decls.ids() {
         if syms.iter().all(Option::is_none) {
@@ -373,44 +515,56 @@ pub(super) fn collect(
 
         for k in depths {
             let parent = &rule.to[..k - 1];
-            let entry = if kind == DeclKind::Namespace {
-                if scope.canonical == parent {
-                    let first = ast.first(d);
-                    let inline = ast.decls.namespace(first).is_some_and(NamespaceData::is_inline);
-                    let kind = if inline {
-                        DestinationKind::InlineNamespace
-                    } else {
-                        DestinationKind::Namespace
-                    };
-                    DestinationDecl {
-                        depth: k as u64,
-                        kind,
-                        offset: u64::from(off),
-                        what: "namespace".to_owned(),
-                    }
-                } else if scope.visible == parent {
-                    // `namespace acme {` in the parent would extend this namespace
-                    // ([namespace.def.general]/2 searches the inline namespace set).
-                    DestinationDecl {
-                        depth: k as u64,
-                        kind: DestinationKind::NotNamespace,
-                        offset: u64::from(off),
-                        what: "namespace reached through an inline or unnamed namespace".to_owned(),
-                    }
+            let block = |what: String| {
+                if local_extern { format!("block-scope {what}") } else { what }
+            };
+            let entry = if kind == DeclKind::Namespace && scope.canonical == parent {
+                let first = ast.first(d);
+                let inline = ast.decls.namespace(first).is_some_and(NamespaceData::is_inline);
+                let kind = if inline {
+                    DestinationKind::InlineNamespace
                 } else {
-                    continue;
+                    DestinationKind::Namespace
+                };
+                DestinationDecl {
+                    depth: k as u64,
+                    kind,
+                    offset: u64::from(off),
+                    what: "namespace".to_owned(),
                 }
-            } else if scope.visible == parent {
-                let what = if local_extern {
-                    format!("block-scope {}", describe(kind))
+            } else if scope.visible == parent || scope.found_in(parent) {
+                // A member of the parent as qualified lookup there sees it. For a
+                // namespace, one reached through an inline or unnamed namespace:
+                // `namespace acme {` in the parent would extend this namespace
+                // ([namespace.def.general]/2 searches the inline namespace set).
+                let what = if kind == DeclKind::Namespace {
+                    "namespace reached through an inline or unnamed namespace".to_owned()
                 } else {
-                    describe(kind)
+                    block(describe(kind))
                 };
                 DestinationDecl {
                     depth: k as u64,
                     kind: DestinationKind::NotNamespace,
                     offset: u64::from(off),
                     what,
+                }
+            } else if exposure.ambiguous(rule, k, &scope.visible) {
+                // WD1 (FR4): found together with, or hidden by, the new `to[..k]`.
+                let what = if kind == DeclKind::Namespace {
+                    "namespace".to_owned()
+                } else {
+                    block(describe(kind))
+                };
+                let at = if scope.canonical.is_empty() {
+                    "the global namespace".to_owned()
+                } else {
+                    format!("`{}`", MigrateRule::format_path(&scope.canonical))
+                };
+                DestinationDecl {
+                    depth: k as u64,
+                    kind: DestinationKind::Ambiguous,
+                    offset: u64::from(off),
+                    what: format!("{what} in {at}"),
                 }
             } else {
                 continue;

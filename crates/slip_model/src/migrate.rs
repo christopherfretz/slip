@@ -1752,6 +1752,14 @@ pub enum DestinationKind {
     /// be reopened), or a namespace reached through an inline namespace (an
     /// opening of the prefix would extend it, not declare the destination).
     NotNamespace = 3,
+    /// A declaration of the prefix's last component in another scope where the
+    /// new namespace would also be found, or which it would hide (WP-193 fix
+    /// round 4, WD1, `to_ambiguous`): an enclosing namespace of the prefix's
+    /// parent (an inline parent exposes the new name there; from inside the
+    /// parent the new name hides it), or any namespace scope when a
+    /// using-directive reaches the new name. Recorded only when the
+    /// translation unit does not already declare the prefix.
+    Ambiguous = 4,
 }
 
 impl DestinationKind {
@@ -1764,6 +1772,7 @@ impl DestinationKind {
             1 => Some(DestinationKind::Namespace),
             2 => Some(DestinationKind::InlineNamespace),
             3 => Some(DestinationKind::NotNamespace),
+            4 => Some(DestinationKind::Ambiguous),
             _ => None,
         }
     }
@@ -1784,11 +1793,20 @@ pub struct DestinationDecl {
 
 /// One opening of `rule.from` in the blob's file that the destination's checks
 /// read (WP-193 fix round 3): the opening's first token is at `offset` (the
-/// fold's block `open_offset`).
+/// fold's block `open_offset`), its closing brace ends at `close` (the block's
+/// `close_offset`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DestinationOpening {
     /// Byte offset of the opening's first token (expansion location) in the file.
     pub offset: u64,
+    /// Byte offset just past the opening's closing brace (expansion location) in
+    /// the file; `offset + 2 <= close` (the opening's text holds at least its `{`
+    /// and `}`), so `close` encodes with a first byte of 2 or more, which a fix
+    /// round 3 reader takes for `forbids_tail` and rejects. The fold keys the opening by it (WP-193 fix
+    /// round 4, WD4): every reading of one opening text ends at the same brace,
+    /// while a reading in which a macro before `namespace` expands to nothing
+    /// (`INL namespace legacy {`) starts later than one in which it is `inline`.
+    pub close: u64,
     /// The opening is `inline` (the namespace is inline in this observer) or has a
     /// written attribute, and `--to` writes more than one component there (WC3,
     /// `nested_opening`).
@@ -1821,6 +1839,9 @@ impl DestinationFact {
             if !o.forbids_tail && o.macro_depth == 0 {
                 return Err("DestinationOpening records nothing");
             }
+            if o.close < o.offset.saturating_add(2) {
+                return Err("DestinationOpening closes before its `{` and `}`");
+            }
             if i > 0 && self.openings[i - 1].offset >= o.offset {
                 return Err("DestinationFact openings are not strictly ascending");
             }
@@ -1849,7 +1870,7 @@ impl DestinationFact {
         }
         e.count(self.openings.len());
         for o in &self.openings {
-            e.uv(o.offset).u8(u8::from(o.forbids_tail)).uv(o.macro_depth);
+            e.uv(o.offset).uv(o.close).u8(u8::from(o.forbids_tail)).uv(o.macro_depth);
         }
         e.into_bytes()
     }
@@ -1885,6 +1906,14 @@ impl DestinationFact {
         for i in 0..n {
             let at = d.offset();
             let offset = d.uv()?;
+            let close_at = d.offset();
+            let close = d.uv()?;
+            if close < offset.saturating_add(2) {
+                return Err(malformed(
+                    close_at,
+                    "DestinationOpening closes before its `{` and `}`",
+                ));
+            }
             let flag_at = d.offset();
             let forbids_tail = match d.u8()? {
                 0 => false,
@@ -1903,7 +1932,7 @@ impl DestinationFact {
             if i > 0 && openings[i - 1].offset >= offset {
                 return Err(malformed(at, "DestinationFact openings are not strictly ascending"));
             }
-            openings.push(DestinationOpening { offset, forbids_tail, macro_depth });
+            openings.push(DestinationOpening { offset, close, forbids_tail, macro_depth });
         }
         d.finish()?;
         if decls.is_empty() && openings.is_empty() {
@@ -2540,6 +2569,13 @@ pub enum BlockRefusalKind {
     /// (`09` §5.3 `nested_opening`). Pins the block's movers across every observer
     /// (WP-193 fix round 3, WC3).
     NestedOpening = 4,
+    /// Some observer declares the last component of a prefix of `--to` in a
+    /// scope where the new namespace would also be found, or that it would
+    /// hide (`DestinationKind::Ambiguous`): renaming any opening of the root
+    /// declares the new name, so every opening the plan would rename refuses,
+    /// pinning its subtree's movers across every observer (WP-193 fix round 4,
+    /// WD1, `to_ambiguous`).
+    ToAmbiguous = 5,
 }
 
 impl BlockRefusalKind {
@@ -2553,6 +2589,7 @@ impl BlockRefusalKind {
             2 => Some(BlockRefusalKind::MacroBody),
             3 => Some(BlockRefusalKind::UnkeyedUnit),
             4 => Some(BlockRefusalKind::NestedOpening),
+            5 => Some(BlockRefusalKind::ToAmbiguous),
             _ => None,
         }
     }
@@ -2563,6 +2600,7 @@ impl BlockRefusalKind {
             BlockRefusalKind::MacroBody => "macro_body",
             BlockRefusalKind::UnkeyedUnit => "unkeyed_unit",
             BlockRefusalKind::NestedOpening => "nested_opening",
+            BlockRefusalKind::ToAmbiguous => "to_ambiguous",
         }
     }
 }

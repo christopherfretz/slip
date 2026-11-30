@@ -641,6 +641,9 @@ fn fold_from_summary(
     // least declaration at a prefix of `--to` that is not a namespace.
     let mut dest_prefixes: BTreeMap<u64, (bool, bool)> = BTreeMap::new();
     let mut dest_conflict: Option<(u64, Vec<u8>, u64, String)> = None;
+    // WP-193 FR4 (WD1): the least declaration that the new prefix of `--to` would be
+    // found together with, or would hide (`to_ambiguous`).
+    let mut dest_ambiguous: Option<(u64, Vec<u8>, u64, String)> = None;
     // WP-193 FR3 (WC1, WC3): the openings of `--from` some observer records as
     // forbidding a multi-component tail, and the least `--to` component that is an
     // object-like macro there (`0`: none), by `(file, open offset)`.
@@ -878,6 +881,12 @@ fn fold_from_summary(
                                     dest_conflict = Some(cand);
                                 }
                             }
+                            DestinationKind::Ambiguous => {
+                                let cand = (decl.depth, blob.file.clone(), decl.offset, decl.what);
+                                if dest_ambiguous.as_ref().is_none_or(|cur| cand < *cur) {
+                                    dest_ambiguous = Some(cand);
+                                }
+                            }
                         }
                     }
                     for op in fact.openings {
@@ -890,7 +899,8 @@ fn fold_from_summary(
                                 ),
                             });
                         }
-                        let e = dest_openings.entry((blob.file.clone(), op.offset)).or_default();
+                        // WD4 (FR4): keyed by the close, which every reading shares.
+                        let e = dest_openings.entry((blob.file.clone(), op.close)).or_default();
                         e.0 |= op.forbids_tail;
                         if op.macro_depth > 0 && (e.1 == 0 || op.macro_depth < e.1) {
                             e.1 = op.macro_depth;
@@ -937,6 +947,17 @@ fn fold_from_summary(
     // Pass 3: resolve policy entries against observed entities (program-wide and file-local).
     let (policy_stay, policy_moves, mut notes) =
         resolve_policy(&options.policy, &entities, &local_entities)?;
+    if let Some((depth, file, offset, what)) = &dest_ambiguous {
+        let depth = *depth as usize;
+        notes.push(format!(
+            "to_ambiguous: a new `{}` would be found together with, or hide, `{}` ({what}) at \
+             {}@{offset}: every opening of `{}` that would be renamed refuses",
+            MigrateRule::format_path(&options.rule.to[..depth]),
+            String::from_utf8_lossy(&options.rule.to[depth - 1]),
+            String::from_utf8_lossy(file),
+            MigrateRule::format_path(&options.rule.from),
+        ));
+    }
 
     // Pass 4: compute stay set to a fixed point (S1, S2, S3, S6, S7 + pluggable rules).
     let mut stay_set: BTreeMap<Digest, BTreeSet<StayReason>> = BTreeMap::new();
@@ -1490,7 +1511,7 @@ fn fold_from_summary(
                     continue;
                 }
                 let Some(&(forbids_tail, macro_depth)) =
-                    dest_openings.get(&(file.clone(), open_offset))
+                    dest_openings.get(&(file.clone(), acc.close_offset))
                 else {
                     continue;
                 };
@@ -1507,6 +1528,31 @@ fn fold_from_summary(
                 if forbids_tail {
                     refusal_maps[i]
                         .entry((open_offset, acc.close_offset, BlockRefusalKind::NestedOpening))
+                        .or_default()
+                        .extend(subtree_movers[i].iter().copied());
+                    for b in 0..n {
+                        if root_of[b] == root_of[i] {
+                            block_refused[b] = true;
+                        }
+                    }
+                }
+            }
+
+            // WP-193 FR4 (WD1): some observer declares the last component of a prefix of
+            // `--to` where the new namespace would also be found, or which it would hide
+            // (`to_ambiguous`). Any rename of the root declares the new name, so every
+            // opening of `--from` that would be renamed refuses, with its subtree's movers
+            // across every observer; with none, the empty-pin rule below keeps it whole.
+            if dest_ambiguous.is_some() {
+                for i in 0..n {
+                    let (open_offset, acc) = ordered[i];
+                    if dispositions[i] == BlockDisposition::AllStayers
+                        || !acc.views.iter().any(|(p, _)| *p == options.rule.from)
+                    {
+                        continue;
+                    }
+                    refusal_maps[i]
+                        .entry((open_offset, acc.close_offset, BlockRefusalKind::ToAmbiguous))
                         .or_default()
                         .extend(subtree_movers[i].iter().copied());
                     for b in 0..n {

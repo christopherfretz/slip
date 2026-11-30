@@ -28,6 +28,7 @@ use slip_kiln::kiln::ast::attr::AttrNode;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::decl_extents::DeclExtent;
 use slip_kiln::kiln::ast::ids::{AnnId, AttrId, DeclId};
+use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::lex::{Interner, LexOptions, Lexer, Punct, Std, TokKind};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges;
@@ -576,14 +577,7 @@ pub fn plan_blocks<L: BasisPartLoader>(
             // across every observer, written above by W1; one this observer sees that
             // the basis does not refuse is a broken basis: fail closed.
             if new_tail.len() > 1
-                && opening_forbids_multi_component_tail(
-                    ast,
-                    sm,
-                    d,
-                    ext.body,
-                    open_file,
-                    open_offset,
-                )
+                && opening_forbids_multi_component_tail(ast, sm, d, &ext, open_file, open_offset)
                 && !decision
                     .refusals
                     .iter()
@@ -604,6 +598,20 @@ pub fn plan_blocks<L: BasisPartLoader>(
             if new_tail.len() == 1
                 && root_declared_inline(ast, sm, d)
                 && !opening_written_inline(ast, sm, d)
+            {
+                mover_refusals.push(Reason::InlineMismatch);
+            }
+            // WD2 (FR4): the inverse. The renamed opening is written `inline` and
+            // another declaration of the root in this observer is not: that one stays
+            // (SF-C1 refuses every such opening that would be renamed, and one in a
+            // dependency never moves), and renaming the opening that supplies the
+            // inline-ness leaves it first declared non-inline, so its members leave the
+            // inline namespace (or a later `inline` reopening stops compiling). Refuse,
+            // pinning this opening's movers so it stays too.
+            if new_tail.len() == 1
+                && !mover_refusals.contains(&Reason::InlineMismatch)
+                && opening_written_inline(ast, sm, d)
+                && root_declared_non_inline(ast, sm, d)
             {
                 mover_refusals.push(Reason::InlineMismatch);
             }
@@ -1014,6 +1022,15 @@ pub(super) fn root_declared_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> 
     ast.redecls_of(d).any(|r| opening_written_inline(ast, sm, r))
 }
 
+/// Whether some declaration of the namespace `d`'s entity in this unit other than
+/// `d` is not written `inline` (WD2, FR4): read-only, kept and dependency
+/// declarations included, and the root component of a nested-form opening
+/// (`namespace legacy::x {`).
+pub(super) fn root_declared_non_inline(ast: &Ast, sm: &SourceManager, d: DeclId) -> bool {
+    ast.redecls_of(d)
+        .any(|r| r != d && !is_synthetic_or_invalid(ast, r) && !opening_written_inline(ast, sm, r))
+}
+
 /// Whether the opening of the namespace declaration `d` is written `inline` (the
 /// keyword at its start, or before its name in `namespace a::inline b`), spelled
 /// in the file or in a macro body. Not the AST flag, which an extension takes from
@@ -1058,6 +1075,7 @@ fn block_refusal_reason(kind: BlockRefusalKind) -> Reason {
         BlockRefusalKind::MacroBody => Reason::MacroBody,
         BlockRefusalKind::UnkeyedUnit => Reason::UnkeyedUnit,
         BlockRefusalKind::NestedOpening => Reason::NestedOpening,
+        BlockRefusalKind::ToAmbiguous => Reason::ToAmbiguous,
     }
 }
 
@@ -1135,17 +1153,28 @@ fn opening_anchor(
 /// Returns `true` when namespace opening `d` is `inline` or carries written
 /// attributes (`[[...]]`, GNU `__attribute__`, etc.) that make a multi-component
 /// `--to` tail ill-formed in C++ (`inline namespace a::b` / `namespace [[attr]] a::b`).
+///
+/// WD3 (WP-193 fix round 4): an attribute spelled through a macro that sema drops
+/// (`[[]]`, an unknown or ignored attribute) leaves nothing in the AST and only the
+/// macro's name in the text. So any token of the header (from its start to the `{`)
+/// other than `inline`, `namespace`, `::` and the names of the namespaces this
+/// opening declares forbids the tail: a macro (`ATTR`, `LLVM_LIBRARY_VISIBILITY`,
+/// one that expands to nothing), `_Pragma`, an attribute or anything else. A header
+/// that is not one run of text (its name or its `{` from a macro, or its start from
+/// a macro the rest is not in) forbids it too; one written wholly in a macro body is
+/// read in that body. Conservative: it reads no expansion.
 pub(super) fn opening_forbids_multi_component_tail(
     ast: &Ast,
     sm: &SourceManager,
     d: DeclId,
-    body: Span,
+    ext: &DeclExtent,
     open_file: FileId,
     open_offset: u64,
 ) -> bool {
     if ast.decls.namespace(d).is_some_and(NamespaceData::is_inline) {
         return true;
     }
+    let body = ext.body;
     let header_end = if body.lo.is_valid() {
         let b_loc = if body.lo.is_macro() { sm.expansion_span(body.lo).lo } else { body.lo };
         sm.offset_of(b_loc)
@@ -1172,17 +1201,92 @@ pub(super) fn opening_forbids_multi_component_tail(
         }
     }
 
-    // Also lex the opening header slice so empty `[[]]`, unknown `[[vendor::x]]`,
-    // and GNU `__attribute__((...))` attributes (even when dropped by sema or
-    // attached to the innermost nested component) are caught without false positives
-    // inside comments.
-    if let Some(end) = header_end
-        && let Some(slice) = sm.text(open_file).get(open_offset as usize..end as usize)
-        && header_has_attribute_tokens(slice)
-    {
-        return true;
+    // WD3: the header's text, as one run, holds nothing but `inline`, `namespace`,
+    // `::` and the names this opening declares.
+    match header_text(sm, ext, open_file, open_offset) {
+        Some(slice) => {
+            header_has_foreign_tokens(slice, &opening_names(ast, sm, d, open_file, open_offset))
+        }
+        None => true,
     }
-    false
+}
+
+/// The header of the opening `ext` (from its first token to its `{`) as one run of
+/// text: in `open_file` when none of its start, name and `{` comes from a macro;
+/// in a macro body when all three come from one expansion and are spelled in
+/// order in one file. `None` otherwise (WD3).
+fn header_text<'a>(
+    sm: &'a SourceManager,
+    ext: &DeclExtent,
+    open_file: FileId,
+    open_offset: u64,
+) -> Option<&'a str> {
+    let (lo, name, brace) = (ext.full.lo, ext.name.lo, ext.body.lo);
+    if !lo.is_valid() || !brace.is_valid() {
+        return None;
+    }
+    let name = if name.is_valid() { name } else { lo };
+    if !lo.is_macro() && !name.is_macro() && !brace.is_macro() {
+        let (f, end) = sm.offset_of(brace)?;
+        let end = u64::from(end);
+        if f != open_file || end <= open_offset {
+            return None;
+        }
+        return sm.text(open_file).get(open_offset as usize..end as usize);
+    }
+    if lo.is_macro() && name.is_macro() && brace.is_macro() {
+        let exp = sm.expansion_loc(lo);
+        if sm.expansion_loc(name) != exp || sm.expansion_loc(brace) != exp {
+            return None;
+        }
+        let (f1, a) = sm.offset_of(sm.spelling_loc(lo))?;
+        let (f2, b) = sm.offset_of(sm.spelling_loc(brace))?;
+        if f1 != f2 || a >= b {
+            return None;
+        }
+        return sm.text(f1).get(a as usize..b as usize);
+    }
+    None
+}
+
+/// The names the opening of `d` spells: `d`'s, its enclosing namespaces' (the
+/// leading components of a nested-form opening) and those of the namespaces
+/// nested in it that share its opening (`namespace legacy::a::b {`).
+fn opening_names(
+    ast: &Ast,
+    sm: &SourceManager,
+    d: DeclId,
+    open_file: FileId,
+    open_offset: u64,
+) -> Vec<Vec<u8>> {
+    let name_of = |x: DeclId| {
+        let mut s = String::new();
+        ast.write_decl_name(x, false, &mut s);
+        s.into_bytes()
+    };
+    let mut names = Vec::new();
+    let mut cur = Some(d);
+    for _ in 0..256 {
+        let Some(x) = cur else { break };
+        if ast.decls.get(x).kind() != DeclKind::Namespace {
+            break;
+        }
+        names.push(name_of(x));
+        cur = ast.decls.get(x).ctx();
+    }
+    let mut stack = vec![d];
+    while let Some(x) = stack.pop() {
+        for m in ast.decls.members(x) {
+            if ast.decls.get(m).kind() == DeclKind::Namespace
+                && ast.decl_extents.get(m).and_then(|e| opening_start(sm, e.full))
+                    == Some((open_file, open_offset))
+            {
+                names.push(name_of(m));
+                stack.push(m);
+            }
+        }
+    }
+    names
 }
 
 fn loc_in_header(
@@ -1203,15 +1307,22 @@ fn loc_in_header(
     f == open_file && off >= open_offset && header_end.is_none_or(|end| off < end)
 }
 
-fn header_has_attribute_tokens(slice: &str) -> bool {
+/// Whether the header text `slice` holds a token other than `inline`,
+/// `namespace`, `::` and one of `names` (WD3): an attribute (`[[`, a GNU
+/// `__attribute__`, `__declspec`, `alignas`), a macro's name, `_Pragma`, a
+/// directive. Comments are not tokens.
+fn header_has_foreign_tokens(slice: &str, names: &[Vec<u8>]) -> bool {
     let sm = SourceManager::new();
     let Ok(file) = sm.add_virtual("<ns-header>", slice.to_owned()) else {
-        return false;
+        return true;
     };
     let interner = Interner::new();
-    let attr_gnu = interner.intern("__attribute__");
-    let attr_gnu_short = interner.intern("__attribute");
-    let attr_declspec = interner.intern("__declspec");
+    let mut allowed = vec![interner.intern("namespace"), interner.intern("inline")];
+    for n in names {
+        if let Ok(n) = std::str::from_utf8(n) {
+            allowed.push(interner.intern(n));
+        }
+    }
     let opts = LexOptions::new(Std::Cxx26);
     let base = sm.loc(file, 0);
     let mut lx = Lexer::new(&sm, &interner, file, base, opts);
@@ -1219,13 +1330,9 @@ fn header_has_attribute_tokens(slice: &str) -> bool {
         let tok = lx.next();
         match tok.kind {
             TokKind::Eof => return false,
-            TokKind::Punct(Punct::LSquare) => return true,
-            TokKind::Identifier(sym)
-                if sym == attr_gnu || sym == attr_gnu_short || sym == attr_declspec =>
-            {
-                return true;
-            }
-            _ => {}
+            TokKind::Punct(Punct::ColonColon) => {}
+            TokKind::Identifier(sym) if allowed.contains(&sym) => {}
+            _ => return true,
         }
     }
 }
@@ -1343,12 +1450,13 @@ fn collect_block_movers<L: BasisPartLoader>(
                     stack.push(member);
                     continue;
                 }
-                // M6: directives, using-declarations, aliases, static_asserts, etc. are not units.
+                // M6: directives, static_asserts, etc. are not units. SF-D1 (FR4): a
+                // using-declaration or a namespace alias with a unit key is one, as the
+                // members fact (§2.2 kind 3) and so the fold's pin sets have it: the movers
+                // here are the same set, or a block holding only one votes `keep` where the
+                // fold moves it (`unit_key` below drops the keyless ones).
                 DeclKind::UsingDirective
-                | DeclKind::Using
                 | DeclKind::UsingShadow
-                | DeclKind::UsingEnum
-                | DeclKind::NamespaceAlias
                 | DeclKind::StaticAssert
                 | DeclKind::AccessSpec
                 | DeclKind::Empty => continue,

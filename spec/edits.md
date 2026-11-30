@@ -517,7 +517,7 @@ Reason := none = 0 | macro_body = 1 | pasted = 2 | crossing = 3 | not_a_file = 4
         | directive = 10 | instantiated = 11 | rebuilt = 13 | captured_at_instance = 14
         | unsupported_role = 15 | outcome_only = 16
         | include_split = 24 | nested_opening = 25 | unkeyed_unit = 26
-        | inline_mismatch = 27
+        | inline_mismatch = 27 | to_ambiguous = 28
 
 MacroSite := name_start: uv          offset, in the claim's file, of the name token of the outermost
                                       macro invocation the bytes are an argument of or were produced by
@@ -557,7 +557,13 @@ namespace a::b` and `namespace [[attr]] a::b` are ill-formed in C++).
 unit under `from` with no unit key (`09-namespace-migration.md` §5.3).
 `inline_mismatch` = 27 (WP-193 fix round 2): the root opening being renamed
 and a declaration of the destination namespace that some observer sees
-disagree on `inline` (§5.3 of `09`, the root form). All were added without
+disagree on `inline` (§5.3 of `09`, the root form); from WP-193 fix round 3
+also an opening written without `inline` of an inline root, and from fix
+round 4 an opening written `inline` of a root that has a declaration not
+written `inline` (`migrate.md` §9). `to_ambiguous` = 28 (WP-193 fix round 4):
+renaming the opening declares a prefix of the destination in a scope where
+its name would also be found as another declaration, or would hide one
+(`migrate.md` §4.6). All were added without
 a change of shard format version, as `instantiated`, `rebuilt` and
 `captured_at_instance` were.
 

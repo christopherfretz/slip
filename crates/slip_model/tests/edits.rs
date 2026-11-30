@@ -1243,6 +1243,7 @@ fn edits_reason_values() {
         (Reason::NestedOpening, 25, "nested_opening"),
         (Reason::UnkeyedUnit, 26, "unkeyed_unit"),
         (Reason::InlineMismatch, 27, "inline_mismatch"),
+        (Reason::ToAmbiguous, 28, "to_ambiguous"),
     ];
     for (reason, n, name) in all {
         assert_eq!(reason as u64, n, "{name}");
