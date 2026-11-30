@@ -297,8 +297,7 @@ fn eval_unqualified<L: BasisPartLoader>(
     if input.how == Lookup::Both {
         let whole_span = whole_name_span(ctx, qual, input.name);
         let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        let pins =
-            if first_captured { Vec::new() } else { ordinary_pin_set(ent, cinfo, false) };
+        let pins = if first_captured { Vec::new() } else { ordinary_pin_set(ent, cinfo, false) };
         return Ok(Decision::Refuse(Refusal {
             file,
             lo,
@@ -522,11 +521,8 @@ fn ro_keep_or_skip<L: BasisPartLoader>(
     name: Span,
 ) -> Decision {
     let vote = keep_vote_site(ctx, qual, name);
-    let macro_keeps = if qual.components.is_empty() {
-        Vec::new()
-    } else {
-        macro_body_qualifier_keeps(ctx, qual)
-    };
+    let macro_keeps =
+        if qual.components.is_empty() { Vec::new() } else { macro_body_qualifier_keeps(ctx, qual) };
     if vote.is_some() || !macro_keeps.is_empty() {
         Decision::Keep { vote, macro_keeps }
     } else {
