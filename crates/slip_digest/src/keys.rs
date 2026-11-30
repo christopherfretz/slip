@@ -247,20 +247,16 @@ impl Walk<'_> {
     /// rules along the chain if `view` is `Some(true)`, none if
     /// `Some(false)`. `None` is the entity's own key, mapped if it is
     /// owned (rule 1).
-    /// Looks up a memoised key (or `depth_aborted_ns` fast path) for entity `e`.
-    /// Returns `(Some(hit), _)` on a height-valid hit or namespace `TOO_DEEP`
-    /// short-circuit; otherwise `(None, already_memoised)`.
+    /// Looks up a memoised key for entity `e`. Returns `(Some(hit), _)` on
+    /// a height-valid hit or namespace `TOO_DEEP` short-circuit; otherwise
+    /// `(None, already_memoised)`. A clean memo answers the same in any
+    /// context (`pure.rs`), so it comes before the in-progress check.
     fn lookup_key_memo(
         &mut self,
         e: DeclId,
         view: Option<bool>,
         is_ns: bool,
     ) -> (Option<KeyRes>, bool) {
-        if is_ns && self.depth_aborted_ns.contains(&(e, view)) {
-            self.aborts += 1;
-            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT + 1);
-            return (Some(KeyRes::None(Some(TOO_DEEP))), false);
-        }
         let memo = match view {
             None => self.keys.get(&e).copied(),
             Some(b) => self.owned_state.views.get(&(e, b)).copied(),
@@ -290,6 +286,7 @@ impl Walk<'_> {
         res: KeyRes,
         keyed: Option<(bool, Key)>,
         marks: (u64, u64, u64, u64),
+        filter: crate::pure::Filter,
     ) {
         let (e, view) = target;
         let (is_ns, already_memoised) = flags;
@@ -311,11 +308,33 @@ impl Walk<'_> {
             && self.node_aborts == node_aborts
         {
             if is_ns && entry_depth == 0 && res == KeyRes::None(Some(TOO_DEEP)) {
-                self.depth_aborted_ns.insert((e, view));
+                self.depth_aborted_ns.insert((e, view), filter);
             } else {
-                self.key_abort_memo.insert((e, view, entry_depth), res);
+                self.key_abort_memo.insert((e, view, entry_depth), (res, filter));
             }
         }
+    }
+
+    /// A pure abort of `e`'s key in `view` that may be served here
+    /// (`pure.rs`): at this depth, or for a namespace whose key aborted
+    /// from depth 0, at any depth (`depth_aborted_ns`). After the
+    /// in-progress check, as the cold walk makes it first.
+    fn key_abort_hit(&mut self, e: DeclId, view: Option<bool>, is_ns: bool) -> Option<KeyRes> {
+        let (k, f, limit) = if let Some(f) = self.depth_aborted_ns.get(&(e, view)).filter(|_| is_ns)
+        {
+            (KeyRes::None(Some(TOO_DEEP)), f, crate::walk::DEPTH_LIMIT + 1)
+        } else {
+            let (k, f) = self.key_abort_memo.get(&(e, view, self.depth))?;
+            (*k, f, crate::walk::DEPTH_LIMIT)
+        };
+        if !self.pure_serves(f) {
+            return None;
+        }
+        let f = f.clone();
+        self.pure_hit(&f);
+        self.aborts += 1;
+        self.max_depth = self.max_depth.max(limit);
+        Some(k)
     }
 
     fn key_in(&mut self, d: DeclId, view: Option<bool>) -> KeyRes {
@@ -334,16 +353,14 @@ impl Walk<'_> {
         if let Some(k) = hit {
             return k;
         }
-        if self.keys_in_progress.contains(&e) {
+        if self.keys_in_progress.check(e) {
             // What is computed above this point depends on the path that
             // reached the cycle: not memoised, as for a depth abort.
             self.aborts += 1;
             self.cycle_aborts += 1;
             return KeyRes::None(Some(KEY_CYCLE));
         }
-        if let Some(&k) = self.key_abort_memo.get(&(e, view, self.depth)) {
-            self.aborts += 1;
-            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+        if let Some(k) = self.key_abort_hit(e, view, is_ns) {
             return k;
         }
         // WP-144: resolve `entity_view(e)` before marking `e` in
@@ -351,6 +368,7 @@ impl Walk<'_> {
         let (aborts, cycle_aborts, node_aborts) =
             (self.aborts, self.cycle_aborts, self.node_aborts);
         let h_mark = self.start_height();
+        let mark = self.pure_start();
         let view_cause = if view.is_none() && !self.rules.is_empty() && self.has_existing() {
             let (_, c) = self.entity_view_res(e);
             c.or_else(|| self.existing_state.probe_causes.get(&e).copied())
@@ -366,6 +384,7 @@ impl Walk<'_> {
         // stand for the traces it skips).
         if !self.enter() {
             let _ = self.finish_height(h_mark);
+            let _ = self.pure_end(mark, false);
             crate::rule_use::forget(self, e, view, crate::rule_use::rank(false, h_mark.1));
             return KeyRes::None(Some(TOO_DEEP));
         }
@@ -397,6 +416,7 @@ impl Walk<'_> {
         self.keys_in_progress.remove(&e);
         self.leave();
         let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         self.store_key_memo(
             (e, view),
             (is_ns, already_memoised),
@@ -404,6 +424,7 @@ impl Walk<'_> {
             res,
             keyed,
             (aborts, cycle_aborts, node_aborts, rooted),
+            filter,
         );
         res
     }

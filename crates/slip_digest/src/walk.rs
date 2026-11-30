@@ -69,7 +69,7 @@ pub(crate) struct UnitState {
     pub types: FastMap<u64, (TypeRef, u32)>,
     /// Depth-aborted type digests that referenced a local entity of this unit,
     /// keyed by `(raw, no_exc, entry_depth)` (WP-208 FR1).
-    pub abort_types: FastMap<(u32, bool, u32), TypeRef>,
+    pub abort_types: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     /// The expression walk's state.
     pub expr: ExprState,
     /// The left-out facts of the unit's own spellings, in walk order
@@ -372,6 +372,8 @@ pub(crate) struct Walk<'a> {
     /// namespaces are written by their dependency-view key without R1, R2,
     /// or `ns_table`, using the separate probe memos.
     pub probe: u32,
+    /// Memoised computations open (`pure::Walk::pure_start`).
+    pub(crate) pure_open: u32,
     /// Separate memos swapped into `Walk` while `probe > 0`.
     pub probe_memos: ProbeMemos,
     /// References to namespaces under rules (`ns_refs.rs`, WP-141).
@@ -394,32 +396,32 @@ pub(crate) struct Walk<'a> {
     /// `(entity, view, entry_depth)` (WP-208 FR1). Filled only on pure
     /// `DEPTH_LIMIT` aborts (`cycle_aborts`, `node_aborts`, and `self_rooted`
     /// unchanged); swapped with [`ProbeMemos`] in probe mode.
-    pub key_abort_memo: FastMap<(DeclId, Option<bool>, u32), KeyRes>,
+    pub key_abort_memo: FastMap<(DeclId, Option<bool>, u32), (KeyRes, crate::pure::Filter)>,
     /// Namespaces whose key computation in `view` already hit `TOO_DEEP` from
     /// `self.depth == 0` (intrinsic parent-chain height > `DEPTH_LIMIT`):
     /// every subsequent lookup at any depth returns `KeyRes::None(Some(TOO_DEEP))`
     /// in O(1) time and O(1) stack without altering `Walk::keys` (WP-208).
     /// Keyed by `(entity, view)` and swapped with [`ProbeMemos`] (WP-208 FR1).
-    pub depth_aborted_ns: FastSet<(DeclId, Option<bool>)>,
+    pub depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
     /// Entities whose key is being computed: a cycle is `Unaccounted`.
-    pub keys_in_progress: FastSet<DeclId>,
+    pub keys_in_progress: crate::pure::InProgress,
     /// The unit digests of content-keyed entities, needed by their keys,
     /// paired with intrinsic `DEPTH_LIMIT` height (WP-208).
     pub content: FastMap<DeclId, (Hashed, u32)>,
     /// Per-walk depth-aborted content digests, keyed by `(entity, entry_depth)`
     /// (WP-208 FR1). Swapped with [`ProbeMemos`].
-    pub content_abort_memo: FastMap<(DeclId, u32), Hashed>,
-    pub content_in_progress: FastSet<DeclId>,
+    pub content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    pub content_in_progress: crate::pure::InProgress,
     /// Content digests of the constants a pointer names (`PtrBase::Const`),
     /// by `ConstValueId` index (`value::const_digest`), paired with intrinsic
     /// `DEPTH_LIMIT` height (WP-208).
     pub const_memo: FastMap<u32, (Hashed, u32)>,
     /// Per-walk depth-aborted constant digests (`by_value == 0`), keyed by
     /// `(const_id, entry_depth)` and paired with their names digest (WP-208 FR1).
-    pub const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>)>,
+    pub const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
     /// Per-walk depth-aborted constant digests (`by_value > 0`), keyed by
     /// `(const_id, entry_depth)` (WP-208 FR1).
-    pub const_abort_memo_by_value: FastMap<(u32, u32), Hashed>,
+    pub const_abort_memo_by_value: FastMap<(u32, u32), (Hashed, crate::pure::Filter)>,
     /// The scopes whose unnamed types and fields have been numbered
     /// (`spec/digest.md` §3.3), and each one's ordinal.
     pub ordinal_scopes: FastSet<DeclId>,
@@ -495,7 +497,7 @@ pub(crate) struct Walk<'a> {
     /// entry_depth)` (WP-036 F4; per-walk and swapped with [`ProbeMemos`] in
     /// WP-208 FR1). Not discarded at key boundaries or when `type_nesting == 0`,
     /// preventing exponential re-walks on shared DAGs past `DEPTH_LIMIT`.
-    pub abort_memo: FastMap<(u32, bool, u32), TypeRef>,
+    pub abort_memo: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     /// `digest.bytes` (`spec/digest.md` §12).
     pub bytes: u64,
     /// Whether the own spelling of a typedef-name holds a left-out fact
@@ -690,23 +692,23 @@ pub(crate) struct TypeState {
 pub(crate) struct ProbeMemos {
     type_memo: FastMap<u32, (TypeRef, u32)>,
     type_memo_no_exc: FastMap<u32, (TypeRef, u32)>,
-    abort_memo: FastMap<(u32, bool, u32), TypeRef>,
+    abort_memo: FastMap<(u32, bool, u32), (TypeRef, crate::pure::Filter)>,
     keys: FastMap<DeclId, (KeyRes, u32)>,
-    key_abort_memo: FastMap<(DeclId, Option<bool>, u32), KeyRes>,
-    depth_aborted_ns: FastSet<(DeclId, Option<bool>)>,
-    keys_in_progress: FastSet<DeclId>,
+    key_abort_memo: FastMap<(DeclId, Option<bool>, u32), (KeyRes, crate::pure::Filter)>,
+    depth_aborted_ns: FastMap<(DeclId, Option<bool>), crate::pure::Filter>,
+    keys_in_progress: crate::pure::InProgress,
     views: HashMap<(DeclId, bool), (KeyRes, u32)>,
     content: FastMap<DeclId, (Hashed, u32)>,
-    content_abort_memo: FastMap<(DeclId, u32), Hashed>,
-    content_in_progress: FastSet<DeclId>,
+    content_abort_memo: FastMap<(DeclId, u32), (Hashed, crate::pure::Filter)>,
+    content_in_progress: crate::pure::InProgress,
     content_emits: FastMap<DeclId, Vec<DeclId>>,
     content_relaxed: FastMap<DeclId, crate::relax::RelaxedDraft>,
     /// `Walk::content_operands`, with `content` (WP-156 fix round 7).
     content_operands: FastMap<DeclId, Option<Hashed>>,
     const_memo: FastMap<u32, (Hashed, u32)>,
     const_memo_by_value: FastMap<u32, (Hashed, u32)>,
-    const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>)>,
-    const_abort_memo_by_value: FastMap<(u32, u32), Hashed>,
+    const_abort_memo: FastMap<(u32, u32), (Hashed, Option<Digest>, crate::pure::Filter)>,
+    const_abort_memo_by_value: FastMap<(u32, u32), (Hashed, crate::pure::Filter)>,
 }
 
 /// Saved walk state while an outermost probe call is active.
@@ -737,6 +739,7 @@ impl<'a> Walk<'a> {
             owned_state: crate::owned::OwnedState::default(),
             existing_state: crate::owned::ExistingState::default(),
             probe: 0,
+            pure_open: 0,
             probe_memos: ProbeMemos::default(),
             ns_refs: crate::ns_refs::NsRefState::default(),
             type_memo: FastMap::default(),
@@ -744,11 +747,11 @@ impl<'a> Walk<'a> {
             aligned_sugar: FastMap::default(),
             keys: FastMap::default(),
             key_abort_memo: FastMap::default(),
-            depth_aborted_ns: FastSet::default(),
-            keys_in_progress: FastSet::default(),
+            depth_aborted_ns: FastMap::default(),
+            keys_in_progress: crate::pure::InProgress::default(),
             content: FastMap::default(),
             content_abort_memo: FastMap::default(),
-            content_in_progress: FastSet::default(),
+            content_in_progress: crate::pure::InProgress::default(),
             const_memo: FastMap::default(),
             const_abort_memo: FastMap::default(),
             const_abort_memo_by_value: FastMap::default(),
@@ -893,6 +896,10 @@ impl<'a> Walk<'a> {
     pub(crate) fn enter_probe(&mut self) -> Option<ProbeSaved> {
         let saved = if self.probe == 0 {
             self.swap_probe_memos();
+            // Probe keys and contents are in progress only inside probe
+            // writing: the sets start empty, so what a probe checks in them
+            // does not depend on the context (`pure.rs`).
+            debug_assert!(self.keys_in_progress.is_empty() && self.content_in_progress.is_empty());
             self.dropped += 1;
             let rule_use = self.rule_use.take();
             let bytes = self.bytes;
@@ -917,6 +924,8 @@ impl<'a> Walk<'a> {
             self.bytes = s.bytes;
             self.rule_use = s.rule_use;
             self.dropped -= 1;
+            self.keys_in_progress.clear_log();
+            self.content_in_progress.clear_log();
             self.swap_probe_memos();
         }
     }

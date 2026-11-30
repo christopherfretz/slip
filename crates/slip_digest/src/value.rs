@@ -57,6 +57,7 @@ use slip_kiln::kiln::ast::{ConstValueId, DeclId, ExprId, StringLitId};
 use slip_model::Digest;
 
 use crate::Cause;
+use crate::pure::Filter;
 use crate::refs::REF_NONE;
 use crate::stream::{Hashed, Stream};
 use crate::tables::{
@@ -1098,27 +1099,49 @@ fn memo_mut<'w>(w: &'w mut Walk<'_>) -> &'w mut crate::walk::FastMap<u32, (Hashe
     if w.by_value > 0 { &mut w.const_memo_by_value } else { &mut w.const_memo }
 }
 
-/// Looks up a depth-aborted constant digest at entry depth `d_outer`.
-fn lookup_const_abort(w: &mut Walk<'_>, cx: &mut Ctx, i: u32, d_outer: u32) -> Option<Hashed> {
-    let h = if w.by_value > 0 {
-        w.const_abort_memo_by_value.get(&(i, d_outer)).copied()?
+/// The depth-aborted digest of constant `i` at entry depth `d_outer`, its
+/// names digest (`None` by value) and its filter (`pure.rs`).
+fn const_abort<'w>(
+    w: &'w Walk<'_>,
+    i: u32,
+    d_outer: u32,
+) -> Option<(Hashed, Option<Digest>, &'w Filter)> {
+    if w.by_value > 0 {
+        w.const_abort_memo_by_value.get(&(i, d_outer)).map(|(h, f)| (*h, None, f))
     } else {
-        let (h, names) = w.const_abort_memo.get(&(i, d_outer)).copied()?;
+        w.const_abort_memo.get(&(i, d_outer)).map(|(h, names, f)| (*h, *names, f))
+    }
+}
+
+/// Looks up a depth-aborted constant digest at entry depth `d_outer`.
+/// `checked`: whether it may be served here was decided by [`compute`]
+/// (in its context, where every constant it computes is computed; a
+/// child is read from inside its parent's stream, deeper in keys);
+/// otherwise it is decided here.
+fn lookup_const_abort(
+    w: &mut Walk<'_>,
+    cx: &mut Ctx,
+    (i, d_outer): (u32, u32),
+    checked: bool,
+) -> Option<Hashed> {
+    let (h, names, f) = const_abort(w, i, d_outer)?;
+    if !checked && !w.pure_serves(f) {
+        return None;
+    }
+    let f = f.clone();
+    w.pure_hit(&f);
+    if w.by_value == 0 {
         cx.local_names.insert(i, names);
-        h
-    };
+    }
     w.aborts += 1;
     w.max_depth = w.max_depth.max(crate::walk::DEPTH_LIMIT);
     Some(h)
 }
 
-/// Whether constant `i` already has a depth-aborted entry at `d_outer`.
+/// Whether constant `i` has a depth-aborted entry at `d_outer` that may be
+/// served here.
 fn has_const_abort(w: &Walk<'_>, i: u32, d_outer: u32) -> bool {
-    if w.by_value > 0 {
-        w.const_abort_memo_by_value.contains_key(&(i, d_outer))
-    } else {
-        w.const_abort_memo.contains_key(&(i, d_outer))
-    }
+    const_abort(w, i, d_outer).is_some_and(|(_, _, f)| w.pure_serves(f))
 }
 
 /// The content digest of constant `c` (`PtrBase/Const.0`): from the
@@ -1135,7 +1158,7 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
         // own entry depth: a pure depth abort among them is at
         // `cx.d_outer`, and a hit is an abort of the parent too (`aborts`).
         let d_outer = cx.d_outer;
-        if let Some(h) = lookup_const_abort(w, cx, i, d_outer) {
+        if let Some(h) = lookup_const_abort(w, cx, (i, d_outer), true) {
             return h;
         }
         if let Some(&(h, height)) = memo(w).get(&i) {
@@ -1145,7 +1168,7 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
         // Unreachable with Kiln's store (a value names earlier values
         // only, and those are computed first). Never a child `compute`
         // skipped as a pure depth abort: that one is looked up above.
-        debug_assert!(!has_const_abort(w, i, d_outer), "constant {i} skipped at {d_outer}");
+        debug_assert!(const_abort(w, i, d_outer).is_none(), "constant {i} skipped at {d_outer}");
         return Hashed { digest: Digest([0; 32]), cause: Some(OUT_OF_ORDER), bytes: 0 };
     }
     if let Some(&(h, height)) = memo(w).get(&i)
@@ -1153,7 +1176,7 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
     {
         return h;
     }
-    if let Some(h) = lookup_const_abort(w, cx, i, w.depth) {
+    if let Some(h) = lookup_const_abort(w, cx, (i, w.depth), false) {
         return h;
     }
     if let Some(&h) = cx.local.get(&i) {
@@ -1168,7 +1191,7 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
         cx.tainted = true;
         return h;
     }
-    if let Some(h) = lookup_const_abort(w, cx, i, w.depth) {
+    if let Some(h) = lookup_const_abort(w, cx, (i, w.depth), false) {
         return h;
     }
     if let Some(&(h, height)) = memo(w).get(&i)
@@ -1184,6 +1207,10 @@ fn const_digest(w: &mut Walk<'_>, cx: &mut Ctx, c: ConstValueId) -> Hashed {
 /// budget), in increasing id order (children first), with the unit's local
 /// state put aside. `false` past the depth limit.
 fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
+    // Never inside another: `const_digest` computes nothing while
+    // computing (WP-208 fix round 3, K5: `cx.d_outer` was saved and
+    // restored around the call for nothing).
+    debug_assert!(!cx.computing, "compute inside compute");
     let d_outer = w.depth;
     if !w.enter() {
         return false;
@@ -1207,7 +1234,7 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
     todo.sort_by_key(|v| v.index());
     let saved_unit = std::mem::take(&mut w.unit);
     w.in_key += 1;
-    let (budget, tainted, saved_d_outer) = (cx.budget, cx.tainted, cx.d_outer);
+    let (budget, tainted) = (cx.budget, cx.tainted);
     cx.computing = true;
     cx.d_outer = d_outer;
     // Each constant's names digest is its own (digest §9 "The names
@@ -1221,12 +1248,14 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
         let (aborts, cycle_aborts, node_aborts, rooted) =
             (w.aborts, w.cycle_aborts, w.node_aborts, w.local.self_rooted);
         let h_mark = w.start_height();
+        let mark = w.pure_start();
         let outer = symbolic.then(|| w.names_start());
         let mut s = Stream::new();
         write_value(w, &mut s, v, cx);
         let names = outer.and_then(|o| w.names_end(o));
         let h = w.hashed(s.finish(VALUE_TAG));
         let wv_h = w.finish_height(h_mark);
+        let filter = w.pure_end(mark, w.aborts == aborts);
         let total_h = 1 + wv_h.max(cx.child_height);
         let pure_depth_abort = !cx.tainted
             && w.aborts != aborts
@@ -1235,9 +1264,9 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
             && w.local.self_rooted == rooted;
         if pure_depth_abort {
             if w.by_value > 0 {
-                w.const_abort_memo_by_value.insert((v.index(), d_outer), h);
+                w.const_abort_memo_by_value.insert((v.index(), d_outer), (h, filter));
             } else {
-                w.const_abort_memo.insert((v.index(), d_outer), (h, names));
+                w.const_abort_memo.insert((v.index(), d_outer), (h, names, filter));
                 cx.local_names.insert(v.index(), names);
             }
         } else if cx.tainted || w.aborts != aborts || w.local.self_rooted != rooted {
@@ -1251,7 +1280,7 @@ fn compute(w: &mut Walk<'_>, cx: &mut Ctx, root: ConstValueId) -> bool {
         }
     }
     cx.computing = false;
-    (cx.budget, cx.tainted, cx.d_outer) = (budget, tainted, saved_d_outer);
+    (cx.budget, cx.tainted) = (budget, tainted);
     w.in_key -= 1;
     w.unit = saved_unit;
     w.leave();

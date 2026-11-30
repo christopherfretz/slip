@@ -48,7 +48,7 @@ impl Walk<'_> {
             return h;
         }
         let already_memoised = self.content.contains_key(&e);
-        if !self.content_in_progress.insert(e) {
+        if !self.content_in_progress.check_insert(e) {
             // Not memoised above this point (`Walk::aborts`).
             self.aborts += 1;
             self.cycle_aborts += 1;
@@ -58,7 +58,11 @@ impl Walk<'_> {
                 bytes: 0,
             };
         }
-        if let Some(&h) = self.content_abort_memo.get(&(e, self.depth)) {
+        if let Some((h, f)) = self.content_abort_memo.get(&(e, self.depth))
+            && self.pure_serves(f)
+        {
+            let (h, f) = (*h, f.clone());
+            self.pure_hit(&f);
             self.content_in_progress.remove(&e);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
@@ -69,6 +73,10 @@ impl Walk<'_> {
         let node_aborts = self.node_aborts;
         let rooted = self.local.self_rooted;
         let h_mark = self.start_height();
+        // The keys are put aside below: what the computation checks in
+        // the keys' set it checks in one that starts empty, which is not
+        // in its filter (`pure.rs`).
+        let mark = self.pure_start();
         let read = crate::units::read_decl(self, e);
         // A unit digest of its own: a fresh unit state, and not inside the
         // key computation that may have asked for it.
@@ -113,6 +121,7 @@ impl Walk<'_> {
         self.restore_unit(saved);
         let h = self.hashed(h);
         let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         self.content_in_progress.remove(&e);
         if !already_memoised && self.aborts == aborts {
             self.content.insert(e, (h, height));
@@ -124,7 +133,7 @@ impl Walk<'_> {
             && self.node_aborts == node_aborts
             && self.local.self_rooted == rooted
         {
-            self.content_abort_memo.insert((e, h_mark.1), h);
+            self.content_abort_memo.insert((e, h_mark.1), (h, filter));
         }
         if kept && !emits.is_empty() {
             self.content_emits.insert(e, emits);

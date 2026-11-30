@@ -2852,6 +2852,35 @@ that would pass a bound is indeterminate with the cause
   8–24 µs and 150–195 bytes per entry depth. Under `NODE_LIMIT`,
   memo-warmth dependence is the same defect class and remains open as a
   documented limit (`docs/wp/WP-208.md`).
+- **When a pure abort is served (WP-208 fix round 3).** A pure abort met
+  no cycle, so every in-progress check its computation made answered
+  "absent": of the keys in progress, the content-keyed entities in
+  progress, and the namespaces and entities whose `listed` and
+  `existing` are in progress. Its entry is served only where each of
+  those checks would answer "absent" again:
+  - Each entry carries its *filter*: exactly the entities, by set, that
+    its computation checked, with the filters of the pure aborts it was
+    served (a computation that met no abort adds nothing to the
+    computation around it).
+  - The entry is served where none of them is in progress; elsewhere
+    the lookup misses and the walk is cold. The entry's own entity is
+    checked before the lookup, as the cold walk checks it.
+  - Then every check the cold walk makes answers as the stored
+    computation's did, and the cold walk is that computation: the hit
+    equals the cold walk. A key the cut-off subtree entered may be an
+    ancestor where the entry is asked for later; there the cold walk
+    stops at it with `key/cycle`, and the entry is not served.
+  - Clean memos need no filter. A computation that met no abort and
+    reached an entity that is in progress where it is asked for later
+    would reach that entity's computation, which reaches it: a cycle,
+    which is an abort. A clean hit comes before the in-progress check
+    and answers the same in any context.
+  - A set put aside (the keys inside a content digest, both sets in
+    probe writing) is replaced by an empty one. What a computation
+    checks in it does not depend on the context and is not in the
+    filter of a computation around. `listed` and `existing` entries,
+    which probe writing does not swap, are also keyed by whether probe
+    writing is on.
 - **What a memo hit leaves out (WP-208 fix round 2).** A hit, clean or
   pure abort, stands for the computation it skips: its digest and cause,
   and everything else that computation writes. Each such side channel is

@@ -499,7 +499,7 @@ pub(crate) fn local_parent(
     e: DeclId,
 ) -> Result<(Parent, Option<Cause>), Option<Cause>> {
     let o = owner_of(w, e).map_err(Some)?;
-    if w.content_in_progress.contains(&o) {
+    if w.content_in_progress.check(o) {
         // Inside the owner's own content digest, which is its key (a
         // consteval block's closure): the owner is `SELF_KEY`, which
         // means the unit being digested; what depends on it is not

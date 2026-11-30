@@ -107,14 +107,24 @@ impl Walk<'_> {
             self.op_refs += u64::from(t.refs);
             return Some(t);
         }
-        if let Some(&t) = self.abort_memo.get(&(raw, no_exc, self.depth)) {
+        // A pure abort that may be served here (`pure.rs`).
+        let at = (raw, no_exc, self.depth);
+        if let Some((t, f)) = self.abort_memo.get(&at)
+            && self.pure_serves(f)
+        {
+            let (t, f) = (*t, f.clone());
+            self.pure_hit(&f);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
             self.left_out += u64::from(t.spelling);
             self.op_refs += u64::from(t.refs);
             return Some(t);
         }
-        if let Some(&t) = self.unit.abort_types.get(&(raw, no_exc, self.depth)) {
+        if let Some((t, f)) = self.unit.abort_types.get(&at)
+            && self.pure_serves(f)
+        {
+            let (t, f) = (*t, f.clone());
+            self.pure_hit(&f);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
             self.unit.local_uses += 1;
@@ -180,6 +190,7 @@ impl Walk<'_> {
         let rooted = self.local.self_rooted;
         let left_out = self.left_out;
         let refs = self.op_refs;
+        let mark = self.pure_start();
         let mut s = Stream::new();
         // The expression state is the unit's: a memoised type must not
         // depend on it (`Walk::take_expr_state`).
@@ -202,6 +213,7 @@ impl Walk<'_> {
         self.unit.expr = expr;
         self.leave();
         let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         let h = s.finish(TYPE_TAG);
         let h = self.hashed(h);
         let t = TypeRef {
@@ -227,9 +239,9 @@ impl Walk<'_> {
                 && same_root
             {
                 if used_local {
-                    self.unit.abort_types.insert((raw, no_exc, h_mark.1), t);
+                    self.unit.abort_types.insert((raw, no_exc, h_mark.1), (t, filter));
                 } else {
-                    self.abort_memo.insert((raw, no_exc, h_mark.1), t);
+                    self.abort_memo.insert((raw, no_exc, h_mark.1), (t, filter));
                 }
             }
         }

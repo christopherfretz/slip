@@ -44,6 +44,7 @@ use slip_model::transform::{FileClass, Ownership};
 
 use crate::Cause;
 use crate::keys::{KEY_CYCLE, KeyRes, Role, info};
+use crate::pure::{Filter, InProgress};
 use crate::units::REDECL_LIMIT;
 use crate::walk::{TOO_DEEP, Walk};
 
@@ -430,18 +431,21 @@ pub(crate) struct ExistingState {
     /// Whether a namespace is listed (`Walk::existing`), paired with any
     /// probe-abort cause and its intrinsic `DEPTH_LIMIT` height (WP-208).
     listed: HashMap<DeclId, (bool, Option<Cause>, u32)>,
-    /// Depth-aborted `listed_res` results, keyed by `(entity, entry_depth)`
-    /// (WP-208 FR1).
-    listed_abort: HashMap<(DeclId, u32), (bool, Option<Cause>)>,
-    pub(crate) listed_in_progress: HashSet<DeclId>,
+    /// Depth-aborted `listed_res` results, keyed by `(entity, entry_depth,
+    /// probe writing)` (WP-208 FR1), with their filters (`pure.rs`). Not
+    /// swapped in probe writing, so the mode is in the key: out of it, the
+    /// probe keys a computation checks are in a set that starts empty;
+    /// in it, they are in the probe's own (fix round 3).
+    listed_abort: HashMap<(DeclId, u32, bool), ((bool, Option<Cause>), Filter)>,
+    pub(crate) listed_in_progress: InProgress,
     /// Whether an owned non-namespace entity is existing (`Walk::existing`),
     /// paired with any probe-abort cause and its intrinsic `DEPTH_LIMIT`
     /// height (WP-208).
     memo: HashMap<DeclId, (bool, Option<Cause>, u32)>,
-    /// Depth-aborted `existing_res` results, keyed by `(entity, entry_depth)`
-    /// (WP-208 FR1).
-    existing_abort: HashMap<(DeclId, u32), (bool, Option<Cause>)>,
-    pub(crate) in_progress: HashSet<DeclId>,
+    /// Depth-aborted `existing_res` results, keyed by `(entity, entry_depth,
+    /// probe writing)` as `listed_abort` (WP-208 FR1, fix round 3).
+    existing_abort: HashMap<(DeclId, u32, bool), ((bool, Option<Cause>), Filter)>,
+    pub(crate) in_progress: InProgress,
     /// Cycles met while deciding `listed` or `existing`: nothing decided
     /// above one is memoised.
     cycles: u64,
@@ -450,7 +454,9 @@ pub(crate) struct ExistingState {
     pub(crate) probe_u: HashMap<DeclId, (ProbeKey, u32)>,
     /// Depth-aborted probe keys `U(e)`, keyed by `(entity, entry_depth)`
     /// (WP-208 FR1).
-    pub(crate) probe_u_abort: HashMap<(DeclId, u32), ProbeKey>,
+    /// Always computed in probe writing, so its filter is of the probe's
+    /// sets.
+    pub(crate) probe_u_abort: HashMap<(DeclId, u32), (ProbeKey, Filter)>,
     /// Probe-abort causes recorded at top level (`depth == 0`) or during
     /// `ns_table` construction, so an entity whose probe aborted remains
     /// indeterminate even if `probe_memos` warms up later.
@@ -520,6 +526,20 @@ impl Walk<'_> {
         }
     }
 
+    /// A pure abort of `U(e)` at this depth that may be served here
+    /// (`pure.rs`).
+    fn probe_u_abort_hit(&mut self, e: DeclId) -> Option<ProbeKey> {
+        let (u, f) = self.existing_state.probe_u_abort.get(&(e, self.depth))?;
+        if !self.pure_serves(f) {
+            return None;
+        }
+        let (u, f) = (*u, f.clone());
+        self.pure_hit(&f);
+        self.aborts += 1;
+        self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+        Some(u)
+    }
+
     /// Probe key `U(e)` (WP-144 amendment 2): `e`'s key formed as a
     /// dependency entity's (namespace parents in dependency view, no rule
     /// on own key) in probe writing (no R1, no R2, no `ns_table`).
@@ -535,13 +555,11 @@ impl Walk<'_> {
         }
         let saved_probe = self.enter_probe();
         let h_mark = self.start_height();
-        let res = if self.keys_in_progress.contains(&e) {
+        let res = if self.keys_in_progress.check(e) {
             self.aborts += 1;
             self.cycle_aborts += 1;
             ProbeKey::Aborted(KEY_CYCLE)
-        } else if let Some(&u) = self.existing_state.probe_u_abort.get(&(e, self.depth)) {
-            self.aborts += 1;
-            self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
+        } else if let Some(u) = self.probe_u_abort_hit(e) {
             u
         } else if !self.enter() {
             ProbeKey::Aborted(TOO_DEEP)
@@ -550,6 +568,7 @@ impl Walk<'_> {
             let cycle_aborts = self.cycle_aborts;
             let node_aborts = self.node_aborts;
             let rooted = self.local.self_rooted;
+            let mark = self.pure_start();
             self.keys_in_progress.insert(e);
             let saved = self.take_unit();
             let types = self.take_types();
@@ -561,6 +580,7 @@ impl Walk<'_> {
             self.keys_in_progress.remove(&e);
             self.leave();
             let height = self.finish_height(h_mark);
+            let filter = self.pure_end(mark, self.aborts == aborts);
             let out = match computed {
                 Ok((key, None)) if self.aborts == aborts => ProbeKey::Key(key.id()),
                 Ok((_, Some(c))) | Err(Some(c)) => ProbeKey::Aborted(c),
@@ -570,7 +590,7 @@ impl Walk<'_> {
                 if self.aborts == aborts {
                     self.existing_state.probe_u.insert(e, (out, height));
                 } else if self.cycle_aborts == cycle_aborts && self.node_aborts == node_aborts {
-                    self.existing_state.probe_u_abort.insert((e, h_mark.1), out);
+                    self.existing_state.probe_u_abort.insert((e, h_mark.1), (out, filter));
                 }
             }
             self.leave_probe(saved_probe);
@@ -629,7 +649,7 @@ impl Walk<'_> {
         {
             return (ans, cause);
         }
-        if !self.existing_state.listed_in_progress.insert(n) {
+        if !self.existing_state.listed_in_progress.check_insert(n) {
             self.cycle_aborts += 1;
             if let Some((default, flipped)) = &self.existing_state.probe_override {
                 let forced = if flipped.contains(&n) { !*default } else { *default };
@@ -641,9 +661,13 @@ impl Walk<'_> {
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
         }
+        let at = (n, self.depth, self.probe > 0);
         if self.existing_state.probe_override.is_none()
-            && let Some(&(ans, cause)) = self.existing_state.listed_abort.get(&(n, self.depth))
+            && let Some(((ans, cause), f)) = self.existing_state.listed_abort.get(&at)
+            && self.pure_serves(f)
         {
+            let ((ans, cause), f) = ((*ans, *cause), f.clone());
+            self.pure_hit(&f);
             self.existing_state.listed_in_progress.remove(&n);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
@@ -654,6 +678,7 @@ impl Walk<'_> {
         let (aborts, cycle_aborts, node_aborts, rooted) =
             (self.aborts, self.cycle_aborts, self.node_aborts, self.local.self_rooted);
         let h_mark = self.start_height();
+        let mark = self.pure_start();
         let unnamed =
             matches!(self.ast.names.view(self.ast.decls.get(n).name()), DeclNameView::Empty);
         let (direct, direct_cause) = if unnamed {
@@ -682,6 +707,7 @@ impl Walk<'_> {
             (false, direct_cause)
         };
         let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         self.existing_state.listed_in_progress.remove(&n);
         let cause = self.finish_probe_cause(n, ans, cause);
         if self.existing_state.cycles == cycles {
@@ -692,7 +718,8 @@ impl Walk<'_> {
                 && self.node_aborts == node_aborts
                 && self.local.self_rooted == rooted
             {
-                self.existing_state.listed_abort.insert((n, h_mark.1), (ans, cause));
+                let at = (n, h_mark.1, self.probe > 0);
+                self.existing_state.listed_abort.insert(at, ((ans, cause), filter));
             }
         }
         (ans, cause)
@@ -753,7 +780,7 @@ impl Walk<'_> {
         let Some(n) = self.key_namespace(e) else {
             return (false, None);
         };
-        if !self.existing_state.in_progress.insert(e) {
+        if !self.existing_state.in_progress.check_insert(e) {
             self.cycle_aborts += 1;
             if let Some((default, flipped)) = &self.existing_state.probe_override {
                 let forced = if flipped.contains(&e) { !*default } else { *default };
@@ -765,9 +792,13 @@ impl Walk<'_> {
             self.aborts += 1;
             return (false, Some(KEY_CYCLE));
         }
+        let at = (e, self.depth, self.probe > 0);
         if self.existing_state.probe_override.is_none()
-            && let Some(&(ans, cause)) = self.existing_state.existing_abort.get(&(e, self.depth))
+            && let Some(((ans, cause), f)) = self.existing_state.existing_abort.get(&at)
+            && self.pure_serves(f)
         {
+            let ((ans, cause), f) = ((*ans, *cause), f.clone());
+            self.pure_hit(&f);
             self.existing_state.in_progress.remove(&e);
             self.aborts += 1;
             self.max_depth = self.max_depth.max(crate::walk::DEPTH_LIMIT);
@@ -778,8 +809,10 @@ impl Walk<'_> {
         let (aborts, cycle_aborts, node_aborts, rooted) =
             (self.aborts, self.cycle_aborts, self.node_aborts, self.local.self_rooted);
         let h_mark = self.start_height();
+        let mark = self.pure_start();
         let (ans, cause) = self.existing_res_body(e, n, aborts);
         let height = self.finish_height(h_mark);
+        let filter = self.pure_end(mark, self.aborts == aborts);
         self.existing_state.in_progress.remove(&e);
         let cause = self.finish_probe_cause(e, ans, cause);
         if self.existing_state.cycles == cycles {
@@ -790,7 +823,8 @@ impl Walk<'_> {
                 && self.node_aborts == node_aborts
                 && self.local.self_rooted == rooted
             {
-                self.existing_state.existing_abort.insert((e, h_mark.1), (ans, cause));
+                let at = (e, h_mark.1, self.probe > 0);
+                self.existing_state.existing_abort.insert(at, ((ans, cause), filter));
             }
         }
         (ans, cause)
@@ -904,6 +938,14 @@ impl Walk<'_> {
             Some(b) => b,
             None => self.entity_view(d),
         }
+    }
+
+    /// No ownership decision is under way: `owned` computes nothing
+    /// memoised with a depth (no key, type or content), so its
+    /// in-progress set is never part of an abort entry's context
+    /// (`pure.rs`).
+    pub(crate) fn owned_state_idle(&self) -> bool {
+        self.owned_state.in_progress.is_empty()
     }
 
     /// `d`'s entity is owned (`spec/verify.md` §2.1, the three bullets).
