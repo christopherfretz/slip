@@ -762,24 +762,26 @@ indeterminate for `kiln/placeholder-constraint-spec-rows`
 (`tests/indeterminate/_/operands-placeholder-constraint-*`; pitfall
 R27).
 
-Kiln records no specialisation's row either for a dependent name in a
-template-head (a non-type parameter's type, its placeholder's
-type-constraint: `template <class T, C<typename T::X> auto V>`,
-`template <class T, decltype(mk(T{})) *P>`) or in a deduction guide's
-explicit-specifier (`explicit(sizeof(typename T::X) > 0)`; WP-156 fix
-round 7, the sixth review's WA-1). A holder with such an entry,
-`DEPENDENT` and with no row, within one of its own template-heads
-(`<` through `>`: the head of the template it is the pattern of, of
-the template it is, or of the partial specialisation it is) or, for a
-deduction guide, before its name, is a gap holder whether or not a
-placeholder deduced its type. Every declaration instantiated from it
-fails closed as above, for `kiln/template-head-spec-rows`; an alias
-template, which has no instances, fails closed in its own operand
-unit, where the rows of its uses are written
-(`tests/indeterminate/_/operands-template-head-*`, its cause
-`tests/differ/_/operands-template-head-cause`, the control
-`tests/differ/_/operands-template-head-not-dependent-control`;
-pitfall R29). Kiln's K1 (rows for these entries) closes it. A unit
+Kiln WP-3743 (pin `fba458ceb`) records per-specialisation `SpecRef` rows
+for dependent names in template-heads (a non-type parameter's type,
+including inside template-template parameter heads, and its
+placeholder's type-constraint: `template <class T, C<typename T::X> auto V>`,
+`template <class T, decltype(mk(T{})) *P>`) and in deduction-guide and
+constructor `explicit(expr)` specifiers (`explicit(sizeof(typename T::X) > 0)`),
+making `tests/differ/_/operands-template-head-{alias,guide-explicit,nttp-constraint,nttp-type}`,
+`operands-explicit-specialisation`, and pitfall R29 determinate. One
+remaining gap — a 2-level member function template's non-type parameter
+type (`M2<int>::g<n::S, 0>` in
+`tests/indeterminate/_/operands-template-head-member-enable-if`) — still
+produces no `SpecRef` row. Because `TEMPLATE_HEAD` in `operands/ledger.rs`
+is already gated on `!with_rows.contains(&id)`, it stays in place as a
+narrowed fail-closed guard for any holder with an unrowed `DEPENDENT`
+entry within one of its own template-heads (`<` through `>`) or, for a
+deduction guide, before its name: declarations instantiated from such a
+gap holder fail closed for `kiln/template-head-spec-rows` (an alias
+template in its own operand unit; cause test
+`tests/differ/_/operands-template-head-cause`, control
+`tests/differ/_/operands-template-head-not-dependent-control`). A unit
 that is a gap of both kinds takes the placeholder's cause.
 
 **Conservation.** Every entry that takes part is decided by its
@@ -2579,6 +2581,59 @@ trailing `requires` (Q4; non-template non-dependent friend functions wait on
 Kiln's chaining asymmetry at `kiln_sema/src/decl.rs:5561` vs `:5620`). No
 baseline of scheme 3 has been recorded since WP-050, so WP-211 shares
 `scheme = 3`.
+
+The Kiln pin move `fd3b10ed0` → `fba458ceb` (Kiln PRs #963–#994, PCH
+`FORMAT_VERSION` 205, BMI `IMAGE_VERSION` 113) updates schema tables and
+retires interims closed at the pin while keeping `scheme = 3`:
+- **WP-106 K1/K2/CTAD retired (K9 retained):** Kiln WP-3735 (`typeof_unqual`
+  strips `_Atomic` and address spaces), WP-3736 (dependent `typeof_unqual(T)`
+  canonicalizes as `TypeOfOperand::Type` when `unqual` is set;
+  `DependentBitInt` keeps written width as `ExprOperand::Expr` sugar), and
+  WP-3710 (dependent CTAD placeholders canonicalize per template with
+  `deduced == Some(QualType::DEPENDENT)`) retire `lost_sugar`, `refuse_k1_tu`,
+  `unkept_args`, and `expr_profile`'s `ctad` workaround; `TypeOfOperand::Type`
+  (when `unqual`) and `DeducedTemplateSpecialization.deduced` (as `bool`
+  `dependent`) become `in`. WP-106 FR5's K9 refusal (`refuse_k9_tu`,
+  `arena_holds_addr_space`) stays untouched.
+- **WP-122 K1 tripwire retired & W1 un-pended:** Kiln WP-3733/WP-3737
+  (`41741ec90`) emit `FriendForm` rows with `heads` for unqualified member
+  friend class templates (read through `write_friend_heads_key`), retiring
+  `KILN_K1_TRIPWIRE` and `KILN_K1_REFUSED` in `tests/reach.rs` (0 unaccounted
+  nodes and 0 net refusals across all pair fixtures and both libstdc++ 14
+  stdlib TUs). Kiln WP-3740 (#972) keeps each redeclared partial
+  specialisation's own `PartialSpecInfo` and `args_as_written`, un-pending
+  `differ/_/spelling-redecl-partial-spec-{args,requires}`.
+- **WP-3743 narrows `TEMPLATE_HEAD`** (§2.4 above), making 4
+  `operands-template-head-*` pairs, `operands-explicit-specialisation`, and
+  all four R29 bad trees determinate while keeping `TEMPLATE_HEAD` gated on
+  unrowed entries for the remaining 2-level member-template NTTP-type gap.
+- **WP-3717 / WP-3775:** parenthesised `requires` spines and concept
+  definitions emit no spurious `operator` written-ref entries, and
+  non-overloadable operators / block-scope `extern` ADL suppression hold at
+  the pin (`equal/_/wp3775-parenthesised-requires-spine`,
+  `differ/_/wp3775-concept-def-parenthesised-spine`,
+  `equal/_/wp3717-non-overloadable-operators`).
+- **Known Kiln-vs-clang divergences at `fba458ceb`:**
+  1. *Kiln 3711 part 2 (= WP-3738 & WP-3744, `4782dd2a3` / PR #973,
+     `kiln/spec/sema-templates.md` §4.8):* constrained qualified friend
+     function templates against unconstrained members (`[temp.over.link]/6`,
+     `[dcl.meaning]/1`) and `[temp.friend]/5` member friend class template
+     inner-head checks — Kiln and GCC reject mismatched constraints/heads
+     across non-template, explicit-specialization, and dependent qualifiers,
+     whereas clang 19 and 22 diverge (silently dropping or accepting
+     template-scoped mismatches with `-Wunsupported-friend`).
+  2. *Kiln WP-3736 (`34bc540c3` / PR #970, `kiln/spec/types.md` §5.3):*
+     dependent `typeof_unqual(T*)` / `typeof_unqual(W<T>)` (concrete outer
+     type over a dependent operand) — Kiln keeps every dependent
+     `typeof_unqual` canonical over `canonical(T)`, whereas clang 19
+     simplifies concrete-outer forms to `T*` / `W<T>`; conservative in Slip
+     (at most a false difference, never a wrong equal:
+     `differ/_/typeof-unqual-{pointer,class-template}`).
+  3. *Open Kiln defect at `41741ec90` (`kiln_sema/src/templ/subst/decls.rs:2531-2556`,
+     `Substituter::friend_head`):* instantiating a nested class template
+     (`O<int>::S<long>`) whose enclosing-member friend class template carries
+     a matching `requires`-clause or type-constraint spuriously fails head
+     comparison (4 valid-C++20 `equal/_/wp126-*` pairs marked `# pending`).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
