@@ -1789,7 +1789,7 @@ impl Report {
         s: &Shard,
         state: State,
     ) -> Result<bool, String> {
-        let mut stale = false;
+        let mut is_stale = false;
         let position = usize::try_from(index).unwrap_or(usize::MAX);
         let fold = matches!(state, State::Verified | State::Mismatch);
         if let (Some(o), Some(section)) = (&mut self.overlay, &s.spellings)
@@ -1839,7 +1839,7 @@ impl Report {
                         kept_via: x.kept_via,
                     };
                     let at = StaleAt { stale: pair, main: main.to_vec() };
-                    stale = true;
+                    is_stale = true;
                     if self.stale.insert((x.rule, index), at).is_none() {
                         self.stale_count += 1;
                     }
@@ -1906,7 +1906,7 @@ impl Report {
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
             self.fold_relaxed_patterns(index, relaxed);
         }
-        Ok(stale)
+        Ok(is_stale)
     }
 
     fn fold_relaxed_patterns(&mut self, index: u64, relaxed: &[slip_model::relaxed::Accepted]) {
