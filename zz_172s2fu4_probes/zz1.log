@@ -1,0 +1,135 @@
+   Compiling slip_digest v0.0.0 (/Volumes/AgentWork/slip-helper/slip/.worktrees/review-172s2fu4/crates/slip_digest)
+warning: unnecessary qualification
+ --> crates/slip_digest/tests/zz_172s2fu4/probes.rs:8:5
+  |
+8 |     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zz_172s2fu4/fx")
+  |     ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+  |
+8 -     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zz_172s2fu4/fx")
+8 +     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zz_172s2fu4/fx")
+  |
+
+warning: `slip_digest` (test "rules") generated 1 warning (run `cargo fix --test "rules" -p slip_digest` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 7.32s
+     Running tests/rules.rs (/build/slip-helper/target-review-172s2fu4/debug/deps/rules-a4dc3969f1103edb)
+
+running 2 tests
+ZZM block-extern-in-existing-template [deliberately-wrong] pass=["deliberately-wrong"]
+ZZM chained-existing-left [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM chained-existing-left-kept [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM collision-observer-moved [mock-other-observer] pass=["mock-other-observer"]
+ZZM dep-opened-nested-existing-left [hand-lists-unmoved-space] pass=["hand-lists-unmoved-space"]
+ZZM file-entry-does-not-cover-external [file-entry-does-not-cover-external] pass=["file-entry-does-not-cover-external"]
+ZZM guard-explicit-specialisation-friend-unlisted [deliberately-wrong] pass=["deliberately-wrong"]
+ZZM guard-friend-redeclared-in-moved-opening-unlisted [deliberately-wrong] pass=["deliberately-wrong"]
+ZZM guard-moved-template-listed-from-other-observer [mock-other-observer] pass=["mock-other-observer"]
+ZZM hidden-friend-of-existing-template-instances-listed [hand-lists-non-candidate] pass=["hand-lists-non-candidate"]
+ZZM key-entry-does-not-cover-local [key-entry-does-not-cover-local] pass=["key-entry-does-not-cover-local"]
+ZZM local-entry-wrong-file [local-entry-wrong-file] pass=["local-entry-wrong-file"]
+ZZM local-redecl-two-files [deliberately-wrong] pass=["deliberately-wrong"]
+ZZM moved-listed-by-mistake [moved-listed-by-mistake] pass=["moved-listed-by-mistake"]
+ZZM new-psms-local-simple [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM new-psms-mixed [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM new-psms-moved-twin [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM new-psms-nested-whole [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM new-psms-unnamed-ns [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM out-of-line-existing-class-lexical-change [hand-lists-unmoved-space] pass=["hand-lists-unmoved-space"]
+ZZF q1-extra-local-other-cand-file
+   want=none legit=any
+   case=verified
+   diffs=["-extra-local acme::s() @ h.h", "-extra-local acme::s() @ main.cpp", "-extra-local acme::t() @ h.h", "-local acme::s()", "-local acme::t()"]
+   pass=[]
+ZZF q1-local-both-files
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-extra-local acme::s() @ h.h", "-extra-local acme::s() @ main.cpp", "-local acme::s()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-local-partial-files
+   want=none legit=any
+   case=NOT: [expect.txt, All] differs: u() | differs: legacy | only in A: acme::s() | differs: legacy::g() | differs: acme::z() | differs: acme | only in B: acme::s()
+   diffs=["-extra-local acme::s() @ h.h"]
+   pass=[]
+ZZF q1-whole-acme-receives
+   want=none legit=any
+   case=NOT: [expect.txt, All] differs: u() | only in A: legacy | only in A: legacy::g() | only in B: acme::g()
+   diffs=["-whole acme", "-wide acme::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-empty-sub
+   want=any legit=any
+   case=verified
+   diffs=["-space acme::sub"]
+   pass=["whole-namespace-empty"]
+ZZF q1-whole-inline-child
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-whole acme::sub", "-wide acme::sub::v1::q()", "-wide acme::sub::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-inline-child-moves
+   want=none legit=any
+   case=verified
+   diffs=["-whole acme::sub", "-wide acme::sub::v1::q()", "-wide acme::sub::y()"]
+   pass=[]
+ZZF q1-whole-inline-ns-itself
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-whole acme::v1", "-wide acme::v1::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-only-unnamed-child
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-local acme::sub::(anonymous namespace)::h()", "-whole acme::sub"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-plus-post-added
+   want=any legit=any
+   case=NOT: [expect.txt, All] differs: u() | differs: legacy | differs: legacy::g() | differs: acme::z() | differs: acme | only in B: acme::sub::fresh()
+   diffs=["-whole acme::sub", "-wide acme::sub::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-sub-receives-moved
+   want=none legit=any
+   case=NOT: [expect.txt, All] differs: u() | differs: legacy | only in A: legacy::sub::q() | differs: legacy::g() | only in A: legacy::sub | differs: acme::z() | differs: acme | only in B: acme::sub::q()
+   diffs=["-whole acme::sub", "-wide acme::sub::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-sub-receives-moved-ok
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-wide acme::sub::y()"]
+   pass=["produced-space-member-stays"]
+
+thread 'zz_172s2fu4_probes::zz_172s2fu4_new_fixtures' (46702) panicked at crates/slip_digest/tests/zz_172s2fu4/probes.rs:105:5:
+
+q1-whole-acme-receives: codes want none, pass ["produced-space-member-stays"], diffs ["-whole acme", "-wide acme::y()"]
+q1-whole-sub-receives-moved: codes want none, pass ["produced-space-member-stays"], diffs ["-whole acme::sub", "-wide acme::sub::y()"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+ZZM out-of-line-lexical-existing-class-moves [test zz_172s2fu4_probes::zz_172s2fu4_new_fixtures ... FAILEDno-namespace-rule] pass=["no-namespace-rule
+"]
+ZZM probe-abort-dep-opened-no-existing-in-ns [dummy-entry] pass=["dummy-entry"]
+ZZM probe-abort-enclosing-depends [dummy-entry] pass=["dummy-entry"]
+ZZM probe-abort-enclosing-holds0-r2 [dummy-entry] pass=["dummy-entry"]
+ZZM probe-abort-existing-local-depends [dummy-entry] pass=["dummy-entry"]
+ZZM probe-abort-holds0-clean-r2 [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM probe-abort-holds0-r2 [dummy-entry] pass=["dummy-entry"]
+ZZM probe-abort-stays-only [dummy-entry] pass=["dummy-entry"]
+ZZM r2-part-on-staying-namespace [hand-lists-unmoved-space] pass=["hand-lists-unmoved-space"]
+ZZM rebuilt-existing-left [produced-space-member-stays] pass=["produced-space-member-stays"]
+ZZM static-one-name-two-observers-moved [mock-other-observer] pass=["mock-other-observer"]
+ZZM unlisted [unlisted] pass=["unlisted"]
+ZZM unnamed-namespace-not-listed-directly [deliberately-wrong] pass=["deliberately-wrong"]
+ZZM unnamed-namespace-one-name-two-observers-moved [mock-other-observer] pass=["mock-other-observer"]
+ZZM whole-namespace-dep-opened-dep-only [whole-namespace-empty] pass=["whole-namespace-empty"]
+ZZM whole-namespace-dep-opened-receives-moved [whole-namespace-receives-moved] pass=["whole-namespace-receives-moved"]
+ZZM whole-namespace-empty-blocks-r2 [hand-lists-unmoved-space] pass=["hand-lists-unmoved-space"]
+ZZM whole-namespace-receives-moved [whole-namespace-receives-moved] pass=["whole-namespace-receives-moved"]
+ZZM pairs 532
+test zz_172s2fu4_probes::zz_172s2fu4_matrix ... ok
+
+failures:
+
+failures:
+    zz_172s2fu4_probes::zz_172s2fu4_new_fixtures
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 50 filtered out; finished in 6.41s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

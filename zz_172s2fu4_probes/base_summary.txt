@@ -1,0 +1,8 @@
+-p slip_digest --test rules => 0 test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.05s
+-p slip_reduce --lib => 0 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+-p slip_reduce --test existing => 0 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+-p slip_cli --test enumerate => 0 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.50s
+-p slip_cli --test declare => 0 test result: ok. 47 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+-p slip_cli --test owned_lists => 0 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+-p slip_cli --test verify_job => 0 test result: ok. 169 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.95s
+-p slip_cli --test pitfalls => 0 test result: ok. 21 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 71.29s

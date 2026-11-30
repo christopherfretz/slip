@@ -1,0 +1,160 @@
+======== two-files
+### parse exit 0
+### E: members acme;unlisted acme::z();kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::ha();kept acme::(anonymous namespace)::hb();
+declare exit 0
+kept 3
+enumerated 0 0 0 from 2 lists of 2 observers, 0 without an ok map shard
+members fc1b29dc5bdbba22 acme 0
+verify exit 1
+mismatch indeterminate_only 0
+finding changed 03f88e18ec561346 observers 1 u()
+finding changed 9b1d5746680b8e33 observers 1 v()
+finding removed fc1b29dc5bdbba22 observers 1 acme
+finding removed a70490e6bde7ea78 observers 2 acme::(anonymous namespace)
+finding removed 569ebb248143105e observers 2 acme::(anonymous namespace)::h()
+finding removed 819c8e5803dad0a5 observers 1 acme::(anonymous namespace)::ha()
+finding removed 918eba56dd3dd786 observers 1 acme::(anonymous namespace)::hb()
+slip: mismatch: /build/slip-helper/zz-review172s2fu4/cases/two-files/pre/a.cpp: 7 finding(s), 0 indeterminate
+slip: mismatch: /build/slip-helper/zz-review172s2fu4/cases/two-files/pre/b.cpp: 9 finding(s), 0 indeterminate
+383a95d2320f32fb
+### H: existing acme::(anonymous namespace)::h();existing acme::(anonymous namespace)::ha();existing acme::(anonymous namespace)::hb();kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::ha();kept acme::(anonymous namespace)::hb();
+declare exit 0
+kept 3
+existing 0
+existing_local 4
+enumerated 0 0 4 from 2 lists of 2 observers, 0 without an ok map shard
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+70927e33ce28ff96
+### M: members acme::(anonymous namespace);kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::ha();kept acme::(anonymous namespace)::hb();
+declare exit 0
+kept 3
+existing 0
+existing_local 4
+enumerated 0 0 4 from 2 lists of 2 observers, 0 without an ok map shard
+members a70490e6bde7ea78 acme::(anonymous) 4
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+70927e33ce28ff96
+======== nested
+### parse exit 0
+### H: existing acme::(anonymous namespace)::h();existing acme::(anonymous namespace)::(anonymous namespace)::n();kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::(anonymous namespace)::n();
+declare exit 0
+kept 2
+existing 0
+existing_local 2
+enumerated 0 0 2 from 1 lists of 1 observers, 0 without an ok map shard
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+700d6989531d5850
+### M1: members acme::(anonymous namespace);kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::(anonymous namespace)::n();
+declare exit 0
+kept 2
+existing 0
+existing_local 1
+enumerated 0 0 1 from 1 lists of 1 observers, 0 without an ok map shard
+members a70490e6bde7ea78 acme::(anonymous) 1
+verify exit 1
+mismatch indeterminate_only 0
+finding changed 03f88e18ec561346 observers 1 u()
+finding removed 8b83d32bc9ae0419 observers 1 acme::(anonymous namespace)::(anonymous namespace)
+finding removed 6982075cd16dbab6 observers 1 acme::(anonymous namespace)::(anonymous namespace)::n()
+finding added 4e0d95ebe956db0d observers 1 acme::(anonymous namespace)::(anonymous namespace)
+finding added cab4ebd915d2ad81 observers 1 acme::(anonymous namespace)::(anonymous namespace)::n()
+finding added 68a71299317ccaab observers 1 legacy::(anonymous namespace) (the moved part of acme::(anonymous namespace))
+findings 6 total, 6 listed, 6 group(s)
+slip: mismatch: /build/slip-helper/zz-review172s2fu4/cases/nested/pre/a.cpp: 6 finding(s), 0 indeterminate
+863993c3f61eac4f
+### M2: members acme::(anonymous namespace);members acme::(anonymous namespace)::(anonymous namespace);kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::(anonymous namespace)::n();
+declare exit 0
+kept 2
+existing 0
+existing_local 2
+enumerated 0 0 2 from 1 lists of 1 observers, 0 without an ok map shard
+members a70490e6bde7ea78 acme::(anonymous) 1
+members 8b83d32bc9ae0419 acme::(anonymous)::(anonymous) 1
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+700d6989531d5850
+### Mi: members acme::(anonymous namespace)::(anonymous namespace);existing acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::(anonymous namespace)::n();
+declare exit 0
+kept 2
+existing 0
+existing_local 2
+enumerated 0 0 2 from 1 lists of 1 observers, 0 without an ok map shard
+members 8b83d32bc9ae0419 acme::(anonymous)::(anonymous) 1
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+700d6989531d5850
+======== header
+### parse exit 0
+### H: existing acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::h();
+declare exit 0
+kept 1
+existing 0
+existing_local 1
+enumerated 0 0 1 from 2 lists of 2 observers, 0 without an ok map shard
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+d4cdfb5bc4b6394f
+### M: members acme::(anonymous namespace);kept acme::(anonymous namespace)::h();
+declare exit 0
+kept 1
+existing 0
+existing_local 1
+enumerated 0 0 1 from 2 lists of 2 observers, 0 without an ok map shard
+members a70490e6bde7ea78 acme::(anonymous) 1
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+d4cdfb5bc4b6394f
+======== header-mixed
+### parse exit 0
+### H: existing acme::(anonymous namespace)::h();existing acme::(anonymous namespace)::k();kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::k();
+declare exit 0
+kept 2
+existing 0
+existing_local 2
+enumerated 0 0 2 from 2 lists of 2 observers, 0 without an ok map shard
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+1c65722821e97707
+### M: members acme::(anonymous namespace);unlisted acme::(anonymous namespace)::m();kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::k();
+declare exit 0
+kept 2
+existing 0
+existing_local 2
+enumerated 0 0 2 from 2 lists of 2 observers, 0 without an ok map shard
+members a70490e6bde7ea78 acme::(anonymous) 2
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+1c65722821e97707
+### Mnu: members acme::(anonymous namespace);kept acme::(anonymous namespace)::h();kept acme::(anonymous namespace)::k();
+declare exit 0
+kept 2
+existing 0
+existing_local 3
+enumerated 0 0 3 from 2 lists of 2 observers, 0 without an ok map shard
+members a70490e6bde7ea78 acme::(anonymous) 3
+verify exit 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+verdict verified
+744c949f13ae6246

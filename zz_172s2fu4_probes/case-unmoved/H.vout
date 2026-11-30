@@ -1,0 +1,24 @@
+plan ffd44ed3d46efc9eb1364e7d4621560a2382ae7c4df0226c36058559afa06d75
+round 0
+declared 48e84ac60224122b1c189672d76939a07d904c14c93c4e6e4e27de4e70a02bfb rules 7084413d8e99ee8736b5088385af5d9cc33807ff78ba7af47e43937de8e3df85
+image /build/slip-helper/zz-review172s2fu4/cases/unmoved/pre => /build/slip-helper/zz-review172s2fu4/cases/unmoved/post
+selected 1 of 1
+observer verified 1
+observer unchanged 0
+observer mismatch 0
+observer not_parsed 0
+observer unverifiable 0
+observer never_parsed 0
+observer failed 0
+mismatch indeterminate_only 0
+findings 0 total, 0 listed, 0 group(s)
+exemption kept 578be779ac598485 observers 1
+exemption kept fafa7f1936d4bf21 observers 1
+exemption existing fafa7f1936d4bf21 observers 1
+exemption existing_local 578be779ac598485 observers 1 /build/slip-helper/zz-review172s2fu4/cases/unmoved/pre/a.cpp
+agreement rules 1 stale 0 unused 0
+ownership observers 1 of 1 conflicts 0 unkeyable 0
+wall 0.023
+peak_rss 28094464 /build/slip-helper/zz-review172s2fu4/cases/unmoved/pre/a.cpp
+run /build/slip-helper/zz-review172s2fu4/cases/unmoved/store/runs/ffd44ed3d46efc9eb1364e7d4621560a2382ae7c4df0226c36058559afa06d75/verify.0.1796044075329536464.run
+verdict verified

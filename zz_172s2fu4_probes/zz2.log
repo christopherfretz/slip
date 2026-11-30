@@ -1,0 +1,65 @@
+warning: unnecessary qualification
+ --> crates/slip_digest/tests/zz_172s2fu4/probes.rs:8:5
+  |
+8 |     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zz_172s2fu4/fx")
+  |     ^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: requested on the command line with `-W unused-qualifications`
+help: remove the unnecessary path segments
+  |
+8 -     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zz_172s2fu4/fx")
+8 +     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/zz_172s2fu4/fx")
+  |
+
+warning: `slip_digest` (test "rules") generated 1 warning (run `cargo fix --test "rules" -p slip_digest` to apply 1 suggestion)
+    Finished `test` profile [unoptimized] target(s) in 0.66s
+     Running tests/rules.rs (/build/slip-helper/target-review-172s2fu4/debug/deps/rules-a4dc3969f1103edb)
+
+running 1 test
+ZZF q1-whole-acme-receives
+   want=none legit=any
+   case=NOT: [expect.txt, All] differs: u() | only in A: legacy | only in A: legacy::g() | only in B: acme::g()
+   diffs=["-whole acme", "-wide acme::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-acme-receives-ok
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-wide acme::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-desc-receives
+   want=none legit=any
+   case=NOT: [expect.txt, All] differs: legacy | only in A: legacy::mid | differs: legacy::g() | only in A: legacy::mid::sub::q() | differs: acme::k() | only in A: legacy::mid::sub | differs: acme | only in B: acme::mid::sub::q()
+   diffs=["-whole acme::mid", "-wide acme::mid::sub::y()", "-wide acme::mid::x()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-desc-receives-ok
+   want=produced-space-member-stays legit=yes
+   case=verified
+   diffs=["-wide acme::mid::sub::y()", "-wide acme::mid::x()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-sub-receives-moved
+   want=none legit=any
+   case=NOT: [expect.txt, All] differs: u() | differs: legacy | only in A: legacy::sub::q() | differs: legacy::g() | only in A: legacy::sub | differs: acme::z() | differs: acme | only in B: acme::sub::q()
+   diffs=["-whole acme::sub", "-wide acme::sub::y()"]
+   pass=["produced-space-member-stays"]
+ZZF q1-whole-sub-receives-moved-ok
+   want=produced-space-member-stays legit=any
+   case=verified
+   diffs=["-wide acme::sub::y()"]
+   pass=["produced-space-member-stays"]
+
+thread 'zz_172s2fu4_probes::zz_172s2fu4_new_fixtures' (74929) panicked at crates/slip_digest/tests/zz_172s2fu4/probes.rs:105:5:
+
+q1-whole-acme-receives: codes want none, pass ["produced-space-member-stays"], diffs ["-whole acme", "-wide acme::y()"]
+q1-whole-desc-receives: codes want none, pass ["produced-space-member-stays"], diffs ["-whole acme::mid", "-wide acme::mid::sub::y()", "-wide acme::mid::x()"]
+q1-whole-sub-receives-moved: codes want none, pass ["produced-space-member-stays"], diffs ["-whole acme::sub", "-wide acme::sub::y()"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test zz_172s2fu4_probes::zz_172s2fu4_new_fixtures ... FAILED
+
+failures:
+
+failures:
+    zz_172s2fu4_probes::zz_172s2fu4_new_fixtures
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 51 filtered out; finished in 0.48s
+
+error: test failed, to rerun pass `-p slip_digest --test rules`

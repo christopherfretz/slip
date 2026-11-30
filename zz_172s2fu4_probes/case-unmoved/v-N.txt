@@ -1,0 +1,4 @@
+relocate acme => :: modern
+enumerate
+kept acme::y()
+kept acme::s()

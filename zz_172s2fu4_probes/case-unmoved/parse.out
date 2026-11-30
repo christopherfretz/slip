@@ -1,0 +1,21 @@
+plan ffd44ed3d46efc9eb1364e7d4621560a2382ae7c4df0226c36058559afa06d75
+observers 1
+excluded not_a_compile 0
+excluded unsupported_language 0
+excluded unsupported_flag 0
+excluded missing_file 0
+excluded malformed_entry 0
+excluded unsupported_compiler 0
+selected 1
+shard ok 1
+shard diagnosed 0
+shard rejected 0
+shard failed 0
+job completed 1
+job crashed 0
+job killed_memory 0
+job killed_time 0
+job cancelled 0
+wall 0.012
+peak_rss 27332608 /build/slip-helper/zz-review172s2fu4/cases/unmoved/pre/a.cpp
+run /build/slip-helper/zz-review172s2fu4/cases/unmoved/store/runs/ffd44ed3d46efc9eb1364e7d4621560a2382ae7c4df0226c36058559afa06d75/map.0.1796044075262772464.run

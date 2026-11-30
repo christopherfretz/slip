@@ -1,0 +1,14 @@
+R1: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-SF1-extra-local: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..; wp172_item9_code_matrix_is_strictly_diagonal ..; wp172_item9_enumerate_existing_fixtures ..
+M-SF1-whole: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..; wp172_item9_code_matrix_is_strictly_diagonal ..; wp172_item9_enumerate_existing_fixtures ..
+M-SF1-Q2b-unpaired: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-SF1-local-wide-key: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-SF1-extra-local-file: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-SF1-extra-local-space: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-SF1-whole-stays: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+M-SF1-whole-anon: KILLED by -p slip_digest --test rules wp172_item9: wp172_item9_fixture_code_tie_rejects_wrong_codes ..
+R5-whole-subtree-scope-off: SURVIVED
+R6-whole-empty-off: SURVIVED
+R7-n2-count-all-wide: KILLED by -p slip_reduce --test existing: wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..; wp172_round4_n2_moved_overridden_zero_entries ..
+R8-members-overrides-children: KILLED by -p slip_reduce --test existing: wp172_round2_members_on_partial_flatten ..; wp172_round2_members_overrides_produced ..; wp172_round4_n2_moved_overridden_zero_entries ..
+status after: clean
