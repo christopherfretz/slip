@@ -1,0 +1,5 @@
+## 1. closure
+readonly users of movers: 1 entities in 1 files
+  entity legacy::move_me(): dep/client.h:2:42
+owned files entered only through readonly: 1
+  src/via_ro.h

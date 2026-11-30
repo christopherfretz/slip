@@ -11,6 +11,10 @@ mod existing;
 mod members;
 mod ownership;
 mod primaries;
+mod survey_adl;
+mod survey_directives;
+mod survey_names;
+mod survey_pp;
 
 pub use blocks::{MigrateClaimBuilder, MigratePlan, plan_blocks, plan_unit};
 
@@ -65,6 +69,12 @@ pub struct ObserverFacts {
     pub pp_complete: bool,
     /// Per-file [`FactBlob`]s keyed by their content digest `BLAKE3(bytes)`.
     pub blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)>,
+    /// Total encoded payload bytes of WP-192's survey fact rows (`16..=28`) for
+    /// this observer (`m4.s0.fact_bytes`).
+    pub survey_fact_bytes: u64,
+    /// Number of token-table passes made to build the directive table for this
+    /// translation unit (`m4.s0.directive_table_passes`, always 1).
+    pub directive_table_passes: u64,
 }
 
 /// Returns the [`slip_digest::Options`] that produce the `made` and `fixed`
@@ -154,6 +164,9 @@ pub fn extract_facts_from_digest(
         by_file.entry(file).or_default().push(fact.into_row());
     }
 
+    let (survey_fact_bytes, directive_table_passes) =
+        collect_survey_rows(unit, rule, &mut keys, &mut ns_cache, &mut file_cache, &mut by_file);
+
     let mut blobs: BTreeMap<Digest, (FactBlob, Vec<u8>)> = BTreeMap::new();
     for (file, mut rows) in by_file {
         if rows.is_empty() || !is_file_path(&file) {
@@ -167,7 +180,120 @@ pub fn extract_facts_from_digest(
         blobs.insert(id, (blob, bytes));
     }
 
-    Ok(ObserverFacts { rule: rule.clone(), pp_complete, blobs })
+    Ok(ObserverFacts {
+        rule: rule.clone(),
+        pp_complete,
+        blobs,
+        survey_fact_bytes,
+        directive_table_passes,
+    })
+}
+
+/// Collects WP-192 survey raw facts (kinds `16..=28`) into `by_file`, sharing
+/// one pre-filtered written-reference scan, and returns
+/// `(survey_fact_bytes, directive_table_passes)`.
+fn collect_survey_rows(
+    unit: &Unit<'_>,
+    rule: &MigrateRule,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    by_file: &mut BTreeMap<Vec<u8>, Vec<FactRow>>,
+) -> (u64, u64) {
+    let ast = unit.ast();
+    let sm = unit.sm();
+    let has_using_to = ast.decls.ids().any(|d| {
+        ast.decls.get(d).kind() == DeclKind::UsingDirective
+            && ast.using_target(d).is_some_and(|t| {
+                ast.decls.get(t).kind() == DeclKind::Namespace && ns_cache.under_to(ast, t)
+            })
+    });
+    let all_refs = slip_kiln::written::all_written_refs_where(unit, |id, e| {
+        let Some(referent) = e.entity else { return false };
+        if file_cache.loc_class(sm, e.range.lo).is_some_and(|(_, c)| c != FileClass::ReadOnly) {
+            return true;
+        }
+        if ns_cache.under_from(ast, referent) {
+            return true;
+        }
+        if e.found.is_some_and(|f| ns_cache.under_from(ast, f)) {
+            return true;
+        }
+        if e.enclosing.is_some_and(|enc| ns_cache.under_to(ast, enc)) {
+            return true;
+        }
+        if has_using_to {
+            return true;
+        }
+        if e.how == slip_kiln::written::Lookup::Adl
+            && let Some(kset) = ast.written_refs.adl_set(id)
+            && (kset.namespaces().iter().any(|&ns| ns_cache.under_from(ast, ns))
+                || kset.classes().iter().any(|&c| ns_cache.under_from(ast, c))
+                || kset.enums().iter().any(|&en| ns_cache.under_from(ast, en)))
+        {
+            return true;
+        }
+        false
+    });
+    let (sig_rows, adl_rows) =
+        survey_adl::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
+    let names_out = survey_names::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
+    let dir_out = survey_directives::collect(
+        unit,
+        &all_refs,
+        &names_out.dest_closure_idents,
+        rule,
+        keys,
+        ns_cache,
+        file_cache,
+    );
+    let pp_out = survey_pp::collect(unit, &all_refs, rule, keys, ns_cache, file_cache);
+
+    let mut survey_fact_bytes: u64 = 0;
+    let mut push_survey = |file: Vec<u8>, row: FactRow| {
+        survey_fact_bytes = survey_fact_bytes.saturating_add(row.payload.len() as u64);
+        by_file.entry(file).or_default().push(row);
+    };
+    for (file, fact) in sig_rows {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in adl_rows {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.names {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.root_entities {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.shadows {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in dir_out.directives {
+        push_survey(file, fact.into_row());
+    }
+    if let Some((file, fact)) = dir_out.directive_table {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in pp_out.macro_names {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in dir_out.aliases {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in pp_out.uncovered {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in pp_out.strings_rtti {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.readonly_refs {
+        push_survey(file, fact.into_row());
+    }
+    for (file, fact) in names_out.generated {
+        push_survey(file, fact.into_row());
+    }
+    (survey_fact_bytes, dir_out.directive_table_passes)
 }
 
 /// Convenience wrapper over [`extract_facts_from_digest`] for callers that do
@@ -363,7 +489,7 @@ impl<'a> NsCache<'a> {
 
 /// Memoises subject path and [`FileClass`] per [`FileId`] (MF2).
 pub(crate) struct FileCache<'a> {
-    ownership: &'a Ownership,
+    pub(super) ownership: &'a Ownership,
     subject_path: &'a dyn Fn(FileId) -> Vec<u8>,
     entries: HashMap<FileId, (Option<Vec<u8>>, FileClass)>,
 }
@@ -401,6 +527,23 @@ impl<'a> FileCache<'a> {
     /// Whether `file` is owned (`FileClass::Owned`).
     pub(super) fn is_owned(&mut self, file: FileId) -> bool {
         self.class(file) == FileClass::Owned
+    }
+
+    /// [`FileId`] and [`FileClass`] of `loc` (expansion location) without
+    /// cloning the file path.
+    pub(super) fn loc_class(
+        &mut self,
+        sm: &SourceManager,
+        loc: Loc,
+    ) -> Option<(FileId, FileClass)> {
+        if !loc.is_valid() {
+            return None;
+        }
+        let exp = if loc.is_macro() { sm.expansion_loc(loc) } else { loc };
+        let (file, _) = sm.offset_of(exp)?;
+        let (path_opt, class) = self.get(file);
+        path_opt.as_ref()?;
+        Some((file, *class))
     }
 
     /// Canonical file path and [`FileClass`] of `loc` (expansion location).

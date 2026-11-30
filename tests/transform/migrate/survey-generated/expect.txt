@@ -1,0 +1,5 @@
+## 6. generated
+rebuilt files: 3
+  gen/frag.inc: fragment
+  gen/opens.inc: opens_root
+  gen/req.inc: requalify
