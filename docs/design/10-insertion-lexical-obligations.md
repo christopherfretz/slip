@@ -412,7 +412,8 @@ exactly one of these happens:
   reach clang only through the arguments G1 lists. (Erratum, WP-174 I0
   reviews o and p: not only. An implicit PCH, default configuration files
   and the environment also reach clang; `spec/edits.md` §4.2 lists them and
-  why each is safe today.)
+  why each is safe today; its list of G1's arguments also supersedes the
+  box above.)
 
 So in a translation unit that clang compiles (the standing premise of every
 proof in reviews b to n: "sources clang rejects" are non-findings), without

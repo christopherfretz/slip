@@ -964,3 +964,97 @@ fn check_side_refuses_a_main_file_hit() {
     assert!(why.contains("the main file `/src/m.cppm`"), "{why}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+// Re-check q (I0 fix round 3): the check side leaves replacements alone, and
+// names the first hit and counts every hit for each route.
+
+/// Re-check q (kills Q8): `check`'s side of G1 leaves a set of replacements
+/// alone, under a plan G1 names (`spec/edits.md` §4.2: "at least one
+/// `insert` edit"); `g1_insertions_alone` covers the reduce side only.
+#[test]
+fn check_side_leaves_replacements_alone() {
+    let src = source("mid");
+    let rep = Claim {
+        file: 0,
+        lo: 4,
+        hi: 5,
+        stance: Stance::Replace,
+        pieces: vec![Piece::Literal(b"y".to_vec())],
+        subjects: vec![],
+        reason: Reason::None,
+        tiers: tiers::T0,
+        macro_site: None,
+        votes: 1,
+        notes: vec![],
+    };
+    let (req, req_id) = script_request(b"/src");
+    let fref = FileRef {
+        path: b"/src/a.cc".to_vec(),
+        size: src.len() as u64,
+        content: content_digest(&src),
+    };
+    let p = plain_plan(vec![
+        plain_observer(&["clang++", "-std=c++20", "-fmodules", "-c", "/src/a.cc"], "/src/a.cc"),
+        plain_observer(&["clang++", "-std=c++20", "-c", "/src/m.cppm"], "/src/m.cppm"),
+    ]);
+    let obs = p.observers[0].id;
+    let shard = map_shard(obs, req_id, fref, vec![rep], vec![]).to_bytes();
+    let dir = scratch("q-reps");
+    let reduced =
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+    assert_eq!(reduced.edits.state, SetState::Accepted);
+    assert_eq!((reduced.edits.edits.len(), reduced.edits.insertions.edits.len()), (1, 0));
+    assert_eq!(guard::refuses_set(&p, &reduced.edits), None);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Re-check q (kills Q3, Q4, Q5, Q6, Q7): `check`'s side of G1 for every
+/// route of `observer`, each the only hit after a plain observer, and with
+/// several hits it names the first in plan order and counts them all.
+#[test]
+fn check_side_every_route_first_and_count() {
+    let src = source("mid");
+    let ins = wa_n1_insertion(&src);
+    let (req, req_id) = script_request(b"/src");
+    let fref = FileRef {
+        path: b"/src/a.cc".to_vec(),
+        size: src.len() as u64,
+        content: content_digest(&src),
+    };
+    let plain = plain_observer(&["clang++", "-std=c++20", "-c", "/src/a.cc"], "/src/a.cc");
+    let obs = plain.id;
+    let shard = map_shard(obs, req_id, fref, vec![], vec![ins]).to_bytes();
+    let dir = scratch("q-routes");
+    let reduced =
+        reduce(&req, req_id, d(9), 1, &OneShard(obs, shard), &Options::new(dir.clone())).unwrap();
+    assert_eq!(reduced.edits.state, SetState::Accepted);
+    let routes: &[(&[&str], &str, &str)] = &[
+        (
+            &["clang++", "-x", "c++-module", "-c", "/src/b.cc"],
+            "/src/b.cc",
+            "the argument `-x c++-module`",
+        ),
+        (&["@cc.rsp", "-c", "/src/b.cc"], "/src/b.cc", "the argument `@cc.rsp`"),
+        (&["clang++", "-c", "/src/l.cppm"], "/src/b.cc", "the main file `/src/l.cppm`"),
+        (&["clang++", "-c", "/src/m.ixx"], "/src/m.ixx", "the main file `/src/m.ixx`"),
+    ];
+    for (argv, main, want) in routes {
+        let p = plain_plan(vec![plain.clone(), plain_observer(argv, main)]);
+        let why =
+            guard::refuses_set(&p, &reduced.edits).unwrap_or_else(|| panic!("{argv:?} passes"));
+        assert!(why.contains(want), "{argv:?}: {why}");
+        assert!(why.contains("1 observer(s)"), "{argv:?}: {why}");
+    }
+    // Three hits: the first in plan order is named, all three are counted.
+    let p = plain_plan(vec![
+        plain.clone(),
+        plain_observer(&["clang++", "-c", "/src/m.cppm"], "/src/m.cppm"),
+        plain_observer(&["clang++", "-fmodules", "-c", "/src/b.cc"], "/src/b.cc"),
+        plain_observer(&["clang++", "-x", "c++-module", "-c", "/src/c.cc"], "/src/c.cc"),
+    ]);
+    let why = guard::refuses_set(&p, &reduced.edits).expect("three hits pass");
+    assert!(why.contains("3 observer(s)"), "{why}");
+    assert!(why.contains("the main file `/src/m.cppm`"), "{why}");
+    assert!(why.contains(&format!("first {} (/src/m.cppm:", p.observers[1].id)), "{why}");
+    let _ = fs::remove_dir_all(&dir);
+}

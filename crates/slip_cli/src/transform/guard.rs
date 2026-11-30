@@ -15,7 +15,7 @@
 //! the environment) are safe today because Kiln does not parse such an
 //! observer cleanly (rejected or diagnosed), so it is unparsed and the
 //! run `incomplete` unless `--allow-unparsed`; an observer that is not
-//! selected is never parsed, and the run is `partial` unless
+//! selected is never parsed, and the run is `partial`, acted on only with
 //! `--allow-partial` (`spec/edits.md` §4.2). G1 is
 //! decided from the plan alone: no Kiln, no lexing, no file system. It
 //! leaves with apply's scanner (design 10 §8), not before.
