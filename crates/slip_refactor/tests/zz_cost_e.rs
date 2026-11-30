@@ -254,7 +254,7 @@ fn migrate_map_cost_on_lib_support() {
     // The basis's size: its per-file parts (kind 41 among their extensions).
     let parts_bytes: usize = out.parts_bytes.values().map(Vec::len).sum();
     let ids: Vec<u8> = out.parts_bytes.keys().flat_map(|k| k.0.to_vec()).collect();
-    eprintln!("BASIS|parts={}|ids_digest={}|fold_s={:.2}", out.parts_bytes.len(), content_digest(&ids), folded.as_secs_f64());
+    eprintln!("BASIS|parts={}|bytes={parts_bytes}|ids_digest={}|fold_s={:.2}", out.parts_bytes.len(), content_digest(&ids), folded.as_secs_f64());
     let mut parts = Store::default();
     for (id, bytes) in &out.parts_bytes {
         parts.blobs.insert(*id, bytes.clone());
