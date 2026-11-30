@@ -49,9 +49,12 @@ pub const KILN_CRATES: &[&str] = lint::KILN_LINKING;
 /// reviewed like trusted base rather than relying on Actions alone.
 ///
 /// A pattern ending in `/` is a directory: the path itself and everything
-/// under it. A pattern starting with `**/` is a file name anywhere (rustfmt
-/// and clippy look for their configuration in every parent directory). A
-/// pattern ending in `*` is a prefix. Any other pattern is one exact path.
+/// under it. A pattern starting with `**/` is a file name anywhere (rustfmt,
+/// clippy and rustup look for their configuration in every parent
+/// directory). A pattern ending in `*` is a prefix. Any other pattern is one
+/// exact path. Paths match with ASCII case folded: on a case-insensitive
+/// checkout `.CARGO/config` is `.cargo/config` (the `case-collisions`
+/// lint refuses two tracked paths that fold to one).
 pub const GATE_FILES: &[&str] = &[
     // The workflow itself.
     ".github/",
@@ -62,8 +65,10 @@ pub const GATE_FILES: &[&str] = &[
     "xtask/",
     // Members, default members, workspace lints, profiles, `[patch]`.
     "Cargo.toml",
-    // The rustc, clippy and rustfmt versions.
-    "rust-toolchain.toml",
+    // The rustc, clippy and rustfmt versions, wherever rustup finds them
+    // (the legacy `rust-toolchain` before `rust-toolchain.toml`).
+    "**/rust-toolchain.toml",
+    "**/rust-toolchain",
     // fmt and clippy configuration, by name, wherever it is.
     "**/rustfmt.toml",
     "**/.rustfmt.toml",
@@ -77,8 +82,9 @@ pub const GATE_FILES: &[&str] = &[
 
 /// Returns whether a repository-relative path belongs to [`GATE_FILES`].
 pub fn is_gate_file(path: &str) -> bool {
-    let norm = path.strip_prefix("./").unwrap_or(path);
-    GATE_FILES.iter().any(|pattern| gate_pattern_matches(pattern, norm))
+    let folded = path.to_ascii_lowercase();
+    let norm = folded.strip_prefix("./").unwrap_or(&folded);
+    GATE_FILES.iter().any(|pattern| gate_pattern_matches(&pattern.to_ascii_lowercase(), norm))
 }
 
 fn gate_pattern_matches(pattern: &str, path: &str) -> bool {
@@ -425,8 +431,8 @@ fn dirty_gate_files(root: &Path, head_sha: &str) -> Result<Vec<String>, String> 
     let plain: Vec<String> = GATE_FILES
         .iter()
         .map(|p| match p.strip_prefix("**/") {
-            Some(name) => format!(":(glob)**/{name}"),
-            None => p.trim_end_matches('/').to_owned(),
+            Some(name) => format!(":(glob,icase)**/{name}"),
+            None => format!(":(icase){}", p.trim_end_matches('/')),
         })
         .collect();
     ignored_args.extend(plain.iter().map(String::as_str));

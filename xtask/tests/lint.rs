@@ -803,3 +803,35 @@ fn s3_test_targets() {
         ]
     );
 }
+
+// §3 `case-collisions` (WP-213 fix round 2, WB2): two tracked paths, or
+// directories of them, equal with ASCII case folded are one path on a
+// case-insensitive checkout; each later spelling (in byte order) is
+// reported once. In a git checkout the index can hold both spellings.
+#[test]
+fn s3_case_collisions() {
+    let f = Fixture::new("case");
+    f.write("Docs/x.md", "x\n");
+    f.write("docs/WP/a.md", "a\n");
+    f.write("docs/wp/b.md", "b\n");
+    assert_eq!(
+        lint(&f),
+        [
+            "docs: case-collisions: `docs` and `Docs` are one path on a case-insensitive file \
+             system",
+            "docs/wp: case-collisions: `docs/wp` and `docs/WP` are one path on a \
+             case-insensitive file system",
+        ]
+    );
+
+    let g = Fixture::new("case-git");
+    git(g.root(), &["init", "-q"]);
+    g.write(".cargo/config.toml", "[alias]\n");
+    g.write(".CARGO/config", "[alias]\nxtask = \"version\"\n");
+    git(g.root(), &["add", "-A"]);
+    assert_eq!(
+        lint(&g),
+        [".cargo: case-collisions: `.cargo` and `.CARGO` are one path on a case-insensitive \
+          file system"]
+    );
+}

@@ -154,10 +154,12 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   (exit 1) when the index or working tree differs from `<rev>` under the
   gate files (staged, unstaged, untracked or ignored), since the tree on
   disk would not be the commit judged. Gate files: `.github/`, `.cargo/`,
-  `xtask/`, the root `Cargo.toml`, `rust-toolchain.toml`, any
-  `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` or `.clippy.toml`
-  (`docs/ci.md`). `xtask`'s own dependencies are not gate files: on
-  Actions the judge is built from the base commit.
+  `xtask/`, the root `Cargo.toml`, and any `rust-toolchain.toml`,
+  `rust-toolchain`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml` or
+  `.clippy.toml` (`docs/ci.md`), matched with ASCII case folded (a
+  case-insensitive checkout reads `.CARGO/config` as `.cargo/config`).
+  `xtask`'s own dependencies are not gate files: on Actions the judge is
+  built from the base commit.
 - The `transform` and `clang-lint` steps run `transform` with the gate's
   own executable, pointed at the root (`CARGO_MANIFEST_DIR=<root>/xtask`),
   never `cargo xtask`, which would build the `xtask` of the tree under
@@ -198,6 +200,7 @@ line. Nothing is printed when there is none. With any, standard error gets
 | `real-path` | Outside `crates/slip_spelling/`, non-test code under `crates/*/src/` does not name `canonicalize` unless the line directly above carries `// canonicalize: ` with a non-empty reason (`spec/edits.md` §2.1). |
 | `swallowed-result` | No `.rs` file under `crates/` or `xtask/` discards the `Result` of a callback-catching parse helper (`snippet::{parse, parse_with, parse_with_tables, preprocess}`, `parse_observer_with`, `common::{with_side, digest_side, digest_side_with, skip_unparsed}`) directly or via a local binding (`let _ =`, `let _name =`, `if let Ok` without a non-empty `else`, `let Ok ... else`, unguarded discarding `match` arms, `.ok()`, `.unwrap_or_default()`, `.unwrap_or()`, `.is_ok()`, or discarding `.unwrap_or_else()`). |
 | `test-targets` | Every workspace member's manifest has `[lints] workspace = true`, and none sets `test`, `doctest`, `harness`, `autotests`, `autobins` or `autolib` to `false`, or `required-features`, outside the allow list in `xtask/src/lint/crates.rs`. |
+| `case-collisions` | No two tracked paths, or directories of them, are equal with ASCII case folded. |
 
 Lints read the files tracked by git, so build output and worktrees are
 never scanned. If the root holds `.git` (a directory, or a file as in a
@@ -330,6 +333,13 @@ in both places.
   workspace = true`: the workspace's lints would not apply`` (no line) and
   `` `<key> = <value>` (<target>) leaves tests out of the gate; only
   TEST_TARGET_ALLOW in xtask/src/lint/crates.rs may`` (at the key's line).
+- **`case-collisions`.** On a case-insensitive file system two spellings
+  of one path are one file, so a tracked `.CARGO/config` would be read as
+  `.cargo/config`. Every tracked path and gitlink, and every directory
+  above one, is grouped by its ASCII-folded spelling; in each group of more
+  than one, every spelling after the first in byte order is reported at
+  that spelling (no line): `` `<other>` and `<first>` are one path on a
+  case-insensitive file system``.
 
 ## 4. Work packages
 

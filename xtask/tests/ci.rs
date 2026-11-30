@@ -1649,6 +1649,8 @@ const GATE_FILE_EXAMPLES: &[&str] = &[
     "xtask/tests/new.rs",
     "Cargo.toml",
     "rust-toolchain.toml",
+    "rust-toolchain",
+    "crates/slip_cdb/rust-toolchain.toml",
     "rustfmt.toml",
     "crates/slip_cdb/.rustfmt.toml",
     "clippy.toml",
@@ -1860,6 +1862,57 @@ fn wp213_fr1_gate_files_head_names_the_commit() {
     assert!(out.contains("xtask/src/ci.rs"), "{out}");
 }
 
+// WP-213 fix round 2 (WB2), re-check b's probes: rustup reads a legacy
+// `rust-toolchain` before `rust-toolchain.toml`, and both in any parent
+// directory, so both are gate files at any depth; and paths match with
+// ASCII case folded, since a case-insensitive checkout reads
+// `.CARGO/config` as `.cargo/config`.
+#[test]
+fn wp213_fr2_legacy_toolchain_and_case_variants() {
+    for path in [
+        "rust-toolchain",
+        "crates/slip_cdb/rust-toolchain",
+        "sub/rust-toolchain.toml",
+        ".CARGO/config",
+        ".Cargo/config.toml",
+        "XTASK/src/ci.rs",
+        "Xtask/Cargo.toml",
+        "RUST-TOOLCHAIN.toml",
+        "Rust-Toolchain",
+        "Rustfmt.toml",
+        "docs/CLIPPY.TOML",
+        ".GITHUB/workflows/ci.yml",
+        "CARGO.TOML",
+    ] {
+        assert!(ci::is_gate_file(path), "{path} must be a gate file");
+    }
+    for path in ["rust-toolchain.md", "sub/my-rust-toolchain", "CARGO.lock", "XTASKS/a"] {
+        assert!(!ci::is_gate_file(path), "{path} must not be a gate file");
+    }
+    for (what, path, text) in [
+        ("legacy toolchain", "rust-toolchain", "1.80.0\n"),
+        ("case variant", ".CARGO/config", "[alias]\nxtask = \"version\"\n"),
+    ] {
+        let f = gate_files_repo(&format!("fr2-{}", what.replace(' ', "-")));
+        f.write(path, text);
+        commit_all(&f, what);
+        let (ok, out) = gate_check(&f, "base", None);
+        assert!(!ok, "{what}: {out}");
+        assert!(out.contains(&format!("gate-files-unchanged: changed: {path}\n")), "{out}");
+        // Untracked, in the tree only: the dirty check folds case too.
+        let g = gate_files_repo(&format!("fr2-{}-dirty", what.replace(' ', "-")));
+        g.write(path, text);
+        let (ok, out) = gate_check(&g, "base", None);
+        assert!(!ok && out.contains("differs from head"), "{what} (untracked): {out}");
+        // Ignored, in the tree only.
+        let h = gate_files_repo(&format!("fr2-{}-ignored", what.replace(' ', "-")));
+        h.write(".git/info/exclude", &format!("{path}\n"));
+        h.write(path, text);
+        let (ok, out) = gate_check(&h, "base", None);
+        assert!(!ok && out.contains("differs from head"), "{what} (ignored): {out}");
+    }
+}
+
 // WP-213 fix round 1 (W2/MF2): the gate-file set and its boundaries. The W2
 // probe: a `.cargo/config.toml` runner (any file under `.cargo/`) is a gate
 // file. Fix round 2 (WB1): xtask's dependencies are not (the judge on
@@ -1880,7 +1933,6 @@ fn wp213_fr1_gate_file_set() {
         "crates/xtask/src/lib.rs",
         "crates/Cargo.toml",
         "crates/slip_cdb/Cargo.toml",
-        "sub/rust-toolchain.toml",
         "docs/rustfmt.toml.md",
         "docs/my-rustfmt.toml",
         "docs/xclippy.toml",

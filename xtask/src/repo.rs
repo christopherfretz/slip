@@ -44,6 +44,11 @@ impl Repo {
         self.files.iter().map(String::as_str)
     }
 
+    /// Every submodule (gitlink) path, in byte order.
+    pub fn gitlinks(&self) -> impl Iterator<Item = &str> {
+        self.gitlinks.iter().map(String::as_str)
+    }
+
     /// Whether `rel` is a listed file.
     pub fn is_file(&self, rel: &str) -> bool {
         self.files.contains(rel)

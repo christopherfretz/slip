@@ -93,8 +93,9 @@ cargo xtask ci --step test --step kiln --record-durations xtask/ci-shards.toml
   - `.cargo/` (a `config.toml` can set a test runner, rustflags or an alias)
   - `xtask/` (the gate itself, its tests, its manifest, `ci-shards.toml`, the lint allow lists)
   - the root `Cargo.toml` (workspace members, lints, profiles, `[patch]`)
-  - `rust-toolchain.toml`
-  - `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml` at any depth
+  - `rust-toolchain.toml`, `rust-toolchain`, `rustfmt.toml`, `.rustfmt.toml`, `clippy.toml`, `.clippy.toml` at any depth
+
+  Paths match with ASCII case folded, since a case-insensitive checkout reads `.CARGO/config` as `.cargo/config`; the `case-collisions` lint (in the `quick` step) refuses two tracked paths that are equal so folded.
 
   `xtask`'s dependencies (`slip_model`, `slip_exec`, `slip_verify`) are not gate files: on Actions the judge is built from the base commit, so the pull request's copies of them are code under test. Member manifests are not gate files, but the `test-targets` lint ([`spec/harness.md`](../spec/harness.md) §3) refuses one that drops the workspace's lints or takes a target out of `cargo test` (`test`, `doctest`, `harness`, `autotests`, `autobins`, `autolib` = `false`, or `required-features`) outside its allow list, which is in `xtask/`.
 
