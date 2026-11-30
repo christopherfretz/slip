@@ -5565,6 +5565,374 @@ fn wp180_limit_iii_fu_sf_f1_derived_macros_and_items_3_4_5_6() {
     );
 }
 
+/// WP-180 limit (iii) Fix Round 1: WA-g1 (macro stack shift provenance for
+/// `push_macro`/`pop_macro`: `g06a`, `g06c`, and all variant probes), WA-g2
+/// (`#if !__has_include(CFG)` counted vs `#include CFG` named limit), and
+/// SF-g1 (witnesses killing surviving mutants `G-M1`, `G-M3`, `G-M4`, `G-M5`).
+#[allow(clippy::too_many_lines, reason = "comprehensive WA-g1, WA-g2, and SF-g1 variant matrix")]
+#[test]
+fn wp180_limit_iii_fr1_wa_g1_wa_g2_and_sf_g1() {
+    let cause = |o: &Output, ok| o.causes.iter().find(|(k, _)| *k == ok).map(|(_, c)| *c);
+    let own = "#pragma once\nnamespace acme { struct T { int v; }; }\n";
+    let main =
+        "#include \"own/own.h\"\n#include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let sites = |o: &Output| -> Vec<(String, u64, u64, Vec<String>)> {
+        o.cmdline_skipped_groups
+            .iter()
+            .map(|g| {
+                let name = String::from_utf8_lossy(&g.file);
+                let tail = name.rsplit('/').next().unwrap_or(&name).to_owned();
+                (tail, g.line, g.count, g.macros.clone())
+            })
+            .collect()
+    };
+
+    // WA-g1 (g06a): `push_macro("M")` inside `-DA` shifts the stack so a later
+    // unconditional `pop_macro("M")` pops `0` instead of `1`, skipping `#if M`.
+    let dep_g06a = "#define M 1\n#pragma push_macro(\"M\")\n#define M 0\n\
+                    #pragma push_macro(\"M\")\n#ifdef A\n#pragma push_macro(\"M\")\n#endif\n\
+                    #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
+                    #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06a",
+        &[("own/own.h", own), ("dep/dep.h", dep_g06a), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 10, 1, vec!["A".to_owned()])], "g06a");
+
+    // WA-g1 (g06a_ifdef): `push_macro("M")` inside `-DA` shifts the stack so a
+    // later unconditional `pop_macro("M")` restores undefined, skipping `#ifdef M`.
+    let dep_g06a_ifdef = "#define M 1\n#pragma push_macro(\"M\")\n#undef M\n\
+                          #pragma push_macro(\"M\")\n#ifdef A\n#pragma push_macro(\"M\")\n#endif\n\
+                          #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
+                          #ifdef M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                          namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06a-ifdef",
+        &[("own/own.h", own), ("dep/dep.h", dep_g06a_ifdef), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 10, 1, vec!["A".to_owned()])], "g06a_ifdef");
+
+    // WA-g1 (g06c): `pop_macro("M")` inside `-DA` shifts the stack so a later
+    // unconditional matched `pop_macro("M")` pops `0` instead of `1`, skipping `#if M`.
+    let dep_g06c = "#define M 0\n#pragma push_macro(\"M\")\n#define M 1\n\
+                    #pragma push_macro(\"M\")\n#ifdef A\n#pragma pop_macro(\"M\")\n#endif\n\
+                    #pragma pop_macro(\"M\")\n\
+                    #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                    namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06c",
+        &[("own/own.h", own), ("dep/dep.h", dep_g06c), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(sites(&out), vec![("dep.h".to_owned(), 9, 1, vec!["A".to_owned()])], "g06c");
+
+    // WA-g1 variant: nested conditional shift (`#ifdef A / #ifdef B / push_macro`).
+    let dep_nested_push = "#define M 1\n#pragma push_macro(\"M\")\n#define M 0\n\
+                           #pragma push_macro(\"M\")\n#ifdef A\n#ifdef B\n\
+                           #pragma push_macro(\"M\")\n#endif\n#endif\n\
+                           #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
+                           #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                           namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-nested-push",
+        &[("own/own.h", own), ("dep/dep.h", dep_nested_push), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 12, 1, vec!["A".to_owned(), "B".to_owned()])],
+        "nested push"
+    );
+
+    // WA-g1 variant: multiple sequential shifts on same name (`push` under `A`, `pop` under `B`).
+    let dep_multi_shift = "#define M 0\n#pragma push_macro(\"M\")\n#define M 1\n\
+                           #pragma push_macro(\"M\")\n#ifdef A\n#pragma push_macro(\"M\")\n#endif\n\
+                           #ifdef B\n#pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n#endif\n\
+                           #pragma pop_macro(\"M\")\n\
+                           #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                           namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-multi-shift",
+        &[("own/own.h", own), ("dep/dep.h", dep_multi_shift), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 13, 1, vec!["A".to_owned(), "B".to_owned()])],
+        "multi shift"
+    );
+
+    // WA-g1 variant: `push_macro` inside `#if A` and `pop_macro` inside `#else`
+    // (tested under BOTH `-DA=1` and `-DA=0`).
+    let dep_if_else_1 = "#define M 1\n#pragma push_macro(\"M\")\n#define M 0\n\
+                         #pragma push_macro(\"M\")\n#if A\n#pragma push_macro(\"M\")\n\
+                         #else\n#pragma pop_macro(\"M\")\n#endif\n\
+                         #pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
+                         #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                         namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-if-else-1",
+        &[("own/own.h", own), ("dep/dep.h", dep_if_else_1), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA=1"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("dep.h".to_owned(), 7, 1, vec!["A".to_owned()]),
+            ("dep.h".to_owned(), 12, 1, vec!["A".to_owned()]),
+        ],
+        "if-push/else-pop (-DA=1)"
+    );
+
+    let dep_if_else_0 = "#define M 0\n#pragma push_macro(\"M\")\n#define M 1\n\
+                         #pragma push_macro(\"M\")\n#if A\n#pragma push_macro(\"M\")\n\
+                         #else\n#pragma pop_macro(\"M\")\n#endif\n\
+                         #pragma pop_macro(\"M\")\n\
+                         #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                         namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-if-else-0",
+        &[("own/own.h", own), ("dep/dep.h", dep_if_else_0), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA=0"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("dep.h".to_owned(), 5, 1, vec!["A".to_owned()]),
+            ("dep.h".to_owned(), 11, 1, vec!["A".to_owned()]),
+        ],
+        "if-push/else-pop (-DA=0)"
+    );
+
+    // WA-g1 variant: shifts across `#include` boundaries (`shift.h` -> `inner_push.h` -> `dep.h`).
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-across-inc",
+        &[
+            ("own/own.h", own),
+            ("dep/inner_push.h", "#pragma push_macro(\"M\")\n"),
+            (
+                "dep/shift.h",
+                "#define M 1\n#pragma push_macro(\"M\")\n#define M 0\n\
+                 #pragma push_macro(\"M\")\n#ifdef A\n#include \"inner_push.h\"\n#endif\n",
+            ),
+            (
+                "dep/dep.h",
+                "#include \"shift.h\"\n#pragma pop_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
+                 #if M\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                 namespace dep_ns { void k(); }\n",
+            ),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 4, 1, vec!["A".to_owned()])],
+        "across include"
+    );
+
+    // WA-g1 variant: two distinct macro names (isolation + independent tracking).
+    let dep_two_iso = "#define M1 1\n#pragma push_macro(\"M1\")\n#define M1 0\n\
+                       #pragma push_macro(\"M1\")\n#ifdef A\n#pragma push_macro(\"M1\")\n#endif\n\
+                       #pragma pop_macro(\"M1\")\n#pragma pop_macro(\"M1\")\n\
+                       #define M2 0\n#pragma push_macro(\"M2\")\n#define M2 1\n\
+                       #pragma pop_macro(\"M2\")\n\
+                       #if M1\nint dep_f(acme::T*);\n#endif\n\
+                       #if M2\nint dead_m2();\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-two-iso",
+        &[("own/own.h", own), ("dep/dep.h", dep_two_iso), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 14, 1, vec!["A".to_owned()])],
+        "two names isolation: M2 must NOT be tainted by M1"
+    );
+
+    let dep_two_both = "#define M1 1\n#pragma push_macro(\"M1\")\n#define M1 0\n\
+                        #pragma push_macro(\"M1\")\n#ifdef A\n#pragma push_macro(\"M1\")\n#endif\n\
+                        #pragma pop_macro(\"M1\")\n#pragma pop_macro(\"M1\")\n\
+                        #define M2 0\n#pragma push_macro(\"M2\")\n#define M2 1\n\
+                        #pragma push_macro(\"M2\")\n#ifdef B\n#pragma pop_macro(\"M2\")\n#endif\n\
+                        #pragma pop_macro(\"M2\")\n\
+                        #if M1\nint dep_f(acme::T*);\n#endif\n\
+                        #if M2\nint dep_g(acme::T*);\n#endif\n\
+                        namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-two-both",
+        &[("own/own.h", own), ("dep/dep.h", dep_two_both), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![
+            ("dep.h".to_owned(), 18, 1, vec!["A".to_owned()]),
+            ("dep.h".to_owned(), 21, 1, vec!["B".to_owned()]),
+        ],
+        "two names independent provenance"
+    );
+
+    // WA-g1 negative control: unconditional push/pop with no `-D` provenance stays 0.
+    let dep_neg_ctrl = "#define M 0\n#pragma push_macro(\"M\")\n#define M 1\n\
+                        #pragma push_macro(\"M\")\n#pragma pop_macro(\"M\")\n\
+                        #pragma pop_macro(\"M\")\n#if M\nint dep_f(acme::T*);\n#endif\n\
+                        namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-g06-neg-ctrl",
+        &[("own/own.h", own), ("dep/dep.h", dep_neg_ctrl), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "neg ctrl: {out:?}");
+
+    // WA-g2: `#if !__has_include(CFG)` with `-DCFG="cfg_fast.h"` IS counted,
+    // while `#include CFG` is a named lower-bound limit (PpStream has no
+    // reads for `#include` directives).
+    let root = wp180_fr3_case(
+        "wp180-fr1-wa-g2-has-inc",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg_fast.h", "#define USE_F 0\n"),
+            (
+                "dep/dep.h",
+                "#if !__has_include(CFG)\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n\
+                 #endif\nnamespace dep_ns { void k(); }\n",
+            ),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCFG=\"cfg_fast.h\""], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 1, 1, vec!["CFG".to_owned()])],
+        "WA-g2 __has_include(CFG) must be counted"
+    );
+
+    let root = wp180_fr3_case(
+        "wp180-fr1-wa-g2-inc-limit",
+        &[
+            ("own/own.h", own),
+            ("dep/cfg_fast.h", "#define USE_F 0\n"),
+            (
+                "dep/dep.h",
+                "#include CFG\n#if USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n\
+                 #endif\nnamespace dep_ns { void k(); }\n",
+            ),
+            ("main.cpp", main),
+        ],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DCFG=\"cfg_fast.h\""], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "WA-g2 named limit (#include CFG): {out:?}");
+
+    // SF-g1 (`G-M1`): `#undef X` inside `#ifdef B` ending a definition derived
+    // from `A` must merge `def_cmdline[ended]` (`A`) as well as `here_cmd` (`B`).
+    let dep_gm1 = "#ifdef A\n#define X 1\n#endif\n#ifdef B\n#undef X\n#endif\n\
+                   #ifdef X\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                   namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-gm1",
+        &[("own/own.h", own), ("dep/dep.h", dep_gm1), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 7, 1, vec!["A".to_owned(), "B".to_owned()])],
+        "G-M1: #undef of derived X under B must attribute both A and B"
+    );
+
+    // SF-g1 (`G-M3`): owned `#else` and `#elif` around `#include "dep/ro.h"` must
+    // NOT propagate `acc_cmdline` into `dep/ro.h` (`*ro` guard on `#elif`/`#else`).
+    let dep_ro = "#define R 0\n#if R\nint dead();\n#endif\nnamespace dep_ns { void k(); }\n";
+    let main_gm3_else = "#include \"own/own.h\"\n#ifndef DEP_FAST\n#else\n\
+                         #include \"dep/ro.h\"\n#endif\nint u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-gm3-else",
+        &[("own/own.h", own), ("dep/ro.h", dep_ro), ("main.cpp", main_gm3_else)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "G-M3 owned #else: {out:?}");
+
+    let main_gm3_elif = "#include \"own/own.h\"\n#if 0\n#elif defined(DEP_FAST)\n\
+                         #include \"dep/ro.h\"\n#endif\nint u(acme::T* p) { return p->v; }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-gm3-elif",
+        &[("own/own.h", own), ("dep/ro.h", dep_ro), ("main.cpp", main_gm3_elif)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "G-M3 owned #elif: {out:?}");
+
+    // SF-g1 (`G-M4`): unconditional read-only `#define USE_F 0` after a
+    // cmdline-tainted `pop_macro("USE_F")` MUST clear `cmdline_tainted`.
+    let dep_gm4 = "#define USE_F 0\n#pragma push_macro(\"USE_F\")\n#define USE_F 1\n\
+                   #ifdef DEP_FAST\n#pragma pop_macro(\"USE_F\")\n#endif\n\
+                   #define USE_F 0\n#if USE_F\nint dep_f(acme::T*);\n#endif\n\
+                   namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-gm4",
+        &[("own/own.h", own), ("dep/dep.h", dep_gm4), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DDEP_FAST"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert!(out.cmdline_skipped_groups.is_empty(), "G-M4 #define clears cmdline_tainted: {out:?}");
+
+    // SF-g1 (`G-M5`): unmatched `pop_macro` after an earlier shift under `A`,
+    // both when the macro is currently undefined (must set `cmdline_undef`)
+    // and when the unmatched pop itself is under `B` (must merge both `A` & `B`).
+    let dep_gm5_undef = "#define USE_F 1\n#pragma push_macro(\"USE_F\")\n#define USE_F 0\n\
+                         #ifdef A\n#pragma pop_macro(\"USE_F\")\n#endif\n\
+                         #undef USE_F\n#ifdef B\n#pragma pop_macro(\"USE_F\")\n#endif\n\
+                         #ifdef USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                         namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-gm5-undef",
+        &[("own/own.h", own), ("dep/dep.h", dep_gm5_undef), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 11, 1, vec!["A".to_owned(), "B".to_owned()])],
+        "G-M5 unmatched pop when undef under B must merge A and B"
+    );
+
+    let dep_gm5_def = "#define USE_F 1\n#pragma push_macro(\"USE_F\")\n#define USE_F 0\n\
+                       #ifdef A\n#pragma pop_macro(\"USE_F\")\n#endif\n\
+                       #define USE_F 0\n#ifdef B\n#pragma pop_macro(\"USE_F\")\n#endif\n\
+                       #if USE_F\n#include \"../own/own.h\"\nint dep_f(acme::T*);\n#endif\n\
+                       namespace dep_ns { void k(); }\n";
+    let root = wp180_fr3_case(
+        "wp180-fr1-gm5-def",
+        &[("own/own.h", own), ("dep/dep.h", dep_gm5_def), ("main.cpp", main)],
+    );
+    let (out, ok) = wp180_disk_digest(&root, "main.cpp", &[b"-DA", b"-DB"], |_| {});
+    assert_eq!(cause(&out, ok), None);
+    assert_eq!(
+        sites(&out),
+        vec![("dep.h".to_owned(), 11, 1, vec!["A".to_owned(), "B".to_owned()])],
+        "G-M5 unmatched pop when def under B must merge A and B"
+    );
+}
+
 /// WP-180 fix round 3, SF-C3 (review C probe H2): an import of a
 /// read-only header unit that includes an owned header entered first.
 /// The header unit's inclusion of `own/own.h` does not chain back to the

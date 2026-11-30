@@ -33,8 +33,9 @@
 //!   derived `#define`/`#undef`/`push_macro`/`pop_macro` made inside an
 //!   open taken group in a read-only context whose `acc_cmdline` is
 //!   non-empty (SF-F1; propagating like `infl`, including through entered
-//!   inclusions), recording the distinct root command-line macro name
-//!   indices in [`WalkResult::cmdline_macros`].
+//!   inclusions; plus per-name `shift_cmd` stack-shift provenance for
+//!   `push_macro`/`pop_macro`, WA-g1), recording the distinct root
+//!   command-line macro name indices in [`WalkResult::cmdline_macros`].
 //!
 //! The result is, for every skipped conditional (`NotTaken`,
 //! `NotEvaluated`), whether it or an earlier branch of its conditional
@@ -136,9 +137,11 @@ struct Name {
     pushed: Vec<Saved>,
     /// Clean read-only pushes popped by a non-read-only `pop_macro`.
     stolen: u32,
-    /// Unconditional pushes popped by a cmdline-influenced `pop_macro`,
-    /// recording the provenance of the stealing pop.
-    cmdline_stolen: Vec<Vec<u32>>,
+    /// Root command-line macro names that shifted this name's `push_macro`/
+    /// `pop_macro` stack (`push_macro` or `pop_macro` made under command-line
+    /// provenance; sorted distinct; WP-180 limit (iii) WA-g1). Merged into
+    /// every later `pop_macro` of this name.
+    shift_cmd: Vec<u32>,
 }
 
 /// Inserts every element of `src` into sorted, deduplicated `dst`.
@@ -298,13 +301,17 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>) -> WalkResult {
             }
             PpEventKind::Push { name } => {
                 let Some(n) = names.get_mut(name as usize) else { continue };
+                let push_cmd = cur_cmd(&stack);
+                if !push_cmd.is_empty() {
+                    merge_sorted(&mut n.shift_cmd, push_cmd);
+                }
                 let saved = Saved {
                     nonro,
                     cleared: n.cleared,
                     tainted: n.tainted,
                     cmdline_undef: n.cmdline_undef.clone(),
                     cmdline_tainted: n.cmdline_tainted.clone(),
-                    push_cmd: cur_cmd(&stack).to_vec(),
+                    push_cmd: push_cmd.to_vec(),
                     epoch: n.epoch,
                 };
                 n.pushed.push(saved);
@@ -434,20 +441,22 @@ impl Name {
     /// `matched`: something was pushed), made non-read-only or not, at
     /// stream position `seq`, under command-line provenance `here_cmd`.
     fn pop(&mut self, nonro: bool, restored: bool, matched: bool, seq: u32, here_cmd: &[u32]) {
+        if !here_cmd.is_empty() {
+            merge_sorted(&mut self.shift_cmd, here_cmd);
+        }
         if !matched {
             // Nothing was pushed here; the dependency's build may still
-            // hold a read-only push an owned pop took.
+            // hold a read-only push an owned pop took, or a push shifted
+            // by an earlier command-line-dependent push/pop.
             if !nonro && self.stolen > 0 {
                 self.stolen -= 1;
                 self.tainted = true;
                 self.cleared = true;
                 self.cmdline_undef.clear();
                 self.cmdline_tainted.clear();
-            } else if let Some(steal_cmd) = self.cmdline_stolen.pop() {
-                merge_sorted(&mut self.cmdline_tainted, &steal_cmd);
-                merge_sorted(&mut self.cmdline_tainted, here_cmd);
-                merge_sorted(&mut self.cmdline_undef, &steal_cmd);
-                merge_sorted(&mut self.cmdline_undef, here_cmd);
+            } else if !self.shift_cmd.is_empty() {
+                merge_sorted(&mut self.cmdline_tainted, &self.shift_cmd);
+                merge_sorted(&mut self.cmdline_undef, &self.shift_cmd);
             }
             return;
         }
@@ -464,24 +473,21 @@ impl Name {
         if let Some(s) = faithful {
             self.cleared = s.cleared;
             self.tainted = s.tainted;
-            if s.push_cmd.is_empty() && here_cmd.is_empty() {
+            if s.push_cmd.is_empty() && here_cmd.is_empty() && self.shift_cmd.is_empty() {
                 self.cmdline_undef = s.cmdline_undef;
                 self.cmdline_tainted = s.cmdline_tainted;
+            } else if restored {
+                self.cmdline_undef.clear();
+                self.cmdline_tainted = s.cmdline_tainted;
+                merge_sorted(&mut self.cmdline_tainted, &s.push_cmd);
+                merge_sorted(&mut self.cmdline_tainted, here_cmd);
+                merge_sorted(&mut self.cmdline_tainted, &self.shift_cmd);
             } else {
-                if s.push_cmd.is_empty() && !here_cmd.is_empty() {
-                    self.cmdline_stolen.push(here_cmd.to_vec());
-                }
-                if restored {
-                    self.cmdline_undef.clear();
-                    self.cmdline_tainted = s.cmdline_tainted;
-                    merge_sorted(&mut self.cmdline_tainted, &s.push_cmd);
-                    merge_sorted(&mut self.cmdline_tainted, here_cmd);
-                } else {
-                    self.cmdline_tainted.clear();
-                    self.cmdline_undef = s.cmdline_undef;
-                    merge_sorted(&mut self.cmdline_undef, &s.push_cmd);
-                    merge_sorted(&mut self.cmdline_undef, here_cmd);
-                }
+                self.cmdline_tainted.clear();
+                self.cmdline_undef = s.cmdline_undef;
+                merge_sorted(&mut self.cmdline_undef, &s.push_cmd);
+                merge_sorted(&mut self.cmdline_undef, here_cmd);
+                merge_sorted(&mut self.cmdline_undef, &self.shift_cmd);
             }
         } else {
             self.cleared = true;

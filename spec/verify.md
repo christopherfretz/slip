@@ -476,17 +476,35 @@ is a **dependency entity** if
   `push_macro` or `pop_macro` ran inside an open taken group in a
   read-only context whose `acc_cmdline` is non-empty (propagating through
   entered inclusions just as `infl` propagates influence, recording the
-  inherited root command-line macro names; `SF-F1`, `f01`, `f01b`) is
+  inherited root command-line macro names; `SF-F1`, `f01`, `f01b`; and
+  merging the provenance of every `push_macro` or `pop_macro` made under
+  command-line provenance into a per-name stack-shift provenance that is
+  merged into every later `pop_macro` of that name, `WA-g1`, `g06a`,
+  `g06c`) is
   counted in `verify.ownership.cmdline_skipped_groups` (§7.2, emitted
   when non-zero on each `ok` verify shard under non-empty rules and
   summed in the report) and recorded in section 47 (`cmdline_skipped`,
-  `spec/model.md` §8) for deterministic per-site notes (§9.4,
-  `spec/edits.md` §10.5) without changing the verdict; a later package
-  will replace this interim visibility with a token-level content check
-  of the skipped group via Kiln WP-3728. *Short-circuited operands*
-  (`#if 0 && CMD_X`, `f10`) are counted because macro expansion precedes
-  expression evaluation, so the count is an upper bound there and, with
-  derived-macro propagation, a lower bound nowhere (`N-F1`). *Nesting
+  `spec/model.md` §8) for deterministic per-site notes and a top-20
+  per-root-macro breakdown (§9.4, `spec/edits.md` §10.5; `N-g1`) without
+  changing the verdict; a later package will replace this interim
+  visibility with a token-level content check of the skipped group via
+  Kiln WP-3728. Compiler predefines and command-line flags other than
+  `-D` (and definition-ending `-U`) are excluded by definition.
+  *Upper and lower bounds* (`N-F1`, `WA-g2`, `MF-g1`): short-circuited
+  operands (`#if 0 && CMD_X`, `f10`) are counted because macro expansion
+  precedes expression evaluation, so the count is an **upper bound**
+  there; the count is a **lower bound** in two named cases: (a) a
+  macro-named `#include` whose header name comes from a `-D` macro
+  (`#include CFG` with `-DCFG="cfg_fast.h"`, `WA-g2`), because `PpStream`
+  records no macro reads for `#include` directives so Slip does not see
+  macros defined in the included header as derived (whereas
+  `#if !__has_include(CFG)` is a conditional read and is counted); and
+  (b) macros derived from their own absence — a `#define`, `#undef`,
+  `push_macro`, `pop_macro` or `#include` inside a **skipped** group that
+  depended on a `-D` macro (e.g. `#ifdef A` / `#define X 1` / `#endif`
+  when `-DA` is absent, or `#ifndef A` / `#define X 1` / `#endif` when
+  `-DA` is present), because Kiln records no directives inside skipped
+  groups (pending WP-3728). *Nesting
   rule* (`N-F3`): a conditional directive nested inside a skipped group
   (`CondOutcome::Dead`) is not evaluated and not counted separately (the
   enclosing skipped group covers it once); a conditional nested inside a
@@ -4057,10 +4075,13 @@ the answer is wrong (`-DDEP_BUILD`, `-DOWN_H`, `-DDEP_NO_OWN`,
 `-DDEP_NO_F`, `-U`; `wp180_fr3_command_line_macros_are_a_named_limit`,
 `wp180_limit_iii_x1c_d_counts_and_notes_without_refusal`,
 `wp180_limit_iii_wa_e1_rename_cmdline_define_counts_and_notes`). Every observer-side `-D`, definition-ending `-U` (`f11`), or derived
-command-line macro hit (`SF-F1`, `f01`, `f01b`; excluding compiler
-predefines, plain `-U` of an undefined name, and groups already refused
-by rule (2); counting short-circuited operands as an upper bound `f10`,
-and following §2.1 (iii)'s nesting rule `N-F3`) is counted
+command-line macro hit (`SF-F1`, `f01`, `f01b`; with macro stack-shift
+provenance `WA-g1`, `g06a`, `g06c`; excluding compiler
+predefines, flags other than `-D`/definition-ending `-U`, plain `-U` of
+an undefined name, and groups already refused by rule (2); counting
+short-circuited operands as an upper bound `f10`, and leaving macro-named
+`#include` `WA-g2` and directives inside skipped groups `MF-g1` as named
+lower-bound limits; following §2.1 (iii)'s nesting rule `N-F3`) is counted
 in `verify.ownership.cmdline_skipped_groups` and emitted as a
 deterministic per-site note via section 47 (§9.4) without changing the
 verdict, to be measured on LLVM and narrowed later by Kiln WP-3728's
@@ -4296,6 +4317,7 @@ the M1 document. Members added, each present only when it applies:
                "ownership_pending": [ { "observer": <id>, "main": <path>, "causes": [ <cause>, … ],
                                         "file": <path>, "line": <n>, "column": <n> }, … ],  /* omitted when empty; WP-180 fix round 4 */
                "cmdline_skipped": { "groups": <n>, "sites": <n>,
+                                    "by_macro": [ { "macro": <name>, "groups": <n> }, … ],  /* top 20 root macros by groups desc, macro name asc; N-g1 */
                                     "listed": [ { "file": <path>, "line": <n>, "column": <n>,
                                                   "macros": [ <name>, … ], "groups": <n>,
                                                   "observers": <n>, "first": <main file> }, … ] } }  /* omitted when empty; `listed` holds every site (only text is capped at 100); WP-180 limit (iii) option (c), SF-F2 */
@@ -4331,6 +4353,7 @@ stale rule <index> direct <n> kept_via <n> <main file>    at most 100, then `sta
 unused rule <index>
 ownership pending <causes, ", "> at <file>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    at most 100, then `ownership pending: <n> more (see the report)`
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (WP-180 limit (iii) option (c)); omitted when 0
+note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <file>:<line>:<column> (<macros, ", ">) in <observers> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)`
 surplus rule <index> references <n> observers <n>            informational (WP-143 item 5); one per rule with surplus > 0 (`references` summed over `verified` and `mismatch` observers)
 agreement read <n> of <m> observers: rule use of <k> unverifiable not read    when there are rules and k > 0

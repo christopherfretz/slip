@@ -3309,6 +3309,7 @@ failed run <kind>: <message> (<n> observer(s), first <main file>)
 finding <kind> <name>: <n> observer(s), first <main file>[: <path>:<line>:<column>]
 ownership pending <causes> at <path>:<line>:<column> (no rule matched a key of <main file>; a dependency's own build may enter the group)    the lines of verify.md §9.4 (section 44, WP-180 fix round 4), after the ownership lines of verify.md §9.6; each makes the result not verified
 note: verify.ownership.cmdline_skipped_groups <groups> across <sites> site(s) (command-line macro skipped read-only conditional group; not refused, limit (iii))    informational (section 47, WP-180 limit (iii) option (c)); omitted when 0
+note: cmdline skipped by macro[ (top 20 of <n>)]: <name>=<groups>, …    top 20 root macros by groups descending, macro name ascending on ties (N-g1); `(top 20 of <n>)` shown only when more than 20 distinct root macros occur
 note: cmdline skipped group at <path>:<line>:<column> (<macros, ", ">) in <n> observer(s) (first <main file>)    at most 100, then `note: cmdline skipped group: <n> more (see the report)` (the JSON report holds every site; SF-F2)
 stale <display>: still declared under its old name in <main file>
 spelling <why>: <path>:<line>:<column>: meant <key, first 16 digits>[, found <name>] (<n> observer(s))
@@ -3378,8 +3379,8 @@ written, and a result written under the options that permit it exits 0
 (its state is the `state` line). `map`'s status is `parse`'s (`exec.md` §8.5), with a failed
 run counted like a shard that is not `ok`; `reduce` runs after either.
 
-**Standard error on write/patch refusal** (`N-E2`, `N-F4`, `N-F5`). When
-`rename` or `apply` refuses `--write` or `--patch` because the result's
+**Standard error on write/patch refusal** (`N-E2`, `N-F4`, `N-F5`, `N-g3`).
+When `rename` or `apply` refuses `--write` or `--patch` because the result's
 state does not permit it with the options given, it prints to standard
 error:
 
@@ -3387,16 +3388,27 @@ error:
 slip: result <result id>: its state `<State>` (<causes, ", ">) does not permit `<--write|--patch>` with the options given; nothing was written
 ```
 
+or, when `<causes>` is empty, without the parenthesised list:
+
+```
+slip: result <result id>: its state `<State>` does not permit `<--write|--patch>` with the options given; nothing was written
+```
+
 where `<causes>` lists every concrete count or reason that blocked the
 action:
 
 - for `not_verified`: any non-zero among `mismatch <n>`, `not_parsed <n>`,
-  `stale <n>`, `spellings failed <n>`, `tokens failed <n>`,
-  `ownership conflicts <n>`, `ownership unkeyable <n>`, and
-  `ownership pending <n>` (`apply` reads section 44 from the round's
-  accepted `ok` verify shards matching the result's `(declared, overlay,
-  round)` binding so it names `ownership pending <n>` as `rename` does;
-  if none applies and no in-memory report is present, `ownership check`);
+  `stale <n>`, `spellings failed <n>`, and `tokens failed <n>`, plus:
+  - in `rename` (which has the verify run's in-memory `Report`), any
+    non-zero among `ownership conflicts <n>`, `ownership unkeyable <n>`,
+    and `ownership pending <n>`;
+  - in `apply` (which has no in-memory `Report`), `ownership pending <n>`
+    when non-zero — counted by reading section 44 only from the **latest
+    verify run of the round** (`store.latest_run_of_round`) among its
+    accepted `ok` verify shards matching the result's
+    `(declared, overlay, round)` binding — and otherwise `ownership check`
+    when no other cause applied (`apply` does not print
+    `ownership conflicts <n>` or `ownership unkeyable <n>`);
 - for `incomplete`: any non-zero among `unverifiable <n>`,
   `never_parsed <n>`, `failed <n>`, `unparsed <n>` (unless
   `--allow-unparsed`), `failed_runs <n>`, or `verify incomplete` when the

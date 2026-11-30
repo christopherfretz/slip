@@ -2531,6 +2531,11 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
             ran.text
         );
         assert!(
+            ran.text.contains("note: cmdline skipped by macro: DEP_FAST=2\n"),
+            "{tag}:\n{}",
+            ran.text
+        );
+        assert!(
             ran.text.contains(&format!("dep/cfg.h:{cfg_line}:1 (DEP_FAST)"))
                 && ran.text.contains("dep/dep.h:2:1 (DEP_FAST)"),
             "{tag}:\n{}",
@@ -2543,6 +2548,10 @@ fn wp180_limit_iii_fu_f01_f01b_f13_and_fm6_end_to_end() {
             .expect("agreement.cmdline_skipped");
         assert_eq!(cs.get("groups").and_then(Value::as_u64), Some(2), "{tag}");
         assert_eq!(cs.get("sites").and_then(Value::as_u64), Some(2), "{tag}");
+        let by_macro = cs.get("by_macro").and_then(Value::as_array).expect("by_macro");
+        assert_eq!(by_macro.len(), 1, "{tag}");
+        assert_eq!(by_macro[0].get("macro").and_then(Value::as_str), Some("DEP_FAST"), "{tag}");
+        assert_eq!(by_macro[0].get("groups").and_then(Value::as_u64), Some(2), "{tag}");
     }
 
     // 2. f13 end-to-end (SF-F3, kills F-M1): refused by rule (2) through the walk route,
