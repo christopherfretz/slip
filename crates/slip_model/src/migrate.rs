@@ -58,6 +58,28 @@ pub const FACT_KIND_EXISTING: u64 = 5;
 /// Built-in fact kind 6: declared-only class members used (or incomplete use record) (`09` §4 S2).
 pub const FACT_KIND_USED_DECLARED_ONLY: u64 = 6;
 
+pub use crate::migrate_capture::{
+    ArrivalEntry, ArrivalMover, BASIS_KIND_CAPTURE, BASIS_KIND_OPCAPTURE, BASIS_KIND_OPCAPTURE_ALL,
+    CAPTURE_FLAG_FROM_ARRIVAL, CAPTURE_FLAG_FROM_SHADOW, CAPTURE_FLAG_HAS_FUNCTION,
+    CAPTURE_FLAG_HAS_GREEDY_TEMPLATE, CAPTURE_FLAG_HAS_NAMESPACE, CAPTURE_FLAG_HAS_NON_FUNCTION,
+    CAPTURE_FLAG_MERGE_ONLY, CAPTURE_FLAGS_ALL, CaptureEntry, CapturePart, FACT_KIND_S5_DECLS,
+    OpCaptureAllPart, OpCaptureEntry, OpCapturePart, S5DeclsFact, S5DestName, S5MoverDecl,
+    is_plain_capture_ident,
+};
+pub use crate::migrate_survey::{
+    AdlUseEntry, AdlUseHow, AdlUsesFact, AliasEntry, AliasesFact, DIRECTIVE_BEFORE_SAMPLE_MAX,
+    DestChainWrite, DestClosureEdge, DestDecl, DestDeclKind, DirectiveEntry, DirectiveScope,
+    DirectiveTableFact, DirectiveTokenClass, DirectiveTokenEntry, DirectivesFact,
+    FACT_KIND_ADL_USES, FACT_KIND_ALIASES, FACT_KIND_DIRECTIVE_TABLE, FACT_KIND_DIRECTIVES,
+    FACT_KIND_GENERATED, FACT_KIND_MACRO_NAMES, FACT_KIND_NAMES, FACT_KIND_READONLY_REFS,
+    FACT_KIND_ROOT_ENTITIES, FACT_KIND_SHADOWS, FACT_KIND_SIGNATURES, FACT_KIND_STRINGS_RTTI,
+    FACT_KIND_UNCOVERED, GeneratedFact, MacroBodyToken, MacroExpansionObs, MacroNameEntry,
+    MacroNamesFact, NamesFact, ReadOnlyRefEntry, ReadOnlyRefsFact, RootEntitiesFact,
+    RootEntityEntry, ShadowEntry, ShadowScopeKind, ShadowsFact, SignatureEntry, SignaturesFact,
+    StringsRttiEntry, StringsRttiFact, StringsRttiKind, TokenTier, UncoveredCause, UncoveredFact,
+    UncoveredRange, WrittenIdent,
+};
+
 fn malformed(offset: usize, what: &'static str) -> Error {
     Error::new(ErrorKind::Malformed, offset, what)
 }
@@ -659,7 +681,10 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         FACT_KIND_USED_DECLARED_ONLY => {
             UsedDeclaredOnlyFact::from_bytes(payload)?;
         }
-        // Unknown future fact kinds (`kind >= 7`) are admitted without error
+        FACT_KIND_SIGNATURES..=FACT_KIND_GENERATED => {
+            crate::migrate_survey::validate_survey_fact_row_wire(kind, payload)?;
+        }
+        // Unknown future fact kinds (`7..=15`, `29..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }
@@ -2783,6 +2808,12 @@ impl<'a, L: BasisPartLoader> BasisLookup<'a, L> {
     /// Returns the paths of files whose `FileBasisPart` was actually loaded.
     pub fn loaded_files(&self) -> Vec<&[u8]> {
         self.files.iter().filter_map(|(p, v)| v.as_ref().map(|_| p.as_slice())).collect()
+    }
+
+    /// Merges externally recorded consulted entry digests (e.g. from
+    /// [`BasisCaptureSource`]) into this lookup handle's consulted set.
+    pub fn record_consulted(&mut self, keys: impl IntoIterator<Item = Digest>) {
+        self.consulted.extend(keys);
     }
 
     /// Consumes the lookup handle and produces the shard's [`Consulted`] section.

@@ -87,9 +87,10 @@ pub use crate::written_assoc::{
 };
 pub use crate::written_ops::{
     CAUSE_DEPENDENT_OPERATOR_CALL, CAUSE_EXPLICIT_SPEC_NO_ROW, CAUSE_KILN_WALK_DISAGREEMENT,
-    CAUSE_NO_EXTENT, CAUSE_NO_KILN_ROW, CAUSE_UNEXPECTED_KILN_ROW, CAUSE_UNPLACEABLE_KILN_ROW,
-    CAUSE_UNRESOLVED_CALLEE, CAUSE_UNWALKED_DEPENDENT_ROW, CAUSE_UNWALKED_MAIN_ROW,
-    CAUSE_UNWALKED_SPEC_ROW, OperatorCallee, OperatorExpr, OperatorKind, operator_exprs,
+    CAUSE_NO_EXTENT, CAUSE_NO_KILN_ROW, CAUSE_SYNTH_GUIDE_EXPLICIT, CAUSE_UNEXPECTED_KILN_ROW,
+    CAUSE_UNPLACEABLE_KILN_ROW, CAUSE_UNRESOLVED_CALLEE, CAUSE_UNWALKED_DEPENDENT_ROW,
+    CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, OperatorCallee, OperatorExpr, OperatorKind,
+    dependent_explicit_specializations, k6_tu_refused, operator_exprs, synth_guide_explicit_sites,
 };
 
 /// The syntactic role of a written name: Kiln's `RefRole`
@@ -517,10 +518,23 @@ fn refs_of(table: &WrittenRefs, shadow: impl Fn(DeclId) -> bool) -> Vec<WrittenR
 /// (`docs/wp/WP-176.md` decisions 1 and 2), deduplicated, in unit order.
 /// Empty when the unit was parsed without `written`.
 pub fn all_written_refs(unit: &Unit<'_>) -> Vec<DetailedRef> {
-    all_written_refs_in(unit, ORDER)
+    all_written_refs_where(unit, |_, _| true)
 }
 
-fn all_written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<DetailedRef> {
+/// Like [`all_written_refs`], but tests `keep(id, entry)` before deduplicating
+/// or computing qualifier chains, found-in scopes, and associated sets.
+pub fn all_written_refs_where(
+    unit: &Unit<'_>,
+    keep: impl FnMut(WrittenRefId, &Entry) -> bool,
+) -> Vec<DetailedRef> {
+    all_written_refs_in(unit, ORDER, keep)
+}
+
+fn all_written_refs_in(
+    unit: &Unit<'_>,
+    order: Order,
+    mut keep: impl FnMut(WrittenRefId, &Entry) -> bool,
+) -> Vec<DetailedRef> {
     let ast = unit.ast();
     let table = &ast.written_refs;
     let mut seen = HashSet::new();
@@ -531,6 +545,9 @@ fn all_written_refs_in(unit: &Unit<'_>, order: Order) -> Vec<DetailedRef> {
             continue;
         }
         let Some(referent) = e.entity else { continue };
+        if !keep(id, e) {
+            continue;
+        }
         if !seen.insert((e.role, span_key(e.range), referent)) {
             continue;
         }

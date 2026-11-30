@@ -56,6 +56,11 @@ usage: slip plan  --db [<name>=]<compile_commands.json>...  [--store <dir>] [-j 
        slip apply --result <id> (--write | --patch <file>) [--relative-to <dir>]
                   [--allow-residue] [--allow-partial] [--allow-errors] [--store <dir>]
        slip apply --recover [--store <dir>]
+       slip migrate survey (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
+                  --from <namespace> --to <namespace>
+                  --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
+                  [--policy <file>] [--format text|json] [--relative-to <dir>]
+                  [the store, selection, memory, timeout and worker options of parse]
        slip dump  <file>
        slip resource --write <dir>
        slip --version
@@ -113,6 +118,8 @@ pub enum Invocation {
     Check(CheckArgs),
     /// `slip apply` (§8.14).
     Apply(ApplyArgs),
+    /// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §8, WP-192).
+    MigrateSurvey(MigrateSurveyArgs),
     /// The hidden `slip __worker` (§8.4).
     Worker(WorkerArgs),
     /// The hidden `slip __panic`: panics on purpose, for the test of exit
@@ -401,6 +408,29 @@ pub fn parse_dependent(value: &OsStr) -> Result<slip_model::transform::Dependent
     }
 }
 
+/// Output format of `slip migrate survey` (`09` §11.1, WP-192).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SurveyFormat {
+    #[default]
+    Text,
+    Json,
+}
+
+/// `slip migrate survey` (`09` §3.1, `spec/migrate.md` §8, WP-192).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrateSurveyArgs {
+    pub source: PlanSource,
+    pub from: OsString,
+    pub to: OsString,
+    pub owned: Vec<PathBuf>,
+    pub readonly: Vec<PathBuf>,
+    pub rebuilt: Vec<PathBuf>,
+    pub policy: Option<PathBuf>,
+    pub format: SurveyFormat,
+    pub relative_to: Option<PathBuf>,
+    pub run: RunArgs,
+}
+
 /// `slip __worker` (§8.4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkerArgs {
@@ -410,6 +440,9 @@ pub struct WorkerArgs {
     pub findings: u64,
     /// `--locate`: `locate` of every verify job the worker serves.
     pub locate: u64,
+    /// `--survey-from` / `--survey-to`: round-0 survey migration rule (WP-192).
+    pub survey_from: Option<String>,
+    pub survey_to: Option<String>,
 }
 
 /// The post-image of the command line (`--root`, `--post`; §8.7): the
@@ -478,6 +511,7 @@ pub fn parse(args: &[OsString]) -> Result<Invocation, UsageError> {
         Some("reduce") => parse_reduce(rest),
         Some("check") => parse_check(rest),
         Some("apply") => parse_apply(rest),
+        Some("migrate") => parse_migrate(rest),
         Some("dump") => parse_dump(rest),
         Some("resource") => parse_resource(rest),
         Some("__worker") => parse_worker(rest),
@@ -1258,14 +1292,113 @@ fn parse_resource(args: &[OsString]) -> Result<Invocation, UsageError> {
     }
 }
 
+fn parse_migrate(args: &[OsString]) -> Result<Invocation, UsageError> {
+    match args.split_first() {
+        Some((sub, rest)) if sub.to_str() == Some("survey") => parse_migrate_survey(rest),
+        // Other `slip migrate` subcommands and rounds > 0 belong to M4-C1.
+        _ => usage("unknown command `migrate`"),
+    }
+}
+
+fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
+    let own = [
+        "--plan",
+        "--db",
+        "--from",
+        "--to",
+        "--owned",
+        "--readonly",
+        "--rebuilt",
+        "--policy",
+        "--format",
+        "--relative-to",
+    ];
+    let values = options_only_with(
+        args,
+        &with_run_options(&own),
+        &[],
+        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+    )?;
+    let source = plan_or_db(&values, "migrate survey")?;
+    let from = values
+        .one("--from")
+        .ok_or_else(|| UsageError("`migrate survey` needs `--from`".to_owned()))?
+        .clone();
+    let to = values
+        .one("--to")
+        .ok_or_else(|| UsageError("`migrate survey` needs `--to`".to_owned()))?
+        .clone();
+    let owned: Vec<PathBuf> = values.all("--owned").map(PathBuf::from).collect();
+    if owned.is_empty() {
+        return usage("`migrate survey` needs at least one `--owned`");
+    }
+    let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
+    let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
+    let policy = values.one("--policy").map(PathBuf::from);
+    let format = match values.one("--format") {
+        None => SurveyFormat::Text,
+        Some(v) if v.to_str() == Some("text") => SurveyFormat::Text,
+        Some(v) if v.to_str() == Some("json") => SurveyFormat::Json,
+        Some(v) => {
+            return usage(format!("`--format`: `{}` is not `text` or `json`", v.to_string_lossy()));
+        }
+    };
+    let relative_to = values.one("--relative-to").map(PathBuf::from);
+    Ok(Invocation::MigrateSurvey(MigrateSurveyArgs {
+        source,
+        from,
+        to,
+        owned,
+        readonly,
+        rebuilt,
+        policy,
+        format,
+        relative_to,
+        run: values.run()?,
+    }))
+}
+
 fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
-    let values =
-        options_only(args, &["--worker-jobs", "--worker-stack", "--findings", "--locate"], &[])?;
+    let values = options_only(
+        args,
+        &[
+            "--worker-jobs",
+            "--worker-stack",
+            "--findings",
+            "--locate",
+            "--survey-from",
+            "--survey-to",
+        ],
+        &[],
+    )?;
+    let survey_from = match values.one("--survey-from") {
+        Some(v) => {
+            let s = v
+                .to_str()
+                .ok_or_else(|| UsageError("`--survey-from` must be valid UTF-8".to_owned()))?;
+            Some(s.to_owned())
+        }
+        None => None,
+    };
+    let survey_to = match values.one("--survey-to") {
+        Some(v) => {
+            let s = v
+                .to_str()
+                .ok_or_else(|| UsageError("`--survey-to` must be valid UTF-8".to_owned()))?;
+            Some(s.to_owned())
+        }
+        None => None,
+    };
+    if survey_from.is_some() != survey_to.is_some() {
+        return usage("`--survey-from` and `--survey-to` must be given together");
+    }
     Ok(Invocation::Worker(WorkerArgs {
         worker_jobs: values.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
         worker_stack: values.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
         findings: values.number("--findings", 0)?.unwrap_or(DEFAULT_FINDINGS),
         locate: values.number("--locate", 0)?.unwrap_or(DEFAULT_LOCATE),
+        survey_from,
+        survey_to,
     }))
 }
 

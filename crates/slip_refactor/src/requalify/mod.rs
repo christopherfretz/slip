@@ -26,6 +26,7 @@
 //! No empty-capture test double is exposed on any product path (`WP-195.md`
 //! deliverable 8): every caller must supply an explicit [`CaptureSource`].
 
+mod capture;
 mod context;
 mod rules;
 mod tiers;
@@ -39,9 +40,10 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::written::{FoundScope, Lookup, Role, UsingShadow};
 use slip_model::Digest;
 use slip_model::edits::{MacroSite, Piece, Reason};
-use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
+use slip_model::migrate::{ArrivalMover, BasisLookup, BasisPartLoader, MigrateRule};
 use slip_model::transform::Ownership;
 
+pub use capture::BasisCaptureSource;
 pub use writer::{RequalifyCounters, plan_requalify};
 
 use context::UnitContext;
@@ -57,13 +59,17 @@ pub enum CaptureStatus {
     /// component naming the corresponding source namespace, but captures
     /// anything else.
     MergeOnly,
+    /// Enters `capture(F)` solely via an R11 arrival (`09` §6.2 R5 (c3), R11):
+    /// captures first identifiers written in a non-moving context whose chain
+    /// already holds `--to` when the referent was found outside `--to`.
+    Arrival,
     /// Captured (`09` §6.2 R5 (c1)–(c5)): must not remain as a first
     /// identifier.
     Captured,
 }
 
-/// Basis-backed query interface for per-file capture sets (`09` §6.2 R5, R10;
-/// supplied by WP-196's fold in production).
+/// Basis-backed query interface for per-file capture sets (`09` §6.2 R5, R10,
+/// R11; supplied by WP-196's fold via [`BasisCaptureSource`] in production).
 ///
 /// The engine never implements a default or fallback capture set on any
 /// product path (`WP-195.md` deliverable 8): every caller passes an explicit
@@ -86,6 +92,21 @@ pub trait CaptureSource {
     ///
     /// Returns `Err` if the underlying basis part cannot be loaded.
     fn root_shadowed(&mut self, file: &[u8], root_ident: &[u8]) -> Result<bool, String>;
+
+    /// Queries the moving units arriving under `--to` with identifier `ident`
+    /// in `file` (`09` §6.2 R11). Used both for owned R11 capture and for
+    /// read-only `refuse(not_owned)` pin sets.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the underlying basis part cannot be loaded.
+    fn arrival_movers(
+        &mut self,
+        _file: &[u8],
+        _ident: &[u8],
+    ) -> Result<Option<Vec<ArrivalMover>>, String> {
+        Ok(None)
+    }
 }
 
 /// Post-image disposition of an owned `using namespace N;` directive

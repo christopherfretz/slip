@@ -60,12 +60,18 @@ pub(crate) fn whole_name_span<L: BasisPartLoader>(
     Span::new(lo, name.hi)
 }
 
+/// Returns the spelled bytes slice of the final unqualified name token(s)
+/// (`name`), reading directly from the spelling buffer with zero allocation.
+pub(crate) fn written_unqual_slice(sm: &SourceManager, name: Span) -> Option<&[u8]> {
+    let (file, lo, hi) = ranges::spelled_range(sm, name)?;
+    sm.text(file).as_bytes().get(lo as usize..hi as usize)
+}
+
 /// Returns the spelled bytes of the final unqualified name token(s) (`name`),
 /// reading from the spelling buffer so tier-0, tier-1 and tier-2 names all yield
 /// their exact written spelling (e.g. `Mine`, `isa`, `operator==`).
 pub(crate) fn written_unqual_bytes(sm: &SourceManager, name: Span) -> Option<Vec<u8>> {
-    let (file, lo, hi) = ranges::spelled_range(sm, name)?;
-    sm.text(file).as_bytes().get(lo as usize..hi as usize).map(<[u8]>::to_vec)
+    written_unqual_slice(sm, name).map(<[u8]>::to_vec)
 }
 
 /// Returns the existing source bytes of an editable range `(file, lo, hi)`.
@@ -90,6 +96,38 @@ pub(crate) fn classify_whole_name<L: BasisPartLoader>(
     name: Span,
 ) -> WholeNamePlacement {
     let whole_span = whole_name_span(ctx, qual, name);
+    // Tier-0 zero-allocation fast path: all tokens lie directly in real source
+    // (no macro locations on whole_span, leading `::`, or qualifier components).
+    let all_plain = whole_span.lo.is_valid()
+        && whole_span.hi.is_valid()
+        && !whole_span.lo.is_macro()
+        && !whole_span.hi.is_macro()
+        && qual.global_colon.is_none_or(|c| c.is_valid() && !c.is_macro())
+        && {
+            let table = &ctx.ast().written_refs;
+            qual.components.iter().all(|&qid| {
+                let r = table.get(qid).range;
+                r.lo.is_valid() && r.hi.is_valid() && !r.lo.is_macro() && !r.hi.is_macro()
+            })
+        };
+    if all_plain
+        && let Some((f, lo, hi)) = ctx.sm().editable_file_range(whole_span)
+        && lo < hi
+        && ctx.is_real_file(f)
+        && ctx.is_clean_file(f)
+    {
+        if ctx.file_class(f) == FileClass::ReadOnly {
+            return WholeNamePlacement::Uneditable { reason: Reason::NotOwned, tier: tiers::T0 };
+        }
+        return WholeNamePlacement::Editable {
+            file: f,
+            lo: u64::from(lo),
+            hi: u64::from(hi),
+            tier: tiers::T0,
+            macro_site: None,
+        };
+    }
+
     let mut locs: Vec<Loc> = Vec::with_capacity(qual.components.len() * 2 + 3);
     if let Some(colon) = qual.global_colon {
         locs.push(colon);

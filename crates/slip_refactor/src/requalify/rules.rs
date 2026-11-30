@@ -2,6 +2,7 @@
 //! R12) and the dependent interim (R9 `refuse(dependent)`).
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -18,6 +19,7 @@ use super::context::{
 use super::tiers::{
     WholeNamePlacement, classify_whole_name, existing_range_bytes, keep_vote_site,
     macro_body_qualifier_keeps, refusal_anchor, whole_name_span, written_unqual_bytes,
+    written_unqual_slice,
 };
 use super::{
     AliasSource, CaptureSource, CaptureStatus, Decision, DependentRefInput, DirectiveDecision,
@@ -72,31 +74,61 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     let whole_span = whole_name_span(ctx, &qual, input.name);
 
     // ------------------------------------------------------------------
-    // R1: Read-only files (and per-inclusion read-only readings) are never
-    // edited. Tested BEFORE R12 (`09` §6.2 R1, R12; WP-178).
+    // R1 & R11 (read-only): Read-only files (and per-inclusion read-only
+    // readings) are never edited. Tested BEFORE R12 (`09` §6.2 R1, R11, R12;
+    // WP-178).
     // ------------------------------------------------------------------
-    if ctx.is_read_only_loc(whole_span.lo) {
+    let (is_ro, site_file) = ctx.loc_read_only_and_file(whole_span.lo);
+    if is_ro {
         if input.found_in.is_local()
             || matches!(input.how, Lookup::Member | Lookup::Injected | Lookup::Builtin)
         {
             return Ok(Decision::Skip);
         }
         let ent = ctx.entity_info(input.referent)?;
-        if !ent.moves {
-            return Ok(Decision::Skip);
+        if ent.moves {
+            let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
+            let pins = unit_singleton(&ent);
+            return Ok(Decision::Refuse(Refusal {
+                file,
+                lo,
+                hi,
+                reason: Reason::NotOwned,
+                subjects: pins.clone(),
+                pins,
+                tier,
+                macro_site,
+            }));
         }
-        let (file, lo, hi, tier, macro_site) = refusal_anchor(ctx, whole_span, tiers::T0);
-        let pins = unit_singleton(&ent);
-        return Ok(Decision::Refuse(Refusal {
-            file,
-            lo,
-            hi,
-            reason: Reason::NotOwned,
-            subjects: pins.clone(),
-            pins,
-            tier,
-            macro_site,
-        }));
+        // R11 read-only arrival (`09` §6.2 R11): a non-global reference in a
+        // non-moving context whose chain already contains `--to`, found outside
+        // `--to`, whose first identifier matches movers arriving on that chain
+        // in some observer of this file -> `refuse(not_owned)` pinning those movers.
+        if !qual.global && !ent.under_to {
+            let cinfo = ctx.ctx_info(input.enclosing)?;
+            if !cinfo.moves && cinfo.in_dest_chain {
+                let site_file_path = site_file.and_then(|f| ctx.file_path_rc(f));
+                if let Some(fp) = site_file_path.as_deref() {
+                    let arrival_pins =
+                        matching_arrival_pins(ctx, capture, &qual, input.name, &cinfo, fp)?;
+                    if !arrival_pins.is_empty() {
+                        let (file, lo, hi, tier, macro_site) =
+                            refusal_anchor(ctx, whole_span, tiers::T0);
+                        return Ok(Decision::Refuse(Refusal {
+                            file,
+                            lo,
+                            hi,
+                            reason: Reason::NotOwned,
+                            subjects: arrival_pins.clone(),
+                            pins: arrival_pins,
+                            tier,
+                            macro_site,
+                        }));
+                    }
+                }
+            }
+        }
+        return Ok(Decision::Skip);
     }
 
     // ------------------------------------------------------------------
@@ -129,9 +161,16 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
     let ent = ctx.entity_info(input.referent)?;
     let cinfo = ctx.ctx_info(input.enclosing)?;
 
-    let site_file_path = site_file_path_of(ctx, whole_span.lo);
-    let (first_captured, first_of_interest) =
-        check_first_identifier(ctx, capture, &qual, input.name, site_file_path.as_deref())?;
+    let site_file_path = site_file.and_then(|f| ctx.file_path_rc(f));
+    let (first_captured, first_of_interest, arrival_pins) = check_first_identifier(
+        ctx,
+        capture,
+        &qual,
+        input.name,
+        site_file_path.as_deref(),
+        Some(&ent),
+        &cinfo,
+    )?;
     let of_interest = ent.under_from || cinfo.under_from || first_of_interest;
 
     let is_qualified = !qual.components.is_empty() || qual.global;
@@ -147,6 +186,7 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
             &cinfo,
             site_file_path.as_deref(),
             first_captured,
+            &arrival_pins,
             of_interest,
         )
     } else {
@@ -160,6 +200,7 @@ pub(crate) fn eval_resolved<L: BasisPartLoader>(
             &cinfo,
             site_file_path.as_deref(),
             first_captured,
+            &arrival_pins,
             of_interest,
         )
     }
@@ -178,10 +219,18 @@ fn eval_qualified<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     file_path: Option<&[u8]>,
     first_captured: bool,
+    arrival_pins: &[(Digest, String)],
     of_interest: bool,
 ) -> Result<Decision, String> {
     let written_inline = ctx.written_inline_ns(qual);
-    let expected_path = visible_names(&ent.home_ns, Some(&written_inline));
+    let owned_expected;
+    let expected_path: &[Vec<u8>] = match &written_inline {
+        None => &ent.home_visible,
+        Some(wi) => {
+            owned_expected = visible_names(&ent.home_ns, Some(wi));
+            &owned_expected
+        }
+    };
 
     // R2(a): first identifier not captured AND every namespace component of
     // the qualifier still names the namespace on `home(E)`'s path post-image.
@@ -194,7 +243,7 @@ fn eval_qualified<L: BasisPartLoader>(
             input.using_directive,
             ent,
             cinfo,
-            &expected_path,
+            expected_path,
         )?
     {
         let vote = if of_interest { keep_vote_site(ctx, qual, input.name) } else { None };
@@ -213,12 +262,12 @@ fn eval_qualified<L: BasisPartLoader>(
         aliases,
         qual,
         cinfo,
-        &expected_path,
+        expected_path,
         &unqual_name,
         file_path,
     )?;
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true, of_interest))
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, true, arrival_pins, of_interest))
 }
 
 /// Unqualified names: R2(b), R2(c), using-shadow, and R4.
@@ -233,6 +282,7 @@ fn eval_unqualified<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     file_path: Option<&[u8]>,
     first_captured: bool,
+    arrival_pins: &[(Digest, String)],
     of_interest: bool,
 ) -> Result<Decision, String> {
     if !first_captured {
@@ -270,10 +320,10 @@ fn eval_unqualified<L: BasisPartLoader>(
     let Some(unqual_name) = written_unqual_bytes(ctx.sm(), input.name) else {
         return Ok(Decision::Skip);
     };
-    let full_path = canonical_visible_names(&ent.home_ns);
-    let text = build_from_root_spelling(capture, &full_path, false, &unqual_name, file_path)?;
+    let text =
+        build_from_root_spelling(capture, &ent.home_visible, false, &unqual_name, file_path)?;
 
-    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, of_interest))
+    Ok(finish_edit(ctx, qual, input.name, ent, cinfo, text, false, arrival_pins, of_interest))
 }
 
 /// Evaluates R1, R2, and the R9 interim (`refuse(dependent)`) on one dependent
@@ -320,10 +370,18 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
     }
 
     let site_file_path = site_file_path_of(ctx, whole_span.lo);
-    let (first_captured, first_of_interest) = if is_ro {
-        (false, false)
+    let (first_captured, first_of_interest, _) = if is_ro {
+        (false, false, Vec::new())
     } else {
-        check_first_identifier(ctx, capture, &qual, input.name, site_file_path.as_deref())?
+        check_first_identifier(
+            ctx,
+            capture,
+            &qual,
+            input.name,
+            site_file_path.as_deref(),
+            None,
+            &cinfo,
+        )?
     };
 
     let is_qualified = !qual.components.is_empty() || qual.global;
@@ -372,7 +430,14 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
         let member_ok = if first_captured {
             false
         } else if is_qualified {
-            let expected_path = visible_names(&ent.home_ns, Some(&written_inline));
+            let owned_expected;
+            let expected_path: &[Vec<u8>] = match &written_inline {
+                None => &ent.home_visible,
+                Some(wi) => {
+                    owned_expected = visible_names(&ent.home_ns, Some(wi));
+                    &owned_expected
+                }
+            };
             qual_matches_post_image(
                 ctx,
                 directives,
@@ -381,7 +446,7 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
                 udir,
                 &ent,
                 &cinfo,
-                &expected_path,
+                expected_path,
             )?
         } else if let Some(u) = written_using_directive(ctx, udir) {
             directive_reaches_entity(ctx, directives, u, &ent, &cinfo)?
@@ -440,50 +505,119 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
 // ---------------------------------------------------------------------------
 // Helpers
 
-/// Checks the first identifier of `W` against `capture(F)` (`09` §2, §6.2 R2, R5).
-/// Returns `(is_captured, is_of_interest)`.
-fn check_first_identifier<L: BasisPartLoader>(
+/// Extracts the first identifier bytes of `W` (if not leading `::`).
+fn first_ident_bytes<L: BasisPartLoader>(
     ctx: &UnitContext<'_, '_, '_, '_, L>,
+    qual: &NsQualChain,
+    name: Span,
+) -> Option<Vec<u8>> {
+    if qual.global {
+        return None;
+    }
+    if let Some(&q0) = qual.components.first() {
+        ctx.ns_entry_name(&ctx.ast().written_refs, q0)
+    } else {
+        written_unqual_bytes(ctx.sm(), name)
+    }
+}
+
+/// Returns the sorted `(unit_key, display_name)` list of moving units arriving
+/// on `cinfo.dest_chain_ns` with the first identifier of `W` (`09` §6.2 R11).
+fn matching_arrival_pins<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
+    capture: &mut dyn CaptureSource,
+    qual: &NsQualChain,
+    name: Span,
+    cinfo: &CtxInfo,
+    file_path: &[u8],
+) -> Result<Vec<(Digest, String)>, String> {
+    let Some(ident) = first_ident_bytes(ctx, qual, name) else {
+        return Ok(Vec::new());
+    };
+    let Some(movers) = capture.arrival_movers(file_path, &ident)? else {
+        return Ok(Vec::new());
+    };
+    let mut map: BTreeMap<Digest, String> = BTreeMap::new();
+    for m in movers {
+        if cinfo.dest_chain_ns.iter().any(|ns| ns.starts_with(&m.post_ns)) {
+            let disp = ctx.unit_display_by_key(&m.unit);
+            map.entry(m.unit).or_insert(disp);
+        }
+    }
+    Ok(map.into_iter().collect())
+}
+
+/// Outcome of checking the first identifier against `capture(F)`:
+/// `(is_captured, is_of_interest, arrival_pins)`.
+type FirstIdentCheck = (bool, bool, Vec<(Digest, String)>);
+
+/// Checks the first identifier of `W` against `capture(F)` (`09` §2, §6.2 R2,
+/// R5, R11). Returns `(is_captured, is_of_interest, arrival_pins)`.
+#[allow(clippy::too_many_arguments)]
+fn check_first_identifier<L: BasisPartLoader>(
+    ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     capture: &mut dyn CaptureSource,
     qual: &NsQualChain,
     name: Span,
     file_path: Option<&[u8]>,
-) -> Result<(bool, bool), String> {
+    ent: Option<&EntityInfo>,
+    cinfo: &CtxInfo,
+) -> Result<FirstIdentCheck, String> {
     if qual.global {
         // Leading `::` has no first identifier (`09` §2).
-        return Ok((false, false));
+        return Ok((false, false, Vec::new()));
     }
     let Some(fp) = file_path else {
-        return Ok((false, false));
+        return Ok((false, false, Vec::new()));
     };
+
+    // R5 (capture in the new chain) applies ONLY when `ctx(p)` moves (`09` §6.2 R5).
+    // When `!cinfo.moves`, `ctx(p)` stays on its pre-image chain, so only R11
+    // arrivals (when `cinfo.in_dest_chain && !ent.under_to`) can capture `W`.
+    if !cinfo.moves {
+        if cinfo.in_dest_chain && ent.is_none_or(|e| !e.under_to) {
+            let arrival_pins = matching_arrival_pins(ctx, capture, qual, name, cinfo, fp)?;
+            let captured = !arrival_pins.is_empty();
+            return Ok((captured, captured, arrival_pins));
+        }
+        return Ok((false, false, Vec::new()));
+    }
+
+    let status = if let Some(&q0) = qual.components.first() {
+        let table = &ctx.ast().written_refs;
+        if let Some(ident) = ctx.ns_entry_name_slice(table, q0) {
+            capture.capture_status(fp, ident)?
+        } else if let Some(ident) = ctx.ns_entry_name(table, q0) {
+            capture.capture_status(fp, &ident)?
+        } else {
+            return Ok((false, false, Vec::new()));
+        }
+    } else if let Some(ident) = written_unqual_slice(ctx.sm(), name) {
+        capture.capture_status(fp, ident)?
+    } else {
+        return Ok((false, false, Vec::new()));
+    };
+
     if let Some(&q0) = qual.components.first() {
-        let ast = ctx.ast();
-        let table = &ast.written_refs;
-        let Some(ident) = ctx.ns_entry_name(table, q0) else {
-            return Ok((false, false));
-        };
-        let is_ns =
-            table.get(q0).entity.is_some_and(|e| ast.decls.get(e).kind() == DeclKind::Namespace);
-        let status = capture.capture_status(fp, &ident)?;
         let captured = match status {
-            CaptureStatus::Free => false,
-            CaptureStatus::MergeOnly => !is_ns,
+            CaptureStatus::Free | CaptureStatus::Arrival => false,
+            CaptureStatus::MergeOnly => {
+                let q0_ent = ctx.ast().written_refs.get(q0).entity;
+                let is_merging_ns = q0_ent.is_some_and(|e| ctx.is_merging_namespace(e));
+                !is_merging_ns
+            }
             CaptureStatus::Captured => true,
         };
-        Ok((captured, status != CaptureStatus::Free))
+        Ok((captured, status != CaptureStatus::Free, Vec::new()))
     } else {
-        let Some(ident) = written_unqual_bytes(ctx.sm(), name) else {
-            return Ok((false, false));
-        };
-        let status = capture.capture_status(fp, &ident)?;
-        let captured = status != CaptureStatus::Free;
-        Ok((captured, captured))
+        let captured = matches!(status, CaptureStatus::MergeOnly | CaptureStatus::Captured);
+        Ok((captured, status != CaptureStatus::Free, Vec::new()))
     }
 }
 
 /// Checks R2(a): whether every namespace component in `qual` resolves post-image
 /// to the namespace on `home(E)`'s path (`expected_path`).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn qual_matches_post_image<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     directives: &mut dyn DirectiveSource,
@@ -502,6 +636,26 @@ fn qual_matches_post_image<L: BasisPartLoader>(
             return directive_reaches_entity(ctx, directives, udir, ent, cinfo);
         }
         return Ok(expected_path.is_empty());
+    }
+
+    // Fast path (zero allocation): single top-level namespace qualifier with no
+    // written using-directives (e.g. `legacy::foo` or `acme::bar`).
+    if qual.components.len() == 1 && written_using_directive(ctx, final_udir).is_none() {
+        let q0 = qual.components[0];
+        let table = &ctx.ast().written_refs;
+        if let Some(q0_ent) = table.get(q0).entity
+            && ctx.ast().decls.get(q0_ent).kind() == DeclKind::Namespace
+            && written_using_directive(ctx, table.using_directive(q0)).is_none()
+            && ctx
+                .ast()
+                .decls
+                .get(q0_ent)
+                .ctx()
+                .is_none_or(|p| ctx.ast().decls.get(p).kind() == DeclKind::TranslationUnit)
+            && let Some(q0_name) = ctx.ns_entry_name_slice(table, q0)
+        {
+            return Ok(expected_path.len() == 1 && expected_path[0].as_slice() == q0_name);
+        }
     }
 
     // Gather component metadata before mutable calls on `ctx`.
@@ -546,13 +700,13 @@ fn qual_matches_post_image<L: BasisPartLoader>(
         } else {
             // Unqualified lookup of `q0` from `cinfo`: find `q0`'s pre-image parent namespace.
             let parent_pre = parent_namespace_visible(ctx, q0_ent);
-            let ctx_pre = canonical_visible_names(&cinfo.pre_ns);
-            let ctx_post = canonical_visible_names(&cinfo.post_ns);
             if parent_pre.is_empty() {
                 resolved_candidates.push(vec![q0_name.clone()]);
             } else {
                 let parent_post = apply_rule_to_visible(ctx, &parent_pre, cinfo.moves);
-                if ctx_pre.starts_with(&parent_pre) && ctx_post.starts_with(&parent_post) {
+                if cinfo.pre_visible.starts_with(&parent_pre)
+                    && cinfo.post_visible.starts_with(&parent_post)
+                {
                     let mut p = parent_post;
                     p.push(q0_name.clone());
                     resolved_candidates.push(p);
@@ -663,20 +817,25 @@ fn build_r3_spelling<L: BasisPartLoader>(
         && let Some(q0_ent) = ctx.ast().written_refs.get(q0).entity
         && ctx.ast().decls.get(q0_ent).kind() == DeclKind::Namespace
         && written_using_directive(ctx, ctx.ast().written_refs.using_directive(q0)).is_none()
+        && ctx
+            .ast()
+            .decls
+            .get(q0_ent)
+            .ctx()
+            .is_some_and(|p| ctx.ast().decls.get(p).kind() != DeclKind::TranslationUnit)
     {
         let parent_pre = parent_namespace_visible(ctx, q0_ent);
         if !parent_pre.is_empty() {
             let parent_post = apply_rule_to_visible(ctx, &parent_pre, cinfo.moves);
             let dropped_post = parent_post.len();
             if dropped_post > 0 && dropped_post < expected_path.len() {
-                let ctx_post = canonical_visible_names(&cinfo.post_ns);
                 let prefix = &expected_path[..dropped_post];
                 let rem = &expected_path[dropped_post..];
-                if ctx_post.starts_with(prefix) && prefix == parent_post.as_slice() {
+                if cinfo.post_visible.starts_with(prefix) && prefix == parent_post.as_slice() {
                     let rem_free = match file_path {
                         Some(fp) => matches!(
                             capture.capture_status(fp, &rem[0])?,
-                            CaptureStatus::Free | CaptureStatus::MergeOnly
+                            CaptureStatus::Free | CaptureStatus::MergeOnly | CaptureStatus::Arrival
                         ),
                         None => true,
                     };
@@ -722,8 +881,14 @@ fn build_from_root_spelling(
     let leading_colons = if keep_leading_colons {
         true
     } else if let Some(fp) = file_path {
+        // R10: `full_path[0]` is a TOP-LEVEL root namespace, never a nested
+        // merging namespace under `--to`, so BOTH `Captured` and `MergeOnly`
+        // (e.g. `acme::detail` capturing top-level `::detail::g()`) require `::`!
         capture.root_shadowed(fp, &full_path[0])?
-            || capture.capture_status(fp, &full_path[0])? == CaptureStatus::Captured
+            || matches!(
+                capture.capture_status(fp, &full_path[0])?,
+                CaptureStatus::Captured | CaptureStatus::MergeOnly
+            )
     } else {
         false
     };
@@ -758,6 +923,7 @@ fn finish_edit<L: BasisPartLoader>(
     cinfo: &CtxInfo,
     text: Vec<u8>,
     is_qualified: bool,
+    arrival_pins: &[(Digest, String)],
     of_interest: bool,
 ) -> Decision {
     let whole_span = whole_name_span(ctx, qual, name);
@@ -773,11 +939,14 @@ fn finish_edit<L: BasisPartLoader>(
                 };
                 return Decision::Keep { vote, macro_keeps };
             }
+            let mut pins = ordinary_pin_set(ent, cinfo, is_qualified);
+            if pins.is_empty() && !arrival_pins.is_empty() {
+                pins = arrival_pins.to_vec();
+            }
             let Some(spelled_key) = ent.origin_key else {
                 // Entity has no digest key: cannot emit a valid `spelled(K, text)`
                 // obligation -> fail closed with refusal.
                 let (rfile, rlo, rhi, rtier, rmacro) = refusal_anchor(ctx, whole_span, tier);
-                let pins = ordinary_pin_set(ent, cinfo, is_qualified);
                 let subjects = edit_subjects(ent, cinfo, &pins);
                 return Decision::Refuse(Refusal {
                     file: rfile,
@@ -790,7 +959,6 @@ fn finish_edit<L: BasisPartLoader>(
                     macro_site: rmacro,
                 });
             };
-            let pins = ordinary_pin_set(ent, cinfo, is_qualified);
             let subjects = edit_subjects(ent, cinfo, &pins);
             Decision::Replace(Replacement {
                 file,
@@ -804,7 +972,10 @@ fn finish_edit<L: BasisPartLoader>(
         }
         WholeNamePlacement::Uneditable { reason, tier } => {
             let (file, lo, hi, anc_tier, macro_site) = refusal_anchor(ctx, whole_span, tier);
-            let pins = ordinary_pin_set(ent, cinfo, is_qualified);
+            let mut pins = ordinary_pin_set(ent, cinfo, is_qualified);
+            if pins.is_empty() && !arrival_pins.is_empty() {
+                pins = arrival_pins.to_vec();
+            }
             let subjects = edit_subjects(ent, cinfo, &pins);
             Decision::Refuse(Refusal {
                 file,
@@ -1055,11 +1226,11 @@ fn is_local_decl<L: BasisPartLoader>(ctx: &UnitContext<'_, '_, '_, '_, L>, decl:
 fn site_file_path_of<L: BasisPartLoader>(
     ctx: &mut UnitContext<'_, '_, '_, '_, L>,
     loc: slip_kiln::kiln::source::Loc,
-) -> Option<Vec<u8>> {
+) -> Option<Rc<[u8]>> {
     if !loc.is_valid() {
         return None;
     }
     let exp = if loc.is_macro() { ctx.sm().expansion_loc(loc) } else { loc };
     let (file, _) = ctx.sm().offset_of(exp)?;
-    ctx.file_path(file)
+    ctx.file_path_rc(file)
 }

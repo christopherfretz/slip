@@ -14,8 +14,7 @@ use std::process::Command;
 use std::time::Instant;
 
 use common::migrate_driver::{
-    CaseResult, TestEmptyCapture, cases_for_package, migrate_fixtures_dir, run_case,
-    run_inline_case,
+    CaseResult, cases_for_package, migrate_fixtures_dir, run_case, run_inline_case,
 };
 use slip_apply::Files as ApplyFiles;
 use slip_digest::query::Keys;
@@ -42,8 +41,9 @@ use slip_reduce::Shards;
 use slip_reduce::fold::{BlobStore, FileSource, FoldOptions, fold, observers_to_remap};
 use slip_refactor::relocate::{BlobSink, MigrateClaimBuilder, extract_facts, publish_facts};
 use slip_refactor::requalify::{
-    AliasSource, CaptureSource, CaptureStatus, Decision, DirectiveDecision, DirectiveSource,
-    RequalifyEngine, ResolvedRefInput, UntouchedAliases, UntouchedDirectives, plan_requalify,
+    AliasSource, BasisCaptureSource, CaptureSource, CaptureStatus, Decision, DirectiveDecision,
+    DirectiveSource, RequalifyEngine, ResolvedRefInput, UntouchedAliases, UntouchedDirectives,
+    plan_requalify,
 };
 
 /// Cases assigned to `M4-R1a` in `INDEX.md` whose post-image ALSO requires
@@ -689,7 +689,7 @@ fn engine_every_lookup_consulted() {
                 let mut basis = BasisLookup::new(&root0, &parts0);
                 let sites = Sites::new(unit, &own_c);
                 let fref = |f: FileId| sites.file_ref(f);
-                let mut cap = TestEmptyCapture;
+                let mut cap = BasisCaptureSource::new(&root0, &parts0);
                 let mut dirs = UntouchedDirectives;
                 let mut als = UntouchedAliases;
                 let mut builder = MigrateClaimBuilder::new();
@@ -1685,7 +1685,7 @@ fn cost_guide_300k_references_under_1s() {
                 };
                 let mut keys = Keys::new(&input);
                 let mut basis = BasisLookup::new(&basis_root, &parts);
-                let mut cap = TestEmptyCapture;
+                let mut cap = BasisCaptureSource::new(&basis_root, &parts);
                 let mut dirs = UntouchedDirectives;
                 let mut als = UntouchedAliases;
                 let mut engine = RequalifyEngine::new(

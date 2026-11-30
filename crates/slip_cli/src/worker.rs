@@ -16,7 +16,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
-use slip_digest::{Cause, Detail, Options};
+use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{Job, Post, PostImage, ServeOptions, Task, serve};
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -25,9 +25,11 @@ use slip_model::edits::Edits;
 use slip_model::formats::content_id;
 use slip_model::hash::content_digest;
 use slip_model::keys::RuleTable;
+use slip_model::migrate::MigrateRule;
 use slip_model::owned_lists::{OwnedList, OwnedLists, encode as encode_owned_list};
 use slip_model::transform::{Ownership, TransformKind};
 use slip_model::{Counter, Digest, Observer, Phase, Shard, Status, Transform};
+use slip_refactor::relocate::{BlobSink, ObserverFacts};
 
 use crate::args::WorkerArgs;
 use crate::image::Image;
@@ -63,16 +65,26 @@ fn open_store<'s>(slot: &'s mut Option<Store>, job: &Job) -> Result<&'s Store, S
 #[derive(Debug, Default)]
 pub struct MapTask {
     store: Option<Store>,
-    /// Content ids of `OwnedList` blobs already published to `store` by this
-    /// worker (`spec/model.md` §8.10, WP-172). Cleared when switching stores.
+    /// Content ids of blobs (`OwnedList` / `FactBlob`) already published to
+    /// `store` by this worker (`spec/model.md` §8.10, WP-172; WP-192). Cleared
+    /// when switching stores.
     published: HashSet<Digest>,
     /// The last job's `Ownership` blob, kept while `job.files` is the same.
     kept_files: Option<(Digest, Ownership)>,
+    /// When set, the map job runs the M4-S0 migration survey under this rule
+    /// (`spec/migrate.md` §8, WP-192): raw facts (`0..=5`, `16..=28`) are
+    /// published as content-addressed `FactBlob`s and referenced by shard
+    /// section 40 (`facts`).
+    survey_rule: Option<MigrateRule>,
 }
 
 impl MapTask {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_survey(survey_rule: Option<MigrateRule>) -> Self {
+        Self { survey_rule, ..Self::default() }
     }
 }
 
@@ -238,6 +250,23 @@ impl Task for MapTask {
             None => None,
             Some(id) => Some((id, read_files(store, id, &mut self.kept_files)?)),
         };
+        if let Some(rule) = &self.survey_rule {
+            if transform.is_some() {
+                return Err("a survey map job with a transform".to_owned());
+            }
+            let Some((_, ownership)) = &files else {
+                return Err("a survey map job without files".to_owned());
+            };
+            return map_shard_survey(
+                &job.observer,
+                job.round,
+                true,
+                rule,
+                ownership,
+                store,
+                &mut self.published,
+            );
+        }
         let owned = owned_for_map(
             files.as_ref().map(|(id, o)| (*id, o)),
             transform.as_ref().map(|(t, _)| t),
@@ -447,6 +476,132 @@ fn map_shard_with_reach_net(
     Ok(shard)
 }
 
+/// [`BlobSink`] backed by a [`Store`] with an in-worker deduplication cache
+/// (`WP-175` decision 2: never re-publishes a blob whose content id is already
+/// in the worker's cache or on disk in the store).
+struct StoreBlobSink<'a> {
+    store: &'a Store,
+    published: &'a mut HashSet<Digest>,
+}
+
+impl BlobSink for StoreBlobSink<'_> {
+    fn has_blob(&self, id: &Digest) -> Result<bool, String> {
+        if self.published.contains(id) {
+            return Ok(true);
+        }
+        Ok(self.store.blob_path(id).is_file())
+    }
+
+    fn put_blob(&mut self, id: &Digest, bytes: &[u8]) -> Result<(), String> {
+        let stored = self
+            .store
+            .publish_blob(bytes)
+            .map_err(|e| format!("cannot publish fact blob {id}: {e}"))?;
+        debug_assert_eq!(stored, *id);
+        self.published.insert(stored);
+        Ok(())
+    }
+}
+
+/// Map job for `slip migrate survey` (round 0, WP-192): parses one observer
+/// with `lookups`, `written`, and `pp_record`, runs the semantic digest walk
+/// once under `rule` and `ownership`, extracts all raw facts (`0..=5`,
+/// `16..=28`) reusing that digest output, publishes content-addressed
+/// `FactBlob`s to `store`, and writes section 40 (`facts`), `digests`,
+/// `names`, and `m4.s0.*` counters on an `ok` shard.
+fn map_shard_survey(
+    observer: &Observer,
+    round: u64,
+    negatives: bool,
+    rule: &MigrateRule,
+    ownership: &Ownership,
+    store: &Store,
+    published: &mut HashSet<Digest>,
+) -> Result<Shard, String> {
+    let identity = |path: &[u8]| path.to_vec();
+    let mut parse = ParseOptions::default();
+    parse.lookups = negatives;
+    parse.written = true;
+    parse.pp_record = true;
+    let directory = &observer.command.directory;
+    let (mut shard, ran) = parse_observer_with(observer, Phase::Map, round, parse, |unit| {
+        let places = unit.lookups().map(|l| {
+            (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
+        });
+        let walked: Option<Result<(slip_digest::Output, ObserverFacts), String>> =
+            (unit.errors() == 0).then(|| {
+                with_input(
+                    unit,
+                    &identity,
+                    |input| -> Result<(slip_digest::Output, ObserverFacts), String> {
+                        let rules = RuleTable::new(vec![rule.to_key_rule()])
+                            .map_err(|e| format!("rule table: {e}"))?;
+                        let classify_path = |file| -> Vec<u8> {
+                            if let Some(real) = unit.real_path(file) {
+                                return real.to_vec();
+                            }
+                            let name = input.sm.file_name(file);
+                            if name.starts_with('<') {
+                                return name.as_bytes().to_vec();
+                            }
+                            Vec::new()
+                        };
+                        let ro = ReadOnlyFiles::new(Some(ownership), input.sm, &classify_path);
+                        let options = slip_refactor::relocate::digest_options(&rules, &ro);
+                        let digest_out = slip_digest::digest(input, &options);
+                        let obs_facts = slip_refactor::relocate::extract_facts_from_digest(
+                            unit,
+                            &digest_out,
+                            rule,
+                            ownership,
+                            &classify_path,
+                        )?;
+                        Ok((digest_out, obs_facts))
+                    },
+                )?
+            });
+        (walked, places)
+    })?;
+    let (walked, places) = ran.map_or((None, None), |(w, p)| (w, p));
+    if negatives
+        && let Some(inputs) = &shard.inputs
+        && let Some((missed, found)) = places
+    {
+        shard.found = Some(crate::negatives::record(found, inputs)?);
+        shard.negatives = Some(missed);
+    }
+    let (output, obs_facts) = match walked {
+        Some(Ok(pair)) => pair,
+        Some(Err(e)) => return Err(e),
+        None => return Ok(shard),
+    };
+    if shard.outcome.status == Status::Ok {
+        shard.counters.extend(counters(&output));
+        let mut sink = StoreBlobSink { store, published };
+        let facts_section = slip_refactor::relocate::publish_facts(&obs_facts, &mut sink)?;
+        shard.facts = Some(facts_section);
+        shard.counters.push(Counter {
+            name: "m4.s0.fact_bytes".to_owned(),
+            value: obs_facts.survey_fact_bytes,
+        });
+        shard.counters.push(Counter {
+            name: "m4.s0.directive_table_passes".to_owned(),
+            value: obs_facts.directive_table_passes,
+        });
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard.digests = Some(output.digests);
+        shard.names = Some(slip_model::names::Names {
+            units: output
+                .name_strings
+                .iter()
+                .map(|n| slip_model::names::NamesEntry { key: n.key, names: n.names })
+                .collect(),
+            notes: Vec::new(),
+        });
+    }
+    Ok(shard)
+}
+
 /// The verify task (`spec/verify.md` §5; `spec/exec.md` §8.4): makes a
 /// job's [`Params`] from `job.post` and the worker's `--findings` and
 /// `--locate`, then runs [`verify`].
@@ -575,6 +730,10 @@ impl PhaseTask {
     pub fn new(limit: u64, locate: u64) -> Self {
         PhaseTask { map: MapTask::new(), verify: VerifyTask::new(limit, locate) }
     }
+
+    pub fn with_survey(limit: u64, locate: u64, survey_rule: Option<MigrateRule>) -> Self {
+        PhaseTask { map: MapTask::with_survey(survey_rule), verify: VerifyTask::new(limit, locate) }
+    }
 }
 
 impl Task for PhaseTask {
@@ -595,7 +754,24 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         stack_bytes: usize::try_from(args.worker_stack).unwrap_or(usize::MAX),
         max_jobs: args.worker_jobs,
     };
-    let task = PhaseTask::new(args.findings, args.locate);
+    let survey_rule = match (&args.survey_from, &args.survey_to) {
+        (Some(from), Some(to)) => match MigrateRule::parse(from, to) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                let _ = writeln!(std::io::stderr(), "slip __worker: invalid survey rule: {e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        (None, None) => None,
+        _ => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "slip __worker: --survey-from and --survey-to must be given together"
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+    let task = PhaseTask::with_survey(args.findings, args.locate, survey_rule);
     match serve(task, &options, std::io::stdin(), std::io::stdout()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

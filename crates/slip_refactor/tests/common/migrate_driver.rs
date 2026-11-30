@@ -40,6 +40,7 @@ use slip_model::migrate::{
 };
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
 use slip_model::{Command, Digest, EditSet, FileRef, Language, Observer, Origin, Phase, Shard};
+use slip_reduce::capture::CaptureAndS5Rule;
 use slip_reduce::fold::{
     BasisCheckOutcome, BlobStore, FileSource, FoldError, FoldOptions, fold, verify_basis,
 };
@@ -47,22 +48,6 @@ use slip_reduce::{Options as ReduceOptions, Shards, reduce};
 use slip_refactor::relocate::{
     BlobSink, digest_options, extract_facts_from_digest, plan_unit, publish_facts,
 };
-use slip_refactor::requalify::{CaptureSource, CaptureStatus};
-
-/// Test-only empty capture double (`WP-195.md` deliverable 8): exact for
-/// M4-M1a / M4-R1a fixtures whose destination closure declares nothing.
-/// Never exposed on any product path (M4-C1 wires WP-196's fold capture set).
-#[derive(Default)]
-pub struct TestEmptyCapture;
-
-impl CaptureSource for TestEmptyCapture {
-    fn capture_status(&mut self, _file: &[u8], _ident: &[u8]) -> Result<CaptureStatus, String> {
-        Ok(CaptureStatus::Free)
-    }
-    fn root_shadowed(&mut self, _file: &[u8], _root_ident: &[u8]) -> Result<bool, String> {
-        Ok(false)
-    }
-}
 
 use super::work_root;
 
@@ -571,6 +556,7 @@ fn run_pipeline(
     let r0_table = MemShards { items: r0_shards };
     let mut fold_opts = FoldOptions::new(cfg.rule.clone());
     fold_opts.policy = policy.clone();
+    fold_opts.rules.push(Box::new(CaptureAndS5Rule::new()));
     let fold_out = match fold(&r0_table, &blob_store, &mem_files, &mut fold_opts) {
         Ok(o) => o,
         Err(e) => {
@@ -656,7 +642,6 @@ fn run_pipeline(
                     )?;
                     let sites = Sites::new(unit, &own_c);
                     let files_fn = |f: FileId| -> Option<FileRef> { sites.file_ref(f) };
-                    let mut capture = TestEmptyCapture;
                     let plan = plan_unit(
                         unit,
                         &rule_c,
@@ -666,7 +651,6 @@ fn run_pipeline(
                         &parts_map,
                         &files_fn,
                         &subject_path,
-                        &mut capture,
                     )?;
                     Ok::<_, String>((obs_facts, plan))
                 })
@@ -697,6 +681,7 @@ fn run_pipeline(
     let r1_table = MemShards { items: r1_shards };
     let mut verify_opts = FoldOptions::new(cfg.rule.clone());
     verify_opts.policy = policy.clone();
+    verify_opts.rules.push(Box::new(CaptureAndS5Rule::new()));
     match verify_basis(
         &fold_out.basis,
         &part_store,

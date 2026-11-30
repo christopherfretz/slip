@@ -15,6 +15,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod capture;
 mod declared;
 pub mod existing;
 pub mod fold;
@@ -27,6 +28,7 @@ mod records;
 mod runs;
 mod set;
 mod subjects;
+pub mod survey;
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};

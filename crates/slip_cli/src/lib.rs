@@ -16,6 +16,7 @@ pub mod declare;
 mod enumerate;
 pub mod image;
 pub mod locate;
+pub mod migrate_survey;
 pub mod negatives;
 pub mod ownership_fold;
 pub mod transform;

@@ -9,12 +9,14 @@
 //! 300,000 references complete well under 1 s (`09` §14.3, §17.4).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::ast::written_refs::{QualLink, WrittenRefId, WrittenRefs};
 use slip_kiln::kiln::source::{FileId, FileOrigin, Loc, SourceManager};
@@ -53,12 +55,16 @@ pub(crate) struct EntityInfo {
     pub unit_display: String,
     /// Whether `unit_ent` lies under `rule.from`.
     pub under_from: bool,
+    /// Whether `unit_ent` lies under `rule.to` (resident / dependency in destination).
+    pub under_to: bool,
     /// Whether `unit_ent` moves (true iff `under_from && !is_stay`).
     pub moves: bool,
     /// Pre-image enclosing namespace segments (outermost first).
     pub pre_ns: Vec<NsSegment>,
     /// Post-image enclosing namespace segments (`home(E)`, outermost first).
     pub home_ns: Vec<NsSegment>,
+    /// Precomputed `canonical_visible_names(&home_ns)` (named, non-inline).
+    pub home_visible: Vec<Vec<u8>>,
 }
 
 /// Memoized semantic information for a context `ctx(p)` (`09` §2).
@@ -73,10 +79,19 @@ pub(crate) struct CtxInfo {
     pub under_from: bool,
     /// Whether `ctx(p)` moves.
     pub moves: bool,
-    /// Pre-image enclosing namespace segments of `ctx(p)`.
-    pub pre_ns: Vec<NsSegment>,
     /// Post-image enclosing namespace segments of `ctx(p)`.
     pub post_ns: Vec<NsSegment>,
+    /// Precomputed `canonical_visible_names(&pre_ns)`.
+    pub pre_visible: Vec<Vec<u8>>,
+    /// Precomputed `canonical_visible_names(&post_ns)`.
+    pub post_visible: Vec<Vec<u8>>,
+    /// Whether `!moves` and `ctx(p)`'s chain already contains `--to` (a resident,
+    /// a dependency's code in `--to`, or code enclosed by an existing
+    /// `using namespace <to>;`, `09` §6.2 R11).
+    pub in_dest_chain: bool,
+    /// Destination namespace paths (`under_to`) visible on `ctx(p)`'s chain
+    /// (for matching R11 `ArrivalMover::post_ns`).
+    pub dest_chain_ns: Vec<Vec<Vec<u8>>>,
 }
 
 /// Decomposed namespace qualifier chain immediately preceding a reference.
@@ -103,10 +118,12 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     pub file_cache: FileCache<'a>,
     /// Memoized `DeclKind::Namespace` (primary) -> `Vec<NsSegment>`.
     ns_segs: HashMap<DeclId, Vec<NsSegment>>,
-    /// Memoized `referent DeclId` -> `EntityInfo`.
-    entities: HashMap<DeclId, EntityInfo>,
-    /// Memoized `enclosing Option<DeclId>` -> `CtxInfo`.
-    ctxs: HashMap<Option<DeclId>, CtxInfo>,
+    /// Memoized `referent DeclId` -> `Rc<EntityInfo>`.
+    entities: HashMap<DeclId, Rc<EntityInfo>>,
+    /// Memoized `enclosing Option<DeclId>` -> `Rc<CtxInfo>`.
+    ctxs: HashMap<Option<DeclId>, Rc<CtxInfo>>,
+    /// Memoized canonical file paths as cheap `Rc<[u8]>` slices.
+    file_paths: HashMap<FileId, Option<Rc<[u8]>>>,
     /// Memoized `Namespace opening DeclId` -> whether that block moves.
     block_moves_cache: HashMap<DeclId, bool>,
     /// Memoized per-inclusion read-only check keyed by inclusion entry start.
@@ -115,6 +132,13 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     template_params: Option<HashMap<DeclId, DeclId>>,
     /// Rule `to` segments (pre-built once).
     to_segs: Vec<NsSegment>,
+    /// Scopes (`primary_context`) carrying an existing `using namespace <to...>;`
+    /// mapped to the nominated destination namespace paths (R11).
+    scopes_using_to: HashMap<DeclId, Vec<Vec<Vec<u8>>>>,
+    /// Primary `TranslationUnit` `DeclId` (for file-scope `using namespace <to>;`).
+    tu_decl: Option<DeclId>,
+    /// Lazily-built `unit_key -> display_name` map for R11 read-only arrival pin rendering.
+    unit_display_cache: Option<HashMap<Digest, String>>,
 }
 
 impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
@@ -137,21 +161,55 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 is_inline: false,
             })
             .collect();
+        let mut ns_cache = NsCache::new(rule);
+        let ast = unit.ast();
+        let mut scopes_using_to: HashMap<DeclId, Vec<Vec<Vec<u8>>>> = HashMap::new();
+        let mut tu_decl: Option<DeclId> = None;
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            match node.kind() {
+                DeclKind::TranslationUnit => {
+                    if tu_decl.is_none() {
+                        tu_decl = Some(ast.primary_context(d));
+                    }
+                }
+                DeclKind::UsingDirective if !is_synthetic_or_invalid(ast, d) => {
+                    if let Some(target) = ast.using_target(d)
+                        && ast.decls.get(target).kind() == DeclKind::Namespace
+                        && ns_cache.under_to(ast, target)
+                        && let Some(scope) = node.ctx()
+                    {
+                        let path = ns_cache.path_with_anon(ast, target);
+                        if !path.is_empty() {
+                            scopes_using_to
+                                .entry(ast.primary_context(scope))
+                                .or_default()
+                                .push(path);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         Ok(UnitContext {
             unit,
             rule,
             main_file,
             keys,
             basis,
-            ns_cache: NsCache::new(rule),
+            ns_cache,
             file_cache: FileCache::new(ownership, subject_path),
             ns_segs: HashMap::new(),
             entities: HashMap::new(),
             ctxs: HashMap::new(),
+            file_paths: HashMap::new(),
             block_moves_cache: HashMap::new(),
             ro_inclusion_cache: HashMap::new(),
             template_params: None,
             to_segs,
+            scopes_using_to,
+            tu_decl,
+            unit_display_cache: None,
         })
     }
 
@@ -174,9 +232,14 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         self.sm().load_report(file).is_clean()
     }
 
-    /// Canonical file path of `file`, if any.
-    pub(crate) fn file_path(&mut self, file: FileId) -> Option<Vec<u8>> {
-        self.file_cache.path(file).map(<[u8]>::to_vec)
+    /// Canonical file path of `file`, if any (memoized with `Rc`).
+    pub(crate) fn file_path_rc(&mut self, file: FileId) -> Option<Rc<[u8]>> {
+        if let Some(cached) = self.file_paths.get(&file) {
+            return cached.clone();
+        }
+        let path: Option<Rc<[u8]>> = self.file_cache.path(file).map(Rc::from);
+        self.file_paths.insert(file, path.clone());
+        path
     }
 
     /// Ownership class of `file`.
@@ -187,30 +250,29 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         self.file_cache.class(file)
     }
 
-    /// Per-inclusion read-only check for file location `loc` (`09` §6.2 R1):
-    /// `true` iff `loc` is in a read-only file OR entered through an include
-    /// chain that passes through a read-only file.
-    pub(crate) fn is_read_only_loc(&mut self, loc: Loc) -> bool {
+    /// Per-inclusion read-only check AND real `FileId` lookup in one
+    /// `offset_of` pass (`09` §6.2 R1).
+    pub(crate) fn loc_read_only_and_file(&mut self, loc: Loc) -> (bool, Option<FileId>) {
         if !loc.is_valid() {
-            return false;
+            return (false, None);
         }
         let exp = if loc.is_macro() { self.sm().expansion_loc(loc) } else { loc };
         if !exp.is_valid() || exp.is_macro() {
-            return false;
+            return (false, None);
         }
         let Some((file, _)) = self.sm().offset_of(exp) else {
-            return false;
+            return (false, None);
         };
         if !self.is_real_file(file) {
-            return false;
+            return (false, None);
         }
         if self.file_cache.class(file) == FileClass::ReadOnly {
-            return true;
+            return (true, Some(file));
         }
         // Check per-inclusion chain: walk `include_loc` memoized by inclusion start.
         let entry_start = self.sm().entry_bounds(exp).map_or(exp, |(lo, _)| lo);
         if let Some(&cached) = self.ro_inclusion_cache.get(&entry_start) {
-            return cached;
+            return (cached, Some(file));
         }
         let mut cur = self.sm().include_loc(exp);
         let mut ro = false;
@@ -229,7 +291,14 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             cur = self.sm().include_loc(cur_exp);
         }
         self.ro_inclusion_cache.insert(entry_start, ro);
-        ro
+        (ro, Some(file))
+    }
+
+    /// Per-inclusion read-only check for file location `loc` (`09` §6.2 R1):
+    /// `true` iff `loc` is in a read-only file OR entered through an include
+    /// chain that passes through a read-only file.
+    pub(crate) fn is_read_only_loc(&mut self, loc: Loc) -> bool {
+        self.loc_read_only_and_file(loc).0
     }
 
     /// Pre-image enclosing namespace segments of namespace `ns_decl`
@@ -305,9 +374,9 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
 
     /// Memoized [`EntityInfo`] for `referent`, consulting `basis.is_stay` on
     /// first visit (recording positive and negative lookups in `Consulted`).
-    pub(crate) fn entity_info(&mut self, referent: DeclId) -> Result<EntityInfo, String> {
+    pub(crate) fn entity_info(&mut self, referent: DeclId) -> Result<Rc<EntityInfo>, String> {
         if let Some(cached) = self.entities.get(&referent) {
-            return Ok(cached.clone());
+            return Ok(Rc::clone(cached));
         }
         let ast = self.unit.ast();
         let sm = self.unit.sm();
@@ -317,6 +386,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         let target = ast.described_template(referent).unwrap_or(referent);
         let unit_ent = namespace_scope_unit(ast, self.keys, target);
         let under_from = self.ns_cache.under_from(ast, unit_ent);
+        let under_to = self.ns_cache.under_to(ast, unit_ent);
         let u_key = unit_key(ast, sm, self.keys, &mut self.file_cache, unit_ent);
         let moves = if under_from {
             if let Some(k) = u_key {
@@ -334,56 +404,160 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             None => Vec::new(),
         };
         let home_ns = self.apply_rule(&pre_ns, moves);
+        let home_visible = canonical_visible_names(&home_ns);
         let mut unit_display = slip_digest::display_name(ast, unit_ent);
         if unit_display.is_empty()
             && let Some(k) = u_key
         {
             unit_display = format!("{k}");
         }
-        let info = EntityInfo {
+        let info = Rc::new(EntityInfo {
             unit_key: u_key,
             origin_key,
             unit_display,
             under_from,
+            under_to,
             moves,
             pre_ns,
             home_ns,
-        };
-        self.entities.insert(referent, info.clone());
+            home_visible,
+        });
+        self.entities.insert(referent, Rc::clone(&info));
         Ok(info)
     }
 
     /// Memoized [`CtxInfo`] for `enclosing` (`09` §2: `ctx(p)`).
-    pub(crate) fn ctx_info(&mut self, enclosing: Option<DeclId>) -> Result<CtxInfo, String> {
+    pub(crate) fn ctx_info(&mut self, enclosing: Option<DeclId>) -> Result<Rc<CtxInfo>, String> {
         if let Some(cached) = self.ctxs.get(&enclosing) {
-            return Ok(cached.clone());
+            return Ok(Rc::clone(cached));
         }
-        let info = self.compute_ctx_info(enclosing)?;
-        self.ctxs.insert(enclosing, info.clone());
+        let info = Rc::new(self.compute_ctx_info(enclosing)?);
+        self.ctxs.insert(enclosing, Rc::clone(&info));
         Ok(info)
     }
 
+    fn compute_dest_chain_ns(
+        &self,
+        enclosing: Option<DeclId>,
+        pre_ns: &[NsSegment],
+        moves: bool,
+    ) -> Vec<Vec<Vec<u8>>> {
+        if moves {
+            return Vec::new();
+        }
+        let mut out: Vec<Vec<Vec<u8>>> = Vec::new();
+        if segs_start_with(pre_ns, &self.rule.to) {
+            let vis = canonical_visible_names(pre_ns);
+            if !vis.is_empty() {
+                out.push(vis);
+            }
+        }
+        if !self.scopes_using_to.is_empty() {
+            let ast = self.unit.ast();
+            if let Some(start) = enclosing {
+                let mut cur = Some(start);
+                for _ in 0..64 {
+                    let Some(c) = cur else { break };
+                    let p = ast.primary_context(c);
+                    if let Some(paths) = self.scopes_using_to.get(&p) {
+                        for path in paths {
+                            if !out.contains(path) {
+                                out.push(path.clone());
+                            }
+                        }
+                    }
+                    cur = ast.decls.get(c).ctx();
+                }
+            } else if let Some(tu) = self.tu_decl
+                && let Some(paths) = self.scopes_using_to.get(&tu)
+            {
+                for path in paths {
+                    if !out.contains(path) {
+                        out.push(path.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// True iff `ns_decl` is a nested namespace strictly under `rule.from`
+    /// that merges with a destination namespace under `rule.to` (`09` §6.2 R5
+    /// `merge-only` exemption: e.g. `legacy::detail` merges with `acme::detail`,
+    /// whereas global `::detail` or root `::legacy` does NOT merge).
+    pub(crate) fn is_merging_namespace(&mut self, ns_decl: DeclId) -> bool {
+        let ast = self.unit.ast();
+        if ast.decls.get(ns_decl).kind() != DeclKind::Namespace {
+            return false;
+        }
+        let path = self.ns_cache.path_with_anon(ast, ns_decl);
+        path.len() > self.rule.from.len() && path.starts_with(&self.rule.from)
+    }
+
+    /// Resolves a display name for a fold unit key `key` from declarations under
+    /// `rule.from` in this TU (lazily cached; used for R11 arrival pin sets).
+    pub(crate) fn unit_display_by_key(&mut self, key: &Digest) -> String {
+        if self.unit_display_cache.is_none() {
+            let ast = self.unit.ast();
+            let sm = self.unit.sm();
+            let mut map = HashMap::new();
+            for d in ast.decls.ids() {
+                if is_synthetic_or_invalid(ast, d) {
+                    continue;
+                }
+                if !self.ns_cache.under_from(ast, d) {
+                    continue;
+                }
+                let target = ast.described_template(d).unwrap_or(d);
+                let unit_ent = namespace_scope_unit(ast, self.keys, target);
+                if let Some(k) = unit_key(ast, sm, self.keys, &mut self.file_cache, unit_ent) {
+                    map.entry(k).or_insert_with(|| {
+                        let nm = slip_digest::display_name(ast, unit_ent);
+                        if nm.is_empty() { format!("{k}") } else { nm }
+                    });
+                }
+            }
+            self.unit_display_cache = Some(map);
+        }
+        self.unit_display_cache
+            .as_ref()
+            .and_then(|m| m.get(key))
+            .cloned()
+            .unwrap_or_else(|| format!("{key}"))
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn compute_ctx_info(&mut self, enclosing: Option<DeclId>) -> Result<CtxInfo, String> {
         let Some(enc) = enclosing else {
+            let dest_chain_ns = self.compute_dest_chain_ns(None, &[], false);
+            let in_dest_chain = !dest_chain_ns.is_empty();
             return Ok(CtxInfo {
                 unit_key: None,
                 unit_display: String::new(),
                 under_from: false,
                 moves: false,
-                pre_ns: Vec::new(),
                 post_ns: Vec::new(),
+                pre_visible: Vec::new(),
+                post_visible: Vec::new(),
+                in_dest_chain,
+                dest_chain_ns,
             });
         };
         let ast = self.unit.ast();
         let kind = ast.decls.get(enc).kind();
         if kind == DeclKind::TranslationUnit {
+            let dest_chain_ns = self.compute_dest_chain_ns(Some(enc), &[], false);
+            let in_dest_chain = !dest_chain_ns.is_empty();
             return Ok(CtxInfo {
                 unit_key: None,
                 unit_display: String::new(),
                 under_from: false,
                 moves: false,
-                pre_ns: Vec::new(),
                 post_ns: Vec::new(),
+                pre_visible: Vec::new(),
+                post_visible: Vec::new(),
+                in_dest_chain,
+                dest_chain_ns,
             });
         }
         // Namespace-level constructs without a named unit of their own
@@ -401,26 +575,38 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 | DeclKind::Export
         ) {
             let Some(ns) = self.nearest_namespace(enc) else {
+                let dest_chain_ns = self.compute_dest_chain_ns(Some(enc), &[], false);
+                let in_dest_chain = !dest_chain_ns.is_empty();
                 return Ok(CtxInfo {
                     unit_key: None,
                     unit_display: String::new(),
                     under_from: false,
                     moves: false,
-                    pre_ns: Vec::new(),
                     post_ns: Vec::new(),
+                    pre_visible: Vec::new(),
+                    post_visible: Vec::new(),
+                    in_dest_chain,
+                    dest_chain_ns,
                 });
             };
             let pre_ns = self.namespace_segments(ns);
             let under_from = segs_start_with(&pre_ns, &self.rule.from);
             let moves = if under_from { self.block_moves(ns)? } else { false };
             let post_ns = self.apply_rule(&pre_ns, moves);
+            let pre_visible = canonical_visible_names(&pre_ns);
+            let post_visible = canonical_visible_names(&post_ns);
+            let dest_chain_ns = self.compute_dest_chain_ns(Some(enc), &pre_ns, moves);
+            let in_dest_chain = !dest_chain_ns.is_empty();
             return Ok(CtxInfo {
                 unit_key: None,
                 unit_display: String::new(),
                 under_from,
                 moves,
-                pre_ns,
                 post_ns,
+                pre_visible,
+                post_visible,
+                in_dest_chain,
+                dest_chain_ns,
             });
         }
 
@@ -455,13 +641,20 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         }
 
         let ent = self.entity_info(cur)?;
+        let pre_visible = canonical_visible_names(&ent.pre_ns);
+        let post_visible = ent.home_visible.clone();
+        let dest_chain_ns = self.compute_dest_chain_ns(Some(enc), &ent.pre_ns, ent.moves);
+        let in_dest_chain = !dest_chain_ns.is_empty();
         Ok(CtxInfo {
             unit_key: ent.unit_key,
-            unit_display: ent.unit_display,
+            unit_display: ent.unit_display.clone(),
             under_from: ent.under_from,
             moves: ent.moves,
-            pre_ns: ent.pre_ns,
-            post_ns: ent.home_ns,
+            post_ns: ent.home_ns.clone(),
+            pre_visible,
+            post_visible,
+            in_dest_chain,
+            dest_chain_ns,
         })
     }
 
@@ -584,11 +777,11 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
     }
 
     /// Returns the set of primary `DeclId`s of inline namespaces explicitly
-    /// written in `qual.components`.
-    pub(crate) fn written_inline_ns(&self, qual: &NsQualChain) -> HashSet<DeclId> {
+    /// written in `qual.components`, or `None` when none are inline (zero alloc).
+    pub(crate) fn written_inline_ns(&self, qual: &NsQualChain) -> Option<HashSet<DeclId>> {
         let ast = self.unit.ast();
         let table = &ast.written_refs;
-        let mut out = HashSet::new();
+        let mut out: Option<HashSet<DeclId>> = None;
         for &qid in &qual.components {
             if let Some(ent) = table.get(qid).entity
                 && ast.decls.get(ent).kind() == DeclKind::Namespace
@@ -597,7 +790,7 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
                 if ast.decls.namespace(ent).is_some_and(NamespaceData::is_inline)
                     || ast.decls.namespace(p).is_some_and(NamespaceData::is_inline)
                 {
-                    out.insert(p);
+                    out.get_or_insert_with(HashSet::new).insert(p);
                 }
             }
         }
@@ -617,9 +810,30 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         Some(visible_names(&segs, None))
     }
 
+    /// Returns the name slice of a `WrittenRefId` namespace component's referent
+    /// without allocating when it is a plain identifier.
+    pub(crate) fn ns_entry_name_slice<'s>(
+        &'s self,
+        table: &WrittenRefs,
+        qid: WrittenRefId,
+    ) -> Option<&'s [u8]> {
+        let ast = self.unit.ast();
+        let ent = table.get(qid).entity?;
+        match ast.names.view(ast.decls.get(ent).name()) {
+            DeclNameView::Identifier(sym) => {
+                let s = ast.symbols().as_str(sym);
+                (!s.is_empty()).then_some(s.as_bytes())
+            }
+            _ => None,
+        }
+    }
+
     /// Returns the canonical visible path of a `WrittenRefId` namespace
     /// component's referent (resolving aliases to their pre-image target).
     pub(crate) fn ns_entry_name(&self, table: &WrittenRefs, qid: WrittenRefId) -> Option<Vec<u8>> {
+        if let Some(s) = self.ns_entry_name_slice(table, qid) {
+            return Some(s.to_vec());
+        }
         let ast = self.unit.ast();
         let ent = table.get(qid).entity?;
         let mut s = String::new();
