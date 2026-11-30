@@ -1,2 +1,4 @@
+removed template <class> void f(type-parameter-0-0)
+added template <class> int f(type-parameter-0-0)
 removed use(S<&(void f<int>(int))>)
 added use(S<&(int f<int>(int))>)

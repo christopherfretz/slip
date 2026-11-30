@@ -51,7 +51,7 @@ use slip_kiln::kiln::ast::RawId;
 use slip_kiln::kiln::ast::consts::{
     ConstValue, IntBits, PrintEnv, PrintOptions as ValueOptions, PrintStyle, Scalar, Shape,
 };
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
+use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget, NamespaceData};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::ids::{ArgListId, ConstValueId, ExprId, QualType, ReflectionId};
@@ -787,6 +787,7 @@ impl<'a> TypedNull<'a> {
         }
         let skip = match kind {
             DeclKind::LinkageSpec | DeclKind::Export => true,
+            DeclKind::Namespace => ast.decls.namespace(ctx).is_some_and(NamespaceData::is_inline),
             DeclKind::Enum => ast.is_transparent(ctx),
             _ => false,
         };
@@ -800,6 +801,9 @@ impl<'a> TypedNull<'a> {
         out.push_str(full.strip_prefix(prefix.as_str()).unwrap_or(&full));
         let deeper = TypedNull { ast, walk: None, depth };
         spec_args(ast, &deeper, ctx, out);
+        if kind.is_function() {
+            function_params(ast, &deeper, ctx, out);
+        }
         out.push_str("::");
     }
 
@@ -1066,8 +1070,10 @@ impl TypeNames for TypedNull<'_> {
     }
 }
 
-/// `(T1, T2)` and the method qualifiers of function `f`.
-fn function_suffix(ast: &Ast, names: &TypedNull<'_>, f: DeclId, out: &mut String) {
+/// `(T1, T2)` parameter list of function `f` (without trailing method qualifiers
+/// or requires-clause, matching Kiln's `write_function_scope` for enclosing
+/// function scopes).
+fn function_params(ast: &Ast, names: &TypedNull<'_>, f: DeclId, out: &mut String) {
     let Some(q) = ast.decls.get(f).ty() else { return };
     let c = ast.types.canonical(q);
     let TypeView::Function(p) = ast.types.view(c.ty()) else { return };
@@ -1091,6 +1097,14 @@ fn function_suffix(ast: &Ast, names: &TypedNull<'_>, f: DeclId, out: &mut String
         out.push_str("...");
     }
     out.push(')');
+}
+
+/// `(T1, T2)` and the method qualifiers of function `f`.
+fn function_suffix(ast: &Ast, names: &TypedNull<'_>, f: DeclId, out: &mut String) {
+    let Some(q) = ast.decls.get(f).ty() else { return };
+    let c = ast.types.canonical(q);
+    let TypeView::Function(p) = ast.types.view(c.ty()) else { return };
+    function_params(ast, names, f, out);
     let fi = p.info();
     let tq = fi.this_quals();
     if tq.is_const() {

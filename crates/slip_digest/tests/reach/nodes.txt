@@ -1571,10 +1571,8 @@ read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-a
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:4:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:6:12 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp145-two-callers-each-file-named-as-it (B) main.cpp:8:16 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (A) main.cpp:9:40 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (A) main.cpp:9:40 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (B) main.cpp:7:39 UnresolvedLookupExpr
-read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (B) main.cpp:7:39 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (A) main.cpp:12:40 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/wp212-auto-ret-overload-cls (B) main.cpp:10:39 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp (A) main.cpp:9:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp (B) main.cpp:9:21 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/wp212-class-nttp-memptr-cls (A) main.cpp:11:20 UnresolvedLookupExpr
