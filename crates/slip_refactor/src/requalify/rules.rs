@@ -254,9 +254,11 @@ fn eval_unqualified<L: BasisPartLoader>(
             }
         } else {
             // R2(b): found by unqualified lookup in an enclosing namespace:
-            // kept iff `E` is not under `rule.from`, or `E` and `ctx(p)` end
-            // on the same side (both move or both stay).
-            if !ent.under_from || ent.moves == cinfo.moves {
+            // kept iff neither `E` nor `ctx(p)` is affected by the move, or
+            // `home(E)`'s namespace still encloses `ctx(p)`'s post-image
+            // namespace (which also fails closed if a `Role::Nns` using-shadow
+            // inside a moved block had no `using_shadow` recorded).
+            if r2b_keeps(ent, cinfo) {
                 let vote = keep_vote_site(ctx, qual, input.name);
                 return Ok(Decision::Keep { vote, macro_keeps: Vec::new() });
             }
@@ -392,7 +394,7 @@ pub(crate) fn eval_dependent<L: BasisPartLoader>(
             let using_decl = ctx.ast().shadow_using(found_decl);
             using_shadow_keeps(ctx, using_decl, &ent, &cinfo)?
         } else {
-            !ent.under_from || ent.moves == cinfo.moves
+            r2b_keeps(&ent, &cinfo)
         };
 
         if !member_ok {
@@ -462,6 +464,18 @@ fn ro_keep_or_skip<L: BasisPartLoader>(
     } else {
         Decision::Skip
     }
+}
+
+/// R2(b) predicate: whether an unqualified reference (not through a recorded
+/// using-directive or using-shadow) is still found in an enclosing namespace
+/// post-image.
+fn r2b_keeps(ent: &EntityInfo, cinfo: &CtxInfo) -> bool {
+    if !ent.under_from && !cinfo.moves {
+        return true;
+    }
+    let ent_post = canonical_visible_names(&ent.home_ns);
+    let ctx_post = canonical_visible_names(&cinfo.post_ns);
+    ctx_post.starts_with(&ent_post)
 }
 
 /// Checks the first identifier of `W` against `capture(F)` (`09` §2, §6.2 R2, R5).
@@ -933,11 +947,24 @@ fn directive_post_targets<L: BasisPartLoader>(
     directives: &mut dyn DirectiveSource,
     udir: DeclId,
 ) -> Result<Vec<Vec<Vec<u8>>>, String> {
-    let pre = ctx.target_namespace_path(udir).unwrap_or_default();
     match directives.directive_decision(udir)? {
-        DirectiveDecision::Untouched => Ok(vec![pre]),
+        DirectiveDecision::Untouched => {
+            if !ctx.untouched_decl_target_reliable(udir)? {
+                return Ok(Vec::new());
+            }
+            Ok(ctx.target_namespace_path(udir).into_iter().collect())
+        }
         DirectiveDecision::Retargeted(new_target) => Ok(vec![new_target]),
-        DirectiveDecision::Paired(paired_target) => Ok(vec![pre, paired_target]),
+        DirectiveDecision::Paired(paired_target) => {
+            let mut out = Vec::with_capacity(2);
+            if ctx.untouched_decl_target_reliable(udir)?
+                && let Some(pre) = ctx.target_namespace_path(udir)
+            {
+                out.push(pre);
+            }
+            out.push(paired_target);
+            Ok(out)
+        }
     }
 }
 
@@ -954,6 +981,12 @@ fn using_shadow_keeps<L: BasisPartLoader>(
     };
     // Does the using-declaration's scope still enclose `cinfo` post-image?
     if !directive_scope_applies(ctx, u, cinfo)? {
+        return Ok(false);
+    }
+    // Fail closed when the using-declaration's target is written relative to
+    // (or inside) a moved block/context or traverses an unreliable alias or
+    // directive (WA3 / SF6).
+    if !ctx.untouched_decl_target_reliable(u)? {
         return Ok(false);
     }
     // Before M4-R4 (U2), the using-declaration itself is untouched, so it
@@ -998,6 +1031,9 @@ fn resolve_alias_post_target<L: BasisPartLoader>(
 ) -> Result<Option<Vec<Vec<u8>>>, String> {
     if let Some(t) = aliases.alias_post_target(alias_decl)? {
         return Ok(Some(t));
+    }
+    if !ctx.untouched_decl_target_reliable(alias_decl)? {
+        return Ok(None);
     }
     Ok(ctx.target_namespace_path(alias_decl))
 }

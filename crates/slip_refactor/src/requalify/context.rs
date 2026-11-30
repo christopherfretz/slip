@@ -109,6 +109,13 @@ pub(crate) struct UnitContext<'a, 'u, 'k, 'b, L: BasisPartLoader> {
     block_moves_cache: HashMap<DeclId, bool>,
     /// Memoized per-inclusion read-only check keyed by inclusion entry start.
     ro_inclusion_cache: HashMap<Loc, bool>,
+    /// Memoized WA3/SF6 check: whether an untouched `UsingDirective`,
+    /// `NamespaceAlias`, or `Using` declaration still reliably denotes its
+    /// pre-image target post-image.
+    decl_target_reliable: HashMap<DeclId, bool>,
+    /// Lazily-built map of `Role::UsingDirective` `range.hi` raw loc -> `WrittenRefId`s
+    /// (Kiln records `ext.name` on `UsingDirective` without claiming its written ref).
+    udir_refs_by_hi: Option<HashMap<u32, Vec<WrittenRefId>>>,
     /// Lazily-built map of template parameter -> owning template declaration.
     template_params: Option<HashMap<DeclId, DeclId>>,
     /// Rule `to` segments (pre-built once).
@@ -148,6 +155,8 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
             ctxs: HashMap::new(),
             block_moves_cache: HashMap::new(),
             ro_inclusion_cache: HashMap::new(),
+            decl_target_reliable: HashMap::new(),
+            udir_refs_by_hi: None,
             template_params: None,
             to_segs,
         })
@@ -608,6 +617,154 @@ impl<'a, 'u, 'k, 'b, L: BasisPartLoader> UnitContext<'a, 'u, 'k, 'b, L> {
         }
         let segs = self.namespace_segments(resolved);
         Some(visible_names(&segs, None))
+    }
+
+    /// Returns `true` iff an untouched `UsingDirective`, `NamespaceAlias`, or
+    /// `Using` declaration `decl` is guaranteed to still denote its pre-image
+    /// target post-image (WA3 / SF6: fail closed on targets written relative
+    /// to or inside a moved block/context, or traversing an unreliable alias
+    /// or directive).
+    pub(crate) fn untouched_decl_target_reliable(&mut self, decl: DeclId) -> Result<bool, String> {
+        if let Some(&cached) = self.decl_target_reliable.get(&decl) {
+            return Ok(cached);
+        }
+        let mut visiting = HashSet::new();
+        let ok = self.compute_decl_target_reliable(decl, &mut visiting)?;
+        self.decl_target_reliable.insert(decl, ok);
+        Ok(ok)
+    }
+
+    fn compute_decl_target_reliable(
+        &mut self,
+        decl: DeclId,
+        visiting: &mut HashSet<DeclId>,
+    ) -> Result<bool, String> {
+        if let Some(&cached) = self.decl_target_reliable.get(&decl) {
+            return Ok(cached);
+        }
+        if !visiting.insert(decl) {
+            return Ok(false);
+        }
+
+        let parent = self.unit.ast().decls.get(decl).ctx();
+        let in_moved = self.ctx_info(parent)?.moves;
+
+        // Collect target written ref ids for `decl`:
+        // - `NamespaceAlias` and `Using` claim their target refs via `enclosed_by(decl)`.
+        // - `UsingDirective` records `ext.name` (ending at the target `WrittenRef`'s `range.hi`)
+        //   without claiming it under `enclosed_by(decl)`, so match via `udir_refs_by_hi`.
+        let mut target_wids: Vec<WrittenRefId> = {
+            let table = &self.unit.ast().written_refs;
+            table
+                .enclosed_by(decl)
+                .filter(|(_, r)| {
+                    matches!(
+                        r.role,
+                        written::Role::UsingDirective
+                            | written::Role::NamespaceAlias
+                            | written::Role::UsingDecl
+                    )
+                })
+                .map(|(wid, _)| wid)
+                .collect()
+        };
+        if target_wids.is_empty()
+            && self.unit.ast().decls.get(decl).kind() == DeclKind::UsingDirective
+            && let Some(ext) = self.unit.ast().decl_extents.get(decl)
+            && ext.name.hi.is_valid()
+        {
+            let ast = self.unit.ast();
+            let map = self.udir_refs_by_hi.get_or_insert_with(|| {
+                let mut m: HashMap<u32, Vec<WrittenRefId>> = HashMap::new();
+                for (wid, r) in ast.written_refs.iter() {
+                    if r.role == written::Role::UsingDirective {
+                        m.entry(r.range.hi.to_raw()).or_default().push(wid);
+                    }
+                }
+                m
+            });
+            if let Some(wids) = map.get(&ext.name.hi.to_raw()) {
+                target_wids.extend(wids.iter().copied());
+            }
+        }
+
+        // Gather metadata for all target written refs before mutable calls.
+        let targets: Vec<(
+            WrittenRefId,
+            bool,
+            Vec<(Option<DeclId>, Option<DeclId>)>,
+            Option<DeclId>,
+            Option<DeclId>,
+        )> = {
+            let table = &self.unit.ast().written_refs;
+            target_wids
+                .into_iter()
+                .map(|wid| {
+                    let r = table.get(wid);
+                    let qual = self.ns_qualifier_chain(wid);
+                    let comps = qual
+                        .components
+                        .iter()
+                        .map(|&qid| (table.get(qid).entity, table.using_directive(qid)))
+                        .collect();
+                    (wid, qual.global, comps, r.entity, table.using_directive(wid))
+                })
+                .collect()
+        };
+
+        if targets.is_empty() {
+            return Ok(false);
+        }
+
+        for (_wid, is_global, comps, ent_opt, ref_udir) in targets {
+            // A target written without leading `::` inside a moving block or
+            // moving function/class resolves relative to the moved scope
+            // post-image, so its post-image target is unknown (WA3 / SF6).
+            if in_moved && !is_global {
+                return Ok(false);
+            }
+
+            // Check any written using-directive that found the first component
+            // (or the target itself when unqualified).
+            let first_udir = comps.first().and_then(|&(_, u)| u).or(ref_udir);
+            if let Some(u) = first_udir
+                && !is_synthetic_or_invalid(self.unit.ast(), u)
+                && !self.compute_decl_target_reliable(u, visiting)?
+            {
+                return Ok(false);
+            }
+
+            // Check every `NamespaceAlias` traversed by the qualifier or named
+            // directly as the target.
+            let mut alias_decls = Vec::new();
+            for (comp_ent, _) in &comps {
+                if let Some(e) = *comp_ent
+                    && self.unit.ast().decls.get(e).kind() == DeclKind::NamespaceAlias
+                {
+                    alias_decls.push(e);
+                }
+            }
+            if let Some(e) = ent_opt
+                && self.unit.ast().decls.get(e).kind() == DeclKind::NamespaceAlias
+            {
+                alias_decls.push(e);
+            }
+            for alias_decl in alias_decls {
+                // If an alias itself lives inside a moving context while `decl`
+                // accesses it from outside (or via a qualifier), its enclosing
+                // namespace moved, so fail closed.
+                let alias_parent = self.unit.ast().decls.get(alias_decl).ctx();
+                let alias_in_moved = self.ctx_info(alias_parent)?.moves;
+                if alias_in_moved && (!in_moved || !comps.is_empty()) {
+                    return Ok(false);
+                }
+                if !self.compute_decl_target_reliable(alias_decl, visiting)? {
+                    return Ok(false);
+                }
+            }
+        }
+
+        Ok(true)
     }
 
     /// Returns the canonical visible path of a `WrittenRefId` namespace

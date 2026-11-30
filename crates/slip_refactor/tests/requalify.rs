@@ -1868,6 +1868,439 @@ fn fr1_wa1_wa2_every_keep_casts_a_vote() {
 }
 
 // ---------------------------------------------------------------------------
+// 2c. Fix Round 1: WA3 + SF6 + m14 — fail closed on relative directive/alias/
+//     using-declaration targets in moved contexts, and kill m14
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn fr1_wa3_sf6_relative_targets_and_m14() {
+    // WA3-1 (p17): relative alias in moved block with `acme::sub::y = 99` in dep.
+    // Must respell `S::y` -> `legacy::sub::y` (NOT silently bind `acme::sub::y`).
+    let res_p17 = run_inline_case(
+        "wa3-p17-relative-alias-moved",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { namespace sub { constexpr int y = 99; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy { namespace sub { constexpr int z = 7; } }\n\
+                 namespace legacy {\n\
+                 namespace S = sub;\n\
+                 constexpr int f() { return S::y + S::z * 10; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 6 + 70);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\n\
+             namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+             namespace acme { namespace sub { constexpr int z = 7; } }\n\
+             namespace acme {\n\
+             namespace S = sub;\n\
+             constexpr int f() { return legacy::sub::y + acme::sub::z * 10; }\n\
+             }\n\
+             static_assert(acme::f() == 6 + 70);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_p17.passed, "{}", res_p17.summary());
+    assert_clang_compiles_post(&res_p17, "c++20");
+
+    // WA3-2 (p13): using-declaration and relative alias inside a moved block.
+    let res_p13 = run_inline_case(
+        "wa3-p13-using-and-relative-alias",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/d.h",
+                "#pragma once\nnamespace dep { struct Thing { static constexpr int v = 5; }; }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/d.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy { namespace sub { constexpr int z = 7; } }\n\
+                 namespace legacy {\n\
+                 using dep::Thing;\n\
+                 namespace S = sub;\n\
+                 constexpr int f() { return Thing::v + S::y * 10 + S::z * 100; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 5 + 60 + 700);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/d.h\"\n\
+             namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+             namespace acme { namespace sub { constexpr int z = 7; } }\n\
+             namespace acme {\n\
+             using dep::Thing;\n\
+             namespace S = sub;\n\
+             constexpr int f() { return dep::Thing::v + legacy::sub::y * 10 + acme::sub::z * 100; }\n\
+             }\n\
+             static_assert(acme::f() == 5 + 60 + 700);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(
+        res_p13.passed,
+        "{}\nACTUAL:\n{}",
+        res_p13.summary(),
+        String::from_utf8_lossy(&res_p13.actual_post["a.cpp"])
+    );
+    assert_clang_compiles_post(&res_p13, "c++20");
+
+    // WA3-3 (p14): relative `using namespace det;` in moved block vs qualified
+    // `using namespace legacy::det;` in staying `namespace user`.
+    let res_p14 = run_inline_case(
+        "wa3-p14-directives",
+        rule(),
+        "stay legacy::det::s",
+        &[(
+            "a.cpp",
+            "namespace legacy { namespace det { constexpr int s = 1; } }\n\
+             namespace legacy { namespace det { constexpr int m = 2; } }\n\
+             namespace legacy {\n\
+             using namespace det;\n\
+             constexpr int f() { return s + m * 10; }\n\
+             }\n\
+             namespace user { using namespace legacy::det; constexpr int g() { return s + m * 10; } }\n\
+             static_assert(legacy::f() == 21);\n\
+             static_assert(user::g() == 21);\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace legacy { namespace det { constexpr int s = 1; } }\n\
+             namespace acme { namespace det { constexpr int m = 2; } }\n\
+             namespace acme {\n\
+             using namespace det;\n\
+             constexpr int f() { return legacy::det::s + acme::det::m * 10; }\n\
+             }\n\
+             namespace user { using namespace legacy::det; constexpr int g() { return s + acme::det::m * 10; } }\n\
+             static_assert(acme::f() == 21);\n\
+             static_assert(user::g() == 21);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_p14.passed, "{}", res_p14.summary());
+    assert_clang_compiles_post(&res_p14, "c++20");
+
+    // WA3-4 (adversarial variant): relative `using namespace det;` in moved block
+    // with `acme::det::s = 99` in dep — silent rebind prevented!
+    let res_udir_rebind = run_inline_case(
+        "wa3-relative-directive-silent-rebind",
+        rule(),
+        "stay legacy::det::s",
+        &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { namespace det { constexpr int s = 99; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\n\
+                 namespace legacy { namespace det { constexpr int s = 1; } }\n\
+                 namespace legacy { namespace det { constexpr int m = 2; } }\n\
+                 namespace legacy {\n\
+                 using namespace det;\n\
+                 constexpr int f() { return s + m * 10; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 21);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\n\
+             namespace legacy { namespace det { constexpr int s = 1; } }\n\
+             namespace acme { namespace det { constexpr int m = 2; } }\n\
+             namespace acme {\n\
+             using namespace det;\n\
+             constexpr int f() { return legacy::det::s + acme::det::m * 10; }\n\
+             }\n\
+             static_assert(acme::f() == 21);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_udir_rebind.passed, "{}", res_udir_rebind.summary());
+    assert_clang_compiles_post(&res_udir_rebind, "c++20");
+
+    // WA3-5 (adversarial variant): function-local (block-scope) relative alias &
+    // directive inside a moved function (including an out-of-line method definition!).
+    let res_fn_local = run_inline_case(
+        "wa3-fn-local-relative-alias-directive",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { namespace sub { constexpr int y = 99; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy { namespace sub { constexpr int z = 7; } }\n\
+                 namespace legacy {\n\
+                 struct C { static constexpr int m(); };\n\
+                 constexpr int f() {\n\
+                   namespace S = sub;\n\
+                   using namespace sub;\n\
+                   return S::y + y * 10 + z * 100;\n\
+                 }\n\
+                 }\n\
+                 constexpr int legacy::C::m() {\n\
+                   namespace S = sub;\n\
+                   return S::y;\n\
+                 }\n\
+                 static_assert(legacy::f() == 6 + 60 + 700);\n\
+                 static_assert(legacy::C::m() == 6);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\n\
+             namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+             namespace acme { namespace sub { constexpr int z = 7; } }\n\
+             namespace acme {\n\
+             struct C { static constexpr int m(); };\n\
+             constexpr int f() {\n\
+               namespace S = sub;\n\
+               using namespace sub;\n\
+               return legacy::sub::y + legacy::sub::y * 10 + acme::sub::z * 100;\n\
+             }\n\
+             }\n\
+             constexpr int acme::C::m() {\n\
+               namespace S = sub;\n\
+               return legacy::sub::y;\n\
+             }\n\
+             static_assert(acme::f() == 6 + 60 + 700);\n\
+             static_assert(acme::C::m() == 6);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_fn_local.passed, "{}", res_fn_local.summary());
+    assert_clang_compiles_post(&res_fn_local, "c++20");
+
+    // WA3-6 (adversarial variant): globally-qualified `::legacy::sub` alias and
+    // using-declaration inside a moved block remain reliable and are kept!
+    let res_global_in_moved = run_inline_case(
+        "wa3-global-target-in-moved-block",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { namespace sub { constexpr int y = 99; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy {\n\
+                 namespace S = ::legacy::sub;\n\
+                 using ::legacy::sub::y;\n\
+                 constexpr int f() { return S::y + y * 10; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 66);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\n\
+             namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+             namespace acme {\n\
+             namespace S = ::legacy::sub;\n\
+             using ::legacy::sub::y;\n\
+             constexpr int f() { return S::y + y * 10; }\n\
+             }\n\
+             static_assert(acme::f() == 66);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_global_in_moved.passed, "{}", res_global_in_moved.summary());
+    assert_clang_compiles_post(&res_global_in_moved, "c++20");
+
+    // SF6: relative using-declaration `using sub::y;` inside a moved block with
+    // `acme::sub::y = 99` in dep — must NOT keep `y` via `using_shadow_keeps`!
+    let res_sf6 = run_inline_case(
+        "sf6-relative-using-decl-in-moved-block",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { namespace sub { constexpr int y = 99; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy {\n\
+                 using sub::y;\n\
+                 constexpr int f() { return y; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 6);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\n\
+             namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+             namespace acme {\n\
+             using sub::y;\n\
+             constexpr int f() { return legacy::sub::y; }\n\
+             }\n\
+             static_assert(acme::f() == 6);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_sf6.passed, "{}", res_sf6.summary());
+    assert_clang_compiles_post(&res_sf6, "c++20");
+
+    // m14 killer: using-declaration in a stayer (`namespace user`) naming a
+    // MOVER (`legacy::m`) vs a STAYER (`legacy::s`): `m` must be respelled to
+    // `acme::m` (NOT kept by `using_shadow_keeps`), while `s` is kept!
+    let res_m14 = run_inline_case(
+        "m14-using-decl-in-stayer-names-mover",
+        rule(),
+        "stay legacy::s",
+        &[(
+            "a.cpp",
+            "namespace legacy { constexpr int s = 1; }\n\
+             namespace legacy { constexpr int m = 42; }\n\
+             namespace user {\n\
+             using legacy::s;\n\
+             using legacy::m;\n\
+             constexpr int f() { return s + m; }\n\
+             }\n\
+             static_assert(user::f() == 43);\n",
+        )],
+        &[(
+            "a.cpp",
+            "namespace legacy { constexpr int s = 1; }\n\
+             namespace acme { constexpr int m = 42; }\n\
+             namespace user {\n\
+             using legacy::s;\n\
+             using legacy::m;\n\
+             constexpr int f() { return s + acme::m; }\n\
+             }\n\
+             static_assert(user::f() == 43);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_m14.passed, "{}", res_m14.summary());
+    // Note: in `res_m14`, `using legacy::m;` is untouched before M4-R4 so we verify
+    // `acme::m` was written on `return s + acme::m;` (and `s` stayed unqualified).
+    let post_m14 = String::from_utf8_lossy(&res_m14.actual_post["a.cpp"]);
+    assert!(post_m14.contains("return s + acme::m;"), "m14 post: {post_m14}");
+
+    // WA3-7 (adversarial variant): alias-to-alias chain (`S2 = S1` inside moved block,
+    // where `S1 = sub` is relative inside moved block) and uneditable relative alias
+    // in a read-only macro (fails closed with refusal instead of silently keeping!).
+    let res_chain = run_inline_case(
+        "wa3-alias-chain-moved",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/a.h",
+                "#pragma once\nnamespace acme { namespace sub { constexpr int y = 99; } }\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/a.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy {\n\
+                 namespace S1 = sub;\n\
+                 namespace S2 = S1;\n\
+                 constexpr int f() { return S2::y; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 6);\n",
+            ),
+        ],
+        &[(
+            "a.cpp",
+            "#include \"dep/a.h\"\n\
+             namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+             namespace acme {\n\
+             namespace S1 = sub;\n\
+             namespace S2 = S1;\n\
+             constexpr int f() { return legacy::sub::y; }\n\
+             }\n\
+             static_assert(acme::f() == 6);\n",
+        )],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res_chain.passed, "{}", res_chain.summary());
+    assert_clang_compiles_post(&res_chain, "c++20");
+
+    let res_uneditable = run_inline_case(
+        "wa3-relative-alias-in-ro-macro-refused",
+        rule(),
+        "stay legacy::sub::y",
+        &[
+            (
+                "dep/m.h",
+                "#pragma once\n\
+                 namespace acme { namespace sub { constexpr int y = 99; } }\n\
+                 #define GET_SY S::y\n",
+            ),
+            (
+                "a.cpp",
+                "#include \"dep/m.h\"\n\
+                 namespace legacy { namespace sub { constexpr int y = 6; } }\n\
+                 namespace legacy {\n\
+                 namespace S = sub;\n\
+                 constexpr int f() { return GET_SY; }\n\
+                 }\n\
+                 static_assert(legacy::f() == 6);\n",
+            ),
+        ],
+        &[],
+        "refused",
+        &["refuse(macro_body) a.cpp:5:28 pin none"],
+        None,
+    )
+    .unwrap();
+    assert!(res_uneditable.passed, "{}", res_uneditable.summary());
+}
+
+// ---------------------------------------------------------------------------
 // 3. Cost Guide Benchmark: 300,000 references in < 1 s (09 §17.4, WP-195.md)
 
 #[test]
