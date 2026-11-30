@@ -363,6 +363,138 @@ fn inherits_ctors(ast: &Ast, t: DeclId) -> bool {
     ast.decls.record(def).is_none_or(|r| r.defn.contains(DefinitionBits::HAS_INHERITED_CTOR))
 }
 
+/// WP-191 fix round 4 SL-d1 (Kiln K6): the copy-initializations with
+/// class template argument deduction that could consider a guide Kiln
+/// synthesized from a constructor or deduction guide whose
+/// explicit-specifier is value- or type-dependent. Empty when the unit
+/// holds no such constructor or guide. `operator_exprs` gives each an
+/// `Unknown(CAUSE_SYNTH_GUIDE_EXPLICIT)` entry, and the digest refuses a
+/// translation unit that has one (`k6_tu_refused`, fix round 5).
+///
+/// Kiln's synthesized guides carry no explicit-specifier expression and
+/// the AST holds no link from one to the guide or constructor it was
+/// formed from, so the refusal is by unit, not by guide:
+/// - a deduction through an alias template, or through a template
+///   template parameter or a name that resolves to no class template, is
+///   refused when any such constructor or guide exists (an alias
+///   template's guides are formed from every guide of its target);
+/// - a deduction for a class template is refused when any such
+///   constructor exists (its implicit guides), or when any such guide
+///   exists and the class inherits constructors (P2582: its base's
+///   guides, transformed). A user-written guide of the class itself is
+///   specialized when it is a candidate, and fails closed there
+///   (`emit_explicit_spec_no_row`).
+///
+/// Only copy-initialization reads a guide's explicit-specifier
+/// ([over.match.class.deduct]/2, [over.match.copy], [over.match.list]): a
+/// variable initialized by `= e`, `= {...}` or with no initializer
+/// (`InitStyle::C`), and a template parameter of deduced class type,
+/// whose argument copy-initializes it ([temp.arg.nontype]/1). A variable
+/// whose deduction waits on a dependent initializer (`deduced =
+/// DEPENDENT`) deduces in its instantiation, a variable of its own. A
+/// variable declared `auto` whose initializer's type is a deduced class
+/// type deduced it in that expression (`GA(e)`, direct-initialization).
+#[must_use]
+pub fn synth_guide_explicit_sites(ast: &Ast) -> Vec<DeclId> {
+    let (mut ctor_src, mut guide_src) = (false, false);
+    for (d, &x) in ast.decls.cold.explicit_expr.iter() {
+        let n = ast.exprs.get(x);
+        if !(n.is_value_dependent() || n.is_type_dependent()) {
+            continue;
+        }
+        match ast.decls.get(d).kind() {
+            DeclKind::CXXConstructor => ctor_src = true,
+            DeclKind::CXXDeductionGuide => guide_src = true,
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if !ctor_src && !guide_src {
+        return out;
+    }
+    let count = u32::try_from(ast.decls.len()).unwrap_or(u32::MAX);
+    for raw in 1..=count {
+        let d = DeclId::new(raw);
+        let n = ast.decls.get(d);
+        let copy_init = n.kind() == DeclKind::NonTypeTemplateParm
+            || ast.decls.var(d).is_some_and(|v| {
+                v.spec.init_style() == InitStyle::C && v.spec.placeholder() == VarPlaceholder::None
+            });
+        if !copy_init {
+            continue;
+        }
+        let Some((name, deduced)) = n.ty().and_then(|t| ctad_placeholder(ast, t)) else {
+            continue;
+        };
+        if deduced == Some(QualType::DEPENDENT) {
+            continue;
+        }
+        let affected = match ast.types.template_decl(name) {
+            Some(t) if ast.decls.get(t).kind() == DeclKind::ClassTemplate => {
+                ctor_src || (guide_src && inherits_ctors(ast, t))
+            }
+            _ => true,
+        };
+        if affected {
+            out.push(d);
+        }
+    }
+    out
+}
+
+/// WP-191 fix round 5 SL-e1 (Kiln K-e1): each explicit specialization of
+/// a constructor or conversion function template whose template's
+/// explicit-specifier is value- or type-dependent, with that
+/// explicit-specifier expression. The specialization keeps the specifier,
+/// evaluated for its arguments; Kiln treats it as not explicit. The
+/// expression is the template pattern's, or that of the declaration it
+/// was instantiated from (a member template of a class template
+/// specialization; at most 64 steps).
+#[must_use]
+pub fn dependent_explicit_specializations(ast: &Ast) -> Vec<(DeclId, ExprId)> {
+    let mut out = Vec::new();
+    let count = u32::try_from(ast.decls.len()).unwrap_or(u32::MAX);
+    for raw in 1..=count {
+        let d = DeclId::new(raw);
+        if !matches!(ast.decls.get(d).kind(), DeclKind::CXXConstructor | DeclKind::CXXConversion) {
+            continue;
+        }
+        let Some((_, info)) = ast.spec_info(d) else { continue };
+        if info.kind != SpecKind::ExplicitSpecialization {
+            continue;
+        }
+        let Some(mut cur) = ast.template_info(info.template).and_then(|ti| ti.pattern) else {
+            continue;
+        };
+        for _ in 0..64 {
+            if let Some(&x) = ast.decls.cold.explicit_expr.get(cur) {
+                let n = ast.exprs.get(x);
+                if n.is_value_dependent() || n.is_type_dependent() {
+                    out.push((d, x));
+                }
+                break;
+            }
+            match ast.instantiated_from(cur) {
+                Some(n) if n != cur => cur = n,
+                _ => break,
+            }
+        }
+    }
+    out
+}
+
+/// WP-191 fix round 5 (Kiln K6 and K-e1): whether the digest refuses the
+/// whole translation unit: it holds a copy-initialization CTAD site
+/// [`synth_guide_explicit_sites`] gives, or an explicit specialization
+/// [`dependent_explicit_specializations`] gives. A dependent
+/// explicit-specifier alone (`std::pair`'s and `std::tuple`'s converting
+/// constructors) refuses nothing.
+#[must_use]
+pub fn k6_tu_refused(ast: &Ast) -> bool {
+    !synth_guide_explicit_sites(ast).is_empty()
+        || !dependent_explicit_specializations(ast).is_empty()
+}
+
 fn is_alloc_operator(ast: &Ast, decl: DeclId) -> bool {
     matches!(
         ast.decls.get(decl).name().as_operator(),
@@ -822,6 +954,7 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         self.emit_unmatched_spec_rows();
         self.emit_unmatched_dependent_rows();
         self.emit_synth_guide_explicit();
+        self.emit_explicit_spec_k_e1();
     }
 
     /// WP-191 fix round 4 SL-d1 (Kiln K6), failing closed: when any
@@ -854,52 +987,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
     /// its own.
     fn emit_synth_guide_explicit(&mut self) {
         let ast = self.ast;
-        let (mut ctor_src, mut guide_src) = (false, false);
-        for (d, &x) in ast.decls.cold.explicit_expr.iter() {
-            let n = ast.exprs.get(x);
-            if !(n.is_value_dependent() || n.is_type_dependent()) {
-                continue;
-            }
-            match ast.decls.get(d).kind() {
-                DeclKind::CXXConstructor => ctor_src = true,
-                DeclKind::CXXDeductionGuide => guide_src = true,
-                _ => {}
-            }
-        }
-        if !ctor_src && !guide_src {
-            return;
-        }
-        let count = u32::try_from(ast.decls.len()).unwrap_or(u32::MAX);
-        for raw in 1..=count {
-            let d = DeclId::new(raw);
-            let n = ast.decls.get(d);
-            // A variable declared `auto` whose initializer's type is a
-            // deduced class type deduced it in that expression (`GA(e)`,
-            // direct-initialization), not as a copy-initialization.
-            let copy_init = n.kind() == DeclKind::NonTypeTemplateParm
-                || ast.decls.var(d).is_some_and(|v| {
-                    v.spec.init_style() == InitStyle::C
-                        && v.spec.placeholder() == VarPlaceholder::None
-                });
-            if !copy_init {
-                continue;
-            }
-            let Some((name, deduced)) = n.ty().and_then(|t| ctad_placeholder(ast, t)) else {
-                continue;
-            };
-            if deduced == Some(QualType::DEPENDENT) {
-                continue;
-            }
-            let affected = match ast.types.template_decl(name) {
-                Some(t) if ast.decls.get(t).kind() == DeclKind::ClassTemplate => {
-                    ctor_src || (guide_src && inherits_ctors(ast, t))
-                }
-                _ => true,
-            };
-            if !affected {
-                continue;
-            }
-            let span = self.token_span(n.loc());
+        for d in synth_guide_explicit_sites(ast) {
+            let span = self.token_span(ast.decls.get(d).loc());
             self.out.push(OperatorExpr {
                 expr: None,
                 spec: self.ctad_site_spec.get(&d).copied(),
@@ -909,6 +998,42 @@ impl<'a, 'u> OpWalker<'a, 'u> {
                 callee: OperatorCallee::Unknown(CAUSE_SYNTH_GUIDE_EXPLICIT),
                 assoc: AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
             });
+        }
+    }
+
+    /// WP-191 fix round 5 SL-e1 (Kiln K-e1): an explicit specialization of
+    /// a constructor or conversion function template whose template has a
+    /// value- or type-dependent explicit-specifier keeps that specifier,
+    /// evaluated for its arguments ([temp.expl.spec], as clang and gcc
+    /// do); Kiln treats it as not explicit and records no row for the
+    /// operators the evaluation looks up. Each Phase 1 `Dependent` operator
+    /// of the template's explicit-specifier gets one entry keyed on the
+    /// specialization, as `emit_explicit_spec_no_row` gives an implicit
+    /// one: `Unknown(operator/explicit-spec-no-row)`. A specifier with no
+    /// such operator (`explicit(sizeof(U) > 0)`), or one of a member
+    /// template instantiated in a class template specialization (whose
+    /// operators Phase 1 does not walk), gives one `Unknown` entry at the
+    /// specialization's declared name instead, so every such
+    /// specialization is reported.
+    fn emit_explicit_spec_k_e1(&mut self) {
+        let ast = self.ast;
+        for (d, x) in dependent_explicit_specializations(ast) {
+            let mut found = self.explicit_dependent.get(&x).cloned().unwrap_or_default();
+            if found.is_empty() {
+                let span = self.token_span(ast.decls.get(d).loc());
+                found.push((OperatorKind::Unknown, span, span));
+            }
+            for (kind, expr_range, op_range) in found {
+                self.out.push(OperatorExpr {
+                    expr: None,
+                    spec: Some(d),
+                    kind,
+                    expr_range,
+                    op_range,
+                    callee: OperatorCallee::Unknown(CAUSE_EXPLICIT_SPEC_NO_ROW),
+                    assoc: AssocSetResult::Unknown(AssocUnknown::NoKilnSet),
+                });
+            }
         }
     }
 

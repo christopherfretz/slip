@@ -90,7 +90,7 @@ pub use crate::written_ops::{
     CAUSE_NO_EXTENT, CAUSE_NO_KILN_ROW, CAUSE_SYNTH_GUIDE_EXPLICIT, CAUSE_UNEXPECTED_KILN_ROW,
     CAUSE_UNPLACEABLE_KILN_ROW, CAUSE_UNRESOLVED_CALLEE, CAUSE_UNWALKED_DEPENDENT_ROW,
     CAUSE_UNWALKED_MAIN_ROW, CAUSE_UNWALKED_SPEC_ROW, OperatorCallee, OperatorExpr, OperatorKind,
-    operator_exprs,
+    dependent_explicit_specializations, k6_tu_refused, operator_exprs, synth_guide_explicit_sites,
 };
 
 /// The syntactic role of a written name: Kiln's `RefRole`
