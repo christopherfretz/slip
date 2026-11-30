@@ -6637,6 +6637,116 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
             false,
             false,
         ),
+        // Re-check f SF-F1: the hider has two members and the other image
+        // reaches only one, the member of an inline namespace `v1` that a
+        // global `using namespace NS::v1;` nominates; the other member is
+        // a function or a function template. Every member must be recorded
+        // (in either order), or the unrecorded one passes. N-E1 direction
+        // (`acme`, re-check f's rows): clang 3, 1 -> 3, 4. WE1 direction
+        // (`legacy`): 3, 4 -> 3, 1 (the lost member would pass in the main
+        // file). Clang: `.build/impl-189-fr7/cxx/<label>/`, log `run.log`.
+        (
+            "n1-dest-inline-split-a",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "sa.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-inline-split-b",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "sb.h",
+                    "#pragma once\nnamespace acme { inline int f(const char*) { return 6; } inline namespace v1 { inline int f(double) { return 4; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-tpl-and-fn-inline",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "tf.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } inline namespace v1 { template <class U> int f(U*) { return 6; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-inline-split-a",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "sa.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-inline-split-b",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "sb.h",
+                    "#pragma once\nnamespace legacy { inline int f(const char*) { return 6; } inline namespace v1 { inline int f(double) { return 4; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-tpl-and-fn-inline",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "tf.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } inline namespace v1 { template <class U> int f(U*) { return 6; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
         // Controls. The hider truly gone from the other image: the source
         // hider is lost as `scoped` 3 (refused in a header, accepted in the
         // main file with the flag; 3, 4 -> 3, 1); an existing destination
@@ -6674,9 +6784,15 @@ fn fr6_rows() -> Vec<Fr6Row<'static>> {
 /// `g(1)` changes binding. Each row's clang binding is in [`fr6_rows`].
 #[test]
 fn fr6_hider_reached_off_chain_never_passes() {
+    fr6_check(&fr6_rows());
+}
+
+/// Runs [`Fr6Row`]s in a header and in the main file and checks each
+/// verdict and main-file flag.
+fn fr6_check(rows: &[Fr6Row<'_>]) {
     let mut report = Vec::new();
     let mut bad = Vec::new();
-    for (label, pre, post, extra, call, in_header, in_main, flag) in &fr6_rows() {
+    for (label, pre, post, extra, call, in_header, in_main, flag) in rows {
         let case: Fr5hCase<'_> = (label, pre, post, extra);
         for place in ["header", "main"] {
             let (res, key) = fr5h_run_with(&case, place, call);
@@ -6699,6 +6815,362 @@ fn fr6_hider_reached_off_chain_never_passes() {
     }
     println!("{}", report.join("\n"));
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The rows of [`fr7_hider_reached_in_part_never_passes`], each in the
+/// N-E1 direction (`n1-dest-`: an existing `acme` member is the post-image's
+/// hider; clang `g(1)` 1 -> 4, or 1 -> 8) and the WE1 direction (`we1-`: a
+/// read-only `legacy` member is the pre-image's hider; 4 -> 1, or 8 -> 1).
+/// The in-run call gives 3 before and after. Clang++-19 `-std=c++20`, in a
+/// header and in the main file: `.build/impl-189-fr7/cxx/<label>/`, log
+/// `cxx/run.log`.
+fn fr7_rows() -> Vec<Fr6Row<'static>> {
+    let t = FR5H_T;
+    let gl = FR5H_GLOBAL;
+    let s = "NS::g(adl::S{})";
+    let cat = |v: &[&str]| v.concat();
+    vec![
+        (
+            "n1-dest-mixed3-fn-last",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "m3.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } template <class U> int f(U**) { return 5; } inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-mixed3-tpl-last",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "m3t.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } inline int f(const char*) { return 6; } inline namespace v1 { template <class U> int f(U**) { return 5; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-mixed4-two-reached",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "m4.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } template <class U> int f(U**) { return 5; } inline namespace v1 { inline int f(const char*) { return 6; } inline int f(char*) { return 7; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-reopen-inline",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "r1.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\n",
+                    true,
+                ),
+                (
+                    "r2.h",
+                    "#pragma once\nnamespace acme { inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-reopen-same-header",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "r3.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 4; } }\nnamespace acme { inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-udecl-partial",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "up.h",
+                    "#pragma once\nnamespace acme { inline int f(const char*) { return 6; } }\nusing acme::f;\nnamespace acme { inline int f(double) { return 4; } }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-hider-udecl-member",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "um.h",
+                    "#pragma once\nnamespace other { inline int f(const char*) { return 6; } }\nnamespace acme { inline int f(double) { return 4; } using ::other::f; }\nusing namespace other;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-tpl-spec-udecl-partial",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "ts.h",
+                    "#pragma once\nnamespace acme { template <class U> int f(U) { return 4; } }\nusing acme::f;\nnamespace acme { template <> inline int f<int>(int) { return 8; } inline int f(double) { return 5; } }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "n1-dest-tpl-spec-inline",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "ti.h",
+                    "#pragma once\nnamespace acme { inline int f(double) { return 5; } inline namespace v1 { template <class U> int f(U) { return 4; } template <> inline int f<int>(int) { return 8; } } }\nusing namespace acme::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-mixed3-fn-last",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "m3.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } template <class U> int f(U**) { return 5; } inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-mixed3-tpl-last",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "m3t.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } inline int f(const char*) { return 6; } inline namespace v1 { template <class U> int f(U**) { return 5; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-mixed4-two-reached",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "m4.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } template <class U> int f(U**) { return 5; } inline namespace v1 { inline int f(const char*) { return 6; } inline int f(char*) { return 7; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-reopen-inline",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "r1.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\n",
+                    true,
+                ),
+                (
+                    "r2.h",
+                    "#pragma once\nnamespace legacy { inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-reopen-same-header",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "r3.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 4; } }\nnamespace legacy { inline namespace v1 { inline int f(const char*) { return 6; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-udecl-partial",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "up.h",
+                    "#pragma once\nnamespace legacy { inline int f(const char*) { return 6; } }\nusing legacy::f;\nnamespace legacy { inline int f(double) { return 4; } }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-hider-udecl-member",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "um.h",
+                    "#pragma once\nnamespace other { inline int f(const char*) { return 6; } }\nnamespace legacy { inline int f(double) { return 4; } using ::other::f; }\nusing namespace other;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-tpl-spec-udecl-partial",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "ts.h",
+                    "#pragma once\nnamespace legacy { template <class U> int f(U) { return 4; } }\nusing legacy::f;\nnamespace legacy { template <> inline int f<int>(int) { return 8; } inline int f(double) { return 5; } }\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+        (
+            "we1-tpl-spec-inline",
+            cat(&[t]),
+            cat(&[t]),
+            vec![
+                gl,
+                (
+                    "ti.h",
+                    "#pragma once\nnamespace legacy { inline int f(double) { return 5; } inline namespace v1 { template <class U> int f(U) { return 4; } template <> inline int f<int>(int) { return 8; } } }\nusing namespace legacy::v1;\n",
+                    true,
+                ),
+            ],
+            s,
+            false,
+            false,
+            false,
+        ),
+    ]
+}
+
+/// WP-189 FR7 (re-check f SF-F1; `spec/digest.md` §8.1): the hider's
+/// declarations are every member of the hiding namespace with the site's
+/// name, so an image that reaches only some of them still holds the hider.
+/// Variants of the class (each refused in a header and in the main file):
+/// - `mixed3-*`, `mixed4-*`: three or four members of mixed kinds
+///   (functions, a function template, members of an inline namespace); the
+///   other image reaches only the last one or two, through `using namespace
+///   NS::v1;`.
+/// - `reopen-*`: the reached member is added by a later reopening of the
+///   namespace (in another header, or the same one).
+/// - `udecl-partial`: a global using-declaration written between two
+///   reopenings reaches only the overload declared before it.
+/// - `hider-udecl-member`: the hider has its own `f(double)` and a
+///   using-declaration member `using ::other::f;` whose target the other
+///   image reaches by `using namespace other;`.
+/// - `tpl-spec-*`: a function template with an explicit specialisation
+///   `f<int>` and a function `f(double)`; the other image reaches the
+///   template only (by a using-declaration before the rest, or an inline
+///   namespace).
+#[test]
+fn fr7_hider_reached_in_part_never_passes() {
+    fr6_check(&fr7_rows());
 }
 
 // spec/harness.md §11.5: this test binary's work directories follow the rule.
