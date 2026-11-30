@@ -1667,7 +1667,14 @@ fn split_cfg_args(s: &str) -> Vec<&str> {
     out
 }
 
-fn resolve_executable(program: &OsStr, root: &Path, path_env: Option<&OsStr>) -> Option<OsString> {
+/// `program` as a path to an executable file: an absolute one as it is,
+/// one with a directory against `root` (else the current directory), a
+/// bare name looked up on `path_env`.
+pub fn resolve_executable(
+    program: &OsStr,
+    root: &Path,
+    path_env: Option<&OsStr>,
+) -> Option<OsString> {
     let p = Path::new(program);
     if p.is_absolute() {
         return is_executable_file(p).then(|| program.to_os_string());

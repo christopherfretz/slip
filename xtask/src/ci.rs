@@ -320,6 +320,9 @@ pub struct StepEnv {
     pub slip_ci: bool,
     /// `RUSTUP_HOME` (or `$HOME/.rustup`), whose `settings.toml` is pinned.
     pub rustup_home: Option<PathBuf>,
+    /// `XDG_CONFIG_HOME` (or `$HOME/.config`), whose `git/attributes` and
+    /// `rustfmt/` configuration are pinned.
+    pub config_home: Option<PathBuf>,
 }
 
 impl StepEnv {
@@ -353,6 +356,7 @@ impl StepEnv {
             xtask: std::env::current_exe().map(|p| vec![p.into_os_string()]).unwrap_or_default(),
             slip_ci: crate::tools::on(crate::tools::CI),
             rustup_home: home_dir("RUSTUP_HOME", ".rustup"),
+            config_home: home_dir("XDG_CONFIG_HOME", ".config"),
         }
     }
 
@@ -663,7 +667,7 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
     }
     // spec/harness.md §2, docs/ci.md (*Inputs pinned before the build*):
     // before any cargo call on the code under test.
-    let pins = match Pins::take(opts, root, env) {
+    let pins = match Pins::take(opts, root, cargo, env) {
         Ok((pins, notes)) => {
             // On stderr: whether there is one depends on the host, not on
             // the tree judged.
@@ -680,6 +684,8 @@ pub fn run(opts: &Options, root: &Path, cargo: &OsStr, env: &StepEnv, out: &mut 
         }
     };
     let pins = &pins;
+    // Every later cargo call runs the cargo pinned, by its absolute path.
+    let cargo = pins.cargo.as_os_str();
     let failed = if opts.parallel_steps {
         run_steps_parallel(opts, root, cargo, env, pins, out)
     } else {
@@ -1361,9 +1367,6 @@ const GATE_ENV: &[&str] = &[
     crate::tools::CI,
     crate::tools::REQUIRE_ALL,
     "SLIP_BLESS",
-    "SLIP_TEST_ROOT",
-    "SLIP_TEST_RSS_CAP_KB",
-    "SLIP_TEST_THREADS",
     "MAKEFLAGS",
     "CARGO_MAKEFLAGS",
     "MFLAGS",
@@ -1385,10 +1388,11 @@ const GATE_ENV: &[&str] = &[
 ];
 
 /// Refuses a build script's `cargo:rustc-env` of a [`GATE_ENV`] variable,
-/// or of any `CARGO_TARGET_*`, `CARGO_BUILD_*`, `CARGO_PROFILE_*` or
-/// `SLIP_DIGEST_*` one.
+/// or of any `CARGO_TARGET_*`, `CARGO_BUILD_*`, `CARGO_PROFILE_*`,
+/// `SLIP_DIGEST_*` or `SLIP_TEST_*` one (`docs/ci.md`).
 fn refuse_gate_env(parsed: &test_runner::ParsedBuild) -> Result<(), String> {
-    let prefixes = ["CARGO_TARGET_", "CARGO_BUILD_", "CARGO_PROFILE_", "SLIP_DIGEST_"];
+    let prefixes =
+        ["CARGO_TARGET_", "CARGO_BUILD_", "CARGO_PROFILE_", "SLIP_DIGEST_", "SLIP_TEST_"];
     let mut bad = Vec::new();
     for (package, vars) in &parsed.build_env {
         for (name, _) in vars {

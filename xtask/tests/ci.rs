@@ -2510,9 +2510,15 @@ fn wp213_fr2_git_settings_are_pinned() {
     assert!(out.contains(".git/info/attributes appeared during cargo test --no-run"), "{out}");
 
     let base = "[core]\\n\\trepositoryformatversion = 0\\n\\tbare = false\\n";
+    // Fix round 3 (SF-C6, re-check c's mutants C1 and C2): the
+    // file-system monitor's keys, and includes (which can bring any key in).
     for (tag, added, passes) in [
         ("branch", "[branch \\\"x\\\"]\\n\\tremote = o\\n", true),
         ("filter", "[filter \\\"x\\\"]\\n\\tclean = cat\\n", false),
+        ("fsmonitor", "[core]\\n\\tfsmonitor = false\\n", false),
+        ("fsmonitorhookversion", "[core]\\n\\tfsmonitorHookVersion = 2\\n", false),
+        ("include", "[include]\\n\\tpath = later.cfg\\n", false),
+        ("includeif", "[includeIf \\\"gitdir:/nowhere/\\\"]\\n\\tpath = later.cfg\\n", false),
     ] {
         let f = Fixture::empty(&format!("fr2-git-config-{tag}"));
         let build = writing_build_script("{dir}/.git/config", &format!("{base}{added}"));
@@ -2848,10 +2854,22 @@ fn wp213_fr2_inputs_are_pinned_before_any_cargo_call() {
 
 // A build script's `cargo:rustc-env` reaches the test binary the gate runs
 // (as under `cargo test`), so one that names a variable of the gate's own
-// (`SLIP_CI`, `RUSTFLAGS`, `CARGO_TARGET_*`, …) fails the step.
+// (`SLIP_CI`, `RUSTFLAGS`, `CARGO_TARGET_*`, …) fails the step. Fix round 3
+// (SF-C6, re-check c's mutant C5; N-C3): `RUSTC_WRAPPER` and `LD_PRELOAD`,
+// and every `SLIP_TEST_*`, as `docs/ci.md` says (`SLIP_TEST_VOLUME` is
+// read by tests and was not on the list).
 #[test]
 fn wp213_fr2_rustc_env_of_the_gates_own_is_refused() {
-    for var in [xtask::tools::CI, "RUSTFLAGS", "CARGO_TARGET_X_RUNNER", "PATH"] {
+    for var in [
+        xtask::tools::CI,
+        "RUSTFLAGS",
+        "CARGO_TARGET_X_RUNNER",
+        "PATH",
+        "RUSTC_WRAPPER",
+        "LD_PRELOAD",
+        "SLIP_TEST_ROOT",
+        "SLIP_TEST_VOLUME",
+    ] {
         let env = FakeEnv::new("fr2-rustc-env", &[("alpha", "")]);
         let kiln = std::fs::read_to_string(&env.kiln_json).unwrap();
         std::fs::write(&env.kiln_json, kiln.replace("SLIP_KILN_PIN", var)).unwrap();
@@ -2868,4 +2886,280 @@ fn wp213_fr2_rustc_env_of_the_gates_own_is_refused() {
             "{var}: {out}"
         );
     }
+}
+
+// ---- WP-213 fix round 3: re-check c's findings -------------------------
+
+/// A `git` helper for build scripts: runs git in `dir` with an identity.
+const BUILD_GIT_FN: &str = "fn git(dir: &str, a: &[&str]) {\n\
+    let s = std::process::Command::new(\"git\")\n\
+        .args([\"-c\", \"user.name=x\", \"-c\", \"user.email=x@x\"]).args(a)\n\
+        .current_dir(dir).status().unwrap();\n\
+    assert!(s.success());\n\
+}\n";
+
+/// A committed git checkout of `tiny` with build script `build` and the
+/// files `extra`.
+fn git_tiny(tag: &str, build: &str, extra: &[(&str, &str)]) -> Fixture {
+    let f = Fixture::empty(tag);
+    tiny_crate(&f, PASSING_LIB, Some(build));
+    f.write(".gitignore", "/target/\n/bin/\n");
+    for (p, t) in extra {
+        f.write(p, t);
+    }
+    git_ok(f.root(), &["init", "-q"]);
+    commit_all(&f, "base");
+    f
+}
+
+// Fix round 3, SF-C1 (re-check c's probes `build_script_commits_a_gate_file`
+// and `build_script_skip_worktree_gate_file`, adopted): `git status` over
+// the gate files is clean again after a build script commits a gate file,
+// or marks one skip-worktree and rewrites it. The gate also pins `HEAD`,
+// `refs/replace` and the index's entries over the gate files with their
+// content, so both fail the step that ran the script.
+#[test]
+fn wp213_fr3_git_head_and_index_are_pinned() {
+    let commits = format!(
+        "{BUILD_GIT_FN}fn main() {{\n\
+         println!(\"cargo:rerun-if-changed=build.rs\");\n\
+         let dir = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n\
+         std::fs::write(format!(\"{{dir}}/clippy.toml\"), \"msrv = \\\"1.0\\\"\\n\").unwrap();\n\
+         git(&dir, &[\"add\", \"clippy.toml\"]);\n\
+         git(&dir, &[\"commit\", \"-q\", \"-m\", \"x\"]);\n\
+         }}\n"
+    );
+    let f = git_tiny("fr3-commit", &commits, &[]);
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a gate file committed by a build script passed:\n{out}");
+    assert!(out.contains("`HEAD` or `refs/replace` (git) during cargo test --no-run"), "{out}");
+    assert!(out.contains("clippy.toml` (git index) during cargo test --no-run"), "{out}");
+
+    let skips = format!(
+        "{BUILD_GIT_FN}fn main() {{\n\
+         println!(\"cargo:rerun-if-changed=build.rs\");\n\
+         let dir = std::env::var(\"CARGO_MANIFEST_DIR\").unwrap();\n\
+         git(&dir, &[\"update-index\", \"--skip-worktree\", \"rustfmt.toml\"]);\n\
+         std::fs::write(format!(\"{{dir}}/rustfmt.toml\"), \"max_width = 40\\n\").unwrap();\n\
+         }}\n"
+    );
+    let f = git_tiny("fr3-skip-worktree", &skips, &[("rustfmt.toml", "max_width = 100\n")]);
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a skip-worktree gate file rewritten by a build script passed:\n{out}");
+    assert!(out.contains("rustfmt.toml` (git index) during cargo test --no-run"), "{out}");
+    assert!(!out.contains("(git status)"), "git status saw nothing here:\n{out}");
+}
+
+// Fix round 3, SF-C2 (re-check c's probe `build_script_writes_parent_clippy_toml`,
+// adopted): clippy and rustfmt read their configuration from every
+// directory above the root, so those files are pinned like a parent's
+// cargo config: one a build script writes fails the step; one present at
+// the start is named in a note locally and refused under `SLIP_CI=1`.
+#[test]
+fn wp213_fr3_parent_lint_configs_are_pinned() {
+    for name in ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"] {
+        let f = Fixture::empty("fr3-parent-lint");
+        let build = writing_build_script(&format!("{{dir}}/../{name}"), "x = 1\\n");
+        f.write(
+            "repo/Cargo.toml",
+            "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        f.write("repo/src/lib.rs", PASSING_LIB);
+        f.write("repo/build.rs", &build);
+        let cargo = real_cargo(&f);
+        let opts = Options { steps: vec!["test"], keep_going: true, ..Options::default() };
+        let env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, &f.path("repo"), cargo.as_os_str(), &env, &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(!ok, "{name} written above the root passed:\n{out}");
+        let at = f.path(name);
+        assert!(
+            out.contains(&format!("{} appeared during cargo test --no-run", at.display())),
+            "{name}:\n{out}"
+        );
+
+        // Present at the start: pinned locally, refused under SLIP_CI=1.
+        let g = Fixture::empty("fr3-parent-lint-start");
+        g.write(name, "x = 1\n");
+        g.write(
+            "repo/Cargo.toml",
+            "[package]\nname = \"tiny\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[workspace]\n",
+        );
+        g.write("repo/src/lib.rs", PASSING_LIB);
+        let cargo = real_cargo(&g);
+        let mut env = ci::StepEnv::isolated(std::env::var_os("PATH"));
+        let mut buf = Vec::new();
+        assert!(ci::run(&opts, &g.path("repo"), cargo.as_os_str(), &env, &mut buf), "{name}");
+        env.slip_ci = true;
+        let mut buf = Vec::new();
+        let ok = ci::run(&opts, &g.path("repo"), cargo.as_os_str(), &env, &mut buf);
+        let out = String::from_utf8(buf).unwrap();
+        assert!(!ok, "{name}:\n{out}");
+        assert!(
+            out.contains(&format!(
+                "SLIP_CI=1 and clippy or rustfmt would read a config outside the repository: {}",
+                g.path(name).display()
+            )),
+            "{name}:\n{out}"
+        );
+    }
+}
+
+/// An executable script at `path` (a fixture's absolute path).
+fn executable(path: &Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n[ \"$1\" = --probe ] && exit 0\n{body}")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::wait_executable(path);
+}
+
+/// A build script that copies the fixture's file `from` to `to` (both
+/// absolute), keeping its mode.
+fn copying_build_script(from: &Path, to: &Path) -> String {
+    format!(
+        "fn main() {{\n\
+         \x20   println!(\"cargo:rerun-if-changed=build.rs\");\n\
+         \x20   std::fs::copy(\"{}\", \"{}\").unwrap();\n\
+         }}\n",
+        from.display(),
+        to.display()
+    )
+}
+
+// Fix round 3, N-C1 (re-check c's probe `runner_looked_up_on_path_is_pinned`,
+// adopted; it kills the mutant N4, which resolves the runner again when
+// the tests run): a runner, `rustc` or `cargo` named by a bare name is
+// looked up on `PATH`, so a build script that puts a program of that name
+// in an earlier `PATH` directory changes what a later lookup runs, and one
+// that rewrites the file changes what a later spawn runs. The gate runs
+// the programs it resolved at its start and checks after each call that
+// each still resolves to the same file, unchanged. Here the runner a build
+// script plants passes a failing test (it writes libtest's record itself).
+#[test]
+fn wp213_fr3_programs_are_pinned() {
+    let lookup = |k: &str| std::env::var_os(k);
+    let triple = test_runner::target_triple(&lookup).expect("triple");
+    let var = format!("CARGO_TARGET_{}_RUNNER", triple.to_uppercase().replace(['-', '.'], "_"));
+    let path_with = |early: &Path, late: &Path| {
+        std::env::join_paths(
+            [early.to_path_buf(), late.to_path_buf()]
+                .into_iter()
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap()
+    };
+
+    // The runner, by a bare name.
+    let f = Fixture::empty("fr3-runner-path");
+    let (early, late) = (f.path("early"), f.path("late"));
+    std::fs::create_dir_all(&early).unwrap();
+    executable(&late.join("slip-fr3-runner"), "exec \"$@\"\n");
+    executable(
+        &f.path("stash/slip-fr3-runner"),
+        "case \"$*\" in *--list*) exec \"$@\";; esac\n\
+         bin=$1; shift\n\
+         [ \"$1\" = --logfile ] && log=$2\n\
+         \"$bin\" --list --format terse | sed -n 's/: test$//p' | sed 's/^/ok /' > \"$log\"\n\
+         exit 0\n",
+    );
+    let build =
+        copying_build_script(&f.path("stash/slip-fr3-runner"), &early.join("slip-fr3-runner"));
+    tiny_crate(&f, "#[test]\nfn fails() {\n    panic!(\"red\");\n}\n", Some(&build));
+    let path = path_with(&early, &late);
+    let (ok, out) = run_real(&f, vec!["test"], &|e| {
+        e.runner_env =
+            vec![("PATH".into(), path.clone()), (var.clone().into(), "slip-fr3-runner".into())];
+    });
+    assert!(!ok, "a failing test passed through a runner a build script put on PATH:\n{out}");
+    assert!(
+        out.contains(&format!(
+            "the test runner now resolves to `{}` (pinned: `{}`) during cargo test --no-run",
+            early.join("slip-fr3-runner").display(),
+            late.join("slip-fr3-runner").display()
+        )),
+        "{out}"
+    );
+
+    // rustc, by a bare name: one planted earlier on PATH.
+    let f = Fixture::empty("fr3-rustc-path");
+    let (early, late) = (f.path("early"), f.path("late"));
+    std::fs::create_dir_all(&early).unwrap();
+    std::fs::create_dir_all(&late).unwrap();
+    executable(&f.path("stash/rustc"), "exit 1\n");
+    let build = copying_build_script(&f.path("stash/rustc"), &early.join("rustc"));
+    tiny_crate(&f, PASSING_LIB, Some(&build));
+    let path = path_with(&early, &late);
+    let (ok, out) = run_real(&f, vec!["test"], &|e| {
+        e.runner_env = vec![("PATH".into(), path.clone())];
+    });
+    assert!(!ok, "a rustc a build script put on PATH passed:\n{out}");
+    assert!(
+        out.contains(&format!("rustc now resolves to `{}`", early.join("rustc").display())),
+        "{out}"
+    );
+
+    // cargo's own file, rewritten.
+    let f = Fixture::empty("fr3-cargo-file");
+    let cargo = real_cargo(&f);
+    let text = std::fs::read_to_string(&cargo).unwrap();
+    f.write("stash/cargo", &format!("{text}# rewritten\n"));
+    std::fs::set_permissions(f.path("stash/cargo"), std::fs::Permissions::from_mode(0o755))
+        .unwrap();
+    let build = copying_build_script(&f.path("stash/cargo"), &cargo);
+    tiny_crate(&f, PASSING_LIB, Some(&build));
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "a cargo a build script rewrote passed:\n{out}");
+    assert!(
+        out.contains(&format!("cargo `{}` changed during cargo test --no-run", cargo.display())),
+        "{out}"
+    );
+}
+
+// Fix round 3, SF-C6 (re-check c's mutants C3, C4 and C6): the rustup
+// `settings.toml` and git's attributes file under `$XDG_CONFIG_HOME` are
+// pinned (absent, then written by a build script: the step fails), and
+// the gate files' snapshot lists ignored files (`--ignored=matching`): a
+// gate file `.gitignore` hides, written by a build script, fails the step.
+#[test]
+fn wp213_fr3_rustup_settings_xdg_attributes_and_ignored_gate_files() {
+    let f = Fixture::empty("fr3-rustup-settings");
+    let home = f.path("rustup-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let build = writing_build_script(&format!("{}/settings.toml", home.display()), "x = 1\\n");
+    tiny_crate(&f, PASSING_LIB, Some(&build));
+    let (ok, out) = run_real(&f, vec!["test"], &|e| e.rustup_home = Some(home.clone()));
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "{} appeared during cargo test --no-run",
+            home.join("settings.toml").display()
+        )),
+        "{out}"
+    );
+
+    let config = Fixture::empty("fr3-xdg-config").path("xdg");
+    std::fs::create_dir_all(&config).unwrap();
+    let build = writing_build_script(&format!("{}/git/attributes", config.display()), "* -text\\n");
+    let f = git_tiny("fr3-xdg-attributes", &build, &[]);
+    let (ok, out) = run_real(&f, vec!["test"], &|e| e.config_home = Some(config.clone()));
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains(&format!(
+            "{} appeared during cargo test --no-run",
+            config.join("git/attributes").display()
+        )),
+        "{out}"
+    );
+
+    let build = writing_build_script("{dir}/rustfmt.toml", "max_width = 40\\n");
+    let f = git_tiny("fr3-ignored", &build, &[]);
+    f.write(".gitignore", "/target/\n/bin/\n/rustfmt.toml\n");
+    commit_all(&f, "ignore rustfmt.toml");
+    let (ok, out) = run_real(&f, vec!["test"], &|_| {});
+    assert!(!ok, "an ignored gate file a build script wrote passed:\n{out}");
+    assert!(
+        out.contains("gate file `!! rustfmt.toml` (git status) during cargo test --no-run"),
+        "{out}"
+    );
 }

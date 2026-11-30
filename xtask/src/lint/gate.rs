@@ -188,8 +188,8 @@ pub fn tool_guards(repo: &Repo) -> Vec<Violation> {
             let probes_path =
                 ["Path::new(\"/", "PathBuf::from(\"/", "metadata(\"/"].iter().any(|p| {
                     code.match_indices(p).any(|(at, _)| {
-                        let rest = &code[at + p.len()..];
-                        !["proc", "sys", "dev"].iter().any(|k| rest.starts_with(k))
+                        let tail = &code[at + p.len()..];
+                        !["proc", "sys", "dev"].iter().any(|k| tail.starts_with(k))
                     })
                 });
             if version || spawns || probes_path {
@@ -303,9 +303,9 @@ pub fn tools_module(repo: &Repo) -> Vec<Violation> {
         for (i, line) in lines.iter().enumerate() {
             let code = line.split("//").next().unwrap_or(line).trim();
             let Some(at) = code.find("mod tools") else { continue };
-            let (vis, rest) = (code[..at].trim(), code[at + "mod tools".len()..].trim_start());
+            let (vis, after) = (code[..at].trim(), code[at + "mod tools".len()..].trim_start());
             if !(vis.is_empty() || vis.starts_with("pub"))
-                || !(rest.starts_with(';') || rest.starts_with('{'))
+                || !(after.starts_with(';') || after.starts_with('{'))
             {
                 continue;
             }
@@ -318,10 +318,10 @@ pub fn tools_module(repo: &Repo) -> Vec<Violation> {
                 }
             }
             let natural = path == "xtask/src/lib.rs"
-                && rest.starts_with(';')
+                && after.starts_with(';')
                 && attrs.iter().all(|a| !a.contains("path"));
             let pathed: Vec<&&str> = attrs.iter().filter(|a| a.contains("path")).collect();
-            let exact = pathed.len() == 1 && *pathed[0] == want && rest.starts_with(';');
+            let exact = pathed.len() == 1 && *pathed[0] == want && after.starts_with(';');
             if !(natural || exact) {
                 out.push(Violation::new(
                     path,

@@ -174,24 +174,32 @@ with the make FIFO jobserver (`MAKEFLAGS`) as an additional limit only:
   never `cargo xtask`, which would build the `xtask` of the tree under
   test.
 - Before its first cargo call the gate pins its run-time inputs: the
-  test runner (resolved once, passed explicitly to every test binary),
+  test runner (resolved once to an absolute path, passed explicitly to
+  every test binary), cargo (resolved to the absolute path every later
+  call runs), the files of cargo, of rustc (as `rustc -vV` finds it) and
+  of the runner's program (path and file identity),
   `xtask/ci-shards.toml` when sharded, every cargo and rustup settings
   file cargo would read for a call in the root (by content or absence),
+  every clippy and rustfmt configuration file above the root and in
+  `$XDG_CONFIG_HOME/rustfmt/` (by content or absence),
   in a git checkout git's own settings that decide what `git status`
   reports (the values, in every scope, of the keys `GIT_STATUS_KEYS` in
   `xtask/src/ci/pins.rs` names: filter drivers, `core.fsmonitor`, includes,
   …; and the attributes files `info/attributes` and
   `$XDG_CONFIG_HOME/git/attributes`, by content or absence),
-  and the gate files (`git status --porcelain --ignored` over them). After
+  and the gate files (`git status --porcelain --ignored=matching` over
+  them, the index's entries over them by `git ls-files -v -s` with each
+  file's content, and `HEAD` and `refs/replace`). After
   every cargo call and every batch of test binaries it checks them; a
   difference fails the step and every later step (`error: <what> during
   <call>: a gate input changed`). Under `SLIP_CI=1` it refuses to start
   (`ci: cannot pin the gate's inputs: …`, then `ci: FAILED (inputs)`) on a
-  cargo config outside the root's `.cargo/` or gate files that are not
-  clean. Every libtest binary runs with `--logfile <scratch file>`, and
+  cargo config outside the root's `.cargo/`, a clippy or rustfmt config
+  above the root, or gate files that are not clean. Every libtest binary runs with `--logfile <scratch file>`, and
   the record libtest writes there (`ok|failed|ignored <name>` per test)
   must name each test of its `--list` (or of its slice) once and nothing
-  else; standard output, which the tests' children share, is not read for
+  else, none `failed` (the record is read after an exit status of 0);
+  standard output, which the tests' children share, is not read for
   this (the allow-listed `harness = false` targets are not counted). A
   child process the gate runs never inherits its standard output: what it
   prints goes to the step's output; `cargo metadata` must show no member target left out of

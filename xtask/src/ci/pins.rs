@@ -7,25 +7,37 @@
 //! write files. What it must not change is what the gate decides with:
 //!
 //! - the test runner, resolved once here and passed explicitly to every
-//!   test binary the gate runs;
+//!   test binary the gate runs; cargo, resolved to an absolute path that
+//!   every later call runs; and the files of cargo, of rustc (as `rustc
+//!   -vV` finds it) and of the runner's program (path and identity: a
+//!   build script that puts a program of the same name earlier on `PATH`,
+//!   or rewrites one, is seen; fix round 3, N-C1);
 //! - `xtask/ci-shards.toml`, read once here;
 //! - every file cargo and rustup read their settings from: `.cargo/config`
 //!   and `.cargo/config.toml`, `rust-toolchain` and `rust-toolchain.toml`
 //!   in the root and in each directory above it, `config` and
-//!   `config.toml` in `CARGO_HOME`, `settings.toml` in `RUSTUP_HOME`
-//!   (their content, or that they are absent);
+//!   `config.toml` in `CARGO_HOME`, `settings.toml` in `RUSTUP_HOME`, and
+//!   clippy's and rustfmt's files (`clippy.toml`, `.clippy.toml`,
+//!   `rustfmt.toml`, `.rustfmt.toml`) in each directory above the root and
+//!   in `$XDG_CONFIG_HOME/rustfmt/` (their content, or that they are
+//!   absent);
 //! - in a git checkout, git's own settings that decide what `git status`
 //!   reports: the values of [`GIT_STATUS_KEYS`] in every scope (a filter
 //!   driver, `core.fsmonitor`, …; other keys, such as a branch's upstream,
 //!   may change), and the attributes files `info/attributes` and
 //!   `$XDG_CONFIG_HOME/git/attributes` (content, or absence);
 //! - the gate files ([`super::GATE_FILES`]): in a git checkout, `git status
-//!   --porcelain --ignored --untracked-files=all` over them (the `**/`
-//!   names where the tools read them, [`git_specs`]), with the content of
-//!   each path it lists; elsewhere, every gate file's content.
+//!   --porcelain --ignored=matching --untracked-files=all` over them (the
+//!   `**/` names where the tools read them, [`git_specs`]), with the
+//!   content of each path it lists; the index's entries over them (`git
+//!   ls-files -v -s`, flags included) with the content of each; and `HEAD`
+//!   and `refs/replace` (a build script that commits a gate file, or marks
+//!   one skip-worktree and rewrites it, leaves `git status` clean; fix
+//!   round 3, SF-C1); elsewhere, every gate file's content.
 //!
 //! Under `SLIP_CI=1` the gate refuses to start when a cargo config exists
-//! outside the repository's own `.cargo/` or the gate files are not clean.
+//! outside the repository's own `.cargo/`, a clippy or rustfmt config
+//! above the root, or the gate files are not clean.
 //! Elsewhere (a local worktree is nested in the main checkout, whose
 //! `.cargo/config.toml` is a parent's config) such a config is named in a
 //! note and pinned like the rest.
@@ -37,7 +49,7 @@
 use super::{GATE_FILES, Options, StepEnv, git_stdout, is_gate_file};
 use crate::test_runner::{self, ShardConfig};
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +59,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Pins {
     /// The test runner, `[program, args…]`, if one is configured.
     pub runner: Option<Vec<OsString>>,
+    /// The cargo every later call runs: the one given, resolved to an
+    /// absolute path (a bare name on `PATH`).
+    pub cargo: OsString,
+    /// The programs the gate runs, by what names them: cargo, rustc (as
+    /// `rustc -vV` finds it) and the runner's program, each with its
+    /// resolved path and the file's identity there.
+    programs: Vec<Program>,
     /// `xtask/ci-shards.toml`, read when the run is sharded (else empty).
     pub shards: ShardConfig,
     configs: Contents,
@@ -63,12 +82,99 @@ pub struct Pins {
     tripped: AtomicBool,
 }
 
+/// A program the gate runs, pinned (WP-213 fix round 3, N-C1): a build
+/// script that puts an executable of the same name in an earlier `PATH`
+/// directory, or rewrites the file, changes what a later lookup or spawn
+/// runs though no settings file changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Program {
+    /// `cargo`, `rustc` or `the runner`.
+    role: &'static str,
+    /// Where it resolved (`None`: nowhere) and that file's identity.
+    at: Option<(OsString, FileId)>,
+}
+
+/// A file's identity: device, inode, size, and modification and change
+/// times (a rewrite changes the change time, which a process cannot set
+/// back); elsewhere than Unix, size and modification time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileId(Vec<i128>);
+
+fn file_id(path: &Path) -> Option<FileId> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        Some(FileId(vec![
+            i128::from(meta.dev()),
+            i128::from(meta.ino()),
+            i128::from(meta.size()),
+            i128::from(meta.mtime()),
+            i128::from(meta.mtime_nsec()),
+            i128::from(meta.ctime()),
+            i128::from(meta.ctime_nsec()),
+        ]))
+    }
+    #[cfg(not(unix))]
+    {
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(-1, |d| i128::try_from(d.as_nanos()).unwrap_or(-1));
+        Some(FileId(vec![i128::from(meta.len()), modified]))
+    }
+}
+
+/// The programs the gate runs, resolved now: `cargo` on this process's
+/// `PATH` (it spawns cargo with that `PATH`), rustc as `rustc -vV` finds it
+/// (`RUSTC`, else `rustc`, on the runner environment's `PATH`), and the
+/// runner's program as resolved.
+fn programs(
+    root: &Path,
+    cargo: &OsStr,
+    env: &StepEnv,
+    runner: Option<&[OsString]>,
+) -> Vec<Program> {
+    let lookup = |name: &str| {
+        env.runner_env.iter().rev().find(|(k, _)| k == OsStr::new(name)).map(|(_, v)| v.clone())
+    };
+    let rustc = lookup("RUSTC").filter(|v| !v.is_empty()).unwrap_or_else(|| "rustc".into());
+    let process_path = std::env::var_os("PATH");
+    let at = |found: Option<OsString>| found.and_then(|p| file_id(Path::new(&p)).map(|id| (p, id)));
+    let mut out = vec![
+        Program {
+            role: "cargo",
+            at: at(test_runner::resolve_executable(cargo, root, process_path.as_deref())),
+        },
+        Program {
+            role: "rustc",
+            at: at(test_runner::resolve_executable(&rustc, root, lookup("PATH").as_deref())),
+        },
+    ];
+    if let Some(first) = runner.and_then(|r| r.first()) {
+        out.push(Program { role: "the runner", at: at(Some(first.clone())) });
+    }
+    out
+}
+
 /// The gate files' state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum GateSnapshot {
-    /// `git status --porcelain` lines over the gate files, each with the
-    /// content of its path (`None`: absent or not a file).
-    Git(Vec<(String, Option<Vec<u8>>)>),
+    /// In a git checkout.
+    Git {
+        /// `git status --porcelain` lines over the gate files, each with the
+        /// content of its path (`None`: absent or not a file).
+        status: Vec<(String, Option<Vec<u8>>)>,
+        /// The index's entries over the gate files (`git ls-files -v -s`:
+        /// tag, mode, object, stage, path), each with the content of its
+        /// path: a commit, `git add`, a skip-worktree or assume-unchanged
+        /// flag, or a file rewritten under one, is seen here when `git
+        /// status` would not see it (WP-213 fix round 3, SF-C1).
+        index: Vec<(String, Option<Vec<u8>>)>,
+        /// `HEAD`'s commit and `refs/replace`'s refs.
+        refs: String,
+    },
     /// Every gate file under the root, by relative path, with its content.
     Tree(BTreeMap<String, Vec<u8>>),
 }
@@ -77,7 +183,12 @@ impl Pins {
     /// Resolves and records the inputs for a run of `opts` at `root`.
     /// Returns the pins and the notes to print, or why the gate cannot
     /// start.
-    pub fn take(opts: &Options, root: &Path, env: &StepEnv) -> Result<(Self, Vec<String>), String> {
+    pub fn take(
+        opts: &Options,
+        root: &Path,
+        cargo: &OsStr,
+        env: &StepEnv,
+    ) -> Result<(Self, Vec<String>), String> {
         let own_output = opts.record_durations.as_ref().map(|p| {
             let p = p.strip_prefix(root).unwrap_or(p);
             p.to_string_lossy().trim_start_matches("./").to_owned()
@@ -91,7 +202,26 @@ impl Pins {
             })
             .map(|(path, _)| path.as_path())
             .collect();
+        let lint_above: Vec<&Path> = configs
+            .iter()
+            .filter(|(path, content)| content.is_some() && is_lint_config(path))
+            .map(|(path, _)| path.as_path())
+            .collect();
         let mut notes = Vec::new();
+        if !lint_above.is_empty() {
+            let list: Vec<String> = lint_above.iter().map(|p| p.display().to_string()).collect();
+            if env.slip_ci {
+                return Err(format!(
+                    "SLIP_CI=1 and clippy or rustfmt would read a config outside the repository: {}",
+                    list.join(", ")
+                ));
+            }
+            notes.push(format!(
+                "ci: note: clippy or rustfmt config outside the repository (refused under \
+                 SLIP_CI=1; pinned here): {}",
+                list.join(", ")
+            ));
+        }
         if !outside.is_empty() {
             let list: Vec<String> = outside.iter().map(|p| p.display().to_string()).collect();
             if env.slip_ci {
@@ -107,6 +237,11 @@ impl Pins {
             ));
         }
         let runner = test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env)?;
+        let programs = programs(root, cargo, env, runner.as_deref());
+        // A cargo that is not there is run as given, and its step fails
+        // (spec/harness.md §2); that it is still not there is pinned.
+        let cargo_at =
+            programs[0].at.as_ref().map_or_else(|| cargo.to_os_string(), |(p, _)| p.clone());
         let shards = if opts.shard.is_some() {
             ShardConfig::load(&root.join(test_runner::SHARDS_CONFIG_FILE))?
         } else {
@@ -114,13 +249,16 @@ impl Pins {
         };
         let specs = git_specs(root)?;
         let (git_files, git_keys) = if specs.is_some() {
-            (read_configs(&git_attributes(root)?)?, git_status_keys(root)?)
+            (
+                read_configs(&git_attributes(root, env.config_home.as_deref())?)?,
+                git_status_keys(root)?,
+            )
         } else {
             (Vec::new(), String::new())
         };
         let gate = gate_snapshot(root, own_output.as_deref(), specs.as_deref())?;
         if env.slip_ci
-            && let GateSnapshot::Git(lines) = &gate
+            && let GateSnapshot::Git { status: lines, .. } = &gate
             && !lines.is_empty()
         {
             let list: Vec<&str> = lines.iter().map(|(l, _)| l.as_str()).collect();
@@ -128,6 +266,8 @@ impl Pins {
         }
         let pins = Self {
             runner,
+            cargo: cargo_at,
+            programs,
             shards,
             configs,
             git_files,
@@ -185,6 +325,39 @@ impl Pins {
                 problems.push(format!("{} appeared", path.display()));
             }
         }
+        // The runner as it resolves now, and every program's file.
+        match test_runner::resolve_runner(root, env.cargo_home.as_deref(), &env.runner_env) {
+            Ok(now) if now == self.runner => {}
+            Ok(now) => problems.push(format!(
+                "the test runner now resolves to {} (pinned: {})",
+                show_runner(now.as_deref()),
+                show_runner(self.runner.as_deref())
+            )),
+            Err(e) => problems.push(format!("the test runner no longer resolves: {e}")),
+        }
+        let now = programs(root, &self.cargo, env, self.runner.as_deref());
+        for (before, after) in self.programs.iter().zip(&now) {
+            if before.at != after.at {
+                let shown = |p: &Program| {
+                    p.at.as_ref().map_or_else(
+                        || "nothing".to_owned(),
+                        |(path, _)| format!("`{}`", path.to_string_lossy()),
+                    )
+                };
+                problems.push(
+                    if before.at.as_ref().map(|a| &a.0) == after.at.as_ref().map(|a| &a.0) {
+                        format!("{} {} changed", before.role, shown(before))
+                    } else {
+                        format!(
+                            "{} now resolves to {} (pinned: {})",
+                            before.role,
+                            shown(after),
+                            shown(before)
+                        )
+                    },
+                );
+            }
+        }
         if self.specs.is_some() {
             match git_status_keys(root) {
                 Ok(now) if now == self.git_keys => {}
@@ -208,6 +381,13 @@ impl Pins {
     }
 }
 
+fn show_runner(runner: Option<&[OsString]>) -> String {
+    runner.map_or_else(
+        || "no runner".to_owned(),
+        |r| format!("`{}`", r.iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ")),
+    )
+}
+
 fn change(before: Option<&Vec<u8>>, after: Option<&Vec<u8>>) -> &'static str {
     match (before, after) {
         (None, Some(_)) => "appeared",
@@ -222,18 +402,36 @@ fn is_cargo_config(path: &Path) -> bool {
     matches!(path.file_name().and_then(|n| n.to_str()), Some("config" | "config.toml"))
 }
 
+/// The names clippy and rustfmt read their configuration from.
+const LINT_CONFIGS: [&str; 4] = ["clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml"];
+
+/// Whether `path` is one of [`LINT_CONFIGS`] (every one among the
+/// candidates lies outside the root: those inside are gate files).
+fn is_lint_config(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| LINT_CONFIGS.contains(&n))
+}
+
 /// Every file cargo or rustup would read settings from for a cargo call
-/// in `root`, present or not.
+/// in `root`, and every file clippy or rustfmt would read above it (each
+/// directory above the root, and rustfmt's `$XDG_CONFIG_HOME/rustfmt/`;
+/// those in the root and below are gate files; fix round 3, SF-C2),
+/// present or not.
 fn config_candidates(root: &Path, env: &StepEnv) -> Vec<PathBuf> {
     let mut out = test_runner::cargo_config_candidates(root, env.cargo_home.as_deref());
     let mut dir = Some(root);
     while let Some(d) = dir {
         out.push(d.join("rust-toolchain"));
         out.push(d.join("rust-toolchain.toml"));
+        if d != root {
+            out.extend(LINT_CONFIGS.iter().map(|n| d.join(n)));
+        }
         dir = d.parent();
     }
     if let Some(home) = &env.rustup_home {
         out.push(home.join("settings.toml"));
+    }
+    if let Some(config) = &env.config_home {
+        out.extend(LINT_CONFIGS.iter().map(|n| config.join("rustfmt").join(n)));
     }
     out.dedup();
     out
@@ -267,9 +465,10 @@ fn git_status_keys(root: &Path) -> Result<String, String> {
 }
 
 /// The attributes files git reads besides the tree's `.gitattributes`:
-/// the repository's `info/attributes` and `$XDG_CONFIG_HOME/git/attributes`
-/// (`core.attributesFile` is among [`GIT_STATUS_KEYS`]), present or not.
-fn git_attributes(root: &Path) -> Result<Vec<PathBuf>, String> {
+/// the repository's `info/attributes` and `<config_home>/git/attributes`
+/// (`$XDG_CONFIG_HOME`, [`StepEnv::config_home`]; `core.attributesFile` is
+/// among [`GIT_STATUS_KEYS`]), present or not.
+fn git_attributes(root: &Path, config_home: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     let listed = git_stdout(
         root,
         &[
@@ -282,11 +481,7 @@ fn git_attributes(root: &Path) -> Result<Vec<PathBuf>, String> {
         ],
     )?;
     let mut out: Vec<PathBuf> = listed.lines().map(PathBuf::from).collect();
-    let xdg = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|x| !x.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
-    if let Some(x) = xdg {
+    if let Some(x) = config_home {
         out.push(x.join("git/attributes"));
     }
     Ok(out)
@@ -375,7 +570,7 @@ fn gate_snapshot(
         ];
         args.extend(specs.iter().map(String::as_str));
         let text = git_stdout(root, &args)?;
-        let mut lines = Vec::new();
+        let mut status = Vec::new();
         for entry in text.split('\0').filter(|e| !e.is_empty()) {
             let Some(path) = entry.get(3..) else {
                 return Err(format!("unexpected `git status` entry `{entry}`"));
@@ -384,9 +579,42 @@ fn gate_snapshot(
                 continue;
             }
             let content = read_if_file(&root.join(path)).unwrap_or(None);
-            lines.push((entry.to_owned(), content));
+            status.push((entry.to_owned(), content));
         }
-        return Ok(GateSnapshot::Git(lines));
+        let mut args = vec![
+            "--no-optional-locks",
+            "-c",
+            "safe.directory=*",
+            "ls-files",
+            "-v",
+            "-s",
+            "-z",
+            "--",
+        ];
+        args.extend(specs.iter().map(String::as_str));
+        let text = git_stdout(root, &args)?;
+        let mut index = Vec::new();
+        for entry in text.split('\0').filter(|e| !e.is_empty()) {
+            let Some((_, path)) = entry.split_once('\t') else {
+                return Err(format!("unexpected `git ls-files` entry `{entry}`"));
+            };
+            if own(path) || !is_gate_file(path) {
+                continue;
+            }
+            let content = read_if_file(&root.join(path)).unwrap_or(None);
+            index.push((entry.to_owned(), content));
+        }
+        let git = |args: &[&str]| {
+            let mut all = vec!["--no-optional-locks", "-c", "safe.directory=*"];
+            all.extend(args);
+            git_stdout(root, &all)
+        };
+        // An unborn `HEAD` (no commit yet) fails `rev-parse`; it is a state
+        // too, and a commit made later differs from it.
+        let head = git(&["rev-parse", "--verify", "-q", "HEAD"])
+            .unwrap_or_else(|_| "HEAD: no commit\n".to_owned());
+        let replace = git(&["for-each-ref", "refs/replace"])?;
+        return Ok(GateSnapshot::Git { status, index, refs: format!("{head}{replace}") });
     }
     let mut files = BTreeMap::new();
     walk(root, root, &mut |rel, path| {
@@ -439,7 +667,27 @@ fn walk(
 fn gate_differences(before: &GateSnapshot, after: &GateSnapshot) -> Vec<String> {
     let mut out = Vec::new();
     match (before, after) {
-        (GateSnapshot::Git(a), GateSnapshot::Git(b)) => {
+        (
+            GateSnapshot::Git { status: a, index: ia, refs: ra },
+            GateSnapshot::Git { status: b, index: ib, refs: rb },
+        ) => {
+            if ra != rb {
+                out.push("`HEAD` or `refs/replace` (git)".to_owned());
+            }
+            for (entry, content) in ib {
+                match ia.iter().find(|(e, _)| e == entry) {
+                    None => out.push(format!("gate file `{entry}` (git index)")),
+                    Some((_, c)) if c != content => {
+                        out.push(format!("gate file `{entry}` (content)"));
+                    }
+                    Some(_) => {}
+                }
+            }
+            for (entry, _) in ia {
+                if !ib.iter().any(|(e, _)| e == entry) {
+                    out.push(format!("gate file `{entry}` (git index, now gone)"));
+                }
+            }
             for (line, content) in b {
                 match a.iter().find(|(l, _)| l == line) {
                     None => out.push(format!("gate file `{line}` (git status)")),
