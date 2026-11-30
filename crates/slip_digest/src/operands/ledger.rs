@@ -87,6 +87,20 @@ impl RowState {
     const PART_OTHER: u32 = 8;
     const PART_ARG: u32 = 9;
 
+    /// The payload of a default argument's index `i`: in every build, an
+    /// index past [`Self::PAYLOAD_MASK`] (2^27 - 1) stops the walk, which
+    /// the worker reports as the observer failed, rather than alias another
+    /// index (WP-210 fix round 2, note 3). No function has 2^27 parameters
+    /// (an implementation's limit is far lower), so it costs one compare.
+    #[inline]
+    fn arg_payload(i: u64) -> u32 {
+        assert!(
+            i <= u64::from(Self::PAYLOAD_MASK),
+            "operands/row-state: default argument index {i} does not fit the row state"
+        );
+        i as u32
+    }
+
     #[inline]
     pub(crate) fn new(joined: bool, claim: Claim) -> Self {
         let mut s = Self(if joined { Self::JOINED_BIT } else { 0 });
@@ -125,17 +139,11 @@ impl RowState {
             Claim::Deferred(PartOf::ExceptionSpec) => (Self::DEF_EXC, 0),
             Claim::Deferred(PartOf::Definition) => (Self::DEF_DEF, 0),
             Claim::Deferred(PartOf::Other) => (Self::DEF_OTHER, 0),
-            Claim::Deferred(PartOf::DefaultArgument(i)) => {
-                debug_assert!(i <= u64::from(Self::PAYLOAD_MASK));
-                (Self::DEF_ARG, (i as u32) & Self::PAYLOAD_MASK)
-            }
+            Claim::Deferred(PartOf::DefaultArgument(i)) => (Self::DEF_ARG, Self::arg_payload(i)),
             Claim::ByPart(PartOf::ExceptionSpec) => (Self::PART_EXC, 0),
             Claim::ByPart(PartOf::Definition) => (Self::PART_DEF, 0),
             Claim::ByPart(PartOf::Other) => (Self::PART_OTHER, 0),
-            Claim::ByPart(PartOf::DefaultArgument(i)) => {
-                debug_assert!(i <= u64::from(Self::PAYLOAD_MASK));
-                (Self::PART_ARG, (i as u32) & Self::PAYLOAD_MASK)
-            }
+            Claim::ByPart(PartOf::DefaultArgument(i)) => (Self::PART_ARG, Self::arg_payload(i)),
         };
         self.0 = (self.0 & Self::JOINED_BIT) | (tag << Self::TAG_SHIFT) | payload;
     }
@@ -1056,6 +1064,35 @@ mod tests {
     #[test]
     fn row_is_compact() {
         assert_eq!(size_of::<Row>(), 24);
+    }
+
+    /// Note 3 (WP-210 fix round 2): a default argument's index round-trips
+    /// through the packed row state up to its largest payload, with the
+    /// joined bit kept apart; one past it stops (`RowState::arg_payload`),
+    /// in release builds too, rather than alias index 0.
+    #[test]
+    fn a_default_argument_index_round_trips_or_stops() {
+        use super::RowState;
+        let max = u64::from(RowState::PAYLOAD_MASK);
+        for i in [0, 1, 2, max - 1, max] {
+            for joined in [false, true] {
+                for claim in [
+                    Claim::Deferred(PartOf::DefaultArgument(i)),
+                    Claim::ByPart(PartOf::DefaultArgument(i)),
+                ] {
+                    let st = RowState::new(joined, claim);
+                    assert_eq!(st.claim(), claim);
+                    assert_eq!(st.is_joined(), joined);
+                }
+            }
+        }
+        for claim in [
+            Claim::Deferred(PartOf::DefaultArgument(max + 1)),
+            Claim::ByPart(PartOf::DefaultArgument(max + 1)),
+        ] {
+            let stopped = std::panic::catch_unwind(|| RowState::new(true, claim));
+            assert!(stopped.is_err(), "{claim:?} stops");
+        }
     }
 
     /// MF-A (WP-210 fix round 2): of the rows of one `(unit, entry, spec)`,

@@ -579,6 +579,12 @@ pub(crate) struct Walk<'a> {
     /// round 2, SF-B).
     #[cfg(debug_assertions)]
     pub op_cache_off: bool,
+    /// Debug builds: set once `<order>`'s operand unit is finished and the
+    /// ledger, the clean-type cache and the presence masks are released
+    /// (`run_decided` without `keep_ledger`): nothing may build them again
+    /// (WP-210 fix round 2, SF-E).
+    #[cfg(debug_assertions)]
+    pub operands_released: bool,
     /// Interned subject paths per `FileId` (`Walk::cached_file_path`;
     /// WP-210): avoids calling `subject_path` and cloning `Vec<u8>` on
     /// every written unit.
@@ -738,6 +744,8 @@ impl<'a> Walk<'a> {
             op_scan_limited: false,
             #[cfg(debug_assertions)]
             op_cache_off: false,
+            #[cfg(debug_assertions)]
+            operands_released: false,
             file_cache: RefCell::new(FastMap::default()),
             key_enc: Encoder::with_capacity(256),
             expr_flags: Vec::new(),
@@ -921,6 +929,8 @@ impl<'a> Walk<'a> {
     /// once per TU (WP-210), so hot expression and declaration walks skip
     /// empty `ColdMap` hash lookups in O(1).
     pub(crate) fn init_presence(&mut self) {
+        #[cfg(debug_assertions)]
+        assert!(!self.operands_released, "walk/released: presence masks built after <order>");
         self.expr_flags = build_expr_presence(self.ast);
         self.decl_flags = build_decl_presence(self.ast);
     }
@@ -1191,6 +1201,22 @@ thread_local! {
     pub(crate) static STACK_LOW: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
+/// Debug builds: what a fast path wrote (`quick`) is what its slow path
+/// writes (`slow`), bytes and cause (WP-210 fix round 2, SF-D: a fast path
+/// is right only when it is pinned against its slow path). Each fast path
+/// of the walk that writes calls it, so every fixture runs under it.
+#[cfg(debug_assertions)]
+pub(crate) fn same_as_slow(what: &str, quick: &Stream, slow: &Stream) {
+    assert!(
+        quick.as_bytes() == slow.as_bytes() && quick.cause() == slow.cause(),
+        "walk/fast-path: {what}: the fast path writes {:?} ({:?}), the slow path {:?} ({:?})",
+        quick.as_bytes(),
+        quick.cause(),
+        slow.as_bytes(),
+        slow.cause()
+    );
+}
+
 /// Records how deep the stack is here (tests only; nothing otherwise).
 #[inline]
 pub(crate) fn stack_probe() {
@@ -1427,6 +1453,10 @@ fn run_decided<R>(
         w.decl_flags = Vec::new();
         w.unit_class_cache = Vec::new();
         w.unit_pool = Vec::new();
+        #[cfg(debug_assertions)]
+        {
+            w.operands_released = true;
+        }
     }
     // What Kiln instantiated that no unit holds (`demand::unheld`,
     // WP-158): counted always, and `<order>` fails closed for it (WP-156
@@ -1469,7 +1499,7 @@ fn run_decided<R>(
     let (digests, totals) = crate::groups::build(&written, &options.detail);
     let causes = causes(&written);
     let mut counters = crate::groups::counters(&totals, collisions, w.bytes, &causes);
-    extra_counters(&mut w, unheld, &mut counters);
+    extra_counters(&mut w, &mut counters);
     if let Some(nc) = net_counts {
         counters.push(slip_model::Counter {
             name: "digest.reach.unowned_unaccounted".to_owned(),
@@ -1622,16 +1652,20 @@ fn write_queue(w: &mut Walk<'_>, written: &mut Vec<Written>, fed: &mut Vec<(usiz
     }
 }
 
-fn extra_counters(w: &mut Walk<'_>, unheld: u64, counters: &mut Vec<slip_model::Counter>) {
+fn extra_counters(w: &mut Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
     // Rule 3 of the second fix round of WP-155: what neither way of the
     // mark placed, always counted (`emitted::unplaced`).
     let unplaced = crate::emitted::unplaced(w);
     counters
         .push(slip_model::Counter { name: "digest.emitted.unplaced".to_owned(), value: unplaced });
     // What Kiln instantiated that no unit holds (`demand::unheld`,
-    // WP-158), already computed for `<order>` above (WP-210).
-    counters
-        .push(slip_model::Counter { name: "digest.instantiated.unheld".to_owned(), value: unheld });
+    // WP-158), always counted: computed again here, after the walks that
+    // follow `<order>` (views, alternates), which may hold more (WP-210
+    // fix round 2: FR1 reused the count `<order>` took).
+    counters.push(slip_model::Counter {
+        name: "digest.instantiated.unheld".to_owned(),
+        value: crate::demand::unheld(w),
+    });
     // Invariant of Kiln WP-3281 (`spec/digest.md` §10, §12; WP-136):
     // invalid declarations without Kiln's `subst_failed` mark. Must be 0
     // in an observer with no error diagnostic.

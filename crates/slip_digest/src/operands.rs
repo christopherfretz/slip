@@ -1139,7 +1139,8 @@ fn check_clean_hit(
     w.op_scan_limited = false;
     let mut fresh = Vec::new();
     let decl_dep = rescan(w, &mut fresh);
-    let (dep1, folded, limited) = (w.op_counts.dependent, w.unit.operands.folded, w.op_scan_limited);
+    let (dep1, folded, limited) =
+        (w.op_counts.dependent, w.unit.operands.folded, w.op_scan_limited);
     w.op_cache_off = off0;
     w.op_counts.dependent = dep0;
     w.unit.operands.folded = fold0;
@@ -1175,6 +1176,11 @@ fn function_type(w: &mut Walk<'_>, d: DeclId, q: QualType, out: &mut Vec<Op>, de
     }
     if (cached & FN_DIRTY) == 0 && depth == 0 && counting(w) {
         if w.op_clean_types.is_empty() {
+            #[cfg(debug_assertions)]
+            assert!(
+                !w.operands_released,
+                "walk/released: the clean-type cache is filled after <order>"
+            );
             w.op_clean_types.resize(w.ast.types.len(), 0);
         }
         let len0 = out.len();
@@ -1385,6 +1391,11 @@ pub(crate) fn scan(w: &mut Walk<'_>, q: QualType, out: &mut Vec<Op>, depth: u32)
     let ast = w.ast;
     if (cached & SCAN_DIRTY) == 0 && depth <= 64 && counting(w) {
         if w.op_clean_types.is_empty() {
+            #[cfg(debug_assertions)]
+            assert!(
+                !w.operands_released,
+                "walk/released: the clean-type cache is filled after <order>"
+            );
             w.op_clean_types.resize(ast.types.len(), 0);
         }
         let len0 = out.len();
@@ -1499,14 +1510,6 @@ pub(crate) fn expr_node(w: &mut Walk<'_>, e: ExprId) {
 /// The operands of the holders of expression `e` (its own node only) into
 /// `sink`: [`expr_node`], and [`dependent`] for each node of a dependent
 /// operand.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one arm per expression kind, exhaustive (WP-156 fix round 1)"
-)]
-#[allow(
-    clippy::many_single_char_names,
-    reason = "e expression, n node, k kind, x arena, as own_spelling"
-)]
 fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
     if depth > MAX_DEPTH {
         sink.push(Op::Unkept(TOO_MANY));
@@ -1556,8 +1559,39 @@ fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
                 | K::OpaqueValueExpr
         )
     {
+        // Debug builds: the slow path gives nothing for it either, and
+        // so changes nothing (WP-210 fix round 2). Every fixture runs
+        // under it.
+        #[cfg(debug_assertions)]
+        {
+            let mut fresh = Vec::new();
+            holder_rows(w, e, ef, &mut fresh, depth);
+            assert!(
+                fresh.is_empty(),
+                "walk/fast-path: operands::holders of {e:?} ({:?}): the slow path gives {fresh:?}",
+                n.kind()
+            );
+        }
         return;
     }
+    holder_rows(w, e, ef, sink, depth);
+}
+
+/// [`holders`]' slow path: the kind's written types, qualifiers and
+/// argument lists, `ef` its presence flags.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one arm per expression kind, exhaustive (WP-156 fix round 1)"
+)]
+#[allow(
+    clippy::many_single_char_names,
+    reason = "e expression, n node, k kind, x arena, as own_spelling"
+)]
+fn holder_rows(w: &mut Walk<'_>, e: ExprId, ef: u8, sink: &mut Vec<Op>, depth: u32) {
+    let ast = w.ast;
+    let x = &ast.exprs;
+    let n = *x.get(e);
+    let has_side = (ef & crate::walk::EXPR_OP_SIDE) != 0;
     // The written qualifier and arguments Kiln keeps beside any
     // expression (`TemplateTables` `expr_nns`, `expr_targs`: an unresolved
     // or dependent name's, a concept-id's), each once (stack arrays, at
@@ -1585,6 +1619,13 @@ fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
         if let Some(l) = ast.templates.expr_targs.get(e).copied() {
             push_list(l);
         }
+    } else {
+        // Debug builds: the presence mask skips only absent rows (WP-210
+        // fix round 2).
+        debug_assert!(
+            ast.templates.expr_nns.get(e).is_none() && ast.templates.expr_targs.get(e).is_none(),
+            "walk/fast-path: operands::holders of {e:?}: its presence mask hides a side-table row"
+        );
     }
     match n.kind() {
         K::DeclRefExpr | K::MemberExpr => {
@@ -1596,6 +1637,10 @@ fn holders(w: &mut Walk<'_>, e: ExprId, sink: &mut Vec<Op>, depth: u32) {
                     push_list(l);
                 }
             }
+            debug_assert!(
+                (ef & crate::walk::EXPR_COLD) != 0 || x.cold.member_overload.get(e).is_none(),
+                "walk/fast-path: operands::holders of {e:?}: its presence mask hides member_overload"
+            );
             if (ef & crate::walk::EXPR_COLD) != 0
                 && let Some(m) = x.cold.member_overload.get(e)
             {
@@ -1905,20 +1950,37 @@ pub(crate) fn of_function(w: &Walk<'_>, d: DeclId) -> bool {
 /// Writes a site-9 (`Op::Name` / `Op::Bare`) or `Op::Unkept` entry
 /// directly into `gs` using a reused scratch `Stream` (WP-210): avoids
 /// allocating two `Stream`s, a `Vec<Op>`, and an `Encoder` on every entry.
+/// What it writes and keeps is what [`entry`] does (pinned by
+/// `a_name_entry_is_what_entry_writes`): what the write of a name meets
+/// (operands, marks, the names digest) is kept only when the entry is
+/// written (WP-210 fix round 2).
 fn write_name_entry(w: &mut Walk<'_>, gs: &mut Stream, scratch: &mut Stream, op: Op) -> bool {
     match op {
         Op::Name(d, r, held) => {
+            let saved = w.unit.operands.nested.replace(Vec::new());
+            let marks = w.unit.operands.marks.len();
+            let outer_names = w.names.take();
+            if outer_names.is_some() {
+                w.names = Some(slip_model::wire::Encoder::default());
+            }
             w.unit.operands.writing += 1;
             scratch.clear_reuse();
             w.write_ref(scratch, d);
             w.unit.operands.writing -= 1;
-            if scratch.cause() == Some(Cause::UndeclaredLocal) {
-                if self_contained(w.ast, d, r, held) {
-                    if counting(w) {
-                        w.op_counts.self_contained += 1;
-                    }
-                    return false;
+            w.unit.operands.nested = saved;
+            let mine = std::mem::replace(&mut w.names, outer_names);
+            if scratch.cause() == Some(Cause::UndeclaredLocal) && self_contained(w.ast, d, r, held)
+            {
+                w.unit.operands.marks.truncate(marks);
+                if counting(w) {
+                    w.op_counts.self_contained += 1;
                 }
+                return false;
+            }
+            if let (Some(outer), Some(mine)) = (w.names.as_mut(), mine) {
+                outer.raw(mine.as_bytes());
+            }
+            if scratch.cause() == Some(Cause::UndeclaredLocal) {
                 gs.uv(u64::from(NAME)).indeterminate(UNWALKED_LOCAL);
             } else {
                 gs.uv(u64::from(NAME)).raw(scratch.as_bytes()).absorb(scratch.cause());
@@ -2080,6 +2142,8 @@ fn site9_reached(w: &mut Walk<'_>, r: WrittenRefId, unit: Option<DeclId>) {
 /// use (`walk::run_kept` builds it before the first unit).
 pub(crate) fn ensure_ledger(w: &mut Walk<'_>) {
     if w.ledger.is_none() {
+        #[cfg(debug_assertions)]
+        assert!(!w.operands_released, "walk/released: the ledger is built again after <order>");
         let l = ledger::build(w);
         w.ledger = Some(l);
     }
@@ -2133,6 +2197,15 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     let range = slice.range();
     let ast = w.ast;
     let refs = &ast.written_refs;
+    // Debug builds: a row is decided on marks only where its unit
+    // collected them (`need_marks`, `need_bare_marks`: `begin` and
+    // `set_part` skip collecting where no row of the slice reads them,
+    // WP-210; pinned in fix round 2). Every fixture runs under it.
+    #[cfg(debug_assertions)]
+    let need = {
+        let st = &w.unit.operands;
+        (st.numbering, st.need_marks, st.need_bare_marks)
+    };
     let mut marks = std::mem::take(&mut w.unit.operands.marks);
     if !marks.is_empty() {
         marks.sort_unstable();
@@ -2154,6 +2227,14 @@ fn decide(w: &mut Walk<'_>) -> Vec<Op> {
     for i in range {
         let row = &mut rows[i];
         let met = || {
+            #[cfg(debug_assertions)]
+            assert!(
+                need.0 || (need.1 && (row.entity.is_some() || need.2)),
+                "operands/marks: a row of {e:?} is decided on marks its unit did not collect \
+                 (need_marks {}, need_bare_marks {}, {row:?})",
+                need.1,
+                need.2
+            );
             // A row that names nothing meets any expression at its
             // location ([`ledger::Bare`]).
             let at = |l: Loc| marks.binary_search(&(l, row.entity)).is_ok();
@@ -3174,10 +3255,12 @@ G<n::R> gr;
                                 );
                                 let total_operand_bytes =
                                     ledger_bytes + clean_cache_bytes + op_written_bytes;
-                                // Stated bound for this fixed 80-type multi-shape TU: <= 160 KiB.
+                                // Stated bound for this fixed 80-type multi-shape TU:
+                                // <= 80 KiB, about 1.25 times the 65,058 B measured
+                                // (WP-210 fix round 2, SF-E; was 160 KiB).
                                 assert!(
-                                    total_operand_bytes <= 160 * 1024,
-                                    "operand-unit retained bytes {total_operand_bytes} exceeds 160 KiB bound \
+                                    total_operand_bytes <= 80 * 1024,
+                                    "operand-unit retained bytes {total_operand_bytes} exceeds 80 KiB bound \
                                      (ledger={ledger_bytes}, clean_cache={clean_cache_bytes}, op_units={op_written_bytes})"
                                 );
                             });
@@ -3308,5 +3391,263 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 }
             },
         );
+    }
+
+    /// A source whose operand units hold site-9 names, operands under
+    /// macros, templates and aliases: `n` copies of the shapes of
+    /// [`wp210_operand_structures_stay_within_byte_bound`].
+    fn names_source(n: usize) -> String {
+        use std::fmt::Write as _;
+        let mut src = String::from(
+            "int make(int);\n\
+             namespace q { struct A {}; template <class T> struct W {}; }\n\
+             template <class T, int N> struct Box { T data[N]; int size() const noexcept { return N; } };\n\
+             template <class T> using PairBox = Box<T, sizeof(T) + 1>;\n\
+             #define MK(ID) \\\n\
+               struct S_##ID { int v = ID; decltype(make(ID)) f() const noexcept(sizeof(q::W<S_##ID>) == 1) { return make(v); } }; \\\n\
+               inline int use_##ID(const PairBox<S_##ID>& b, q::W<q::A> *) { return b.data[0].f() + b.size(); }\n",
+        );
+        for i in 0..n {
+            let _ = writeln!(src, "MK({i})");
+        }
+        src
+    }
+
+    // WP-210 fix round 2 (SF-C, mutant M4): `write_name_entry` with one
+    // scratch stream reused across entries (`Stream::clear_reuse`) writes
+    // what it writes with a fresh stream per entry, the slow path it
+    // replaced. The pair tests cannot tell: corruption alike on both sides
+    // of a pair is invisible to them. The scratch starts dirty (bytes and
+    // a cause), as after an entry.
+    #[test]
+    fn a_reused_scratch_writes_what_fresh_streams_write() {
+        after_walk(&names_source(6), |w| {
+            let ast = w.ast;
+            let ledger = w.ledger.take().expect("ledger kept");
+            let mut ops: Vec<Op> = ledger
+                .rows
+                .iter()
+                .filter(|r| r.entity.is_some() || r.spec.is_some())
+                .map(|r| Op::of_row(ast, r, r.holder))
+                .collect();
+            ops.push(Op::Unkept(TOO_MANY));
+            let names = ops.iter().filter(|o| matches!(o, Op::Name(..))).count();
+            assert!(names >= 40, "the source has site-9 names: {names}");
+            let mut reused = Stream::new();
+            let mut scratch = Stream::new();
+            scratch.uv(7).indeterminate(Cause::Unaccounted("dirty"));
+            let mut fresh = Stream::new();
+            for &op in &ops {
+                let a = write_name_entry(w, &mut reused, &mut scratch, op);
+                let b = write_name_entry(w, &mut fresh, &mut Stream::new(), op);
+                assert_eq!(a, b, "{op:?}");
+                assert_eq!(reused.as_bytes(), fresh.as_bytes(), "after {op:?}");
+                assert_eq!(reused.cause(), fresh.cause(), "after {op:?}");
+            }
+            w.ledger = Some(ledger);
+        });
+    }
+
+    // WP-210 fix round 2 (variants): `write_name_entry`, the fast path of
+    // a site-9 or unkept entry, writes and keeps what [`entry`], its slow
+    // path, does: whether it is written, its bytes and cause, what it
+    // feeds the names digest, the marks it leaves.
+    #[test]
+    fn a_name_entry_is_what_entry_writes() {
+        after_walk(&names_source(6), |w| {
+            let ast = w.ast;
+            let ledger = w.ledger.take().expect("ledger kept");
+            let mut ops: Vec<Op> = ledger
+                .rows
+                .iter()
+                .filter(|r| r.entity.is_some() || r.spec.is_some())
+                .map(|r| Op::of_row(ast, r, r.holder))
+                .collect();
+            ops.push(Op::Unkept(TOO_MANY));
+            assert!(ops.len() >= 40, "{}", ops.len());
+            let mut scratch = Stream::new();
+            for &op in &ops {
+                w.names = Some(slip_model::wire::Encoder::default());
+                let marks = w.unit.operands.marks.len();
+                let mut gs = Stream::new();
+                let fast = write_name_entry(w, &mut gs, &mut scratch, op);
+                let fast_names = w.names.take().map(|e| e.as_bytes().to_vec());
+                let fast_marks = w.unit.operands.marks.len();
+                w.unit.operands.marks.truncate(marks);
+                w.names = Some(slip_model::wire::Encoder::default());
+                let (es, slow, _) = entry(w, op);
+                let slow_names = w.names.take().map(|e| e.as_bytes().to_vec());
+                assert_eq!(fast, slow, "{op:?}");
+                if slow {
+                    assert_eq!(gs.as_bytes(), es.as_bytes(), "{op:?}");
+                    assert_eq!(gs.cause(), es.cause(), "{op:?}");
+                }
+                assert_eq!(fast_names, slow_names, "{op:?}");
+                assert_eq!(fast_marks, w.unit.operands.marks.len(), "{op:?}");
+            }
+            w.ledger = Some(ledger);
+        });
+    }
+
+    /// The translation unit's digest of `src` (C++20, `main.cpp`, no
+    /// rules), then one digest over every unit's key and digest, in
+    /// group order.
+    fn pinned_digests(src: &str) -> (String, String) {
+        use slip_model::digests::Unit;
+        let files = [("main.cpp", src)];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = slip_model::keys::RuleTable::empty();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let (ast, sm) = (p.ast, p.sm);
+                std::thread::scope(|s| {
+                    std::thread::Builder::new()
+                        .stack_size(crate::STACK_SIZE)
+                        .spawn_scoped(s, || {
+                            let path = |_: slip_kiln::kiln::source::FileId| b"main.cpp".to_vec();
+                            let input =
+                                crate::Input { ast, sm, subject_path: &path, inclusions: None };
+                            let options = crate::Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: crate::Detail::All,
+                                names: false,
+                                rule_use: false,
+                                reach_net: false,
+                                owned_lists: false,
+                            };
+                            let out = crate::digest(&input, &options);
+                            let mut all = slip_model::hash::Hasher::new();
+                            let mut operand_units = 0usize;
+                            for g in &out.digests.groups {
+                                for u in g.units.iter().flatten() {
+                                    operand_units += usize::from(u.flags & Unit::OPERAND != 0);
+                                    all.update(&u.key.0)
+                                        .update(&u.digest.0)
+                                        .update(&u.flags.to_le_bytes());
+                                }
+                            }
+                            assert!(operand_units > 0, "the source has operand units");
+                            (out.digests.tu.to_string(), all.finalize().to_string())
+                        })
+                        .expect("spawn")
+                        .join()
+                        .expect("join")
+                })
+            },
+        )
+        .expect("parse")
+    }
+
+    // WP-210 fix round 2 (SF-C): absolute digests of sources whose operand
+    // units hold site-9 names and operand groups, so a change that alters
+    // both sides of every pair alike (M4: a scratch stream not cleared)
+    // fails here. A change of the digest format updates them on purpose.
+    #[test]
+    fn operand_unit_digests_are_pinned() {
+        let cases: [(&str, String, &str, &str); 2] = [
+            (
+                "macro shapes",
+                names_source(3),
+                "b528b9699f52b35949ab1f2610b3c8bcf176b309cae06f9972228022b1ca51e2",
+                "35ff504d49f46211f8d18dd94202dbc3b6ac6f157b144a31894a401f39b21ec9",
+            ),
+            (
+                "friend specialisation rows",
+                "struct Base { struct X { int m; }; };
+namespace n { struct S : Base { struct X { int m; }; }; struct R : Base {}; }
+template <class U> int fg(U *, char (*)[4]);
+template <class T> struct G { friend int fg<>(G *, char (*)[sizeof(typename T::X)]); };
+G<n::S> gs;
+G<n::R> gr;
+int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
+"
+                .to_owned(),
+                "eb0d1c339b02760a9944d6d90f37f10a6269ebd98ff29bdb776fa1a05079191f",
+                "92cf7eaf6a07b3a90356f0000a227a7ea258d6559e84dcf8ad44216ff6015a00",
+            ),
+        ];
+        let mut got = String::new();
+        let mut ok = true;
+        for (what, src, tu, all) in &cases {
+            let (t, a) = pinned_digests(src);
+            ok &= t == *tu && a == *all;
+            got += &format!("{what}: tu {t} all {a}\n");
+        }
+        assert!(ok, "pinned digests changed:\n{got}");
+    }
+
+    // WP-210 fix round 2 (SF-E): on the production path (`run_kept`, no
+    // `keep_ledger`) the ledger, the clean-type cache, the presence masks,
+    // the unit-class memo are released once `<order>`'s operand unit is
+    // finished, and nothing after it builds them again (in debug builds,
+    // `Walk::operands_released` stops a rebuild on every fixture): at the
+    // end of the walk they hold nothing.
+    #[test]
+    fn wp210_operand_structures_are_released_after_order() {
+        let src = names_source(6);
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        let rules = slip_model::keys::RuleTable::empty();
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let (ast, sm) = (p.ast, p.sm);
+                std::thread::scope(|s| {
+                    std::thread::Builder::new()
+                        .stack_size(crate::STACK_SIZE)
+                        .spawn_scoped(s, || {
+                            let path = |_: slip_kiln::kiln::source::FileId| b"main.cpp".to_vec();
+                            let input =
+                                crate::Input { ast, sm, subject_path: &path, inclusions: None };
+                            let options = crate::Options {
+                                rules: &rules,
+                                read_only: crate::ReadOnly::NO_FILE,
+                                existing: &[],
+                                existing_local: &[],
+                                detail: crate::Detail::All,
+                                names: true,
+                                rule_use: false,
+                                reach_net: false,
+                                owned_lists: false,
+                            };
+                            crate::walk::run_kept(&input, &options, &[], |w, written, _| {
+                                assert!(
+                                    written.iter().filter(|u| u.operands.is_some()).count() >= 6,
+                                    "the source has operand units"
+                                );
+                                #[cfg(debug_assertions)]
+                                assert!(w.operands_released, "released after <order>");
+                                assert!(w.ledger.is_none(), "the ledger is released");
+                                assert_eq!(w.op_clean_types.capacity(), 0, "the clean-type cache");
+                                assert_eq!(w.expr_flags.capacity(), 0, "the expression masks");
+                                assert_eq!(w.decl_flags.capacity(), 0, "the declaration masks");
+                                assert_eq!(w.unit_class_cache.capacity(), 0, "the unit classes");
+                            });
+                        })
+                        .expect("spawn")
+                        .join()
+                        .expect("join");
+                });
+            },
+        )
+        .expect("parse");
     }
 }

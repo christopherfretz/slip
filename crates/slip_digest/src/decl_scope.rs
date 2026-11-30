@@ -122,12 +122,68 @@ pub(crate) fn contracts(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
 /// The rows of `ColdDeclData` (§5.7) for the declaration `d` the walk
 /// reads, in table order. An absent entry writes the empty form of the
 /// row's encoding; `out`, `demand` and `keyed` rows write nothing.
+pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+    let ast = w.ast;
+    let first = ast.first(d);
+    // The chain of `d`'s declarations, the first first (§2.3).
+    let mut chain = w.redecls(first);
+    chain.reverse();
+    // lexical_ctx: ref? (rule under the table).
+    lexical(w, s, d);
+    // Fast path when no declaration in the chain holds any cold-map row
+    // (90%+ of declarations, WP-210): skips 17 `ColdMap` lookups and writes
+    // the exact empty row bytes in one `s.raw` call.
+    if ast.decls.cold.init_fp.is_empty()
+        && ast.decls.cold.contracts.is_empty()
+        && ast.decls.get(d).kind() != DeclKind::CXXConstructor
+        && ((w.decl_flags_of(d) | w.decl_flags_of(first)) & crate::walk::DECL_COLD) == 0
+        && chain.iter().all(|&x| (w.decl_flags_of(x) & crate::walk::DECL_COLD) == 0)
+    {
+        // Debug builds: the slow path writes the same (WP-210 fix round
+        // 2, SF-D), so a cold map missing from the presence lists
+        // (`walk::build_decl_presence`) fails every fixture that has a
+        // row of it. With every row empty, the slow path writes empty
+        // forms only and changes nothing in the walk.
+        #[cfg(debug_assertions)]
+        {
+            let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+            cold_empty(w, &mut quick, d);
+            cold_rows(w, &mut slow, d, &chain);
+            crate::walk::same_as_slow("decl_scope::cold", &quick, &slow);
+        }
+        cold_empty(w, s, d);
+        return;
+    }
+    cold_rows(w, s, d, &chain);
+}
+
+/// [`cold`]'s rows when no declaration of the chain holds a row of a
+/// cold map: their empty forms, and `init_fp`.
+fn cold_empty(w: &Walk<'_>, s: &mut Stream, d: DeclId) {
+    if w.ast.decls.param(d).is_none() {
+        s.raw(&[0u8; 17]);
+        return;
+    }
+    s.raw(&[0u8; 16]);
+    match init_fp(w, d) {
+        Some(o) => {
+            s.opt(true);
+            crate::fp::fp_override(s, o);
+        }
+        None => {
+            s.opt(false);
+        }
+    }
+}
+
+/// [`cold`]'s rows after `lexical_ctx`, each read from its map: the slow
+/// path, and the only one for a declaration that holds a row.
 #[allow(clippy::too_many_lines, reason = "one block per row of §5.7 ColdDeclData")]
 #[allow(
     clippy::many_single_char_names,
     reason = "the names of digest-kinds: s stream, d declaration, e entity, n node, q type"
 )]
-pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
     let ast = w.ast;
     let ColdDeclData {
         lexical_ctx: _,
@@ -190,44 +246,13 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         decl_qualifier: _,
     } = &ast.decls.cold;
     let e = w.entity(d);
-    let first = ast.first(d);
-    // The chain of `d`'s declarations, the first first (§2.3).
-    let mut chain = w.redecls(first);
-    chain.reverse();
-    // lexical_ctx: ref? (rule under the table).
-    lexical(w, s, d);
-    // Fast path when no declaration in the chain holds any cold-map row
-    // (90%+ of declarations, WP-210): skips 17 `ColdMap` lookups and writes
-    // the exact empty row bytes in one `s.raw` call.
-    if ast.decls.cold.init_fp.is_empty()
-        && ast.decls.cold.contracts.is_empty()
-        && ast.decls.get(d).kind() != DeclKind::CXXConstructor
-        && ((w.decl_flags_of(d) | w.decl_flags_of(first)) & crate::walk::DECL_COLD) == 0
-        && chain.iter().all(|&x| (w.decl_flags_of(x) & crate::walk::DECL_COLD) == 0)
-    {
-        if ast.decls.param(d).is_none() {
-            s.raw(&[0u8; 17]);
-            return;
-        }
-        s.raw(&[0u8; 16]);
-        match init_fp(w, d) {
-            Some(o) => {
-                s.opt(true);
-                crate::fp::fp_override(s, o);
-            }
-            None => {
-                s.opt(false);
-            }
-        }
-        return;
-    }
     // begin_loc: out.
     // delete_message, explicit_expr: child?, from the first declaration
     // of the chain that has one (Kiln puts the first on `f` and its first
     // declaration, the second on the in-class declaration).
-    let x = from_chain(delete_message, &chain);
+    let x = from_chain(delete_message, chain);
     crate::expr::child_opt(w, s, x);
-    let x = from_chain(explicit_expr, &chain);
+    let x = from_chain(explicit_expr, chain);
     crate::expr::child_opt(w, s, x);
     // ctor_inits: record CtorInit*, on the definition; in `definition`
     // for the definition class (§11.9), its empty form here.
@@ -262,7 +287,7 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         contracts(w, s, d);
     }
     // asm_label: string?, on the first declaration.
-    match from_chain(asm_label, &chain) {
+    match from_chain(asm_label, chain) {
         Some(l) => {
             s.opt(true);
             crate::value::string(w, s, l);
@@ -272,10 +297,10 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         }
     }
     // alignment: child?.
-    let x = from_chain(alignment, &chain);
+    let x = from_chain(alignment, chain);
     crate::expr::child_opt(w, s, x);
     // deprecation: string? (no site in Kiln fills it).
-    match from_chain(deprecation, &chain) {
+    match from_chain(deprecation, chain) {
         Some(l) => {
             s.opt(true);
             crate::value::string(w, s, l);
@@ -286,7 +311,7 @@ pub(crate) fn cold(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     }
     // injection_point, declarator_end: out. builtin_id: demand.
     // gnu_lib_twin: bool, on the first declaration.
-    s.bool(from_chain(gnu_lib_twin, &chain).is_some());
+    s.bool(from_chain(gnu_lib_twin, chain).is_some());
     // lib_builtin: demand. typedef_for_anon: keyed.
     // decomp_bindings: key* at namespace scope, decl* in a block.
     let bindings: Vec<DeclId> =
@@ -439,6 +464,14 @@ fn lexical(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
                 )
             })
         {
+            // Debug builds: the slow path's test (WP-210 fix round 2,
+            // SF-D). Every fixture runs under it.
+            #[cfg(debug_assertions)]
+            assert_eq!(
+                written_scope(w, x),
+                semantic_scope(w, x),
+                "walk/fast-path: decl_scope::lexical of {x:?}: the fast path skips a written scope"
+            );
             continue;
         }
         let written = written_scope(w, x);

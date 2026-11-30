@@ -476,6 +476,8 @@ fn write_node(
     let cold_empty = (ef & crate::walk::EXPR_COLD) == 0 && tail != Tail::Member;
     let templ_empty = (ef & crate::walk::EXPR_TEMPL) == 0
         && (ast.templates.oper_lookups.is_empty() || ast.templates.oper_lookups.of(e).is_none());
+    #[cfg(debug_assertions)]
+    check_fast_rows(w, e, &n, tail, cold_empty, templ_empty);
     if cold_empty && templ_empty {
         out.push(Item::ZeroBytes(23));
     } else {
@@ -496,6 +498,74 @@ fn write_node(
     }
     if dependent {
         out.push(Item::LeaveDependent);
+    }
+}
+
+/// Debug builds: the empty rows [`write_node`]'s fast path writes for
+/// `e`'s cold rows and template maps (`Item::ZeroBytes`) are what their
+/// slow paths write (WP-210 fix round 2, SF-D), so a map missing from the
+/// presence lists (`walk::build_expr_presence`) fails every fixture that
+/// has a row of it. Every fixture runs under it.
+#[cfg(debug_assertions)]
+fn check_fast_rows(
+    w: &mut Walk<'_>,
+    e: ExprId,
+    n: &Node,
+    tail: Tail,
+    cold_empty: bool,
+    templ_empty: bool,
+) {
+    if cold_empty {
+        let mut items = Vec::new();
+        cold(w, e, n, tail, &mut items);
+        let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+        quick.raw(&[0u8; 15]);
+        plain_items(w, &mut slow, e, &items);
+        crate::walk::same_as_slow("expr::cold", &quick, &slow);
+    }
+    if templ_empty {
+        let (mut quick, mut slow) = (Stream::scratch(), Stream::scratch());
+        quick.raw(&[0u8; 8]);
+        crate::templ::expr_map_rows(w, &mut slow, e);
+        crate::walk::same_as_slow("templ::expr_maps", &quick, &slow);
+    }
+}
+
+/// Debug builds: the bytes of `items` into `s`, which [`cold`] gives for
+/// an expression with no cold row: primitives that read nothing of the
+/// walk. Any other item is a row the fast path would have lost.
+#[cfg(debug_assertions)]
+fn plain_items(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, items: &[Item]) {
+    for &item in items {
+        match item {
+            Item::Uv(v) => {
+                s.uv(v);
+            }
+            Item::Bool(v) => {
+                s.bool(v);
+            }
+            Item::Tag(r) => {
+                s.tag(r);
+            }
+            Item::Flags(f) => {
+                s.flags(f);
+            }
+            Item::Count(c) => {
+                s.count(c);
+            }
+            Item::Opt(p) => {
+                s.opt(p);
+            }
+            Item::ZeroBytes(z) => {
+                s.raw(&[0u8; 32][..usize::from(z)]);
+            }
+            Item::RefOpt(None) => w.write_ref_opt(s, None),
+            Item::TypeOpt(None) => w.write_type_opt(s, None),
+            other => panic!(
+                "walk/fast-path: expr::cold of {e:?}: its presence mask shows no cold row, \
+                 yet the slow path gives {other:?}"
+            ),
+        }
     }
 }
 

@@ -190,13 +190,18 @@ pub(crate) fn at_rest() -> bool {
         && LIVE.with(std::cell::Cell::get) == 0
 }
 
+/// A new stream identity ([`NEXT_ID`]).
+fn next_id() -> u64 {
+    NEXT_ID.with(|n| {
+        let id = n.get();
+        n.set(id + 1);
+        id
+    })
+}
+
 impl Default for Stream {
     fn default() -> Stream {
-        let id = NEXT_ID.with(|n| {
-            let id = n.get();
-            n.set(id + 1);
-            id
-        });
+        let id = next_id();
         let rec = if ARMING.with(std::cell::Cell::get) == ARMED {
             Some(Box::new(armed_recorder()))
         } else {
@@ -268,6 +273,15 @@ pub(crate) struct Hashed {
 impl Stream {
     pub(crate) fn new() -> Stream {
         Stream::default()
+    }
+
+    /// Debug builds: a stream that never records, whatever the module's
+    /// arming ([`Armed`]): what a check of a fast path writes its slow
+    /// path into (`walk::same_as_slow`), so the check cannot take the
+    /// recorder a unit's stream would.
+    #[cfg(debug_assertions)]
+    pub(crate) fn scratch() -> Stream {
+        Stream { enc: take_stream_enc(), cause: None, id: next_id(), nodes: 0, rec: None }
     }
 
     /// A stream that records (WP-054, "The recorder" above): for the
@@ -472,12 +486,19 @@ impl Stream {
     }
 
     /// Resets encoded bytes, cause and node count so a scratch `Stream` can
-    /// be reused across entries without returning to `STREAM_POOL` (WP-210).
+    /// be reused across entries without returning to `STREAM_POOL` (WP-210),
+    /// and takes a new identity: the walk's memo of back-references is per
+    /// stream (`Walk::back_ref`), so a node an earlier entry wrote is not a
+    /// back-reference in the next, as with a fresh stream (WP-210 fix round
+    /// 2, SF-C). A recorder is kept: the one scratch reused
+    /// (`operands::finish`) is made after its unit's stream, which takes an
+    /// armed recorder first ([`Armed`]), so it has none.
     #[inline]
     pub(crate) fn clear_reuse(&mut self) {
         self.enc.clear();
         self.cause = None;
         self.nodes = 0;
+        self.id = next_id();
     }
 
     /// `H(tag, bytes)`. A traced stream an armed module made is kept

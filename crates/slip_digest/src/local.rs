@@ -1975,6 +1975,30 @@ mod tests {
         out
     }
 
+    /// WP-210 fix round 2 (SF-D, mutant M8): the one input that fills
+    /// `ColdDeclData.alignment` (`define_aggregate` with `.alignment`) is in
+    /// the digest: alignment 8 and 16 give two translation-unit digests.
+    /// The `differ` fixture `ColdDeclData/alignment` is pending (its
+    /// `meta.h` units are indeterminate), so this test is what pins it.
+    #[test]
+    fn a_member_alignment_is_in_the_digest() {
+        let meta = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/meta.h"),
+        )
+        .expect("tests/support/meta.h");
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/differ/ColdDeclData/alignment/t.cpp"),
+        )
+        .expect("the fixture");
+        let tu = |side: &str| {
+            let files = [("main.cpp", src.as_str()), ("side.h", side), ("meta.h", meta.as_str())];
+            run_files(&files, "c++26", |_, _, o| o.digests.tu).expect("the fixture parses")
+        };
+        let (a, b) = (tu(""), tu("#define B 1\n"));
+        assert_ne!(a, b, "alignment 8 and 16 digest alike");
+    }
+
     // digest §4.3 "One order": over every pair-test source, both sides, the
     // local types the walk declares in place, per owner, are its owner's
     // numbering (once per stream that writes the owner's stream), and a

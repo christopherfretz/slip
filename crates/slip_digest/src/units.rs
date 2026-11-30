@@ -374,10 +374,19 @@ pub(crate) fn collect(w: &mut Walk<'_>) {
                 w.taints.push((scope, Cause::Unsupported(what)));
                 continue;
             }
-            Role::Nothing | Role::Transparent | Role::Root | Role::Local | Role::InParent => {
-                continue;
-            }
-            Role::Entity(_) | Role::Content(_) => {}
+            // Every other declaration names its entity here, in arena
+            // order, as before WP-210: one that is not a unit's own
+            // (`InParent`: a template's pattern) may come before its
+            // entity's first, and the queue's order is what the walk's
+            // first-wins steps read (WP-210 fix round 2: FR1 skipped them,
+            // which could move an entity later in the queue).
+            Role::Nothing
+            | Role::Transparent
+            | Role::Root
+            | Role::Local
+            | Role::InParent
+            | Role::Entity(_)
+            | Role::Content(_) => {}
         }
         let e = w.entity(d);
         let idx = (e.raw() as usize).saturating_sub(1);
