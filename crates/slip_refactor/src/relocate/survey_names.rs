@@ -595,7 +595,7 @@ pub(super) fn collect(
     }
 }
 
-fn immediate_namespace(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
+pub(super) fn immediate_namespace(ast: &Ast, start: Option<DeclId>) -> Option<DeclId> {
     let mut cur = start;
     for _ in 0..32 {
         let c = cur?;

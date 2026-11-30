@@ -81,7 +81,7 @@ pub(super) fn specialisation_ties(
 }
 
 /// Where a written reference's text is (its holder, `spec/ast.md` §18.3), as a unit.
-enum Holder {
+pub(super) enum Holder {
     /// The namespace-scope unit whose text holds the reference.
     Unit(DeclId),
     /// Text no declaration holds (a namespace's or linkage block's own, an explicit
@@ -122,7 +122,7 @@ fn holder_of(
 /// closure owned by a namespace or linkage block (a `static_assert`'s, an expression
 /// at namespace scope) or by a parameter of no function; [`Holder::Outside`] for one
 /// owned by the translation unit.
-fn unit_holding(
+pub(super) fn unit_holding(
     ast: &Ast,
     keys: &Keys<'_>,
     params: &mut Option<HashMap<DeclId, DeclId>>,
@@ -469,24 +469,38 @@ fn alias_ties(
         let c = refs.get(id);
         link = c.qualifier.link();
         let Some(ent) = c.entity else { continue };
-        if ast.decls.get(ent).kind() != DeclKind::NamespaceAlias || !ns_cache.under_from(ast, ent) {
+        if ast.decls.get(ent).kind() != DeclKind::NamespaceAlias {
             continue;
         }
-        match unit_holding(ast, keys, params, ent) {
-            Holder::Unit(h) => {
-                if h != r && ns_cache.under_from(ast, h) {
-                    tie_unit(ast, sm, keys, file_cache, out, r, h);
+        // WP-192 WA4: walk the transitive alias-of-alias chain (`namespace L2 = L;`),
+        // tying every alias under `--from` on the chain to keyless unit `r`.
+        let mut cur_alias = ent;
+        for _ in 0..256 {
+            if ast.decls.get(cur_alias).kind() != DeclKind::NamespaceAlias {
+                break;
+            }
+            if ns_cache.under_from(ast, cur_alias) {
+                match unit_holding(ast, keys, params, cur_alias) {
+                    Holder::Unit(h) => {
+                        if h != r && ns_cache.under_from(ast, h) {
+                            tie_unit(ast, sm, keys, file_cache, out, r, h);
+                        }
+                    }
+                    Holder::Outside => {}
+                    Holder::Text => {
+                        return Err(format!(
+                            "unit_unknown: a use of {} (under --from, no unit key) is qualified by \
+                             namespace alias {} under --from, which no unit holds, so the alias \
+                             cannot be kept with it (`spec/migrate.md` §4.4)",
+                            slip_digest::display_name(ast, r),
+                            slip_digest::display_name(ast, cur_alias)
+                        ));
+                    }
                 }
             }
-            Holder::Outside => {}
-            Holder::Text => {
-                return Err(format!(
-                    "unit_unknown: a use of {} (under --from, no unit key) is qualified by \
-                     namespace alias {} under --from, which no unit holds, so the alias \
-                     cannot be kept with it (`spec/migrate.md` §4.4)",
-                    slip_digest::display_name(ast, r),
-                    slip_digest::display_name(ast, ent)
-                ));
+            match ast.using_target(cur_alias) {
+                Some(next) if next != cur_alias => cur_alias = next,
+                _ => break,
             }
         }
     }

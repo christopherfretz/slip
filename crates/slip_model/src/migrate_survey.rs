@@ -993,6 +993,12 @@ pub struct DirectiveEntry {
     pub before_sample: Vec<Digest>,
     /// `true` iff more than 8 members of `nominated` were declared before this directive.
     pub has_more_before: bool,
+    /// `true` iff any unit reached through this directive has no unit key (WP-192 WA3,
+    /// `spec/migrate.md` §4.4; counts as a reached stayer in U1).
+    pub reached_unkeyed: bool,
+    /// `true` iff any member of `nominated` declared before this directive has no unit key
+    /// (WP-192 WA3, `spec/migrate.md` §4.4; rules out U1 retargeting).
+    pub before_unkeyed: bool,
 }
 
 /// Fact kind 21 (`FACT_KIND_DIRECTIVES`).
@@ -1066,6 +1072,8 @@ impl DirectivesFact {
             encode_digests(&mut enc, &e.reached);
             encode_digests(&mut enc, &e.before_sample);
             encode_bool(&mut enc, e.has_more_before);
+            encode_bool(&mut enc, e.reached_unkeyed);
+            encode_bool(&mut enc, e.before_unkeyed);
         }
         enc.into_bytes()
     }
@@ -1119,6 +1127,8 @@ impl DirectivesFact {
                     "DirectiveEntry has_more_before set with fewer than 8 sample keys",
                 ));
             }
+            let reached_unkeyed = decode_bool(&mut d)?;
+            let before_unkeyed = decode_bool(&mut d)?;
             if i > 0
                 && (entries[i - 1].file_offset, entries[i - 1].unit_pos) >= (file_offset, unit_pos)
             {
@@ -1135,6 +1145,8 @@ impl DirectivesFact {
                 reached,
                 before_sample,
                 has_more_before,
+                reached_unkeyed,
+                before_unkeyed,
             });
         }
         d.finish()?;
@@ -1607,6 +1619,10 @@ pub struct AliasEntry {
     pub target: Vec<Vec<u8>>,
     /// Pre-image keys of entities reached through this alias in this TU (strictly ascending).
     pub reached: Vec<Digest>,
+    /// `true` iff any unit reached through this alias (directly, via an alias of it, or via
+    /// a using-directive written through it) has no unit key (WP-192 WA3/WA4, WP-175 WL1,
+    /// `spec/migrate.md` §4.4; counts as a reached stayer in U3).
+    pub reached_unkeyed: bool,
 }
 
 /// Fact kind 24 (`FACT_KIND_ALIASES`).
@@ -1652,6 +1668,7 @@ impl AliasesFact {
             enc.bytes(&a.name).uv(a.lo).uv(a.hi);
             encode_ns_path(&mut enc, &a.target);
             encode_digests(&mut enc, &a.reached);
+            encode_bool(&mut enc, a.reached_unkeyed);
         }
         enc.into_bytes()
     }
@@ -1681,6 +1698,7 @@ impl AliasesFact {
                 &mut d,
                 "AliasEntry reached keys are not strictly ascending",
             )?;
+            let reached_unkeyed = decode_bool(&mut d)?;
             if i > 0
                 && (aliases[i - 1].lo, aliases[i - 1].hi, &aliases[i - 1].name) >= (lo, hi, &name)
             {
@@ -1689,7 +1707,7 @@ impl AliasesFact {
                     "AliasesFact aliases are not strictly ascending by (lo, hi, name)",
                 ));
             }
-            aliases.push(AliasEntry { name, lo, hi, target, reached });
+            aliases.push(AliasEntry { name, lo, hi, target, reached, reached_unkeyed });
         }
         d.finish()?;
         Ok(AliasesFact { aliases })

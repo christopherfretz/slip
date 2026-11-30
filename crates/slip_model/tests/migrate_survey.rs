@@ -173,6 +173,8 @@ fn sample_directives() -> DirectivesFact {
                 reached: vec![d(1), d(2)],
                 before_sample: vec![d(3)],
                 has_more_before: false,
+                reached_unkeyed: true,
+                before_unkeyed: false,
             },
             DirectiveEntry {
                 file_offset: 40,
@@ -182,6 +184,8 @@ fn sample_directives() -> DirectivesFact {
                 reached: vec![],
                 before_sample: (1..=8u8).map(d).collect(),
                 has_more_before: true,
+                reached_unkeyed: false,
+                before_unkeyed: true,
             },
         ],
     }
@@ -250,6 +254,7 @@ fn sample_aliases() -> AliasesFact {
             hi: 35,
             target: ns(&[b"legacy", b"sub"]),
             reached: vec![d(1), d(4)],
+            reached_unkeyed: true,
         }],
     }
 }
@@ -824,10 +829,58 @@ fn reader_guards_kind_21_directives() {
         .count(0)
         .count(1)
         .digest(&d(1))
-        .u8(1);
+        .u8(1)
+        .u8(0)
+        .u8(0);
     assert_eq!(
         DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
         ErrorKind::Malformed
+    );
+
+    // Invalid boolean byte on reached_unkeyed (WA3 reader guard).
+    let mut enc = Encoder::new();
+    enc.count(1)
+        .uv(10)
+        .uv(1)
+        .uv(1)
+        .count(0)
+        .count(1)
+        .bytes(b"legacy")
+        .count(0)
+        .count(0)
+        .u8(0)
+        .u8(2)
+        .u8(0);
+    assert_eq!(
+        DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+
+    // Invalid boolean byte on before_unkeyed (WA3 reader guard).
+    let mut enc = Encoder::new();
+    enc.count(1)
+        .uv(10)
+        .uv(1)
+        .uv(1)
+        .count(0)
+        .count(1)
+        .bytes(b"legacy")
+        .count(0)
+        .count(0)
+        .u8(0)
+        .u8(0)
+        .u8(2);
+    assert_eq!(
+        DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+        ErrorKind::Malformed
+    );
+
+    // Truncated pre-WA3 encoding (missing reached_unkeyed/before_unkeyed).
+    let mut enc = Encoder::new();
+    enc.count(1).uv(10).uv(1).uv(1).count(0).count(1).bytes(b"legacy").count(0).count(0).u8(0);
+    assert_eq!(
+        DirectivesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind,
+        ErrorKind::Truncated
     );
 
     let mut trailing = sample_directives().to_bytes();
@@ -1055,8 +1108,19 @@ fn reader_guards_kind_24_aliases() {
         .bytes(b"legacy")
         .count(2)
         .digest(&d(2))
-        .digest(&d(1));
+        .digest(&d(1))
+        .u8(0);
     assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Invalid boolean byte on reached_unkeyed (WA3 reader guard).
+    let mut enc = Encoder::new();
+    enc.count(1).bytes(b"leg").uv(1).uv(5).count(1).bytes(b"legacy").count(0).u8(2);
+    assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Malformed);
+
+    // Truncated pre-WA3 encoding (missing reached_unkeyed).
+    let mut enc = Encoder::new();
+    enc.count(1).bytes(b"leg").uv(1).uv(5).count(1).bytes(b"legacy").count(0);
+    assert_eq!(AliasesFact::from_bytes(&enc.into_bytes()).unwrap_err().kind, ErrorKind::Truncated);
 
     let mut trailing = sample_aliases().to_bytes();
     trailing.push(0);
