@@ -2802,7 +2802,14 @@ that would pass a bound is indeterminate with the cause
   entry_depth)` — plus `(entity, view)` for namespaces that hit `walk/depth`
   at `depth == 0` (`depth_aborted_ns`, swapped with `ProbeMemos`) — bounding
   shared-DAG work past `DEPTH_LIMIT` with memory bounded by
-  `entries × (DEPTH_LIMIT + 1) = entries × 201`. Under `NODE_LIMIT`,
+  `entries × (DEPTH_LIMIT + 1) = entries × 201`. That bound is also the
+  practical figure, not a worst case: a node of a DAG that passes the
+  limit is reached at nearly every entry depth on the way down, so it
+  holds about 200 abort entries, one per depth. Measured in the test
+  profile (WP-208 fix round 2: `tests/depth_dag.rs`'s cases (a)–(d) and
+  the re-walk, between n = 600 and n = 2000 nodes past the limit), each
+  such node costs 1.5–4.9 ms and 30–39 KB of peak resident memory, about
+  8–24 µs and 150–195 bytes per entry depth. Under `NODE_LIMIT`,
   memo-warmth dependence is the same defect class and remains open as a
   documented limit (`docs/wp/WP-208.md`).
 - **What a memo hit leaves out (WP-208 fix round 2).** A hit, clean or
@@ -2813,7 +2820,7 @@ that would pass a bound is indeterminate with the cause
     (`left_out`, `op_refs` and the unit's local uses on a type hit, the
     names digest of a constant), stored with the entry.
   - *A join over the walk:* what the walk keeps across units (rule use;
-    the lists of ownership' parents and keys, `record_parents`; the
+    the lists' parents and keys, `record_parents`; the
     reached expressions; the matches of the table). Each is a set, or a
     map whose value per entity does not depend on the computation, or
     (rule use's traces) a map keyed by entity that keeps the value of the
