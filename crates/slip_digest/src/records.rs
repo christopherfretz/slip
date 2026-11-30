@@ -1826,6 +1826,7 @@ mod tests {
     /// in every order, and every namespace's dependency-view key must be the
     /// same asked warm (outside-in, one walk) and cold (a fresh walk each).
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn counterfactual_verdict_does_not_depend_on_view_order() {
         use std::fmt::Write as _;
 
