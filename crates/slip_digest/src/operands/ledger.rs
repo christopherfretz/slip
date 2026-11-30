@@ -436,6 +436,15 @@ fn ctad_set(ast: &Ast) -> CtadSet {
 /// The names in a friend class template's own template-head are the
 /// friend's unit's ([`FriendHeads`], WP-126 fix round 3), whichever
 /// declaration Kiln makes hold them.
+/// One row per `(unit, entry, spec)`, in that order: the first pushed of
+/// each group (`Row::holder`'s rule). The sort is stable, so equal keys
+/// keep their push order and the dedup keeps the first (WP-210 fix round
+/// 2, MF-A: FR1's `sort_unstable_by_key` kept an arbitrary one).
+fn first_of_each(rows: &mut Vec<Row>) {
+    rows.sort_by_key(|r| (r.unit, r.entry, r.spec));
+    rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
+}
+
 pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
     let ast = w.ast;
     let refs = &ast.written_refs;
@@ -509,8 +518,7 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
         }
     }
     drop(ctad);
-    rows.sort_unstable_by_key(|r| (r.unit.map_or(0, RawId::raw), r.entry, r.spec));
-    rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
+    first_of_each(&mut rows);
     rows.shrink_to_fit();
     let (order_end, by_unit) = index_units(&rows);
     let (ranges, gap, head_gap) = holder_ranges(ast, &with_rows);
@@ -1048,6 +1056,84 @@ mod tests {
     #[test]
     fn row_is_compact() {
         assert_eq!(size_of::<Row>(), 24);
+    }
+
+    /// MF-A (WP-210 fix round 2): of the rows of one `(unit, entry, spec)`,
+    /// the ledger keeps the first pushed, as `Row::holder` says. Groups of
+    /// two rows whose holders are of different kinds (a class and a
+    /// function), pushed in an order the sort must undo, among enough rows
+    /// that an unstable sort moves equal keys.
+    #[test]
+    fn mf_a_the_first_holder_of_a_group_is_kept() {
+        use slip_kiln::kiln::ast::decl::DeclKind;
+
+        use super::{RowState, first_of_each};
+
+        const N: usize = 400;
+        let mut src = String::from("struct A {}; void f();\n");
+        for i in 0..N {
+            src.push_str(&format!("A v{i};\n"));
+        }
+        let files = [("main.cpp", src.as_str())];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let ast = p.ast;
+                let kind_of = |k: DeclKind| {
+                    ast.decls
+                        .ids()
+                        .find(|&d| ast.decls.get(d).kind() == k)
+                        .expect("a declaration of the kind")
+                };
+                let (class, function) = (kind_of(DeclKind::CXXRecord), kind_of(DeclKind::Function));
+                assert_ne!(ast.decls.get(class).kind(), ast.decls.get(function).kind());
+                let vars: Vec<_> =
+                    ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Var).collect();
+                let entries: Vec<_> = ast.written_refs.iter().map(|(id, _)| id).collect();
+                assert!(vars.len() >= N && entries.len() >= N, "{} {}", vars.len(), entries.len());
+                let state = RowState::new(true, Claim::Open);
+                let row = |i: usize, holder| Row {
+                    unit: Some(vars[i]),
+                    entry: entries[i],
+                    spec: None,
+                    holder: Some(holder),
+                    entity: Some(class),
+                    state,
+                };
+                // Each group's first holder alternates; the groups are
+                // pushed in a scattered order, and a group's second row
+                // comes after every first one.
+                let first = |i: usize| if i % 2 == 0 { class } else { function };
+                let other = |i: usize| if i % 2 == 0 { function } else { class };
+                let order: Vec<usize> = (0..N).map(|k| (k * 7919) % N).collect();
+                let mut rows: Vec<Row> = Vec::new();
+                for &i in &order {
+                    rows.push(row(i, first(i)));
+                }
+                for &i in order.iter().rev() {
+                    rows.push(row(i, other(i)));
+                }
+                first_of_each(&mut rows);
+                assert_eq!(rows.len(), N);
+                for r in &rows {
+                    let i = vars.iter().position(|&v| Some(v) == r.unit).expect("a var");
+                    assert_eq!(
+                        r.holder.map(|h| ast.decls.get(h).kind()),
+                        Some(ast.decls.get(first(i)).kind()),
+                        "group {i}: the first holder pushed is kept"
+                    );
+                }
+            },
+        )
+        .expect("parses");
     }
 
     /// L6 (WP-156 fix round 3): the sweep counts an entry no unit decided
