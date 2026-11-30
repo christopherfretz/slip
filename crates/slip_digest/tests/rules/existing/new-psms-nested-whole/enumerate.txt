@@ -1,0 +1,5 @@
+differs: produced-space-member-stays acme::sub (and acme::sub::deep) is moved and in acme's produced scope, so enumerate lists none of its spaces or members; hand-written existing.txt lists acme::sub whole and all of its candidates stay
+-local acme::sub::s()
+-whole acme::sub
+-wide acme::sub::deep::d()
+-wide acme::sub::y()

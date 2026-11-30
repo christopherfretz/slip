@@ -1,0 +1,3 @@
+relocate legacy => :: acme
+relocate acme => :: modern
+relocate legacy::a::b => acme::mid :: flat
