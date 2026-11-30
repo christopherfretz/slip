@@ -132,9 +132,30 @@ stay legacy::KeepMe
     assert_eq!(e.line, 2);
     assert!(e.message.contains("duplicate"), "{e}");
     // Unsupported wildcards give a precise error; pointers inside signatures stay allowed.
-    let e = Policy::parse("stay legacy::Foo*\n").unwrap_err();
+    // A `*` is a wildcard only as a trailing `::*` (WP-193 fix round 5, SF-K1): any
+    // other `*` is part of a name Slip displays, written back as a `stay`.
+    for target in [
+        "legacy::Foo*",
+        "legacy::operator*",
+        "legacy::operator*=",
+        "legacy::operator->*",
+        "legacy::P<type-parameter-0-0 *>",
+        "legacy::P<int legacy::Q::*>",
+        "legacy::V<const char *>",
+    ] {
+        let p = Policy::parse(&format!("stay {target}\nmoves ::{target}\n")).unwrap();
+        assert_eq!(
+            p.entries,
+            vec![
+                PolicyEntry { kind: PolicyKind::Stay, target: target.to_owned() },
+                PolicyEntry { kind: PolicyKind::Moves, target: target.to_owned() },
+            ],
+            "{target}"
+        );
+        assert!(p.validate().is_ok(), "{target}");
+    }
+    let e = Policy::parse("stay legacy::Foo<int>::*\n").unwrap_err();
     assert_eq!(e.line, 1);
-    assert!(e.message.contains("wildcard"), "{e}");
     let e = Policy::parse("moves legacy::compat::*\n").unwrap_err();
     assert_eq!(e.line, 1);
     assert!(e.message.contains("wildcard"), "{e}");

@@ -303,6 +303,14 @@ impl fmt::Display for PolicyParseError {
 
 impl std::error::Error for PolicyParseError {}
 
+/// Whether a policy target is a wildcard: a trailing `::*` outside a parameter
+/// list (`spec/migrate.md` §7; WP-193 fix round 5, SF-K1). Any other `*` is
+/// part of a name (`legacy::operator*`, `legacy::P<type-parameter-0-0 *>`,
+/// `legacy::f(int *)`).
+pub fn is_wildcard_target(target: &str) -> bool {
+    !target.contains('(') && target.ends_with("::*")
+}
+
 impl Policy {
     /// An empty policy.
     pub fn empty() -> Policy {
@@ -368,22 +376,25 @@ impl Policy {
                     message: "policy target contains a control character".to_owned(),
                 });
             }
-            let canonical_target = if kind == PolicyKind::Stay
-                && !target.contains('(')
-                && let Some(ns_part) = target.strip_suffix("::*")
-            {
+            // A `*` is a wildcard only as a trailing `::*` outside a parameter list
+            // (WP-193 fix round 5, SF-K1): displays such as `legacy::operator*` and
+            // `legacy::P<type-parameter-0-0 *>` are names a `stay` can name.
+            let canonical_target = if is_wildcard_target(target) {
+                if kind != PolicyKind::Stay {
+                    return Err(PolicyParseError {
+                        line: line_no,
+                        text: None,
+                        message: "wildcard `*` is only supported as `stay <namespace>::*`"
+                            .to_owned(),
+                    });
+                }
+                let ns_part = &target[..target.len() - 3];
                 let path = parse_namespace_path(ns_part).map_err(|e| PolicyParseError {
                     line: line_no,
                     text: None,
                     message: e,
                 })?;
                 format!("{}::*", MigrateRule::format_path(&path))
-            } else if !target.contains('(') && target.contains('*') {
-                return Err(PolicyParseError {
-                    line: line_no,
-                    text: None,
-                    message: "wildcard `*` is only supported as `stay <namespace>::*`".to_owned(),
-                });
             } else {
                 target.to_owned()
             };
@@ -416,14 +427,11 @@ impl Policy {
             {
                 return Err((i, "policy entry target is not canonical"));
             }
-            if !e.target.contains('(') && e.target.contains('*') {
+            if is_wildcard_target(&e.target) {
                 if e.kind != PolicyKind::Stay {
                     return Err((i, "wildcard `*` is only supported on `stay`"));
                 }
-                let Some(ns_part) = e.target.strip_suffix("::*") else {
-                    return Err((i, "wildcard `*` is only supported as `stay <namespace>::*`"));
-                };
-                if parse_namespace_path(ns_part).is_err() {
+                if parse_namespace_path(&e.target[..e.target.len() - 3]).is_err() {
                     return Err((i, "stay wildcard namespace path is not valid"));
                 }
             }

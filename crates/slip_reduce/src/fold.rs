@@ -1844,9 +1844,10 @@ fn resolve_policy(
         return Ok((stay, moves, notes));
     }
 
-    let need_ns = policy.entries.iter().any(|e| {
-        e.kind == PolicyKind::Stay && !e.target.contains('(') && e.target.ends_with("::*")
-    });
+    let need_ns = policy
+        .entries
+        .iter()
+        .any(|e| e.kind == PolicyKind::Stay && slip_model::migrate::is_wildcard_target(&e.target));
 
     // Index observed entities once by normalised full name and (for functions) base name before `(`.
     let mut by_full: HashMap<String, Vec<Digest>> =
@@ -1920,7 +1921,7 @@ fn resolve_policy(
     for entry in &policy.entries {
         match entry.kind {
             PolicyKind::Stay => {
-                if !entry.target.contains('(')
+                if slip_model::migrate::is_wildcard_target(&entry.target)
                     && let Some(ns_part) = entry.target.strip_suffix("::*")
                 {
                     let prefix =

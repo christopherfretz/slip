@@ -63,6 +63,39 @@ struct Loop {
     last: Option<CaseResult>,
 }
 
+/// `list` split at each `, ` outside parentheses and angle brackets: a pin's
+/// display can hold a parameter list (`legacy::operator*=(OM &, int)`).
+fn split_pins(list: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    let b = list.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        // An operator's name (`operator<`, `operator->*`) is no bracket.
+        if list[i..].starts_with("operator") {
+            i += "operator".len();
+            while i < b.len() && b"<>=!+-*/%^&|~".contains(&b[i]) {
+                i += 1;
+            }
+            continue;
+        }
+        match b[i] {
+            b'(' | b'<' => depth += 1,
+            b')' | b'>' => depth -= 1,
+            b',' if depth == 0 && b.get(i + 1) == Some(&b' ') => {
+                out.push(list[start..i].to_owned());
+                start = i + 2;
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push(list[start..].to_owned());
+    out
+}
+
 /// The names a round's rendered refusals pin, and whether one is `pin none`.
 fn pins_of(lines: &BTreeSet<String>) -> (bool, Vec<String>) {
     let mut none = false;
@@ -74,7 +107,7 @@ fn pins_of(lines: &BTreeSet<String>) -> (bool, Vec<String>) {
             none = true;
             continue;
         }
-        names.extend(tail.split(", ").map(str::to_owned));
+        names.extend(split_pins(tail));
     }
     (none, names)
 }
@@ -139,13 +172,24 @@ fn pin_loop(
 
 /// The cases of this file whose loop renders `pin none`, each with the reason no
 /// stay set cures it (WP-193 FR4, WD4).
-const UNCURABLE_HERE: &[(&str, &str, &str)] = &[(
-    "open1-units-using-enum",
-    "refuse(contested)",
-    "the rejected replace has no subject: the block's one declaration in the renaming \
-     reading, `using enum`, is no unit, so no `stay` names anything that takes the \
-     replace away; the run fails closed and edits nothing (fix round 4, OPEN-3)",
-)];
+const UNCURABLE_HERE: &[(&str, &str, &str)] = &[
+    (
+        "open1-units-using-enum",
+        "refuse(contested)",
+        "a renaming reading with no unit: the rejected replace has no subject (the \
+         block's one declaration in the renaming reading, `using enum`, is no unit), so \
+         no `stay` names anything that takes the replace away; the run fails closed and \
+         edits nothing (fix round 4, OPEN-3)",
+    ),
+    (
+        "sf-e1-unread-sfc1",
+        "refuse(contested)",
+        "a renaming reading with no unit left: once the pinned units stay, a skipped \
+         group no reading read keeps the block `Mixed`, so the renaming reading still \
+         writes the rename half with no subject and the keeping reading still keeps; \
+         no `stay` takes the replace away (fix round 5, SF-E1)",
+    ),
+];
 
 /// WD4's invariant on every round of every case in this file, strict from fix
 /// round 4's OPEN-1: a refusal rendered `pin none` is listed with the reason no
@@ -2192,6 +2236,27 @@ const UNITS: &[(&str, &str, Option<&str>)] = &[
     ("block-extern-only", "inline int bf0() { extern int bx0; return bx0; }\n", None),
     ("static-var", "static int sv0 = 0;\n", Some("legacy::sv0")),
     ("const-var", "const int cv0 = 0;\n", Some("legacy::cv0")),
+    // SF-K1 (fix round 5): displays with a `*` outside a parameter list.
+    (
+        "class-partial-spec",
+        "template <class T> struct PS {};\ntemplate <class T> struct PS<T *> {};\n",
+        Some("legacy::PS, legacy::PS<type-parameter-0-0 *>"),
+    ),
+    (
+        "var-partial-spec",
+        "template <class T> constexpr int VP = 0;\ntemplate <class T> constexpr int VP<T *> = 1;\n",
+        Some("legacy::VP, legacy::VP<type-parameter-0-0 *>"),
+    ),
+    (
+        "operator-star-template",
+        "struct OS {};\ntemplate <class T> int operator*(OS, T) { return 0; }\n",
+        Some("legacy::OS, legacy::operator*"),
+    ),
+    (
+        "operator-arrow-star-template",
+        "struct OA {};\ntemplate <class T> int operator->*(OA, T) { return 0; }\n",
+        Some("legacy::OA, legacy::operator->*"),
+    ),
 ];
 
 /// The dependency [`UNITS`] name.
@@ -2244,6 +2309,20 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
             "namespace { inline int an0() { return 0; } }\n",
             "legacy::(anonymous)::(anonymous namespace)::an0()",
             "legacy::(anonymous namespace)::an0()",
+        ),
+        // SF-K1 (fix round 5): a `*` outside a parameter list, and a pin whose
+        // parameter list holds `, `.
+        (
+            "pointer-member-spec",
+            "struct Q { int m; };\ntemplate <class T> struct PM {};\ntemplate <> struct PM<int Q::*> {};\n",
+            "legacy::Q, legacy::PM, PM<int Q::*>",
+            "legacy::Q, legacy::PM, legacy::PM<int legacy::Q::*>",
+        ),
+        (
+            "operator-star-assign",
+            "struct OM {};\ninline OM &operator*=(OM &m, int) { return m; }\n",
+            "legacy::OM, legacy::operator*=(OM &, int)",
+            "legacy::OM, legacy::operator*=(legacy::OM &, int)",
         ),
     ] {
         for (shape, r, open, close, kind, p) in [
@@ -2493,4 +2572,426 @@ fn open2_a_group_no_reading_read_still_makes_the_block_mixed() {
     let three: [(&str, &[&str]); 3] = [("a.cpp", &["-DX"]), ("a.cpp", &["-DY"]), ("a.cpp", &[])];
     let lp = pin_loop("open2-read", &rule(), "stay legacy::*\n", &files, Some(&three));
     assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.to_owned()));
+}
+
+// ---------------------------------------------------------------------------
+// WP-193 fix round 5: names a using-directive brings to where a new prefix of
+// `--to` is declared (WE1, WE2), the destination declared only after the first
+// renamed opening, the uncurable shape of SF-E1 and SF-K1's displays
+// (`docs/wp/WP-193.md` "Fix round 5").
+
+/// The image of the rename with no refusal: `from` replaced by `to` in every file
+/// not under `dep/`. Test scaffolding for the clang proof only.
+fn naive_rename(files: &[(&str, &str)], from: &str, to: &str) -> BTreeMap<String, Vec<u8>> {
+    files
+        .iter()
+        .map(|(p, t)| {
+            let t = if p.starts_with("dep/") { (*t).to_owned() } else { t.replace(from, to) };
+            ((*p).to_owned(), t.into_bytes())
+        })
+        .collect()
+}
+
+/// The pre-image compiles and the rename with no refusal does not: a
+/// `static_assert` on the value a use reads fails, or the use is ambiguous.
+fn rename_changes_meaning(name: &str, files: &[(&str, &str)], obs: Obs<'_>, to: &str) {
+    let pre: BTreeMap<String, Vec<u8>> =
+        files.iter().map(|(p, t)| ((*p).to_owned(), t.as_bytes().to_vec())).collect();
+    compile_with(&format!("{name}-pre"), &pre, obs, &[]).unwrap();
+    let naive = naive_rename(files, "namespace legacy {", to);
+    let err = compile_with(&format!("{name}-naive"), &naive, obs, &[]).unwrap_err();
+    assert!(
+        err.contains("static assertion failed") || err.contains("is ambiguous"),
+        "{name}: {err}"
+    );
+}
+
+/// `legacy` holding one `constexpr` function, as the reviewer's WE probes have it.
+const LG: &str = "namespace legacy {\nconstexpr int g() { return 2; }\n}\n";
+/// A class named like the destination in an unrelated namespace.
+const OTHER_ACME: &str =
+    "namespace other { struct acme { static constexpr int g() { return 1; } }; }\n";
+
+/// Round 1 refuses `to_ambiguous` at `site` pinning `pin`, round 2 keeps the
+/// pre-image, and the rename with no refusal would have changed meaning.
+fn assert_we(
+    name: &str,
+    r: &MigrateRule,
+    files: &[(&str, &str)],
+    obs: Obs<'_>,
+    site: &str,
+    pin: &str,
+) {
+    let to = if r.to.len() > r.from.len() { "namespace acme::v2 {" } else { "namespace acme {" };
+    rename_changes_meaning(name, files, obs, to);
+    let lp = pin_loop(name, r, "", files, obs);
+    let refused = format!("refuse(to_ambiguous) {site} pin {pin}");
+    assert_refused_then_kept(name, &lp, &[refused.as_str()], files, obs);
+}
+
+#[test]
+fn we1_a_using_directive_that_brings_a_name_like_the_root_s_destination_refuses() {
+    let g = "legacy::g()";
+    // `we1-root-dep-before-owned-use`: a dependency's directive at file scope, before
+    // the block; the owned use after it reads `::acme::g()` (qualified lookup follows
+    // the global namespace's directives while it declares no `acme`).
+    let dep = format!("#pragma once\n{OTHER_ACME}using namespace other;\n");
+    let a = format!(
+        "#include \"dep/o.h\"\n{LG}constexpr int v() {{ return ::acme::g(); }}\nstatic_assert(v() == 1);\n"
+    );
+    assert_we(
+        "we1-root-dep-before-owned-use",
+        &rule(),
+        &[("dep/o.h", &dep), ("a.cpp", &a)],
+        None,
+        "a.cpp:2:1",
+        g,
+    );
+    // `we1-root-qualified-silent`: the directive and the use after the block.
+    let dep = format!(
+        "#pragma once\n{OTHER_ACME}using namespace other;\nconstexpr int u() {{ return ::acme::g(); }}\nstatic_assert(u() == 1);\n"
+    );
+    let a = format!("{LG}#include \"dep/o.h\"\n");
+    assert_we(
+        "we1-root-qualified-silent",
+        &rule(),
+        &[("dep/o.h", &dep), ("a.cpp", &a)],
+        None,
+        "a.cpp:1:1",
+        g,
+    );
+    // `we1-root-unqualified`: `acme::g()` unqualified, ambiguous after the rename.
+    let dep = format!(
+        "#pragma once\n{OTHER_ACME}using namespace other;\nconstexpr int u() {{ return acme::g(); }}\nstatic_assert(u() == 1);\n"
+    );
+    assert_we(
+        "we1-root-unqualified",
+        &rule(),
+        &[("dep/o.h", &dep), ("a.cpp", &a)],
+        None,
+        "a.cpp:1:1",
+        g,
+    );
+    // `we1-root-ns-in-user-ns`: a namespace `other::acme`, the directive in a user
+    // namespace (the exact rule would depend on every use from inside one).
+    let dep = "#pragma once\nnamespace other { namespace acme { constexpr int g() { return 1; } } }\nnamespace user { using namespace other; constexpr int u() { return acme::g(); } static_assert(u() == 1); }\n";
+    assert_we(
+        "we1-root-ns-in-user-ns",
+        &rule(),
+        &[("dep/o.h", dep), ("a.cpp", &a)],
+        None,
+        "a.cpp:1:1",
+        g,
+    );
+    // `e3-root-owned-using-dir-after`: the directive in owned code after the block.
+    let dep = format!("#pragma once\n{OTHER_ACME}");
+    let a2 = format!(
+        "#include \"dep/o.h\"\n{LG}using namespace other;\nconstexpr int v() {{ return acme::g(); }}\nstatic_assert(v() == 1);\n"
+    );
+    assert_we(
+        "e3-root-owned-using-dir-after",
+        &rule(),
+        &[("dep/o.h", &dep), ("a.cpp", &a2)],
+        None,
+        "a.cpp:2:1",
+        g,
+    );
+    // `e3-root-using-dir-*`: the dependency's uses come before the block, so the
+    // rename would compile; the conservative rule refuses them all the same.
+    let a3 = format!("#include \"dep/o.h\"\n{LG}");
+    for (t, dep) in [
+        ("struct", format!("#pragma once\n{OTHER_ACME}using namespace other;\nconstexpr int u() {{ return acme::g(); }}\n")),
+        ("ns", "#pragma once\nnamespace other { namespace acme { constexpr int g() { return 1; } } }\nusing namespace other;\nconstexpr int u() { return acme::g(); }\n".to_owned()),
+        ("ns-transitive", "#pragma once\nnamespace o2 { namespace acme { constexpr int g() { return 1; } } }\nnamespace other { using namespace o2; }\nusing namespace other;\nconstexpr int u() { return acme::g(); }\n".to_owned()),
+    ] {
+        let name = format!("e3-root-using-dir-{t}");
+        let files = [("dep/o.h", dep.as_str()), ("a.cpp", a3.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, None);
+        let refused = format!("refuse(to_ambiguous) a.cpp:2:1 pin {g}");
+        assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, None);
+    }
+}
+
+#[test]
+fn we2_a_using_directive_in_a_prefix_scope_of_to_refuses() {
+    // `we2-multi-parent-directive-silent`: `--to acme::v2`, `acme` existing with a
+    // directive that brings `detail::v2`; `acme::v2::g()` after the block.
+    let dep = "#pragma once\nnamespace acme { namespace detail { struct v2 { static constexpr int g() { return 1; } }; } using namespace detail; }\n";
+    let use_ =
+        "#pragma once\nconstexpr int u() { return acme::v2::g(); }\nstatic_assert(u() == 1);\n";
+    let a = format!("#include \"dep/o.h\"\n{LG}#include \"dep/use.h\"\n");
+    let files = [("dep/o.h", dep), ("dep/use.h", use_), ("a.cpp", a.as_str())];
+    assert_we(
+        "we2-multi-parent-directive-silent",
+        &multi(),
+        &files,
+        None,
+        "a.cpp:2:1",
+        "legacy::g()",
+    );
+    // `we2-inline-parent-directive-silent` and `we2-plain-parent-directive-silent`:
+    // `outer::legacy` to `outer::acme`, `outer` holding `using namespace z;`.
+    let r = rr("outer::legacy", "outer::acme");
+    let a = "#include \"h.h\"\n#include \"dep/o.h\"\n";
+    for (t, inl, pin) in [("inline", "inline ", "legacy::g()"), ("plain", "", "outer::legacy::g()")]
+    {
+        let h = format!(
+            "#pragma once\n{inl}namespace outer {{\nnamespace legacy {{\nconstexpr int g() {{ return 2; }}\n}}\n}}\n"
+        );
+        let dep = format!(
+            "#pragma once\nnamespace z {{ namespace acme {{ constexpr int g() {{ return 1; }} }} }}\n{inl}namespace outer {{ using namespace z; }}\nconstexpr int u() {{ return outer::acme::g(); }}\nstatic_assert(u() == 1);\n"
+        );
+        let files = [("h.h", h.as_str()), ("dep/o.h", dep.as_str()), ("a.cpp", a)];
+        assert_we(&format!("we2-{t}-parent-directive-silent"), &r, &files, None, "h.h:3:1", pin);
+    }
+    // `e3-inline-parent-using-dir`: the same, the use unqualified through the inline parent.
+    let h = "#pragma once\ninline namespace outer {\nnamespace legacy {\nconstexpr int g() { return 2; }\n}\n}\n";
+    let dep = "#pragma once\nnamespace z { namespace acme { constexpr int g() { return 1; } } }\nnamespace outer { using namespace z; }\nconstexpr int u() { return outer::acme::g(); }\nstatic_assert(u() == 1);\n";
+    let files = [("h.h", h), ("dep/o.h", dep), ("a.cpp", a)];
+    assert_we("e3-inline-parent-using-dir", &r, &files, None, "h.h:3:1", "legacy::g()");
+    // Control: FR4's direction (a directive nominating the parent) still refuses.
+    let hp = "#pragma once\nnamespace outer {\nnamespace legacy {\nconstexpr int g() { return 2; }\n}\n}\n";
+    let dep = "#pragma once\nnamespace acme { constexpr int g() { return 1; } }\nusing namespace outer;\nconstexpr int u() { return acme::g(); }\n";
+    let files = [("h.h", hp), ("dep/o.h", dep), ("a.cpp", a)];
+    let lp = pin_loop("we2-control-nominates-parent", &r, "", &files, None);
+    let refused = "refuse(to_ambiguous) h.h:3:1 pin outer::legacy::g()";
+    assert_refused_then_kept("we2-control-nominates-parent", &lp, &[refused], &files, None);
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "one table of directive variants, each a few lines")]
+fn we_variants_scopes_chains_observers_and_order() {
+    let g = "legacy::g()";
+    let use_q = "constexpr int v() { return ::acme::g(); }\nstatic_assert(v() == 1);\n";
+    let dep_other = format!("#pragma once\n{OTHER_ACME}");
+    let after = |u: &str| format!("#include \"dep/o.h\"\n{LG}{u}");
+    // Where the directive is: owned code before the block, an unrelated user
+    // namespace, a block scope.
+    let cases: Vec<(&str, String, String)> = vec![
+        (
+            "owned-before",
+            dep_other.clone(),
+            format!("#include \"dep/o.h\"\nusing namespace other;\n{LG}{use_q}"),
+        ),
+        (
+            "user-ns",
+            dep_other.clone(),
+            after("namespace user { using namespace other; constexpr int v() { return acme::g(); } static_assert(v() == 1); }\n"),
+        ),
+        (
+            "block-scope",
+            dep_other.clone(),
+            after("constexpr int v() { using namespace other; return acme::g(); }\nstatic_assert(v() == 1);\n"),
+        ),
+        // Chains: global to `o1` to `o2`; a chain of three ending in a user namespace;
+        // through a namespace alias.
+        (
+            "transitive-2",
+            "#pragma once\nnamespace o2 { struct acme { static constexpr int g() { return 1; } }; }\nnamespace o1 { using namespace o2; }\nusing namespace o1;\n".to_owned(),
+            after(use_q),
+        ),
+        (
+            "transitive-3-user",
+            "#pragma once\nnamespace o3 { struct acme { static constexpr int g() { return 1; } }; }\nnamespace o2 { using namespace o3; }\nnamespace o1 { using namespace o2; }\n".to_owned(),
+            after("namespace user { using namespace o1; constexpr int v() { return acme::g(); } static_assert(v() == 1); }\n"),
+        ),
+        (
+            "alias",
+            format!("#pragma once\n{OTHER_ACME}namespace oa = other;\nusing namespace oa;\n"),
+            after(use_q),
+        ),
+        // The name in an inline or an unnamed namespace of the nominated one.
+        (
+            "inline-child",
+            "#pragma once\nnamespace other { inline namespace v1 { struct acme { static constexpr int g() { return 1; } }; } }\nusing namespace other;\n".to_owned(),
+            after(use_q),
+        ),
+        (
+            "unnamed-child",
+            "#pragma once\nnamespace other { namespace { struct acme { static constexpr int g() { return 1; } }; } }\nusing namespace other;\n".to_owned(),
+            after(use_q),
+        ),
+        // The destination declared only after the block: no exemption.
+        (
+            "declared-after",
+            format!("#pragma once\n{OTHER_ACME}using namespace other;\n{use_q}namespace acme {{ constexpr int k() {{ return 3; }} }}\n"),
+            format!("{LG}#include \"dep/o.h\"\n"),
+        ),
+    ];
+    for (t, dep, a) in &cases {
+        let site = if a.starts_with("namespace legacy") {
+            "a.cpp:1:1"
+        } else if a.contains("using namespace other;\nnamespace legacy") {
+            "a.cpp:3:1"
+        } else {
+            "a.cpp:2:1"
+        };
+        let files = [("dep/o.h", dep.as_str()), ("a.cpp", a.as_str())];
+        assert_we(&format!("we-v-{t}"), &rule(), &files, None, site, g);
+    }
+    // The directive inside a group one observer skips, in both orders.
+    let dep = format!("#pragma once\n{OTHER_ACME}#ifdef X\nusing namespace other;\n#endif\n");
+    let a = format!("#include \"dep/o.h\"\n{LG}#ifdef X\n{use_q}#endif\n");
+    let files = [("dep/o.h", dep.as_str()), ("a.cpp", a.as_str())];
+    for (i, o) in both_orders(&["-DX"], &[]).iter().enumerate() {
+        assert_we(&format!("we-v-skipped-{i}"), &rule(), &files, Some(o), "a.cpp:2:1", g);
+    }
+    // Prefix scopes under `outer` (plain and inline): the directive before the block,
+    // at global scope with an unqualified use inside `outer`, and a chain in `outer`.
+    let r = rr("outer::legacy", "outer::acme");
+    let dz = "namespace z { namespace acme { constexpr int g() { return 1; } } }\n";
+    for (t, inl, pin) in [("plain", "", "outer::legacy::g()"), ("inline", "inline ", "legacy::g()")]
+    {
+        let h = format!(
+            "#pragma once\n{inl}namespace outer {{\nnamespace legacy {{\nconstexpr int g() {{ return 2; }}\n}}\n}}\n"
+        );
+        let dep = format!("#pragma once\n{dz}{inl}namespace outer {{ using namespace z; }}\n");
+        let a = "#include \"dep/o.h\"\n#include \"h.h\"\nconstexpr int u2() { return outer::acme::g(); }\nstatic_assert(u2() == 1);\n";
+        let files = [("h.h", h.as_str()), ("dep/o.h", dep.as_str()), ("a.cpp", a)];
+        assert_we(&format!("we-v-{t}-parent-before"), &r, &files, None, "h.h:3:1", pin);
+        let hu = format!(
+            "#pragma once\n{inl}namespace outer {{\nnamespace legacy {{\nconstexpr int g() {{ return 2; }}\n}}\nconstexpr int u() {{ return acme::g(); }}\nstatic_assert(u() == 1);\n}}\n"
+        );
+        let dep = format!("#pragma once\n{dz}using namespace z;\n");
+        let files = [
+            ("h.h", hu.as_str()),
+            ("dep/o.h", dep.as_str()),
+            ("a.cpp", "#include \"dep/o.h\"\n#include \"h.h\"\n"),
+        ];
+        assert_we(&format!("we-v-global-into-{t}-parent"), &r, &files, None, "h.h:3:1", pin);
+        let dep = format!(
+            "#pragma once\n{dz}namespace y {{ using namespace z; }}\n{inl}namespace outer {{ using namespace y; }}\nconstexpr int u() {{ return outer::acme::g(); }}\nstatic_assert(u() == 1);\n"
+        );
+        let files = [
+            ("h.h", h.as_str()),
+            ("dep/o.h", dep.as_str()),
+            ("a.cpp", "#include \"h.h\"\n#include \"dep/o.h\"\n"),
+        ];
+        assert_we(&format!("we-v-{t}-parent-transitive"), &r, &files, None, "h.h:3:1", pin);
+    }
+    // `--to acme::v2`: a global directive brings `d::v2`, which the new `acme::v2`
+    // hides inside `acme`.
+    let dep = "#pragma once\nnamespace d { struct v2 { static constexpr int g() { return 1; } }; }\nusing namespace d;\nnamespace acme { constexpr int u() { return v2::g(); } static_assert(u() == 1); }\n";
+    let a = format!("{LG}#include \"dep/o.h\"\n");
+    assert_we(
+        "we-v-multi-global-hidden",
+        &multi(),
+        &[("dep/o.h", dep), ("a.cpp", &a)],
+        None,
+        "a.cpp:1:1",
+        g,
+    );
+    // Conservative: the destination declared before the block, so no use changes; the
+    // directive still refuses (the rule asks for no use site).
+    let dep = format!(
+        "#pragma once\nnamespace acme {{ constexpr int k() {{ return 3; }} }}\n{OTHER_ACME}using namespace other;\n"
+    );
+    let a = format!(
+        "#include \"dep/o.h\"\n{LG}constexpr int v() {{ return ::acme::k(); }}\nstatic_assert(v() == 3);\n"
+    );
+    let files = [("dep/o.h", dep.as_str()), ("a.cpp", a.as_str())];
+    let lp = pin_loop("we-v-declared-before", &rule(), "", &files, None);
+    assert_refused_then_kept(
+        "we-v-declared-before",
+        &lp,
+        &["refuse(to_ambiguous) a.cpp:2:1 pin legacy::g()"],
+        &files,
+        None,
+    );
+    // Controls, renamed: a directive whose namespace declares no `acme`, an `acme`
+    // no directive reaches, and one in a non-inline namespace of a nominated one.
+    for (t, dep) in [
+        ("no-acme", "#pragma once\nnamespace other { struct acmex {}; }\nusing namespace other;\n".to_owned()),
+        ("no-directive", dep_other.clone()),
+        ("nested-not-reached", "#pragma once\nnamespace other { namespace sub { struct acme {}; } }\nusing namespace other;\n".to_owned()),
+    ] {
+        let name = format!("we-ok-{t}");
+        let a = format!("#include \"dep/o.h\"\n{LG}");
+        let lp = pin_loop(&name, &rule(), "", &[("dep/o.h", dep.as_str()), ("a.cpp", a.as_str())], None);
+        assert_converged(&name, &lp, None);
+        assert!(post(&lp, "a.cpp").contains("namespace acme {\nconstexpr int g()"), "{name}");
+    }
+}
+
+#[test]
+fn we_order_a_destination_declared_after_the_first_renamed_opening_exempts_nothing() {
+    // FR4's exemption ("the TU already declares `to[..k]`") held only when that
+    // declaration comes first: a use between the renamed block and a later
+    // declaration finds the new name (found with `::acme` through the inline
+    // `outer`, or hiding it inside a plain `outer`).
+    let r = rr("outer::legacy", "outer::acme");
+    let dep = "#pragma once\nnamespace acme { constexpr int g() { return 1; } }\n";
+    let h = "#pragma once\ninline namespace outer {\nnamespace legacy {\nconstexpr int g() { return 2; }\n}\n}\n";
+    let o2 = "#pragma once\ninline namespace outer { namespace acme { constexpr int k() { return 3; } } }\n";
+    let a = "#include \"dep/acme.h\"\n#include \"h.h\"\nconstexpr int u() { return acme::g(); }\nstatic_assert(u() == 1);\n#include \"dep/o2.h\"\n";
+    let files = [("dep/acme.h", dep), ("h.h", h), ("dep/o2.h", o2), ("a.cpp", a)];
+    assert_we("we-order-inline-parent", &r, &files, None, "h.h:3:1", "legacy::g()");
+    let hh = "#pragma once\nnamespace outer {\nnamespace legacy {\nconstexpr int g() { return 2; }\n}\nconstexpr int u() { return acme::g(); }\nstatic_assert(u() == 1);\n}\n";
+    let o3 =
+        "#pragma once\nnamespace outer { namespace acme { constexpr int k() { return 3; } } }\n";
+    let a = "#include \"dep/acme.h\"\n#include \"h.h\"\n#include \"dep/o3.h\"\n";
+    let files = [("dep/acme.h", dep), ("h.h", hh), ("dep/o3.h", o3), ("a.cpp", a)];
+    assert_we("we-order-hide", &r, &files, None, "h.h:3:1", "outer::legacy::g()");
+    // Control: declared before the block, the rename extends it.
+    let a = "#include \"dep/acme.h\"\n#include \"dep/o2.h\"\n#include \"h.h\"\n";
+    let files = [("dep/acme.h", dep), ("h.h", h), ("dep/o2.h", o2), ("a.cpp", a)];
+    let lp = pin_loop("we-order-declared-before", &r, "", &files, None);
+    assert_converged("we-order-declared-before", &lp, None);
+    assert!(post(&lp, "h.h").contains("namespace acme {\nconstexpr int g()"));
+}
+
+#[test]
+fn we_the_directive_s_refusal_is_a_consulted_block_decision_positive_or_negative() {
+    // The directive is read by the extractor; its effect reaches the map as the
+    // fold's `to_ambiguous` refusal in the block decision, which the map consults
+    // for every opening whether or not it is refused (WP-175's negative lookups):
+    // a basis change from one to the other remaps the observer.
+    use slip_model::migrate::consult_block_key;
+    let with = format!("{OTHER_ACME}using namespace other;\n{LG}");
+    let without = format!("{OTHER_ACME}{LG}");
+    for (t, src, refused) in [("with", &with, true), ("without", &without, false)] {
+        let mut seen = None;
+        let plan = plan_observer(&format!("we-consult-{t}"), &[("a.cpp", src)], "a.cpp", |part| {
+            seen = Some((part.file.clone(), part.blocks[0].clone()));
+        })
+        .unwrap();
+        let (file, block) = seen.expect("a.cpp has a basis part");
+        assert_eq!(
+            block.refusals.iter().any(|r| r.kind == BlockRefusalKind::ToAmbiguous),
+            refused,
+            "{t}: {block:?}"
+        );
+        assert!(
+            plan.consulted.keys.contains(&consult_block_key(&file, block.open_offset)),
+            "{t}: the block decision is consulted"
+        );
+    }
+}
+
+/// `e1-unread-sfc1`'s file: the keeping reading (`-DX`) sees the root inline and no
+/// member; the other reads `f`; nobody reads `#ifdef NEVER`.
+const SF_E1_A: &str = "#ifdef X\n#include \"dep/l.h\"\n#endif\nnamespace legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n#ifdef NEVER\ninline int h() { return 3; }\n#endif\n}\n";
+
+#[test]
+fn sf_e1_an_unread_group_beside_a_keeping_reading_is_uncurable() {
+    // Round 1 pins `f` (the replace's subjects, OPEN-1). Staying it leaves the block
+    // `Mixed` (the unread group may hold a mover, `09` §5.2), so the renaming reading
+    // still writes the rename half with no subject, the keeping reading still keeps,
+    // and round 2 is `pin none`, listed in `UNCURABLE_HERE`. Round 1 cannot say so:
+    // the basis decision does not carry the unread group, and the map's reading alone
+    // cannot tell whether another reading read it (when one did, the pin cures).
+    let files = [("dep/l.h", OPEN2_DEP), ("a.cpp", SF_E1_A)];
+    for (i, o) in both_orders(&["-DX"], &[]).iter().enumerate() {
+        let name = format!("sf-e1-unread-sfc1-{i}");
+        let lp = pin_loop(&name, &rule(), "", &files, Some(o));
+        let r1 = BTreeSet::from(["refuse(contested) a.cpp:4:11 pin legacy::f()".to_owned()]);
+        let r2 = BTreeSet::from(["refuse(contested) a.cpp:4:11 pin none".to_owned()]);
+        assert_eq!((&lp.end, lp.rounds, &lp.refusals), (&End::PinNone, 2, &vec![r1, r2]), "{name}");
+        assert_eq!(post(&lp, "a.cpp"), SF_E1_A, "{name}");
+    }
+    // Control: a third reading that reads the group (`-DNEVER`) makes the pin cure.
+    let three: [(&str, &[&str]); 3] =
+        [("a.cpp", &["-DX"]), ("a.cpp", &[]), ("a.cpp", &["-DNEVER"])];
+    let lp = pin_loop("sf-e1-read-by-a-third", &rule(), "", &files, Some(&three));
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 2), "{:?}", lp.refusals);
 }

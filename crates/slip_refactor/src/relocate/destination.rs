@@ -271,26 +271,31 @@ fn macro_component_at(
     best
 }
 
+/// Kind 32's openings by file path and open offset.
+type Openings = BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>>;
+
 /// The openings of `rule.from` in owned files that forbid a multi-component
 /// tail or have a `--to` component as an object-like macro at their name token
 /// (kind 32's `openings`; WP-193 fix round 3, WC1 and WC3), by file path and
-/// open offset.
+/// open offset; and where the first owned opening of `rule.from` lies in the
+/// translation unit's order (`None`: there is none, so nothing is renamed here).
 fn collect_openings(
     unit: &Unit<'_>,
     rule: &MigrateRule,
     syms: &[Option<Symbol>],
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
-) -> Result<BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>>, String> {
+) -> Result<(Openings, Option<TuPos>), String> {
     let ast = unit.ast();
     let sm = unit.sm();
-    let mut openings: BTreeMap<Vec<u8>, BTreeMap<u64, DestinationOpening>> = BTreeMap::new();
+    let mut openings: Openings = BTreeMap::new();
     let pp = unit.pp_record().ok_or(
         "extract_facts requires the preprocessing record (ParseOptions::pp_record): \
          `to_is_macro` reads the macros defined at each opening",
     )?;
     let main = unit.main_file().ok_or("unit has no main file")?;
     let tail_len = (rule.to.len() + 1).saturating_sub(rule.from.len());
+    let mut first: Option<TuPos> = None;
     for d in ast.decls.ids() {
         if ast.decls.get(d).kind() != DeclKind::Namespace || is_synthetic_or_invalid(ast, d) {
             continue;
@@ -302,6 +307,12 @@ fn collect_openings(
         let Some((open_file, open_offset)) = opening_start(sm, ext.full) else { continue };
         if !file_cache.is_owned(open_file) {
             continue;
+        }
+        // FR5: the first place a rename of this TU declares a new prefix of `--to`.
+        let at = if ext.full.lo.is_valid() { ext.full.lo } else { ast.decls.get(d).loc() };
+        let pos = tu_pos(sm, main, at);
+        if first.as_ref().is_none_or(|f| pos < *f) {
+            first = Some(pos);
         }
         let Some(path) = file_cache.path(open_file).map(<[u8]>::to_vec) else { continue };
         // WD4 (FR4): the fold keys the opening by its close, which every reading of
@@ -333,7 +344,7 @@ fn collect_openings(
             e.macro_depth = macro_depth;
         }
     }
-    Ok(openings)
+    Ok((openings, first))
 }
 
 /// A using-directive: the path of the namespace scope that holds it (`None` when
@@ -343,11 +354,13 @@ type Directive = (Option<Vec<Vec<u8>>>, Vec<Vec<u8>>);
 
 /// What this translation unit knows of the prefixes of `--to` that decides
 /// where else the last component of a prefix `to[..k]` would be found once the
-/// rename declares it (WP-193 fix round 4, WD1, `to_ambiguous`).
+/// rename declares it (WP-193 fix round 4, WD1, and fix round 5, WE1 and WE2,
+/// `to_ambiguous`).
 struct Exposure {
     /// `declared[j - 1]`: the TU declares the namespace `to[..j]` (an opening
-    /// of it in its parent `to[..j-1]`), so the rename declares no new name
-    /// there.
+    /// of it in its parent `to[..j-1]`) before the first owned opening of
+    /// `rule.from` (fix round 5: one declared only after it leaves the uses in
+    /// between to the new name), so the rename declares no new name there.
     declared: Vec<bool>,
     /// `inline[j - 1]`: some declaration of the namespace `to[..j]` is inline,
     /// so its members are found in its parent too.
@@ -358,16 +371,33 @@ struct Exposure {
     /// in turn): the new `to[..k]` is then found wherever the directive
     /// reaches.
     directive: Vec<bool>,
+    /// Fix round 5 (WE1, WE2): the namespace every using-directive of the TU
+    /// nominates, wherever it is written (file scope, a prefix scope of `--to`,
+    /// an unrelated namespace, a block), as written paths. Every directive is a
+    /// start, so the set is closed under "a namespace one of them nominates
+    /// nominates another" (transitive reach) without a walk.
+    nominated: BTreeSet<Vec<Vec<u8>>>,
 }
 
 impl Exposure {
-    fn collect(ast: &Ast, rule: &MigrateRule, syms: &[Option<Symbol>]) -> Exposure {
+    fn collect(
+        unit: &Unit<'_>,
+        rule: &MigrateRule,
+        syms: &[Option<Symbol>],
+        first_from: Option<&TuPos>,
+    ) -> Exposure {
+        let ast = unit.ast();
         let n = rule.to.len();
         let mut declared = vec![false; n];
         let mut inline = vec![false; n];
         if syms.iter().all(Option::is_none) {
-            return Exposure { declared, inline, directive: vec![false; n] };
+            let directive = vec![false; n];
+            return Exposure { declared, inline, directive, nominated: BTreeSet::new() };
         }
+        let before_first_from = |d: DeclId| match (first_from, unit.main_file()) {
+            (Some(first), Some(main)) => tu_pos(unit.sm(), main, ast.decls.get(d).loc()) < *first,
+            _ => true,
+        };
         let mut directives: Vec<Directive> = Vec::new();
         for d in ast.decls.ids() {
             let node = ast.decls.get(d);
@@ -381,7 +411,7 @@ impl Exposure {
                         if scope_of(ast, node.ctx())
                             .is_some_and(|s| s.canonical == rule.to[..j - 1])
                         {
-                            declared[j - 1] = true;
+                            declared[j - 1] |= before_first_from(d);
                             inline[j - 1] |=
                                 ast.decls.namespace(d).is_some_and(NamespaceData::is_inline);
                         }
@@ -427,7 +457,19 @@ impl Exposure {
             }
             directive[k - 1] = !reach.is_empty();
         }
-        Exposure { declared, inline, directive }
+        let nominated = directives.into_iter().map(|(_, nominated)| nominated).collect();
+        Exposure { declared, inline, directive, nominated }
+    }
+
+    /// Fix round 5 (WE1, WE2): whether some using-directive of the TU reaches
+    /// the scope a declaration is a member of: it nominates that namespace, or
+    /// one that holds it through inline and unnamed namespaces only. The
+    /// conservative form: a name a directive brings anywhere may meet the new
+    /// `to[..k]`, unqualified from a scope the directive applies to, or
+    /// qualified where the directive is in `to[..m]` (`m < k`) or at global
+    /// scope ([namespace.qual]); the exact rule depends on every use site.
+    fn reached_by_directive(&self, scope: &Scope) -> bool {
+        self.nominated.iter().any(|ns| scope.found_in(ns))
     }
 
     /// The path a qualified name sees `to[..m]` under: without its inline
@@ -439,7 +481,9 @@ impl Exposure {
     /// Whether a declaration named `to[k-1]` in a scope seen as `visible` would
     /// be found together with the new namespace `to[..k]`, or be hidden by it,
     /// after the rename declares it (`to_ambiguous`). Never when the TU already
-    /// declares `to[..k]`: the rename then declares no new name. Otherwise:
+    /// declares `to[..k]` before its first owned opening of `rule.from`: the
+    /// rename then declares no new name (fix round 5: a declaration only after
+    /// it leaves a use in between to find the new name). Otherwise:
     /// - in `to[..m]` for some `m < k`, through inline namespaces: an inline
     ///   parent exposes the new name there (lookup there finds both), and
     ///   lookup from inside `to[..k-1]` finds the new name first (it hides the
@@ -478,9 +522,9 @@ pub(super) fn collect(
     let syms = to_symbols(unit, rule);
 
     // WC1 and WC3: the openings of `rule.from` in owned files.
-    let openings = collect_openings(unit, rule, &syms, ns_cache, file_cache)?;
-    // WD1: where else a new prefix of `--to` would be found.
-    let exposure = Exposure::collect(ast, rule, &syms);
+    let (openings, first_from) = collect_openings(unit, rule, &syms, ns_cache, file_cache)?;
+    // WD1, WE1 and WE2: where else a new prefix of `--to` would be found.
+    let exposure = Exposure::collect(unit, rule, &syms, first_from.as_ref());
 
     for d in ast.decls.ids() {
         if syms.iter().all(Option::is_none) {
@@ -556,8 +600,11 @@ pub(super) fn collect(
                     offset: u64::from(off),
                     what,
                 }
-            } else if exposure.ambiguous(rule, k, &scope.visible) {
+            } else if exposure.ambiguous(rule, k, &scope.visible)
+                || exposure.reached_by_directive(&scope)
+            {
                 // WD1 (FR4): found together with, or hidden by, the new `to[..k]`.
+                // WE1 and WE2 (FR5): or brought by a using-directive, wherever it is.
                 let what = if kind == DeclKind::Namespace {
                     "namespace".to_owned()
                 } else {
@@ -568,11 +615,16 @@ pub(super) fn collect(
                 } else {
                     format!("`{}`", MigrateRule::format_path(&scope.canonical))
                 };
+                let how = if exposure.ambiguous(rule, k, &scope.visible) {
+                    ""
+                } else {
+                    ", which a using-directive reaches"
+                };
                 DestinationDecl {
                     depth: k as u64,
                     kind: DestinationKind::Ambiguous,
                     offset: u64::from(off),
-                    what: format!("{what} in {at}"),
+                    what: format!("{what} in {at}{how}"),
                 }
             } else {
                 continue;

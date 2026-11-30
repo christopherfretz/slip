@@ -701,9 +701,12 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
   class, a function, a variable, a typedef, an alias, an enumerator, a
   concept, a using-declaration), named `rule.to[depth-1]` where the new
   namespace `rule.to[..depth]` would also be found once the rename declares
-  it, or which it would hide. Recorded only when this translation unit does
-  not already declare `rule.to[..depth]` (then the rename declares no new
-  name), and when the declaration is
+  it, or which it would hide. Recorded, for the first two cases below, only
+  when this translation unit does not already declare `rule.to[..depth]`
+  **before its first owned opening of `rule.from`** in translation order (then
+  the rename declares no new name; fix round 5: a declaration that comes only
+  after a renamed opening leaves every use between the two to find the new
+  name, `we-order-*`), and when the declaration is
   - a member of `rule.to[..m]` for some `m < depth`, as qualified lookup there
     sees it (inline and unnamed namespaces transparent): through an inline
     parent the new name is found there together with it (`inline namespace
@@ -714,7 +717,29 @@ DestinationOpening := offset:       uv  the opening's `open_offset` (the block's
   - anywhere a using-directive brings the new name: a directive (at file
     scope, or in a dependency, before or after the opening) nominating
     `rule.to[..depth-1]`, a namespace that holds it through inline namespaces
-    only, or one that nominates such a namespace in turn.
+    only, or one that nominates such a namespace in turn; or
+  - (fix round 5, WE1 and WE2) a member of a namespace that any
+    using-directive of this translation unit nominates, or of one nested in
+    such a namespace through inline and unnamed namespaces only, wherever the
+    directive is written (at file scope, in a prefix scope of `rule.to`, in an
+    unrelated namespace, at block scope; in owned or dependency code; before
+    or after the opening; through a namespace alias). Every directive counts,
+    so a chain of directives (`using namespace a;` with `namespace a { using
+    namespace b; }`) is covered without a walk. This is the conservative form
+    of "as qualified lookup there sees it": qualified lookup in `rule.to[..m]`
+    (`m < depth`) or in the global namespace follows the directives there
+    ([namespace.qual]), and unqualified lookup from any scope a directive
+    applies to meets both names; the exact rule would depend on every use
+    site (a use from inside a user namespace holding the directive). No
+    exemption applies: the row is recorded even when the translation unit
+    declares `rule.to[..depth]` first. Its `what` ends `, which a
+    using-directive reaches` when only this case applies.
+
+  The directive itself is read by the extractor, not looked up in the basis:
+  its effect reaches the map as the fold's `to_ambiguous` refusal in the block
+  decisions of §4.6, which the map consults for every opening, refused or not
+  (§6.2, negative lookups included), so a basis that gains or loses the
+  refusal remaps every observer that planned the opening.
 
   `what` names the declaration as for `not_namespace`. A scoped enumerator, a
   member of an unrelated namespace and a block-scope name that stays in its
@@ -1112,7 +1137,9 @@ exceeds `rule.to.len()` fails the fold with `FoldError::BadBlob`):
   set cures it. The tests check it over every case of
   `tests/transform/migrate` and of `relocate_refusals`: each such refusal is
   listed with the reason no stay cures it, and the run that stays every unit
-  under `rule.from` must still refuse.
+  under `rule.from` must still refuse. The listed shapes (fix round 5) are a
+  renaming reading with no unit (OPEN-3) and an unread skipped group beside a
+  keeping reading (SF-E1), both `contested` (§8.3).
 - Otherwise, for each depth some observer declares as a namespace, the fold
   records whether some observer sees it inline and whether some observer sees it
   non-inline, as root extension row **32** (`BASIS_EXT_DESTINATION`), written
@@ -1289,8 +1316,13 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
   is the trimmed line text with any `#` comment stripped.
 - Leading `::` on `<target>` is stripped. `stay <namespace>::*` (`09` §3.1) is
   accepted and canonicalised with plain C++ identifier validation on
-  `<namespace>`; any other `*` outside a function parameter list is a parse
-  error.
+  `<namespace>`. A `*` is a wildcard only as a trailing `::*` outside a
+  function parameter list (`is_wildcard_target`; WP-193 fix round 5, SF-K1):
+  a trailing `::*` on `moves` or `adl-hook`, or after a path that is not
+  plain identifiers, is a parse error; any other `*` is part of the name, so
+  every display Slip renders (`legacy::operator*`, `legacy::operator->*`,
+  `legacy::P<type-parameter-0-0 *>`, `legacy::PM<int legacy::Q::*>`) can be
+  written back as a `stay`.
 - Duplicate `(directive, target)` entries, unknown directives and missing
   targets are parse errors naming the 1-based line number.
 - Parsed entries are sorted canonically by `(kind, target)`, so policy line
@@ -1432,8 +1464,17 @@ combines their pin sets per site as a commutative, associative join:
   at that site, all of them unit keys a `stay` names (§4.2). Staying them
   takes the replace away in the next round, and the site is kept. A
   rejected claim with no subject pins nothing (`pin none`: no `stay` takes
-  it away; for example a block whose only declaration in the renaming
-  reading is a `using enum`, which is no unit). Without a vocabulary in
+  it away). That is the limit for **a renaming reading with no unit** (fix
+  round 5, OPEN-3): a block whose renaming reading declares nothing that is a
+  unit (it is empty, or holds only a `static_assert`, a using-directive, a
+  `using enum` or an empty declaration), or (SF-E1) one whose units all stay
+  while a skipped group no reading read keeps it `Mixed` (§4.4), so the
+  rename half is still written, with no subject. In the SF-E1 shape round 1
+  pins the units (`pin legacy::f()`), which is necessary but does not cure:
+  round 2 is `pin none`. Round 1 cannot tell: the block decision does not
+  carry the unread group, and the map's reading alone cannot tell whether
+  another reading read it (when one did, the pin cures). Each fails closed
+  and edits nothing. Without a vocabulary in
   every such shard (any other transform, or a mix), the site has no pin
   set and no entry, so such edit sets keep their exact bytes and content
   ids. The entry's `reasons` is empty (§8.1). The flag is scratch state of
