@@ -3129,9 +3129,10 @@ fn wp180_sf_e3_m2_real_pending_cause_through_declare() {
         "src/a.cpp",
         "#define DEP_NO_Y 1\n#include \"dep/dep.h\"\nnamespace legacy { int g() { return 2; } }\n",
     );
+    fx.write("src/hidden.h", "\n");
     fx.write(
         "src/dep/dep.h",
-        "#ifndef DEP_NO_Y\nnamespace depns { int off(); }\n#endif\n\
+        "#ifndef DEP_NO_Y\n#include \"../hidden.h\"\nnamespace depns { int off(); }\n#endif\n\
          namespace depns { void take(int); }\n",
     );
     let db = fx.db("cdb.json", &[("src/a.cpp", "clang++ -std=c++20 -c src/a.cpp")]);
