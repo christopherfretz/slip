@@ -385,7 +385,9 @@ struct BlockAcc {
     barriers: BTreeSet<MemberBarrier>,
     /// FR10: units with no unit key written at member level, across observers.
     unkeyed: BTreeSet<UnkeyedUnit>,
-    has_skipped_group: bool,
+    /// Some reading flags a skipped group at member level without its span (a
+    /// `skipped_group` barrier), so no other reading can be shown to have read it.
+    unspanned_skip: bool,
     /// N3 (WP-175 FR9): every reading saw the opening's macro-written tokens spelled in
     /// owned files (`NamespaceOpening::owned_macro`).
     owned_macro: bool,
@@ -394,6 +396,27 @@ struct BlockAcc {
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
+}
+
+impl BlockAcc {
+    /// A skipped group at member level that no reading read (§4.4; WP-193 FR4,
+    /// OPEN-2): one reading's `skipped_group` barrier within which no reading has a
+    /// member unit, keyed or not, or a group flagged without its span. A unit of
+    /// another reading inside the span means that reading took the group and read
+    /// its text (its own skipped groups inside are barriers of their own, checked
+    /// the same way), so no configuration the run does not see can hide a mover
+    /// there (`09` §5.2).
+    fn has_unread_skipped_group(&self) -> bool {
+        let read = |lo: u64, hi: u64| {
+            self.members.iter().any(|m| lo <= m.lo && m.hi <= hi)
+                || self.unkeyed.iter().any(|u| lo <= u.lo && u.hi <= hi)
+        };
+        self.unspanned_skip
+            || self
+                .barriers
+                .iter()
+                .any(|b| b.kind == BarrierKind::SkippedGroup && !read(b.lo, b.hi))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -781,7 +804,7 @@ fn fold_from_summary(
                             members: BTreeSet::new(),
                             barriers: BTreeSet::new(),
                             unkeyed: BTreeSet::new(),
-                            has_skipped_group: false,
+                            unspanned_skip: false,
                             owned_macro: op.owned_macro,
                             views: BTreeSet::new(),
                             bounds_conflict: false,
@@ -802,10 +825,12 @@ fn fold_from_summary(
                         for m in &op.members {
                             all_member_units.insert(m.key);
                         }
+                        // OPEN-2 (WP-193 FR4): a skipped group without its span.
+                        acc.unspanned_skip |= op.has_skipped_group
+                            && !op.barriers.iter().any(|b| b.kind == BarrierKind::SkippedGroup);
                         acc.members.extend(op.members);
                         acc.barriers.extend(op.barriers);
                         acc.unkeyed.extend(op.unkeyed);
-                        acc.has_skipped_group |= op.has_skipped_group;
                         // WA2: retain `(namespace_path, in_included_root)` per view.
                         acc.views.insert((op.namespace_path, op.in_included_root));
                     }
@@ -1252,7 +1277,7 @@ fn fold_from_summary(
                 let (oi, ai) = ordered[i];
                 total_stayers[i] = direct_stayers[i].len();
                 total_movers[i] = direct_movers[i].len();
-                total_skipped[i] = ai.has_skipped_group;
+                total_skipped[i] = ai.has_unread_skipped_group();
                 subtree_movers[i].extend(direct_movers[i].iter().map(|m| m.key));
                 for j in (i + 1)..n {
                     let (oj, aj) = ordered[j];
@@ -1262,7 +1287,7 @@ fn fold_from_summary(
                     if ai.body_lo <= oj && aj.close_offset <= ai.body_hi {
                         total_stayers[i] += direct_stayers[j].len();
                         total_movers[i] += direct_movers[j].len();
-                        total_skipped[i] |= aj.has_skipped_group;
+                        total_skipped[i] |= aj.has_unread_skipped_group();
                         subtree_movers[i].extend(direct_movers[j].iter().map(|m| m.key));
                         nested_spans[i].push((oj, aj.close_offset));
                         // Since `ordered` is ascending by `open_offset`, later `i` is a tighter

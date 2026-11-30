@@ -717,7 +717,12 @@ whitespace around C++ punctuators so `const legacy::Mine&` equals
   prints unqualified (`f()` for `legacy::f`). The qualified name is
   `slip_model::migrate::policy_name(display, namespace_path)`, and the map
   displays subjects, and so pins, by it (WP-193 fix round 2, N-B1), so a
-  rendered pin always names its entity as a `stay` entry.
+  rendered pin always names its entity as a `stay` entry. This holds for
+  a `contested` site's pins too (§8.3, WP-193 fix round 4, OPEN-1): they are
+  the subjects of the rejected `replace` or `insert`, every one a unit key
+  (`ensure_subject` writes no other), so each parses back as a `stay` this
+  resolution accepts, and staying them takes the claim away (SF-D1's round
+  trip).
 - `stay <path>::*` matches every entity whose `namespace_path` has `<path>` as
   a prefix.
 - A matched entity that no observer saw as its own unit and whose ownership
@@ -811,22 +816,35 @@ closed first, for units of every kind.
 ### 4.4 Block dispositions (M1–M3), refusals and file-byte runs
 
 For each owned namespace opening `(file, open_offset)` merged across all
-observers (union of `members`, union of `barriers`, union of `unkeyed`, OR of `has_skipped_group`,
-and the set of distinct `(namespace_path, in_included_root)` views),
-stayers, movers and skipped groups of nested openings in the same file are
-counted by offset containment (`parent.body_lo <= child.open_offset &&
+observers (union of `members`, union of `barriers`, union of `unkeyed`,
+whether some observer flags a skipped group without a `skipped_group`
+barrier, and the set of distinct `(namespace_path, in_included_root)` views),
+stayers, movers and **unread** skipped groups of nested openings in the same
+file are counted by offset containment (`parent.body_lo <= child.open_offset &&
 child.close_offset <= parent.body_hi`):
 
 - **M1 (`AllMovers`)**: zero total stayers in this opening and its nested
   openings (`runs` is empty).
 - **M2 (`AllStayers`)**: at least one total stayer, zero total movers, no
-  skipped group in this opening or any nested opening, and not enclosed by a
+  unread skipped group in this opening or any nested opening, and not enclosed by a
   `Mixed` opening (`runs` is empty); and every opening of a root kept whole
   under "Empty pin sets" below.
 - **M3 (`Mixed`)**: otherwise — including when every visible member is a stayer
-  and `has_skipped_group == true` (`09` §5.2), or when a nested opening holding
+  and the opening has an unread skipped group (`09` §5.2), or when a nested opening holding
   stayers sits inside a `Mixed` outer opening (so its stayers are wrapped at
   the innermost level up to the root).
+
+A skipped group is **unread** (WP-193 fix round 4, OPEN-2) when no observer
+parsed it: a `skipped_group` barrier whose span `[lo, hi)` contains no
+member's or `unkeyed` entry's span of the merged opening, or an observer's
+`has_skipped_group` with no such barrier (its span unknown). A group one
+observer skips and another reads holds nothing a reading did not see, so it
+does not make the block mixed (`09` §5.2's reason, a mover no observer
+parsed, is absent); until fix round 4 every flagged group did, OR-ed over
+the observers, and an all-stayer block read one way under `#ifdef` and
+skipped the other was renamed half-way (the rename half of M3 on one
+reading, contested by the other reading's `keep`, `pin none`). A group that
+holds no declaration at all is unread in every reading and still counts.
 
 Block and member-level refusals (`BlockRefusal`):
 
@@ -1202,7 +1220,9 @@ A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 
 Every `refuse` claim written by a namespace migration carries a **pin set**:
 the set of unit keys whose staying would cure the refusal, or the empty list
-(`pin none`, `09` §11.3, meaning incurable). Neither shard section 32 (`edits`)
+(`pin none`, `09` §11.3, meaning incurable). From WP-193 fix round 4
+(OPEN-1), so does every `contested` site refusal that reduce records for a
+`replace` or `insert` written by namespace-migration shards (§8.3). Neither shard section 32 (`edits`)
 nor EDTS sections 1–2 change payload; pin sets are carried in companion
 critical sections:
 
@@ -1224,7 +1244,8 @@ Both sections carry the same canonical payload:
 Pins     := list<PinEntry>        non-empty; strictly ascending by `site`
 PinEntry := site:    PinSite
             pins:    list<KeyId>   strictly ascending (empty = `pin none`, incurable)
-            reasons: list<Reason>  non-empty, strictly ascending, never `none` or `outcome_only`
+            reasons: list<Reason>  strictly ascending, never `none` or `outcome_only`;
+                                   non-empty, except at a `contested` site (EDTS 3), where empty
 PinSite  := tag = 0, place: Place           range site (edits.claims / set.refusals)
           | tag = 1, site:  InsertSite      insertion site (insertions.claims / insertions.refusals)
 ```
@@ -1233,7 +1254,10 @@ PinSite  := tag = 0, place: Place           range site (edits.claims / set.refus
 site was given, by any claim of the shard (section 46) or of any refusing
 observer (EDTS 3): a site refused for two reasons says both, where the claim's
 own `reason` keeps only the least (`spec/edits.md` §4.3). `Reason` is the enum
-of `spec/edits.md` §4.2, encoded as its `uv` code. (Sections 46 and EDTS 3 are
+of `spec/edits.md` §4.2, encoded as its `uv` code. A `contested` site's
+refusal is no `refuse` claim and has no reason (its cause, `contested`, is
+the set's, `spec/edits.md` §6), so its entry's `reasons` is empty
+(EDTS 3 only; section 46 holds no contested site). (Sections 46 and EDTS 3 are
 WP-193's and had no reader before this field.)
 
 Ordering on `PinSite`: `Range(file, lo, hi)` sorts before `Insert(file, at, side, rank)`;
@@ -1288,7 +1312,7 @@ Checked in order:
 | 3 | `entries` strictly ascending by `site` | entry's first byte | `sections.pins[i]` |
 | 4 | each `entry.pins` strictly ascending | offending digest | `sections.pins[i].pins[j]` |
 | 5 | every key in `entry.pins` is a subject of `set.subjects` | offending digest | `sections.pins[i].pins[j]` |
-| 5a | each `entry.reasons` is non-empty, strictly ascending, and holds no `none` or `outcome_only` | entry's first byte, else offending reason | `sections.pins[i]`, else `sections.pins[i].reasons[j]` |
+| 5a | each `entry.reasons` is strictly ascending and holds no `none` or `outcome_only`; it is empty when the site's refusal in `set.refusals` or `insertions.refusals` has cause `contested`, non-empty otherwise (WP-193 fix round 4) | entry's first byte, else offending reason | `sections.pins[i]`, else `sections.pins[i].reasons[j]` |
 | 6 | every `entry.site` names a site refusal in `set.refusals` (`file` present) or `insertions.refusals` | `site` tag byte | `sections.pins[i].site` |
 
 ### 8.3 Join in reduce
@@ -1319,6 +1343,22 @@ combines their pin sets per site as a commutative, associative join:
   `"pins": []`).
 - A refusal dropped because its subject was unselected is not emitted into
   EDTS 3. When no surviving refusal carries a pin set, EDTS 3 is omitted.
+- **Contested sites** (WP-193 fix round 4, OPEN-1). A site where a `replace`
+  (or an `insert`) meets a `keep` (or a `forbid`) is refused `contested`
+  (`spec/edits.md` §5). When **every** shard that wrote the rejected claim
+  carries a **pin vocabulary**, section 41 (`consulted`, so a namespace
+  migration's), the refusal's pin set is the claim's joined subjects: the
+  union, over every observer, of the subjects of the replaces that conflict
+  at that site, all of them unit keys a `stay` names (§4.2). Staying them
+  takes the replace away in the next round, and the site is kept. A
+  rejected claim with no subject pins nothing (`pin none`: no `stay` takes
+  it away; for example a block whose only declaration in the renaming
+  reading is a `using enum`, which is no unit). Without a vocabulary in
+  every such shard (any other transform, or a mix), the site has no pin
+  set and no entry, so such edit sets keep their exact bytes and content
+  ids. The entry's `reasons` is empty (§8.1). The flag is scratch state of
+  the reduce (the run files' `ClaimVal`), never part of a shard or EDTS
+  payload.
 
 ## 9. Map-phase block dispositions and renames (M1–M6)
 

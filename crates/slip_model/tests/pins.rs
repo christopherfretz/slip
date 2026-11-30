@@ -690,6 +690,47 @@ fn edts_section_3_reader_guards_every_field() {
     //    outcome_only; an unlisted reason code on wire and an unknown name in JSON.
     let m = editset_broken(|x| x.pins[0].reasons.clear(), "sections.pins[0]");
     assert!(m.contains("no reason"), "{m}");
+    // WP-193 FR4 (OPEN-1): a `contested` site's entry pins the contested claim's
+    // subjects and gives no reason; one with a reason is refused, and every other
+    // site's entry still needs one.
+    let contested = |x: &mut EditSet| {
+        x.refusals[1].cause = Cause::Contested;
+        x.refusals[1].reason = Reason::None;
+        x.pins[1].pins = vec![d(2)];
+        x.pins[1].reasons.clear();
+        x.insertions.refusals[0].cause = Cause::Contested;
+        x.insertions.refusals[0].reason = Reason::None;
+        x.pins[2].reasons.clear();
+    };
+    let mut x = sample_editset();
+    contested(&mut x);
+    x.validate().unwrap();
+    assert_eq!(EditSet::from_bytes(&x.to_bytes()).unwrap(), x);
+    assert_eq!(EditSet::from_json(&x.to_json()).unwrap(), x);
+    let m = editset_broken(
+        |x| {
+            contested(x);
+            x.pins[1].reasons = vec![Reason::Crossing];
+        },
+        "sections.pins[1]",
+    );
+    assert!(m.contains("contested site's pin entry has a reason"), "{m}");
+    let m = editset_broken(
+        |x| {
+            contested(x);
+            x.pins[2].reasons = vec![Reason::Directive];
+        },
+        "sections.pins[2]",
+    );
+    assert!(m.contains("contested site's pin entry has a reason"), "{m}");
+    let m = editset_broken(
+        |x| {
+            contested(x);
+            x.pins[0].reasons.clear();
+        },
+        "sections.pins[0]",
+    );
+    assert!(m.contains("no reason"), "{m}");
     editset_broken(
         |x| x.pins[0].reasons = vec![Reason::NestedOpening, Reason::MacroBody],
         "sections.pins[0].reasons[1]",

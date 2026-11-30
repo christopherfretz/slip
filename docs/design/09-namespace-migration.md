@@ -391,6 +391,9 @@ its attribute would be a finding.
   skipped group at member level may hold a mover no observer parsed.
   It is then treated as mixed: renamed, with its visible stayers
   wrapped. (The skipped group is reported as uncovered either way.)
+  A group that some observer parsed (a unit of the merged block lies in
+  its span) holds no such mover and does not count (WP-193 fix round 4,
+  OPEN-2; `spec/migrate.md` §4.4).
 
 ### 5.3 Refusals of a wrap
 
@@ -989,7 +992,7 @@ How each kind of refusal is repaired:
 | `dependent*` | qualify by hand, then re-run: the name is then qualified and R3 applies | after G-dep, none needed for the unsplit case |
 | `conditional_split`, `crossing`, `mixed_*` | split the declaration or move the `#if`; for a name split between a macro's body and its argument (§9.3), pass the whole name | re-run; for the macro form, `pin` of the entity named |
 | `divergent` | the two configurations see different code at one place; edit so they agree | re-run |
-| `contested` | one configuration's claim is `replace` and another's `keep` (R2(0) in one, R4 in the other: `spec/edits.md` §5.4); edit so they agree | re-run; `pin none` (WP-178 review, W-1) |
+| `contested` | one configuration's claim is `replace` and another's `keep` (R2(0) in one, R4 in the other: `spec/edits.md` §5.4); edit so they agree | the rejected `replace`'s subjects, whose `stay` takes it away (WP-193 fix round 4, OPEN-1; `spec/migrate.md` §8.3); `pin none` when it has none (until then always: WP-178 review, W-1) |
 | finding after verify at an arrival (R11) | `stay` for the arriving function | re-run from the plan round |
 
 A hand edit is ordinary source change: the next run parses the new

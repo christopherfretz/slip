@@ -268,6 +268,9 @@ pub(crate) fn fold(
 ) -> Result<(), String> {
     let Some(edits) = &shard.edits else { return Ok(()) };
     let shard_pins = shard.pins.as_deref();
+    // WP-193 FR4 (OPEN-1): a namespace migration's shard (section 41) carries a
+    // pin vocabulary: its subjects are unit keys a `stay` names.
+    let vocab = shard.consulted.is_some();
     joined.stats.ok += 1;
     for c in &shard.counters {
         add_counter(&mut joined.counters, &c.name, c.value);
@@ -337,6 +340,7 @@ pub(crate) fn fold(
                 sample: Sample::one(index),
                 single: if alone { Sample::one(index) } else { Sample::default() },
                 pins,
+                vocab,
             });
             put(records, key, val)?;
         }
@@ -403,6 +407,7 @@ pub(crate) fn fold(
                 sample: Sample::one(index),
                 single: if alone { Sample::one(index) } else { Sample::default() },
                 pins,
+                vocab,
             });
             put(records, key, val)?;
         }

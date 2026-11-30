@@ -174,6 +174,12 @@ pub(crate) struct ClaimVal {
     /// With the pin set, every reason a refusal at the site was given
     /// (ascending, no two equal; WP-193 FR2, N-B2).
     pub pins: Option<PinVal>,
+    /// Every shard that made the claim carries a **pin vocabulary**: it is a
+    /// namespace migration's (section 41, `consulted`), whose subjects are unit
+    /// keys that a `stay` names (`spec/migrate.md` §4.2, §8.3). A `contested`
+    /// rejection of a `replace` or `insert` with it pins the claim's subjects
+    /// (WP-193 FR4, OPEN-1); without it, none. Joined by `and`.
+    pub vocab: bool,
 }
 
 /// A refused site's pin set and the reasons it was refused for (shard
@@ -199,6 +205,7 @@ impl ClaimVal {
             (None, Some(b)) => Some(b.clone()),
             (None, None) => None,
         };
+        self.vocab &= other.vocab;
     }
 }
 
@@ -441,6 +448,7 @@ pub(crate) fn encode(key: &Key, val: &Val) -> Vec<u8> {
                     }
                 }
             }
+            e.u8(u8::from(c.vocab));
         }
         Val::Sample(s) => sample(&mut e, s),
         Val::Failure(f) => {
@@ -712,6 +720,11 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                 }
                 _ => return Err(bad("an option tag")),
             };
+            let vocab = match w(d.u8())? {
+                0 => false,
+                1 => true,
+                _ => return Err(bad("a boolean")),
+            };
             Val::Claim(ClaimVal {
                 subjects,
                 tiers,
@@ -722,6 +735,7 @@ pub(crate) fn decode(bytes: &[u8]) -> R<(Key, Val)> {
                 sample,
                 single,
                 pins,
+                vocab,
             })
         }
         2 | 3 | 5 | 6 => Val::Sample(dsample(&mut d)?),

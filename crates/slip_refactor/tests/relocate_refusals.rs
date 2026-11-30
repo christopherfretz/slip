@@ -138,20 +138,19 @@ fn pin_loop(
 }
 
 /// The cases of this file whose loop renders `pin none`, each with the reason no
-/// stay set cures it (WP-193 FR4, WD4). Empty: every refusal here that a stay set
-/// cannot cure pins nothing, and none does.
-const UNCURABLE_HERE: &[(&str, &str, &str)] = &[];
+/// stay set cures it (WP-193 FR4, WD4).
+const UNCURABLE_HERE: &[(&str, &str, &str)] = &[(
+    "open1-units-using-enum",
+    "refuse(contested)",
+    "the rejected replace has no subject: the block's one declaration in the renaming \
+     reading, `using enum`, is no unit, so no `stay` names anything that takes the \
+     replace away; the run fails closed and edits nothing (fix round 4, OPEN-3)",
+)];
 
-/// `pin none` refusals a stay set DOES cure, left open by fix round 4 and reported
-/// (`docs/wp/WP-193.md` "Fix round 4", OPEN-1): a `keep` from an observer with a
-/// local refusal and no local mover contests another observer's `replace`, and the
-/// reduce gives a `contested` rejection no pin set, although staying the replace's
-/// subjects cures it. Each is asserted curable, so a fix fails this list loudly.
-const OPEN_CURABLE: &[(&str, &str)] = &[("wc3-keep-site", "refuse(contested)")];
-
-/// WD4's invariant on every round of every case in this file: a refusal rendered
-/// `pin none` is listed with the reason no stay cures it, and staying every unit
-/// under `--from` does not cure it (otherwise its pin set should name a cure).
+/// WD4's invariant on every round of every case in this file, strict from fix
+/// round 4's OPEN-1: a refusal rendered `pin none` is listed with the reason no
+/// stay cures it, and staying every unit under `--from` does not cure it
+/// (otherwise its pin set should name a cure). No curable exception.
 fn assert_pin_none_uncurable(
     name: &str,
     r: &MigrateRule,
@@ -166,10 +165,6 @@ fn assert_pin_none_uncurable(
     let cured =
         res.as_ref().is_ok_and(|res| res.fold_error.is_none() && res.rendered_refusals.is_empty());
     for line in lines.iter().filter(|l| l.ends_with(" pin none")) {
-        if OPEN_CURABLE.iter().any(|(c, l)| name.starts_with(c) && line.starts_with(l)) {
-            assert!(cured, "{name}: OPEN-1 `{line}` is no longer cured by staying everything");
-            continue;
-        }
         assert!(
             UNCURABLE_HERE
                 .iter()
@@ -1042,10 +1037,16 @@ fn probe_observers_disagree_on_whether_a_member_exists() {
     let lp = probe("p-exists", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], Some(obs));
     assert_renamed_mixed("p-exists", &lp, "a.cpp", "namespace acme {\n#ifdef X");
     // The member only one observer sees is its block's only member: the other observer
-    // sees a skipped group, which makes the block mixed (`09` §5.2).
+    // sees a skipped group, but the first reads it, so the group is not unread and the
+    // block is all stayers, kept (`spec/migrate.md` §4.4; fix round 4, OPEN-2: before,
+    // the OR of the readings' skipped groups made it mixed and moved the stayer).
     let a = "namespace legacy {\n#ifdef X\ninline int s() { return 0; }\n#endif\n}\nnamespace legacy {\ninline int k() { return 2; }\n}\n";
     let lp = probe("p-exists-only", &rule(), "stay legacy::s()\n", &[("a.cpp", a)], Some(obs));
-    assert_renamed_mixed("p-exists-only", &lp, "a.cpp", "namespace acme {\n#ifdef X");
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "p-exists-only: {:?}", lp.refusals);
+    assert_eq!(
+        post(&lp, "a.cpp"),
+        a.replacen("}\nnamespace legacy {\ninline int k", "}\nnamespace acme {\ninline int k", 1)
+    );
 }
 
 #[test]
@@ -1496,6 +1497,8 @@ fn wc3_a_keep_contests_the_other_observer_s_replace_at_the_name_token() {
     // but no member, so it votes `keep`; the other observer renames. The keep is at
     // the name token, where the other's replace is, so the run does not rename the
     // opening under `-DX`'s feet (`inline namespace acme` after `namespace acme`).
+    // From fix round 4 (OPEN-1) the `contested` refusal pins the replace's
+    // subjects, and once `f` stays the opening keeps in both readings.
     let a = concat!(
         "#ifdef X\n#include \"dep/acme.h\"\n#define INL inline\n#else\n#define INL\n#endif\n",
         "INL namespace legacy {\n#ifndef X\ninline int f() { return 1; }\n#endif\n}\n",
@@ -1507,7 +1510,8 @@ fn wc3_a_keep_contests_the_other_observer_s_replace_at_the_name_token() {
     for (i, o) in orders.iter().enumerate() {
         let name = format!("wc3-keep-site-{i}");
         let lp = probe(&name, &rule(), "", &files, Some(o));
-        assert_ne!(lp.end, End::Converged, "{name}: the opening must not be renamed");
+        let refused = ["refuse(contested) a.cpp:7:15 pin legacy::f()"];
+        assert_refused_then_kept(&name, &lp, &refused, &files, Some(o));
     }
 }
 
@@ -2190,6 +2194,9 @@ const UNITS: &[(&str, &str, Option<&str>)] = &[
     ("const-var", "const int cv0 = 0;\n", Some("legacy::cv0")),
 ];
 
+/// The dependency [`UNITS`] name.
+const UNITS_DEP: &str = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } enum DE { d0 }; }\n#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\n";
+
 #[test]
 fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
     // Two refusals that pin a block's movers: `nested_opening` (an inline root under
@@ -2197,7 +2204,7 @@ fn sf_d1_every_rendered_pin_parses_back_as_a_stay_the_resolver_accepts() {
     // Round 2 stays every pin; a stay that names nothing fails the fold
     // (`PolicyNamesNothing`), so convergence with the block as written is the
     // round trip: rendered, parsed, resolved, and the unit kept.
-    let dep = "#pragma once\nnamespace dep_ns { inline int g() { return 0; } enum DE { d0 }; }\n#define DEP_BEGIN_NS namespace legacy {\n#define DEP_END_NS }\n";
+    let dep = UNITS_DEP;
     for (t, u, pins) in UNITS {
         for (shape, r, open, close, kind) in [
             ("inline", multi(), "inline namespace legacy {\n", "}\n", "nested_opening"),
@@ -2368,4 +2375,122 @@ fn sf_d2_the_cxx20_inline_form_of_the_root_refuses() {
         &files,
         None,
     );
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 4, second part: OPEN-1 (a `contested` refusal pins the subjects of the
+// replace it rejects) and OPEN-2 (a skipped group another reading read).
+
+/// `-DX` includes a dependency's `inline namespace legacy {}`: it reads the root
+/// inline and the opening below written without `inline` (SF-C1), with no member
+/// (the group is skipped), so it votes `keep`. The other reading renames the
+/// opening with the group's units.
+const OPEN2_DEP: &str = "#pragma once\ninline namespace legacy {}\n";
+
+fn open2_a(units: &str) -> String {
+    format!(
+        "#include \"dep/d.h\"\n#ifdef X\n#include \"dep/l.h\"\n#endif\nnamespace legacy {{\n#ifndef X\n{units}#endif\n}}\n"
+    )
+}
+
+#[test]
+fn open1_a_contested_refusal_pins_the_replace_s_subjects_and_staying_them_keeps() {
+    let f = "inline int f() { return 1; }\n";
+    let a = open2_a(f);
+    let files = [("dep/d.h", UNITS_DEP), ("dep/l.h", OPEN2_DEP), ("a.cpp", a.as_str())];
+    for (i, o) in both_orders(&["-DX"], &[]).iter().enumerate() {
+        // OPEN-2: each reading alone keeps under `stay legacy::f()`; together they
+        // did not, since `-DX`'s skipped group made the block `Mixed` (a rename with
+        // no subject, which `-DX`'s keep contested, `pin none`). The other reading
+        // read that group: the block is `AllStayers`.
+        let name = format!("open1-sfc1-{i}");
+        let lp = pin_loop(&name, &rule(), "", &files, Some(o));
+        assert_refused_then_kept(
+            &name,
+            &lp,
+            &["refuse(contested) a.cpp:5:11 pin legacy::f()"],
+            &files,
+            Some(o),
+        );
+        assert_eq!(lp.policy, "stay legacy::f()\n", "{name}");
+        // Everything staying from the start: no refusal, nothing edited.
+        let name = format!("open1-sfc1-stay-all-{i}");
+        let lp = pin_loop(&name, &rule(), "stay legacy::*\n", &files, Some(o));
+        assert_eq!(
+            (&lp.end, lp.rounds, post(&lp, "a.cpp")),
+            (&End::Converged, 1, a.clone()),
+            "{name}"
+        );
+    }
+
+    // The pin set is the union of the subjects of every reading's replace: `-DY`
+    // renames with `f`, the reading with neither with `g`.
+    let a = "#ifdef X\n#include \"dep/l.h\"\n#endif\nnamespace legacy {\n#ifdef Y\ninline int f() { return 1; }\n#elif !defined(X)\ninline int g() { return 2; }\n#endif\n}\n";
+    let files = [("dep/l.h", OPEN2_DEP), ("a.cpp", a)];
+    let o: [(&str, &[&str]); 3] = [("a.cpp", &["-DX"]), ("a.cpp", &["-DY"]), ("a.cpp", &[])];
+    let lp = pin_loop("open1-union", &rule(), "", &files, Some(&o));
+    assert_refused_then_kept(
+        "open1-union",
+        &lp,
+        &["refuse(contested) a.cpp:4:11 pin legacy::f(), legacy::g()"],
+        &files,
+        Some(&o),
+    );
+
+    // Two units, one reading: both pinned.
+    let a = open2_a("inline int f() { return 1; }\nstruct S {};\n");
+    let files = [("dep/d.h", UNITS_DEP), ("dep/l.h", OPEN2_DEP), ("a.cpp", a.as_str())];
+    let o = both_orders(&["-DX"], &[]);
+    let lp = pin_loop("open1-two", &rule(), "", &files, Some(&o[0]));
+    assert_refused_then_kept(
+        "open1-two",
+        &lp,
+        &["refuse(contested) a.cpp:5:11 pin legacy::f(), legacy::S"],
+        &files,
+        Some(&o[0]),
+    );
+}
+
+#[test]
+fn open1_every_contested_pin_parses_back_as_a_stay_the_resolver_accepts() {
+    // SF-D1's round trip for the pins of a `contested` refusal: each unit kind in the
+    // group the keeping reading skips. A unit with no key is no subject: the replace
+    // pins nothing a stay could name, which the invariant (`pin none` listed with
+    // its reason, and not cured by staying everything) checks.
+    let o = both_orders(&["-DX"], &[]);
+    for (t, u, pins) in UNITS {
+        let name = format!("open1-units-{t}");
+        let a = open2_a(u);
+        let files = [("dep/d.h", UNITS_DEP), ("dep/l.h", OPEN2_DEP), ("a.cpp", a.as_str())];
+        let lp = pin_loop(&name, &rule(), "", &files, Some(&o[0]));
+        if let Some(p) = pins {
+            let refused = format!("refuse(contested) a.cpp:5:11 pin {p}");
+            assert_refused_then_kept(&name, &lp, &[refused.as_str()], &files, Some(&o[0]));
+        } else if *t == "using-enum" {
+            // OPEN-3: listed in `UNCURABLE_HERE`; nothing is edited.
+            let none = BTreeSet::from(["refuse(contested) a.cpp:5:11 pin none".to_owned()]);
+            assert_eq!((&lp.end, lp.rounds, &lp.refusals[0]), (&End::PinNone, 1, &none), "{name}");
+            assert_eq!(post(&lp, "a.cpp"), a, "{name}");
+        } else {
+            // A block-scope `extern` only: kept as in SF-D1, nothing to refuse.
+            assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.clone()));
+        }
+    }
+}
+
+#[test]
+fn open2_a_group_no_reading_read_still_makes_the_block_mixed() {
+    // Every unit stays; the `#elif defined(Y)` group is read by no reading, so it may
+    // hold a mover (`09` §5.2): the block is `Mixed` and WP-193 renames it whole
+    // (N-D2). With a reading of it, every group was read: nothing is edited.
+    let a = "namespace legacy {\n#ifdef X\ninline int f() { return 1; }\n#elif defined(Y)\ninline int g() { return 2; }\n#else\ninline int h() { return 3; }\n#endif\n}\n";
+    let files = [("a.cpp", a)];
+    let two: [(&str, &[&str]); 2] = [("a.cpp", &["-DX"]), ("a.cpp", &[])];
+    let lp = pin_loop("open2-unread", &rule(), "stay legacy::*\n", &files, Some(&two));
+    assert_eq!((&lp.end, lp.rounds), (&End::Converged, 1), "{MIXED}: {:?}", lp.refusals);
+    assert!(post(&lp, "a.cpp").starts_with("namespace acme {"), "{MIXED}");
+    image_compiles("open2-unread", &lp, Some(&two));
+    let three: [(&str, &[&str]); 3] = [("a.cpp", &["-DX"]), ("a.cpp", &["-DY"]), ("a.cpp", &[])];
+    let lp = pin_loop("open2-read", &rule(), "stay legacy::*\n", &files, Some(&three));
+    assert_eq!((&lp.end, lp.rounds, post(&lp, "a.cpp")), (&End::Converged, 1, a.to_owned()));
 }

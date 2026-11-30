@@ -426,6 +426,8 @@ fn move_owned_macro_block_name_votes() {
 
     // 2. Disagreement: one expansion is AllMovers (votes Replace) and another is AllStayers
     //    (votes Keep) -> reduce rejects the body site as `contested` and does NOT edit `ns.h`!
+    //    The refusal pins the rejected replace's subject, the mover, so staying it keeps
+    //    the body in the next round (`spec/migrate.md` §8.3; WP-193 fix round 4, OPEN-1).
     let res_contested = run_inline_case(
         "owned-macro-contested",
         rule(),
@@ -437,7 +439,7 @@ fn move_owned_macro_block_name_votes() {
         ],
         &[],
         "refused",
-        &["refuse(contested) ns.h:2:16 pin none"],
+        &["refuse(contested) ns.h:2:16 pin legacy::m1()"],
         None,
     )
     .unwrap();
@@ -490,7 +492,8 @@ fn move_owned_macro_block_name_votes() {
         ],
         &[],
         "refused",
-        &["refuse(contested) ns.h:2:28 pin none"],
+        // The pin is the rejected replace's subject (fix round 4, OPEN-1).
+        &["refuse(contested) ns.h:2:28 pin legacy::m1()"],
         None,
     )
     .unwrap();

@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use crate::edits::{Edits, InsertStance, PinEntry, PinSite, Place, Reason, Stance};
-use crate::editset::{EditSet, InsertSite};
+use crate::editset::{Cause, EditSet, InsertSite};
 use crate::json::Value;
 use crate::wire::{Decoder, Encoder};
 use crate::{Digest, FileRef, Phase, Status};
@@ -56,7 +56,15 @@ fn site_within(files: &[FileRef], site: PinSite) -> bool {
     }
 }
 
-fn entries_violation(files: &[FileRef], entries: &[PinEntry]) -> Option<(Loc, &'static str)> {
+/// The rules every pins section shares. `contested(site)`: the site's refusal is
+/// `contested` (EDTS 3 only, WP-193 FR4): its entry pins the contested claim's
+/// subjects and gives no reason, since the refusal has none (`spec/migrate.md`
+/// §8.1); every other entry gives at least one.
+fn entries_violation(
+    files: &[FileRef],
+    entries: &[PinEntry],
+    contested: &dyn Fn(PinSite) -> bool,
+) -> Option<(Loc, &'static str)> {
     if entries.is_empty() {
         return Some((Loc::Section, "a pins section is empty"));
     }
@@ -70,7 +78,11 @@ fn entries_violation(files: &[FileRef], entries: &[PinEntry]) -> Option<(Loc, &'
         if let Some(j) = (1..entry.pins.len()).find(|&j| entry.pins[j - 1] >= entry.pins[j]) {
             return Some((Loc::Pin(i, j), "a pin entry's pins are not strictly ascending"));
         }
-        if entry.reasons.is_empty() {
+        if contested(entry.site) {
+            if !entry.reasons.is_empty() {
+                return Some((Loc::Entry(i), "a contested site's pin entry has a reason"));
+            }
+        } else if entry.reasons.is_empty() {
             return Some((Loc::Entry(i), "a pin entry has no reason"));
         }
         if let Some(j) =
@@ -107,7 +119,7 @@ pub(super) fn shard_violation(
     if e.failure.is_some() {
         return Some((Loc::Section, "a failed run has a pins section"));
     }
-    if let Some(v) = entries_violation(&e.files, entries) {
+    if let Some(v) = entries_violation(&e.files, entries, &|_| false) {
         return Some(v);
     }
     let subject_ids: BTreeSet<Digest> = e.subjects.iter().map(|s| s.id).collect();
@@ -159,7 +171,25 @@ pub(super) fn editset_violation(x: &EditSet) -> Option<(Loc, &'static str)> {
     if x.pins.is_empty() {
         return None;
     }
-    if let Some(v) = entries_violation(&x.files, &x.pins) {
+    let mut contested_sites: BTreeSet<PinSite> = BTreeSet::new();
+    for r in &x.refusals {
+        if let Some(file) = r.file
+            && r.cause == Cause::Contested
+        {
+            contested_sites.insert(PinSite::Range(Place { file, lo: r.lo, hi: r.hi }));
+        }
+    }
+    for r in &x.insertions.refusals {
+        if r.cause == Cause::Contested {
+            contested_sites.insert(PinSite::Insert(InsertSite {
+                file: r.file,
+                at: r.at,
+                side: r.side,
+                rank: r.rank,
+            }));
+        }
+    }
+    if let Some(v) = entries_violation(&x.files, &x.pins, &|s| contested_sites.contains(&s)) {
         return Some(v);
     }
     let subject_ids: BTreeSet<Digest> = x.subjects.iter().map(|s| s.id).collect();

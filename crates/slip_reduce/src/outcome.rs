@@ -71,6 +71,17 @@ fn exact(
     out
 }
 
+/// The pin set of a `contested` rejection of the one `replace` (or `insert`)
+/// `val` (WP-193 FR4, OPEN-1; `spec/migrate.md` §8.3): its subjects, every one
+/// selected (a claim some of whose subjects are not is `mixed_set` or a keep),
+/// when every shard that made it carries a pin vocabulary. Staying them takes
+/// them out of the next round's claims, so the site no longer contests. Empty
+/// (`pin none`) when the claim has no subject; absent without a vocabulary, so
+/// the edit sets of every other transform keep their bytes.
+fn contested_pins(val: &ClaimVal) -> Option<PinVal> {
+    val.vocab.then(|| (val.subjects.clone(), Vec::new()))
+}
+
 /// The table, with §5.2's treatment first. When several rows reject, the
 /// cause is the first of `mixed_set`, `site_refused`, `divergent`,
 /// `contested` (landed WP-062 §4). `observed`: the site's
@@ -175,12 +186,13 @@ pub(crate) fn site(
         if keep.is_empty() {
             Outcome::Live { pieces, val }
         } else {
+            let pins = contested_pins(&val);
             Outcome::Rejected {
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
-                pins: None,
+                pins,
             }
         }
     } else if !keep.is_empty() {
@@ -337,12 +349,13 @@ pub(crate) fn insert_site(
         if keep.is_empty() {
             InsertOutcome::Live { token, pieces, val }
         } else {
+            let pins = contested_pins(&val);
             InsertOutcome::Rejected {
                 cause: Cause::Contested,
                 reason: Reason::None,
                 macro_site: val.macro_site,
                 sample: count(&keep),
-                pins: None,
+                pins,
             }
         }
     } else if !keep.is_empty() {
