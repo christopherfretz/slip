@@ -2086,6 +2086,46 @@ impl<'a, 'u> OpWalker<'a, 'u> {
         self.out.push(op);
     }
 
+    /// WP-191 fix round 5 SF-e1: a subscript with a braced-init-list index
+    /// (`m[{a, b}]`) is a `CXXOperatorCallExpr` even when it is
+    /// type-dependent ([over.sub]: no built-in candidate takes a list; as
+    /// clang builds it). It is a dependent subscript, in a pattern or in a
+    /// template still dependent under a specialization (a generic lambda's
+    /// body), walked under each specialization that resolves it, as
+    /// `emit_builtin_or_dependent` gives a dependent `ArraySubscriptExpr`.
+    /// Whether `e` (type-dependent) is one, and its entry was pushed; any
+    /// other type-dependent form fails closed in the caller, in every
+    /// build.
+    fn braced_dependent_subscript(
+        &mut self,
+        e: ExprId,
+        op: OO,
+        raw_args: &[ExprId],
+        kind: OperatorKind,
+        expr_range: Span,
+    ) -> bool {
+        let ast = self.ast;
+        let ex = &ast.exprs;
+        if op != OO::Subscript
+            || !raw_args
+                .iter()
+                .any(|&a| ex.get(unpeel_implicit(ast, a)).kind() == ExprKind::InitListExpr)
+        {
+            return false;
+        }
+        let loc = ex.get(e).loc();
+        self.push_out(OperatorExpr {
+            expr: Some(e),
+            spec: self.current_spec,
+            kind,
+            expr_range,
+            op_range: self.token_span(loc),
+            callee: OperatorCallee::Dependent,
+            assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
+        });
+        true
+    }
+
     fn handle_operator_call_resolved(
         &mut self,
         e: ExprId,
@@ -2105,30 +2145,8 @@ impl<'a, 'u> OpWalker<'a, 'u> {
             .map(|a| unpeel_implicit(ast, a))
             .collect();
         let expr_range = self.expr_span(e);
-        // WP-191 fix round 5 SF-e1: a subscript with a braced-init-list
-        // index (`m[{a, b}]`) is a `CXXOperatorCallExpr` even when it is
-        // type-dependent ([over.sub]: no built-in candidate takes a list;
-        // as clang builds it). It is a dependent subscript, in a pattern or
-        // in a template still dependent under a specialization (a generic
-        // lambda's body), walked under each specialization that resolves
-        // it, as `emit_builtin_or_dependent` gives a dependent
-        // `ArraySubscriptExpr`. Any other type-dependent form fails closed
-        // below, in every build.
-        if is_type_dependent
-            && op == OO::Subscript
-            && raw_args
-                .iter()
-                .any(|&a| ex.get(unpeel_implicit(ast, a)).kind() == ExprKind::InitListExpr)
+        if is_type_dependent && self.braced_dependent_subscript(e, op, &raw_args, kind, expr_range)
         {
-            self.push_out(OperatorExpr {
-                expr: Some(e),
-                spec: self.current_spec,
-                kind,
-                expr_range,
-                op_range: self.token_span(n.loc()),
-                callee: OperatorCallee::Dependent,
-                assoc: AssocSetResult::Unknown(AssocUnknown::DependentOrError),
-            });
             return;
         }
         if is_type_dependent {
