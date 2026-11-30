@@ -1,0 +1,3 @@
+indeterminate DefDep
+indeterminate U
+indeterminate template <class, class> void fn_def(type-parameter-0-0)

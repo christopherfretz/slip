@@ -1,0 +1,6 @@
+indeterminate <order>
+indeterminate S
+indeterminate S::k
+indeterminate S::m
+indeterminate S::m::<operands>
+indeterminate v

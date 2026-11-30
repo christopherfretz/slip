@@ -1,0 +1,16 @@
+# WP-106 fix round 4 (MF): this unit holds a `__typeof_unqual__` the scan
+# does not prove harmless and an `_Atomic` or address-space type, so every
+# unit of it is refused (`walk::refuse_k1_tu`, `templ::unkept_args`),
+# wherever the sugar is.
+indeterminate <order>
+indeterminate U
+indeterminate gen_def_first_nondep_assoc(int)
+indeterminate gen_def_first_nondep_assoc(int)::<operands>
+indeterminate gen_def_first_nondep_expr(int)
+indeterminate gen_def_first_nondep_expr(int)::<operands>
+indeterminate template <class> decltype(_Generic(T, default: 2., int: 1)) gen_def_first_type_clean(type-parameter-0-0)
+indeterminate template <class> decltype(_Generic(U<T>, default: 2., int: 1)) gen_def_first_type(type-parameter-0-0)
+indeterminate template <class> decltype(_Generic(t, default: 2., T: 1)) gen_def_first_clean(type-parameter-0-0)
+indeterminate template <class> decltype(_Generic(t, default: 2., T: 1)) gen_def_first_clean(type-parameter-0-0)::<operands>
+indeterminate template <class> decltype(_Generic(t, default: 2., U<T>: 1)) gen_def_first_expr(type-parameter-0-0)
+indeterminate template <class> decltype(_Generic(t, default: 2., U<T>: 1)) gen_def_first_expr(type-parameter-0-0)::<operands>
